@@ -25,8 +25,8 @@ from . import pattern
 from .drape import _rgb, weld
 from .sim_xpbd import Cloth
 
-DEFAULTS = dict(h=0.002, dt=1 / 600, iters=6, sew_s=1.2, fill_s=1.8, seat_s=1.2, density=None, device=None,
-                hand_res=1.0, shrink0=0.008, zc=0.008, bend_rel=2.0, stretch_alpha=1e-8, compress_rel=0.3, mu=0.3, gravity=0.6,
+DEFAULTS = dict(h=0.002, dt=1 / 600, iters=6, sew_s=1.2, fill_s=1.8, seat_s=1.8, density=None, device=None,
+                hand_res=1.0, shrink0=0.008, zc=0.008, bend_rel=0.2, stretch_alpha=1e-8, compress_rel=0.3, mu=0.3, gravity=1.5,
                 render=True, views=["front", "back", "34"], samples=128, width=1080, room="white",
                 stitch="#E7DFD0", clip_tol_mm=0.5, studio_kit="/mnt/project-files/reels/one-studio")
 
@@ -222,6 +222,71 @@ def fit_report(Xh, tris, pairs, pid, names, strain_v, bV, bF, hand_kw, t):
     return rep
 
 
+def _leather_pairs(Xr, pid, uv, pairs, t, lim):
+    """Vertex pairs whose mid-surfaces are closer than `lim`, away from the seam that joins them."""
+    from scipy.spatial import cKDTree
+    e = np.zeros(0, int)
+    pr = cKDTree(Xr).query_pairs(lim, output_type="ndarray")
+    if not len(pr):
+        return e, e
+    i, j = pr[:, 0], pr[:, 1]
+    keep = (pid[i] != pid[j]) | (np.linalg.norm(uv[i] - uv[j], axis=1) > 4.0 * t)
+    i, j = i[keep], j[keep]
+    if not len(i):
+        return e, e
+    par = np.arange(len(Xr))  # sewn neighbours: both within 3.5 thicknesses of seam vertices sewn to each other
+
+    def fnd(a_):
+        while par[a_] != a_:
+            par[a_] = par[par[a_]]
+            a_ = par[a_]
+        return a_
+    for p_, q_ in pairs:
+        ra, rb = fnd(p_), fnd(q_)
+        if ra != rb:
+            par[ra] = rb
+    sv = np.unique(pairs.reshape(-1))
+    root = np.array([fnd(v) for v in sv])
+    st = cKDTree(Xr[sv])
+    ni = st.query_ball_point(Xr[i], 3.5 * t)
+    nj = st.query_ball_point(Xr[j], 3.5 * t)
+    ok = np.array([len(set(root[a_]) & set(root[b_])) == 0 for a_, b_ in zip(ni, nj)], bool)
+    return i[ok], j[ok]
+
+
+def separate(X, pid, uv, pairs, t, hand_kw, iters=12, margin=0.00015, keep=0.0004):
+    """Leather cannot pass through leather: where two layers ended closer than one thickness (a tight fold between
+    two fingers), push them apart to a thickness, then lay any moved point back off the form. Returns (X, moved)."""
+    X = X.copy()
+    moved = np.zeros(len(X), bool)
+    need = (t / 2 + keep) * 1000.0
+    for _ in range(iters):
+        i, j = _leather_pairs(X, pid, uv, pairs, t, t - margin)
+        if not len(i):
+            break
+        d = X[i] - X[j]
+        L = np.linalg.norm(d, axis=1, keepdims=True)
+        c = d / np.maximum(L, 1e-9) * (t - margin * 0.3 - L) * 0.5
+        acc = np.zeros_like(X); cnt = np.zeros(len(X))
+        np.add.at(acc, i, c); np.add.at(acc, j, -c); np.add.at(cnt, i, 1); np.add.at(cnt, j, 1)
+        m = cnt > 0
+        X[m] += acc[m] / cnt[m, None]
+        moved |= m
+        P = from_world(X[m]) * 1000.0
+        f = hf.field(P, **hand_kw)
+        low = f < need
+        if low.any():
+            Q = P[low]; g = np.zeros_like(Q)
+            for k in range(3):
+                e = np.zeros(3); e[k] = 0.25
+                g[:, k] = hf.field(Q + e, **hand_kw) - hf.field(Q - e, **hand_kw)
+            g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+            Q = Q + g * (need - f[low])[:, None]
+            idx = np.flatnonzero(m)[low]
+            X[idx] = hf.to_world(Q / 1000.0)
+    return X, int(moved.sum())
+
+
 def clip_gate(Xr, N, tris, pid, uv, pairs, t, hand_kw, tol):
     """Hard gate. (a) the leather's inner face against the hand form; (b) leather against leather: two mid-surfaces
     closer than one thickness less the tolerance, away from the seam that joins them."""
@@ -231,40 +296,10 @@ def clip_gate(Xr, N, tris, pid, uv, pairs, t, hand_kw, tol):
     f = np.r_[hf.field(inner * 1000.0, **hand_kw), hf.field(cen * 1000.0, **hand_kw)]
     deep = np.maximum(0.0, -f)
     a = {"worst_mm": round(float(deep.max()), 3), "points_over_tol": int((deep > tol * 1000).sum()), "points": int(len(f))}
-    tree = cKDTree(Xr)
-    lim = t - tol
-    pr = tree.query_pairs(lim, output_type="ndarray")
-    worst, hits = 0.0, 0
-    if len(pr):
-        i, j = pr[:, 0], pr[:, 1]
-        same = pid[i] == pid[j]
-        far_uv = np.linalg.norm(uv[i] - uv[j], axis=1) > 4.0 * t
-        keep = (~same) | far_uv
-        i, j = i[keep], j[keep]
-        if len(i):
-            # sewn neighbours: both within 3.5 thicknesses of seam vertices that are sewn to each other
-            par = np.arange(len(Xr))
-
-            def fnd(a_):
-                while par[a_] != a_:
-                    par[a_] = par[par[a_]]
-                    a_ = par[a_]
-                return a_
-            for p_, q_ in pairs:
-                ra, rb = fnd(p_), fnd(q_)
-                if ra != rb:
-                    par[ra] = rb
-            sv = np.unique(pairs.reshape(-1))
-            root = np.array([fnd(v) for v in sv])
-            st = cKDTree(Xr[sv])
-            ni = st.query_ball_point(Xr[i], 3.5 * t)
-            nj = st.query_ball_point(Xr[j], 3.5 * t)
-            ok = np.array([len(set(root[a_]) & set(root[b_])) == 0 for a_, b_ in zip(ni, nj)], bool)
-            i, j = i[ok], j[ok]
-            if len(i):
-                dd = np.linalg.norm(Xr[i] - Xr[j], axis=1)
-                worst = float((t - dd).max())
-                hits = int(len(i))
+    i, j = _leather_pairs(Xr, pid, uv, pairs, t, t - tol)
+    worst, hits = 0.0, int(len(i))
+    if hits:
+        worst = float((t - np.linalg.norm(Xr[i] - Xr[j], axis=1)).max())
     b = {"worst_overlap_mm": round(worst * 1000, 3), "pairs_over_tol": hits}
     return {"pass": bool(a["points_over_tol"] == 0 and hits == 0), "tol_mm": tol * 1000, "leather_in_form": a,
             "leather_in_leather": b}
@@ -322,7 +357,7 @@ def glove(job, out, log, **opts):
     sr = (t + 0.0002) * float(o.get("self_scale", 1.0))
     for i in range(n_fill):     # 2. the armature grows into the hand
         f = o["shrink0"] * (0.5 + 0.5 * np.cos(np.pi * min(1.0, (i + 1) / (0.85 * n_fill))))
-        cl.step(o["dt"], o["iters"], seam_scale=0.0, g=0.0, damp=0.94, self_r=sr, thick=half, mu=0.0, shrink=float(f),
+        cl.step(o["dt"], o["iters"], seam_scale=0.0, g=0.0, damp=0.94, self_r=sr, self_every=int(o.get("self_every", 3)), thick=half, mu=0.0, shrink=float(f),
                 **mk)
         if i % 120 == 0:
             log("fill", step=i, of=n_fill, shrink_mm=round(float(f) * 1000, 2))
@@ -336,7 +371,7 @@ def glove(job, out, log, **opts):
             vol = hf.volume(o["hand_res"] if q == ns else 1.5, **kw)
             cl.set_field(*vol)
             for i in range(int(o.get("pose_sub", 90))):
-                cl.step(o["dt"], o["iters"], seam_scale=0.0, g=0.0, damp=0.94, self_r=sr, thick=half, mu=0.0, **mk)
+                cl.step(o["dt"], o["iters"], seam_scale=0.0, g=0.0, damp=0.94, self_r=sr, self_every=int(o.get("self_every", 3)), thick=half, mu=0.0, **mk)
             log("pose", step=q, of=ns, **{k: round(float(v), 1) for k, v in kw.items() if k in o["pose_hand"]})
         hand_kw = kw
         bVh, bF = hf.build_mesh(vol=vol, **hand_kw)
@@ -346,7 +381,7 @@ def glove(job, out, log, **opts):
     # carry a hanging chain of 2 mm links, the glove would sag by several percent, and it weighs 140 g anyway
     for i in range(n_seat):
         cl.step(o["dt"], o["iters"] if i < n_seat * 0.6 else 2 * o["iters"], seam_scale=0.0, g=-float(o["gravity"]),
-                damp=0.97 if i < n_seat * 0.6 else 0.9, self_r=sr, thick=half, mu=o["mu"], **mk)
+                damp=0.97 if i < n_seat * 0.6 else 0.9, self_r=sr, self_every=int(o.get("self_every", 3)), thick=half, mu=o["mu"], **mk)
         if i % 120 == 0:
             log("seat", step=i, of=n_seat)
     T["simulate"] = time.time() - t0
@@ -373,8 +408,10 @@ def glove(job, out, log, **opts):
     files = {"state": "glove_state.npz", "fit": "fit.json"}
     from .glove_scene import build_items, relax
     kd = _pair_kinds(G)
-    Xs = relax(Xf, tris, G["pairs"], t, hand_kw, iters=int(o.get("relax_iters", 10)),
+    Xs = relax(Xf, tris, G["pairs"], t, hand_kw, iters=int(o.get("relax_iters", 120)), mu=float(o.get("relax_mu", -0.3)),
                free=np.unique(G["pairs"][kd == "outseam"].reshape(-1)))
+    Xs, n_sep = separate(Xs, pid, uv, G["pairs"], t, hand_kw)
+    log("separate", moved=n_sep)
     items, Xr, Nr, rep_scene = build_items(job, G, Xs, uv, tris, pid, bV, bF, t, o, log)
     clip = clip_gate(Xr, Nr, tris, pid, uv, G["pairs"], t, hand_kw, float(o["clip_tol_mm"]) / 1000.0)
     checks["clipping"] = clip
