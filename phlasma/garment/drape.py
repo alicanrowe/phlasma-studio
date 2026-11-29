@@ -80,12 +80,19 @@ def _at_point(X, tris, M, at, fallback):
     return b0[i] * X[T[i, 0]] + b1[i] * X[T[i, 1]] + b2[i] * X[T[i, 2]]
 
 
-def topstitch(P, nf, rows=(-0.003, 0.003), lift=0.0021, on=0.0035, off=0.002):
-    """Dashed stitch rows either side of a seam/edge polyline, sitting on the cloth surface."""
+def topstitch(P, nf, rows=(-0.003, 0.003), lift=0.0021, on=0.0035, off=0.002, body=None):
+    """Dashed stitch rows either side of a seam/edge polyline, sitting on the cloth surface.
+    body=(kdtree, V): where the cloth normal disagrees with the body-outward direction (on a weld the two panels'
+    normals average out sideways) use the outward direction, else the rows' offset turns into depth and they merge."""
     P = np.asarray(P, float)
     if len(P) < 2:
         return []
     N = nf(P)
+    if body is not None:
+        o = P - body[1][body[0].query(P)[1]]
+        o /= np.maximum(np.linalg.norm(o, axis=1, keepdims=True), 1e-9)
+        bad = (N * o).sum(1) < 0.6
+        N[bad] = o[bad]
     T = np.gradient(P, axis=0)
     S = np.cross(T, N)
     S /= np.maximum(np.linalg.norm(S, axis=1, keepdims=True), 1e-9)
@@ -273,12 +280,20 @@ def drape(job, out, log, **opts):
         # from the body during the sew phase, each one offset outward by its leather plus the patches on it
         from scipy.spatial import cKDTree as _KD
         nb0 = len(bV)
-        UV_, UF_ = [], []
+        UV_, UF_, UN_ = [], [], []
         for u in o["under"]:
             d_ = np.load(u["state"])
             Xu, Fu = d_["X"], d_["tris"]
             nfu = normal_field(Xu, Fu, d_["piece"], bV[:nb0])
-            Xu = Xu + nfu(Xu) * float(u.get("offset_mm", 6.0)) / 1000.0
+            Nu = nfu(Xu)
+            Xu = Xu + Nu * float(u.get("offset_mm", 6.0)) / 1000.0
+            # the body collision is signed by face winding: wind every face of the garment outward (mirrored pieces
+            # come in reversed), or cloth beside it reads as inside and is thrown through
+            Fu = np.asarray(Fu).copy()
+            fn = np.cross(Xu[Fu[:, 1]] - Xu[Fu[:, 0]], Xu[Fu[:, 2]] - Xu[Fu[:, 0]])
+            flip = (fn * Nu[Fu].mean(1)).sum(1) < 0
+            Fu[flip] = Fu[flip][:, [0, 2, 1]]
+            UN_.append(Nu)
             UF_.append(Fu + len(bV) + sum(len(x) for x in UV_))
             UV_.append(Xu)
             for mp in u.get("meshes") or []:  # rigid parts worn with it (tools in its pockets), already in place
@@ -288,7 +303,15 @@ def drape(job, out, log, **opts):
                 Vm = np.asarray(mm_.vertices, float) + np.asarray(mm_.vertex_normals, float) * grow_mm
                 UF_.append(np.asarray(mm_.faces) + len(bV) + sum(len(x) for x in UV_))
                 UV_.append(Vm)
+                UN_.append(np.asarray(mm_.vertex_normals, float))
         UV_ = np.vstack(UV_)
+        if o.get("under_hull", True):  # open cloth makes a poor signed collider (a point beside it can read as
+            # inside): wrap everything under into one closed radial hull round the torso axis instead
+            UV_, Fh, Nh = radial_hull(UV_, **(o.get("under_hull") if isinstance(o.get("under_hull"), dict) else {}))
+            UF_ = [Fh + len(bV)]
+            UN_ = [Nh]
+            log("under_hull", verts=int(len(UV_)), faces=int(len(Fh)))
+        under_pts = (UV_.copy(), np.vstack(UN_))
         uanc = bV[:nb0][_KD(bV[:nb0]).query(UV_)[1]]
         base_grow = grow
         bF = np.vstack([bF] + UF_)
@@ -304,6 +327,16 @@ def drape(job, out, log, **opts):
     t = time.time()
     Xs = place.place(G["meshes"], o["pose_from"], log=log)
     X = np.vstack(Xs)
+    if o.get("under"):  # start every piece OUTSIDE the garments under it: a hem placed inside a flared leg is caught
+        # on the wrong side as the collider grows, and the whole garment is dragged apart
+        from scipy.spatial import cKDTree as _KD2
+        Pu, Nu = under_pts
+        dd, jj = _KD2(Pu).query(X)
+        hgt = ((X - Pu[jj]) * Nu[jj]).sum(1)
+        need = float(o.get("under_start_mm", 10.0)) / 1000.0
+        inside = (hgt < need) & (dd < 0.08)
+        X[inside] += Nu[jj[inside]] * (need - hgt[inside])[:, None]
+        log("under_start", moved=int(inside.sum()), max_mm=round(float(((need - hgt[inside]).max() if inside.any() else 0) * 1000), 1))
     uv = np.vstack([M["uv"] for M in G["meshes"]])
     tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
     pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
@@ -587,12 +620,31 @@ def drape(job, out, log, **opts):
         from scipy.spatial import cKDTree as _T
         btree2 = _T(bVp)
         ptone = {M["name"]: M["piece"].spec.get("tone", "") for M in G["meshes"]}
+        # stitch-row normals from the welded hide, each face's sign set against the body first: mirrored L/R pieces
+        # are wound opposite ways, so plain averaging cancels on the CF weld and the two rows fold into one
+        _fn = np.cross(WV[WF[:, 1]] - WV[WF[:, 0]], WV[WF[:, 2]] - WV[WF[:, 0]])
+        _c = WV[WF].mean(1)
+        _fn *= np.sign(((_c - bVp[btree2.query(_c)[1]]) * _fn).sum(1) + 1e-12)[:, None]
+        _VN = np.zeros_like(WV)
+        for _k in range(3):
+            np.add.at(_VN, WF[:, _k], _fn)
+        _VN /= np.maximum(np.linalg.norm(_VN, axis=1, keepdims=True), 1e-12)
+        _wt = _T(WV)
+
+        def nf_w(P):
+            dd, jj = _wt.query(np.atleast_2d(P), k=4)
+            ww = 1.0 / np.maximum(dd, 1e-5) ** 2
+            n = (_VN[jj] * ww[..., None]).sum(1)
+            return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         for i, L in enumerate(seam_lines(Xf, G["pairs"], G["seam_report"])):
             rc = tuple(c * 0.8 for c in tones[ptone.get(L["a"])]) if ptone.get(L["a"]) in tones else ridge
             items.append({"name": f"seam{i}", "curve": L["pts"], "radius": 0.0016 if "welt" in (L["kind"] or "") else 0.0011,
                           "mat": mat, "color": rc, "frame": False})
             if o.get("stitch") and not L.get("nostitch"):
-                stitch += topstitch(L["pts"], nf, lift=thick + 0.0006)
+                sp = np.asarray(L["pts"], float)
+                if len(sp) >= 7:  # sewn rows run straight: take out the drape's few-mm wobble (the snap puts them back on)
+                    sp = _straighten(sp)
+                stitch += topstitch(sp, nf_w, lift=thick + 0.0006)
         if o.get("stitch"):
             glued = set(pid[glue[:, 0]].tolist()) if len(glue) else set()
             for i in glued:  # patches: stitch round their outline, 3 mm in
@@ -702,17 +754,21 @@ def drape(job, out, log, **opts):
             S = (Xr[pv][jj] * ww[..., None]).sum(1) / ww.sum(1)[:, None]
             Vd = S + nf(S) * (thick + hgt[:, None])
             tn = ins.get("tone", M["piece"].spec.get("tone"))
-            items.append({"name": f"insert{k}", "V": Vd, "F": np.array(Fd), "mat": tmat.get(tn, mat),
-                          "color": tones.get(tn, col), "smooth": True, "frame": False})
+            if o.get("insert_dome", True):  # false: the insert sits flush, only its stitched ring shows
+                items.append({"name": f"insert{k}", "V": Vd, "F": np.array(Fd), "mat": tmat.get(tn, mat),
+                              "color": tones.get(tn, col), "smooth": True, "frame": False})
             if o.get("stitch") and ins.get("ring", 0.006):
                 rs = float(ins.get("d", 0.019)) / 2 + float(ins.get("ring", 0.006))
                 ring = np.array([base + (np.cos(a) * sd + np.sin(a) * up) * rs for a in np.linspace(0, 2 * np.pi, 72)])
-                dd, jj = kt.query(ring, k=4)
-                ww = 1.0 / np.maximum(dd, 1e-4) ** 2
-                ring = (Xr[pv][jj] * ww[..., None]).sum(1) / ww.sum(1)[:, None]
-                ring = ring + nf(ring) * thick  # on the hide, conformed like the dome
+                if not o.get("snap_curves", True):  # conform to the cloth vertices (lumpy); the snap below does it cleanly
+                    dd, jj = kt.query(ring, k=4)
+                    ww = 1.0 / np.maximum(dd, 1e-4) ** 2
+                    ring = (Xr[pv][jj] * ww[..., None]).sum(1) / ww.sum(1)[:, None]
+                    ring = ring + nf(ring) * thick
                 items.append({"name": f"insert{k}_ring", "curve": topstitch(ring, nf, rows=(0.0,), lift=0.0004),
                               "radius": 0.00045, "mat": "clay", "color": _rgb(o["stitch"]), "frame": False})
+        if o.get("snap_curves", True):
+            _snap_curves(items, WV, WF, nf_w, thick, log)
         items += hw_items
         for k, it in enumerate(o.get("props") or []):  # simple extra meshes (buttons, straps, tools), already in place
             items.append({"name": f"prop{k}", **it, "frame": False})
@@ -735,3 +791,153 @@ def drape(job, out, log, **opts):
     return {"outputs": files, "checks": checks, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
             "steps": n_sew + n_pose + n_settle}, "seams": G["seam_report"]}
+
+
+def radial_hull(P, z=(0.40, 1.70), rmax=0.21, dz=0.005, dphi_deg=2.0, axis=(0.0, -0.005), smooth=2, rmax_z=None):
+    """Closed surface r(z, bearing) round the torso axis enclosing every point of P (within rmax of the axis):
+    max radius per bin, dilated one bin, lightly smoothed, capped top and bottom. Bins with no points sit on the
+    axis (inside the body). rmax_z=[[z, rmax], ...] varies the reach with height (wide below the hands for a
+    flared hem, narrow at the arms). Returns V, F (outward), vertex normals."""
+    P = np.asarray(P, float)
+    ax, ay = axis
+    dx, dy = P[:, 0] - ax, P[:, 1] - ay
+    rho = np.hypot(dx, dy)
+    if rmax_z:
+        zz, rr = np.asarray(rmax_z, float).T
+        rlim = np.interp(P[:, 2], zz, rr)
+    else:
+        rlim = rmax
+    k = (rho < rlim) & (P[:, 2] >= z[0]) & (P[:, 2] <= z[1])
+    zb = np.arange(z[0], z[1] + dz, dz)
+    nphi = int(round(360.0 / dphi_deg))
+    R = np.zeros((len(zb), nphi))
+    iz = np.clip(((P[k, 2] - z[0]) / dz).astype(int), 0, len(zb) - 1)
+    ip = (((np.arctan2(dy[k], dx[k]) + np.pi) / (2 * np.pi)) * nphi).astype(int) % nphi
+    np.maximum.at(R, (iz, ip), rho[k])
+    D = R.copy()
+    for a in (-1, 1):
+        D = np.maximum(D, np.roll(R, a, 1))
+    R = D.copy()
+    for a in (-1, 1):
+        R[1:-1] = np.maximum(R[1:-1], D[1 + a:len(D) - 1 + a])
+    for _ in range(smooth):  # smooth upward only (never pull the hull inside a point)
+        S = (R + np.roll(R, 1, 1) + np.roll(R, -1, 1)) / 3.0
+        R = np.maximum(R, S)
+    R = np.maximum(R, 0.002)
+    ph = (np.arange(nphi) + 0.5) / nphi * 2 * np.pi - np.pi
+    V = np.stack([ax + R * np.cos(ph)[None], ay + R * np.sin(ph)[None], np.broadcast_to(zb[:, None], R.shape)], -1).reshape(-1, 3)
+    idx = np.arange(len(zb) * nphi).reshape(len(zb), nphi)
+    a_, b_ = idx[:-1], np.roll(idx, -1, 1)[:-1]
+    c_, d_ = idx[1:], np.roll(idx, -1, 1)[1:]
+    F = np.concatenate([np.stack([a_, b_, c_], -1).reshape(-1, 3), np.stack([b_, d_, c_], -1).reshape(-1, 3)])
+    nb, nt = len(V), len(V) + 1
+    V = np.vstack([V, [ax, ay, zb[0]], [ax, ay, zb[-1]]])
+    bot = np.stack([np.full(nphi, nb), idx[0, 1:].tolist() + [idx[0, 0]], idx[0]], -1)
+    top = np.stack([np.full(nphi, nt), idx[-1], idx[-1, 1:].tolist() + [idx[-1, 0]]], -1)
+    F = np.concatenate([F, bot, top])
+    cen = V[F].mean(1)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    out = cen - np.c_[np.full(len(cen), ax), np.full(len(cen), ay), cen[:, 2]]
+    out[np.abs(out).sum(1) < 1e-9] = 0
+    out[len(F) - 2 * nphi:len(F) - nphi, 2] = -1.0  # caps face down / up
+    out[len(F) - nphi:, 2] = 1.0
+    flip = (fn * out).sum(1) < 0
+    F[flip] = F[flip][:, [0, 2, 1]]
+    N = np.zeros_like(V)
+    np.add.at(N, F.reshape(-1), np.repeat(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), 3, 0))
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+    return V, F, N
+
+
+def _straighten(P, win=9, corner_deg=25.0):
+    """Moving-average a seam path, but hold every corner (dovetail tails, notches) and the ends where they are."""
+    from scipy.ndimage import uniform_filter1d
+    P = np.asarray(P, float)
+    n = len(P)
+    if n < 5:
+        return P
+    a, b = P[1:-1] - P[:-2], P[2:] - P[1:-1]
+    cos = (a * b).sum(1) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-12)
+    hold = np.zeros(n, bool)
+    hold[[0, n - 1]] = True
+    hold[1:-1] = np.degrees(np.arccos(np.clip(cos, -1, 1))) > corner_deg
+    Q = P.copy()
+    idx = np.flatnonzero(hold)
+    for s_, e_ in zip(idx[:-1], idx[1:]):  # smooth each straight-ish run between held points, ends pinned
+        if e_ - s_ < 4:
+            continue
+        seg = P[s_:e_ + 1]
+        w = min(win, (len(seg) // 2) * 2 - 1)
+        sm = uniform_filter1d(seg, w, axis=0, mode="nearest")
+        t = np.linspace(0, 1, len(seg))[:, None]
+        line = seg[0] + (seg[-1] - seg[0]) * t
+        sm = sm - (uniform_filter1d(line, w, axis=0, mode="nearest") - line)  # no end pull-in
+        sm[0], sm[-1] = seg[0], seg[-1]
+        Q[s_:e_ + 1] = sm
+    return Q
+
+
+def _snap_curves(items, WV, WF, nf, thick, log=print):
+    """Seam ridges and stitch rows were laid on the control cage; the render smooths the hide (subsurf), which pulls
+    convex edges in, so curves floated off sleeves and side seams. Project every curve point onto a once-subdivided
+    copy of the welded hide and lift it off the outer face (seam ridge: on the face; stitches: 0.4 mm proud)."""
+    import trimesh
+    from trimesh.proximity import closest_point
+    m = trimesh.Trimesh(WV, WF, process=False).subdivide_loop(iterations=1)
+    # the render solidifies the hide along its face winding; draped cloth comes out wound inward, so the visible face
+    # is the cloth surface itself and adding `thick` floated every stitch ~2 mm off it (white gap at the silhouette)
+    c0 = WV[WF].mean(1)
+    fn0 = np.cross(WV[WF[:, 1]] - WV[WF[:, 0]], WV[WF[:, 2]] - WV[WF[:, 0]])
+    outward = float(np.mean(np.sign((fn0 * nf(c0)).sum(1)))) > 0
+    base = thick if outward else 0.0
+    log("snap_curves_face", outward=outward)
+    moved = dropped = 0
+    for it in items:
+        if "curve" not in it:
+            continue
+        nm = it.get("name", "")
+        if not nm.startswith(("seam", "topstitch", "line_", "lstitch_", "insert")):
+            continue
+        lift = base + (0.0005 if nm.startswith(("seam", "line_")) else 0.0009)
+        polys = it["curve"] if isinstance(it["curve"], (list, tuple)) else [it["curve"]]
+        out = []
+        for P in polys:
+            P = np.asarray(P, float)
+            if len(P) == 0:
+                out.append(P)
+                continue
+            n = nf(P)
+            # move each point along its own normal onto the smoothed hide (a nearest-point snap slid ring halves
+            # across the placket); a miss falls back to the nearest point, and anything still off is dropped below
+            loc, ri, _ = m.ray.intersects_location(P + n * 0.008, -n, multiple_hits=False)
+            Q = P.copy()
+            hit = np.zeros(len(P), bool)
+            if len(ri):
+                h = ((P[ri] + n[ri] * 0.008 - loc) * n[ri]).sum(1)
+                ok = h < 0.016
+                Q[ri[ok]] = loc[ok] + n[ri[ok]] * lift
+                hit[ri[ok]] = True
+            if (~hit).any():
+                cp, _, tri = closest_point(m, P[~hit])
+                Q[~hit] = cp + m.face_normals[tri] * np.sign((m.face_normals[tri] * n[~hit]).sum(1) + 1e-9)[:, None] * lift
+            if len(P) <= 6:  # a stitch dash moves as one piece: per-point snaps on overlapping layers bent dashes into chevrons
+                dv = Q - P
+                hv = hit if hit.any() else np.ones(len(P), bool)
+                Q = P + np.median(dv[hv], axis=0)
+            # anything still off the hide is dropped, never drawn floating ("snap them onto the panel or drop them")
+            _, gap, _ = closest_point(m, Q)
+            keep = gap < lift + 0.0015
+            dropped += int((~keep).sum())
+            moved += int((np.linalg.norm(Q - P, axis=1) > 0.001).sum())
+            runs, cur = [], []
+            for k in range(len(Q)):
+                if keep[k]:
+                    cur.append(Q[k])
+                elif cur:
+                    runs.append(cur); cur = []
+            if cur:
+                runs.append(cur)
+            out += [np.asarray(r) for r in runs if len(r) >= 2]
+        it["curve"] = out if isinstance(it["curve"], (list, tuple)) or len(out) != 1 else out[0]
+        it["surf_lift"] = lift - base  # the renderer re-snaps onto its own subdivided hide
+    log("snap_curves", moved=moved, dropped=dropped)
