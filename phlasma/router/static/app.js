@@ -148,9 +148,13 @@ function renderThread() {
 }
 function confirmNode(m) {
   const n = el('div', 'confirm');
-  n.append(el('div', '', `${label(m.confirm.backend)} is a paid model. This prompt could cost up to ${money(m.confirm.worst)}.`));
+  n.append(el('div', '', `${label(m.confirm.backend)} is a paid model, billed to API credit and not to your subscription. This prompt could cost up to ${money(m.confirm.worst)}.`));
   const row = el('div', 'row');
-  row.append(btn(`Send, up to ${money(m.confirm.worst)}`, () => { drop(m); send({ ...m.args, confirm: true }, m.prompt); }, 'go'));
+  if (m.confirm.plan) {
+    n.append(el('div', '', `${label(m.confirm.plan)} is ready and uses your subscription instead.`));
+    row.append(btn(`Use ${label(m.confirm.plan)}`, () => { drop(m); send({ ...m.args, backend: m.confirm.plan }, m.prompt); }, 'go'));
+  }
+  row.append(btn(`${m.confirm.plan ? 'Pay' : 'Send'}, up to ${money(m.confirm.worst)}`, () => { drop(m); send({ ...m.args, confirm: true }, m.prompt); }, m.confirm.plan ? '' : 'go'));
   row.append(btn('Cancel', () => { drop(m); if (!m.args.redo_of) { ta.value = m.prompt; grow(); } renderThread(); }));
   n.append(row);
   return n;
@@ -314,13 +318,22 @@ async function openUsage() {
   box.replaceChildren();
   box.append(el('div', 'big', cents(sp.today)));
   box.append(el('p', '', `spent today of a $${sp.daily_usd} limit. This month ${cents(sp.month)} of $${sp.monthly_usd}. Paid API calls are ${sp.paid_enabled ? 'on' : 'off'}.`));
+  // Three kinds of Claude money, never mixed: the subscription, extra usage on top of it, and API credit.
+  const pw = u.plan_week.filter((r) => r.backend === 'claude_code'), pn = pw.reduce((t, r) => t + r.n, 0), pt = pw.reduce((t, r) => t + r.tok, 0);
+  const planReady = backend('claude_code')?.ready;
+  box.append(el('div', 'chart-title', '1. Claude subscription'),
+    el('p', '', planReady || pn ? `${pn} answers, about ${pt.toLocaleString()} tokens, through your Claude Code sign-in in the last 7 days.` : 'Not connected. No prompt from the router has used your subscription.'),
+    el('p', 'hint', 'How much of the weekly allowance is left is held by Anthropic and the router cannot read it. See Usage in the Claude app settings.'));
+  box.append(el('div', 'chart-title', '2. Extra usage'),
+    el('p', 'hint', 'Extra usage is billed by Anthropic on top of the subscription once its allowance runs out, if it is switched on in your Claude account. The router cannot read it or cap it. Its limit is set in the Claude app settings.'));
+  box.append(el('div', 'chart-title', '3. Claude API credit'));
   for (const c of u.credits) {
     const name = c.key === 'ANTHROPIC_API_KEY' ? 'Claude API' : c.key.replace(/_API_KEY$/, '');
     if (c.credit > 0) {
       const m = el('div', 'meter'), f = el('div'); f.style.width = Math.min(100, 100 * c.spent / c.credit) + '%'; m.append(f);
-      box.append(el('div', 'chart-title', `${name} this month`), m, el('p', 'hint', `${cents(c.spent)} of $${c.credit} included credit${c.spent > c.credit ? `, ${cents(c.spent - c.credit)} over` : ''}.`));
+      box.append(m, el('p', 'hint', `${name}: ${cents(c.spent)} of $${c.credit} included credit this month${c.spent > c.credit ? `, ${cents(c.spent - c.credit)} over` : ''}.`));
     } else if (c.key === 'ANTHROPIC_API_KEY') {
-      box.append(el('p', 'hint', `Claude API this month: ${cents(c.spent)}. No included credit entered. If the Claude Console shows one for your plan, enter it under Settings, Spending.`));
+      box.append(el('p', 'hint', `${cents(c.spent)} spent this month through the router. Paid API calls are ${sp.paid_enabled ? 'on' : 'off'}. No included credit entered; if the Claude Console shows one, enter it under Settings, Spending.`));
     }
   }
   const range = el('div', 'range');

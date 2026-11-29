@@ -88,6 +88,9 @@ class App:
             return {"t": "err", "msg": f"Daily limit: ${sp['today']:.2f} spent of ${sp['daily_usd']:.2f}, and {name} could cost up to ${worst:.2f}. Raise the limit in Settings or pick a free model."}
         if sp["month"] + worst > sp["monthly_usd"]:
             return {"t": "err", "msg": f"Monthly limit: ${sp['month']:.2f} spent of ${sp['monthly_usd']:.2f}. Raise the limit in Settings or pick a free model."}
+        plan = cfg["spend"].get("plan_first", {}).get(b.get("key"))
+        if plan and self._ready(cfg)(plan)[0]:        # the subscription can take this: paying needs a yes every time
+            return {"t": "confirm", "backend": bid, "worst": worst, "plan": plan}
         if worst > sp["confirm_over_usd"]:
             return {"t": "confirm", "backend": bid, "worst": worst}
         return None
@@ -130,9 +133,11 @@ class App:
             key = cfg["backends"].get(r["backend"], {}).get("key")
             if key and r["billing"] == "metered":
                 by_key[key] = by_key.get(key, 0.0) + r["cost"]
+        week = datetime.datetime.now().timestamp() - 7 * 86400
+        plan = [{"backend": r["backend"], "n": r["n"], "tok": r["tok"]} for r in self.store.totals(week) if r["billing"] == "plan"]
         credit = cfg["spend"].get("included_credit_usd", {})
         credits = [{"key": k, "spent": by_key.get(k, 0.0), "credit": credit.get(k, 0)} for k in sorted(set(by_key) | set(credit))]
-        return {"days": [{"date": d, **v} for d, v in rows.items()], "credits": credits, "spend": self._spend(cfg), "stats": self.store.stats()}
+        return {"days": [{"date": d, **v} for d, v in rows.items()], "credits": credits, "plan_week": plan, "spend": self._spend(cfg), "stats": self.store.stats()}
 
     def preview(self, body):
         """What auto-routing would do with this prompt. Advice only while policy.auto is off."""

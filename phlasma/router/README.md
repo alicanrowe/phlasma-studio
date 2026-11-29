@@ -58,7 +58,7 @@ comes back. After a host restart, an unfinished answer keeps its partial text an
 
 ## Checked and not checked (29 Nov 2026)
 
-Checked: 18 tests (usage dashboard, manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
+Checked: 19 tests (paid Claude always asks while the plan sign-in is ready, usage dashboard, manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
 cost per OK, disconnect and re-attach, restart, auth, keys never returned); a live answer from the Gemini API free
 tier; the phone layout at iPhone 14 size in headless Chromium including a reload in the middle of an answer; the
 Claude API path up to Anthropic rejecting a bad key.

@@ -41,15 +41,18 @@ DEFAULTS = {
     },
     # Each tier is tried left to right; the first backend that is set up and reachable takes the prompt.
     "tiers": {
-        "easy": ["tower", "spark", "gemini", "haiku"],
-        "medium": ["sonnet", "openai", "haiku"],
-        "hard": ["opus", "sonnet"],
+        # Plan-covered sign-ins come before anything separately billed.
+        "easy": ["tower", "spark", "gemini", "claude_code", "haiku"],
+        "medium": ["claude_code", "codex", "sonnet", "openai", "haiku"],
+        "hard": ["claude_code", "opus", "sonnet"],
     },
     # Nothing separately billed runs until paid_enabled is switched on. Limits are checked on the host before each call.
     # included_credit_usd: monthly API credit that comes with a plan, per key name, as shown in that provider's console.
     # It is only a yardstick on the Usage screen; the limits above still apply to every paid call.
     "spend": {"paid_enabled": False, "daily_usd": 3.0, "monthly_usd": 30.0, "confirm_over_usd": 0.10,
-              "included_credit_usd": {"ANTHROPIC_API_KEY": 0}},
+              "included_credit_usd": {"ANTHROPIC_API_KEY": 0},
+              # plan_first: while this plan sign-in is ready, a paid call on that key always asks first and says so.
+              "plan_first": {"ANTHROPIC_API_KEY": "claude_code", "OPENAI_API_KEY": "codex"}},
     "policy": {
         "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
         "default": "gemini",         # the model selected when the app opens

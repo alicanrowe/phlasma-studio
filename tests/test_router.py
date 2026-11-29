@@ -227,3 +227,18 @@ def test_usage_dashboard(router):
     cred = {c["key"]: c for c in u["credits"]}
     assert cred["TEST_KEY"]["credit"] == 5 and cred["TEST_KEY"]["spent"] == pytest.approx(paid["cost"])
     assert cred["ANTHROPIC_API_KEY"] == {"key": "ANTHROPIC_API_KEY", "spent": 0.0, "credit": 0}
+
+
+def test_paid_claude_always_asks_while_plan_is_ready(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["spend"].update(paid_enabled=True),
+                            c["backends"].update(claude_code={"kind": "mock", "label": "Claude (plan)", "billing": "plan", "price": [0, 0], "enabled": True})))
+    set_cfg(app, lambda c: c["backends"]["sonnet"].update(key="ANTHROPIC_API_KEY", max_tokens=100))
+    call("/api/keys", {"ANTHROPIC_API_KEY": "x"})
+    ev = call("/api/send", {"prompt": "hi", "backend": "sonnet"})     # far under the ask-first line, still asks
+    assert ev[0]["t"] == "confirm" and ev[0]["plan"] == "claude_code" and call("/api/convs") == []
+    done = call("/api/send", {"prompt": "hi", "backend": "claude_code"})[-1]["msg"]
+    assert done["billing"] == "plan" and done["cost"] == 0
+    u = call("/api/usage?days=7")
+    assert u["plan_week"] == [{"backend": "claude_code", "n": 1, "tok": done["tok_in"] + done["tok_out"]}]
+    assert u["credits"][0]["spent"] == 0 and u["spend"]["today"] == 0
