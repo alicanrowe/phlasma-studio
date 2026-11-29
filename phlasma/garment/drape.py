@@ -584,6 +584,25 @@ def drape(job, out, log, **opts):
                                  "smooth": False, "frame": False, **({"uv": tx[0], "image": tx[1]} if tx else {})})
         if rigid:  # the cloth gives way round every rigid part, then the hard clipping gate
             from . import contact
+            nfc = nf
+            if o.get("contact_normals") == "body":  # per-face signs set against the body: on mirrored L/R pieces the
+                # per-piece vote can leave a patch facing in, and seat and gate then work the hide on its wrong side
+                from scipy.spatial import cKDTree as _Tc
+                _bt = _Tc(bVp)
+                _f = np.cross(Xr[tris[:, 1]] - Xr[tris[:, 0]], Xr[tris[:, 2]] - Xr[tris[:, 0]])
+                _cc = Xr[tris].mean(1)
+                _f *= np.sign(((_cc - bVp[_bt.query(_cc)[1]]) * _f).sum(1) + 1e-12)[:, None]
+                _vn = np.zeros_like(Xr)
+                for _k in range(3):
+                    np.add.at(_vn, tris[:, _k], _f)
+                _vn /= np.maximum(np.linalg.norm(_vn, axis=1, keepdims=True), 1e-12)
+                _xt = _Tc(Xr)
+
+                def nfc(P):
+                    dd, jj = _xt.query(np.atleast_2d(P), k=4)
+                    ww = 1.0 / np.maximum(dd, 1e-5) ** 2
+                    n_ = (_vn[jj] * ww[..., None]).sum(1)
+                    return n_ / np.maximum(np.linalg.norm(n_, axis=1, keepdims=True), 1e-9)
             if o.get("contact_dump"):  # inputs for tuning the seat offline
                 import pickle
                 pickle.dump({"names": [M_["name"] for M_ in G["meshes"]], "Xr": Xr.copy(), "tris": tris, "Xf": Xf, "pid": pid, "bVp": bVp, "thick": thick,
@@ -594,13 +613,16 @@ def drape(job, out, log, **opts):
                 for r in rigid:
                     groups.setdefault(r[5], []).append(r)  # a strip of pencils rests as one bundle
                 for gk, rs in groups.items():  # each tool / button rests ON the cloth it isn't tucked under
-                    up_, tl_ = contact.rest(Xr, nf, thick, [r[1] for r in rs], [~r[2] for r in rs], rs[0][4])
+                    up_, tl_ = contact.rest(Xr, nfc, thick, [r[1] for r in rs], [~r[2] for r in rs], rs[0][4])
                     for r in rs:
                         hw_items[r[3]]["V"] = np.asarray(r[1].vertices).copy()
                     if up_ > 1e-5:
                         log("rest", part=gk, lift_mm=round(up_ * 1000, 2), tilt_deg=round(float(np.degrees(tl_)), 2))
-                contact.seat(Xr, tris, nf, thick, [r[1] for r in rigid], [r[2] for r in rigid], log=log)
-            rep = contact.clip_report(Xr, tris, nf, thick, [r[1] for r in rigid], [r[0] for r in rigid],
+                contact.seat(Xr, tris, nfc, thick, [r[1] for r in rigid], [r[2] for r in rigid], log=log,
+                             iters=int(o.get("seat_iters", 24)), radius=float(o.get("seat_radius_mm", 5.5)) / 1000.0)
+            if o.get("crisp_edges", True):
+                _crisp_edges(Xr, G, float(o.get("crisp_min_stiff", 20.0)), log)
+            rep = contact.clip_report(Xr, tris, nfc, thick, [r[1] for r in rigid], [r[0] for r in rigid],
                                       tol=float(o.get("clip_tol_mm", 0.5)) / 1000.0)
             checks["clipping"] = rep
             log("clipping", **{k_: v_ for k_, v_ in rep.items() if k_ != "hits"}, hits=rep["hits"][:8])
@@ -847,6 +869,27 @@ def radial_hull(P, z=(0.40, 1.70), rmax=0.21, dz=0.005, dphi_deg=2.0, axis=(0.0,
     np.add.at(N, F.reshape(-1), np.repeat(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), 3, 0))
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
     return V, F, N
+
+
+def _crisp_edges(Xr, G, min_stiff=20.0, log=print, iters=12, corner_deg=25.0):
+    """A stiff piece (laser-cut heavy leather) keeps a crisp cut edge: smooth the free (unsewn) part of its outline
+    along the loop, holding corners and sewn vertices, so the drape's millimetre wobble doesn't read as soft cloth."""
+    sewn = set(np.asarray(G["pairs"]).reshape(-1).tolist()) if len(G["pairs"]) else set()
+    moved = 0
+    for M in G["meshes"]:
+        if float(M["piece"].spec.get("stiff", 1.0) or 1.0) < min_stiff or M.get("nb", 0) < 6:
+            continue
+        B = M["offset"] + np.arange(M["nb"])
+        P = Xr[B].copy()
+        a, b = P - np.roll(P, 1, 0), np.roll(P, -1, 0) - P
+        cos = (a * b).sum(1) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-12)
+        hold = (np.degrees(np.arccos(np.clip(cos, -1, 1))) > corner_deg) | np.isin(B, list(sewn))
+        Q = P.copy()
+        for _ in range(iters):
+            Q[~hold] = (0.5 * Q + 0.25 * (np.roll(Q, 1, 0) + np.roll(Q, -1, 0)))[~hold]
+        moved += int((np.linalg.norm(Q - P, axis=1) > 2e-4).sum())
+        Xr[B] = Q
+    log("crisp_edges", moved=moved)
 
 
 def _straighten(P, win=9, corner_deg=25.0):
