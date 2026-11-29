@@ -46,7 +46,10 @@ DEFAULTS = {
         "hard": ["opus", "sonnet"],
     },
     # Nothing separately billed runs until paid_enabled is switched on. Limits are checked on the host before each call.
-    "spend": {"paid_enabled": False, "daily_usd": 3.0, "monthly_usd": 30.0, "confirm_over_usd": 0.10},
+    # included_credit_usd: monthly API credit that comes with a plan, per key name, as shown in that provider's console.
+    # It is only a yardstick on the Usage screen; the limits above still apply to every paid call.
+    "spend": {"paid_enabled": False, "daily_usd": 3.0, "monthly_usd": 30.0, "confirm_over_usd": 0.10,
+              "included_credit_usd": {"ANTHROPIC_API_KEY": 0}},
     "policy": {
         "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
         "default": "gemini",         # the model selected when the app opens
@@ -177,6 +180,9 @@ def validate(cfg):
     for k in ("daily_usd", "monthly_usd", "confirm_over_usd"):
         if not (isinstance(sp.get(k), (int, float)) and sp[k] >= 0):
             bad.append(f"spend.{k} must be a number")
+    cred = sp.get("included_credit_usd", {})
+    if not (isinstance(cred, dict) and all(isinstance(v, (int, float)) and v >= 0 for v in cred.values())):
+        bad.append("spend.included_credit_usd must map key names to dollar amounts")
     pol = cfg.get("policy", {})
     if pol.get("default") not in B:
         bad.append("policy.default must name a backend")

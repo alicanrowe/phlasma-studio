@@ -106,6 +106,34 @@ class App:
                 "default": cfg["policy"].get("default"), "keys": {n: bool(self.conf.key(n)) for n in names},
                 "spend": self._spend(cfg), "stats": self.store.stats()}
 
+    def usage(self, days=30):
+        """The dashboard: one row per day for the last `days`, split by billing class, plus this month's metered spend
+        per key against any credit the plan includes. Only what went through the router is known here."""
+        cfg = self.conf.load()
+        days = max(1, min(int(days), 366))
+        today = datetime.date.today()
+        start = today - datetime.timedelta(days=days - 1)
+        blank = lambda: {"n": 0, "tok": 0, "cost": 0.0}
+        rows = {(start + datetime.timedelta(days=i)).isoformat(): {"free": blank(), "plan": blank(), "metered": blank(), "models": {}}
+                for i in range(days)}
+        since = datetime.datetime.combine(start, datetime.time()).timestamp()
+        for r in self.store.daily(since):
+            day = rows.get(r["day"])
+            if not day:
+                continue
+            cls = day[r["billing"] if r["billing"] in ("free", "plan", "metered") else "free"]
+            cls["n"] += r["n"]; cls["tok"] += r["tok"]; cls["cost"] += r["cost"]
+            day["models"][r["backend"]] = {"n": r["n"], "cost": r["cost"]}
+        month = datetime.datetime.combine(today.replace(day=1), datetime.time()).timestamp()
+        by_key = {}
+        for r in self.store.daily(month):
+            key = cfg["backends"].get(r["backend"], {}).get("key")
+            if key and r["billing"] == "metered":
+                by_key[key] = by_key.get(key, 0.0) + r["cost"]
+        credit = cfg["spend"].get("included_credit_usd", {})
+        credits = [{"key": k, "spent": by_key.get(k, 0.0), "credit": credit.get(k, 0)} for k in sorted(set(by_key) | set(credit))]
+        return {"days": [{"date": d, **v} for d, v in rows.items()], "credits": credits, "spend": self._spend(cfg), "stats": self.store.stats()}
+
     def preview(self, body):
         """What auto-routing would do with this prompt. Advice only while policy.auto is off."""
         cfg = self.conf.load()
@@ -295,6 +323,8 @@ def make_handler(app):
                     return self._json(app.state())
                 if u.path == "/api/config":
                     return self._json(app.conf.load())
+                if u.path == "/api/usage":
+                    return self._json(app.usage(q.get("days", 30)))
                 if u.path == "/api/convs":
                     return self._json(app.store.convs())
                 if u.path == "/api/conv":

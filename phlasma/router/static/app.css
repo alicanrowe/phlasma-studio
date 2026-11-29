@@ -125,3 +125,19 @@ label.check input { width: 22px; height: 22px; min-height: 0; accent-color: var(
 .rate[aria-pressed="true"] { background: var(--line); color: var(--white); border-color: var(--bone); }
 .scrollx { overflow-x: auto; }
 .tag { color: var(--slate); }
+/* Usage charts. Series colours are steps of the brand hues checked for the dark panel (free, paid API, on plan). */
+.s-free { background: #2fa79f; } .s-metered { background: #b8963e; } .s-plan { background: #5a9be0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font: 11.5px/1.4 var(--data); color: var(--bone); margin: 6px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+.chart-title { font: 500 11.5px/1 var(--data); letter-spacing: .1em; text-transform: uppercase; color: var(--white); margin: 20px 0 4px; display: flex; justify-content: space-between; }
+.chart-title span { color: var(--slate); letter-spacing: 0; text-transform: none; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--frame); }
+.bars button { flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; display: flex; flex-direction: column-reverse; gap: 2px; background: none; }
+.bars button[aria-pressed="true"] { background: var(--line); }
+.bars button div { width: 100%; min-height: 2px; }
+.axis { display: flex; justify-content: space-between; font: 10.5px/1.6 var(--data); color: var(--slate); }
+.readout { font: 11.5px/1.5 var(--data); color: var(--bone); min-height: 3em; margin-top: 4px; }
+.range { display: flex; gap: 6px; margin: 10px 0 0; }
+.range button[aria-pressed="true"] { background: var(--line); color: var(--white); border-color: var(--bone); }
+.meter { height: 8px; background: var(--line); margin: 6px 0 2px; }
+.meter div { height: 100%; background: #b8963e; }

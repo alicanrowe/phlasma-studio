@@ -304,11 +304,62 @@ $('settingsBtn').addEventListener('click', () => { $('menu').close(); openSettin
 $('savingsBtn').addEventListener('click', () => { $('menu').close(); openUsage(); });
 $('statBtn').addEventListener('click', openUsage);
 
-function openUsage() {
-  const s = S.state.stats, sp = S.state.spend, box = $('savingsBody');
+let usageDays = Number(store.get('router-usage-days')) || 30;
+async function openUsage() {
+  const box = $('savingsBody');
+  if (!$('savings').open) { box.replaceChildren(el('p', 'hint', 'Loading')); $('savings').showModal(); }
+  let u;
+  try { u = await api('/api/usage?days=' + usageDays); } catch (e) { box.replaceChildren(el('p', 'msg', e.message)); return; }
+  const sp = u.spend, s = u.stats, cents = (x) => money(x).replace(/(\.\d\d)\d+$/, '$1');
   box.replaceChildren();
-  box.append(el('div', 'big', money(sp.today).replace(/(\.\d\d)\d+$/, '$1')));
-  box.append(el('p', '', `spent today of a $${sp.daily_usd} limit. This month ${money(sp.month)} of $${sp.monthly_usd}. Paid API calls are ${sp.paid_enabled ? 'on' : 'off'}.`));
+  box.append(el('div', 'big', cents(sp.today)));
+  box.append(el('p', '', `spent today of a $${sp.daily_usd} limit. This month ${cents(sp.month)} of $${sp.monthly_usd}. Paid API calls are ${sp.paid_enabled ? 'on' : 'off'}.`));
+  for (const c of u.credits) {
+    const name = c.key === 'ANTHROPIC_API_KEY' ? 'Claude API' : c.key.replace(/_API_KEY$/, '');
+    if (c.credit > 0) {
+      const m = el('div', 'meter'), f = el('div'); f.style.width = Math.min(100, 100 * c.spent / c.credit) + '%'; m.append(f);
+      box.append(el('div', 'chart-title', `${name} this month`), m, el('p', 'hint', `${cents(c.spent)} of $${c.credit} included credit${c.spent > c.credit ? `, ${cents(c.spent - c.credit)} over` : ''}.`));
+    } else if (c.key === 'ANTHROPIC_API_KEY') {
+      box.append(el('p', 'hint', `Claude API this month: ${cents(c.spent)}. No included credit entered. If the Claude Console shows one for your plan, enter it under Settings, Spending.`));
+    }
+  }
+  const range = el('div', 'range');
+  for (const d of [7, 30, 90]) {
+    const b = btn(`${d} days`, () => { usageDays = d; store.set('router-usage-days', String(d)); openUsage(); });
+    b.setAttribute('aria-pressed', String(d === usageDays)); range.append(b);
+  }
+  box.append(range);
+  const CLS = ['free', 'metered', 'plan'], NAME = { free: 'Free', metered: 'Paid API', plan: 'On plan' };
+  const day = (d) => new Date(d.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const readout = el('div', 'readout', 'Tap a bar for that day.');
+  const show = (d, b) => {
+    box.querySelectorAll('.bars button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+    box.querySelectorAll(`.bars button[data-d="${d.date}"]`).forEach((x) => x.setAttribute('aria-pressed', 'true'));
+    const models = Object.entries(d.models).map(([id, m]) => `${label(id)} ${m.n}${m.cost > 0 ? ' (' + money(m.cost) + ')' : ''}`).join(', ');
+    readout.textContent = `${day(d)}: ${CLS.map((c) => `${NAME[c].toLowerCase()} ${d[c].n}`).join(', ')}. Spent ${money(CLS.reduce((t, c) => t + d[c].cost, 0))}.` + (models ? ` ${models}.` : '');
+  };
+  const chart = (title, value, parts, fmt) => {
+    const max = Math.max(...u.days.map((d) => parts.reduce((t, c) => t + value(d, c), 0)));
+    const head = el('div', 'chart-title', title); head.append(el('span', '', max > 0 ? `peak ${fmt(max)}` : ''));
+    box.append(head);
+    if (!(max > 0)) { box.append(el('p', 'hint', 'Nothing in this period.')); return; }
+    const bars = el('div', 'bars');
+    for (const d of u.days) {
+      const b = btn('', () => show(d)); b.dataset.d = d.date; b.setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-label', `${day(d)}: ${parts.map((c) => `${NAME[c]} ${fmt(value(d, c))}`).join(', ')}`);
+      for (const c of parts) if (value(d, c) > 0) { const seg = el('div', 's-' + c); seg.style.height = (100 * value(d, c) / max) + '%'; b.append(seg); }
+      bars.append(b);
+    }
+    const ax = el('div', 'axis'); ax.append(el('span', '', day(u.days[0])), el('span', '', day(u.days[u.days.length - 1])));
+    box.append(bars, ax);
+  };
+  const lg = el('div', 'legend');
+  for (const c of CLS) { const item = el('span'); item.append(el('i', 's-' + c), NAME[c]); lg.append(item); }
+  box.append(lg);
+  chart('Answers per day', (d, c) => d[c].n, CLS, (x) => String(x));
+  chart('Paid API spend per day', (d) => d.metered.cost, ['metered'], money);
+  box.append(readout);
+  box.append(el('div', 'chart-title', 'By model, all time'));
   const wrap = el('div', 'scrollx'), t = el('table'), head = el('tr');
   for (const h of ['Model', 'Answers', 'OK', 'Redone', 'Bad', 'Spent', '$ per OK']) head.append(el('th', '', h));
   t.append(head);
@@ -319,7 +370,7 @@ function openUsage() {
   }
   wrap.append(t); box.append(wrap);
   box.append(el('p', 'hint', `An answer counts as OK unless it was rated Bad, redone on another model, or failed. "$ per OK" is the figure auto-routing will be judged on. Against sending the OK answers to ${label(S.state.baseline)}, the estimate is ${money(s.saved)} saved.`));
-  $('savings').showModal();
+  box.append(el('p', 'hint', 'This screen counts only prompts sent through the router. Usage in the Claude apps and Claude Code is not visible here.'));
 }
 
 // ---- settings --------------------------------------------------------------------------------------------------
@@ -384,6 +435,7 @@ async function fillSettings() {
     eps.append(box);
   }
   $('paidOn').checked = !!CFG.spend.paid_enabled;
+  $('capCredit').value = (CFG.spend.included_credit_usd || {}).ANTHROPIC_API_KEY || 0;
   $('capDay').value = CFG.spend.daily_usd; $('capMonth').value = CFG.spend.monthly_usd; $('capAsk').value = CFG.spend.confirm_over_usd;
   $('autoOn').checked = !!CFG.policy.auto;
   $('thMedium').value = CFG.policy.thresholds.medium; $('thHard').value = CFG.policy.thresholds.hard;
@@ -391,7 +443,7 @@ async function fillSettings() {
   $('cfgJson').value = JSON.stringify(CFG, null, 1);
 }
 $('saveSpend').addEventListener('click', () => {
-  CFG.spend = { paid_enabled: $('paidOn').checked, daily_usd: Number($('capDay').value), monthly_usd: Number($('capMonth').value), confirm_over_usd: Number($('capAsk').value) };
+  CFG.spend = { included_credit_usd: { ...(CFG.spend.included_credit_usd || {}), ANTHROPIC_API_KEY: Number($('capCredit').value) }, paid_enabled: $('paidOn').checked, daily_usd: Number($('capDay').value), monthly_usd: Number($('capMonth').value), confirm_over_usd: Number($('capAsk').value) };
   saveCfg();
 });
 $('saveRouting').addEventListener('click', () => {

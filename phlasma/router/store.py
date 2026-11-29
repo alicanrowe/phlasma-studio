@@ -58,6 +58,12 @@ class Store:
     def spent_since(self, ts):
         return self._q("select coalesce(sum(cost),0) s from msg where role='assistant' and ts>=?", (ts,))[0]["s"]
 
+    def daily(self, since):
+        """Finished answers per local day, billing class and backend, from `since` (a timestamp) on."""
+        return self._q("select date(ts,'unixepoch','localtime') day, coalesce(billing,'free') billing, backend, count(*) n, "
+                       "sum(coalesce(tok_in,0)+coalesce(tok_out,0)) tok, sum(coalesce(cost,0)) cost "
+                       "from msg where role='assistant' and status!='running' and ts>=? group by day, billing, backend", (since,))
+
     def supersede(self, mid):
         """A redo on a stronger model replaces this answer: it stays in the ledger as pure cost."""
         self._x("update msg set superseded=1 where id=? and role='assistant'", (mid,))

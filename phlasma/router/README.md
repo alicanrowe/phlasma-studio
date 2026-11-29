@@ -39,6 +39,12 @@ Manual by default: a chip row, and the last choice is remembered. `/opus ...` (a
 keyboard. **Redo on...** reruns a prompt on another model and marks the first answer as redone. **Good / Bad** rates
 an answer. The Usage sheet shows, per model, answers, OK, redone, bad, spend and **cost per OK answer**.
 
+The same sheet is the usage and spend dashboard: today and this month against the limits, this month's Claude API
+spend against the credit your plan includes (enter the amount from the Claude Console under Settings, Spending),
+and answers per day and paid spend per day over 7, 30 or 90 days, split into free, paid API and on-plan. Tap a
+day for its breakdown. It counts only what went through the router; usage in the Claude apps and Claude Code is
+not visible to it.
+
 Auto-routing exists (`policy.py`: weighted rules score a prompt into easy / medium / hard, each tier an ordered list
 of backends) but is **off**. While it is off every answer still records what Auto would have picked, so its picks can
 be compared with real outcomes before anyone trusts it. It should be turned on only when cost per OK answer says it
@@ -52,7 +58,7 @@ comes back. After a host restart, an unfinished answer keeps its partial text an
 
 ## Checked and not checked (29 Nov 2026)
 
-Checked: 17 tests (manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
+Checked: 18 tests (usage dashboard, manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
 cost per OK, disconnect and re-attach, restart, auth, keys never returned); a live answer from the Gemini API free
 tier; the phone layout at iPhone 14 size in headless Chromium including a reload in the middle of an answer; the
 Claude API path up to Anthropic rejecting a bad key.

@@ -208,3 +208,22 @@ def test_restart_marks_unfinished_answers(router):
     mid = app.store.add(conv, "assistant", "partial", backend="tower", status="running")
     App(call.tmp)                                                   # the host restarts
     assert app.store.message(mid)["status"] == "interrupted" and app.store.message(mid)["content"] == "partial"
+
+
+def test_usage_dashboard(router):
+    import time
+    call, app = router
+    set_cfg(app, lambda c: (c["spend"].update(paid_enabled=True), c["spend"]["included_credit_usd"].update(TEST_KEY=5),
+                            c["backends"]["sonnet"].update(key="TEST_KEY")))
+    call("/api/keys", {"TEST_KEY": "x"})
+    call("/api/send", {"prompt": "summarize this"})
+    paid = call("/api/send", {"prompt": "hi", "backend": "sonnet"})[-1]["msg"]
+    old = app.store.add(paid["conv"], "assistant", "old", backend="tower", billing="free", tok_in=10, tok_out=10, cost=0, status="done")
+    app.store.update(old, ts=time.time() - 3 * 86400)
+    u = call("/api/usage?days=7")
+    assert len(u["days"]) == 7 and u["days"][-1]["free"]["n"] == 1 and u["days"][-1]["metered"]["n"] == 1
+    assert u["days"][-1]["metered"]["cost"] == pytest.approx(paid["cost"]) and u["days"][-4]["free"]["n"] == 1
+    assert u["days"][-1]["models"]["sonnet"]["n"] == 1 and sum(d["free"]["n"] for d in u["days"]) == 2
+    cred = {c["key"]: c for c in u["credits"]}
+    assert cred["TEST_KEY"]["credit"] == 5 and cred["TEST_KEY"]["spent"] == pytest.approx(paid["cost"])
+    assert cred["ANTHROPIC_API_KEY"] == {"key": "ANTHROPIC_API_KEY", "spent": 0.0, "credit": 0}
