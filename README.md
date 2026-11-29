@@ -26,6 +26,28 @@ Pattern job (the same JSON the CLO pipeline used: pieces as 2D outlines in mm, s
 Every run writes `run.json` with checks: `seams_closed` (seam gap p95), `no_penetration` (cloth inside the body),
 `stretch` (edge strain p95), plus timings per stage.
 
+## Gloves and the hand form (`garment glove`)
+The mannequin stops at the wrist, so gloves get their own form and verb:
+- **hand.py** builds a parametric left or right hand as a smooth implicit solid (hand frame in mm: x across with the
+  thumb on -x, y up the fingers from the index/middle web, +z out of the palm). `length` and `circ` scale it (default
+  190 / 216 mm), `thumb_radial` / `thumb_palmar` pose the thumb. `measures()` returns the girths, web heights and
+  fingertip positions that the fit report uses; `on_mannequin()` places it at the mannequin's wrist.
+- **glove.py** takes a normal pattern job whose pieces sit on their stitch lines in the hand frame (palm, back,
+  fourchettes, cuffs). It sandwiches the hand between palm and back, bends the fourchettes into the finger gaps, sews
+  with the hand shrunk by 8 mm, lets the hand grow back to size, then seats the glove under light gravity. Collision
+  is against the sampled distance field, so a full 2 mm run is about 3.5 min on CPU.
+- **glove_scene.py** builds what the camera sees: leather with thickness, raised outseams with a dark cut edge, saddle
+  stitches through the job's real laser holes, engraving and tags, in the one white studio.
+
+`run.json` adds `fit` (per finger: tip room and girth ease; knuckles; wrist opening against what the hand needs to get
+in; strain per piece) and the `clipping` gate (leather inside the form, leather inside leather). Job extras:
+`hand`, `holes`, `engrave`, `tag`, `tones`, `sim`. Useful options: `--set from_state=run/glove_state.npz` re-renders a
+finished drape, `--set render=false` gives the fit report only, `--set h=0.004 --set hand_res=2` is a 20 s preview.
+
+```
+phlasma garment glove examples/garment/glove_L.json --out out/glove --json
+```
+
 ## Hardware and contents in a job
 - `buttons`: parts that sit on the leather (buckles, tags, tabs): a box or disc on the cloth normal, world-up aligned.
 - `inserts`: hardware that lives inside the leather (`kind`: magnet | stiffener | weight; `d` and `h` in m; `ring`:
