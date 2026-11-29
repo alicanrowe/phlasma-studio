@@ -1,0 +1,174 @@
+"""Backends. Each one is a generator: yields ("d", text) pieces, then one ("done", {"in", "out", "model"}).
+Raise BackendError(msg, retryable) and the server moves to the next backend in the chain if nothing was sent yet."""
+import json, shutil, subprocess, time, urllib.error, urllib.request
+
+from .policy import est_tokens
+
+# Models where a safety decline can be rescued by another Claude model inside the same call.
+_FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2")
+_health = {}   # base_url -> (time, ok, why)
+
+
+class BackendError(Exception):
+    def __init__(self, msg, retryable=True):
+        super().__init__(msg)
+        self.retryable = retryable
+
+
+def _http(url, key=None, body=None, timeout=600):
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "phlasma-router"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        detail = e.read(600).decode("utf-8", "replace")
+        raise BackendError(f"HTTP {e.code}: {detail}", retryable=e.code in (408, 409, 429) or e.code >= 500 or e.code in (401, 403, 404))
+    except (urllib.error.URLError, OSError) as e:
+        raise BackendError(f"cannot reach {url.split('/')[2]}: {getattr(e, 'reason', e)}")
+
+
+def reachable(base_url, key=None, ttl=20):
+    """Is a local endpoint up right now? One short GET /models, cached for ttl seconds."""
+    hit = _health.get(base_url)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1], hit[2]
+    try:
+        _http(base_url.rstrip("/") + "/models", key, timeout=1.5).read(1)
+        res = (True, "")
+    except BackendError as e:
+        res = (False, "not reachable" if "cannot reach" in str(e) else str(e)[:80])
+    _health[base_url] = (time.time(), *res)
+    return res
+
+
+def list_models(b, key):
+    if b["kind"] == "anthropic":
+        import anthropic
+        return [m.id for m in anthropic.Anthropic(api_key=key).models.list(limit=100)]
+    if b["kind"] == "openai":
+        data = json.load(_http(b["base_url"].rstrip("/") + "/models", key, timeout=10))
+        return sorted(m["id"].removeprefix("models/") for m in data.get("data", []))
+    return []
+
+
+def stream_openai(b, key, system, messages):
+    """Any OpenAI-compatible chat endpoint: Ollama or vLLM on the tower and the Spark, OpenAI, Gemini."""
+    msgs = ([{"role": "system", "content": system}] if system else []) + messages
+    body = {"model": b["model"], "messages": msgs, "stream": True, "stream_options": {"include_usage": True}}
+    body.update(b.get("extra", {}))
+    resp = _http(b["base_url"].rstrip("/") + "/chat/completions", key, body, timeout=b.get("timeout_s", 600))
+    usage, model, text = {}, b["model"], []
+    for raw in resp:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        try:
+            ev = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("error"):
+            raise BackendError(str(ev["error"])[:400])
+        usage = ev.get("usage") or usage
+        model = ev.get("model") or model
+        for ch in ev.get("choices") or []:
+            piece = (ch.get("delta") or {}).get("content")
+            if piece:
+                text.append(piece)
+                yield "d", piece
+    yield "done", {
+        "in": usage.get("prompt_tokens") or sum(est_tokens(m["content"]) for m in msgs),
+        "out": usage.get("completion_tokens") or est_tokens("".join(text)),
+        "model": model, "estimated": not usage,
+    }
+
+
+def stream_anthropic(b, key, system, messages):
+    import anthropic
+    client = anthropic.Anthropic(api_key=key)
+    kw = {"model": b["model"], "max_tokens": b.get("max_tokens", 64000), "messages": messages}
+    if system:
+        kw["system"] = system
+    if b.get("effort"):
+        kw["output_config"] = {"effort": b["effort"]}
+    try:
+        if b["model"] in _FALLBACK_MODELS:
+            mgr = client.beta.messages.stream(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+        else:
+            mgr = client.messages.stream(**kw)
+        with mgr as stream:
+            for piece in stream.text_stream:
+                yield "d", piece
+            final = stream.get_final_message()
+    except anthropic.AuthenticationError:
+        raise BackendError("Anthropic rejected the API key")
+    except anthropic.RateLimitError:
+        raise BackendError("Anthropic rate limit")
+    except anthropic.APIStatusError as e:
+        raise BackendError(f"Anthropic {e.status_code}: {e.message}", retryable=e.status_code >= 500)
+    except anthropic.APIConnectionError:
+        raise BackendError("cannot reach api.anthropic.com")
+    if final.stop_reason == "refusal":
+        yield "d", "\n\n[The model declined this request.]"
+    elif final.stop_reason == "max_tokens":
+        yield "d", "\n\n[Cut off at the output limit.]"
+    u = final.usage
+    tokens_in = u.input_tokens + (getattr(u, "cache_read_input_tokens", 0) or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+    yield "done", {"in": tokens_in, "out": u.output_tokens, "model": final.model}
+
+
+def stream_command(b, key, system, messages):
+    """A command-line tool on the host (Codex CLI). The conversation goes in as one argument; no shell is involved."""
+    argv = list(b["argv"])
+    if not shutil.which(argv[0]):
+        raise BackendError(f"{argv[0]} is not installed on the router's machine")
+    parts = ([system] if system else []) + [m["content"] if len(messages) == 1 else f"{m['role'].upper()}: {m['content']}" for m in messages]
+    prompt = "\n\n".join(parts)
+    try:
+        p = subprocess.run(argv + [prompt], capture_output=True, text=True, timeout=b.get("timeout_s", 600), stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise BackendError(f"{argv[0]} timed out")
+    if p.returncode != 0:
+        raise BackendError(f"{argv[0]} exit {p.returncode}: {p.stderr.strip()[-300:]}")
+    out = p.stdout.strip()
+    yield "d", out
+    yield "done", {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv[0], "estimated": True}
+
+
+def stream_mock(b, key, system, messages):
+    """Offline stand-in for tests and for looking at the app before any key is set."""
+    if b.get("fail"):
+        raise BackendError(b["fail"])
+    text = f"[{b.get('label', 'mock')}] " + messages[-1]["content"][:200]
+    for i in range(0, len(text), 16):
+        yield "d", text[i:i + 16]
+    yield "done", {"in": sum(est_tokens(m["content"]) for m in messages), "out": est_tokens(text), "model": b.get("model", "mock"), "estimated": True}
+
+
+STREAMS = {"openai": stream_openai, "anthropic": stream_anthropic, "command": stream_command, "mock": stream_mock}
+
+
+def ready(bid, b, key, need_tokens=0):
+    """(ok, why_not) for one backend: set up, within its input limit, and reachable if it is a local machine."""
+    if b.get("enabled") is False:
+        return False, "switched off"
+    kind = b["kind"]
+    if kind == "command":
+        return (True, "") if shutil.which(b["argv"][0]) else (False, f"{b['argv'][0]} not installed")
+    if kind == "mock":
+        return True, ""
+    if kind == "openai" and not b.get("base_url"):
+        return False, "no address set"
+    if not b.get("model"):
+        return False, "no model set"
+    if b.get("key") and not key:
+        return False, "no key"
+    if b.get("max_input_tokens") and need_tokens > b["max_input_tokens"]:
+        return False, f"prompt over {b['max_input_tokens']} tokens"
+    if kind == "openai" and b.get("local"):
+        return reachable(b["base_url"], key)
+    return True, ""

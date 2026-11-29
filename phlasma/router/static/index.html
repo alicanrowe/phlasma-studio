@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#090c0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Router">
+<title>PHLASMA Router</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">PHLASMA <span>Router</span></div>
+  <button id="statBtn" class="stat" type="button" aria-label="Savings">SAVED EST. <b id="statSaved">$0.00</b></button>
+</header>
+
+<main id="thread" aria-live="polite"></main>
+
+<footer class="dock">
+  <div id="preview" class="preview">&nbsp;</div>
+  <div id="chips" class="chips" role="radiogroup" aria-label="Model"></div>
+  <form id="composer" class="composer">
+    <button id="menuBtn" class="sq" type="button" aria-label="History and settings">&#9776;</button>
+    <textarea id="prompt" rows="1" placeholder="Prompt" aria-label="Prompt" autocomplete="off"></textarea>
+    <button id="sendBtn" class="send" type="submit">Send</button>
+  </form>
+</footer>
+
+<dialog id="menu" class="sheet" closedby="any">
+  <div class="sheet-head"><span>History</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div class="row3">
+    <button type="button" id="newBtn">New prompt</button>
+    <button type="button" id="settingsBtn">Settings</button>
+    <button type="button" id="savingsBtn">Savings</button>
+  </div>
+  <div id="convs" class="list"></div>
+</dialog>
+
+<dialog id="settings" class="sheet" closedby="any">
+  <div class="sheet-head"><span>Settings</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div class="scroll">
+    <h2>Keys</h2>
+    <p class="hint">Paste a key and save. Keys stay on the machine that runs the router and are never shown again.</p>
+    <div id="keys"></div>
+    <h2>Your machines</h2>
+    <p class="hint">Address of an OpenAI-compatible server, for example http://tower:11434/v1 for Ollama.</p>
+    <div id="endpoints"></div>
+    <h2>Routing</h2>
+    <p class="hint">A prompt scores points from the rules below. Under the first number it goes to the free and cheap models, from the second number up it goes to the strongest.</p>
+    <div class="grid2">
+      <label>Medium from <input id="thMedium" type="number" inputmode="numeric" step="1"></label>
+      <label>Hard from <input id="thHard" type="number" inputmode="numeric" step="1"></label>
+    </div>
+    <label class="block">Savings measured against <select id="baseline"></select></label>
+    <button type="button" id="saveRouting">Save routing</button>
+    <details>
+      <summary>All settings (JSON)</summary>
+      <p class="hint">Backends, prices, tier order and every rule. Saved as a whole.</p>
+      <textarea id="cfgJson" spellcheck="false" rows="14"></textarea>
+      <button type="button" id="saveJson">Save JSON</button>
+    </details>
+    <p id="settingsMsg" class="msg" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="savings" class="sheet" closedby="any">
+  <div class="sheet-head"><span>Savings</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div id="savingsBody" class="scroll"></div>
+</dialog>
+
+<dialog id="codeDlg" class="sheet" closedby="none">
+  <div class="sheet-head"><span>Access code</span></div>
+  <form id="codeForm" class="scroll">
+    <p class="hint">The router prints an access code when it starts. Enter it once on this device.</p>
+    <input id="codeInput" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <button type="submit">Unlock</button>
+    <p id="codeMsg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<script src="app.js" defer></script>
+</body>
+</html>

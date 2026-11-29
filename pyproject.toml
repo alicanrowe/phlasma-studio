@@ -10,6 +10,7 @@ render = ["bpy"]
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]  # hardware MIDI ports; no Windows wheel for Python 3.13, so optional
+router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
 cad = ["build123d", "manifold3d", "ezdxf", "numba", "fast-simplification", "rtree"]
 
 [project.scripts]
@@ -17,3 +18,6 @@ phlasma = "phlasma.core.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["phlasma*"]
+
+[tool.setuptools.package-data]
+"phlasma.router" = ["static/*"]
