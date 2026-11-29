@@ -142,6 +142,67 @@ def _add_curve(bpy, it):
     return ob
 
 
+def _resnap(bpy, items, obs, log=print):
+    """Curves that carry "surf_lift" (stitch rows, seam ridges) are put back on the surface Blender actually renders:
+    the subdivided, solidified hide. Snapping to a numpy stand-in for subsurf left them up to ~1 mm off, enough to
+    sink a 0.45 mm stitch in places and float it in others. A short polyline (one stitch dash) moves as one piece."""
+    from mathutils.bvhtree import BVHTree
+    from scipy.spatial import cKDTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    grp = lambda nm: nm.rsplit(":", 1)[0] if ":" in nm else ""  # layered fits: "<garment>:<item>", own hide only
+    geo = {}
+    for ob, it in zip(obs, items):
+        nm = str(it.get("name", "")) if isinstance(it, dict) else ""
+        if ob is None or not nm.split(":")[-1].startswith("garment"):
+            continue
+        vs, ps = geo.setdefault(grp(nm), ([], []))
+        eo = ob.evaluated_get(dg)
+        me = eo.to_mesh()
+        o = len(vs)
+        vs += [tuple(eo.matrix_world @ v.co) for v in me.vertices]
+        ps += [tuple(i + o for i in p_.vertices) for p_ in me.polygons]
+        eo.to_mesh_clear()
+    body = [it for it in items if isinstance(it, dict) and it.get("name") == "mannequin" and "V" in it]
+    if not geo or not body:
+        return
+    bvhs = {g: BVHTree.FromPolygons(vs, ps) for g, (vs, ps) in geo.items() if ps}
+    bt, bV = cKDTree(np.asarray(body[0]["V"])), np.asarray(body[0]["V"])
+    n_moved = 0
+    for it in items:
+        if not (isinstance(it, dict) and it.get("surf_lift") and "curve" in it):
+            continue
+        bvh = bvhs.get(grp(str(it.get("name", ""))))
+        if bvh is None:
+            continue
+        lift = float(it["surf_lift"])
+        polys = it["curve"] if isinstance(it["curve"], (list, tuple)) else [it["curve"]]
+        out = []
+        for P in polys:
+            P = np.asarray(P, float)
+            Q = P.copy()
+            ok = np.zeros(len(P), bool)
+            for k, q in enumerate(P):
+                loc, nrm, _, dist = bvh.find_nearest(tuple(q), 0.004)
+                if loc is None:
+                    continue
+                loc, nrm = np.array(loc), np.array(nrm)
+                away = loc - bV[bt.query(loc)[1]]
+                if nrm @ away < 0:
+                    nrm = -nrm
+                # in and out only, along the normal: a nearest-point snap slid rows sideways into the CF weld groove
+                hit, _, _, _ = bvh.ray_cast(tuple(q + nrm * 0.004), tuple(-nrm), 0.008)
+                if hit is None:
+                    continue
+                Q[k] = np.array(hit) + nrm * lift
+                ok[k] = True
+            if len(P) <= 6 and ok.any():
+                Q = P + np.median((Q - P)[ok], axis=0)
+            n_moved += int(ok.sum())
+            out.append(Q)
+        it["curve"] = out if isinstance(it["curve"], (list, tuple)) else out[0]
+    log("resnap", points=n_moved)
+
+
 def _add_mesh(bpy, it):
     if isinstance(it, dict) and "curve" in it:
         return _add_curve(bpy, it)
@@ -250,7 +311,10 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
         sc.view_settings.look = "AgX - Base Contrast"
     except TypeError:
         pass
-    obs = [_add_mesh(bpy, it) for it in items]
+    obs = [None if (isinstance(it, dict) and "curve" in it) else _add_mesh(bpy, it) for it in items]
+    if any(isinstance(it, dict) and it.get("surf_lift") for it in items):
+        _resnap(bpy, items, obs, log)
+    obs = [ob if ob is not None else _add_curve(bpy, it) for ob, it in zip(obs, items)]
     allV = np.vstack([np.asarray(it["V"] if isinstance(it, dict) else it.vertices) for it in items
                       if not (isinstance(it, dict) and (it.get("frame") is False or "curve" in it))])
     lo, hi = allV.min(0), allV.max(0)
