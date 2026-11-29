@@ -428,7 +428,7 @@ def build_items(job, G, Xf, uv, tris, pid, bV, bF, t, o, log):
     return items, Xr, Nr, rep
 
 
-VIEW_AZ = {"front": 180.0, "back": 0.0, "34": 214.0, "back34": 34.0, "side": 270.0}
+VIEW_AZ = {"front": 180.0, "back": 0.0, "34": 232.0, "back34": 34.0, "side": 270.0}
 
 
 def render_studio(items, out, o, log, prefix="glove"):

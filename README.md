@@ -34,7 +34,9 @@ The mannequin stops at the wrist, so gloves get their own form and verb:
   fingertip positions that the fit report uses; `on_mannequin()` places it at the mannequin's wrist.
 - **glove.py** takes a normal pattern job whose pieces sit on their stitch lines in the hand frame (palm, back,
   fourchettes, cuffs). It sandwiches the hand between palm and back, bends the fourchettes into the finger gaps, sews
-  with the hand shrunk by 8 mm, lets the hand grow back to size, then seats the glove under light gravity. Collision
+  with the hand shrunk by 8 mm, lets the hand grow back to size, then seats the glove under light gravity. Defaults are
+  stiff 1.9 mm veg-tan (`bend_rel` 0.2; raise it for softer leather). Before the gate a separation pass pushes apart any
+  two layers that ended closer than one thickness (the tight fold between two fingers). Collision
   is against the sampled distance field, so a full 2 mm run is about 3.5 min on CPU.
 - **glove_scene.py** builds what the camera sees: leather with thickness, raised outseams with a dark cut edge, saddle
   stitches through the job's real laser holes, engraving and tags, in the one white studio.
