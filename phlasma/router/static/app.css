@@ -114,3 +114,14 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
 .big { font: 800 40px/1 var(--display); letter-spacing: -.02em; color: var(--white); margin: 14px 0 4px; }
 .big + p { color: var(--slate); margin: 0 0 14px; font-size: 13px; }
 @media (prefers-reduced-motion: no-preference) { .wait::after { content: ' ...'; } }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--bone); font-size: 13px; }
+label.check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--green); flex: none; }
+.hint code { font: 12px/1.4 var(--data); color: var(--bone); overflow-wrap: anywhere; }
+.confirm { border: 1px solid var(--gold); padding: 10px; margin-top: 10px; display: grid; gap: 8px; color: var(--bone); font-size: 14px; }
+.confirm .row { display: flex; gap: 6px; }
+.confirm .go { background: var(--green); border-color: var(--green); color: var(--white); }
+.pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rate[aria-pressed="true"] { background: var(--line); color: var(--white); border-color: var(--bone); }
+.scrollx { overflow-x: auto; }
+.tag { color: var(--slate); }

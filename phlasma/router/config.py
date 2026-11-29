@@ -5,30 +5,39 @@ from pathlib import Path
 
 _lock = threading.Lock()
 
-# Prices are US dollars per 1M tokens (input, output). None = unknown: shown as "unpriced", counted as 0.
+# Prices are US dollars per 1M tokens (input, output). A metered backend with no price cannot run: every paid call
+# has to be attributable. billing: free (your own hardware or a free tier), plan (a subscription's command-line tool,
+# draws that plan's limits, no per-call charge), metered (separately billed API).
 DEFAULTS = {
     "version": 1,
     "system": "",
     "backends": {
         "tower": {"kind": "openai", "label": "Tower 4090", "base_url": "", "model": "", "key": None,
-                  "local": True, "price": [0, 0], "max_input_tokens": 6000},
+                  "local": True, "billing": "free", "price": [0, 0], "max_input_tokens": 6000},
         "spark": {"kind": "openai", "label": "DGX Spark", "base_url": "", "model": "", "key": None,
-                  "local": True, "price": [0, 0], "max_input_tokens": 24000},
+                  "local": True, "billing": "free", "price": [0, 0], "max_input_tokens": 24000},
         "gemini": {"kind": "openai", "label": "Gemini Flash Lite",
                    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-                   "model": "gemini-flash-lite-latest", "key": "GEMINI_API_KEY", "price": [0, 0],
-                   "note": "price 0 assumes the free tier; set the real price if the key is on a paid plan"},
+                   "model": "gemini-flash-lite-latest", "key": "GEMINI_API_KEY", "billing": "free", "price": [0, 0],
+                   "note": "free tier key. If billing is ever enabled on the key, set billing to metered and a price"},
         "haiku": {"kind": "anthropic", "label": "Claude Haiku 5.5", "model": "claude-haiku-5-5",
-                  "key": "ANTHROPIC_API_KEY", "effort": "low", "price": [0.10, 0.50]},
+                  "key": "ANTHROPIC_API_KEY", "effort": "low", "billing": "metered", "price": [0.10, 0.50], "max_tokens": 4000},
         "sonnet": {"kind": "anthropic", "label": "Claude Sonnet 5.5", "model": "claude-sonnet-5-5",
-                   "key": "ANTHROPIC_API_KEY", "effort": "medium", "price": [2.00, 10.00]},
+                   "key": "ANTHROPIC_API_KEY", "effort": "medium", "billing": "metered", "price": [2.00, 10.00], "max_tokens": 8000},
         "opus": {"kind": "anthropic", "label": "Claude Opus 5.5", "model": "claude-opus-5-5",
-                 "key": "ANTHROPIC_API_KEY", "effort": "high", "price": [4.00, 20.00]},
+                 "key": "ANTHROPIC_API_KEY", "effort": "high", "billing": "metered", "price": [4.00, 20.00], "max_tokens": 16000},
         "openai": {"kind": "openai", "label": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "",
-                   "key": "OPENAI_API_KEY", "price": None},
-        "codex": {"kind": "command", "label": "Codex CLI", "argv": ["codex", "exec", "--skip-git-repo-check"],
-                  "enabled": False, "price": [0, 0], "timeout_s": 600,
-                  "note": "runs the Codex CLI on the machine that hosts the router, with its ChatGPT login"},
+                   "key": "OPENAI_API_KEY", "billing": "metered", "price": None, "max_tokens": 8000},
+        # Subscription command-line tools, run on the router's host with the login already on that machine.
+        "claude_code": {"kind": "command", "label": "Claude (plan)", "argv": ["claude", "-p", "--output-format", "json"],
+                        "parse": "claude-json", "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
+                        "note": "Claude Code print mode with the Claude plan signed in on the host; draws the plan's limits"},
+        "codex": {"kind": "command", "label": "Codex (ChatGPT plan)", "argv": ["codex", "exec", "--skip-git-repo-check", "--ephemeral"],
+                  "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
+                  "note": "Codex CLI with the ChatGPT login on the host; read-only sandbox by default"},
+        "gemini_cli": {"kind": "command", "label": "Gemini CLI", "argv": ["gemini", "-p"],
+                       "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 600,
+                       "note": "Gemini CLI with the Google login on the host"},
     },
     # Each tier is tried left to right; the first backend that is set up and reachable takes the prompt.
     "tiers": {
@@ -36,7 +45,11 @@ DEFAULTS = {
         "medium": ["sonnet", "openai", "haiku"],
         "hard": ["opus", "sonnet"],
     },
+    # Nothing separately billed runs until paid_enabled is switched on. Limits are checked on the host before each call.
+    "spend": {"paid_enabled": False, "daily_usd": 3.0, "monthly_usd": 30.0, "confirm_over_usd": 0.10},
     "policy": {
+        "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
+        "default": "gemini",         # the model selected when the app opens
         "baseline": "opus",          # savings are measured against sending everything here
         "thresholds": {"medium": 2, "hard": 5},   # score >= value moves the prompt up a tier
         "sticky": True,              # a follow-up stays on the backend that answered the turn before
@@ -150,6 +163,8 @@ def validate(cfg):
         if b.get("kind") not in ("openai", "anthropic", "command", "mock"):
             bad.append(f"backend {bid}: unknown kind {b.get('kind')!r}")
         p = b.get("price")
+        if b.get("billing", "metered") not in ("free", "plan", "metered"):
+            bad.append(f"backend {bid}: billing must be free, plan or metered")
         if p is not None and not (isinstance(p, list) and len(p) == 2 and all(isinstance(x, (int, float)) and x >= 0 for x in p)):
             bad.append(f"backend {bid}: price must be [input, output] dollars per 1M tokens, or null")
     for tier in ("easy", "medium", "hard"):
@@ -158,7 +173,13 @@ def validate(cfg):
             bad.append(f"tier {tier} needs at least one backend")
             continue
         bad += [f"tier {tier}: unknown backend {x!r}" for x in chain if x not in B]
+    sp = cfg.get("spend", {})
+    for k in ("daily_usd", "monthly_usd", "confirm_over_usd"):
+        if not (isinstance(sp.get(k), (int, float)) and sp[k] >= 0):
+            bad.append(f"spend.{k} must be a number")
     pol = cfg.get("policy", {})
+    if pol.get("default") not in B:
+        bad.append("policy.default must name a backend")
     if pol.get("baseline") not in B:
         bad.append("policy.baseline must name a backend")
     th = pol.get("thresholds", {})

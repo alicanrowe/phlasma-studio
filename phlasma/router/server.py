@@ -1,5 +1,8 @@
-"""The router's web server: serves the phone app and a small JSON API. Standard library only."""
-import argparse, hmac, json, mimetypes, sys, time
+"""The router's web server: serves the phone app and a small JSON API. Standard library only.
+
+A prompt becomes a job that runs in its own thread on this machine. The phone or laptop only watches it: if the
+client disconnects, the job finishes anyway, its text is saved as it arrives, and the client can re-attach."""
+import argparse, datetime, getpass, hmac, json, mimetypes, secrets, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -14,11 +17,47 @@ MAX_BODY = 2_000_000
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
+def billing(b):
+    return b.get("billing") or ("free" if b.get("price") == [0, 0] else "metered")
+
+
+class Job:
+    """One prompt being answered. Events are kept so a client can attach late or re-attach after a drop."""
+    def __init__(self, conv, mid):
+        self.id, self.conv, self.mid = secrets.token_hex(6), conv, mid
+        self.events, self.done, self.cond = [], False, threading.Condition()
+
+    def emit(self, ev):
+        with self.cond:
+            self.events.append(ev)
+            if ev["t"] in ("done", "err"):
+                self.done = True
+            self.cond.notify_all()
+
+    def follow(self, start=0):
+        i = start
+        while True:
+            with self.cond:
+                while i >= len(self.events) and not self.done:
+                    self.cond.wait(15)
+                    if i >= len(self.events) and not self.done:
+                        yield {"t": "ping"}
+                batch = self.events[i:]
+                finished = self.done
+            for ev in batch:
+                yield ev
+            i += len(batch)
+            if finished and i >= len(self.events):
+                return
+
+
 class App:
     def __init__(self, data=None):
         self.conf = Config(data)
         self.store = Store(self.conf.dir / "history.db")
+        self.store.interrupt_running()
         self.code = self.conf.access_code()
+        self.jobs = {}
 
     # ---- state -------------------------------------------------------------------------------------------------
     def _ready(self, cfg):
@@ -26,8 +65,32 @@ class App:
             b = cfg["backends"].get(bid)
             if not b:
                 return False, "unknown backend"
+            if billing(b) == "metered" and not cfg["spend"].get("paid_enabled"):
+                return False, "paid calls are off"
             return B.ready(bid, b, self.conf.key(b.get("key")), need)
         return ready
+
+    def _spend(self, cfg):
+        now = datetime.datetime.now()
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return {"today": self.store.spent_since(day.timestamp()), "month": self.store.spent_since(day.replace(day=1).timestamp()),
+                **{k: cfg["spend"][k] for k in ("paid_enabled", "daily_usd", "monthly_usd", "confirm_over_usd")}}
+
+    def _gate(self, cfg, bid, tokens_in):
+        """Money check before a separately billed call. -> None to proceed, or an err / confirm event."""
+        b = cfg["backends"][bid]
+        if billing(b) != "metered":
+            return None
+        sp = self._spend(cfg)
+        worst = P.cost(b["price"], tokens_in, b.get("max_tokens", 8000))
+        name = b.get("label", bid)
+        if sp["today"] + worst > sp["daily_usd"]:
+            return {"t": "err", "msg": f"Daily limit: ${sp['today']:.2f} spent of ${sp['daily_usd']:.2f}, and {name} could cost up to ${worst:.2f}. Raise the limit in Settings or pick a free model."}
+        if sp["month"] + worst > sp["monthly_usd"]:
+            return {"t": "err", "msg": f"Monthly limit: ${sp['month']:.2f} spent of ${sp['monthly_usd']:.2f}. Raise the limit in Settings or pick a free model."}
+        if worst > sp["confirm_over_usd"]:
+            return {"t": "confirm", "backend": bid, "worst": worst}
+        return None
 
     def state(self):
         cfg = self.conf.load()
@@ -36,89 +99,129 @@ class App:
         for bid, b in cfg["backends"].items():
             ok, why = ready(bid)
             tier = next((t for t in P.TIERS if bid in cfg["tiers"].get(t, [])), None)
-            items.append({"id": bid, "label": b.get("label", bid), "kind": b["kind"], "model": b.get("model", ""),
-                          "ready": ok, "why": why, "tier": tier, "price": b.get("price"), "local": bool(b.get("local"))})
+            items.append({"id": bid, "label": b.get("label", bid), "kind": b["kind"], "model": b.get("model", ""), "ready": ok,
+                          "why": why, "tier": tier, "price": b.get("price"), "billing": billing(b), "local": bool(b.get("local"))})
         names = sorted({b["key"] for b in cfg["backends"].values() if b.get("key")})
-        return {"backends": items, "tiers": cfg["tiers"], "baseline": cfg["policy"]["baseline"],
-                "keys": {n: bool(self.conf.key(n)) for n in names}, "stats": self.store.stats()}
+        return {"backends": items, "tiers": cfg["tiers"], "baseline": cfg["policy"]["baseline"], "auto": bool(cfg["policy"].get("auto")),
+                "default": cfg["policy"].get("default"), "keys": {n: bool(self.conf.key(n)) for n in names},
+                "spend": self._spend(cfg), "stats": self.store.stats()}
 
     def preview(self, body):
+        """What auto-routing would do with this prompt. Advice only while policy.auto is off."""
         cfg = self.conf.load()
-        forced, prompt = P.split_override(body.get("prompt", ""), cfg["backends"])
-        forced = body.get("backend") or forced
+        _, prompt = P.split_override(body.get("prompt", ""), cfg["backends"])
         hist = self.store.messages(body["conv"], live_only=True) if body.get("conv") else []
-        return P.route(prompt, cfg, self._ready(cfg), forced=forced, sticky_backend=_last_backend(hist),
+        return P.route(prompt, cfg, self._ready(cfg), sticky_backend=_last_backend(hist),
                        context_tokens=sum(P.est_tokens(m["content"]) for m in hist))
 
     # ---- sending -----------------------------------------------------------------------------------------------
-    def send(self, body, emit):
-        """Route one prompt and stream the answer through emit(dict). Saves the answer even if the phone drops."""
+    def start(self, body):
+        """Validate, route and gate one prompt. -> a running Job, or a single event dict (err / confirm)."""
         cfg = self.conf.load()
         ready = self._ready(cfg)
+        auto_on = bool(cfg["policy"].get("auto"))
         redo = self.store.message(int(body["redo_of"])) if body.get("redo_of") else None
         if redo:
             conv = redo["conv"]
             hist = self.store.messages(conv, upto=redo["id"], live_only=True)
             if not hist or hist[-1]["role"] != "user":
-                return emit({"t": "err", "msg": "nothing to redo"})
+                return {"t": "err", "msg": "nothing to redo"}
             prompt, hist, forced = hist[-1]["content"], hist[:-1], body.get("backend")
+            if not forced:
+                return {"t": "err", "msg": "pick the model to redo this on"}
         else:
             forced, prompt = P.split_override(body.get("prompt", ""), cfg["backends"])
             forced = body.get("backend") or forced
             prompt = prompt.strip()
             if not prompt:
-                return emit({"t": "err", "msg": "empty prompt"})
-            conv = body.get("conv") or self.store.new_conv(" ".join(prompt.split())[:60])
-            hist = self.store.messages(conv, live_only=True)
+                return {"t": "err", "msg": "empty prompt"}
+            if not forced and not auto_on:
+                forced = cfg["policy"]["default"]
+            conv = body.get("conv")
+            hist = self.store.messages(conv, live_only=True) if conv else []
+        hist = [m for m in hist if m["role"] == "user" or m["status"] in ("done", "interrupted")]
         ctx = sum(P.est_tokens(m["content"]) for m in hist)
-        if redo and not forced:
-            # "Stronger": start one tier above the backend that gave the answer being replaced.
-            prev = next((t for t in P.TIERS if redo["backend"] in cfg["tiers"].get(t, [])), "easy")
-            tier = P.TIERS[min(P.TIERS.index(prev) + 1, len(P.TIERS) - 1)]
-            r = P.route(prompt, cfg, ready, context_tokens=ctx)
-            chain = [b for b, _ in P.candidates(tier, cfg) if b != redo["backend"] and ready(b, r["tokens"] + ctx)[0]]
-            r.update(mode="stronger", tier=tier, chain=chain, backend=chain[0] if chain else None)
-        else:
-            r = P.route(prompt, cfg, ready, forced=forced, sticky_backend=_last_backend(hist), context_tokens=ctx)
+        r = P.route(prompt, cfg, ready, forced=forced, sticky_backend=_last_backend(hist), context_tokens=ctx)
+        # Keep what auto would have picked next to every manual choice: that is the data auto-routing gets judged on.
+        advice = P.route(prompt, cfg, lambda b, need=0: B.ready(b, cfg["backends"][b], self.conf.key(cfg["backends"][b].get("key")), need),
+                         sticky_backend=_last_backend(hist), context_tokens=ctx)
+        r["auto_pick"] = advice["backend"]
+        if redo:
+            r["mode"] = "redo"
         if not r["backend"]:
-            why = "; ".join(f"{b}: {w}" for b, w in r["skipped"]) or "no backend in the chain"
-            return emit({"t": "err", "msg": f"No model is ready for this prompt. {why}", "conv": conv if not redo else None})
+            why = "; ".join(f"{cfg['backends'].get(b, {}).get('label', b)}: {w}" for b, w in r["skipped"]) or "no backend in the chain"
+            return {"t": "err", "msg": f"Not ready. {why}"}
+        chain = [r["backend"]] if r["mode"] in ("manual", "redo") else r["chain"]
+        need = r["tokens"] + ctx
+        gate = self._gate(cfg, chain[0], need)
+        if gate and not (gate["t"] == "confirm" and body.get("confirm")):
+            return gate
+        if not conv:
+            conv = self.store.new_conv(" ".join(prompt.split())[:60])
         user_id = None if redo else self.store.add(conv, "user", prompt)
         msgs = [{"role": m["role"], "content": m["content"]} for m in hist if m["content"]] + [{"role": "user", "content": prompt}]
-        chain = [r["backend"]] if r["mode"] == "manual" else r["chain"]
-        emit({"t": "route", "conv": conv, "user_id": user_id, "route": r})
+        mid = self.store.add(conv, "assistant", "", backend=chain[0], route=r, status="running", billing=billing(cfg["backends"][chain[0]]))
+        job = Job(conv, mid)
+        self.store.update(mid, job=job.id)
+        job.redo = redo["id"] if redo else None
+        self.jobs[job.id] = job
+        job.emit({"t": "job", "id": job.id, "conv": conv, "user_id": user_id, "msg_id": mid, "route": r})
+        threading.Thread(target=self._run, args=(job, cfg, chain, msgs, r, need), daemon=True).start()
+        return job
+
+    def _run(self, job, cfg, chain, msgs, r, need):
+        try:
+            self._answer(job, cfg, chain, msgs, r, need)
+        except Exception as e:  # a bug in one backend must not leave the job hanging
+            self.store.update(job.mid, status="error", content=f"{type(e).__name__}: {e}")
+            job.emit({"t": "err", "msg": f"{type(e).__name__}: {e}"})
+        finally:
+            threading.Timer(600, self.jobs.pop, args=(job.id, None)).start()
+
+    def _answer(self, job, cfg, chain, msgs, r, need):
         for i, bid in enumerate(chain):
             b = cfg["backends"][bid]
-            text, usage, t0 = [], None, time.time()
+            if i and self._gate(cfg, bid, need):      # a fallback never spends money nobody approved
+                r["skipped"].append([bid, "needs approval or is over a limit"])
+                continue
+            text, usage, t0, saved_at = [], None, time.time(), time.time()
             try:
                 for kind, val in B.STREAMS[b["kind"]](b, self.conf.key(b.get("key")), cfg.get("system", ""), msgs):
                     if kind == "d":
                         text.append(val)
-                        emit({"t": "d", "v": val})
+                        job.emit({"t": "d", "v": val})
+                        if time.time() - saved_at > 2:
+                            self.store.update(job.mid, content="".join(text), backend=bid)
+                            saved_at = time.time()
                     else:
                         usage = val
             except B.BackendError as e:
                 if not text and e.retryable and i + 1 < len(chain):
                     r["skipped"].append([bid, str(e)[:160]])
-                    emit({"t": "fallback", "from": bid, "to": chain[i + 1], "why": str(e)[:160]})
+                    job.emit({"t": "fallback", "from": bid, "to": chain[i + 1], "why": str(e)[:160]})
                     continue
                 if not text:
-                    return emit({"t": "err", "msg": f"{b.get('label', bid)}: {e}"})
+                    msg = f"{b.get('label', bid)}: {e}"
+                    self.store.update(job.mid, status="error", content=msg, backend=bid, route=r)
+                    return job.emit({"t": "err", "msg": msg})
                 text.append(f"\n\n[Stopped early: {e}]")
-            except Exception as e:  # a bug in one backend must not take the server down
-                return emit({"t": "err", "msg": f"{b.get('label', bid)}: {type(e).__name__}: {e}"})
             answer = "".join(text)
             usage = usage or {"in": sum(P.est_tokens(m["content"]) for m in msgs), "out": P.est_tokens(answer), "model": b.get("model", bid), "estimated": True}
             r["backend"] = bid
-            base = P.cost(cfg["backends"][cfg["policy"]["baseline"]].get("price"), usage["in"], usage["out"])
-            mid = self.store.add(conv, "assistant", answer, backend=bid, model=usage["model"], route=r,
-                                 tok_in=usage["in"], tok_out=usage["out"], cost=P.cost(b.get("price"), usage["in"], usage["out"]),
-                                 baseline=base, ms=int((time.time() - t0) * 1000), estimated=int(bool(usage.get("estimated"))))
-            if redo:
-                self.store.supersede(redo["id"])
-            row = self.store.message(mid)
+            if usage.get("list_cost") is not None:
+                r["list_cost"] = usage["list_cost"]      # what a plan-covered call would have cost at API prices
+            self.store.update(job.mid, content=answer, backend=bid, model=usage["model"], route=r, tok_in=usage["in"], tok_out=usage["out"],
+                              cost=P.cost(b.get("price"), usage["in"], usage["out"]), billing=billing(b), status="done",
+                              baseline=P.cost(cfg["backends"][cfg["policy"]["baseline"]].get("price"), usage["in"], usage["out"]),
+                              ms=int((time.time() - t0) * 1000), estimated=int(bool(usage.get("estimated"))))
+            if job.redo:
+                self.store.supersede(job.redo)     # only once the replacement exists
+            row = self.store.message(job.mid)
             row["route"] = r
-            return emit({"t": "done", "msg": row, "stats": self.store.stats()})
+            return job.emit({"t": "done", "msg": row, "stats": self.store.stats(), "spend": self._spend(cfg)})
+        msg = "No model could take this. " + "; ".join(f"{b}: {w}" for b, w in r["skipped"])
+        self.store.update(job.mid, status="error", content=msg, route=r)
+        job.emit({"t": "err", "msg": msg})
 
 
 def _last_backend(hist):
@@ -167,6 +270,19 @@ def make_handler(app):
             self.end_headers()
             self.wfile.write(data)
 
+        def _stream(self, events):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            try:
+                for ev in events:
+                    self.wfile.write(json.dumps(ev, default=str).encode() + b"\n")
+                    self.wfile.flush()
+            except OSError:
+                pass    # the client went away; the job carries on without it
+
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -183,6 +299,11 @@ def make_handler(app):
                     return self._json(app.store.convs())
                 if u.path == "/api/conv":
                     return self._json(app.store.messages(int(q["id"])))
+                if u.path == "/api/job":
+                    job = app.jobs.get(q["id"])
+                    if not job:
+                        return self._json({"error": "that task is no longer running; reload the conversation"}, 404)
+                    return self._stream(job.follow(int(q.get("from", 0))))
                 if u.path == "/api/models":
                     cfg = app.conf.load()
                     b = cfg["backends"][q["backend"]]
@@ -211,9 +332,13 @@ def make_handler(app):
             try:
                 body = self._body()
                 if u.path == "/api/send":
-                    return self._stream(body)
+                    res = app.start(body)
+                    return self._stream([res] if isinstance(res, dict) else res.follow())
                 if u.path == "/api/route":
                     return self._json(app.preview(body))
+                if u.path == "/api/rate":
+                    app.store.rate(int(body["id"]), body.get("ok"))
+                    return self._json({"ok": True, "stats": app.store.stats()})
                 if u.path == "/api/config":
                     app.conf.save(body)
                     return self._json({"ok": True})
@@ -224,37 +349,36 @@ def make_handler(app):
                 return self._json({"error": str(e)}, 400)
             self._json({"error": "not found"}, 404)
 
-        def _stream(self, body):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            alive = [True]
-
-            def emit(ev):
-                if not alive[0]:
-                    return
-                try:
-                    self.wfile.write(json.dumps(ev, default=str).encode() + b"\n")
-                    self.wfile.flush()
-                except OSError:
-                    alive[0] = False   # phone went away: keep going so the answer is saved
-
-            try:
-                app.send(body, emit)
-            except Exception as e:
-                emit({"t": "err", "msg": f"{type(e).__name__}: {e}"})
-
     return H
 
 
+def keys_cli(conf, args):
+    """`keys list` and `keys set NAME`: type or paste a key at a hidden prompt on the host, so it never passes
+    through a chat, a shell history or a process list."""
+    if args[:1] == ["set"] and len(args) == 2:
+        value = getpass.getpass(f"{args[1]} (hidden, Enter to remove): ")
+        conf.set_keys({args[1]: value})
+        print(f"{args[1]} {'saved to' if value else 'removed from'} {conf.keys_path}")
+        return 0
+    if args[:1] == ["list"]:
+        for name in sorted(conf.keys()):
+            print(name, "set")
+        return 0
+    print("usage: python -m phlasma.router keys list | keys set NAME [--data DIR]")
+    return 2
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="phlasma router", description=__doc__)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ap = argparse.ArgumentParser(prog="python -m phlasma.router")
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this machine only)")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--data", default=None, help="folder for config, keys and history (default ~/.phlasma/router)")
-    a = ap.parse_args(argv)
+    a, rest = ap.parse_known_args(argv)
+    if rest[:1] == ["keys"]:
+        return keys_cli(Config(a.data), rest[1:])
+    if rest:
+        ap.error(f"unknown arguments: {rest}")
     app = App(a.data)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app))
     srv.daemon_threads = True

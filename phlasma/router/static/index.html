@@ -16,7 +16,7 @@
 <body>
 <header class="top">
   <div class="brand">PHLASMA <span>Router</span></div>
-  <button id="statBtn" class="stat" type="button" aria-label="Savings">SAVED EST. <b id="statSaved">$0.00</b></button>
+  <button id="statBtn" class="stat" type="button" aria-label="Usage and spend">SPENT TODAY <b id="statSpent">$0.00</b></button>
 </header>
 
 <main id="thread" aria-live="polite"></main>
@@ -36,7 +36,7 @@
   <div class="row3">
     <button type="button" id="newBtn">New prompt</button>
     <button type="button" id="settingsBtn">Settings</button>
-    <button type="button" id="savingsBtn">Savings</button>
+    <button type="button" id="savingsBtn">Usage</button>
   </div>
   <div id="convs" class="list"></div>
 </dialog>
@@ -45,13 +45,24 @@
   <div class="sheet-head"><span>Settings</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
   <div class="scroll">
     <h2>Keys</h2>
-    <p class="hint">Paste a key and save. Keys stay on the machine that runs the router and are never shown again.</p>
+    <p class="hint">Best set on the host: <code>python -m phlasma.router keys set NAME</code> asks at a hidden prompt. Pasting here also works; the key goes straight to the host and is never shown again.</p>
     <div id="keys"></div>
     <h2>Your machines</h2>
     <p class="hint">Address of an OpenAI-compatible server, for example http://tower:11434/v1 for Ollama.</p>
     <div id="endpoints"></div>
+    <h2>Spending</h2>
+    <p class="hint">Separately billed models stay off until you switch them on here. Limits are checked on the host before every paid call, and a call that could cost more than the last number asks first.</p>
+    <label class="check"><input id="paidOn" type="checkbox"> Allow paid API calls</label>
+    <div class="grid3">
+      <label>Daily $ <input id="capDay" type="number" inputmode="decimal" step="0.5" min="0"></label>
+      <label>Monthly $ <input id="capMonth" type="number" inputmode="decimal" step="1" min="0"></label>
+      <label>Ask over $ <input id="capAsk" type="number" inputmode="decimal" step="0.05" min="0"></label>
+    </div>
+    <button type="button" id="saveSpend">Save spending</button>
     <h2>Routing</h2>
-    <p class="hint">A prompt scores points from the rules below. Under the first number it goes to the free and cheap models, from the second number up it goes to the strongest.</p>
+    <p class="hint">You pick the model. Auto-routing is experimental and off until there are enough rated answers to judge it by cost per successful answer. While it is off, each answer still records what Auto would have picked.</p>
+    <label class="check"><input id="autoOn" type="checkbox"> Auto-routing (experimental)</label>
+    <label class="block">Model when the app opens <select id="defModel"></select></label>
     <div class="grid2">
       <label>Medium from <input id="thMedium" type="number" inputmode="numeric" step="1"></label>
       <label>Hard from <input id="thHard" type="number" inputmode="numeric" step="1"></label>
@@ -69,7 +80,7 @@
 </dialog>
 
 <dialog id="savings" class="sheet" closedby="any">
-  <div class="sheet-head"><span>Savings</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div class="sheet-head"><span>Usage</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
   <div id="savingsBody" class="scroll"></div>
 </dialog>
 

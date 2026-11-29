@@ -1,6 +1,6 @@
 """Backends. Each one is a generator: yields ("d", text) pieces, then one ("done", {"in", "out", "model"}).
 Raise BackendError(msg, retryable) and the server moves to the next backend in the chain if nothing was sent yet."""
-import json, shutil, subprocess, time, urllib.error, urllib.request
+import json, shutil, subprocess, tempfile, time, urllib.error, urllib.request
 
 from .policy import est_tokens
 
@@ -57,6 +57,8 @@ def stream_openai(b, key, system, messages):
     """Any OpenAI-compatible chat endpoint: Ollama or vLLM on the tower and the Spark, OpenAI, Gemini."""
     msgs = ([{"role": "system", "content": system}] if system else []) + messages
     body = {"model": b["model"], "messages": msgs, "stream": True, "stream_options": {"include_usage": True}}
+    if b.get("billing") == "metered":
+        body["max_completion_tokens"] = b.get("max_tokens", 8000)   # bounds the worst-case cost of one call
     body.update(b.get("extra", {}))
     resp = _http(b["base_url"].rstrip("/") + "/chat/completions", key, body, timeout=b.get("timeout_s", 600))
     usage, model, text = {}, b["model"], []
@@ -90,7 +92,7 @@ def stream_openai(b, key, system, messages):
 def stream_anthropic(b, key, system, messages):
     import anthropic
     client = anthropic.Anthropic(api_key=key)
-    kw = {"model": b["model"], "max_tokens": b.get("max_tokens", 64000), "messages": messages}
+    kw = {"model": b["model"], "max_tokens": b.get("max_tokens", 8000), "messages": messages}
     if system:
         kw["system"] = system
     if b.get("effort"):
@@ -122,21 +124,36 @@ def stream_anthropic(b, key, system, messages):
 
 
 def stream_command(b, key, system, messages):
-    """A command-line tool on the host (Codex CLI). The conversation goes in as one argument; no shell is involved."""
+    """A subscription's command-line tool on the host (Claude Code, Codex, Gemini CLI), using the login already on that
+    machine. The conversation goes in as one argument; no shell is involved. It runs in an empty scratch folder so the
+    tool has no project files to read or change."""
     argv = list(b["argv"])
     if not shutil.which(argv[0]):
         raise BackendError(f"{argv[0]} is not installed on the router's machine")
     parts = ([system] if system else []) + [m["content"] if len(messages) == 1 else f"{m['role'].upper()}: {m['content']}" for m in messages]
     prompt = "\n\n".join(parts)
     try:
-        p = subprocess.run(argv + [prompt], capture_output=True, text=True, timeout=b.get("timeout_s", 600), stdin=subprocess.DEVNULL)
+        with tempfile.TemporaryDirectory(prefix="router-cli-") as cwd:
+            p = subprocess.run(argv + [prompt], capture_output=True, text=True, timeout=b.get("timeout_s", 600),
+                               stdin=subprocess.DEVNULL, cwd=cwd)
     except subprocess.TimeoutExpired:
         raise BackendError(f"{argv[0]} timed out")
     if p.returncode != 0:
         raise BackendError(f"{argv[0]} exit {p.returncode}: {p.stderr.strip()[-300:]}")
     out = p.stdout.strip()
+    done = {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv[0], "estimated": True}
+    if b.get("parse") == "claude-json":
+        try:
+            j = json.loads(out)
+            out = j.get("result") or ""
+            u = j.get("usage") or {}
+            if u:
+                done = {"in": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
+                        "out": u.get("output_tokens") or 0, "model": argv[0], "list_cost": j.get("total_cost_usd")}
+        except json.JSONDecodeError:
+            pass
     yield "d", out
-    yield "done", {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv[0], "estimated": True}
+    yield "done", done
 
 
 def stream_mock(b, key, system, messages):
@@ -145,6 +162,7 @@ def stream_mock(b, key, system, messages):
         raise BackendError(b["fail"])
     text = f"[{b.get('label', 'mock')}] " + messages[-1]["content"][:200]
     for i in range(0, len(text), 16):
+        time.sleep(b.get("delay", 0))
         yield "d", text[i:i + 16]
     yield "done", {"in": sum(est_tokens(m["content"]) for m in messages), "out": est_tokens(text), "model": b.get("model", "mock"), "estimated": True}
 
@@ -158,7 +176,9 @@ def ready(bid, b, key, need_tokens=0):
         return False, "switched off"
     kind = b["kind"]
     if kind == "command":
-        return (True, "") if shutil.which(b["argv"][0]) else (False, f"{b['argv'][0]} not installed")
+        return (True, "") if shutil.which(b["argv"][0]) else (False, f"{b['argv'][0]} not installed on the host")
+    if b.get("billing", "metered") == "metered" and b.get("price") is None:
+        return False, "no price set"
     if kind == "mock":
         return True, ""
     if kind == "openai" and not b.get("base_url"):

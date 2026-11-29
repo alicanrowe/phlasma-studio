@@ -6,7 +6,8 @@ create table if not exists conv (id integer primary key, title text, created rea
 create table if not exists msg (
   id integer primary key, conv integer not null, role text not null, content text not null, ts real,
   backend text, model text, route text, tok_in integer, tok_out integer,
-  cost real, baseline real, ms integer, superseded integer default 0, estimated integer default 0);
+  cost real, baseline real, ms integer, superseded integer default 0, estimated integer default 0,
+  status text default 'done', job text, billing text, ok integer);
 create index if not exists msg_conv on msg(conv, id);
 """
 
@@ -42,6 +43,21 @@ class Store:
         self._x("update conv set updated=? where id=?", (time.time(), conv))
         return mid
 
+    def update(self, mid, **fields):
+        if "route" in fields:
+            fields["route"] = json.dumps(fields["route"])
+        self._x(f"update msg set {','.join(k + '=?' for k in fields)} where id=?", list(fields.values()) + [mid])
+
+    def interrupt_running(self):
+        """After a restart nothing is running any more: whatever was mid-answer keeps its partial text and says so."""
+        self._x("update msg set status='interrupted' where status='running'")
+
+    def rate(self, mid, ok):
+        self._x("update msg set ok=? where id=? and role='assistant'", (None if ok is None else int(bool(ok)), mid))
+
+    def spent_since(self, ts):
+        return self._q("select coalesce(sum(cost),0) s from msg where role='assistant' and ts>=?", (ts,))[0]["s"]
+
     def supersede(self, mid):
         """A redo on a stronger model replaces this answer: it stays in the ledger as pure cost."""
         self._x("update msg set superseded=1 where id=? and role='assistant'", (mid,))
@@ -72,17 +88,21 @@ class Store:
         self._x("delete from conv where id=?", (conv,))
 
     def stats(self):
-        """Money view. saved = what the baseline model would have cost for the kept answers, minus everything spent
-        (including answers that were redone). Unpriced calls count as 0 spent and are reported separately."""
-        rows = self._q("select backend, superseded, count(*) n, sum(tok_in) tin, sum(tok_out) tout, "
-                       "sum(coalesce(cost,0)) cost, sum(coalesce(baseline,0)) base, sum(cost is null) unpriced "
-                       "from msg where role='assistant' group by backend, superseded")
-        spent = sum(r["cost"] for r in rows)
-        base = sum(r["base"] for r in rows if not r["superseded"])
+        """Per backend: answers, tokens, spend, and outcomes. An answer counts as a success unless it was redone on
+        another model, rated bad, or failed. cost_per_success is the number routing should be judged on: a cheap
+        model that fails and gets redone is not cheap. saved = baseline cost of the successes minus all spend."""
+        rows = self._q("select backend, billing, count(*) n, sum(tok_in) tin, sum(tok_out) tout, sum(coalesce(cost,0)) cost, "
+                       "sum(case when superseded=0 and status='done' and coalesce(ok,1)=1 then 1 else 0 end) good, "
+                       "sum(superseded) redone, sum(ok=0) bad, sum(ok=1) liked, sum(status in ('error','interrupted')) failed, "
+                       "sum(case when superseded=0 and status='done' and coalesce(ok,1)=1 then coalesce(baseline,0) else 0 end) base, "
+                       "avg(ms) ms from msg where role='assistant' and status!='running' group by backend")
         by = {}
         for r in rows:
-            b = by.setdefault(r["backend"], {"n": 0, "tok_in": 0, "tok_out": 0, "cost": 0.0})
-            b["n"] += r["n"]; b["tok_in"] += r["tin"] or 0; b["tok_out"] += r["tout"] or 0; b["cost"] += r["cost"]
-        return {"spent": spent, "baseline": base, "saved": base - spent,
-                "answers": sum(r["n"] for r in rows), "redone": sum(r["n"] for r in rows if r["superseded"]),
-                "unpriced": sum(r["unpriced"] for r in rows), "by_backend": by}
+            by[r["backend"]] = {"billing": r["billing"], "n": r["n"], "tok_in": r["tin"] or 0, "tok_out": r["tout"] or 0,
+                                "cost": r["cost"], "success": r["good"], "redone": r["redone"] or 0, "bad": r["bad"] or 0,
+                                "liked": r["liked"] or 0, "failed": r["failed"] or 0, "avg_ms": int(r["ms"] or 0),
+                                "cost_per_success": (r["cost"] / r["good"]) if r["good"] else None}
+        spent = sum(r["cost"] for r in rows)
+        base = sum(r["base"] for r in rows)
+        return {"spent": spent, "baseline": base, "saved": base - spent, "answers": sum(r["n"] for r in rows),
+                "success": sum(r["good"] for r in rows), "by_backend": by}

@@ -1,29 +1,43 @@
 'use strict';
 // PHLASMA Router phone app. No framework, no build step. Talks to the router's /api.
+// The answer is produced by a job on the host; this page only watches it and can re-attach after a drop.
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const btn = (text, fn, cls) => { const b = el('button', cls || '', text); b.type = 'button'; b.addEventListener('click', fn); return b; };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
 };
 
-const S = { code: store.get('router-code') || '', state: null, conv: null, forced: null, busy: false, turns: [] };
+const S = { code: store.get('router-code') || '', state: null, conv: null, pick: store.get('router-model'), busy: false, turns: [] };
 
 // ---- api -------------------------------------------------------------------------------------------------------
+const headers = () => ({ 'X-Router-Code': S.code, 'Content-Type': 'application/json' });
 async function api(path, opts = {}) {
-  const r = await fetch(path, { ...opts, headers: { 'X-Router-Code': S.code, 'Content-Type': 'application/json' },
-    body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await fetch(path, { ...opts, headers: headers(), body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (r.status === 401) { askCode(); throw new Error('locked'); }
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
-const money = (x) => x == null ? 'unpriced' : (x < 0 ? '-' : '') + '$' + (Math.abs(x) >= 1 ? Math.abs(x).toFixed(2) : Math.abs(x) >= 0.01 ? Math.abs(x).toFixed(3) : Math.abs(x).toFixed(4));
-const label = (id) => (S.state?.backends.find((b) => b.id === id) || {}).label || id;
-
-function askCode() {
-  if (!$('codeDlg').open) $('codeDlg').showModal();
+async function readStream(resp, onEvent) {
+  const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+  }
 }
+const money = (x) => x == null ? 'n/a' : (x < 0 ? '-' : '') + '$' + (Math.abs(x) >= 1 ? Math.abs(x).toFixed(2) : Math.abs(x) >= 0.01 ? Math.abs(x).toFixed(3) : Math.abs(x).toFixed(4));
+const backend = (id) => S.state?.backends.find((b) => b.id === id);
+const label = (id) => (backend(id) || {}).label || id || 'none';
+
+function askCode() { if (!$('codeDlg').open) $('codeDlg').showModal(); }
 $('codeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   S.code = $('codeInput').value.trim();
@@ -34,29 +48,30 @@ $('codeForm').addEventListener('submit', async (e) => {
 // ---- state, chips, header ----------------------------------------------------------------------------------------
 async function refresh() {
   S.state = await api('/api/state');
+  const ok = (id) => id === 'auto' ? S.state.auto : backend(id)?.ready;
+  if (!ok(S.pick)) S.pick = ok(S.state.default) ? S.state.default : (S.state.backends.find((b) => b.ready) || {}).id || null;
   renderChips(); renderStat();
   if (!S.turns.length) renderThread();
 }
-function renderStat(stats) {
-  if (stats) S.state.stats = stats;
-  $('statSaved').textContent = money(S.state.stats.saved);
+function renderStat(ev) {
+  if (ev?.stats) S.state.stats = ev.stats;
+  if (ev?.spend) S.state.spend = ev.spend;
+  $('statSpent').textContent = `${money(S.state.spend.today).replace(/(\.\d\d)\d+$/, '$1')} / $${S.state.spend.daily_usd}`;
 }
 function renderChips() {
   const box = $('chips');
   box.replaceChildren();
   const add = (id, text, b) => {
-    const c = el('button', 'chip' + (b && !b.ready ? ' off' : ''), text);
-    c.type = 'button'; c.setAttribute('role', 'radio'); c.setAttribute('aria-checked', String(S.forced === id));
-    if (b && !b.ready) c.title = b.why;
-    c.addEventListener('click', () => {
+    const c = btn(text, () => {
       if (b && !b.ready) { openSettings(`${b.label}: ${b.why}.`); return; }
-      S.forced = id; renderChips(); preview();
-    });
+      S.pick = id; store.set('router-model', id); renderChips(); preview();
+    }, 'chip' + (b && !b.ready ? ' off' : ''));
+    c.setAttribute('role', 'radio'); c.setAttribute('aria-checked', String(S.pick === id));
+    if (b && !b.ready) c.title = b.why;
     box.append(c);
   };
-  add(null, 'Auto');
-  const bs = [...S.state.backends].sort((a, b) => Number(b.ready) - Number(a.ready));
-  for (const b of bs) add(b.id, b.label, b);
+  if (S.state.auto) add('auto', 'Auto');
+  for (const b of [...S.state.backends].sort((a, z) => Number(z.ready) - Number(a.ready))) add(b.id, b.label, b);
 }
 
 // ---- thread ----------------------------------------------------------------------------------------------------
@@ -68,39 +83,46 @@ function md(text) {
     return esc(part).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   }).join('');
 }
-function whyText(r) {
-  const rs = r.reasons.map(([n, w]) => `${n} ${w > 0 ? '+' : ''}${w}`).join(', ') || 'no rule matched';
-  return `score ${r.score}: ${rs}`;
-}
+const whyText = (r) => `${r.tier}, score ${r.score}: ` + (r.reasons.map(([n, w]) => `${n} ${w > 0 ? '+' : ''}${w}`).join(', ') || 'no rule matched');
+const BILL = { free: 'free', plan: 'on plan', metered: 'paid API' };
+
 function metaNode(m) {
   const r = m.route || {};
   const wrap = el('div');
   const meta = el('div', 'meta');
-  meta.append(el('span', 'who', label(m.backend)));
-  meta.append(el('span', '', `${r.mode || 'auto'} ${r.mode === 'manual' ? '' : r.tier || ''}`.trim()));
-  meta.append(el('span', '', `${m.tok_in}>${m.tok_out} tok${m.estimated ? ' est.' : ''}`));
-  meta.append(el('span', '', money(m.cost)));
+  meta.append(el('span', 'who', label(m.backend)), el('span', 'tag', BILL[m.billing] || ''));
+  meta.append(el('span', '', `${m.tok_in ?? 0}>${m.tok_out ?? 0} tok${m.estimated ? ' est.' : ''}`));
+  meta.append(el('span', m.cost > 0 ? 'lost' : '', money(m.cost)));
+  if (m.ms) meta.append(el('span', '', `${(m.ms / 1000).toFixed(1)}s`));
+  if (m.status === 'interrupted') meta.append(el('span', 'lost', 'interrupted'));
   if (m.superseded) meta.append(el('span', 'lost', 'redone'));
-  else if (m.cost != null && m.baseline != null) {
-    const s = m.baseline - m.cost;
-    meta.append(el('span', s >= 0 ? 'saved' : 'lost', `saved ${money(s)}`));
-  }
-  meta.append(el('span', '', `${(m.ms / 1000).toFixed(1)}s`));
-  if (!m.superseded && m.id) {
-    const top = S.state.tiers.hard[0];
-    if (m.backend !== top) {
-      const up = el('button', '', 'Stronger'); up.type = 'button';
-      up.addEventListener('click', () => send({ redo_of: m.id }));
-      meta.append(up);
-    }
-    const cp = el('button', '', 'Copy'); cp.type = 'button';
-    cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(m.content); cp.textContent = 'Copied'; } catch { cp.textContent = 'No access'; } });
-    meta.append(cp);
-  }
   wrap.append(meta);
+  if (!m.superseded && m.id) {
+    const row = el('div', 'pick');
+    for (const [text, val] of [['Good', 1], ['Bad', 0]]) {
+      const b = btn(text, async () => {
+        m.ok = m.ok === val ? null : val;
+        try { renderStat(await api('/api/rate', { method: 'POST', body: { id: m.id, ok: m.ok } })); } catch { /* keep the tap */ }
+        renderThread();
+      }, 'rate');
+      b.setAttribute('aria-pressed', String(m.ok === val));
+      row.append(b);
+    }
+    row.append(btn('Redo on...', () => { m.redoOpen = !m.redoOpen; renderThread(); }));
+    const cp = btn('Copy', async () => { try { await navigator.clipboard.writeText(m.content); cp.textContent = 'Copied'; } catch { cp.textContent = 'No access'; } });
+    row.append(cp);
+    wrap.append(row);
+    if (m.redoOpen) {
+      const pick = el('div', 'pick');
+      for (const b of S.state.backends) if (b.ready && b.id !== m.backend) pick.append(btn(b.label, () => send({ redo_of: m.id, backend: b.id }), 'chip'));
+      if (!pick.children.length) pick.append(el('span', 'hint', 'No other model is ready.'));
+      wrap.append(pick);
+    }
+  }
   if (r.reasons) {
-    const d = el('details', 'why'); d.append(el('summary', '', 'Why this model'));
-    d.append(el('div', '', `${m.model}. ${whyText(r)}.`));
+    const d = el('details', 'why'); d.append(el('summary', '', 'Details'));
+    d.append(el('div', '', `Model ${m.model || 'unknown'}. Chosen: ${r.mode}. Auto would pick ${label(r.auto_pick)} (${whyText(r)}).`));
+    if (r.list_cost != null) d.append(el('div', '', `Covered by the plan. At API prices this call would be ${money(r.list_cost)}.`));
     if (r.skipped?.length) d.append(el('div', '', 'Skipped: ' + r.skipped.map(([b, w]) => `${label(b)} (${w})`).join(', ') + '.'));
     wrap.append(d);
   }
@@ -114,79 +136,112 @@ function renderThread() {
   for (const m of S.turns) {
     if (m.role === 'user') { turn = el('section', 'turn'); turn.append(el('div', 'q', m.content)); box.append(turn); continue; }
     if (!turn) { turn = el('section', 'turn'); box.append(turn); }
-    if (m.error) { turn.append(el('div', 'err', m.error)); continue; }
+    if (m.confirm) { turn.append(confirmNode(m)); continue; }
+    if (m.status === 'error') { turn.append(el('div', 'err', m.content)); continue; }
     const a = el('div', 'a' + (m.superseded ? ' old' : ''));
-    if (m.pending && !m.content) a.append(el('span', 'wait', m.note || 'Routing'));
-    else a.innerHTML = md(m.content);
+    if (m.status === 'running' && !m.content) a.append(el('span', 'wait', m.note || 'Working'));
+    else a.innerHTML = md(m.content || '');
     turn.append(a);
-    if (!m.pending) turn.append(metaNode(m));
+    if (m.status !== 'running') turn.append(metaNode(m));
   }
   box.scrollTop = box.scrollHeight;
+}
+function confirmNode(m) {
+  const n = el('div', 'confirm');
+  n.append(el('div', '', `${label(m.confirm.backend)} is a paid model. This prompt could cost up to ${money(m.confirm.worst)}.`));
+  const row = el('div', 'row');
+  row.append(btn(`Send, up to ${money(m.confirm.worst)}`, () => { drop(m); send({ ...m.args, confirm: true }, m.prompt); }, 'go'));
+  row.append(btn('Cancel', () => { drop(m); if (!m.args.redo_of) { ta.value = m.prompt; grow(); } renderThread(); }));
+  n.append(row);
+  return n;
+}
+function drop(m) {
+  const i = S.turns.indexOf(m);
+  if (i < 0) return;
+  const q = S.turns[i - 1];
+  S.turns.splice(q && q.role === 'user' && !q.id && !m.args.redo_of ? i - 1 : i, q && q.role === 'user' && !q.id && !m.args.redo_of ? 2 : 1);
 }
 function emptyNode() {
   const n = el('div', 'empty');
   n.append(el('h1', '', 'One box, every model.'));
-  n.append(el('p', '', 'Auto sends each prompt to the cheapest model that can handle it. Pick a model below to force one.'));
+  n.append(el('p', '', 'Pick a model below and send. Free and plan-covered models run straight away; paid ones stay off until you allow them in Settings.'));
   const ul = el('ul', 'ready');
   for (const b of S.state?.backends || []) {
     const li = el('li');
-    li.append(el('span', '', b.label), el('span', b.ready ? 'ok' : 'no', b.ready ? `ready, ${b.tier || 'manual only'}` : b.why));
+    li.append(el('span', '', `${b.label} (${BILL[b.billing]})`), el('span', b.ready ? 'ok' : 'no', b.ready ? 'ready' : b.why));
     ul.append(li);
   }
   n.append(ul);
   return n;
 }
 
-// ---- send ------------------------------------------------------------------------------------------------------
+// ---- send, watch, resume -----------------------------------------------------------------------------------------
 let raf = 0;
 const paint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderThread(); }); };
 
-async function send(extra = {}) {
+function onEvent(ev, pending) {
+  if (ev.t === 'job') { S.conv = ev.conv; Object.assign(pending, { id: ev.msg_id, job: ev.id, n: 0, note: `${label(ev.route.backend)} is working` }); }
+  else if (ev.t === 'fallback') pending.note = `${label(ev.from)} failed, trying ${label(ev.to)}`;
+  else if (ev.t === 'd') pending.content += ev.v;
+  else if (ev.t === 'done') { Object.assign(pending, ev.msg); renderStat(ev); }
+  else if (ev.t === 'err') Object.assign(pending, { status: 'error', content: ev.msg });
+  else if (ev.t === 'confirm') Object.assign(pending, { confirm: ev, status: 'confirm' });
+  if (pending.job && ev.t !== 'ping') pending.n = (pending.n || 0) + 1;
+  paint();
+}
+async function send(extra = {}, again) {
   if (S.busy) return;
-  const prompt = $('prompt').value.trim();
+  const prompt = again ?? ta.value.trim();
   if (!extra.redo_of && !prompt) return;
+  if (!extra.redo_of && !S.pick) { openSettings('No model is ready yet.'); return; }
   S.busy = true; $('sendBtn').disabled = true;
-  const pending = { role: 'assistant', content: '', pending: true };
+  const args = { backend: S.pick === 'auto' ? null : S.pick, ...extra };
+  const pending = { role: 'assistant', content: '', status: 'running', args, prompt };
   if (extra.redo_of) {
     const i = S.turns.findIndex((m) => m.id === extra.redo_of);
-    S.turns[i].superseded = 1;
+    S.turns[i].redoOpen = false;
     S.turns.splice(i + 1, 0, pending);
-    pending.note = 'Asking a stronger model';
   } else {
     S.turns.push({ role: 'user', content: prompt }, pending);
-    $('prompt').value = ''; grow();
+    ta.value = ''; grow();
   }
   renderThread();
   try {
-    const r = await fetch('/api/send', { method: 'POST', headers: { 'X-Router-Code': S.code, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, conv: S.conv, backend: extra.redo_of ? null : S.forced, ...extra }) });
+    const r = await fetch('/api/send', { method: 'POST', headers: headers(), body: JSON.stringify({ prompt, conv: S.conv, ...args }) });
     if (r.status === 401) { askCode(); throw new Error('Enter the access code, then send again.'); }
-    const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
-        if (line) onEvent(JSON.parse(line), pending);
-      }
-    }
-    if (pending.pending) throw new Error('The connection dropped. If the answer finished it is saved: open History.');
+    await readStream(r, (ev) => onEvent(ev, pending));
+    if (pending.status === 'running') await resume();
+    else if (extra.redo_of && pending.status === 'done') S.turns.find((m) => m.id === extra.redo_of).superseded = 1;
   } catch (e) {
-    Object.assign(pending, { pending: false, error: e.message });
+    if (pending.job) await resume(); else Object.assign(pending, { status: 'error', content: e.message });
   }
-  S.busy = false; $('sendBtn').disabled = false; S.forced = null;
-  renderChips(); renderThread(); preview();
+  S.busy = false; $('sendBtn').disabled = false;
+  renderThread(); preview();
 }
-function onEvent(ev, pending) {
-  if (ev.t === 'route') { S.conv = ev.conv; pending.note = `${label(ev.route.backend)} is working`; }
-  else if (ev.t === 'fallback') pending.note = `${label(ev.from)} failed, trying ${label(ev.to)}`;
-  else if (ev.t === 'd') pending.content += ev.v;
-  else if (ev.t === 'done') { Object.assign(pending, ev.msg, { pending: false }); renderStat(ev.stats); }
-  else if (ev.t === 'err') { Object.assign(pending, { pending: false, error: ev.msg }); if (ev.conv) S.conv = ev.conv; }
-  paint();
+// The job lives on the host. After a dropped connection or a return to the app, reload the conversation as saved
+// and, if an answer is still being written, attach to it again.
+let resuming = false;
+async function resume() {
+  if (resuming || !S.conv) return;
+  resuming = true;
+  try {
+    for (let tries = 0; tries < 30; tries++) {
+      let rows;
+      try { rows = await api('/api/conv?id=' + S.conv); } catch { await new Promise((r) => setTimeout(r, 2000)); continue; }
+      S.turns = rows;
+      const live = rows.find((m) => m.status === 'running');
+      renderThread();
+      if (!live) { refresh().catch(() => {}); break; }
+      try {
+        const r = await fetch(`/api/job?id=${live.job}&from=0`, { headers: headers() });
+        if (!r.ok) { await new Promise((res) => setTimeout(res, 1500)); continue; }
+        live.content = '';
+        await readStream(r, (ev) => { if (ev.t !== 'job') onEvent(ev, live); });
+      } catch { await new Promise((r) => setTimeout(r, 2000)); }
+    }
+  } finally { resuming = false; }
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.busy && S.turns.some((m) => m.status === 'running')) resume(); });
 
 // ---- composer ----------------------------------------------------------------------------------------------------
 const ta = $('prompt');
@@ -195,17 +250,15 @@ let pt = 0;
 function preview() {
   clearTimeout(pt);
   pt = setTimeout(async () => {
-    const text = ta.value.trim();
-    const box = $('preview');
-    if (!text) { box.textContent = S.forced ? `Forced: ${label(S.forced)}` : 'Auto: cheapest model that can handle the prompt'; return; }
+    const text = ta.value.trim(), box = $('preview'), b = backend(S.pick);
+    const mine = S.pick === 'auto' ? 'Auto' : b ? `${b.label} (${BILL[b.billing]})` : 'No model ready';
+    box.replaceChildren(el('b', '', mine));
+    if (!text) return;
     try {
-      const r = await api('/api/route', { method: 'POST', body: { prompt: text, conv: S.conv, backend: S.forced } });
-      box.replaceChildren();
-      if (!r.backend) { box.textContent = 'No model is ready. Open Settings.'; return; }
-      const got = (S.state.backends.find((x) => x.id === r.backend) || {}).tier;
-      const lower = r.mode === 'auto' && got && ['easy', 'medium', 'hard'].indexOf(got) < ['easy', 'medium', 'hard'].indexOf(r.tier);
-      box.append(el('b', '', label(r.backend)), ` ${r.mode}${r.mode === 'manual' ? '' : ' ' + r.tier}${lower ? ` (no ${r.tier} model ready)` : ''}, ${whyText(r)}`);
-    } catch { /* keep the last preview */ }
+      const r = await api('/api/route', { method: 'POST', body: { prompt: text, conv: S.conv } });
+      if (r.backend && r.backend !== S.pick) box.append(`  Auto would pick ${label(r.backend)}: ${whyText(r)}`);
+      else if (r.backend) box.append(`  ${whyText(r)}`);
+    } catch { /* advice only */ }
   }, 350);
 }
 ta.addEventListener('input', () => { grow(); preview(); });
@@ -234,14 +287,13 @@ $('menuBtn').addEventListener('click', async () => {
     if (!convs.length) list.append(el('p', 'hint', 'No prompts yet.'));
     for (const c of convs) {
       const row = el('div', 'conv');
-      const open = el('button', 'open'); open.type = 'button';
+      const open = btn('', async () => { S.conv = c.id; $('menu').close(); await resume(); }, 'open');
       open.append(c.title, el('small', '', `${new Date(c.updated * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${c.turns} ${c.turns === 1 ? 'prompt' : 'prompts'}`));
-      open.addEventListener('click', async () => { S.turns = await api('/api/conv?id=' + c.id); S.conv = c.id; renderThread(); $('menu').close(); });
-      const del = el('button', 'del', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Delete ' + c.title);
-      del.addEventListener('click', async () => {
+      const del = btn('×', async () => {
         if (del.dataset.sure) { await api('/api/conv?id=' + c.id, { method: 'DELETE' }); row.remove(); if (S.conv === c.id) newPrompt(); refresh(); }
         else { del.dataset.sure = '1'; del.textContent = 'Del?'; }
-      });
+      }, 'del');
+      del.setAttribute('aria-label', 'Delete ' + c.title);
       row.append(open, del); list.append(row);
     }
   } catch (e) { list.replaceChildren(el('p', 'msg', e.message)); }
@@ -249,25 +301,24 @@ $('menuBtn').addEventListener('click', async () => {
 function newPrompt() { S.conv = null; S.turns = []; renderThread(); }
 $('newBtn').addEventListener('click', () => { newPrompt(); $('menu').close(); ta.focus(); });
 $('settingsBtn').addEventListener('click', () => { $('menu').close(); openSettings(); });
-$('savingsBtn').addEventListener('click', () => { $('menu').close(); openSavings(); });
-$('statBtn').addEventListener('click', openSavings);
+$('savingsBtn').addEventListener('click', () => { $('menu').close(); openUsage(); });
+$('statBtn').addEventListener('click', openUsage);
 
-function openSavings() {
-  const s = S.state.stats, box = $('savingsBody');
+function openUsage() {
+  const s = S.state.stats, sp = S.state.spend, box = $('savingsBody');
   box.replaceChildren();
-  box.append(el('div', 'big', money(s.saved)));
-  const pct = s.baseline > 0 ? Math.round(100 * s.saved / s.baseline) : 0;
-  box.append(el('p', '', `Estimate. ${s.answers} answers cost ${money(s.spent)}. The same tokens on ${label(S.state.baseline)} would have cost ${money(s.baseline)}${s.baseline > 0 ? `, so ${pct}% less` : ''}.` +
-    (s.redone ? ` ${s.redone} redone on a stronger model, counted as spend.` : '') + (s.unpriced ? ` ${s.unpriced} answers have no price set and count as $0.` : '')));
-  const t = el('table'); const head = el('tr');
-  for (const h of ['Model', 'Answers', 'Tokens in', 'Tokens out', 'Spent']) head.append(el('th', '', h));
+  box.append(el('div', 'big', money(sp.today).replace(/(\.\d\d)\d+$/, '$1')));
+  box.append(el('p', '', `spent today of a $${sp.daily_usd} limit. This month ${money(sp.month)} of $${sp.monthly_usd}. Paid API calls are ${sp.paid_enabled ? 'on' : 'off'}.`));
+  const wrap = el('div', 'scrollx'), t = el('table'), head = el('tr');
+  for (const h of ['Model', 'Answers', 'OK', 'Redone', 'Bad', 'Spent', '$ per OK']) head.append(el('th', '', h));
   t.append(head);
   for (const [id, b] of Object.entries(s.by_backend)) {
     const tr = el('tr');
-    for (const v of [label(id), b.n, b.tok_in.toLocaleString(), b.tok_out.toLocaleString(), money(b.cost)]) tr.append(el('td', '', String(v)));
+    for (const v of [label(id), b.n, b.success, b.redone, b.bad, money(b.cost), b.billing === 'metered' ? money(b.cost_per_success) : BILL[b.billing] || '']) tr.append(el('td', '', String(v)));
     t.append(tr);
   }
-  box.append(t);
+  wrap.append(t); box.append(wrap);
+  box.append(el('p', 'hint', `An answer counts as OK unless it was rated Bad, redone on another model, or failed. "$ per OK" is the figure auto-routing will be judged on. Against sending the OK answers to ${label(S.state.baseline)}, the estimate is ${money(s.saved)} saved.`));
   $('savings').showModal();
 }
 
@@ -275,13 +326,17 @@ function openSavings() {
 let CFG = null;
 const say = (text, ok) => { const m = $('settingsMsg'); m.textContent = text; m.className = 'msg' + (ok ? ' ok' : ''); };
 async function saveCfg() {
-  try { await api('/api/config', { method: 'POST', body: CFG }); say('Saved.', true); await refresh(); await fillSettings(); }
+  try { await api('/api/config', { method: 'POST', body: CFG }); await refresh(); await fillSettings(); say('Saved.', true); }
   catch (e) { say(e.message); }
 }
 async function openSettings(note) {
   $('settings').showModal();
   say(note || '');
   try { await fillSettings(); } catch (e) { say(e.message); }
+}
+function options(sel, current) {
+  sel.replaceChildren();
+  for (const [id, b] of Object.entries(CFG.backends)) { const o = el('option', '', b.label); o.value = id; o.selected = id === current; sel.append(o); }
 }
 async function fillSettings() {
   CFG = await api('/api/config');
@@ -296,7 +351,7 @@ async function fillSettings() {
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!inp.value.trim()) return;
-      try { await api('/api/keys', { method: 'POST', body: { [name]: inp.value } }); say(`${name} saved.`, true); await refresh(); await fillSettings(); }
+      try { await api('/api/keys', { method: 'POST', body: { [name]: inp.value } }); await refresh(); await fillSettings(); say(`${name} saved.`, true); }
       catch (err) { say(err.message); }
     });
     keys.append(f);
@@ -304,7 +359,7 @@ async function fillSettings() {
   const eps = $('endpoints'); eps.replaceChildren();
   for (const [id, b] of Object.entries(CFG.backends)) {
     if (b.kind !== 'openai' || !(b.local || !b.model)) continue;
-    const st = S.state.backends.find((x) => x.id === id);
+    const st = backend(id);
     const box = el('form', 'ep');
     const n = el('div', 'field'); const nm = el('div', 'name'); nm.append(b.label, el('b', st.ready ? '' : 'no', st.ready ? 'ready' : st.why)); n.append(nm);
     const url = el('input'); url.type = 'url'; url.value = b.base_url || ''; url.placeholder = 'http://address:port/v1'; url.setAttribute('aria-label', b.label + ' address');
@@ -313,8 +368,7 @@ async function fillSettings() {
     const model = el('input'); model.value = b.model || ''; model.placeholder = 'model name'; model.setAttribute('aria-label', b.label + ' model');
     model.autocapitalize = 'none'; model.spellcheck = false; model.setAttribute('list', 'models-' + id);
     const dl = el('datalist'); dl.id = 'models-' + id;
-    const find = el('button', '', 'Find'); find.type = 'button';
-    find.addEventListener('click', async () => {
+    pair.append(model, btn('Find', async () => {
       CFG.backends[id].base_url = url.value.trim();
       try {
         await api('/api/config', { method: 'POST', body: CFG });
@@ -323,19 +377,26 @@ async function fillSettings() {
         say(`${r.models.length} models found. Tap the model box to pick one.`, true);
         if (!model.value && r.models.length === 1) model.value = r.models[0];
       } catch (e) { say(e.message); }
-    });
-    pair.append(model, find);
+    }));
     const save = el('button', '', 'Save ' + b.label); save.type = 'submit';
     box.append(n, url, pair, dl, save);
     box.addEventListener('submit', (e) => { e.preventDefault(); Object.assign(CFG.backends[id], { base_url: url.value.trim(), model: model.value.trim() }); saveCfg(); });
     eps.append(box);
   }
+  $('paidOn').checked = !!CFG.spend.paid_enabled;
+  $('capDay').value = CFG.spend.daily_usd; $('capMonth').value = CFG.spend.monthly_usd; $('capAsk').value = CFG.spend.confirm_over_usd;
+  $('autoOn').checked = !!CFG.policy.auto;
   $('thMedium').value = CFG.policy.thresholds.medium; $('thHard').value = CFG.policy.thresholds.hard;
-  const sel = $('baseline'); sel.replaceChildren();
-  for (const [id, b] of Object.entries(CFG.backends)) { const o = el('option', '', b.label); o.value = id; o.selected = id === CFG.policy.baseline; sel.append(o); }
+  options($('baseline'), CFG.policy.baseline); options($('defModel'), CFG.policy.default);
   $('cfgJson').value = JSON.stringify(CFG, null, 1);
 }
+$('saveSpend').addEventListener('click', () => {
+  CFG.spend = { paid_enabled: $('paidOn').checked, daily_usd: Number($('capDay').value), monthly_usd: Number($('capMonth').value), confirm_over_usd: Number($('capAsk').value) };
+  saveCfg();
+});
 $('saveRouting').addEventListener('click', () => {
+  CFG.policy.auto = $('autoOn').checked;
+  CFG.policy.default = $('defModel').value;
   CFG.policy.thresholds = { medium: Number($('thMedium').value), hard: Number($('thHard').value) };
   CFG.policy.baseline = $('baseline').value;
   saveCfg();

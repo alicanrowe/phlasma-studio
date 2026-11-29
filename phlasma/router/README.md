@@ -1,85 +1,61 @@
 # PHLASMA Router
 
-One prompt box for every model. **Auto** sends each prompt to the cheapest model that can handle it: the free local
-models first (tower, DGX Spark), then the cheap cloud ones, and a frontier model only when the prompt needs it. A chip
-row forces a model for one prompt. Every answer shows which model handled it, why, the tokens, the cost and the estimated
-saving. It installs on a phone as an app (PWA).
+One prompt box for every model alican has: local machines, free tiers, subscription command-line tools and paid APIs.
+You pick the model; the host runs the prompt as a task, keeps the conversation, and records what each answer cost
+and whether it was any good. Installs on a phone as an app (PWA). Prototype, 29 Nov 2026.
 
-Status: prototype, 29 Nov 2026. See "Checked and not checked" at the end.
+- [PROVIDERS.md](PROVIDERS.md): what each subscription, CLI and API officially allows, and the order to use them in.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it is built, what was rejected, and the first-milestone checklist.
+
+It imports nothing from the rest of `phlasma`; the folder can move to its own repository unchanged.
 
 ## Run
 
 ```
-pip install anthropic            # only needed for the Claude backends
-python -m phlasma.router         # or: phlasma router
+python -m phlasma.router                     # http://127.0.0.1:8787, prints an 8-character access code
+python -m phlasma.router keys set NAME       # store a key from a hidden prompt on the host
+pip install anthropic                        # only for the Claude API backends
 ```
 
-It prints an address (`http://127.0.0.1:8787`) and an 8-character access code. Open the address, enter the code once.
-Config, keys and history live in `~/.phlasma/router/` (`--data DIR` to move it). Nothing secret is in this repo.
+Config, keys and history live in `~/.phlasma/router/` on the host (`--data DIR` to move it). Nothing secret is in the
+repository. To reach it from a phone, publish it inside the tailnet from the host (`tailscale serve --bg 8787`), open
+the `https://<machine>.<tailnet>.ts.net` address and add it to the home screen.
 
-### On a phone
+## Money rules (enforced on the host)
 
-The router listens on its own machine only. To reach it from a phone, publish it inside your Tailscale network from the
-machine that runs it:
+- Every backend has a `billing`: **free** (own hardware, free tier), **plan** (a subscription's own command-line tool;
+  draws that plan's limits, no per-call charge) or **metered** (separately billed API).
+- Metered backends cannot run until `spend.paid_enabled` is switched on in Settings, and never without a price.
+- Before each metered call the worst case (input tokens plus the backend's `max_tokens` output cap, at its price) is
+  checked against the daily and monthly limits. Over `confirm_over_usd` the app asks first and shows the figure.
+- A fallback never moves into spend nobody approved.
+- Every answer stores backend, billing, tokens, cost, time, and what the baseline model would have cost.
 
-```
-tailscale serve --bg 8787
-```
+Defaults: paid off, $3 a day, $30 a month, ask over $0.10.
 
-Then open `https://<machine>.<tailnet>.ts.net` on the phone and use Share > Add to Home Screen. HTTPS is what makes it
-installable. It is reachable only by devices signed in to the tailnet, and still asks for the access code.
+## Model choice
 
-## Keys and machines
+Manual by default: a chip row, and the last choice is remembered. `/opus ...` (any backend id) forces one from the
+keyboard. **Redo on...** reruns a prompt on another model and marks the first answer as redone. **Good / Bad** rates
+an answer. The Usage sheet shows, per model, answers, OK, redone, bad, spend and **cost per OK answer**.
 
-Settings > Keys takes a pasted key per provider and stores it in `~/.phlasma/router/keys.json` (mode 600) on the host.
-The API never returns a key. Environment variables with the same names win over pasted keys.
+Auto-routing exists (`policy.py`: weighted rules score a prompt into easy / medium / hard, each tier an ordered list
+of backends) but is **off**. While it is off every answer still records what Auto would have picked, so its picks can
+be compared with real outcomes before anyone trusts it. It should be turned on only when cost per OK answer says it
+would have done better than the manual choices.
 
-| Backend | Needs |
-|---|---|
-| Claude Haiku / Sonnet / Opus 5.5 | `ANTHROPIC_API_KEY` |
-| Gemini | `GEMINI_API_KEY` |
-| OpenAI | `OPENAI_API_KEY`, and a model name (Settings > Your machines > OpenAI > Find) |
-| Tower 4090, DGX Spark | address of an OpenAI-compatible server (Ollama: `http://<host>:11434/v1`) and a model name |
-| Codex CLI | the `codex` command installed and signed in on the host; off until `"enabled": true` |
+## Tasks
 
-Any other OpenAI-compatible service is one more entry under `backends` in Settings > All settings.
-
-## How routing works
-
-No model call is spent on routing. `policy.py` scores the prompt with plain rules (regular expressions with weights,
-all in the config): proofs, architecture, debugging and "think carefully" add points; "summarize", "translate", quick
-lookups and short prompts subtract. Score under `thresholds.medium` is **easy**, from `thresholds.hard` up is **hard**,
-between is **medium**. Each tier is an ordered list of backends:
-
-```
-easy   -> tower, spark, gemini, haiku
-medium -> sonnet, openai, haiku
-hard   -> opus, sonnet
-```
-
-The first backend in the tier that is set up, reachable and within its input limit takes the prompt. If none is, the
-tiers above are tried, then the ones below. A backend that fails before sending any text hands over to the next one.
-A follow-up stays on the model that answered the turn before, unless it scores into a higher tier. Typing `/opus ...`
-(any backend id) forces a model from the keyboard.
-
-**Stronger** on an answer redoes it one tier up. The first answer stays in the ledger as spend, so a wrong cheap guess
-shows up as a cost, not a saving.
-
-**Saved** = what the baseline model (default Opus 5.5) would have cost for the same tokens, minus everything actually
-spent. It is an estimate: backends that report no usage are counted at about 4 characters per token, and a backend
-with `"price": null` counts as $0 and is flagged as unpriced. Gemini is priced at 0 on the assumption of the free tier.
-
-## Files
-
-`server.py` HTTP API and static files, `policy.py` scoring and backend choice, `backends.py` Anthropic SDK,
-OpenAI-compatible streaming, command-line and mock backends, `store.py` SQLite history and ledger, `config.py`
-defaults, keys, access code, `static/` the app. Tests: `tests/test_router.py`.
+A prompt becomes a job in its own thread on the host. The client only watches. If the phone locks or the laptop
+closes, the job finishes, its text is saved as it arrives (every 2 s and at the end), and the app re-attaches when it
+comes back. After a host restart, an unfinished answer keeps its partial text and is marked interrupted.
 
 ## Checked and not checked (29 Nov 2026)
 
-Checked: 14 tests (rules, fallback, sticky follow-ups, redo ledger, auth, keys never returned, a stand-in
-OpenAI-compatible server); a live prompt through Gemini; the phone layout at iPhone 14 size in headless Chromium (no
-console errors, no sideways scroll, service worker registered); the Claude path up to Anthropic rejecting a bad key.
+Checked: 17 tests (manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
+cost per OK, disconnect and re-attach, restart, auth, keys never returned); a live answer from the Gemini API free
+tier; the phone layout at iPhone 14 size in headless Chromium including a reload in the middle of an answer; the
+Claude API path up to Anthropic rejecting a bad key.
 
-Not checked: a real Claude answer (no key in the build environment), the tower and Spark endpoints, OpenAI, the Codex
-CLI backend, `tailscale serve`, and installing on a real phone.
+Not checked: a real Claude or OpenAI answer, the three command-line backends (Claude Code, Codex, Gemini CLI), the
+tower and Spark endpoints, `tailscale serve`, and a real iPhone or Mac browser.
