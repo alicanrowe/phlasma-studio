@@ -55,7 +55,7 @@ DEFAULTS = {
               "plan_first": {"ANTHROPIC_API_KEY": "claude_code", "OPENAI_API_KEY": "codex"}},
     "policy": {
         "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
-        "default": "gemini",         # the model selected when the app opens
+        "default": "tower",         # the model selected when the app opens
         "baseline": "opus",          # savings are measured against sending everything here
         "thresholds": {"medium": 2, "hard": 5},   # score >= value moves the prompt up a tier
         "sticky": True,              # a follow-up stays on the backend that answered the turn before
