@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from phlasma.router import brain as BR
 from phlasma.router import policy as P
 from phlasma.router.config import DEFAULTS, Config, validate
 from phlasma.router.server import App, make_handler
@@ -50,6 +51,8 @@ def test_override_prefix():
 
 class FakeOpenAI(BaseHTTPRequestHandler):
     """Speaks just enough of the OpenAI chat API: /models and a streamed /chat/completions with usage."""
+    seen = []
+
     def log_message(self, *a):
         pass
 
@@ -58,6 +61,10 @@ class FakeOpenAI(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/embeddings"):      # a stand-in local embeddings server: one axis per topic word
+            vec = lambda s: [float(w in s.lower()) for w in ("walnut", "glue", "tailscale")] + [0.01]
+            return self._send(200, json.dumps({"data": [{"index": i, "embedding": vec(s)} for i, s in enumerate(body["input"])]}).encode(), "application/json")
+        FakeOpenAI.seen.append(body)
         assert body["stream"] and body["messages"][-1]["role"] == "user"
         ev = [{"choices": [{"delta": {"content": "local "}}]}, {"choices": [{"delta": {"content": "answer"}}]},
               {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}]
@@ -327,3 +334,87 @@ def test_paid_claude_always_asks_while_plan_is_ready(router):
     u = call("/api/usage?days=7")
     assert u["plan_week"] == [{"backend": "claude_code", "n": 1, "tok": done["tok_in"] + done["tok_out"]}]
     assert u["credits"][0]["spent"] == 0 and u["spend"]["today"] == 0
+
+
+def _vault(tmp_path):
+    v = tmp_path / "vault"
+    (v / "wiki" / "decisions").mkdir(parents=True)
+    (v / ".secrets").mkdir(); (v / "raw").mkdir(); (v / "wiki" / "tower").mkdir()
+    (v / "wiki" / "decisions" / "walnut-finish.md").write_text(
+        "---\ntitle: x\n---\n# Walnut finish decision\n\nWe decided the walnut benches get three coats of hardwax oil, "
+        "sanded to 320 grit between coats.\n\n## Glue\n\nUse hide glue for the walnut bench joints so they can be repaired later.\n")
+    (v / "wiki" / "tower" / "runbook.md").write_text(
+        "# Tower runbook\n\nThe router is served on the tailnet with Tailscale Serve and Funnel stays off.\n\n"
+        "## Sign-in\n\nThe tower desk password: hunter2 and nothing else on this line matters much.\n\n"
+        "## Card\n\nPaid with card 4242 4242 4242 4242 for the walnut order, keep for records.\n")
+    (v / ".secrets" / "walnut.md").write_text("# Walnut supplier secret\n\nThe walnut supplier portal login lives here and must never be read.\n")
+    (v / "wiki" / "server-logins.md").write_text("# Logins\n\nwalnut walnut walnut tower login list that must never be indexed.\n")
+    (v / "wiki" / "llc-packet.md").write_text("# LLC packet\n\nwalnut walnut certificate of change pages that must never be indexed.\n")
+    (v / "raw" / "clip.md").write_text("# Clip\n\nwalnut walnut walnut a saved web clipping that the exclude list leaves out.\n")
+    (tmp_path / "outside.md").write_text("# Outside\n\nwalnut walnut walnut a note outside the folder that a link points at.\n")
+    try:
+        (v / "wiki" / "link.md").symlink_to(tmp_path / "outside.md")
+    except OSError:
+        pass
+    return v
+
+
+def test_notes_index_leaves_secrets_out(tmp_path):
+    v = _vault(tmp_path)
+    cfg = {"enabled": True, "paths": [str(v)], "exclude": ["raw/*"]}
+    b = BR.Brain(tmp_path / "brain.db")
+    st = b.sync(cfg)
+    assert st["files"] == 2 and st["left_out_passages"] == 2 and st["left_out_files"] >= 4
+    hits = b.search("how are the walnut benches finished", 4)
+    assert hits[0]["path"] == "vault/wiki/decisions/walnut-finish.md" and hits[0]["heading"] == "Walnut finish decision"
+    everything = " ".join(h["path"] + h["text"] for q in ("walnut", "walnut login password card", "tower tailnet serve") for h in b.search(q, 10))
+    for banned in ("hunter2", "4242", ".secrets", "server-logins", "llc-packet", "raw/clip", "Outside", "supplier"):
+        assert banned not in everything
+    assert b.search("what is the capital of France") == [] and b.search("walnut zebra") == []      # one shared word is not enough
+    # an edit is picked up, a removed note disappears
+    (v / "wiki" / "decisions" / "walnut-finish.md").unlink()
+    assert b.sync(cfg)["files"] == 1 and b.search("walnut benches hardwax") == []
+    assert BR.local_address("http://127.0.0.1:11434/v1") and BR.local_address("http://100.82.171.121:8000/v1")
+    assert not BR.local_address("https://api.openai.com/v1") and BR.embedder({"embed": {"base_url": "https://api.openai.com/v1", "model": "m"}}) is None
+
+
+def test_local_models_answer_with_notes_and_show_sources(router):
+    call, app = router
+    v = _vault(call.tmp)
+    def on(c):
+        c["brain"].update(enabled=True, paths=[str(v)], exclude=["raw/*"])
+        c["backends"].update(claude_code=dict(PLAN))
+    set_cfg(app, on)
+    assert call("/api/notes/reindex", {})["files"] == 2
+    FakeOpenAI.seen.clear()
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?"})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["sources"][0] == {"n": 1, "path": "vault/wiki/decisions/walnut-finish.md", "heading": "Walnut finish decision"}
+    sent = FakeOpenAI.seen[-1]["messages"]
+    assert sent[0]["role"] == "system" and "three coats of hardwax oil" in sent[0]["content"] and "hunter2" not in json.dumps(sent)
+    # nothing in the notes about it: no notes are attached and none are claimed
+    m = call("/api/send", {"prompt": "what is the capital of France"})[-1]["msg"]
+    assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
+    # switched off for this device
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "notes": False})[-1]["msg"]
+    assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
+    # a route outside your machines never receives notes, picked by Auto or by hand
+    m = call("/api/send", {"prompt": HARD + " for the walnut benches hardwax finish"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["sources"] == [] and "hardwax oil, sanded" not in m["content"]
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "backend": "claude_code"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["sources"] == []
+    # the app cannot repoint the router at other folders or send embeddings elsewhere
+    cfg = call("/api/config"); cfg["brain"]["paths"] = ["/"]; cfg["brain"]["embed"] = {"base_url": "https://example.com/v1", "model": "m"}
+    call("/api/config", cfg)
+    assert call("/api/config")["brain"]["paths"] == [str(v)] and call("/api/config")["brain"]["embed"]["base_url"] == ""
+    assert call("/api/state")["notes"] is True and call("/api/notes")["ranking"] == "words"
+
+
+def test_notes_with_local_embeddings(router):
+    call, app = router
+    v = _vault(call.tmp)
+    fake_url = app.conf.load()["backends"]["tower"]["base_url"]
+    set_cfg(app, lambda c: c["brain"].update(enabled=True, paths=[str(v)], exclude=["raw/*"], embed={"base_url": fake_url, "model": "fake-embed"}))
+    st = call("/api/notes/reindex", {})
+    assert st["with_embeddings"] == st["passages"] > 0 and call("/api/notes")["ranking"] == "words and local embeddings"
+    hits = app.brain.search("which glue", 2, 6000, BR.embedder(app.conf.load()["brain"]))      # one word: meaning ranking adds the match
+    assert hits and hits[0]["heading"] == "Glue"

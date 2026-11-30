@@ -26,6 +26,7 @@
     <summary><span id="preview" class="preview">Auto</span><span class="advlabel">Advanced</span></summary>
     <div id="chips" class="chips" role="radiogroup" aria-label="Model"></div>
     <label class="check"><input id="privOn" type="checkbox"> Keep prompts from this device on my own machines</label>
+    <label class="check" id="notesRow"><input id="notesOn" type="checkbox"> Let local models read my notes</label>
   </details>
   <form id="composer" class="composer">
     <button id="menuBtn" class="sq" type="button" aria-label="History and settings">&#9776;</button>
@@ -53,6 +54,10 @@
     <h2>Your machines</h2>
     <p class="hint">Address of an OpenAI-compatible server, for example http://tower:11434/v1 for Ollama.</p>
     <div id="endpoints"></div>
+    <h2>Notes</h2>
+    <p class="hint">Local models can read your notes to answer with project context. The notes are searched on this host, go only to a model on your own machines, and each answer lists the notes it was given. Folders are chosen on the host, not here.</p>
+    <p id="notesStat" class="hint"></p>
+    <button type="button" id="notesReindex">Read the notes again</button>
     <h2>Spending</h2>
     <p class="hint">Separately billed models stay off until you switch them on here. Limits are checked on the host before every paid call, and a call that could cost more than the last number asks first.</p>
     <label class="check"><input id="paidOn" type="checkbox"> Allow paid API calls</label>

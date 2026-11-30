@@ -9,7 +9,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
 };
 
-const S = { code: store.get('router-code') || '', state: null, conv: null, pick: store.get('router-manual') || 'auto', priv: store.get('router-private') === '1', busy: false, turns: [] };
+const S = { code: store.get('router-code') || '', state: null, conv: null, pick: store.get('router-manual') || 'auto', priv: store.get('router-private') === '1', notes: store.get('router-notes') !== '0', busy: false, turns: [] };
 // Auto is the normal way in. A model is only pinned when someone chose it under Advanced on this device; the
 // selection the older app remembered ('router-model') is deliberately not read.
 
@@ -52,6 +52,7 @@ async function refresh() {
   S.state = await api('/api/state');
   if (S.pick !== 'auto' && !backend(S.pick)?.ready) S.pick = 'auto';
   $('privOn').checked = S.priv || S.state.local_only; $('privOn').disabled = S.state.local_only;
+  $('notesRow').hidden = !S.state.notes; $('notesOn').checked = S.notes;
   renderChips(); renderStat();
   if (!S.turns.length) renderThread();
 }
@@ -100,6 +101,11 @@ function metaNode(m) {
   if (m.superseded) meta.append(el('span', 'lost', 'redone'));
   wrap.append(meta);
   if (r.why) wrap.append(el('div', 'why-line', r.why));
+  if (r.sources?.length) {
+    const src = el('details', 'why'); src.append(el('summary', '', `Notes used (${r.sources.length})`));
+    for (const s of r.sources) src.append(el('div', '', `[${s.n}] ${s.path}${s.heading ? ' > ' + s.heading : ''}`));
+    wrap.append(src);
+  }
   if (!m.superseded && m.id) {
     const row = el('div', 'pick');
     for (const [text, val] of [['Good', 1], ['Bad', 0]]) {
@@ -201,7 +207,7 @@ async function send(extra = {}, again) {
   const prompt = again ?? ta.value.trim();
   if (!extra.redo_of && !prompt) return;
   S.busy = true; $('sendBtn').disabled = true;
-  const args = { backend: S.pick === 'auto' ? null : S.pick, private: S.priv, ...extra };
+  const args = { backend: S.pick === 'auto' ? null : S.pick, private: S.priv, notes: S.notes, ...extra };
   const pending = { role: 'assistant', content: '', status: 'running', args, prompt };
   if (extra.redo_of) {
     const i = S.turns.findIndex((m) => m.id === extra.redo_of);
@@ -274,6 +280,7 @@ ta.addEventListener('keydown', (e) => {
   e.preventDefault(); send();
 });
 $('composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+$('notesOn').addEventListener('change', () => { S.notes = $('notesOn').checked; store.set('router-notes', S.notes ? '1' : '0'); });
 $('privOn').addEventListener('change', () => { S.priv = $('privOn').checked; store.set('router-private', S.priv ? '1' : ''); preview(); });
 
 // ---- sheets ----------------------------------------------------------------------------------------------------
@@ -451,6 +458,7 @@ async function fillSettings() {
     box.addEventListener('submit', (e) => { e.preventDefault(); Object.assign(CFG.backends[id], { base_url: url.value.trim(), model: model.value.trim() }); saveCfg(); });
     eps.append(box);
   }
+  fillNotes();
   $('paidOn').checked = !!CFG.spend.paid_enabled;
   $('capCredit').value = (CFG.spend.included_credit_usd || {}).ANTHROPIC_API_KEY || 0;
   $('capDay').value = CFG.spend.daily_usd; $('capMonth').value = CFG.spend.monthly_usd; $('capAsk').value = CFG.spend.confirm_over_usd;
@@ -460,6 +468,16 @@ async function fillSettings() {
   options($('baseline'), CFG.policy.baseline);
   $('cfgJson').value = JSON.stringify(CFG, null, 1);
 }
+async function fillNotes(n) {
+  try { n = n || await api('/api/notes'); } catch { return; }
+  $('notesStat').textContent = !n.enabled ? 'Notes are off. Switch them on from the host.'
+    : `${n.files} notes in ${n.folders.join(', ') || 'no folder'}, ${n.passages} passages, ranked by ${n.ranking}. Left out: ${n.left_out_files} files and ${n.left_out_passages} passages that looked like secrets or money paperwork.${n.indexed_at ? ' Last read ' + new Date(n.indexed_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.' : ''}${n.embed_refused ? ' The embeddings address is not local, so it is not used.' : ''}`;
+  $('notesReindex').hidden = !n.enabled;
+}
+$('notesReindex').addEventListener('click', async () => {
+  say('Reading the notes');
+  try { await fillNotes(await api('/api/notes/reindex', { method: 'POST', body: {} })); say('Notes read.', true); } catch (e) { say(e.message); }
+});
 $('saveSpend').addEventListener('click', () => {
   CFG.spend = { included_credit_usd: { ...(CFG.spend.included_credit_usd || {}), ANTHROPIC_API_KEY: Number($('capCredit').value) }, paid_enabled: $('paidOn').checked, daily_usd: Number($('capDay').value), monthly_usd: Number($('capMonth').value), confirm_over_usd: Number($('capAsk').value) };
   saveCfg();

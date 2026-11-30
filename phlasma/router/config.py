@@ -70,6 +70,12 @@ DEFAULTS = {
             r"\b(password|passcode|api key|secret key|access code|ssn|social security|bank account|routing number|"
             r"credit card|card number|medical record|confidential|private|do not share)\b"],
     },
+    # Notes ("second brain"): read-only search over folders of your own notes on this host, handed to local routes only.
+    # paths and embed can be changed on the host only (`python -m phlasma.router notes set FOLDER ...`), never from the
+    # app. exclude: extra patterns inside a folder; secret stores, login notes and money paperwork are always left out.
+    # embed: an OpenAI-compatible embeddings server on this machine or a private network; blank means word ranking only.
+    "brain": {"enabled": False, "paths": [], "exclude": ["raw/*", "templates/*", "inbox/*"], "top_k": 4, "max_chars": 6000,
+              "rescan_min": 10, "embed": {"base_url": "", "model": ""}},
     "policy": {
         "auto": True,                # kept for old saved settings; Auto is always on and this is no longer read
         "default": "tower",         # no longer read; a hand-picked model is remembered per device
@@ -142,6 +148,9 @@ class Config:
         for k in ("allow", "private_patterns"):
             if k in saved.get("auto", {}):
                 cfg["auto"][k] = saved["auto"][k]
+        for k in ("paths", "exclude"):
+            if k in saved.get("brain", {}):
+                cfg["brain"][k] = saved["brain"][k]
         if "rules" in saved.get("policy", {}):
             cfg["policy"]["rules"] = saved["policy"]["rules"]
         return cfg
@@ -219,6 +228,9 @@ def validate(cfg):
             re.compile(pat)
         except Exception as e:
             bad.append(f"auto.private_patterns: {e}")
+    br = cfg.get("brain", {})
+    if not (isinstance(br.get("paths", []), list) and all(isinstance(x, str) for x in br.get("paths", []))):
+        bad.append("brain.paths must be a list of folders")
     pol = cfg.get("policy", {})
     if pol.get("default") not in B:
         bad.append("policy.default must name a backend")

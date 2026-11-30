@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import backends as B
+from . import brain as BR
 from . import policy as P
 from .config import Config
 from .store import Store
@@ -59,6 +60,9 @@ class App:
         self.code = self.conf.access_code()
         self.jobs = {}
         self.limited = {}      # subscription route -> time until which the provider said its allowance is used up
+        self.brain = BR.Brain(self.conf.dir / "brain.db")
+        if self.conf.load()["brain"].get("enabled"):
+            threading.Thread(target=self.notes_sync, daemon=True).start()
 
     # ---- state -------------------------------------------------------------------------------------------------
     def _ready(self, cfg):
@@ -70,6 +74,37 @@ class App:
                 return False, "paid calls are off"
             return B.ready(bid, b, self.conf.key(b.get("key")), need)
         return ready
+
+    # ---- notes ---------------------------------------------------------------------------------------------------
+    def notes_sync(self):
+        cfg = self.conf.load()["brain"]
+        return self.brain.sync(cfg, BR.embedder(cfg))
+
+    def notes_status(self):
+        cfg = self.conf.load()["brain"]
+        e = cfg.get("embed") or {}
+        return {**self.brain.status(cfg), "ranking": "words and local embeddings" if BR.embedder(cfg) else "words",
+                "embed_refused": bool(e.get("base_url")) and not BR.local_address(e["base_url"])}
+
+    def _notes(self, cfg, prompt, want):
+        """Passages from the notes for this prompt, or [] when notes are off, not asked for, or do not cover it."""
+        br = cfg["brain"]
+        if not br.get("enabled") or not want:
+            return []
+        if time.time() - self.brain.last_scan > 60 * br.get("rescan_min", 10):      # pick up edits without a restart
+            self.brain.last_scan = time.time()
+            threading.Thread(target=self.notes_sync, daemon=True).start()
+        try:
+            return self.brain.search(prompt, br.get("top_k", 4), br.get("max_chars", 6000), BR.embedder(br))
+        except Exception:
+            return []
+
+    def save_config(self, body):
+        """Settings from the app. Which folders are read and where embeddings go can only be set on the host."""
+        cur = self.conf.load()["brain"]
+        body.setdefault("brain", {})
+        body["brain"]["paths"], body["brain"]["embed"] = cur["paths"], cur["embed"]
+        self.conf.save(body)
 
     def _plan_use(self, cfg):
         """Per subscription route: answers sent today and in the last 7 days, the caps, and any provider limit."""
@@ -100,9 +135,9 @@ class App:
             return True, ""
         return left
 
-    def _auto(self, cfg, prompt, ctx, private):
+    def _auto(self, cfg, prompt, ctx, private, ready=None):
         stats = self.store.stats()["by_backend"]
-        r = P.auto_route(prompt, cfg, self._ready(cfg), context_tokens=ctx, private=private,
+        r = P.auto_route(prompt, cfg, ready or self._ready(cfg), context_tokens=ctx, private=private,
                          tool=lambda bid, p: B.tool_answer(cfg["backends"][bid], p), plan_left=self._plan_left(cfg),
                          avg_ms=lambda bid: (stats.get(bid) or {}).get("avg_ms"))
         # Belt and braces: whatever the settings say, Auto never holds a separately billed route.
@@ -146,7 +181,7 @@ class App:
                           "why": why, "tier": tier, "price": b.get("price"), "billing": billing(b), "local": bool(b.get("local"))})
         names = sorted({b["key"] for b in cfg["backends"].values() if b.get("key")})
         return {"backends": items, "tiers": cfg["tiers"], "baseline": cfg["policy"]["baseline"], "auto": True,
-                "allow": cfg["auto"]["allow"], "local_only": bool(cfg["auto"].get("local_only")), "plan_use": self._plan_use(cfg), "keys": {n: bool(self.conf.key(n)) for n in names},
+                "allow": cfg["auto"]["allow"], "local_only": bool(cfg["auto"].get("local_only")), "notes": bool(cfg["brain"].get("enabled")), "plan_use": self._plan_use(cfg), "keys": {n: bool(self.conf.key(n)) for n in names},
                 "spend": self._spend(cfg), "stats": self.store.stats()}
 
     def usage(self, days=30):
@@ -211,7 +246,12 @@ class App:
             hist = self.store.messages(conv, live_only=True) if conv else []
         hist = [m for m in hist if m["role"] == "user" or m["status"] in ("done", "interrupted")]
         ctx = sum(P.est_tokens(m["content"]) for m in hist)
-        advice = self._auto(cfg, prompt, ctx, private)
+        hits = self._notes(cfg, prompt, body.get("notes", True))
+        # Room for the notes is counted for local routes only, the only ones that ever receive them.
+        note_tokens = P.est_tokens(BR.as_context(hits)) if hits else 0
+        base_ready = ready
+        ready = lambda bid, need=0: base_ready(bid, need + (note_tokens if cfg["backends"].get(bid, {}).get("local") else 0))
+        advice = self._auto(cfg, prompt, ctx, private, ready)
         if forced:
             # A model picked by hand. The record keeps what Auto would have picked next to it.
             if forced not in cfg["backends"]:
@@ -244,27 +284,30 @@ class App:
         job.redo = redo["id"] if redo else None
         self.jobs[job.id] = job
         job.emit({"t": "job", "id": job.id, "conv": conv, "user_id": user_id, "msg_id": mid, "route": r})
-        threading.Thread(target=self._run, args=(job, cfg, chain, msgs, r, need), daemon=True).start()
+        threading.Thread(target=self._run, args=(job, cfg, chain, msgs, r, need, hits), daemon=True).start()
         return job
 
-    def _run(self, job, cfg, chain, msgs, r, need):
+    def _run(self, job, cfg, chain, msgs, r, need, hits=()):
         try:
-            self._answer(job, cfg, chain, msgs, r, need)
+            self._answer(job, cfg, chain, msgs, r, need, hits)
         except Exception as e:  # a bug in one backend must not leave the job hanging
             self.store.update(job.mid, status="error", content=f"{type(e).__name__}: {e}")
             job.emit({"t": "err", "msg": f"{type(e).__name__}: {e}"})
         finally:
             threading.Timer(600, self.jobs.pop, args=(job.id, None)).start()
 
-    def _answer(self, job, cfg, chain, msgs, r, need):
+    def _answer(self, job, cfg, chain, msgs, r, need, hits=()):
         for i, bid in enumerate(chain):
             b = cfg["backends"][bid]
             if i and self._gate(cfg, bid, need):      # a fallback never spends money nobody approved
                 r["skipped"].append([bid, "needs approval or is over a limit"])
                 continue
             text, usage, t0, saved_at = [], None, time.time(), time.time()
+            # Notes go to a model on your own machines and nowhere else.
+            with_notes = bool(hits) and bool(b.get("local")) and b["kind"] != "tool"
+            system = "\n\n".join(x for x in (cfg.get("system", ""), BR.as_context(hits) if with_notes else "") if x)
             try:
-                for kind, val in B.STREAMS[b["kind"]](b, self.conf.key(b.get("key")), cfg.get("system", ""), msgs):
+                for kind, val in B.STREAMS[b["kind"]](b, self.conf.key(b.get("key")), system, msgs):
                     if kind == "d":
                         text.append(val)
                         job.emit({"t": "d", "v": val})
@@ -290,6 +333,7 @@ class App:
             answer = "".join(text)
             usage = usage or {"in": sum(P.est_tokens(m["content"]) for m in msgs), "out": P.est_tokens(answer), "model": b.get("model", bid), "estimated": True}
             r["backend"] = bid
+            r["sources"] = [{"n": h["n"], "path": h["path"], "heading": h["heading"]} for h in hits] if with_notes else []
             r["why"] = r.get("whys", {}).get(bid, "")
             if r["mode"] == "auto" and i:
                 r["why"] += f" {cfg['backends'][chain[0]].get('label', chain[0])} failed first."
@@ -380,6 +424,8 @@ def make_handler(app):
                     return self._json(app.state())
                 if u.path == "/api/config":
                     return self._json(app.conf.load())
+                if u.path == "/api/notes":
+                    return self._json(app.notes_status())
                 if u.path == "/api/usage":
                     return self._json(app.usage(q.get("days", 30)))
                 if u.path == "/api/convs":
@@ -427,8 +473,10 @@ def make_handler(app):
                     app.store.rate(int(body["id"]), body.get("ok"))
                     return self._json({"ok": True, "stats": app.store.stats()})
                 if u.path == "/api/config":
-                    app.conf.save(body)
+                    app.save_config(body)
                     return self._json({"ok": True})
+                if u.path == "/api/notes/reindex":
+                    return self._json(app.notes_sync())
                 if u.path == "/api/keys":
                     app.conf.set_keys(body)
                     return self._json({"ok": True})
@@ -455,6 +503,33 @@ def keys_cli(conf, args):
     return 2
 
 
+def notes_cli(conf, args):
+    """`notes set FOLDER ...`, `notes off`, `notes embed URL MODEL`, `notes status`: on the host only, because this
+    decides which folders the router may read."""
+    cfg = conf.load()
+    if args[:1] == ["set"] and len(args) > 1:
+        folders = [str(Path(p).expanduser().resolve()) for p in args[1:]]
+        missing = [p for p in folders if not Path(p).is_dir()]
+        if missing:
+            print("not a folder:", ", ".join(missing))
+            return 2
+        cfg["brain"].update(enabled=True, paths=folders)
+    elif args[:1] == ["off"]:
+        cfg["brain"]["enabled"] = False
+    elif args[:1] == ["embed"] and len(args) == 3:
+        if not BR.local_address(args[1]):
+            print("refused: embeddings must run on this machine or a private network, so note text cannot leave")
+            return 2
+        cfg["brain"]["embed"] = {"base_url": args[1], "model": args[2]}
+    elif args[:1] != ["status"]:
+        print("usage: python -m phlasma.router notes set FOLDER [FOLDER ...] | notes off | notes embed URL MODEL | notes status [--data DIR]")
+        return 2
+    conf.save(cfg)
+    br = BR.Brain(conf.dir / "brain.db")
+    print(json.dumps(br.sync(cfg["brain"], BR.embedder(cfg["brain"])) if cfg["brain"]["enabled"] else br.status(cfg["brain"]), indent=1))
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     ap = argparse.ArgumentParser(prog="python -m phlasma.router")
@@ -464,6 +539,8 @@ def main(argv=None):
     a, rest = ap.parse_known_args(argv)
     if rest[:1] == ["keys"]:
         return keys_cli(Config(a.data), rest[1:])
+    if rest[:1] == ["notes"]:
+        return notes_cli(Config(a.data), rest[1:])
     if rest:
         ap.error(f"unknown arguments: {rest}")
     app = App(a.data)
