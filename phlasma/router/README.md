@@ -35,9 +35,26 @@ Defaults: paid off, $3 a day, $30 a month, ask over $0.10.
 
 ## Model choice
 
-Manual by default: a chip row, and the last choice is remembered. `/opus ...` (any backend id) forces one from the
-keyboard. **Redo on...** reruns a prompt on another model and marks the first answer as redone. **Good / Bad** rates
-an answer. The Usage sheet shows, per model, answers, OK, redone, bad, spend and **cost per OK answer**.
+Auto by default: one prompt box and Send. The host picks the route for every prompt nobody pinned to a model, and
+shows the route and a one-line reason under the answer. Auto chooses only among `auto.allow` (default: calculator,
+tower, Spark, the Claude subscription sign-in), in this order of preference:
+
+1. a deterministic tool when the prompt is one it can answer exactly (plain arithmetic today, no model involved);
+2. your own machines for routine work and for anything private;
+3. a subscription route only for harder work, when the prompt is not private and the allowance has room
+   (`auto.plan_caps`: answers per day and per rolling 7 days; and a cooldown after the provider itself reports a limit).
+
+Auto never uses a separately billed route, even if one is listed in `auto.allow` and paid calls are switched on. A
+prompt is private when the device's "keep on my own machines" box is ticked, when `auto.local_only` is on, or when
+its wording matches `auto.private_patterns`; a private prompt never leaves the local routes. If the chosen route
+fails, the job may move only to another route that passed the same checks; otherwise it stops with a message that
+says what to fix and that nothing was charged.
+
+A model can still be picked by hand under **Advanced** next to the prompt box; that choice is remembered on that
+device until Auto is tapped again, and `/opus ...` (any backend id) forces one from the keyboard. Local-only also
+blocks a hand-picked cloud model. **Redo on...** reruns a prompt on another model and marks the first answer as
+redone. **Good / Bad** rates an answer. The Usage sheet shows, per model, answers, OK, redone, bad, spend and
+**cost per OK answer**.
 
 The same sheet is the usage and spend dashboard: today and this month against the limits, this month's Claude API
 spend against the credit your plan includes (enter the amount from the Claude Console under Settings, Spending),
@@ -45,10 +62,8 @@ and answers per day and paid spend per day over 7, 30 or 90 days, split into fre
 day for its breakdown. It counts only what went through the router; usage in the Claude apps and Claude Code is
 not visible to it.
 
-Auto-routing exists (`policy.py`: weighted rules score a prompt into easy / medium / hard, each tier an ordered list
-of backends) but is **off**. While it is off every answer still records what Auto would have picked, so its picks can
-be compared with real outcomes before anyone trusts it. It should be turned on only when cost per OK answer says it
-would have done better than the manual choices.
+The task reading behind Auto is `policy.py`: weighted rules score a prompt into easy / medium / hard. Every answer
+picked by hand still records what Auto would have picked, so its choices can be judged on cost per OK answer.
 
 ## Tasks
 
@@ -58,7 +73,7 @@ comes back. After a host restart, an unfinished answer keeps its partial text an
 
 ## Checked and not checked (29 Nov 2026)
 
-Checked: 19 tests (paid Claude always asks while the plan sign-in is ready, usage dashboard, manual default, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
+Checked: 23 tests (Auto with no model named: local for routine, subscription for harder, private stays local, calculator; hand-picked override; local model down; subscription allowance used up, by the router's cap and by the provider; no paid fallback; ledger; paid Claude always asks while the plan sign-in is ready, usage dashboard, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
 cost per OK, disconnect and re-attach, restart, auth, keys never returned); a live answer from the Gemini API free
 tier; the phone layout at iPhone 14 size in headless Chromium including a reload in the middle of an answer; the
 Claude API path up to Anthropic rejecting a bad key.

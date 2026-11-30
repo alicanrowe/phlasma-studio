@@ -1,6 +1,6 @@
 // App shell only: network first so an update shows at once, cache as the fallback when the router is unreachable.
 // Nothing under /api is ever cached.
-const CACHE = 'phlasma-router-1';
+const CACHE = 'phlasma-router-2';
 const SHELL = ['./', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

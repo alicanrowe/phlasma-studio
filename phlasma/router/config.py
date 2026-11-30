@@ -12,6 +12,8 @@ DEFAULTS = {
     "version": 1,
     "system": "",
     "backends": {
+        # Answers plain arithmetic on the host with no model at all.
+        "calc": {"kind": "tool", "tool": "calc", "label": "Calculator", "local": True, "billing": "free", "price": [0, 0]},
         "tower": {"kind": "openai", "label": "Tower 4090", "base_url": "", "model": "", "key": None,
                   "local": True, "billing": "free", "price": [0, 0], "max_input_tokens": 6000},
         "spark": {"kind": "openai", "label": "DGX Spark", "base_url": "", "model": "", "key": None,
@@ -53,9 +55,24 @@ DEFAULTS = {
               "included_credit_usd": {"ANTHROPIC_API_KEY": 0},
               # plan_first: while this plan sign-in is ready, a paid call on that key always asks first and says so.
               "plan_first": {"ANTHROPIC_API_KEY": "claude_code", "OPENAI_API_KEY": "codex"}},
+    # Auto is the normal way in: the host picks the route for every prompt nobody pinned to a model by hand.
+    # allow: the only routes Auto may use. A separately billed route is never used by Auto, listed here or not.
+    # local_only: every prompt stays on your own machines, hand-picked ones too.
+    # plan_caps: answers per day and per rolling 7 days Auto may send to a subscription route. Past that, or after
+    # the provider reports a limit (then for limit_cooldown_min), Auto stops using it. Nothing spills into paid use.
+    # private_patterns: a prompt matching one is treated as private and stays local.
+    "auto": {
+        "allow": ["calc", "tower", "spark", "claude_code"],
+        "local_only": False,
+        "plan_caps": {"claude_code": {"day": 15, "week": 50}},
+        "limit_cooldown_min": 60,
+        "private_patterns": [
+            r"\b(password|passcode|api key|secret key|access code|ssn|social security|bank account|routing number|"
+            r"credit card|card number|medical record|confidential|private|do not share)\b"],
+    },
     "policy": {
-        "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
-        "default": "tower",         # the model selected when the app opens
+        "auto": True,                # kept for old saved settings; Auto is always on and this is no longer read
+        "default": "tower",         # no longer read; a hand-picked model is remembered per device
         "baseline": "opus",          # savings are measured against sending everything here
         "thresholds": {"medium": 2, "hard": 5},   # score >= value moves the prompt up a tier
         "sticky": True,              # a follow-up stays on the backend that answered the turn before
@@ -122,6 +139,9 @@ class Config:
         for k in ("tiers",):          # lists the person edited win whole
             if k in saved:
                 cfg[k] = saved[k]
+        for k in ("allow", "private_patterns"):
+            if k in saved.get("auto", {}):
+                cfg["auto"][k] = saved["auto"][k]
         if "rules" in saved.get("policy", {}):
             cfg["policy"]["rules"] = saved["policy"]["rules"]
         return cfg
@@ -166,7 +186,7 @@ def validate(cfg):
     bad = []
     B = cfg.get("backends", {})
     for bid, b in B.items():
-        if b.get("kind") not in ("openai", "anthropic", "command", "mock"):
+        if b.get("kind") not in ("openai", "anthropic", "command", "mock", "tool"):
             bad.append(f"backend {bid}: unknown kind {b.get('kind')!r}")
         p = b.get("price")
         if b.get("billing", "metered") not in ("free", "plan", "metered"):
@@ -186,6 +206,19 @@ def validate(cfg):
     cred = sp.get("included_credit_usd", {})
     if not (isinstance(cred, dict) and all(isinstance(v, (int, float)) and v >= 0 for v in cred.values())):
         bad.append("spend.included_credit_usd must map key names to dollar amounts")
+    A = cfg.get("auto", {})
+    if not isinstance(A.get("allow"), list):
+        bad.append("auto.allow must be a list of backends")
+    else:
+        bad += [f"auto.allow: unknown backend {x!r}" for x in A["allow"] if x not in B]
+    for bid, cap in (A.get("plan_caps") or {}).items():
+        if not (isinstance(cap, dict) and all(isinstance(cap.get(k), (int, float)) and cap[k] >= 0 for k in ("day", "week"))):
+            bad.append(f"auto.plan_caps.{bid} needs day and week numbers")
+    for pat in A.get("private_patterns", []):
+        try:
+            re.compile(pat)
+        except Exception as e:
+            bad.append(f"auto.private_patterns: {e}")
     pol = cfg.get("policy", {})
     if pol.get("default") not in B:
         bad.append("policy.default must name a backend")

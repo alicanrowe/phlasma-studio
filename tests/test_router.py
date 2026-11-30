@@ -116,15 +116,117 @@ def test_auth_and_keys(router):
     assert (app.conf.keys_path.stat().st_mode & 0o777) == 0o600
 
 
-def test_manual_is_the_default_and_local_is_free(router):
+HARD = "Prove the bound, think carefully, and audit the architecture trade-offs"
+PLAN = {"kind": "mock", "label": "Claude (plan)", "billing": "plan", "price": [0, 0], "enabled": True}
+DEAD = "http://127.0.0.1:9/v1"
+
+
+def test_auto_is_the_default_local_for_routine_subscription_for_harder(router):
     call, app = router
-    assert call("/api/state")["auto"] is False
-    ev = call("/api/send", {"prompt": "Prove the bound and audit the architecture trade-offs rigorously"})
+    assert call("/api/state")["auto"] is True
+    m = call("/api/send", {"prompt": "what is a mortise"})[-1]["msg"]            # no model named anywhere
+    assert (m["backend"], m["route"]["mode"], m["billing"], m["cost"]) == ("tower", "auto", "free", 0)
+    assert m["route"]["why"] == "Routine task, kept on your own machine."
+    assert (m["content"], m["tok_in"], m["tok_out"], m["status"]) == ("local answer", 1000, 500, "done")
+    # harder work with no subscription route set up stays local and says so
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["tier"] == "hard" and "stayed on your own machine" in m["route"]["why"]
+    set_cfg(app, lambda c: c["backends"].update(claude_code=dict(PLAN)))
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert (m["backend"], m["billing"], m["cost"]) == ("claude_code", "plan", 0) and "on your subscription" in m["route"]["why"]
+    # routine work does not touch the subscription even when it is ready
+    assert call("/api/send", {"prompt": "what is a tenon"})[-1]["msg"]["backend"] == "tower"
+    # a private prompt stays local however hard it is, from the tick box or from its own wording
+    m = call("/api/send", {"prompt": HARD, "private": True})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["private"] and ["claude_code", "private prompt stays on your own machines"] in m["route"]["skipped"]
+    m = call("/api/send", {"prompt": HARD + " for my bank account password"})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["why"] == "Private, kept on your own machine."
+    # plain arithmetic never reaches a model
+    m = call("/api/send", {"prompt": "what is 18% of 2450?"})[-1]["msg"]
+    assert (m["backend"], m["content"], m["cost"], m["tok_out"]) == ("calc", "18% of 2450 = 441", 0, 0)
+
+
+def test_manual_override_is_explicit_and_respects_local_only(router):
+    call, app = router
+    set_cfg(app, lambda c: c["spend"].update(paid_enabled=True))
+    m = call("/api/send", {"prompt": "what is a mortise", "backend": "sonnet"})[-1]["msg"]
+    assert (m["backend"], m["route"]["mode"], m["route"]["auto_pick"], m["billing"]) == ("sonnet", "manual", "tower", "metered")
+    assert m["route"]["why"] == "You picked this model." and m["cost"] > 0
+    assert m["baseline"] == pytest.approx(P.cost([4.0, 20.0], m["tok_in"], m["tok_out"]))
+    set_cfg(app, lambda c: c["auto"].update(local_only=True))
+    ev = call("/api/send", {"prompt": "hi", "backend": "sonnet"})
+    assert ev[0]["t"] == "err" and "Local-only is on" in ev[0]["msg"]
+    assert call("/api/send", {"prompt": "hi", "backend": "tower"})[-1]["msg"]["backend"] == "tower"
+
+
+def test_local_provider_unavailable(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"]["tower"].update(base_url=DEAD), c["spend"].update(paid_enabled=True)))
+    ev = call("/api/send", {"prompt": "what is a mortise"})
+    assert ev[0]["t"] == "err" and "Check that the local model is running" in ev[0]["msg"] and "Nothing was charged" in ev[0]["msg"]
+    assert call("/api/convs") == [] and call("/api/state")["spend"]["today"] == 0
+    ev = call("/api/send", {"prompt": HARD, "private": True})
+    assert ev[0]["t"] == "err" and "private" in ev[0]["msg"]
+    # the subscription may stand in for work above routine, never a paid model
+    set_cfg(app, lambda c: c["backends"].update(claude_code=dict(PLAN)))
+    assert call("/api/send", {"prompt": "what is a mortise"})[0]["t"] == "err"
+    m = call("/api/send", {"prompt": "Write a function that parses these dates"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["why"].startswith("No local model was available")
+    assert call("/api/state")["spend"]["today"] == 0
+
+
+def test_claude_allowance_exhausted(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"].update(claude_code=dict(PLAN)), c["auto"]["plan_caps"].update(claude_code={"day": 1, "week": 50}),
+                            c["spend"].update(paid_enabled=True)))
+    assert call("/api/send", {"prompt": HARD})[-1]["msg"]["backend"] == "claude_code"
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]                           # the router's own cap is reached
+    assert m["backend"] == "tower" and any(b == "claude_code" and "today's subscription allowance" in w for b, w in m["route"]["skipped"])
+    # the provider itself says the allowance is gone: fall back to an allowed route, then leave the subscription alone
+    set_cfg(app, lambda c: (c["backends"]["claude_code"].update(fail="usage limit reached", fail_limit=True),
+                            c["auto"]["plan_caps"].update(claude_code={"day": 99, "week": 99})))
+    ev = call("/api/send", {"prompt": HARD})
     m = ev[-1]["msg"]
-    # hard prompt, but nobody chose a paid model: it goes to the default, and the record keeps what auto would pick
-    assert m["backend"] == "tower" and m["route"]["mode"] == "manual" and m["route"]["auto_pick"] == "opus"
-    assert (m["content"], m["tok_in"], m["tok_out"], m["cost"], m["billing"], m["status"]) == ("local answer", 1000, 500, 0, "free", "done")
-    assert m["baseline"] == pytest.approx(0.014)                    # 1000 in + 500 out on Opus
+    assert [e["t"] for e in ev][:2] == ["job", "fallback"] and m["backend"] == "tower" and m["route"]["why"].endswith("Claude (plan) failed first.")
+    assert call("/api/state")["plan_use"]["claude_code"]["limited_until"]
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert m["backend"] == "tower" and any(b == "claude_code" and "used up" in w for b, w in m["route"]["skipped"])
+    assert call("/api/state")["spend"]["today"] == 0 and "sonnet" not in call("/api/state")["stats"]["by_backend"]
+
+
+def test_auto_never_falls_back_to_paid(router):
+    call, app = router
+    def cfg(c):
+        c["spend"].update(paid_enabled=True, confirm_over_usd=100)               # paid is switched on and would not even ask
+        c["auto"]["allow"] = ["calc", "tower", "claude_code", "sonnet", "opus"]    # and someone listed paid models for Auto
+        c["backends"].update(claude_code=dict(PLAN, fail="usage limit reached", fail_limit=True))
+        c["backends"]["tower"].update(base_url=DEAD)
+    set_cfg(app, cfg)
+    ev = call("/api/send", {"prompt": HARD})
+    assert ev[-1]["t"] == "err" and "nothing was charged" in ev[-1]["msg"].lower()
+    r = call("/api/route", {"prompt": HARD})
+    assert r["backend"] is None and ["sonnet", "separately billed, never used by Auto"] in r["skipped"]
+    st = call("/api/state")
+    assert st["spend"]["today"] == 0 and not any(b in st["stats"]["by_backend"] for b in ("sonnet", "opus", "haiku"))
+
+
+def test_ledger_matches_what_ran(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"].update(claude_code=dict(PLAN)), c["spend"].update(paid_enabled=True)))
+    call("/api/send", {"prompt": "what is a mortise"}); call("/api/send", {"prompt": "what is a tenon"})
+    call("/api/send", {"prompt": "2+2"})
+    plan = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert call("/api/send", {"prompt": "hi", "backend": "sonnet"})[0]["plan"] == "claude_code"     # asks first, nothing recorded
+    paid = call("/api/send", {"prompt": "hi", "backend": "sonnet", "confirm": True})[-1]["msg"]
+    u = call("/api/usage?days=7")
+    today = u["days"][-1]
+    assert (today["free"]["n"], today["plan"]["n"], today["metered"]["n"]) == (3, 1, 1)
+    assert {k: v["n"] for k, v in today["models"].items()} == {"tower": 2, "calc": 1, "claude_code": 1, "sonnet": 1}
+    assert today["free"]["cost"] == 0 and today["plan"]["cost"] == 0 and today["metered"]["cost"] == pytest.approx(paid["cost"])
+    assert u["spend"]["today"] == pytest.approx(paid["cost"]) and paid["cost"] == pytest.approx(P.cost([2.0, 10.0], paid["tok_in"], paid["tok_out"]))
+    assert u["plan_use"]["claude_code"]["day"] == 1 and u["plan_week"] == [{"backend": "claude_code", "n": 1, "tok": plan["tok_in"] + plan["tok_out"]}]
+    by = u["stats"]["by_backend"]
+    assert (by["tower"]["n"], by["calc"]["n"], by["claude_code"]["n"], by["sonnet"]["n"]) == (2, 1, 1, 1)
 
 
 def test_paid_is_off_then_gated_then_capped(router):
@@ -162,23 +264,6 @@ def test_redo_rating_and_cost_per_success(router):
     # a follow-up carries only the kept history
     ev = call("/api/send", {"prompt": "shorten it", "conv": again["conv"], "backend": "tower"})
     assert ev[-1]["msg"]["backend"] == "tower"
-
-
-def test_auto_falls_through_but_never_into_unapproved_spend(router):
-    call, app = router
-    def on(c):
-        c["policy"]["auto"] = True
-        c["spend"]["paid_enabled"] = True
-        c["tiers"]["easy"] = ["haiku", "tower"]                     # haiku is set to fail
-        c["tiers"]["hard"] = ["haiku", "opus"]
-    set_cfg(app, on)
-    ev = call("/api/send", {"prompt": "what is a mortise"})
-    assert [e["t"] for e in ev][:2] == ["job", "fallback"] and ev[-1]["msg"]["backend"] == "tower"
-    assert ["haiku", "boom"] in ev[-1]["msg"]["route"]["skipped"]
-    # hard prompt: haiku fails, opus would need approval (0.32 > 0.10), so the chain moves on without spending
-    ev = call("/api/send", {"prompt": "Prove the bound, think carefully, audit the architecture trade-offs"})
-    m = ev[-1]["msg"]
-    assert m["backend"] != "opus" and ["opus", "needs approval or is over a limit"] in m["route"]["skipped"]
 
 
 def test_job_survives_disconnect_and_can_be_reattached(router):

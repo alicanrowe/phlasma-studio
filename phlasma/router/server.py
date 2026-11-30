@@ -58,6 +58,7 @@ class App:
         self.store.interrupt_running()
         self.code = self.conf.access_code()
         self.jobs = {}
+        self.limited = {}      # subscription route -> time until which the provider said its allowance is used up
 
     # ---- state -------------------------------------------------------------------------------------------------
     def _ready(self, cfg):
@@ -69,6 +70,45 @@ class App:
                 return False, "paid calls are off"
             return B.ready(bid, b, self.conf.key(b.get("key")), need)
         return ready
+
+    def _plan_use(self, cfg):
+        """Per subscription route: answers sent today and in the last 7 days, the caps, and any provider limit."""
+        now = datetime.datetime.now()
+        day = {r["backend"]: r["n"] for r in self.store.totals(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()) if r["billing"] == "plan"}
+        week = {r["backend"]: r["n"] for r in self.store.totals(now.timestamp() - 7 * 86400) if r["billing"] == "plan"}
+        out = {}
+        for bid, b in cfg["backends"].items():
+            if billing(b) == "plan" and not b.get("local"):
+                cap = cfg.get("auto", {}).get("plan_caps", {}).get(bid) or {}
+                out[bid] = {"day": day.get(bid, 0), "week": week.get(bid, 0), "cap_day": cap.get("day"), "cap_week": cap.get("week"),
+                            "limited_until": self.limited.get(bid) if self.limited.get(bid, 0) > time.time() else None}
+        return out
+
+    def _plan_left(self, cfg):
+        use = self._plan_use(cfg)
+
+        def left(bid):
+            u = use.get(bid)
+            if not u:
+                return True, ""
+            if u["limited_until"]:
+                return False, "the provider reported the subscription allowance is used up"
+            if u["cap_day"] is not None and u["day"] >= u["cap_day"]:
+                return False, f"today's subscription allowance for Auto is used ({u['day']} of {u['cap_day']})"
+            if u["cap_week"] is not None and u["week"] >= u["cap_week"]:
+                return False, f"this week's subscription allowance for Auto is used ({u['week']} of {u['cap_week']})"
+            return True, ""
+        return left
+
+    def _auto(self, cfg, prompt, ctx, private):
+        stats = self.store.stats()["by_backend"]
+        r = P.auto_route(prompt, cfg, self._ready(cfg), context_tokens=ctx, private=private,
+                         tool=lambda bid, p: B.tool_answer(cfg["backends"][bid], p), plan_left=self._plan_left(cfg),
+                         avg_ms=lambda bid: (stats.get(bid) or {}).get("avg_ms"))
+        # Belt and braces: whatever the settings say, Auto never holds a separately billed route.
+        r["chain"] = [b for b in r["chain"] if billing(cfg["backends"][b]) != "metered"]
+        r["backend"] = r["chain"][0] if r["chain"] else None
+        return r
 
     def _spend(self, cfg):
         now = datetime.datetime.now()
@@ -105,8 +145,8 @@ class App:
             items.append({"id": bid, "label": b.get("label", bid), "kind": b["kind"], "model": b.get("model", ""), "ready": ok,
                           "why": why, "tier": tier, "price": b.get("price"), "billing": billing(b), "local": bool(b.get("local"))})
         names = sorted({b["key"] for b in cfg["backends"].values() if b.get("key")})
-        return {"backends": items, "tiers": cfg["tiers"], "baseline": cfg["policy"]["baseline"], "auto": bool(cfg["policy"].get("auto")),
-                "default": cfg["policy"].get("default"), "keys": {n: bool(self.conf.key(n)) for n in names},
+        return {"backends": items, "tiers": cfg["tiers"], "baseline": cfg["policy"]["baseline"], "auto": True,
+                "allow": cfg["auto"]["allow"], "local_only": bool(cfg["auto"].get("local_only")), "plan_use": self._plan_use(cfg), "keys": {n: bool(self.conf.key(n)) for n in names},
                 "spend": self._spend(cfg), "stats": self.store.stats()}
 
     def usage(self, days=30):
@@ -137,22 +177,21 @@ class App:
         plan = [{"backend": r["backend"], "n": r["n"], "tok": r["tok"]} for r in self.store.totals(week) if r["billing"] == "plan"]
         credit = cfg["spend"].get("included_credit_usd", {})
         credits = [{"key": k, "spent": by_key.get(k, 0.0), "credit": credit.get(k, 0)} for k in sorted(set(by_key) | set(credit))]
-        return {"days": [{"date": d, **v} for d, v in rows.items()], "credits": credits, "plan_week": plan, "spend": self._spend(cfg), "stats": self.store.stats()}
+        return {"days": [{"date": d, **v} for d, v in rows.items()], "credits": credits, "plan_week": plan, "plan_use": self._plan_use(cfg), "spend": self._spend(cfg), "stats": self.store.stats()}
 
     def preview(self, body):
         """What auto-routing would do with this prompt. Advice only while policy.auto is off."""
         cfg = self.conf.load()
         _, prompt = P.split_override(body.get("prompt", ""), cfg["backends"])
         hist = self.store.messages(body["conv"], live_only=True) if body.get("conv") else []
-        return P.route(prompt, cfg, self._ready(cfg), sticky_backend=_last_backend(hist),
-                       context_tokens=sum(P.est_tokens(m["content"]) for m in hist))
+        return self._auto(cfg, prompt.strip(), sum(P.est_tokens(m["content"]) for m in hist), bool(body.get("private")))
 
     # ---- sending -----------------------------------------------------------------------------------------------
     def start(self, body):
         """Validate, route and gate one prompt. -> a running Job, or a single event dict (err / confirm)."""
         cfg = self.conf.load()
         ready = self._ready(cfg)
-        auto_on = bool(cfg["policy"].get("auto"))
+        private = bool(body.get("private")) or bool(cfg["auto"].get("local_only"))
         redo = self.store.message(int(body["redo_of"])) if body.get("redo_of") else None
         if redo:
             conv = redo["conv"]
@@ -168,23 +207,29 @@ class App:
             prompt = prompt.strip()
             if not prompt:
                 return {"t": "err", "msg": "empty prompt"}
-            if not forced and not auto_on:
-                forced = cfg["policy"]["default"]
             conv = body.get("conv")
             hist = self.store.messages(conv, live_only=True) if conv else []
         hist = [m for m in hist if m["role"] == "user" or m["status"] in ("done", "interrupted")]
         ctx = sum(P.est_tokens(m["content"]) for m in hist)
-        r = P.route(prompt, cfg, ready, forced=forced, sticky_backend=_last_backend(hist), context_tokens=ctx)
-        # Keep what auto would have picked next to every manual choice: that is the data auto-routing gets judged on.
-        advice = P.route(prompt, cfg, lambda b, need=0: B.ready(b, cfg["backends"][b], self.conf.key(cfg["backends"][b].get("key")), need),
-                         sticky_backend=_last_backend(hist), context_tokens=ctx)
-        r["auto_pick"] = advice["backend"]
-        if redo:
-            r["mode"] = "redo"
-        if not r["backend"]:
-            why = "; ".join(f"{cfg['backends'].get(b, {}).get('label', b)}: {w}" for b, w in r["skipped"]) or "no backend in the chain"
-            return {"t": "err", "msg": f"Not ready. {why}"}
-        chain = [r["backend"]] if r["mode"] in ("manual", "redo") else r["chain"]
+        advice = self._auto(cfg, prompt, ctx, private)
+        if forced:
+            # A model picked by hand. The record keeps what Auto would have picked next to it.
+            if forced not in cfg["backends"]:
+                return {"t": "err", "msg": f"Unknown model {forced!r}."}
+            if private and not cfg["backends"][forced].get("local"):
+                return {"t": "err", "msg": f"Local-only is on, and {cfg['backends'][forced].get('label', forced)} runs outside your machines. Pick a local model under Advanced, or switch local-only off."}
+            r = P.route(prompt, cfg, ready, forced=forced, context_tokens=ctx)
+            r.update(mode="redo" if redo else "manual", private=private, auto_pick=advice["backend"], whys={forced: "You picked this model."})
+            if not r["backend"]:
+                why = "; ".join(f"{cfg['backends'].get(b, {}).get('label', b)}: {w}" for b, w in r["skipped"]) or "no backend in the chain"
+                return {"t": "err", "msg": f"Not ready. {why}"}
+            chain = [r["backend"]]
+        else:
+            r = advice
+            r["auto_pick"] = r["backend"]
+            if not r["backend"]:
+                return {"t": "err", "msg": r["fail"]}
+            chain = r["chain"]
         need = r["tokens"] + ctx
         gate = self._gate(cfg, chain[0], need)
         if gate and not (gate["t"] == "confirm" and body.get("confirm")):
@@ -229,18 +274,25 @@ class App:
                     else:
                         usage = val
             except B.BackendError as e:
+                if e.limit and billing(b) == "plan":      # the allowance is gone: Auto leaves this route alone for a while
+                    self.limited[bid] = time.time() + 60 * cfg["auto"].get("limit_cooldown_min", 60)
                 if not text and e.retryable and i + 1 < len(chain):
                     r["skipped"].append([bid, str(e)[:160]])
                     job.emit({"t": "fallback", "from": bid, "to": chain[i + 1], "why": str(e)[:160]})
                     continue
                 if not text:
                     msg = f"{b.get('label', bid)}: {e}"
+                    if r["mode"] == "auto":
+                        msg += ". No other route allowed for this prompt was left, and nothing was charged. Send again, or choose a model under Advanced."
                     self.store.update(job.mid, status="error", content=msg, backend=bid, route=r)
                     return job.emit({"t": "err", "msg": msg})
                 text.append(f"\n\n[Stopped early: {e}]")
             answer = "".join(text)
             usage = usage or {"in": sum(P.est_tokens(m["content"]) for m in msgs), "out": P.est_tokens(answer), "model": b.get("model", bid), "estimated": True}
             r["backend"] = bid
+            r["why"] = r.get("whys", {}).get(bid, "")
+            if r["mode"] == "auto" and i:
+                r["why"] += f" {cfg['backends'][chain[0]].get('label', chain[0])} failed first."
             if usage.get("list_cost") is not None:
                 r["list_cost"] = usage["list_cost"]      # what a plan-covered call would have cost at API prices
             self.store.update(job.mid, content=answer, backend=bid, model=usage["model"], route=r, tok_in=usage["in"], tok_out=usage["out"],
@@ -252,7 +304,7 @@ class App:
             row = self.store.message(job.mid)
             row["route"] = r
             return job.emit({"t": "done", "msg": row, "stats": self.store.stats(), "spend": self._spend(cfg)})
-        msg = "No model could take this. " + "; ".join(f"{b}: {w}" for b, w in r["skipped"])
+        msg = "No allowed route could finish this, and nothing was charged. " + "; ".join(f"{cfg['backends'].get(b, {}).get('label', b)}: {w}" for b, w in r["skipped"])
         self.store.update(job.mid, status="error", content=msg, route=r)
         job.emit({"t": "err", "msg": msg})
 
