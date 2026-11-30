@@ -65,6 +65,24 @@ not visible to it.
 The task reading behind Auto is `policy.py`: weighted rules score a prompt into easy / medium / hard. Every answer
 picked by hand still records what Auto would have picked, so its choices can be judged on cost per OK answer.
 
+## Notes (the second brain)
+
+`brain.py` gives local models read-only search over folders of your own notes on the host. Switch it on from the
+host, never from the app: `python -m phlasma.router notes set FOLDER [FOLDER ...]` (then `notes status`, `notes off`,
+`notes embed URL MODEL`). The index is `brain.db` in the data folder; changed notes are picked up every ten minutes
+and on **Read the notes again** in Settings. Ranking is BM25 over words with no dependency; with a local
+OpenAI-compatible embeddings server set, the two rankings are fused. An embeddings address that is not this machine
+or a private network is refused.
+
+For each prompt the best passages (up to 4, 6,000 characters) go into the system text of a **local** route only. A
+subscription or cloud route never receives notes, whether Auto or a person picked it. The answer lists the notes it
+was given under **Notes used**. When the notes do not cover the prompt (fewer than two shared words), none are sent.
+
+Always left out: `.git`, `.obsidian`, `.secrets`, `.notes`, login notes, key and environment files, LLC, fax, payment,
+bank and tax paperwork (by path), links that lead outside the folder, files over 1 MB, and any passage that looks
+like a card number, an API key, a password or a PIN. Moving to another host is copying the folders and running
+`notes set` there; the index rebuilds in under a second for a few hundred notes.
+
 ## Tasks
 
 A prompt becomes a job in its own thread on the host. The client only watches. If the phone locks or the laptop
@@ -73,7 +91,7 @@ comes back. After a host restart, an unfinished answer keeps its partial text an
 
 ## Checked and not checked (29 Nov 2026)
 
-Checked: 23 tests (Auto with no model named: local for routine, subscription for harder, private stays local, calculator; hand-picked override; local model down; subscription allowance used up, by the router's cap and by the provider; no paid fallback; ledger; paid Claude always asks while the plan sign-in is ready, usage dashboard, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
+Checked: 26 tests (notes index leaves secrets out, local models get notes and show sources while other routes never do, local embeddings; Auto with no model named: local for routine, subscription for harder, private stays local, calculator; hand-picked override; local model down; subscription allowance used up, by the router's cap and by the provider; no paid fallback; ledger; paid Claude always asks while the plan sign-in is ready, usage dashboard, paid gate, limits, approval, fallback without unapproved spend, redo, rating,
 cost per OK, disconnect and re-attach, restart, auth, keys never returned); a live answer from the Gemini API free
 tier; the phone layout at iPhone 14 size in headless Chromium including a reload in the middle of an answer; the
 Claude API path up to Anthropic rejecting a bad key.
