@@ -9,7 +9,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
 };
 
-const S = { code: store.get('router-code') || '', state: null, conv: null, pick: store.get('router-model'), busy: false, turns: [] };
+const S = { code: store.get('router-code') || '', state: null, conv: null, pick: store.get('router-manual') || 'auto', priv: store.get('router-private') === '1', notes: store.get('router-notes') !== '0', busy: false, turns: [] };
+// Auto is the normal way in. A model is only pinned when someone chose it under Advanced on this device; the
+// selection the older app remembered ('router-model') is deliberately not read.
 
 // ---- api -------------------------------------------------------------------------------------------------------
 const headers = () => ({ 'X-Router-Code': S.code, 'Content-Type': 'application/json' });
@@ -48,8 +50,9 @@ $('codeForm').addEventListener('submit', async (e) => {
 // ---- state, chips, header ----------------------------------------------------------------------------------------
 async function refresh() {
   S.state = await api('/api/state');
-  const ok = (id) => id === 'auto' ? S.state.auto : backend(id)?.ready;
-  if (!ok(S.pick)) S.pick = ok(S.state.default) ? S.state.default : (S.state.backends.find((b) => b.ready) || {}).id || null;
+  if (S.pick !== 'auto' && !backend(S.pick)?.ready) S.pick = 'auto';
+  $('privOn').checked = S.priv || S.state.local_only; $('privOn').disabled = S.state.local_only;
+  $('notesRow').hidden = !S.state.notes; $('notesOn').checked = S.notes;
   renderChips(); renderStat();
   if (!S.turns.length) renderThread();
 }
@@ -64,13 +67,13 @@ function renderChips() {
   const add = (id, text, b) => {
     const c = btn(text, () => {
       if (b && !b.ready) { openSettings(`${b.label}: ${b.why}.`); return; }
-      S.pick = id; store.set('router-model', id); renderChips(); preview();
+      S.pick = id; store.set('router-manual', id === 'auto' ? '' : id); renderChips(); preview();
     }, 'chip' + (b && !b.ready ? ' off' : ''));
     c.setAttribute('role', 'radio'); c.setAttribute('aria-checked', String(S.pick === id));
     if (b && !b.ready) c.title = b.why;
     box.append(c);
   };
-  if (S.state.auto) add('auto', 'Auto');
+  add('auto', 'Auto');
   for (const b of [...S.state.backends].sort((a, z) => Number(z.ready) - Number(a.ready))) add(b.id, b.label, b);
 }
 
@@ -97,6 +100,12 @@ function metaNode(m) {
   if (m.status === 'interrupted') meta.append(el('span', 'lost', 'interrupted'));
   if (m.superseded) meta.append(el('span', 'lost', 'redone'));
   wrap.append(meta);
+  if (r.why) wrap.append(el('div', 'why-line', r.why));
+  if (r.sources?.length) {
+    const src = el('details', 'why'); src.append(el('summary', '', `Notes used (${r.sources.length})`));
+    for (const s of r.sources) src.append(el('div', '', `[${s.n}] ${s.path}${s.heading ? ' > ' + s.heading : ''}`));
+    wrap.append(src);
+  }
   if (!m.superseded && m.id) {
     const row = el('div', 'pick');
     for (const [text, val] of [['Good', 1], ['Bad', 0]]) {
@@ -121,7 +130,7 @@ function metaNode(m) {
   }
   if (r.reasons) {
     const d = el('details', 'why'); d.append(el('summary', '', 'Details'));
-    d.append(el('div', '', `Model ${m.model || 'unknown'}. Chosen: ${r.mode}. Auto would pick ${label(r.auto_pick)} (${whyText(r)}).`));
+    d.append(el('div', '', `Model ${m.model || 'unknown'}. Chosen by: ${r.mode === 'auto' ? 'Auto' : 'you'}. ${r.mode === 'auto' ? 'Task read as' : `Auto would pick ${label(r.auto_pick)}; task read as`} ${whyText(r)}.${r.private ? ' Treated as private.' : ''}`));
     if (r.list_cost != null) d.append(el('div', '', `Covered by the plan. At API prices this call would be ${money(r.list_cost)}.`));
     if (r.skipped?.length) d.append(el('div', '', 'Skipped: ' + r.skipped.map(([b, w]) => `${label(b)} (${w})`).join(', ') + '.'));
     wrap.append(d);
@@ -168,7 +177,7 @@ function drop(m) {
 function emptyNode() {
   const n = el('div', 'empty');
   n.append(el('h1', '', 'One box, every model.'));
-  n.append(el('p', '', 'Pick a model below and send. Free and plan-covered models run straight away; paid ones stay off until you allow them in Settings.'));
+  n.append(el('p', '', 'Type a prompt and send. The route is picked for you: your own machines for routine and private work, your Claude subscription only for harder work, never a paid model.'));
   const ul = el('ul', 'ready');
   for (const b of S.state?.backends || []) {
     const li = el('li');
@@ -197,9 +206,8 @@ async function send(extra = {}, again) {
   if (S.busy) return;
   const prompt = again ?? ta.value.trim();
   if (!extra.redo_of && !prompt) return;
-  if (!extra.redo_of && !S.pick) { openSettings('No model is ready yet.'); return; }
   S.busy = true; $('sendBtn').disabled = true;
-  const args = { backend: S.pick === 'auto' ? null : S.pick, ...extra };
+  const args = { backend: S.pick === 'auto' ? null : S.pick, private: S.priv, notes: S.notes, ...extra };
   const pending = { role: 'assistant', content: '', status: 'running', args, prompt };
   if (extra.redo_of) {
     const i = S.turns.findIndex((m) => m.id === extra.redo_of);
@@ -255,13 +263,12 @@ function preview() {
   clearTimeout(pt);
   pt = setTimeout(async () => {
     const text = ta.value.trim(), box = $('preview'), b = backend(S.pick);
-    const mine = S.pick === 'auto' ? 'Auto' : b ? `${b.label} (${BILL[b.billing]})` : 'No model ready';
-    box.replaceChildren(el('b', '', mine));
-    if (!text) return;
+    const mine = S.pick === 'auto' ? 'Auto' : `Manual: ${b.label} (${BILL[b.billing]})`;
+    box.replaceChildren(el('b', '', mine + (S.priv || S.state.local_only ? ', local only' : '')));
+    if (!text || S.pick !== 'auto') return;
     try {
-      const r = await api('/api/route', { method: 'POST', body: { prompt: text, conv: S.conv } });
-      if (r.backend && r.backend !== S.pick) box.append(`  Auto would pick ${label(r.backend)}: ${whyText(r)}`);
-      else if (r.backend) box.append(`  ${whyText(r)}`);
+      const r = await api('/api/route', { method: 'POST', body: { prompt: text, conv: S.conv, private: S.priv } });
+      box.append(r.backend ? `  will use ${label(r.backend)}` : '  no route available');
     } catch { /* advice only */ }
   }, 350);
 }
@@ -273,6 +280,8 @@ ta.addEventListener('keydown', (e) => {
   e.preventDefault(); send();
 });
 $('composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+$('notesOn').addEventListener('change', () => { S.notes = $('notesOn').checked; store.set('router-notes', S.notes ? '1' : '0'); });
+$('privOn').addEventListener('change', () => { S.priv = $('privOn').checked; store.set('router-private', S.priv ? '1' : ''); preview(); });
 
 // ---- sheets ----------------------------------------------------------------------------------------------------
 for (const d of document.querySelectorAll('dialog.sheet')) {
@@ -324,6 +333,8 @@ async function openUsage() {
   box.append(el('div', 'chart-title', '1. Claude subscription'),
     el('p', '', planReady || pn ? `${pn} answers, about ${pt.toLocaleString()} tokens, through your Claude Code sign-in in the last 7 days.` : 'Not connected. No prompt from the router has used your subscription.'),
     el('p', 'hint', 'How much of the weekly allowance is left is held by Anthropic and the router cannot read it. See Usage in the Claude app settings.'));
+  const pu = (u.plan_use || {}).claude_code;
+  if (pu) box.append(el('p', 'hint', `Auto may send it ${pu.cap_day ?? 'any number of'} answers a day and ${pu.cap_week ?? 'any number'} a week: ${pu.day} used today, ${pu.week} in the last 7 days.${pu.limited_until ? ' Claude reported its allowance is used up, so Auto is leaving it alone until ' + new Date(pu.limited_until * 1000).toLocaleTimeString([], { timeStyle: 'short' }) + '.' : ''}`));
   box.append(el('div', 'chart-title', '2. Extra usage'),
     el('p', 'hint', 'Extra usage is billed by Anthropic on top of the subscription once its allowance runs out, if it is switched on in your Claude account. The router cannot read it or cap it. Its limit is set in the Claude app settings.'));
   box.append(el('div', 'chart-title', '3. Claude API credit'));
@@ -382,7 +393,7 @@ async function openUsage() {
     t.append(tr);
   }
   wrap.append(t); box.append(wrap);
-  box.append(el('p', 'hint', `An answer counts as OK unless it was rated Bad, redone on another model, or failed. "$ per OK" is the figure auto-routing will be judged on. Against sending the OK answers to ${label(S.state.baseline)}, the estimate is ${money(s.saved)} saved.`));
+  box.append(el('p', 'hint', `An answer counts as OK unless it was rated Bad, redone on another model, or failed. "$ per OK" is the figure Auto is judged on. Against sending the OK answers to ${label(S.state.baseline)}, the estimate is ${money(s.saved)} saved.`));
   box.append(el('p', 'hint', 'This screen counts only prompts sent through the router. Usage in the Claude apps and Claude Code is not visible here.'));
 }
 
@@ -447,21 +458,33 @@ async function fillSettings() {
     box.addEventListener('submit', (e) => { e.preventDefault(); Object.assign(CFG.backends[id], { base_url: url.value.trim(), model: model.value.trim() }); saveCfg(); });
     eps.append(box);
   }
+  fillNotes();
   $('paidOn').checked = !!CFG.spend.paid_enabled;
   $('capCredit').value = (CFG.spend.included_credit_usd || {}).ANTHROPIC_API_KEY || 0;
   $('capDay').value = CFG.spend.daily_usd; $('capMonth').value = CFG.spend.monthly_usd; $('capAsk').value = CFG.spend.confirm_over_usd;
-  $('autoOn').checked = !!CFG.policy.auto;
+  const cap = (CFG.auto.plan_caps || {}).claude_code || {};
+  $('localOnly').checked = !!CFG.auto.local_only; $('capPlanDay').value = cap.day ?? ''; $('capPlanWeek').value = cap.week ?? '';
   $('thMedium').value = CFG.policy.thresholds.medium; $('thHard').value = CFG.policy.thresholds.hard;
-  options($('baseline'), CFG.policy.baseline); options($('defModel'), CFG.policy.default);
+  options($('baseline'), CFG.policy.baseline);
   $('cfgJson').value = JSON.stringify(CFG, null, 1);
 }
+async function fillNotes(n) {
+  try { n = n || await api('/api/notes'); } catch { return; }
+  $('notesStat').textContent = !n.enabled ? 'Notes are off. Switch them on from the host.'
+    : `${n.files} notes in ${n.folders.join(', ') || 'no folder'}, ${n.passages} passages, ranked by ${n.ranking}. Left out: ${n.left_out_files} files and ${n.left_out_passages} passages that looked like secrets or money paperwork.${n.indexed_at ? ' Last read ' + new Date(n.indexed_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.' : ''}${n.embed_refused ? ' The embeddings address is not local, so it is not used.' : ''}`;
+  $('notesReindex').hidden = !n.enabled;
+}
+$('notesReindex').addEventListener('click', async () => {
+  say('Reading the notes');
+  try { await fillNotes(await api('/api/notes/reindex', { method: 'POST', body: {} })); say('Notes read.', true); } catch (e) { say(e.message); }
+});
 $('saveSpend').addEventListener('click', () => {
   CFG.spend = { included_credit_usd: { ...(CFG.spend.included_credit_usd || {}), ANTHROPIC_API_KEY: Number($('capCredit').value) }, paid_enabled: $('paidOn').checked, daily_usd: Number($('capDay').value), monthly_usd: Number($('capMonth').value), confirm_over_usd: Number($('capAsk').value) };
   saveCfg();
 });
 $('saveRouting').addEventListener('click', () => {
-  CFG.policy.auto = $('autoOn').checked;
-  CFG.policy.default = $('defModel').value;
+  CFG.auto.local_only = $('localOnly').checked;
+  CFG.auto.plan_caps = { ...(CFG.auto.plan_caps || {}), claude_code: { day: Number($('capPlanDay').value), week: Number($('capPlanWeek').value) } };
   CFG.policy.thresholds = { medium: Number($('thMedium').value), hard: Number($('thHard').value) };
   CFG.policy.baseline = $('baseline').value;
   saveCfg();

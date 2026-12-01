@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from phlasma.router import brain as BR
 from phlasma.router import policy as P
 from phlasma.router.config import DEFAULTS, Config, validate
 from phlasma.router.server import App, make_handler
@@ -50,6 +51,8 @@ def test_override_prefix():
 
 class FakeOpenAI(BaseHTTPRequestHandler):
     """Speaks just enough of the OpenAI chat API: /models and a streamed /chat/completions with usage."""
+    seen = []
+
     def log_message(self, *a):
         pass
 
@@ -58,6 +61,10 @@ class FakeOpenAI(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/embeddings"):      # a stand-in local embeddings server: one axis per topic word
+            vec = lambda s: [float(w in s.lower()) for w in ("walnut", "glue", "tailscale")] + [0.01]
+            return self._send(200, json.dumps({"data": [{"index": i, "embedding": vec(s)} for i, s in enumerate(body["input"])]}).encode(), "application/json")
+        FakeOpenAI.seen.append(body)
         assert body["stream"] and body["messages"][-1]["role"] == "user"
         ev = [{"choices": [{"delta": {"content": "local "}}]}, {"choices": [{"delta": {"content": "answer"}}]},
               {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}]
@@ -116,15 +123,117 @@ def test_auth_and_keys(router):
     assert (app.conf.keys_path.stat().st_mode & 0o777) == 0o600
 
 
-def test_manual_is_the_default_and_local_is_free(router):
+HARD = "Prove the bound, think carefully, and audit the architecture trade-offs"
+PLAN = {"kind": "mock", "label": "Claude (plan)", "billing": "plan", "price": [0, 0], "enabled": True}
+DEAD = "http://127.0.0.1:9/v1"
+
+
+def test_auto_is_the_default_local_for_routine_subscription_for_harder(router):
     call, app = router
-    assert call("/api/state")["auto"] is False
-    ev = call("/api/send", {"prompt": "Prove the bound and audit the architecture trade-offs rigorously"})
+    assert call("/api/state")["auto"] is True
+    m = call("/api/send", {"prompt": "what is a mortise"})[-1]["msg"]            # no model named anywhere
+    assert (m["backend"], m["route"]["mode"], m["billing"], m["cost"]) == ("tower", "auto", "free", 0)
+    assert m["route"]["why"] == "Routine task, kept on your own machine."
+    assert (m["content"], m["tok_in"], m["tok_out"], m["status"]) == ("local answer", 1000, 500, "done")
+    # harder work with no subscription route set up stays local and says so
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["tier"] == "hard" and "stayed on your own machine" in m["route"]["why"]
+    set_cfg(app, lambda c: c["backends"].update(claude_code=dict(PLAN)))
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert (m["backend"], m["billing"], m["cost"]) == ("claude_code", "plan", 0) and "on your subscription" in m["route"]["why"]
+    # routine work does not touch the subscription even when it is ready
+    assert call("/api/send", {"prompt": "what is a tenon"})[-1]["msg"]["backend"] == "tower"
+    # a private prompt stays local however hard it is, from the tick box or from its own wording
+    m = call("/api/send", {"prompt": HARD, "private": True})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["private"] and ["claude_code", "private prompt stays on your own machines"] in m["route"]["skipped"]
+    m = call("/api/send", {"prompt": HARD + " for my bank account password"})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["why"] == "Private, kept on your own machine."
+    # plain arithmetic never reaches a model
+    m = call("/api/send", {"prompt": "what is 18% of 2450?"})[-1]["msg"]
+    assert (m["backend"], m["content"], m["cost"], m["tok_out"]) == ("calc", "18% of 2450 = 441", 0, 0)
+
+
+def test_manual_override_is_explicit_and_respects_local_only(router):
+    call, app = router
+    set_cfg(app, lambda c: c["spend"].update(paid_enabled=True))
+    m = call("/api/send", {"prompt": "what is a mortise", "backend": "sonnet"})[-1]["msg"]
+    assert (m["backend"], m["route"]["mode"], m["route"]["auto_pick"], m["billing"]) == ("sonnet", "manual", "tower", "metered")
+    assert m["route"]["why"] == "You picked this model." and m["cost"] > 0
+    assert m["baseline"] == pytest.approx(P.cost([4.0, 20.0], m["tok_in"], m["tok_out"]))
+    set_cfg(app, lambda c: c["auto"].update(local_only=True))
+    ev = call("/api/send", {"prompt": "hi", "backend": "sonnet"})
+    assert ev[0]["t"] == "err" and "Local-only is on" in ev[0]["msg"]
+    assert call("/api/send", {"prompt": "hi", "backend": "tower"})[-1]["msg"]["backend"] == "tower"
+
+
+def test_local_provider_unavailable(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"]["tower"].update(base_url=DEAD), c["spend"].update(paid_enabled=True)))
+    ev = call("/api/send", {"prompt": "what is a mortise"})
+    assert ev[0]["t"] == "err" and "Check that the local model is running" in ev[0]["msg"] and "Nothing was charged" in ev[0]["msg"]
+    assert call("/api/convs") == [] and call("/api/state")["spend"]["today"] == 0
+    ev = call("/api/send", {"prompt": HARD, "private": True})
+    assert ev[0]["t"] == "err" and "private" in ev[0]["msg"]
+    # the subscription may stand in for work above routine, never a paid model
+    set_cfg(app, lambda c: c["backends"].update(claude_code=dict(PLAN)))
+    assert call("/api/send", {"prompt": "what is a mortise"})[0]["t"] == "err"
+    m = call("/api/send", {"prompt": "Write a function that parses these dates"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["why"].startswith("No local model was available")
+    assert call("/api/state")["spend"]["today"] == 0
+
+
+def test_claude_allowance_exhausted(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"].update(claude_code=dict(PLAN)), c["auto"]["plan_caps"].update(claude_code={"day": 1, "week": 50}),
+                            c["spend"].update(paid_enabled=True)))
+    assert call("/api/send", {"prompt": HARD})[-1]["msg"]["backend"] == "claude_code"
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]                           # the router's own cap is reached
+    assert m["backend"] == "tower" and any(b == "claude_code" and "today's subscription allowance" in w for b, w in m["route"]["skipped"])
+    # the provider itself says the allowance is gone: fall back to an allowed route, then leave the subscription alone
+    set_cfg(app, lambda c: (c["backends"]["claude_code"].update(fail="usage limit reached", fail_limit=True),
+                            c["auto"]["plan_caps"].update(claude_code={"day": 99, "week": 99})))
+    ev = call("/api/send", {"prompt": HARD})
     m = ev[-1]["msg"]
-    # hard prompt, but nobody chose a paid model: it goes to the default, and the record keeps what auto would pick
-    assert m["backend"] == "tower" and m["route"]["mode"] == "manual" and m["route"]["auto_pick"] == "opus"
-    assert (m["content"], m["tok_in"], m["tok_out"], m["cost"], m["billing"], m["status"]) == ("local answer", 1000, 500, 0, "free", "done")
-    assert m["baseline"] == pytest.approx(0.014)                    # 1000 in + 500 out on Opus
+    assert [e["t"] for e in ev][:2] == ["job", "fallback"] and m["backend"] == "tower" and m["route"]["why"].endswith("Claude (plan) failed first.")
+    assert call("/api/state")["plan_use"]["claude_code"]["limited_until"]
+    m = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert m["backend"] == "tower" and any(b == "claude_code" and "used up" in w for b, w in m["route"]["skipped"])
+    assert call("/api/state")["spend"]["today"] == 0 and "sonnet" not in call("/api/state")["stats"]["by_backend"]
+
+
+def test_auto_never_falls_back_to_paid(router):
+    call, app = router
+    def cfg(c):
+        c["spend"].update(paid_enabled=True, confirm_over_usd=100)               # paid is switched on and would not even ask
+        c["auto"]["allow"] = ["calc", "tower", "claude_code", "sonnet", "opus"]    # and someone listed paid models for Auto
+        c["backends"].update(claude_code=dict(PLAN, fail="usage limit reached", fail_limit=True))
+        c["backends"]["tower"].update(base_url=DEAD)
+    set_cfg(app, cfg)
+    ev = call("/api/send", {"prompt": HARD})
+    assert ev[-1]["t"] == "err" and "nothing was charged" in ev[-1]["msg"].lower()
+    r = call("/api/route", {"prompt": HARD})
+    assert r["backend"] is None and ["sonnet", "separately billed, never used by Auto"] in r["skipped"]
+    st = call("/api/state")
+    assert st["spend"]["today"] == 0 and not any(b in st["stats"]["by_backend"] for b in ("sonnet", "opus", "haiku"))
+
+
+def test_ledger_matches_what_ran(router):
+    call, app = router
+    set_cfg(app, lambda c: (c["backends"].update(claude_code=dict(PLAN)), c["spend"].update(paid_enabled=True)))
+    call("/api/send", {"prompt": "what is a mortise"}); call("/api/send", {"prompt": "what is a tenon"})
+    call("/api/send", {"prompt": "2+2"})
+    plan = call("/api/send", {"prompt": HARD})[-1]["msg"]
+    assert call("/api/send", {"prompt": "hi", "backend": "sonnet"})[0]["plan"] == "claude_code"     # asks first, nothing recorded
+    paid = call("/api/send", {"prompt": "hi", "backend": "sonnet", "confirm": True})[-1]["msg"]
+    u = call("/api/usage?days=7")
+    today = u["days"][-1]
+    assert (today["free"]["n"], today["plan"]["n"], today["metered"]["n"]) == (3, 1, 1)
+    assert {k: v["n"] for k, v in today["models"].items()} == {"tower": 2, "calc": 1, "claude_code": 1, "sonnet": 1}
+    assert today["free"]["cost"] == 0 and today["plan"]["cost"] == 0 and today["metered"]["cost"] == pytest.approx(paid["cost"])
+    assert u["spend"]["today"] == pytest.approx(paid["cost"]) and paid["cost"] == pytest.approx(P.cost([2.0, 10.0], paid["tok_in"], paid["tok_out"]))
+    assert u["plan_use"]["claude_code"]["day"] == 1 and u["plan_week"] == [{"backend": "claude_code", "n": 1, "tok": plan["tok_in"] + plan["tok_out"]}]
+    by = u["stats"]["by_backend"]
+    assert (by["tower"]["n"], by["calc"]["n"], by["claude_code"]["n"], by["sonnet"]["n"]) == (2, 1, 1, 1)
 
 
 def test_paid_is_off_then_gated_then_capped(router):
@@ -162,23 +271,6 @@ def test_redo_rating_and_cost_per_success(router):
     # a follow-up carries only the kept history
     ev = call("/api/send", {"prompt": "shorten it", "conv": again["conv"], "backend": "tower"})
     assert ev[-1]["msg"]["backend"] == "tower"
-
-
-def test_auto_falls_through_but_never_into_unapproved_spend(router):
-    call, app = router
-    def on(c):
-        c["policy"]["auto"] = True
-        c["spend"]["paid_enabled"] = True
-        c["tiers"]["easy"] = ["haiku", "tower"]                     # haiku is set to fail
-        c["tiers"]["hard"] = ["haiku", "opus"]
-    set_cfg(app, on)
-    ev = call("/api/send", {"prompt": "what is a mortise"})
-    assert [e["t"] for e in ev][:2] == ["job", "fallback"] and ev[-1]["msg"]["backend"] == "tower"
-    assert ["haiku", "boom"] in ev[-1]["msg"]["route"]["skipped"]
-    # hard prompt: haiku fails, opus would need approval (0.32 > 0.10), so the chain moves on without spending
-    ev = call("/api/send", {"prompt": "Prove the bound, think carefully, audit the architecture trade-offs"})
-    m = ev[-1]["msg"]
-    assert m["backend"] != "opus" and ["opus", "needs approval or is over a limit"] in m["route"]["skipped"]
 
 
 def test_job_survives_disconnect_and_can_be_reattached(router):
@@ -242,3 +334,87 @@ def test_paid_claude_always_asks_while_plan_is_ready(router):
     u = call("/api/usage?days=7")
     assert u["plan_week"] == [{"backend": "claude_code", "n": 1, "tok": done["tok_in"] + done["tok_out"]}]
     assert u["credits"][0]["spent"] == 0 and u["spend"]["today"] == 0
+
+
+def _vault(tmp_path):
+    v = tmp_path / "vault"
+    (v / "wiki" / "decisions").mkdir(parents=True)
+    (v / ".secrets").mkdir(); (v / "raw").mkdir(); (v / "wiki" / "tower").mkdir()
+    (v / "wiki" / "decisions" / "walnut-finish.md").write_text(
+        "---\ntitle: x\n---\n# Walnut finish decision\n\nWe decided the walnut benches get three coats of hardwax oil, "
+        "sanded to 320 grit between coats.\n\n## Glue\n\nUse hide glue for the walnut bench joints so they can be repaired later.\n")
+    (v / "wiki" / "tower" / "runbook.md").write_text(
+        "# Tower runbook\n\nThe router is served on the tailnet with Tailscale Serve and Funnel stays off.\n\n"
+        "## Sign-in\n\nThe tower desk password: hunter2 and nothing else on this line matters much.\n\n"
+        "## Card\n\nPaid with card 4242 4242 4242 4242 for the walnut order, keep for records.\n")
+    (v / ".secrets" / "walnut.md").write_text("# Walnut supplier secret\n\nThe walnut supplier portal login lives here and must never be read.\n")
+    (v / "wiki" / "server-logins.md").write_text("# Logins\n\nwalnut walnut walnut tower login list that must never be indexed.\n")
+    (v / "wiki" / "llc-packet.md").write_text("# LLC packet\n\nwalnut walnut certificate of change pages that must never be indexed.\n")
+    (v / "raw" / "clip.md").write_text("# Clip\n\nwalnut walnut walnut a saved web clipping that the exclude list leaves out.\n")
+    (tmp_path / "outside.md").write_text("# Outside\n\nwalnut walnut walnut a note outside the folder that a link points at.\n")
+    try:
+        (v / "wiki" / "link.md").symlink_to(tmp_path / "outside.md")
+    except OSError:
+        pass
+    return v
+
+
+def test_notes_index_leaves_secrets_out(tmp_path):
+    v = _vault(tmp_path)
+    cfg = {"enabled": True, "paths": [str(v)], "exclude": ["raw/*"]}
+    b = BR.Brain(tmp_path / "brain.db")
+    st = b.sync(cfg)
+    assert st["files"] == 2 and st["left_out_passages"] == 2 and st["left_out_files"] >= 4
+    hits = b.search("how are the walnut benches finished", 4)
+    assert hits[0]["path"] == "vault/wiki/decisions/walnut-finish.md" and hits[0]["heading"] == "Walnut finish decision"
+    everything = " ".join(h["path"] + h["text"] for q in ("walnut", "walnut login password card", "tower tailnet serve") for h in b.search(q, 10))
+    for banned in ("hunter2", "4242", ".secrets", "server-logins", "llc-packet", "raw/clip", "Outside", "supplier"):
+        assert banned not in everything
+    assert b.search("what is the capital of France") == [] and b.search("walnut zebra") == []      # one shared word is not enough
+    # an edit is picked up, a removed note disappears
+    (v / "wiki" / "decisions" / "walnut-finish.md").unlink()
+    assert b.sync(cfg)["files"] == 1 and b.search("walnut benches hardwax") == []
+    assert BR.local_address("http://127.0.0.1:11434/v1") and BR.local_address("http://100.64.0.1:8000/v1")
+    assert not BR.local_address("https://api.openai.com/v1") and BR.embedder({"embed": {"base_url": "https://api.openai.com/v1", "model": "m"}}) is None
+
+
+def test_local_models_answer_with_notes_and_show_sources(router):
+    call, app = router
+    v = _vault(call.tmp)
+    def on(c):
+        c["brain"].update(enabled=True, paths=[str(v)], exclude=["raw/*"])
+        c["backends"].update(claude_code=dict(PLAN))
+    set_cfg(app, on)
+    assert call("/api/notes/reindex", {})["files"] == 2
+    FakeOpenAI.seen.clear()
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?"})[-1]["msg"]
+    assert m["backend"] == "tower" and m["route"]["sources"][0] == {"n": 1, "path": "vault/wiki/decisions/walnut-finish.md", "heading": "Walnut finish decision"}
+    sent = FakeOpenAI.seen[-1]["messages"]
+    assert sent[0]["role"] == "system" and "three coats of hardwax oil" in sent[0]["content"] and "hunter2" not in json.dumps(sent)
+    # nothing in the notes about it: no notes are attached and none are claimed
+    m = call("/api/send", {"prompt": "what is the capital of France"})[-1]["msg"]
+    assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
+    # switched off for this device
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "notes": False})[-1]["msg"]
+    assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
+    # a route outside your machines never receives notes, picked by Auto or by hand
+    m = call("/api/send", {"prompt": HARD + " for the walnut benches hardwax finish"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["sources"] == [] and "hardwax oil, sanded" not in m["content"]
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "backend": "claude_code"})[-1]["msg"]
+    assert m["backend"] == "claude_code" and m["route"]["sources"] == []
+    # the app cannot repoint the router at other folders or send embeddings elsewhere
+    cfg = call("/api/config"); cfg["brain"]["paths"] = ["/"]; cfg["brain"]["embed"] = {"base_url": "https://example.com/v1", "model": "m"}
+    call("/api/config", cfg)
+    assert call("/api/config")["brain"]["paths"] == [str(v)] and call("/api/config")["brain"]["embed"]["base_url"] == ""
+    assert call("/api/state")["notes"] is True and call("/api/notes")["ranking"] == "words"
+
+
+def test_notes_with_local_embeddings(router):
+    call, app = router
+    v = _vault(call.tmp)
+    fake_url = app.conf.load()["backends"]["tower"]["base_url"]
+    set_cfg(app, lambda c: c["brain"].update(enabled=True, paths=[str(v)], exclude=["raw/*"], embed={"base_url": fake_url, "model": "fake-embed"}))
+    st = call("/api/notes/reindex", {})
+    assert st["with_embeddings"] == st["passages"] > 0 and call("/api/notes")["ranking"] == "words and local embeddings"
+    hits = app.brain.search("which glue", 2, 6000, BR.embedder(app.conf.load()["brain"]))      # one word: meaning ranking adds the match
+    assert hits and hits[0]["heading"] == "Glue"
