@@ -89,6 +89,77 @@ def route(prompt, cfg, ready, *, forced=None, sticky_backend=None, context_token
     return out
 
 
+def route_class(b):
+    """tool, local, free (a free cloud tier), plan (a subscription sign-in) or metered (separately billed)."""
+    if b["kind"] == "tool":
+        return "tool"
+    if b.get("local"):
+        return "local"
+    return b.get("billing", "metered")
+
+
+def auto_route(prompt, cfg, ready, *, context_tokens=0, private=False, tool=None, plan_left=None, avg_ms=None):
+    """Auto: choose among the routes that are allowed, set up and within policy.
+
+    Order of preference: a deterministic tool when the prompt is one it can answer exactly; your own machines for
+    routine and private work; a subscription route only for harder work, when the prompt is not private and the
+    allowance has room. A separately billed route is never chosen. `chain` holds every route that satisfies the same
+    data and spend policy, in order, so a failure can only move to another eligible one.
+
+    ready(id, need) -> (ok, why); tool(id, prompt) -> answer or None; plan_left(id) -> (ok, why); avg_ms(id) -> ms or None.
+    Returns the classify() fields plus {"mode": "auto", "private", "backend", "chain", "skipped", "whys": {id: reason}, "fail"}.
+    """
+    A, B = cfg.get("auto", {}), cfg["backends"]
+    c = classify(prompt, cfg["policy"], context_tokens)
+    need = c["tokens"] + context_tokens
+    hit = any(re.search(p, prompt, re.I) for p in A.get("private_patterns", []))
+    is_private = bool(private or A.get("local_only") or hit)
+    out = {**c, "mode": "auto", "private": is_private, "skipped": [], "backend": None, "chain": [], "whys": {}, "fail": None}
+    allow = [b for b in A.get("allow", []) if b in B]
+    by = {k: [b for b in allow if route_class(B[b]) == k] for k in ("tool", "local", "free", "plan", "metered")}
+    for b in by["metered"]:
+        out["skipped"].append([b, "separately billed, never used by Auto"])
+    if avg_ms:      # between your own machines, the one that has been answering faster goes first
+        by["local"].sort(key=lambda b: avg_ms(b) or 0)
+    keep = "Private, kept on your own machine." if is_private else "Routine task, kept on your own machine."
+    cands = []
+    if tool:
+        cands += [(b, "Plain arithmetic, worked out on your own machine with no model.") for b in by["tool"] if tool(b, prompt) is not None]
+    local = [(b, keep) for b in by["local"]]
+    cloud = [(b, f"Routine task, sent to {B[b].get('label', b)} (free tier).") for b in by["free"]]
+    if c["tier"] == "hard":
+        cands += [(b, f"Harder task, sent to {B[b].get('label', b)} on your subscription.") for b in by["plan"]]
+        cands += [(b, keep if is_private else "Harder task, but no subscription route was available, so it stayed on your own machine.") for b in by["local"]]
+        cands += cloud
+    elif c["tier"] == "medium":
+        cands += local + cloud
+        cands += [(b, f"No local model was available, sent to {B[b].get('label', b)} on your subscription.") for b in by["plan"]]
+    else:
+        cands += local + cloud
+    for b, why in cands:
+        cls = route_class(B[b])
+        if is_private and cls in ("free", "plan"):
+            out["skipped"].append([b, "private prompt stays on your own machines"])
+            continue
+        ok, no = ready(b, need)
+        if ok and cls == "plan" and plan_left:
+            ok, no = plan_left(b)
+        if ok:
+            out["chain"].append(b)
+            out["whys"][b] = why
+        else:
+            out["skipped"].append([b, no])
+    if out["chain"]:
+        out["backend"] = out["chain"][0]
+    else:
+        tried = "; ".join(f"{B[b].get('label', b)}: {w}" for b, w in out["skipped"] if route_class(B[b]) != "metered") or "no route is allowed for Auto"
+        if is_private:
+            out["fail"] = f"This prompt is private and no local model can take it ({tried}). Check that the local model is running on the tower, then send again. Nothing left your machines and nothing was charged."
+        else:
+            out["fail"] = f"No allowed route can take this ({tried}). Check that the local model is running on the tower, or choose a model under Advanced. Nothing was charged."
+    return out
+
+
 def cost(price, tokens_in, tokens_out):
     """Dollars for one call, or None when the backend has no price set."""
     if price is None:

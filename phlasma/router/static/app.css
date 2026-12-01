@@ -60,7 +60,13 @@ button:active { background: var(--line); }
 
 .dock { border-top: 1px solid var(--line); background: var(--ground);
   padding: 6px max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); }
-.preview { font: 11.5px/1.4 var(--data); color: var(--slate); padding: 0 2px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adv summary { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 2px 6px; cursor: pointer; list-style: none; }
+.adv summary::-webkit-details-marker { display: none; }
+.advlabel { flex: none; font: 11px/1 var(--data); letter-spacing: .12em; text-transform: uppercase; color: var(--slate); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.adv[open] .advlabel { color: var(--white); }
+.adv .check { margin: 0 0 10px; }
+.why-line { font: 12px/1.4 var(--data); color: var(--slate); margin-top: 4px; }
+.preview { flex: 1; min-width: 0; font: 11.5px/1.4 var(--data); color: var(--slate); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview b { color: var(--white); font-weight: 500; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }

@@ -462,7 +462,7 @@ class Hub:
         with tempfile.TemporaryDirectory(prefix="router-cli-") as cwd:
             kw = {"preexec_fn": os.setsid} if os.name != "nt" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
             p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 cwd=cwd, env=B.command_env(b), **kw)
+                                 encoding="utf-8", errors="replace", cwd=cwd, env=B.command_env(b), **kw)
             live["proc"] = p
             self._set(tid, pid=p.pid, detail=f"{b['argv'][0]} running (pid {p.pid})")
             box = {}
@@ -480,7 +480,7 @@ class Hub:
         if live["cancel"].is_set():
             return "", {"in": 0, "out": 0, "model": b["argv"][0]}
         if p.returncode != 0:
-            raise HubError(f"{b['argv'][0]} exit {p.returncode}: {(err or out).strip()[-300:]}")
+            raise HubError(f"{b['argv'][0]} exit {p.returncode}: {(err or out).strip()[-300:]}", 502 if B._LIMIT.search((err or "") + out) else 400)
         return B.command_result(b, b["argv"][0], prompt, out)
 
     # exec tasks: an allow-listed command, with a GPU guard so it never lands on top of a render
