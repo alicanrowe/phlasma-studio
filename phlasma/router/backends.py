@@ -267,13 +267,40 @@ def stream_tool(b, key, system, messages):
 STREAMS = {"openai": stream_openai, "anthropic": stream_anthropic, "command": stream_command, "mock": stream_mock, "tool": stream_tool}
 
 
+_auth = {}   # tuple(argv) -> (time, ok, why)
+
+
+def signed_in(b, ttl=60):
+    """For a subscription CLI with an auth_check command (e.g. ["codex","login","status"]): is the login on this host valid?
+    Reads only the exit code, never the output, so no token or account detail passes through here. Cached for ttl seconds."""
+    chk = b.get("auth_check")
+    if not chk:
+        return True, ""
+    hit = _auth.get(tuple(chk))
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1], hit[2]
+    try:
+        exe = shutil.which(chk[0])
+        if not exe:
+            res = (False, f"{chk[0]} not installed")
+        else:
+            p = subprocess.run([exe] + list(chk[1:]), capture_output=True, timeout=15, stdin=subprocess.DEVNULL, env=command_env(b))
+            res = (True, "") if p.returncode == 0 else (False, "not signed in")
+    except Exception as e:
+        res = (False, f"sign-in check failed: {type(e).__name__}")
+    _auth[tuple(chk)] = (time.time(), *res)
+    return res
+
+
 def ready(bid, b, key, need_tokens=0):
     """(ok, why_not) for one backend: set up, within its input limit, and reachable if it is a local machine."""
     if b.get("enabled") is False:
         return False, "switched off"
     kind = b["kind"]
     if kind == "command":
-        return (True, "") if shutil.which(b["argv"][0]) else (False, f"{b['argv'][0]} not installed on the host")
+        if not shutil.which(b["argv"][0]):
+            return False, f"{b['argv'][0]} not installed on the host"
+        return signed_in(b)
     if b.get("billing", "metered") == "metered" and b.get("price") is None:
         return False, "no price set"
     if kind in ("mock", "tool"):

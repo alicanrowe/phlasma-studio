@@ -220,3 +220,16 @@ def test_chat_job_can_be_cancelled(hub):
     assert call("/api/cancel", {"id": jid}, expect=200)["ok"]
     th.join(10)
     assert box["ev"][-1] == {"t": "err", "msg": "cancelled"}
+
+
+def test_plan_cli_is_not_ready_until_signed_in(tmp_path):
+    from phlasma.router import backends as B
+    ok, no = tmp_path / "ok.py", tmp_path / "no.py"
+    ok.write_text("import sys; print('secret-token-123'); sys.exit(0)")
+    no.write_text("import sys; print('secret-token-123'); sys.exit(1)")
+    b = {"kind": "command", "argv": [sys.executable], "billing": "plan", "auth_check": [sys.executable, str(no)]}
+    B._auth.clear()
+    assert B.ready("x", b, None) == (False, "not signed in")
+    b["auth_check"] = [sys.executable, str(ok)]
+    B._auth.clear()
+    assert B.ready("x", b, None) == (True, "")

@@ -32,9 +32,9 @@ DEFAULTS = {
                    "key": "OPENAI_API_KEY", "billing": "metered", "price": None, "max_tokens": 8000},
         # Subscription command-line tools, run on the router's host with the login already on that machine.
         "claude_code": {"kind": "command", "label": "Claude (plan)", "argv": ["claude", "-p", "--output-format", "json"],
-                        "parse": "claude-json", "stdin": True, "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
+                        "parse": "claude-json", "stdin": True, "auth_check": ["claude", "auth", "status"], "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
                         "note": "Claude Code print mode with the Claude plan signed in on the host; draws the plan's limits"},
-        "codex": {"kind": "command", "label": "Codex (ChatGPT plan)", "argv": ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-"], "stdin": True,
+        "codex": {"kind": "command", "label": "Codex (ChatGPT plan)", "argv": ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-"], "stdin": True, "auth_check": ["codex", "login", "status"],
                   "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
                   "note": "Codex CLI with the ChatGPT login on the host; read-only sandbox by default"},
         "gemini_cli": {"kind": "command", "label": "Gemini CLI", "argv": ["gemini", "-p"],
