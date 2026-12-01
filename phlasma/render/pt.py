@@ -174,12 +174,12 @@ def _light_hit(lc: wp.array(dtype=wp.vec3), li: int, ro: wp.vec3, rd: wp.vec3):
 
 @wp.kernel
 def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype=wp.vec3), Fi: wp.array(dtype=wp.int32),
-                  tri_mat: wp.array(dtype=wp.int32), tri_smooth: wp.array(dtype=wp.int32),
+                  tri_mat: wp.array(dtype=wp.int32), tri_smooth: wp.array(dtype=wp.int32), tri_obj: wp.array(dtype=wp.int32),
                   mats: wp.array2d(dtype=float), lc: wp.array(dtype=wp.vec3), nl_: int, amb: wp.vec3,
                   cam_pos: wp.vec3, cam_r: wp.vec3, cam_u: wp.vec3, cam_f: wp.vec3, tx: float, ty: float,
                   aperture: float, focus: float, width: int, height: int, spp: int, seed: int, clampv: float,
                   out_rgb: wp.array(dtype=wp.vec3), out_alb: wp.array(dtype=wp.vec3), out_n: wp.array(dtype=wp.vec3),
-                  out_z: wp.array(dtype=float), out_a: wp.array(dtype=float)):
+                  out_z: wp.array(dtype=float), out_a: wp.array(dtype=float), out_id: wp.array(dtype=float)):
     tid = wp.tid()
     px = tid % width
     py = tid // width
@@ -188,6 +188,7 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
     nacc = wp.vec3(0.0, 0.0, 0.0)
     zacc = float(0.0)
     aacc = float(0.0)
+    idv = float(-1.0)
     for s in range(spp):
         st = wp.rand_init(seed, tid * spp + s)
         sx = (float(px) + wp.randf(st)) / float(width) * 2.0 - 1.0
@@ -221,7 +222,8 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
                         w = prev_pdf / (prev_pdf + pl)
                         L += wp.cw_mul(thr, lc[li * 4 + 3]) * w
             if not q.result:
-                L += wp.cw_mul(thr, amb)
+                if b > 0:  # the sky lights the scene but is not in frame: the ground colour is composited later
+                    L += wp.cw_mul(thr, amb)
                 break
             f = q.face
             i0 = Fi[f * 3 + 0]
@@ -249,6 +251,8 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
                 nacc += nb
                 zacc += q.t
                 aacc += 1.0
+                if s == 0:
+                    idv = float(tri_obj[f])
             wo = -rd
             kd, f0 = _lobes(mats, mi, col)
             a = wp.max(rough * rough, 0.002)
@@ -311,6 +315,7 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
     out_n[tid] = nacc * inv
     out_z[tid] = zacc * inv
     out_a[tid] = aacc * inv
+    out_id[tid] = idv
 
 
 class Tracer:
@@ -321,6 +326,7 @@ class Tracer:
         self.F = wp.array(sc["F"].reshape(-1), dtype=wp.int32, device=self.dev)
         self.tm = wp.array(sc["mat_id"], dtype=wp.int32, device=self.dev)
         self.ts = wp.array(sc["smooth"], dtype=wp.int32, device=self.dev)
+        self.to = wp.array(sc["obj"], dtype=wp.int32, device=self.dev)
         self.mats = wp.array(sc["mats"], dtype=float, device=self.dev)
         self.mesh = wp.Mesh(points=self.P, indices=self.F, support_winding_number=False)
 
@@ -332,13 +338,13 @@ class Tracer:
             lc += [wp.vec3(*Lg["center"]), wp.vec3(*Lg["hu"]), wp.vec3(*Lg["hv"]), wp.vec3(*Lg["rgb"])]
         lcw = wp.array(lc or [wp.vec3(0, 0, 0)], dtype=wp.vec3, device=self.dev)
         n = W * H
-        outs = [wp.zeros(n, dtype=wp.vec3, device=self.dev) for _ in range(3)] + [wp.zeros(n, dtype=float, device=self.dev) for _ in range(2)]
+        outs = [wp.zeros(n, dtype=wp.vec3, device=self.dev) for _ in range(3)] + [wp.zeros(n, dtype=float, device=self.dev) for _ in range(3)]
         rgb = np.zeros((n, 3), np.float64)
-        alb = np.zeros((n, 3)); nrm = np.zeros((n, 3)); z = np.zeros(n); al = np.zeros(n)
+        alb = np.zeros((n, 3)); nrm = np.zeros((n, 3)); z = np.zeros(n); al = np.zeros(n); ids = None
         done, k = 0, 0
         while done < spp:
             c = min(chunk_spp, spp - done)
-            wp.launch(render_kernel, dim=n, inputs=[self.mesh.id, self.P, self.N, self.F, self.tm, self.ts, self.mats, lcw,
+            wp.launch(render_kernel, dim=n, inputs=[self.mesh.id, self.P, self.N, self.F, self.tm, self.ts, self.to, self.mats, lcw,
                                                     len(lights), wp.vec3(*ambient), wp.vec3(*cam["pos"]), wp.vec3(*cam["right"]),
                                                     wp.vec3(*cam["up"]), wp.vec3(*cam["fwd"]), float(cam["tx"]), float(cam["ty"]),
                                                     float(aperture), float(focus), W, H, c, seed + 7919 * k, float(clamp)],
@@ -346,10 +352,12 @@ class Tracer:
             wp.synchronize()
             r = [o.numpy() for o in outs]
             w = c / spp
+            if ids is None:
+                ids = r[5]  # object id of the first sample's primary hit
             rgb += r[0] * w; alb += r[1] * w; nrm += r[2] * w; z += r[3] * w; al += r[4] * w
             done += c
             k += 1
             if on_progress:
                 on_progress(done / spp)
         return {"rgb": rgb.reshape(H, W, 3), "albedo": alb.reshape(H, W, 3), "normal": nrm.reshape(H, W, 3),
-                "depth": z.reshape(H, W), "alpha": al.reshape(H, W)}
+                "depth": z.reshape(H, W), "alpha": al.reshape(H, W), "id": ids.reshape(H, W)}

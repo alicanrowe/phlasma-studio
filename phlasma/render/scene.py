@@ -95,6 +95,7 @@ def tubes(polys, r, sides=6):
 class Scene:
     def __init__(self):
         self.P, self.F, self.N, self.mat_id, self.smooth, self.mats, self.names = [], [], [], [], [], [], []
+        self.obj, self.cur_obj = [], 0
         self._o = 0
 
     def add(self, V, F, m, smooth=True, name=""):
@@ -105,8 +106,10 @@ class Scene:
         self.P.append(V); self.N.append(N); self.F.append(F + self._o); self._o += len(V)
         self.mat_id.append(np.full(len(F), m, np.int32)); self.smooth.append(np.full(len(F), 1 if smooth else 0, np.int32))
         self.names.append(name)
+        self.obj.append(np.full(len(F), self.cur_obj, np.int32))
 
     def add_item(self, it):
+        self.cur_obj += 1  # one id per item, so seams show where parts meet
         if not isinstance(it, dict):  # trimesh
             it = {"name": "mesh", "V": np.asarray(it.vertices), "F": np.asarray(it.faces), "mat": "clay"}
         if "curve" in it:
@@ -139,4 +142,4 @@ class Scene:
     def finalize(self):
         return {"P": np.vstack(self.P).astype(np.float32), "N": np.vstack(self.N).astype(np.float32),
                 "F": np.vstack(self.F).astype(np.int32), "mat_id": np.concatenate(self.mat_id),
-                "smooth": np.concatenate(self.smooth), "mats": np.vstack(self.mats).astype(np.float32)}
+                "smooth": np.concatenate(self.smooth), "obj": np.concatenate(self.obj), "mats": np.vstack(self.mats).astype(np.float32)}

@@ -70,3 +70,33 @@ def finish(res, exposure=1.0, denoise=True, ground=GROUND_HEX, contrast=1.0, ite
     out = lin_to_srgb(disp) + (1 - a) * g
     rgba = np.concatenate([lin_to_srgb(disp) / np.maximum(a, 1e-6) * (a > 0), a], axis=2) if False else None
     return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), a[..., 0]
+
+
+def edge_strength(res, n_deg=28.0, z_rel=0.012):
+    """Seam / crease / silhouette mask 0..1 from the AOVs: object-id change (a seam where parts meet), normal angle
+    above n_deg (a crease), relative depth jump (a silhouette against a farther surface)."""
+    from scipy.ndimage import gaussian_filter
+    ids, a = res["id"], res["alpha"] > 0.5
+    nrm = res["normal"] / np.maximum(np.linalg.norm(res["normal"], axis=2, keepdims=True), 1e-6)
+    z = res["depth"]
+    E = np.zeros(ids.shape, bool)
+    cn = np.cos(np.radians(n_deg))
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        sh = lambda x: np.roll(np.roll(x, dy, 0), dx, 1)
+        both = a & sh(a)
+        E |= both & (ids != sh(ids))
+        E |= both & (np.sum(nrm * sh(nrm), axis=2) < cn)
+        E |= both & (np.abs(z - sh(z)) > z_rel * np.maximum(z, 1e-6))
+        E |= a != sh(a)
+    return np.clip(gaussian_filter(E.astype(float), 0.7) * 1.6, 0, 1)
+
+
+def draw_lines(img_u8, res, color="#05070a", opacity=0.85, width=1.0, **kw):
+    """Darken the composited image along the edge mask."""
+    from scipy.ndimage import gaussian_filter
+    m = edge_strength(res, **kw)
+    if width > 1.0:
+        m = np.clip(gaussian_filter(m, width * 0.5) * (1.0 + 0.8 * width), 0, 1)
+    c = hex_rgb(color) * 255
+    out = img_u8.astype(float) * (1 - opacity * m[..., None]) + c * opacity * m[..., None]
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
