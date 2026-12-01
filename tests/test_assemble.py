@@ -30,6 +30,8 @@ def test_clean_takeapart_passes(tmp_path):
     assert run["status"] == "ok", run.get("checks")
     assert run["checks"]["collisions"]["pass"]
     assert run["metrics"]["motion"]["parts"]["A1"].startswith("named")
+    poses = json.load(open(run["outputs"]["poses"]))
+    assert set(poses) >= {"build", "demold"} and poses["demold"]["parts"]["A1"]["offs"]
 
 
 def test_planted_bad_pull_is_caught(tmp_path):

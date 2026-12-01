@@ -68,6 +68,19 @@ def assemble(job, out, log, **opts):
         else:
             motion["parts"][c] = "none"
     rep["motion"] = motion
+    poses = {}
+    for clip, tl in clips.items():
+        T = tl.end(); ts = [i / 30.0 for i in range(int(T * 30) + 2)]
+        pp = {}
+        for c, p in parts.items():
+            if c == "CAST":
+                continue
+            ps = [tl.pose(c, min(t, T)) for t in ts]
+            pp[c] = {"file": p.name + ".stl", "center": p.pivot.tolist(), "lo": p.lo.tolist(), "hi": p.hi.tolist(),
+                     "material": p.material, "role": p.role, "offs": [o.tolist() for o, _ in ps], "scale": [float(s) for _, s in ps]}
+        poses[clip] = {"fps": 30, "t": ts, "duration": T, "mold": os.path.abspath(path), "parts": pp}
+    outs["poses"] = os.path.join(out, "poses.json")
+    json.dump(poses, open(outs["poses"], "w"))
     json.dump(rep, open(outs["report"], "w"), indent=1, default=float)
     ncoll = {k: len(v.get("collisions", [])) for k, v in rep["clips"].items()}
     nowayout = [w for w in rep["warnings"] if "no way out" in w]
@@ -82,3 +95,15 @@ def assemble(job, out, log, **opts):
 
 def anim_codes(parts, rx):
     return [c for c in parts if re.search(rx, c) or re.search(rx, parts[c].name)]
+
+
+def render_assembly(job, out, log, **opts):
+    """render a `cad assemble` clip with PHLASMA's own path tracer in the K look on black (GPU: run on the tower, never the Mac)"""
+    from . import render_pt
+    if not job.get("run") or not os.path.exists(os.path.join(job["run"], "poses.json")):
+        raise BadJob("job needs 'run': a `cad assemble` run folder that holds poses.json")
+    r = render_pt.render(job["run"], job.get("clip", "demold"), mold=job.get("mold"), out=out,
+                         size=tuple(job.get("size", (1920, 1080))), fps=int(job.get("fps", 30)), spp=int(job.get("spp", 96)),
+                         frames=job.get("frames"), still=job.get("still"), device=job.get("device"),
+                         log=lambda m: log("render", msg=m))
+    return {"outputs": {k: v for k, v in r.items() if k in ("mp4", "dir")}, "checks": {}, "metrics": {"frames": r["frames"]}}

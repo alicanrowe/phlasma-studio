@@ -150,6 +150,6 @@ def schema(job, out, log, **opts):
     return {"outputs": {"schema": f}, "checks": {}, "metrics": {}}
 
 
-from .assemble import assemble  # noqa: E402
+from .assemble import assemble, render_assembly  # noqa: E402
 
-VERBS = {"assemble": assemble, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
