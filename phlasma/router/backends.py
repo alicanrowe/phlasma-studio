@@ -123,25 +123,40 @@ def stream_anthropic(b, key, system, messages):
     yield "done", {"in": tokens_in, "out": u.output_tokens, "model": final.model}
 
 
-def stream_command(b, key, system, messages):
-    """A subscription's command-line tool on the host (Claude Code, Codex, Gemini CLI), using the login already on that
-    machine. The conversation goes in as one argument; no shell is involved. It runs in an empty scratch folder so the
-    tool has no project files to read or change."""
-    argv = list(b["argv"])
-    if not shutil.which(argv[0]):
-        raise BackendError(f"{argv[0]} is not installed on the router's machine")
+_PLAN_ENV_STRIP = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+def command_env(b):
+    """Environment for a subscription CLI. A plan-billed tool must use the login stored inside that official client, so
+    API-key variables are removed: it cannot quietly fall back to separately billed API use."""
+    import os
+    env = dict(os.environ)
+    if b.get("billing") == "plan":
+        for k in _PLAN_ENV_STRIP:
+            env.pop(k, None)
+    return env
+
+
+def command_prompt(system, messages):
     parts = ([system] if system else []) + [m["content"] if len(messages) == 1 else f"{m['role'].upper()}: {m['content']}" for m in messages]
-    prompt = "\n\n".join(parts)
-    try:
-        with tempfile.TemporaryDirectory(prefix="router-cli-") as cwd:
-            p = subprocess.run(argv + [prompt], capture_output=True, text=True, timeout=b.get("timeout_s", 600),
-                               stdin=subprocess.DEVNULL, cwd=cwd)
-    except subprocess.TimeoutExpired:
-        raise BackendError(f"{argv[0]} timed out")
-    if p.returncode != 0:
-        raise BackendError(f"{argv[0]} exit {p.returncode}: {p.stderr.strip()[-300:]}")
-    out = p.stdout.strip()
-    done = {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv[0], "estimated": True}
+    return "\n\n".join(parts)
+
+
+def command_call(b, prompt):
+    """-> (argv, stdin_text). With b['stdin'] the prompt goes in on standard input, so it never touches a command line
+    (Windows .cmd shims would pass it through cmd.exe); otherwise it is the last argument. No shell either way."""
+    argv = list(b["argv"])
+    exe = shutil.which(argv[0])
+    if not exe:
+        raise BackendError(f"{argv[0]} is not installed on the router's machine")
+    argv[0] = exe
+    return (argv, prompt) if b.get("stdin") else (argv + [prompt], None)
+
+
+def command_result(b, argv0, prompt, out):
+    """Turn a CLI's stdout into (text, usage)."""
+    out = out.strip()
+    done = {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv0, "estimated": True}
     if b.get("parse") == "claude-json":
         try:
             j = json.loads(out)
@@ -149,9 +164,28 @@ def stream_command(b, key, system, messages):
             u = j.get("usage") or {}
             if u:
                 done = {"in": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
-                        "out": u.get("output_tokens") or 0, "model": argv[0], "list_cost": j.get("total_cost_usd")}
+                        "out": u.get("output_tokens") or 0, "model": argv0, "list_cost": j.get("total_cost_usd")}
+            if j.get("is_error"):
+                raise BackendError(f"{argv0}: {out[:300]}", retryable=False)
         except json.JSONDecodeError:
             pass
+    return out, done
+
+
+def stream_command(b, key, system, messages):
+    """A subscription's command-line tool on the host (Claude Code, Codex, Gemini CLI), using the login already on that
+    machine. Runs in an empty scratch folder so the tool has no project files to read or change."""
+    prompt = command_prompt(system, messages)
+    argv, stdin = command_call(b, prompt)
+    try:
+        with tempfile.TemporaryDirectory(prefix="router-cli-") as cwd:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=b.get("timeout_s", 600), input=stdin,
+                               stdin=None if stdin is not None else subprocess.DEVNULL, cwd=cwd, env=command_env(b))
+    except subprocess.TimeoutExpired:
+        raise BackendError(f"{b['argv'][0]} timed out")
+    if p.returncode != 0:
+        raise BackendError(f"{b['argv'][0]} exit {p.returncode}: {(p.stderr or p.stdout).strip()[-300:]}")
+    out, done = command_result(b, b["argv"][0], prompt, p.stdout)
     yield "d", out
     yield "done", done
 

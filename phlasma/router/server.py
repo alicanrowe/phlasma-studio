@@ -11,6 +11,7 @@ from . import backends as B
 from . import policy as P
 from .config import Config
 from .store import Store
+from .hub import Hub, HubError
 
 STATIC = Path(__file__).parent / "static"
 MAX_BODY = 2_000_000
@@ -26,6 +27,7 @@ class Job:
     def __init__(self, conv, mid):
         self.id, self.conv, self.mid = secrets.token_hex(6), conv, mid
         self.events, self.done, self.cond = [], False, threading.Condition()
+        self.cancelled = False
 
     def emit(self, ev):
         with self.cond:
@@ -52,12 +54,13 @@ class Job:
 
 
 class App:
-    def __init__(self, data=None):
+    def __init__(self, data=None, start_hub=True):
         self.conf = Config(data)
         self.store = Store(self.conf.dir / "history.db")
         self.store.interrupt_running()
         self.code = self.conf.access_code()
         self.jobs = {}
+        self.hub = Hub(self, start=start_hub)
 
     # ---- state -------------------------------------------------------------------------------------------------
     def _ready(self, cfg):
@@ -220,6 +223,9 @@ class App:
             text, usage, t0, saved_at = [], None, time.time(), time.time()
             try:
                 for kind, val in B.STREAMS[b["kind"]](b, self.conf.key(b.get("key")), cfg.get("system", ""), msgs):
+                    if job.cancelled:
+                        self.store.update(job.mid, status="cancelled", content="".join(text), backend=bid)
+                        return job.emit({"t": "err", "msg": "cancelled"})
                     if kind == "d":
                         text.append(val)
                         job.emit({"t": "d", "v": val})
@@ -339,16 +345,71 @@ def make_handler(app):
                     if not job:
                         return self._json({"error": "that task is no longer running; reload the conversation"}, 404)
                     return self._stream(job.follow(int(q.get("from", 0))))
+                if u.path.startswith("/api/hub/"):
+                    return self._hub_get(u.path[9:], q)
                 if u.path == "/api/models":
                     cfg = app.conf.load()
                     b = cfg["backends"][q["backend"]]
                     return self._json({"models": B.list_models(b, app.conf.key(b.get("key")))})
+            except HubError as e:
+                return self._json({"error": str(e)}, e.status)
             except B.BackendError as e:
                 return self._json({"error": str(e)}, 502)
             except (KeyError, ValueError) as e:
                 return self._json({"error": f"bad request: {e}"}, 400)
             except Exception as e:
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 502)
+            self._json({"error": "not found"}, 404)
+
+        def _hub_get(self, path, q):
+            h = app.hub
+            if path == "health":
+                return self._json(h.health())
+            if path == "context":
+                if q.get("format") == "md":
+                    data = h.brief(q.get("for")).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return self.wfile.write(data)
+                return self._json(h.context(q.get("for")))
+            if path == "tasks":
+                return self._json(h.tasks(q.get("status"), int(q.get("limit", 100))))
+            if path == "task":
+                t = h._task(q["id"])
+                t["events"] = h.events(q["id"], q.get("after", 0))
+                t["artifacts"] = [h._artifact(r["id"]) for r in h.store._q("select id from artifact where task=? order by id", (q["id"],))]
+                return self._json(t)
+            if path == "artifact":
+                r, f = h.artifact_file(q["id"])
+                data = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8" if f.suffix in (".txt", ".log") else (mimetypes.guess_type(f.name)[0] or "application/octet-stream"))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Artifact-Sha256", r["sha256"] or "")
+                self.send_header("X-Artifact-Source", r["source"] or "")
+                self.send_header("X-Artifact-Run", r["run_id"] or "")
+                self.end_headers()
+                return self.wfile.write(data)
+            if path == "notes":
+                return self._json(h.store._q("select * from note order by id desc limit 200"))
+            self._json({"error": "not found"}, 404)
+
+        def _hub_post(self, path, body):
+            h = app.hub
+            parts = path.split("/")
+            if path == "note":
+                return self._json(h.add_note(body), 201)
+            if path == "note/retire":
+                return self._json(h.retire_note(body))
+            if path == "task":
+                return self._json(h.create_task(body), 201)
+            if path == "artifact":
+                return self._json(h.add_artifact(body), 201)
+            if len(parts) == 3 and parts[0] == "task" and parts[2] in ("claim", "update", "cancel", "retry"):
+                return self._json(getattr(h, {"claim": "claim", "update": "update", "cancel": "cancel", "retry": "retry"}[parts[2]])(parts[1], body))
             self._json({"error": "not found"}, 404)
 
         def do_DELETE(self):
@@ -366,6 +427,14 @@ def make_handler(app):
                 return
             try:
                 body = self._body()
+                if u.path.startswith("/api/hub/"):
+                    return self._hub_post(u.path[9:], body)
+                if u.path == "/api/cancel":
+                    job = app.jobs.get(body.get("id"))
+                    if not job or job.done:
+                        return self._json({"error": "no such running task"}, 404)
+                    job.cancelled = True
+                    return self._json({"ok": True})
                 if u.path == "/api/send":
                     res = app.start(body)
                     return self._stream([res] if isinstance(res, dict) else res.follow())
@@ -380,6 +449,8 @@ def make_handler(app):
                 if u.path == "/api/keys":
                     app.conf.set_keys(body)
                     return self._json({"ok": True})
+            except HubError as e:
+                return self._json({"error": str(e)}, e.status)
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
             self._json({"error": "not found"}, 404)

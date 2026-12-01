@@ -30,9 +30,9 @@ DEFAULTS = {
                    "key": "OPENAI_API_KEY", "billing": "metered", "price": None, "max_tokens": 8000},
         # Subscription command-line tools, run on the router's host with the login already on that machine.
         "claude_code": {"kind": "command", "label": "Claude (plan)", "argv": ["claude", "-p", "--output-format", "json"],
-                        "parse": "claude-json", "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
+                        "parse": "claude-json", "stdin": True, "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
                         "note": "Claude Code print mode with the Claude plan signed in on the host; draws the plan's limits"},
-        "codex": {"kind": "command", "label": "Codex (ChatGPT plan)", "argv": ["codex", "exec", "--skip-git-repo-check", "--ephemeral"],
+        "codex": {"kind": "command", "label": "Codex (ChatGPT plan)", "argv": ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-"], "stdin": True,
                   "enabled": False, "billing": "plan", "price": [0, 0], "timeout_s": 900,
                   "note": "Codex CLI with the ChatGPT login on the host; read-only sandbox by default"},
         "gemini_cli": {"kind": "command", "label": "Gemini CLI", "argv": ["gemini", "-p"],
@@ -53,6 +53,12 @@ DEFAULTS = {
               "included_credit_usd": {"ANTHROPIC_API_KEY": 0},
               # plan_first: while this plan sign-in is ready, a paid call on that key always asks first and says so.
               "plan_first": {"ANTHROPIC_API_KEY": "claude_code", "OPENAI_API_KEY": "codex"}},
+    # The shared project record and structured jobs (hub.py). Runners are allow-listed commands; none ships enabled.
+    # runner = {"enabled": bool, "argv": ["prog", "--x", "{param}"], "cwd": dir, "out_dir": dir, "timeout_s": n,
+    #           "gpu": bool, "params": {"param": "<regex the value must fully match>"}}
+    "hub": {"stale_s": 600, "runners": {},
+            "gpu": {"util_max": 40, "vram_free_min_mib": 0, "block_processes": ["blender.exe"], "wait_max_s": 900},
+            "lanes": {"tower": 1}},
     "policy": {
         "auto": False,               # off: the model is picked by hand. Turn on once there is outcome data to trust it.
         "default": "tower",         # the model selected when the app opens
@@ -186,6 +192,14 @@ def validate(cfg):
     cred = sp.get("included_credit_usd", {})
     if not (isinstance(cred, dict) and all(isinstance(v, (int, float)) and v >= 0 for v in cred.values())):
         bad.append("spend.included_credit_usd must map key names to dollar amounts")
+    for rid, r in cfg.get("hub", {}).get("runners", {}).items():
+        if not (isinstance(r.get("argv"), list) and r["argv"] and all(isinstance(a, str) for a in r["argv"])):
+            bad.append(f"hub runner {rid}: argv must be a list of strings")
+        for pn, rx in r.get("params", {}).items():
+            try:
+                re.compile(rx)
+            except re.error as e:
+                bad.append(f"hub runner {rid}: param {pn}: {e}")
     pol = cfg.get("policy", {})
     if pol.get("default") not in B:
         bad.append("policy.default must name a backend")
