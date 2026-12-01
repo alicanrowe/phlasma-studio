@@ -40,6 +40,13 @@ class HubError(Exception):
         self.status = status
 
 
+def _rel(path, base):
+    try:
+        return Path(path).resolve().relative_to(Path(base).resolve()).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
 def _clean(v, limit=4000):
     return " ".join(str(v).split())[:limit] if v is not None else ""
 
@@ -525,7 +532,7 @@ class Hub:
         ids = []
         for path in made:
             try:
-                ids.append(self.add_artifact({"name": Path(path).name, "path": path}, tid, f"runner:{spec['runner']}", f"{tid}.{t['attempt']}")["id"])
+                ids.append(self.add_artifact({"name": _rel(path, out_dir), "path": path}, tid, f"runner:{spec['runner']}", f"{tid}.{t['attempt']}")["id"])
             except HubError as e:
                 self.event(tid, f"artifact {path} not registered: {e}", "warn")
         log_art = self.add_artifact({"name": f"{tid} log", "kind": "log", "path": str(log)}, tid, f"runner:{spec['runner']}", f"{tid}.{t['attempt']}")

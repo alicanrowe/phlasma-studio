@@ -1,5 +1,6 @@
 """Hub: shared record, task ownership, server-run jobs (local model, plan CLI, allow-listed runner), cancel, retry, health."""
 import json, os, sys, time, urllib.error, urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -240,3 +241,49 @@ def test_codex_model_is_read_from_its_stderr_header():
     out, done = B.command_result({"billing": "plan"}, "codex", "p", "hello", "OpenAI Codex v0.172\nmodel: gpt-5.5-codex\nprovider: openai\n")
     assert out == "hello" and done["model"] == "gpt-5.5-codex"
     assert B.command_result({}, "codex", "p", "x", "")[1]["model"] == "codex"
+
+
+FAKE_KIT = r'''
+import argparse, json, os, time
+ap = argparse.ArgumentParser()
+for f in ("--out", "--rounds", "--tasks", "--only", "--port"): ap.add_argument(f)
+ap.add_argument("--exit-when-done", action="store_true")
+a = ap.parse_args()
+for rnd in range(1, int(a.rounds) + 1):
+    for tid in a.only.split(","):
+        d = os.path.join(a.out, "r%02d" % rnd, tid, "a1"); os.makedirs(d)
+        ok = tid != "bad-part"
+        json.dump({"task": tid, "pass": ok}, open(os.path.join(d, "result.json"), "w"))
+        open(os.path.join(d, "model.py"), "w").write("part = 1  # " + tid)
+        open(os.path.join(d, "part.step"), "w").write("STEP " + tid)
+        with open(os.path.join(a.out, "results.jsonl"), "a") as f:
+            f.write(json.dumps({"task": tid, "round": rnd, "pass": ok, "attempts": 1}) + "\n")
+        print("round", rnd, tid, "PASS" if ok else "REJECT", flush=True)
+        time.sleep(0.3)
+'''
+
+
+def test_cad_loop_runner_through_the_hub(hub, tmp_path):
+    call, app = hub
+    kit = tmp_path / "kit"; kit.mkdir()
+    (kit / "cadloop.py").write_text(FAKE_KIT)
+    (kit / "tasks.json").write_text(json.dumps([{"id": "link-plate"}, {"id": "bad-part"}, {"id": "spacer"}]))
+    cfg = app.conf.load()
+    cfg["hub"]["runners"]["cad_loop"] = {
+        "enabled": True, "gpu": False, "timeout_s": 60, "out_dir": str(tmp_path / "cad-out"),
+        "argv": [sys.executable, str(Path(H.__file__).parent / "runners" / "cadloop_job.py"), "--kit", str(kit), "--only", "{only}", "--rounds", "{rounds}"],
+        "params": {"only": "[a-z0-9,-]{1,120}", "rounds": "[1-3]"}}
+    app.conf.save(cfg)
+    call("/api/hub/note", {"kind": "goal", "text": "robot arm parts", "source": "alican"})
+    t = call("/api/hub/task", {"title": "cad", "kind": "exec", "source": "claude:organon", "run_id": "ask-7",
+                               "spec": {"runner": "cad_loop", "params": {"only": "link-plate,bad-part,spacer", "rounds": "1"}}}, expect=201)
+    t = wait(call, t["id"], secs=30)
+    assert t["status"] == "done", t
+    names = {a["name"]: a for a in t["artifacts"]}
+    run = f"{t['id']}.1"
+    assert f"{run}/summary.json" in names and f"{run}/r01/link-plate/a1/model.py" in names and f"{run}/r01/spacer/a1/part.step" in names
+    assert not any("bad-part" in n for n in names)                       # rejected parts register nothing
+    assert all(a["run_id"] == run and a["source"] == "runner:cad_loop" and len(a["sha256"]) == 64 for a in t["artifacts"])
+    summary = json.loads(call.raw(names[f"{run}/summary.json"]["link"]).read())
+    assert (summary["passed"], summary["rejected"], summary["planned"]) == (2, 1, 3)
+    assert "cad_loop" in call("/api/hub/context?format=md") or t["id"] in call("/api/hub/context?format=md")
