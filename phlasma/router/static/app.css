@@ -141,3 +141,17 @@ label.check input { width: 22px; height: 22px; min-height: 0; accent-color: var(
 .range button[aria-pressed="true"] { background: var(--line); color: var(--white); border-color: var(--bone); }
 .meter { height: 8px; background: var(--line); margin: 6px 0 2px; }
 .meter div { height: 100%; background: #b8963e; }
+
+/* hub panel */
+.hub-sec{margin:0 0 18px}
+.hub-sec h2{margin:0 0 6px}
+.hub-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:6px 0;border-top:1px solid #ffffff14;font-size:14px}
+.hub-row .grow{flex:1;min-width:10rem}
+.pill{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid #ffffff30}
+.pill.ok,.pill.done{color:#7be0a0;border-color:#7be0a066}
+.pill.bad,.pill.failed,.pill.cancelled{color:#ff8a80;border-color:#ff8a8066}
+.pill.run,.pill.running,.pill.queued{color:#ffd166;border-color:#ffd16666}
+.hub-sec pre{white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:40vh;overflow:auto;background:#ffffff0d;padding:8px;border-radius:8px}
+.hub-sec form{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.hub-sec form input,.hub-sec form select,.hub-sec form textarea{flex:1;min-width:8rem}
+.bar{height:4px;background:#ffffff20;border-radius:2px;flex-basis:100%}.bar i{display:block;height:100%;background:#7be0a0;border-radius:2px}

@@ -16,6 +16,7 @@
 <body>
 <header class="top">
   <div class="brand">PHLASMA <span>Router</span></div>
+  <button id="hubBtn" class="stat" type="button" aria-label="Hub: backends, shared record, tasks">HUB</button>
   <button id="statBtn" class="stat" type="button" aria-label="Usage and spend">SPENT TODAY <b id="statSpent">$0.00</b></button>
 </header>
 
@@ -85,6 +86,11 @@
   <div id="savingsBody" class="scroll"></div>
 </dialog>
 
+<dialog id="hub" class="sheet" closedby="any">
+  <div class="sheet-head"><span>Hub</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div id="hubBody" class="scroll" aria-live="polite"></div>
+</dialog>
+
 <dialog id="codeDlg" class="sheet" closedby="none">
   <div class="sheet-head"><span>Access code</span></div>
   <form id="codeForm" class="scroll">
@@ -96,5 +102,6 @@
 </dialog>
 
 <script src="app.js" defer></script>
+<script src="hub.js" defer></script>
 </body>
 </html>
