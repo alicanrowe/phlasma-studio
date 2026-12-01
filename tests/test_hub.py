@@ -15,7 +15,7 @@ if "SLEEP" in prompt:
     time.sleep(60)
 leak = [k for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_AUTH_TOKEN") if os.environ.get(k)]
 print(json.dumps({"result": "cli ok leaks=%s sawbrief=%s" % (leak, "Shared project record" in prompt), "is_error": False,
-                  "total_cost_usd": 0.05, "usage": {"input_tokens": 10, "output_tokens": 5}}))
+                  "total_cost_usd": 0.05, "modelUsage": {"claude-opus-5-5": {}}, "usage": {"input_tokens": 10, "output_tokens": 5}}))
 '''
 RUNNER = r'''
 import os, sys, time
@@ -39,7 +39,7 @@ def hub(tmp_path, monkeypatch):
     out = tmp_path / "runner-out"
     cfg = json.loads(json.dumps(DEFAULTS))
     cfg["backends"]["tower"].update(base_url=fake_url, model="fake-1")
-    cfg["backends"]["claude_code"].update(argv=[sys.executable, str(tmp_path / "fake_claude.py")], enabled=True)
+    cfg["backends"]["claude_code"].update(argv=[sys.executable, str(tmp_path / "fake_claude.py")], enabled=True, auth_check=None)
     cfg["backends"]["opus"] = {"kind": "mock", "label": "Opus", "billing": "metered", "price": [4.0, 20.0]}
     cfg["hub"]["runners"] = {"demo": {"enabled": True, "argv": [sys.executable, str(tmp_path / "runner.py"), "{mode}"], "out_dir": str(out),
                                       "timeout_s": 30, "params": {"mode": "ok|fail|sleep"}},
@@ -132,7 +132,7 @@ def test_plan_cli_runs_without_api_credentials_and_sees_the_brief(hub):
     t = call("/api/hub/task", {"title": "cli", "kind": "llm", "source": "chatgpt", "spec": {"backend": "claude_code", "prompt": "say ok"}})
     t = wait(call, t["id"])
     assert t["status"] == "done", t
-    assert t["result"]["billing"] == "plan" and t["result"]["list_cost_usd"] == 0.05
+    assert t["result"]["billing"] == "plan" and t["result"]["list_cost_usd"] == 0.05 and t["result"]["model"] == "claude-opus-5-5"
     assert call.raw(t["artifacts"][0]["link"]).read() == b"cli ok leaks=[] sawbrief=True"
     assert os.environ["ANTHROPIC_API_KEY"] == "sk-should-not-leak"                               # parent untouched
 
@@ -233,3 +233,10 @@ def test_plan_cli_is_not_ready_until_signed_in(tmp_path):
     b["auth_check"] = [sys.executable, str(ok)]
     B._auth.clear()
     assert B.ready("x", b, None) == (True, "")
+
+
+def test_codex_model_is_read_from_its_stderr_header():
+    from phlasma.router import backends as B
+    out, done = B.command_result({"billing": "plan"}, "codex", "p", "hello", "OpenAI Codex v0.172\nmodel: gpt-5.5-codex\nprovider: openai\n")
+    assert out == "hello" and done["model"] == "gpt-5.5-codex"
+    assert B.command_result({}, "codex", "p", "x", "")[1]["model"] == "codex"

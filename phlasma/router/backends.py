@@ -157,10 +157,11 @@ def command_call(b, prompt):
     return (argv, prompt) if b.get("stdin") else (argv + [prompt], None)
 
 
-def command_result(b, argv0, prompt, out):
+def command_result(b, argv0, prompt, out, err=""):
     """Turn a CLI's stdout into (text, usage)."""
     out = out.strip()
-    done = {"in": est_tokens(prompt), "out": est_tokens(out), "model": argv0, "estimated": True}
+    m = re.search(r"^model:\s*(\S+)", err or "", re.M)          # Codex prints its model in a header on stderr
+    done = {"in": est_tokens(prompt), "out": est_tokens(out), "model": m.group(1) if m else argv0, "estimated": True}
     if b.get("parse") == "claude-json":
         try:
             j = json.loads(out)
@@ -170,7 +171,8 @@ def command_result(b, argv0, prompt, out):
             u = j.get("usage") or {}
             if u:
                 done = {"in": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
-                        "out": u.get("output_tokens") or 0, "model": argv0, "list_cost": j.get("total_cost_usd")}
+                        "out": u.get("output_tokens") or 0, "list_cost": j.get("total_cost_usd"),
+                        "model": ", ".join(j["modelUsage"]) if isinstance(j.get("modelUsage"), dict) and j["modelUsage"] else argv0}
         except json.JSONDecodeError:
             pass
     return out, done
@@ -190,7 +192,7 @@ def stream_command(b, key, system, messages):
     if p.returncode != 0:
         said = (p.stderr.strip() or p.stdout.strip())[-300:]
         raise BackendError(f"{b['argv'][0]} exit {p.returncode}: {said}", limit=bool(_LIMIT.search(p.stderr + p.stdout)))
-    out, done = command_result(b, b["argv"][0], prompt, p.stdout)
+    out, done = command_result(b, b["argv"][0], prompt, p.stdout, p.stderr)
     yield "d", out
     yield "done", done
 

@@ -481,7 +481,7 @@ class Hub:
             return "", {"in": 0, "out": 0, "model": b["argv"][0]}
         if p.returncode != 0:
             raise HubError(f"{b['argv'][0]} exit {p.returncode}: {(err or out).strip()[-300:]}", 502 if B._LIMIT.search((err or "") + out) else 400)
-        return B.command_result(b, b["argv"][0], prompt, out)
+        return B.command_result(b, b["argv"][0], prompt, out, err)
 
     # exec tasks: an allow-listed command, with a GPU guard so it never lands on top of a render
     def _run_exec(self, t, live):
