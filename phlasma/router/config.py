@@ -56,9 +56,10 @@ DEFAULTS = {
               # plan_first: while this plan sign-in is ready, a paid call on that key always asks first and says so.
               "plan_first": {"ANTHROPIC_API_KEY": "claude_code", "OPENAI_API_KEY": "codex"}},
     # The shared project record and structured jobs (hub.py). Runners are allow-listed commands; none ships enabled.
+    # roots: extra folders whose files may be registered as artifacts and viewed through the hub (e.g. render and CAD output).
     # runner = {"enabled": bool, "argv": ["prog", "--x", "{param}"], "cwd": dir, "out_dir": dir, "timeout_s": n,
     #           "gpu": bool, "params": {"param": "<regex the value must fully match>"}}
-    "hub": {"stale_s": 600, "runners": {},
+    "hub": {"stale_s": 600, "runners": {}, "roots": [],
             "gpu": {"util_max": 40, "vram_free_min_mib": 0, "block_processes": ["blender.exe"], "wait_max_s": 900},
             "lanes": {"tower": 1}},
     # Auto is the normal way in: the host picks the route for every prompt nobody pinned to a model by hand.

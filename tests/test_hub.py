@@ -62,6 +62,7 @@ def hub(tmp_path, monkeypatch):
         if path.startswith("/api/send"):
             return [json.loads(l) for l in raw.splitlines() if l]
         return json.loads(raw) if raw.startswith(("{", "[")) else raw
+    call.url = url
     call.raw = lambda path: urllib.request.urlopen(urllib.request.Request(url + path, headers={"X-Router-Code": app.code}), timeout=10)
     yield call, app
     app.hub.stop.set(); srv.shutdown(); fake.shutdown()
@@ -287,3 +288,38 @@ def test_cad_loop_runner_through_the_hub(hub, tmp_path):
     summary = json.loads(call.raw(names[f"{run}/summary.json"]["link"]).read())
     assert (summary["passed"], summary["rejected"], summary["planned"]) == (2, 1, 3)
     assert "cad_loop" in call("/api/hub/context?format=md") or t["id"] in call("/api/hub/context?format=md")
+
+
+def test_hubctl_wrap_registers_a_job_with_progress_and_artifacts(hub, tmp_path, monkeypatch, capsys):
+    from phlasma.router import hubctl
+    call, app = hub
+    out = tmp_path / "renders"; out.mkdir()
+    cfg = app.conf.load(); cfg["hub"]["roots"] = [str(out)]; app.conf.save(cfg)
+    script = tmp_path / "job.py"
+    script.write_text(f"import sys\nprint('ORGANON progress 0.5 halfway', flush=True)\nopen(r'{out}/frame.png','wb').write(b'png')\n"
+                      f"print('ORGANON artifact {out}/frame.png', flush=True)\nsys.exit(int(sys.argv[1]))")
+    monkeypatch.setenv("ORGANON_URL", call.url); monkeypatch.setenv("ORGANON_CODE", app.code)
+    assert hubctl.main(["wrap", "--title", "Glove render", "--source", "claude:glove", "--run-id", "gl-1", "--", sys.executable, str(script), "0"]) == 0
+    t = [x for x in call("/api/hub/tasks") if x["title"] == "Glove render"][0]
+    assert (t["status"], t["owner"], t["run_id"], t["kind"]) == ("done", "claude:glove", "gl-1", "manual")
+    arts = call(f"/api/hub/task?id={t['id']}")["artifacts"]
+    assert [(a["name"], a["source"], a["run_id"]) for a in arts] == [("frame.png", "claude:glove", "gl-1")]
+    assert hubctl.main(["wrap", "--title", "Bad job", "--source", "claude:glove", "--", sys.executable, str(script), "3"]) == 3
+    assert [x for x in call("/api/hub/tasks") if x["title"] == "Bad job"][0]["status"] == "failed"
+    assert app.code not in capsys.readouterr().out
+
+
+def test_hubctl_never_blocks_a_job_when_the_hub_is_down(monkeypatch, capsys):
+    from phlasma.router import hubctl
+    monkeypatch.setenv("ORGANON_URL", "http://127.0.0.1:9"); monkeypatch.setenv("ORGANON_CODE", "x")
+    assert hubctl.main(["wrap", "--title", "t", "--source", "s", "--", sys.executable, "-c", "print('ran')"]) == 0
+    assert "ran" in capsys.readouterr().out
+
+
+def test_kiosk_page_is_served_and_data_needs_the_code(hub):
+    call, app = hub
+    html = urllib.request.urlopen(call.url + "/kiosk.html", timeout=5).read().decode()
+    assert "kiosk.js" in html
+    assert urllib.request.urlopen(call.url + "/kiosk.js", timeout=5).status == 200
+    call("/api/hub/health", code="wrong", expect=401)
+    assert "gpu_apps" in call("/api/hub/health")

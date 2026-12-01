@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>PHLASMA tower</title>
+<link rel="stylesheet" href="kiosk.css">
+</head>
+<body>
+<div id="shift">
+  <header>
+    <div class="brand">PHLASMA <span>tower</span></div>
+    <div id="router" class="router">connecting…</div>
+    <div id="clock" class="clock"></div>
+  </header>
+  <main>
+    <section class="col main">
+      <h2>Working now</h2>
+      <div id="now" class="cards"></div>
+      <h2>Waiting</h2>
+      <div id="queue" class="rows"></div>
+      <h2>Just finished</h2>
+      <div id="recent" class="rows"></div>
+    </section>
+    <section class="col side">
+      <h2>GPU</h2>
+      <div id="gpu"></div>
+      <h2>Latest preview</h2>
+      <figure id="preview"><div class="empty">No preview registered yet</div></figure>
+      <h2>Models</h2>
+      <div id="backends" class="chips"></div>
+    </section>
+  </main>
+</div>
+<form id="codeForm" hidden>
+  <p>Access code for this screen</p>
+  <input id="codeInput" autocomplete="off" required><button>Show</button>
+</form>
+<script src="kiosk.js"></script>
+</body>
+</html>

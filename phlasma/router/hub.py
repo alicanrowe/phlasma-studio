@@ -276,7 +276,7 @@ class Hub:
 
     def _roots(self):
         cfg = self.conf.load()
-        roots = [self.files.resolve()]
+        roots = [self.files.resolve()] + [Path(p).resolve() for p in cfg["hub"].get("roots", [])]
         for r in cfg["hub"]["runners"].values():
             if r.get("out_dir"):
                 roots.append(Path(r["out_dir"]).resolve())
@@ -579,7 +579,7 @@ class Hub:
         stale = [t["id"] for t in self.tasks(status="running", limit=200) if t["stale"]]
         return {"ok": True, "pid": os.getpid(), "uptime_s": int(now - self.started), "data": str(self.conf.dir),
                 "db_bytes": (self.conf.dir / "history.db").stat().st_size, "tasks": counts, "stale_tasks": stale,
-                "running_here": sorted(self.live), "backends": backends, "ollama": ollama_status(cfg), "gpu": gpu_status(),
+                "running_here": sorted(self.live), "backends": backends, "ollama": ollama_status(cfg), "gpu": gpu_status(), "gpu_apps": gpu_apps(),
                 "runners": {k: {"enabled": bool(v.get("enabled")), "gpu": bool(v.get("gpu"))} for k, v in cfg["hub"]["runners"].items()},
                 "spend": self.app._spend(cfg), "workers_seen_s_ago": {w: int(now - t) for w, t in self.seen.items()}}
 
@@ -601,6 +601,17 @@ def gpu_status():
         return {"name": n, "util_pct": int(u), "vram_used_mib": int(mu), "vram_total_mib": int(mt), "vram_free_mib": int(mt) - int(mu)}
     except ValueError:
         return None
+
+
+def gpu_apps():
+    """Processes holding GPU memory, if the driver reports them (Windows often hides names). Reads only."""
+    out = _run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits"])
+    apps = []
+    for line in (out or "").strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) == 3:
+            apps.append({"pid": parts[0], "name": os.path.basename(parts[1]) if parts[1] and "N/A" not in parts[1] else "", "mib": parts[2] if parts[2].isdigit() else None})
+    return apps
 
 
 def process_names():
