@@ -354,7 +354,7 @@ def drape(job, out, log, **opts):
         n_sew = n_pose = n_settle = 0
         cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
     step = 0
-    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu") if k in o}  # cloth stiffness
+    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     for i in range(n_sew):  # 1. sew: seam rest length shrinks to zero, low gravity, A-pose
