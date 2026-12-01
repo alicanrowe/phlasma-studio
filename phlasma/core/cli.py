@@ -3,7 +3,7 @@ import argparse, importlib, json, sys
 
 from .jobs import EXIT, run_verb
 
-MODULES = ("garment", "vfx", "cad")
+MODULES = ("garment", "vfx", "cad", "render")
 
 
 def verbs(module):
