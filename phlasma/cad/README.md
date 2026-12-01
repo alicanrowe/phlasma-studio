@@ -9,6 +9,7 @@ phlasma cad build  job.json --out run/     # model + every check + STEP/STL/GLB/
 phlasma cad check  job.json --out run/     # checks only, the fast loop while designing
 phlasma cad check_mesh job.json --out run/ # check existing STL/GLB files
 phlasma cad schema x.json --out run/       # what the module takes (for an agent discovering it)
+phlasma cad assemble job.json --out run/   # take-apart / assembly animation of real parts, collision-proved, GLB + MP4
   --set p.Li=12   override a model parameter     exit 0 ok, 2 bad job, 3 check failed, 4 error
 ```
 
@@ -83,3 +84,21 @@ No paid service, no GPU, no non-commercial models. Everything runs on a CPU in s
 ## Not in v0 (next)
 Sketch constraints, the furniture skill's wood-movement rules (cross-grain glue, panel room), drawings, faceted stone
 render, Blender render through core.render, Windows exe build with the rest of the suite.
+
+## Assembly animation (`cad assemble`)
+Explains how a multi-part model goes together or comes apart, from the real geometry, and proves the motion.
+Ported from the concrete-mold-casting skill's `moldanim.py` (the logic behind the K concrete vessels reel).
+- Input: a folder of STL (or one GLB), one watertight solid per part, all in assembled position. Part names carry the
+  pull (`A3_..._pull_137_deg`, `..._pull_up`, `..._pull_down`); the job's `parts` regexes can override (`pull`, `role`, `material`).
+- Stages (`demold`, `build`): `pull` along the part's own pull, `drop`, `vector`, `reverse` (demold backwards), `plan`
+  (a translation search in configuration space for parts that can't leave along their pull; the order is chosen so every
+  piece can leave). Optional `pour` clip when a `cast` STL is given.
+- Proof: every clip is sampled every 2 mm of motion; each moving part is tested against every other visible part with a
+  signed distance field. `checks.collisions` fails (exit 3) if anything goes deeper than `tol` (default 1 mm) into a part
+  it didn't already touch at rest.
+- Provenance is written to `run.json` `metrics.motion`: the stage order is `manual` (the job), each part's direction is
+  `named` (from its name), `manual` (job pull) or `derived` (planner).
+- Output: `assembly.glb` (clips build/pour/demold for a web viewer), `<clip>_<view>.mp4` (`shaded` or `wire` hidden-line,
+  moving parts in the accent colour, orbit camera, no browser), `assembly_report.json`.
+- Example: `examples/cad/assemble/k_mold.job.json` (K, 53 parts; point `mold` at the STL folder). Not yet done:
+  automatic sequence search for unnamed parts, connection highlights, camera presets other than the slow orbit.
