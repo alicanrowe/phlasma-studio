@@ -1,6 +1,6 @@
 """Backends. Each one is a generator: yields ("d", text) pieces, then one ("done", {"in", "out", "model"}).
 Raise BackendError(msg, retryable) and the server moves to the next backend in the chain if nothing was sent yet."""
-import json, shutil, subprocess, tempfile, time, urllib.error, urllib.request
+import json, os, shutil, subprocess, tempfile, time, urllib.error, urllib.request
 
 from .policy import est_tokens
 
@@ -132,10 +132,16 @@ def stream_command(b, key, system, messages):
         raise BackendError(f"{argv[0]} is not installed on the router's machine")
     parts = ([system] if system else []) + [m["content"] if len(messages) == 1 else f"{m['role'].upper()}: {m['content']}" for m in messages]
     prompt = "\n\n".join(parts)
+    env = os.environ.copy()
+    if b.get("billing") == "plan":
+        # Official clients retain their own signed-in session. API credentials must
+        # not silently change a subscription worker into a metered API worker.
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"):
+            env.pop(name, None)
     try:
         with tempfile.TemporaryDirectory(prefix="router-cli-") as cwd:
             p = subprocess.run(argv + [prompt], capture_output=True, text=True, timeout=b.get("timeout_s", 600),
-                               stdin=subprocess.DEVNULL, cwd=cwd)
+                               stdin=subprocess.DEVNULL, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
         raise BackendError(f"{argv[0]} timed out")
     if p.returncode != 0:
