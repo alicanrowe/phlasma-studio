@@ -323,3 +323,17 @@ def test_kiosk_page_is_served_and_data_needs_the_code(hub):
     assert urllib.request.urlopen(call.url + "/kiosk.js", timeout=5).status == 200
     call("/api/hub/health", code="wrong", expect=401)
     assert "gpu_apps" in call("/api/hub/health")
+
+
+def test_tower_screen_patch_is_all_or_nothing(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("apply_ts", Path(H.__file__).parent / "kiosk" / "apply_to_tower_screen.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    root = tmp_path / "ts"; (root / "screen").mkdir(parents=True)
+    (root / "collector.py").write_text("STATE = {}\nclass H(SimpleHTTPRequestHandler):\n    def do(self):\n            return self.send_json(STATE)\n"
+                                       "def main():\n    threading.Thread(target=fast_loop, daemon=True).start()\n")
+    (root / "screen" / "index.html").write_text("<script>no anchors here</script>")
+    before = (root / "collector.py").read_text()
+    with pytest.raises(SystemExit):
+        m.main([str(root)])
+    assert (root / "collector.py").read_text() == before and not list(root.glob("*.bak-hub"))   # nothing written on a miss
