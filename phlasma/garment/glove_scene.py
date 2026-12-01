@@ -415,6 +415,21 @@ def build_items(job, G, Xf, uv, tris, pid, bV, bF, t, o, log):
         Fr = np.vstack([np.c_[a_, a_ + nr, a_ + 2 * nr], np.c_[a_, a_ + 2 * nr, a_ + 3 * nr]])
         items.append({"name": "tag_edge", "V": Vr, "F": Fr, "mat": "clay",
                       "color": tuple(x * 0.55 for x in _rgb(tag.get("color", "#1D847E"))), "smooth": False})
+        # text on the patch: contours in mm about the patch centre (x across, y up), laid on its top face
+        tcons = tag.get("engrave") or []
+        if tcons:
+            TV, TF, tk = [], [], 0
+            for poly in _even_odd([np.asarray(c_, float) for c_ in tcons]):
+                try:
+                    v2, f2 = _tri_poly(poly, 0.25)
+                except Exception:
+                    continue
+                q2 = v2 / 1000.0 + c
+                P3 = loc[i].at(q2, V) + _unit(loc[i].at(q2, N)) * (t / 2 + tt + 0.00005)
+                TV.append(P3); TF.append(f2 + tk); tk += len(P3)
+            if TV:
+                items.append({"name": "tag_text", "V": np.vstack(TV), "F": np.vstack(TF), "mat": "clay",
+                              "color": _rgb(tag.get("text_color", "#EFE6D2")), "smooth": False})
         th = np.array(tag["holes"], float) / 1000.0
         Pt = loc[i].at(th, V) + _unit(loc[i].at(th, N)) * (t / 2 + tt + lift_s)
         for a_, b_ in cKDTree(th).query_pairs(0.0052):
@@ -447,8 +462,20 @@ def render_studio(items, out, o, log, prefix="glove"):
         obs = [_add_mesh(bpy, it) for it in items]
         bpy.context.view_layer.update()
         az = VIEW_AZ.get(v, 214.0)
-        OS.studio(obs, az=az, with_camera=True, room=o.get("room", "white"), el=float(o.get("el", OS.EL)),
-                  fill=float(o.get("fill", OS.FILL)))
+        black = o.get("room") == "black"   # no floor, no stand, a black world: the glove alone
+        OS.studio(obs, az=az, with_camera=True, room=("charcoal" if black else o.get("room", "white")),
+                  el=float(o.get("el", OS.EL)), fill=float(o.get("fill", OS.FILL)))
+        if black:
+            keep = set(obs)
+            for ob in list(bpy.data.objects):
+                if ob not in keep and ob.type not in ("CAMERA", "LIGHT"):
+                    bpy.data.objects.remove(ob, do_unlink=True)
+            w = bpy.context.scene.world
+            if w is not None and w.use_nodes:
+                for nd in w.node_tree.nodes:
+                    if nd.type == "BACKGROUND":
+                        nd.inputs[0].default_value = (0, 0, 0, 1)
+                        nd.inputs[1].default_value = 0.0
         path = os.path.join(out, f"{prefix}_{v}.png")
         bpy.context.scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
