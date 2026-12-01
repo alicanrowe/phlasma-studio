@@ -1,6 +1,6 @@
 """Backends. Each one is a generator: yields ("d", text) pieces, then one ("done", {"in", "out", "model"}).
 Raise BackendError(msg, retryable) and the server moves to the next backend in the chain if nothing was sent yet."""
-import json, shutil, subprocess, tempfile, time, urllib.error, urllib.request
+import json, os, shutil, subprocess, tempfile, time, urllib.error, urllib.request
 
 from .policy import est_tokens
 
