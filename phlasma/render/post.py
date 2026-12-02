@@ -88,7 +88,12 @@ def edge_strength(res, n_deg=28.0, z_rel=0.012):
         E |= both & (np.sum(nrm * sh(nrm), axis=2) < cn)
         E |= both & (np.abs(z - sh(z)) > z_rel * np.maximum(z, 1e-6))
         E |= a != sh(a)
-    return np.clip(gaussian_filter(E.astype(float), 0.7) * 1.6, 0, 1)
+    E[:2, :] = E[-2:, :] = False  # np.roll wraps: without this, lines from the far edge land on the frame border
+    E[:, :2] = E[:, -2:] = False
+    m = np.clip(gaussian_filter(E.astype(float), 0.7) * 1.6, 0, 1)
+    m[:2, :] = m[-2:, :] = 0.0
+    m[:, :2] = m[:, -2:] = 0.0
+    return m
 
 
 def draw_lines(img_u8, res, color="#05070a", opacity=0.85, width=1.0, **kw):
@@ -99,4 +104,24 @@ def draw_lines(img_u8, res, color="#05070a", opacity=0.85, width=1.0, **kw):
         m = np.clip(gaussian_filter(m, width * 0.5) * (1.0 + 0.8 * width), 0, 1)
     c = hex_rgb(color) * 255
     out = img_u8.astype(float) * (1 - opacity * m[..., None]) + c * opacity * m[..., None]
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+
+
+def fade_floor(img_u8, res, fade, height_px=None):
+    """Fade the floor (highest object id) to black with distance from the nearest non-floor pixel, so the ground reads
+    pure black and only the shadow pool under the parts stays. fade = fraction of the subject height (K uses 0.18)."""
+    from scipy.ndimage import distance_transform_edt
+    ids = res["id"]
+    hit = res["alpha"] > 0.5
+    fl = hit & (ids == ids[hit].max())
+    if not fl.any():
+        return img_u8
+    parts = hit & ~fl
+    d = distance_transform_edt(~parts) if parts.any() else np.full(fl.shape, 1e9)  # distance to the nearest part pixel
+    if height_px is None:
+        rows = np.where((hit & ~fl).any(axis=1))[0]
+        height_px = float(rows.max() - rows.min() + 1) if len(rows) else float(img_u8.shape[0])
+    k = np.clip(1.0 - d / max(fade * height_px, 1.0), 0.0, 1.0) ** 1.5
+    out = img_u8.astype(float)
+    out[fl] *= k[fl][:, None]
     return np.clip(out + 0.5, 0, 255).astype(np.uint8)
