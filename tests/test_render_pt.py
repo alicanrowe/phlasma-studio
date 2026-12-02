@@ -21,7 +21,7 @@ def test_floor_fade_and_clean_border(tmp_path):
     fl.apply_translation((0, 0, -0.1))
     items = [{"name": "s", "V": np.asarray(s.vertices), "F": np.asarray(s.faces), "mat": "clay"},
              {"name": "floor", "V": np.asarray(fl.vertices), "F": np.asarray(fl.faces), "mat": "clay", "frame": False}]
-    (p,) = render_views(items, str(tmp_path), views=["34"], size=(80, 100), spp=4, device="cpu", lines=True,
+    (p,) = render_views(items, str(tmp_path), views=["34"], size=(80, 100), spp=4, device="cpu", lines=True, height=0.35, target=(0, 0, 0),
                         floor_fade=0.18, log=lambda *a, **k: None)
     im = np.asarray(Image.open(p)).astype(int)
     assert im[0, :].max() <= 14 and im[:, 0].max() <= 14      # no line pixels on the frame edge
