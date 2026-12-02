@@ -690,6 +690,8 @@ def drape(job, out, log, **opts):
                 sp = M["piece"].spec
                 if sp.get("base") != ln["piece"]:
                     continue
+                if ln.get("side") and sp.get("side") != ln["side"]:  # asymmetric detail: draw on one side only
+                    continue
                 P2 = np.asarray(ln["pts"], float) / 1000.0 * ([-1.0, 1.0] if sp.get("side") == "R" else [1.0, 1.0])
                 d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]
                 tl = np.linspace(0, d[-1], max(2, int(d[-1] / 0.004)))
