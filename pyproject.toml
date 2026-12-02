@@ -10,6 +10,7 @@ render = ["bpy"]
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]  # hardware MIDI ports; no Windows wheel for Python 3.13, so optional
+optimize = ["optuna", "cmaes"]
 cad = ["build123d", "manifold3d", "ezdxf", "numba", "fast-simplification", "rtree"]
 
 [project.scripts]
