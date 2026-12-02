@@ -2,8 +2,8 @@
 nothing from Blender (GPL) is used. Same inputs as phlasma.render.render_views, same camera framing and studio rig, so the
 Warp tracer (fast preview) and Cycles (final) show the same shot.
 
-  write_scene(items, "scene.xml", view="34", size=(1080,1350), samples=256)   then:   cycles --device OPTIX --samples N scene.xml --output out.png
-Status: exporter written and XML-checked only; not yet run against a built Cycles binary (see thread notes).
+  write_scene(items, "scene.xml", view="34", size=(1080,1350), samples=256)   then:   cycles --device CUDA --samples N scene.xml --output out.png
+Status: runs against standalone Cycles built on the tower (CUDA). Lights/camera use <transform matrix> (column-major).
 """
 import math
 import os
@@ -23,16 +23,25 @@ def _shader(i, m):
     c, rough, metal, coat, coatr, spec, kind = m[0:3], m[3], m[4], m[5], m[6], m[7], int(m[8])
     n = [f'<shader name="m{i}">']
     base = f'base_color="{_f(c)}"'
-    if kind in (1, 2):  # cloudy dye: noise mixes two tints of the base colour; grain: a bump from fine noise
+    rtxt = f'roughness="{rough:.4g}"'
+    if kind in (1, 2):  # cloudy dye: noise mixes two tints of the base colour; grain: a bump from fine noise.
+        # Procedural coords are world metres in the Warp path; meshes here are in world space, so Object coords match.
         var = float(m[12])
-        n += [f'<noise_texture name="cloud" scale="{m[9]:.6g}" detail="3" />',
-              f'<mix name="dye" fac="0.5" color1="{_f(c * (1 - var))}" color2="{_f(np.minimum(c * (1 + var), 1))}" />',
+        n += ['<texture_coordinate name="tc" />',
+              f'<noise_texture name="cloud" scale="{m[9]:.6g}" detail="3" />',
+              '<connect from="tc object" to="cloud vector" />',
+              f'<mix name="dye" fac="0.5" color1="{_f(c * (1 - var))}" color2="{_f(c * (1 + var))}" />',
               '<connect from="cloud fac" to="dye fac" />',
               f'<noise_texture name="grain" scale="{m[10]:.6g}" detail="2" />',
+              '<connect from="tc object" to="grain vector" />',
               f'<bump name="bump" strength="1" distance="{float(m[11]):.6g}" />',
               '<connect from="grain fac" to="bump height" />']
+        if kind == 1:  # leather roughness varies with the same cloud, lo..hi
+            n += [f'<mix_float name="rmix" a="{m[13]:.4g}" b="{m[14]:.4g}" />', '<connect from="cloud fac" to="rmix fac" />',
+                  '<connect from="rmix result" to="p roughness" />']
+            rtxt = ""
         base = ""
-    n.append(f'<principled_bsdf name="p" {base} roughness="{rough:.4g}" metallic="{metal:.4g}" '
+    n.append(f'<principled_bsdf name="p" {base} {rtxt} metallic="{metal:.4g}" '
              f'coat_weight="{coat:.4g}" coat_roughness="{coatr:.4g}" specular_ior_level="{spec:.4g}" />')
     if kind in (1, 2):
         n += ['<connect from="dye color" to="p base_color" />', '<connect from="bump normal" to="p normal" />']
@@ -42,7 +51,7 @@ def _shader(i, m):
 
 
 def write_scene(items, path, view="34", size=(1080, 1350), samples=256, target=None, height=None, elev=0.0, lens=85.0,
-                style="dark", exposure=0.0):
+                style="dark", exposure=0.0, transparent=False):
     from . import VIEWS
     sc = Scene()
     # one mesh element per item so shaders stay per item
@@ -63,10 +72,11 @@ def write_scene(items, path, view="34", size=(1080, 1350), samples=256, target=N
     X = ['<cycles>', f'<film exposure="{2 ** exposure:.4g}" />',
          '<integrator max_bounce="8" max_diffuse_bounce="4" max_glossy_bounce="6" transparent_max_bounce="8" />',
          f'<camera width="{W}" height="{H}" />',
-         # Cycles camera: looks along +Z with +Y up; the matrix columns are right, up, forward, then position
-         f'<transform matrix="{_f(np.array([[*cam["right"], cam["pos"][0]], [*cam["up"], cam["pos"][1]], [*cam["fwd"], cam["pos"][2]], [0, 0, 0, 1]]).T.reshape(-1))}">'
-         f'<camera type="perspective" fov="{2 * math.atan(cam["ty"]):.6g}" /></transform>',
-         '<background><background name="bg" strength="0" color="0 0 0" /><connect from="bg background" to="output surface" /></background>']
+         # Cycles camera: looks along +Z with +Y up; its fov is the HORIZONTAL one (a vertical fov shrinks portrait shots by H/W).
+         # XML matrix is column-major: right, up, forward, position
+         f'<transform matrix="{_f(np.concatenate([cam["right"], [0], cam["up"], [0], cam["fwd"], [0], cam["pos"], [1]]))}">'
+         f'<camera type="perspective" fov="{2 * math.atan(cam["tx"]):.6g}" /></transform>',
+         f'<background transparent="{"true" if transparent else "false"}"><background name="bg" strength="0" color="0 0 0" /><connect from="bg background" to="output surface" /></background>']
     k = 0
     for S, it in parts:
         for m in S["mats"]:
@@ -83,15 +93,41 @@ def write_scene(items, path, view="34", size=(1080, 1350), samples=256, target=N
     for i, L in enumerate(rig(ctr, h, cd, style)):
         hu, hv = np.asarray(L["hu"]), np.asarray(L["hv"])
         nrm = np.cross(hu, hv); nrm /= np.linalg.norm(nrm)
-        tfm = np.array([[*(hu / np.linalg.norm(hu)), L["center"][0]], [*(hv / np.linalg.norm(hv)), L["center"][1]],
-                        [*(-nrm), L["center"][2]]])  # Cycles area lights emit along -Z of their frame
-        rgb = np.asarray(L["rgb"]); lum = float(rgb.max())
-        X += [f'<shader name="l{i}"><emission name="e" color="{_f(rgb / lum)}" strength="{lum:.6g}" />'
+        # Cycles area lights sit in the enclosing <transform> and emit along -Z of that frame. Our lights emit along
+        # hu x hv, so z = -nrm; hv is flipped to keep the frame right-handed (the rectangle is symmetric).
+        u, v = hu / np.linalg.norm(hu), -hv / np.linalg.norm(hv)
+        su, sv = 2 * np.linalg.norm(hu), 2 * np.linalg.norm(hv)
+        tfm = np.concatenate([u, [0], v, [0], -nrm, [0], np.asarray(L["center"], float), [1]])
+        # rig gives radiance; Cycles area light radiance = strength / (pi * area)
+        st = np.asarray(L["rgb"], float) * math.pi * su * sv
+        X += [f'<shader name="l{i}"><emission name="e" color="1 1 1" strength="1" />'
               f'<connect from="e emission" to="output surface" /></shader>',
-              f'<state shader="l{i}"><light light_type="area" strength="1 1 1" tfm="{_f(tfm)}" '
-              f'sizeu="{2 * np.linalg.norm(hu):.6g}" sizev="{2 * np.linalg.norm(hv):.6g}" axisu="{_f(hu / np.linalg.norm(hu))}" '
-              f'axisv="{_f(hv / np.linalg.norm(hv))}" use_mis="true" /></state>']
+              f'<transform matrix="{_f(tfm)}"><state shader="l{i}"><light light_type="area" strength="{_f(st)}" '
+              f'sizeu="{su:.6g}" sizev="{sv:.6g}" use_mis="true" /></state></transform>']
     X.append("</cycles>")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     open(path, "w").write("\n".join(X))
     return path
+
+
+def render_cmd(scene_path, out_png, size=(1080, 1350), samples=256, device="CUDA", cycles="~/cycles/install/cycles"):
+    """Command line for the standalone binary. The <camera width/height> in the XML is ignored by it: pass --width/--height."""
+    return f"{cycles} --device {device} --samples {samples} --width {size[0]} --height {size[1]} --output {out_png} {scene_path}"
+
+
+def encode_srgb(src, dst, ev=0.0, ground=None):
+    """Cycles standalone writes linear values straight into the 8-bit PNG (no colour management). Encode to sRGB like the
+    Warp path's finish() so the two shots can be compared; ev = exposure shift in stops."""
+    from PIL import Image
+    a = np.asarray(Image.open(src).convert("RGBA"), np.float32) / 255.0
+    rgb = a[..., :3] * 2 ** ev
+    if ground is not None:  # render with transparent=True; composite the premultiplied render over a flat sRGB colour
+        g = np.array([int(ground.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)], np.float32)
+        g = np.where(g <= 0.04045, g / 12.92, ((g + 0.055) / 1.055) ** 2.4)
+        rgb = rgb + (1 - a[..., 3:]) * g
+        a[..., 3] = 1.0
+    rgb = np.clip(rgb, 0, 1)
+    rgb = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
+    out = np.concatenate([rgb, a[..., 3:]], -1)
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(dst)
+    return dst
