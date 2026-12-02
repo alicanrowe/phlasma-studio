@@ -13,7 +13,7 @@ import numpy as np
 
 # linear base colours (the tracer takes linear RGB); sRGB ~0.80 pale grey-white is ~0.60 linear
 LOOK = {"shell": (0.58, 0.57, 0.54), "cap": (0.58, 0.57, 0.54), "funnel": (0.58, 0.57, 0.54), "core": (0.22, 0.02, 0.016),
-        "base": (0.035, 0.035, 0.036), "wood": (0.30, 0.18, 0.09), "steel": (0.55, 0.56, 0.58), "gfrc": (0.012, 0.012, 0.012)}
+        "base": (0.16, 0.16, 0.17), "wood": (0.30, 0.18, 0.09), "steel": (0.60, 0.61, 0.63), "gfrc": (0.10, 0.10, 0.105)}
 FLOOR = (0.012, 0.012, 0.013)
 LIGHT = 0.09   # scene exposure of the whole rig
 
