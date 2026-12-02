@@ -93,40 +93,58 @@ class Parts:
         return out
 
 
+LOOK_DEFAULT = {"colors": {}, "ambient": 0.05, "line_color": "#05070a", "line_opacity": 0.85, "line_width": 1.0, "crease_deg": 28.0,
+                "floor_fade": 0.18, "smooth": 0.05, "floor": FLOOR}
+
+
+class Shots:
+    """Renderer-independent shot list for one clip: per frame the part items at their proved poses, the smoothed camera
+    (look-at centre, subject height, azimuth, elevation, lens) and the floor. The Warp tracer and Cycles both read this."""
+
+    def __init__(self, run, clip, mold=None, fps=30, azimuth=35.0, elevation=26.0, orbit=25.0, look=None, lens=70.0):
+        self.lk = {**LOOK_DEFAULT, **(look or {})}
+        self.P = json.load(open(os.path.join(run, "poses.json")))[clip]
+        self.mold = mold or self.P["mold"]
+        self.parts = Parts(self.P, self.mold, self.lk["colors"])
+        self.fps, self.az, self.el, self.orbit, self.lens = fps, azimuth, elevation, orbit, lens
+        self.C, self.R = framing(self.P, fps, self.lk["smooth"])
+        self.n = len(self.C)
+        self.zfloor = (min(p["lo"][2] for p in self.P["parts"].values()) - 3.0) * 0.001
+        self.H = float(2 * self.R.max() / 1000.0)   # one fixed subject height for the lights and the floor size
+
+    def frame(self, fi):
+        """0-based frame -> dict(items, ctr, h, ang, elev, lens, H) or None when no part is visible"""
+        k = min(len(self.P["t"]) - 1, int(round(min(fi / self.fps, self.P["duration"]) * self.P["fps"])))
+        vis = self.parts.items(k)
+        if not vis:
+            return None
+        return {"items": vis + [floor_item(self.zfloor, 14 * self.H, self.lk["floor"])], "ctr": self.C[fi] * 0.001,
+                "h": max(float(2 * self.R[fi]) * 0.001 * 0.70, 0.25), "ang": self.az + self.orbit * fi / max(1, self.n),
+                "elev": self.el, "lens": self.lens, "H": self.H}
+
+
 def render(run, clip, mold=None, out=None, size=(1920, 1080), fps=30, spp=96, frames=None, still=None, device=None,
            azimuth=35.0, elevation=26.0, orbit=25.0, look=None, step=1, log=print):
-    from phlasma.render import render_views
-    lk = {"colors": {}, "ambient": 0.05, "line_color": "#05070a", "line_opacity": 0.85, "line_width": 1.0, "crease_deg": 28.0,
-          "floor_fade": 0.18, "smooth": 0.05, "floor": FLOOR, **(look or {})}
-    P = json.load(open(os.path.join(run, "poses.json")))[clip]
-    mold = mold or P["mold"]; out = out or os.path.join(run, "pt"); os.makedirs(out, exist_ok=True)
-    parts = Parts(P, mold, lk["colors"])
-    C, R = framing(P, fps, lk["smooth"])
-    zmin = min(p["lo"][2] for p in P["parts"].values()) - 3.0
-    n = len(C)
+    from phlasma.render import render_views, camera
+    sh = Shots(run, clip, mold, fps, azimuth, elevation, orbit, look); lk = sh.lk; n = sh.n
+    out = out or os.path.join(run, "pt"); os.makedirs(out, exist_ok=True)
     f0, f1 = (1, n) if frames is None else frames
     if still is not None:
         f0 = f1 = still
     fdir = os.path.join(out, f"frames_{clip}"); os.makedirs(fdir, exist_ok=True)
-    # one fixed floor size and one fixed subject height for the whole clip keep the light and the scale steady
-    H = float(2 * R.max() / 1000.0)
     for fi in range(f0 - 1, f1, step):
-        k = min(len(P["t"]) - 1, int(round(min(fi / fps, P["duration"]) * P["fps"])))
-        vis = parts.items(k)
-        if not vis:   # nothing on screen (the clip's tail): the tracer can't take an empty scene, write a black frame
+        fr = sh.frame(fi)
+        if fr is None:   # nothing on screen (the clip's tail): the tracer can't take an empty scene, write a black frame
             from PIL import Image
             Image.new("RGB", tuple(size), (0, 0, 0)).save(os.path.join(fdir, f"f_{fi + 1:04d}.png")); log(f"frame {fi + 1}/{n} (empty)")
             continue
-        items = vis + [floor_item(zmin * 0.001, 14 * H, lk["floor"])]
-        ang = azimuth + orbit * fi / max(1, n)
-        ctr = C[fi] * 0.001; h = max(float(2 * R[fi]) * 0.001 * 0.70, 0.25)
-        from phlasma.render import camera
-        cam, _ = camera(ctr, h, ang, size, elevation, 70.0)
-        lights = k_lights(ctr, H, -cam["fwd"] * np.array([1, 1, 0]) / max(np.linalg.norm(cam["fwd"][:2]), 1e-9))
-        (png,) = render_views(items, fdir, views=[ang], size=tuple(size), spp=spp, target=ctr, height=h, device=device,
-                              log=lambda *a, **kw: None, prefix=f"f{fi + 1:04d}", elev=elevation, lens=70.0, lights=lights, ground="#000000", ambient=lk["ambient"], lines=True, line_color=lk["line_color"], line_opacity=lk["line_opacity"], line_width=lk["line_width"], crease_deg=lk["crease_deg"], floor_fade=lk["floor_fade"])
-        # render_views names the file by the view angle; rename to a plain frame number
-        final = os.path.join(fdir, f"f_{fi + 1:04d}.png")
+        cam, _ = camera(fr["ctr"], fr["h"], fr["ang"], size, fr["elev"], fr["lens"])
+        lights = k_lights(fr["ctr"], fr["H"], -cam["fwd"] * np.array([1, 1, 0]) / max(np.linalg.norm(cam["fwd"][:2]), 1e-9))
+        (png,) = render_views(fr["items"], fdir, views=[fr["ang"]], size=tuple(size), spp=spp, target=fr["ctr"], height=fr["h"], device=device,
+                              log=lambda *a, **kw: None, prefix=f"f{fi + 1:04d}", elev=fr["elev"], lens=fr["lens"], lights=lights, ground="#000000",
+                              ambient=lk["ambient"], lines=True, line_color=lk["line_color"], line_opacity=lk["line_opacity"],
+                              line_width=lk["line_width"], crease_deg=lk["crease_deg"], floor_fade=lk["floor_fade"])
+        final = os.path.join(fdir, f"f_{fi + 1:04d}.png")   # render_views names the file by the view angle
         os.replace(png, final); a = png.replace(".png", "_alpha.png")
         if os.path.exists(a):
             os.remove(a)
@@ -141,3 +159,27 @@ def render(run, clip, mold=None, out=None, size=(1920, 1080), fps=30, spp=96, fr
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", mp4], check=True)
         res["mp4"] = mp4
     return res
+
+
+def export_cycles(run, clip, mold=None, out=None, size=(1920, 1080), fps=30, samples=128, frames=None, still=None, step=1,
+                  look=None, azimuth=35.0, elevation=26.0, orbit=25.0, log=print):
+    """write one standalone-Cycles scene (XML) per frame from the same shots as the Warp path, plus cycles_cmds.txt
+    (one `cycles ...` command per line, frame-numbered PNGs). Seam lines are a Warp post step and are not in Cycles yet."""
+    from phlasma.render.cycles_export import write_scene
+    sh = Shots(run, clip, mold, fps, azimuth, elevation, orbit, look)
+    out = out or os.path.join(run, "cycles"); os.makedirs(out, exist_ok=True)
+    f0, f1 = (1, sh.n) if frames is None else frames
+    if still is not None:
+        f0 = f1 = still
+    cmds = []
+    for fi in range(f0 - 1, f1, step):
+        fr = sh.frame(fi)
+        if fr is None:
+            continue
+        x = os.path.join(out, f"s_{fi + 1:04d}.xml")
+        write_scene(fr["items"], x, view=str(fr["ang"]), size=tuple(size), samples=samples, target=fr["ctr"], height=fr["h"],
+                    elev=fr["elev"], lens=fr["lens"])
+        cmds.append(f"cycles --device OPTIX --samples {samples} {x} --output {os.path.join(out, 'f_%04d.png' % (fi + 1))}")
+    open(os.path.join(out, "cycles_cmds.txt"), "w").write("\n".join(cmds) + "\n")
+    log(f"{len(cmds)} Cycles scenes written")
+    return {"scenes": len(cmds), "dir": out, "cmds": os.path.join(out, "cycles_cmds.txt")}

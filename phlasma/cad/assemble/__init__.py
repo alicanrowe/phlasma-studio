@@ -102,6 +102,12 @@ def render_assembly(job, out, log, **opts):
     from . import render_pt
     if not job.get("run") or not os.path.exists(os.path.join(job["run"], "poses.json")):
         raise BadJob("job needs 'run': a `cad assemble` run folder that holds poses.json")
+    if job.get("renderer") == "cycles":
+        r = render_pt.export_cycles(job["run"], job.get("clip", "demold"), mold=job.get("mold"), out=out,
+                                    size=tuple(job.get("size", (1920, 1080))), fps=int(job.get("fps", 30)), samples=int(job.get("spp", 128)),
+                                    frames=job.get("frames"), still=job.get("still"), step=int(job.get("step", 1)), look=job.get("look"),
+                                    log=lambda m: log("render", msg=m))
+        return {"outputs": {"dir": r["dir"], "cmds": r["cmds"]}, "checks": {}, "metrics": {"scenes": r["scenes"]}}
     r = render_pt.render(job["run"], job.get("clip", "demold"), mold=job.get("mold"), out=out,
                          size=tuple(job.get("size", (1920, 1080))), fps=int(job.get("fps", 30)), spp=int(job.get("spp", 96)),
                          frames=job.get("frames"), still=job.get("still"), device=job.get("device"), look=job.get("look"), step=int(job.get("step", 1)),
