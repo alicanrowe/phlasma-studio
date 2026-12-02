@@ -101,7 +101,12 @@ def render(run, clip, mold=None, out=None, size=(1920, 1080), fps=30, spp=96, fr
     H = float(2 * R.max() / 1000.0)
     for fi in range(f0 - 1, f1):
         k = min(len(P["t"]) - 1, int(round(min(fi / fps, P["duration"]) * P["fps"])))
-        items = parts.items(k) + [floor_item(zmin * 0.001, 14 * H)]
+        vis = parts.items(k)
+        if not vis:   # nothing on screen (the clip's tail): the tracer can't take an empty scene, write a black frame
+            from PIL import Image
+            Image.new("RGB", tuple(size), (0, 0, 0)).save(os.path.join(fdir, f"f_{fi + 1:04d}.png")); log(f"frame {fi + 1}/{n} (empty)")
+            continue
+        items = vis + [floor_item(zmin * 0.001, 14 * H)]
         ang = azimuth + orbit * fi / max(1, n)
         ctr = C[fi] * 0.001; h = max(float(2 * R[fi]) * 0.001 * 0.78, 0.25)
         from phlasma.render import camera
