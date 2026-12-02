@@ -14,3 +14,4 @@ Add a line (and a check) every time a person or a vendor finds something the che
 | Small parts read as inches by the vendor | `cad buildable` warns; check units after every upload |
 | Design needed steel and stainless milling from a shop that only mills aluminium | `cad buildable`: warns when no known vendor machines the material |
 | Cost found only after the design was finished | `buildable_rules.json` cost_usd_seen: quote early, prefer laser and print over milled blocks |
+| Drew a 304 stainless plate at a thickness (0.063 in) that is only stocked in aluminium (a vendor screen showed it) | `cad buildable`: stock list per material, now with 304; an unlisted material is a warning to read, not to skip |
