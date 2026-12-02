@@ -93,10 +93,42 @@ def k_apply(x: wp.array(dtype=wp.vec3), dx: wp.array(dtype=wp.vec3), cnt: wp.arr
 
 
 @wp.kernel
-def k_body(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), mesh: wp.uint64,
-           thick: float, mu: float, hit: wp.array(dtype=int)):
+def k_body_pair(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), partner: wp.array(dtype=int), mesh: wp.uint64,
+                thick: float, db: wp.array(dtype=wp.vec3), hit: wp.array(dtype=int)):
+    """Sewn particles collide as ONE point (the midpoint of the pair): both get the same push, so a seam lying in a
+    body crease (armpit, nape) stays closed instead of being held open by two separate collision shells.
+    Writes a displacement only (never x), so the two partners read consistent positions."""
     i = wp.tid()
-    if w[i] == 0.0:
+    j = partner[i]
+    db[i] = wp.vec3(0.0)
+    if j < 0 or w[i] == 0.0:
+        return
+    p = 0.5 * (x[i] + x[j])
+    q = wp.mesh_query_point_sign_normal(mesh, p, 0.25)
+    if q.result:
+        cp = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
+        d = p - cp
+        dist = wp.length(d)
+        n = wp.mesh_eval_face_normal(mesh, q.face)
+        if dist > 1.0e-9:
+            n = d / dist * q.sign
+        pen = thick - dist * q.sign
+        if pen > 0.0:
+            db[i] = n * pen
+            hit[i] = 1
+
+
+@wp.kernel
+def k_add(x: wp.array(dtype=wp.vec3), db: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    x[i] = x[i] + db[i]
+
+
+@wp.kernel
+def k_body(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), mesh: wp.uint64,
+           thick: float, mu: float, hit: wp.array(dtype=int), partner: wp.array(dtype=int)):
+    i = wp.tid()
+    if w[i] == 0.0 or partner[i] >= 0:
         return
     p = x[i]
     q = wp.mesh_query_point_sign_normal(mesh, p, 0.25)
@@ -212,6 +244,13 @@ class Cloth:
         self.piece = W(piece_id.astype(np.int32), int)
         self.root = W(root.astype(np.int32), int)
         self.dx = wp.zeros(n, dtype=wp.vec3, device=self.dev)
+        partner = np.full(n, -1, np.int32)  # first seam partner of each sewn particle (mutual only)
+        for a, b in pairs:
+            if partner[a] < 0 and partner[b] < 0 and a != b:
+                partner[a], partner[b] = b, a
+        self.partner = W(partner, int)
+        self.db = wp.zeros(n, dtype=wp.vec3, device=self.dev)
+        self.noparts = W(np.full(n, -1, np.int32), int)
         self.cnt = wp.zeros(n, dtype=float, device=self.dev)
         self.hit = wp.zeros(n, dtype=int, device=self.dev)
         self.bV = W(body_V.astype(np.float32), wp.vec3)
@@ -261,7 +300,7 @@ class Cloth:
         self.mesh.refit()
 
     def step(self, dt, iters=20, seam_scale=0.0, seam_alpha=1e-9, g=-9.81, damp=0.99, stretch_alpha=1e-8,
-             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4):
+             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True):
         """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression."""
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
@@ -279,8 +318,11 @@ class Cloth:
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
                                       self.cnt], device=self.dev)
                 wp.launch(k_apply, n, [self.x, self.dx, self.cnt, 1.0], device=self.dev)
+            if pair_collide:
+                wp.launch(k_body_pair, n, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit], device=self.dev)
+                wp.launch(k_add, n, [self.x, self.db], device=self.dev)
             wp.launch(k_body, n, [self.x, self.xp, self.w, self.mesh.id, thick, mu if it == iters - 1 else 0.0,
-                                  self.hit], device=self.dev)
+                                  self.hit, self.partner if pair_collide else self.noparts], device=self.dev)
         wp.launch(k_vel, n, [self.x, self.xp, self.v, dt, 3.0], device=self.dev)
 
     def positions(self):
