@@ -102,3 +102,29 @@ Ported from the concrete-mold-casting skill's `moldanim.py` (the logic behind th
   moving parts in the accent colour, orbit camera, no browser), `assembly_report.json`.
 - Example: `examples/cad/assemble/k_mold.job.json` (K, 53 parts; point `mold` at the STL folder). Not yet done:
   automatic sequence search for unnamed parts, connection highlights, camera presets other than the slow orbit.
+
+## Mechanisms: the assembly layer (`cad mech`, v0.4)
+Parts joined by named joints, checked as a machine and not as a pile. A mechanism is a Python file with `build(p) -> Mech`
+(examples/mech/stinger_geneva.py); parts come from STEP, a build123d shape, or a mesh.
+```
+phlasma cad mech        job.json --out run/   # every check below, mech_report.json, poses.json, assembled STEP
+phlasma cad render_mech job.json --out run/   # motion on black with the PHLASMA path tracer (tower GPU), MP4
+job: {"model": "x.py", "set": {param: v}, "n": 72, "step": true}      exit 3 unless report["ready"]
+```
+```python
+m = Mech("arm");  m.add("base", step="base.step");  m.add("link", step="link.step", process="plate_cut")
+m.revolute("shoulder", "base", "link", origin=T(0, 0, 40), axis=(0, 1, 0), limits=(-60, 90))   # degrees; prismatic() in mm
+m.revolute("wheel", "plate", "wheel", mimic=geneva(6, 63.5, 31.75, crank="motor"))               # or gear("j", -3.0)
+m.allow("axle", "hub", why="shaft in bore"); m.fit("axle", "hub", lo=0.05, hi=0.25)            # declared contacts, measured fits
+```
+Frames: a joint puts the child's frame in the parent's, `T_child = T_parent @ origin @ Rot(axis, q)`. Mimic joints follow a
+driver (`gear`, `geneva`, any function); a Geneva with a/C != sin(180/n) fails mobility because the pin would jam.
+Checks (a design is `ready` only when all pass): mobility (one root, every part reached, Geneva ratio), motion (exact
+manifold overlap volume of every pair that can move, at home and over a sweep of every joint; smallest gap over the sweep;
+declared `allow()` pairs may touch), limits (free fraction of every joint's range), function (`expect(name, fn)`; the
+Geneva example measures net index per turn, dwell, and the pin's offset from the slot centre line), fits (radial gap
+measured by rays round the shaft), walls (plate_cut: thinnest web from inward rays at mid thickness against max(1.5 mm,
+half the plate); other processes: ray-sampled 3D wall), purchasable (bought parts need a maker part number, vendor, price;
+`verified: True` means a person checked them, so an unchecked bought part keeps the design from `ready`).
+45 parts, 72 poses: about 9 s. Learned on the Stinger index drive: the sweep found no clash in the Geneva, and the wall
+check found that the v3 front flange's guide-screw holes break into the chamber bores (wall -0.035 mm); v3.1 moves them to Y -40.5.

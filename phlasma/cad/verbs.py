@@ -150,6 +150,55 @@ def schema(job, out, log, **opts):
     return {"outputs": {"schema": f}, "checks": {}, "metrics": {}}
 
 
+
+def _load_mech(job, set_):
+    import importlib.util
+    path = job.get("model")
+    if not path:
+        raise BadJob("job needs 'model': a Python file with build(p) -> Mech (see examples/mech/stinger_geneva.py)")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"model not found: {path}")
+    spec = importlib.util.spec_from_file_location("mech_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    p = dict(getattr(mod, "PARAMS", {}))
+    p.update(job.get("set", {}))
+    p.update(set_ or {})
+    return mod.build(p)
+
+
+def mech(job, out, log, **opts):
+    """assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable.
+    job: {"model": "x.py" (build(p) -> Mech), "set": {param: value}, "n": 72 (sweep poses), "step": true, "poses": true}"""
+    m = _load_mech(job, opts.get("set"))
+    rep = m.check(out=out, n=int(job.get("n", 72)), log=lambda *a, **k: log(a[0] if a else "mech", **k))
+    outs = {"report": os.path.join(out, "mech_report.json")}
+    if job.get("poses", True):
+        outs["poses"] = os.path.join(out, "poses.json")
+        m.export_poses(outs["poses"], m.frames(n=int(job.get("frames", 120))))
+    if job.get("step", False):
+        outs["step"] = os.path.join(out, f"{m.name}.step")
+        m.export_step(outs["step"])
+    return {"outputs": outs, "checks": {k: v for k, v in rep["checks"].items()},
+            "metrics": {"parts": rep["parts"], "joints": rep["joints"], "ready": rep["ready"], "failed": rep["failed"], "seconds": rep["seconds"]}}
+
+
+def render_mech(job, out, log, **opts):
+    """render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only).
+    job: {"model", "set", "frames": 120, "size": [1280, 720], "spp": 64, "fps": 30, "hide": ["disc*"], "target": [x,y,z], "height": mm,
+          "azimuth": 38, "orbit": 40, "elevation": 22, "accent": ["crank"], "still": null}"""
+    from . import mech_render
+    m = _load_mech(job, opts.get("set"))
+    r = mech_render.render(m, out, n=int(job.get("frames", 120)), size=tuple(job.get("size", (1280, 720))), spp=int(job.get("spp", 64)),
+                           fps=int(job.get("fps", 30)), hide=tuple(job.get("hide", ())), accent=tuple(job.get("accent", ("crank", "pin"))),
+                           azimuth=float(job.get("azimuth", 38)), orbit=float(job.get("orbit", 40)), elevation=float(job.get("elevation", 22)),
+                           target=job.get("target"), height=job.get("height"), still=job.get("still"), device=job.get("device"),
+                           name=job.get("name", "clip"), log=lambda s: log("render", msg=s))
+    return {"outputs": {k: v for k, v in r.items() if k in ("mp4", "dir")}, "checks": {}, "metrics": {"frames": r["frames"]}}
+
+
 from .assemble import assemble, render_assembly  # noqa: E402
 
-VERBS = {"assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
