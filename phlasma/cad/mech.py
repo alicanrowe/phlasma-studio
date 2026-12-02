@@ -213,6 +213,23 @@ class Mech:
         """shaft in bore: radial gap over the circumference must lie in [lo, hi] mm (lo < 0 is an interference fit)."""
         self.fits.append({"shaft": shaft, "bore": bore, "lo": lo, "hi": hi, "why": why})
 
+    def mate(self, a, b, max_gap=0.05, why=""):
+        """a and b must be physically joined (touching) at home. A joint in the model is a claim; this checks it."""
+        self.__dict__.setdefault("mates", []).append((a, b, float(max_gap), why))
+
+    def check_mates(self):
+        import trimesh
+        W = self.pose()
+        out, ok = {}, True
+        for a, b, gap, why in getattr(self, "mates", []):
+            A, B = self._world_mesh(a, W), self._world_mesh(b, W)
+            d = min(float(trimesh.proximity.closest_point(B, A.sample(4000))[1].min()),
+                    float(trimesh.proximity.closest_point(A, B.sample(4000))[1].min()))
+            good = d <= gap
+            out[f"{a}/{b}"] = {"pass": good, "gap_mm": round(d, 3), "max_gap_mm": gap, "why": why}
+            ok &= good
+        return {"pass": bool(ok), "mates": out}
+
     def expect(self, name, fn):
         """function check: fn(mech) -> (ok, metrics dict)."""
         self.functions.append((name, fn))
@@ -511,6 +528,8 @@ class Mech:
         rep["checks"]["fits"] = self.check_fits()
         rep["checks"]["walls"] = self.check_walls()
         rep["checks"]["purchasable"] = self.check_purchasable()
+        if getattr(self, "mates", None):
+            rep["checks"]["mates"] = self.check_mates()
         rep["ready"] = all(c["pass"] for c in rep["checks"].values())
         rep["failed"] = [k for k, c in rep["checks"].items() if not c["pass"]]
         rep["seconds"] = round(time.time() - t0, 1)

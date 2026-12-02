@@ -199,6 +199,18 @@ def render_mech(job, out, log, **opts):
     return {"outputs": {k: v for k, v in r.items() if k in ("mp4", "dir")}, "checks": {}, "metrics": {"frames": r["frames"]}}
 
 
+def buildable(job, out, log, **opts):
+    """will a shop accept these files and will the parts survive: walls, stock, counterbores, units, vendors.
+    job: {"flat": [{"file": "a.dxf", "material": "6061", "stock_in": 0.25, "step": "a.step"}], "machined": [{"file": "b.step", "material": "6061"}]}"""
+    from . import buildable as B
+    rep = B.check(job, base=job.get("_dir", "."))
+    path = os.path.join(out, "buildable_report.json")
+    with open(path, "w") as f:
+        json.dump(rep, f, indent=1)
+    return {"outputs": {"report": path}, "checks": {"ready": {"pass": rep["ready"], "failed": rep["failed"]}},
+            "metrics": {"flat": len(rep["flat"]), "machined": len(rep["machined"])}}
+
+
 from .assemble import assemble, render_assembly  # noqa: E402
 
-VERBS = {"mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"buildable": buildable, "mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

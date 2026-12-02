@@ -128,3 +128,7 @@ half the plate); other processes: ray-sampled 3D wall), purchasable (bought part
 `verified: True` means a person checked them, so an unchecked bought part keeps the design from `ready`).
 45 parts, 72 poses: about 9 s. Learned on the Stinger index drive: the sweep found no clash in the Geneva, and the wall
 check found that the v3 front flange's guide-screw holes break into the chamber bores (wall -0.035 mm); v3.1 moves them to Y -40.5.
+
+## buildable: run before any file goes to a shop
+
+`phlasma cad buildable job.json` checks the exported DXF and STEP files: wall thickness against the sheet, stocked sizes, counterbores in laser parts, model thickness against stock, small parts a vendor may read as inches, and materials no known vendor machines. Rules: `buildable_rules.json`. Why each exists: `LESSONS.md`. In assemblies, `Mech.mate(a, b)` fails parts that should be joined and are not.

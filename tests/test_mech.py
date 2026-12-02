@@ -133,3 +133,15 @@ def test_unreachable_part_fails_mobility():
     m.add("c", mesh=trimesh.creation.box((5, 5, 5)))
     m.fixed("j", "a", "b")
     assert not m.check_mobility()["pass"]          # two roots: a and c
+
+
+def test_mate_catches_an_unconnected_drive():
+    m = Mech("drive")
+    m.add("a", mesh=trimesh.creation.box((10, 10, 10)))
+    m.add("b", mesh=trimesh.creation.box((10, 10, 10)))
+    m.fixed("j", "a", "b", origin=T(13, 0, 0))              # 3 mm of air: the joint says joined, the parts are not
+    m.mate("a", "b")
+    assert not m.check_mates()["pass"]
+    m.joints.clear()
+    m.fixed("j", "a", "b", origin=T(10, 0, 0))
+    assert m.check_mates()["pass"]
