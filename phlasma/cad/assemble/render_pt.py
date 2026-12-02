@@ -113,7 +113,7 @@ def render(run, clip, mold=None, out=None, size=(1920, 1080), fps=30, spp=96, fr
         cam, _ = camera(ctr, h, ang, size, elevation, 70.0)
         lights = k_lights(ctr, H, -cam["fwd"] * np.array([1, 1, 0]) / max(np.linalg.norm(cam["fwd"][:2]), 1e-9))
         (png,) = render_views(items, fdir, views=[ang], size=tuple(size), spp=spp, target=ctr, height=h, device=device,
-                              log=lambda *a, **kw: None, prefix=f"f{fi + 1:04d}", elev=elevation, lens=70.0, lights=lights, ground="#000000", ambient=0.05, lines=True, line_color="#05070a", line_opacity=0.85, line_width=1.0, crease_deg=28.0)
+                              log=lambda *a, **kw: None, prefix=f"f{fi + 1:04d}", elev=elevation, lens=70.0, lights=lights, ground="#000000", ambient=0.05, lines=True, line_color="#05070a", line_opacity=0.85, line_width=1.0, crease_deg=28.0, floor_fade=0.18)
         # render_views names the file by the view angle; rename to a plain frame number
         final = os.path.join(fdir, f"f_{fi + 1:04d}.png")
         os.replace(png, final); a = png.replace(".png", "_alpha.png")
