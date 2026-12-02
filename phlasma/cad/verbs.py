@@ -201,14 +201,15 @@ def render_mech(job, out, log, **opts):
 
 def buildable(job, out, log, **opts):
     """will a shop accept these files and will the parts survive: walls, stock, counterbores, units, vendors.
-    job: {"flat": [{"file": "a.dxf", "material": "6061", "stock_in": 0.25, "step": "a.step"}], "machined": [{"file": "b.step", "material": "6061"}]}"""
+    job: {"flat": [{"file": "a.dxf", "material": "6061", "stock_in": 0.25, "step": "a.step"}], "machined": [{"file": "b.step", "material": "6061"}],
+    "drives": [{"name": "index", "holding_nm": 0.59, "rated_a": 2.0, "run_a": 1.0, "need_nm": 0.55}]}"""
     from . import buildable as B
     rep = B.check(job, base=job.get("_dir", "."))
     path = os.path.join(out, "buildable_report.json")
     with open(path, "w") as f:
         json.dump(rep, f, indent=1)
     return {"outputs": {"report": path}, "checks": {"ready": {"pass": rep["ready"], "failed": rep["failed"]}},
-            "metrics": {"flat": len(rep["flat"]), "machined": len(rep["machined"])}}
+            "metrics": {"flat": len(rep["flat"]), "machined": len(rep["machined"]), "drives": len(rep["drives"])}}
 
 
 from .assemble import assemble, render_assembly  # noqa: E402

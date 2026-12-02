@@ -15,7 +15,7 @@ Add a line (and a check) every time a person or a vendor finds something the che
 | Design needed steel and stainless milling from a shop that only mills aluminium | `cad buildable`: warns when no known vendor machines the material |
 | Cost found only after the design was finished | `buildable_rules.json` cost_usd_seen: quote early, prefer laser and print over milled blocks |
 | Drew a 304 stainless plate at a thickness (0.063 in) that is only stocked in aluminium (a vendor screen showed it) | `cad buildable`: stock list per material, now with 304; an unlisted material is a warning to read, not to skip |
-| Indexing motor never torque-checked: it needed 1.9 times what it had | `drive.motor_ok`: every driven axis, at the configured current and speed, margin 2 |
+| Indexing motor never torque-checked: it needed 1.9 times what it had | `cad buildable` job key `drives`: fails any motor under 2 x at its configured current |
 | M3 x 10 listed to pass a 12.7 mm plate; the screw was never drawn, so no check saw it | `drive.screw_ok`; draw every screw |
 | Closed-loop angle correction forgot itself on a retry, and wrapped a negative angle into a 360 deg move | test every control loop against a fake plant: offset, gain error, reversed sensor, negative targets; cap the correction |
 | Error budget kept the old part after the guide changed to printed, and left out the sensor datasheet error | by hand: re-run the budget after any part change; read each sensor accuracy off its datasheet |

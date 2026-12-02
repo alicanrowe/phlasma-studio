@@ -10,6 +10,8 @@ import os
 
 import numpy as np
 
+from .drive import motor_margin
+
 RULES = os.path.join(os.path.dirname(__file__), "buildable_rules.json")
 
 
@@ -121,16 +123,28 @@ def check_machined(item, rules, base="."):
     return {"pass": not bad, "vendors": vendors, "problems": bad, "warnings": warn}
 
 
+def check_drive(d, minimum=2.0):
+    """d: name, holding_nm (at the output, at rated current), rated_a, run_a, need_nm, optional derate."""
+    try:
+        m = motor_margin(d["holding_nm"], d["rated_a"], d["run_a"], d["need_nm"], d.get("derate", 1.0))
+    except Exception as e:  # a drive with missing numbers has not been checked
+        return {"pass": False, "problems": [repr(e)], "warnings": []}
+    bad = [] if m >= minimum else [f"motor has {m:.2f} x the torque it needs, wants {minimum:g} x"]
+    return {"pass": not bad, "problems": bad, "warnings": [], "margin": round(m, 2)}
+
+
 def check(job, rules=None, base="."):
     rules = rules or load_rules()
-    rep = {"flat": {}, "machined": {}}
+    rep = {"flat": {}, "machined": {}, "drives": {}}
     for kind, fn in (("flat", check_flat), ("machined", check_machined)):
         for it in job.get(kind, []):
             try:
                 rep[kind][it["file"]] = fn(it, rules, base)
             except Exception as e:  # a file that cannot be checked is not buildable
                 rep[kind][it["file"]] = {"pass": False, "problems": [repr(e)], "warnings": []}
-    all_ = list(rep["flat"].items()) + list(rep["machined"].items())
+    for d in job.get("drives", []):                # every motor, torque-checked on every run
+        rep["drives"][d["name"]] = check_drive(d)
+    all_ = [kv for k in ("flat", "machined", "drives") for kv in rep[k].items()]
     rep["failed"] = [n for n, v in all_ if not v["pass"]]
     rep["ready"] = bool(all_) and not rep["failed"]
     return rep
