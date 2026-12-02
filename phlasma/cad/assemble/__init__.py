@@ -104,6 +104,6 @@ def render_assembly(job, out, log, **opts):
         raise BadJob("job needs 'run': a `cad assemble` run folder that holds poses.json")
     r = render_pt.render(job["run"], job.get("clip", "demold"), mold=job.get("mold"), out=out,
                          size=tuple(job.get("size", (1920, 1080))), fps=int(job.get("fps", 30)), spp=int(job.get("spp", 96)),
-                         frames=job.get("frames"), still=job.get("still"), device=job.get("device"),
+                         frames=job.get("frames"), still=job.get("still"), device=job.get("device"), look=job.get("look"), step=int(job.get("step", 1)),
                          log=lambda m: log("render", msg=m))
     return {"outputs": {k: v for k, v in r.items() if k in ("mp4", "dir")}, "checks": {}, "metrics": {"frames": r["frames"]}}
