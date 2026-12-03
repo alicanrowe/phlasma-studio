@@ -85,6 +85,9 @@ class Body:
             w = np.clip((t0 + 0.02) / 0.09, 0, 1)
             w = w * w * (3 - 2 * w)
             w *= np.clip((0.095 - best) / 0.015, 0, 1)
+            hand = (((V - Wr) @ J[f"fore_dir_{n}"] > 0.0) & (np.linalg.norm(V - Wr, axis=1) < 0.24)
+                    & (np.abs(V[:, 0]) > np.abs(S[0])))  # whole hand moves with the arm, thumb and fingertips too
+            w = np.where(hand, 1.0, w)
             w *= (np.sign(V[:, 0]) == np.sign(S[0]))
             W[n] = w
         return W
