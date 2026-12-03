@@ -253,6 +253,11 @@ def drape(job, out, log, **opts):
     T["mesh"] = time.time() - t
     t = time.time()
     mq.STANCE_DEG = float(o.get("stance_deg", job.get("stance_deg", 0.0)) or 0.0)
+    if o.get("body"):  # a mesh body (npz, e.g. the CC0 MakeHuman body) instead of the parametric mannequin; pose_from = its own arm angle
+        o["pose_from"] = mq.use_body(o["body"])
+        log("body", path=o["body"], arm_angle=round(o["pose_from"], 1))
+    else:
+        mq.use_body(None)
     bV, bF = mq.build_mesh(o["mannequin_res"], o["pose_from"])
     n_body = len(bV)  # mannequin only (colliders added below are not drawn)
     W = mq.arm_weights(bV, o["pose_from"])
