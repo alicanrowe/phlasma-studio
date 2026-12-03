@@ -19,3 +19,9 @@ Add a line (and a check) every time a person or a vendor finds something the che
 | M3 x 10 listed to pass a 12.7 mm plate; the screw was never drawn, so no check saw it | `drive.screw_ok`; draw every screw |
 | Closed-loop angle correction forgot itself on a retry, and wrapped a negative angle into a 360 deg move | test every control loop against a fake plant: offset, gain error, reversed sensor, negative targets; cap the correction |
 | Error budget kept the old part after the guide changed to printed, and left out the sensor datasheet error | by hand: re-run the budget after any part change; read each sensor accuracy off its datasheet |
+
+## Rules versus physics (3 Dec 2026)
+Every row above started as a rule. Rules had exceptions (a decorative flange with a 0.75 mm wall is fine, a motor at 1.9 x
+that never moves is fine) and each exception made the next rule longer. From now on a new mistake is handled by
+calibrating the simulator (`phlasma cad calibrate`: friction, model error, yield factor, minimum web) or by modelling the
+missing physics in `cad/judge.py`. The rows above remain as warnings (`cad judge` lists them, with any recorded override).
