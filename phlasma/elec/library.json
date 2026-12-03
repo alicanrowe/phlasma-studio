@@ -126,7 +126,9 @@
     "5V",
     "3V3",
     "GND",
-    "USB"
+    "USB",
+    "FAN0-",
+    "FAN0+"
    ],
    "pin_info": {
     "MOTOR_PWR+": {
@@ -318,6 +320,22 @@
     },
     "USB": {
      "role": "io"
+    },
+    "FAN0-": {
+     "role": "out_sw",
+     "mcu": "PA8",
+     "v_max": 28,
+     "max_a": 1.0,
+     "flyback": true,
+     "flyback_to": "FAN0+",
+     "socket": "FAN",
+     "ref": "sheet 3: Q5 ES3400 low-side, D15 SS54 to V_FAN0; manual 'flyback protection on each fan port'; 1 A is a conservative est"
+    },
+    "FAN0+": {
+     "role": "pwr_out",
+     "v": "LOGIC_PWR+",
+     "socket": "FAN",
+     "ref": "fan voltage jumper set to Vin (24 V)"
     }
    },
    "sockets": {
@@ -343,6 +361,10 @@
     },
     "MOTOR": {
      "conn": "jst_xh"
+    },
+    "FAN": {
+     "conn": "dupont_2.54",
+     "note": "J50-style 2-pin 2.54 mm fan header"
     }
    },
    "motor_sockets": [
@@ -869,6 +891,25 @@
     }
    },
    "source": "IEC C14 inlet with switch and fuse drawer"
+  },
+  "fan_24v_40mm": {
+   "kind": "load",
+   "inductive": true,
+   "pins": [
+    "+",
+    "-"
+   ],
+   "pin_info": {
+    "+": {
+     "role": "pwr_in",
+     "v_min": 20,
+     "v_max": 28
+    },
+    "-": {
+     "role": "io"
+    }
+   },
+   "source": "24 V 40 mm DC fan, est 0.1 A typical"
   }
  },
  "motors": {
