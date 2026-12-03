@@ -1,0 +1,124 @@
+<title>Stinger heat maps</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one column of chapters; each is a plain sentence, a before and an after picture on black, and one scale. Black in every theme. */
+:root{--bg:#000;--fg:#f2f3f5;--mute:#8b9099;--line:#23262c;
+--h0:#ff1f4b;--h1:#ff7a1a;--h2:#ffd23f;--h3:#2fd6a0;--h4:#2196c9;--h5:#27477f;--ghost:#7d8591;--cut:#000;
+--sans:'Inter',system-ui,sans-serif;--disp:'Space Grotesk','Inter',system-ui,sans-serif;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans)}
+main{max-width:1040px;margin:0 auto;padding-block:32px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:600 34px/1.1 var(--disp);margin:0 0 8px;text-wrap:balance}h2{font:600 22px/1.2 var(--disp);margin:0 0 6px;text-wrap:balance}h3{font:500 13px var(--sans);margin:0 0 6px;color:var(--fg)}
+p{max-width:62ch;margin:0 0 12px}.mute{color:var(--mute);font-size:13px}
+section{border-top:1px solid var(--line);padding-block:28px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pair>div{min-width:0}
+.tag{font:600 11px var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+canvas{display:block;max-width:100%}canvas.gl{width:100%;height:400px;touch-action:none;cursor:grab}
+.walls{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px 32px}.walls canvas{width:100%;height:170px;object-fit:contain}
+.val{font-variant-numeric:tabular-nums;font-size:13px;color:var(--mute)}.val b{font-weight:600}
+.scale{margin:14px 0;max-width:420px}.bar{height:8px;border-radius:2px}.ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:3px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px;margin-top:12px;width:100%;max-width:640px}
+td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-weight:400}th{color:var(--mute);font-size:12px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.grid{display:grid;grid-template-columns:70px 1fr;gap:3px 8px;align-items:center;font-size:12px;color:var(--mute);margin-bottom:16px}.grid canvas{width:100%;height:22px;image-rendering:pixelated}
+ul{padding-left:18px;max-width:62ch}
+@media(max-width:620px){.pair{grid-template-columns:1fr}canvas.gl{height:320px}h1{font-size:27px}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<main>
+<header style="padding-bottom:24px">
+<h1>How Stinger got less likely to fail</h1>
+<p>Stinger is a robot that sharpens six chisels. These maps show where the design fell short and what changed. Warm colours mean below the requirement. Green and blue mean it meets it.</p>
+<p class="mute">Everything here is calculated from the CAD files. Nothing has been built or measured yet.</p>
+</header>
+
+<section><h2>Metal too thin to cut</h2>
+<p>A laser-cut web between two holes needs to be at least half as thick as the sheet, or 1 mm. The ring marks the thinnest spot on each part.</p>
+<div class="scale" data-s="ratio"></div><div class="walls" id="walls"></div>
+<p class="mute" style="margin-top:16px">The first version also had a thin drum rear plate and front flange. They left the laser-cut list, so they have no matching after picture.</p></section>
+
+<section><h2>Motors with too little in reserve</h2>
+<p>The rule is that every drive has at least twice the push it needs. Each motor is coloured by how close it comes. Drag either picture to turn both.</p>
+<div class="scale" data-s="ratio"></div>
+<div class="pair"><div><div class="tag">Before</div><canvas class="gl" id="mb" role="img" aria-label="Machine before, motors coloured by reserve"></canvas></div><div><div class="tag">After</div><canvas class="gl" id="ma" role="img" aria-label="Machine after, motors coloured by reserve"></canvas></div></div>
+<div class="scroll"><table id="mt"></table></div>
+<p class="mute" style="margin-top:10px">The lift motor went down slightly because the machine's moving mass changed. It still passes.</p></section>
+
+<section><h2>The tilt gearbox, in every way you can load it</h2>
+<p>The drum can hold any mix of six chisels, which makes 63 loadings. Each square is one loading in one job. The colour is the gearbox rating divided by the load, against the target of two.</p>
+<div class="scale" data-s="ratio"></div>
+<div id="tg"></div>
+<p id="tsum"></p><p class="mute">Squares run from one chisel (left) to all six (right). Friction between stone and steel is assumed to be 0.4.</p></section>
+
+<section><h2>How close the moving drum comes to the stones</h2>
+<p>The current design only. Each point on the drum and cradle is coloured by its smallest gap to the stone table over six working poses and the swing between them. Parts meant to touch (the chisel blade and the flattening plate) are left out.</p>
+<div class="scale" data-s="gap"></div>
+<canvas class="gl" id="cl" role="img" aria-label="Drum and cradle coloured by clearance to the stones"></canvas>
+<p id="clt" class="val"></p></section>
+
+<section><h2>Not mapped yet</h2>
+<ul><li>Bending and stress in the parts. No stress analysis has been run on Stinger.</li><li>How the drum motor's load changes through one turn. It is checked as a single worst number.</li><li>Real friction, backlash, heat and sharpness. These need the bench tests.</li></ul></section>
+</main>
+<script>
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+const long=h=>h.length==4?'#'+[...h.slice(1)].map(c=>c+c).join(''):h;
+const col=n=>rgb(long(css(n)));
+// scales: ratio = value / required (1 = pass line, hard step there); gap = mm
+const SC={ratio:{stops:[[0,'--h0'],[.5,'--h1'],[.999,'--h2'],[1,'--h3'],[1.6,'--h4'],[3,'--h5']],max:2,ticks:['0','half','required','1.5×','2× or more']},
+          gap:{stops:[[0,'--h0'],[1,'--h1'],[3,'--h2'],[8,'--h3'],[20,'--h4'],[40,'--h5']],max:40,ticks:['touching','10 mm','20 mm','30 mm','40 mm or more']}};
+function heat(kind,x){const s=SC[kind].stops;if(x<=s[0][0])return col(s[0][1]);for(let i=1;i<s.length;i++)if(x<=s[i][0]){const a=s[i-1],b=s[i],t=(x-a[0])/(b[0]-a[0]),p=col(a[1]),q=col(b[1]);return p.map((v,k)=>v+(q[k]-v)*t)}return col(s[s.length-1][1])}
+const hx=c=>`rgb(${c.map(v=>Math.round(v*255))})`;
+for(const el of document.querySelectorAll('[data-s]')){const k=el.dataset.s,s=SC[k],g=[];for(let i=0;i<=80;i++)g.push(hx(heat(k,s.max*i/80))+' '+(i/.8)+'%');el.innerHTML=`<div class="bar" style="background:linear-gradient(90deg,${g})"></div><div class="ticks">${s.ticks.map(t=>`<span>${t}</span>`).join('')}</div>`}
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const get=f=>fetch(f).then(r=>{if(!r.ok)throw Error(f);return r.json()});
+const fail=(id,e)=>{const el=document.getElementById(id);el.insertAdjacentHTML('afterend','<p class="mute">This picture did not load. Reload the page to try again.</p>');console.error(e)};
+
+get('walls.json').then(W=>{for(const p of W){const d=document.createElement('div');d.innerHTML=`<h3>${p.label}</h3><div class="pair" style="grid-template-columns:1fr 1fr"></div>`;const row=d.lastChild;
+ for(const side of ['before','after']){const m=p[side],g=bytes(m.grid),c=document.createElement('canvas');c.width=m.w+16;c.height=m.h+16;const x=c.getContext('2d'),im=x.createImageData(m.w,m.h),lut=[...Array(255)].map((_,v)=>v?heat('ratio',(v-1)/253*3):null);let best=999,bx=0,by=0;
+  g.forEach((v,i)=>{if(!v)return;const k=lut[v];im.data.set([k[0]*255,k[1]*255,k[2]*255,255],i*4);if(v<best){best=v;bx=i%m.w;by=i/m.w|0}});
+  x.putImageData(im,8,8);x.strokeStyle=css('--fg');x.lineWidth=2.5;x.beginPath();x.arc(bx+8,by+8,16,0,7);x.stroke();
+  const ok=m.thin_mm>=m.need_mm-.01,cell=document.createElement('div');cell.innerHTML=`<div class="tag">${side}</div>`;cell.append(c);
+  cell.insertAdjacentHTML('beforeend',`<div class="val"><b style="color:${hx(heat('ratio',m.thin_mm/m.need_mm))}">${m.thin_mm.toFixed(2)} mm</b> ${ok?'passes':'fails'}, needs ${m.need_mm.toFixed(2)}</div>`);row.append(cell)}
+ document.getElementById('walls').append(d)}}).catch(e=>fail('walls',e));
+
+function viewer(cv,cam){const gl=cv.getContext('webgl2',{antialias:true});if(!gl){cv.insertAdjacentHTML('afterend','<p class="mute">This browser cannot draw 3D.</p>');return null}
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o},pr=gl.createProgram();
+ gl.attachShader(pr,sh(35633,`#version 300 es
+ in vec3 p;in vec3 c;uniform mat4 M;out vec3 w;out vec3 k;void main(){w=(M*vec4(p,1)).xyz;k=c;gl_Position=vec4(w.x,w.y,w.z,1);}`));
+ gl.attachShader(pr,sh(35632,`#version 300 es
+ precision highp float;in vec3 w;in vec3 k;uniform float a;uniform vec2 asp;out vec4 o;void main(){vec3 q=vec3(w.x*asp.x,w.y*asp.y,w.z*1.0);vec3 n=normalize(cross(dFdx(q),dFdy(q)));float l=.45+.55*abs(n.z);o=vec4(k*l*a,a);}`));
+ gl.linkProgram(pr);gl.useProgram(pr);const meshes=[],ctr=[0,0,0];let rad=1;
+ function add(m,color,alpha,pick){const v=new Int16Array(bytes(m.v).buffer),f=new Uint32Array(bytes(m.f).buffer),pos=new Float32Array(f.length*3),c=new Float32Array(f.length*3);
+  for(let i=0;i<f.length;i++){const j=f[i];pos.set([v[j*3]/20,v[j*3+1]/20,v[j*3+2]/20],i*3);c.set(pick?pick(j):color,i*3)}
+  const vao=gl.createVertexArray();gl.bindVertexArray(vao);[['p',pos],['c',c]].forEach(([n,d])=>{const b=gl.createBuffer(),l=gl.getAttribLocation(pr,n);gl.bindBuffer(34962,b);gl.bufferData(34962,d,35044);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,3,5126,false,0,0)});
+  meshes.push({vao,n:f.length,alpha,pos})}
+ function frame(){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const m of meshes)for(let i=0;i<m.pos.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],m.pos[i+k]);hi[k]=Math.max(hi[k],m.pos[i+k])}for(let k=0;k<3;k++)ctr[k]=(lo[k]+hi[k])/2;rad=Math.hypot(...hi.map((v,k)=>v-lo[k]))/2;draw()}
+ function draw(){const r=devicePixelRatio||1,W=cv.clientWidth*r|0,H=cv.clientHeight*r|0;if(cv.width!=W||cv.height!=H){cv.width=W;cv.height=H}gl.viewport(0,0,W,H);
+  const ca=Math.cos(cam.az),sa=Math.sin(cam.az),ce=Math.cos(cam.el),se=Math.sin(cam.el),R=[-ca,sa,0],U=[-sa*se,-ca*se,ce],D=[sa*ce,ca*ce,se];
+  const s=cam.zoom/rad*Math.min(1,W/H)*1.15,sx=s*Math.min(1,H/W)/Math.min(1,W/H),sy=sx*W/H,sz=.5/rad,dot=v=>v[0]*ctr[0]+v[1]*ctr[1]+v[2]*ctr[2];
+  const M=[R[0]*sx,U[0]*sy,-D[0]*sz,0, R[1]*sx,U[1]*sy,-D[1]*sz,0, R[2]*sx,U[2]*sy,-D[2]*sz,0, -dot(R)*sx,-dot(U)*sy,dot(D)*sz,1];
+  gl.uniformMatrix4fv(gl.getUniformLocation(pr,'M'),false,M);gl.uniform2f(gl.getUniformLocation(pr,'asp'),1/sx*sz,1/sy*sz);
+  gl.clearColor(0,0,0,1);gl.clear(16640);gl.enable(2929);
+  for(const m of [...meshes].sort((a,b)=>b.alpha-a.alpha)){const solid=m.alpha>=1;gl.depthMask(solid);if(solid)gl.disable(3042);else{gl.enable(3042);gl.blendFunc(1,771)}gl.uniform1f(gl.getUniformLocation(pr,'a'),m.alpha);gl.bindVertexArray(m.vao);gl.drawArrays(4,0,m.n)}gl.depthMask(true)}
+ return {add,frame,draw}}
+function orbit(cv,cam,all){let last=null;cv.onpointerdown=e=>{last=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};cv.onpointerup=cv.onpointercancel=()=>last=null;
+ cv.onpointermove=e=>{if(!last)return;cam.az+=(e.clientX-last[0])*.008;cam.el=Math.max(-.2,Math.min(1.4,cam.el+(e.clientY-last[1])*.006));last=[e.clientX,e.clientY];all.forEach(v=>v.draw())}}
+
+const NAMES={drum:'Drum turning motor',tiltm:'Tilt motor',gearbox:'Tilt gearbox strength',lift:'Lift motor',stroke:'Stroke motor'};
+Promise.all([get('motors.json'),get('machine_before.json'),get('machine_after.json')]).then(([M,b,a])=>{
+ const cam={az:.7,el:.42,zoom:1},all=[];for(const [id,mesh,side] of [['mb',b,'before'],['ma',a,'after']]){const cv=document.getElementById(id),v=viewer(cv,cam);if(!v)continue;
+  for(const g of Object.keys(NAMES))v.add(mesh[g],heat('ratio',M[side][g].margin/2),1);v.add(mesh.rest,col('--ghost'),.16);all.push(v);orbit(cv,cam,all)}
+ all.forEach(v=>v.frame());addEventListener('resize',()=>all.forEach(v=>v.draw()));
+ const cell=x=>`<span class="dot" style="background:${hx(heat('ratio',x/2))}"></span>${x.toFixed(2)}×`;
+ document.getElementById('mt').innerHTML='<tr><th>Times what it needs (target 2)</th><th>Before</th><th>After</th></tr>'+Object.entries(NAMES).map(([k,n])=>`<tr><td>${n}</td><td>${cell(M.before[k].margin)}</td><td>${cell(M.after[k].margin)}</td></tr>`).join('')}).catch(e=>fail('mt',e));
+
+get('tilt.json').then(T=>{const modes={hone:'Honing',micro:'Fine edge',back:'Back',flatten:'Flattening'},host=document.getElementById('tg'),order=T.before.subsets.map((s,i)=>i).sort((i,j)=>T.before.subsets[i].length-T.before.subsets[j].length);const sum={};
+ for(const side of ['before','after']){const d=T[side];host.insertAdjacentHTML('beforeend',`<div class="tag" style="margin-bottom:6px">${side}</div><div class="grid"></div>`);const g=host.lastChild;let n=0,w=0;
+  for(const [k,l] of Object.entries(modes)){const c=document.createElement('canvas');c.width=63*8;c.height=8;c.setAttribute('role','img');c.setAttribute('aria-label',`${l}: worst load ${Math.max(...d.modes[k])} N m`);const x=c.getContext('2d');order.forEach((i,p)=>{const t=d.modes[k][i];w=Math.max(w,t);if(d.rated/t<2)n++;x.fillStyle=hx(heat('ratio',d.rated/t/2));x.fillRect(p*8,0,7,8)});g.append(Object.assign(document.createElement('span'),{textContent:l}),c)}
+  sum[side]={n,w,m:d.rated/w}}
+ document.getElementById('tsum').textContent=`Before, ${sum.before.n} of 252 squares were under the target and the worst was ${sum.before.m.toFixed(2)} times. After moving the tilt axis 25 mm, ${sum.after.n} are under and the worst is ${sum.after.m.toFixed(2)} times.`}).catch(e=>fail('tg',e));
+
+get('clear.json').then(C=>{const cv=document.getElementById('cl'),cam={az:1.2,el:.3,zoom:1},v=viewer(cv,cam);if(!v)return;const d=bytes(C.move.d);
+ v.add(C.move,null,1,j=>heat('gap',d[j]));v.add(C.still,col('--ghost'),.2);v.frame();orbit(cv,cam,[v]);addEventListener('resize',v.draw);
+ const s=C.per_state;document.getElementById('clt').textContent=`Smallest gaps: honing ${s.hone} mm, back ${s.back} mm, inspect ${s.inspect} mm, fine edge ${s.micro} mm, flattening ${s.flatten} mm, lifted ${s.lift} mm. Surface sampling makes these good to about 1 mm.`}).catch(e=>fail('cl',e));
+</script>
