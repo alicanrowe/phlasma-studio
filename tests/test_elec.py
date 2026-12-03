@@ -1,0 +1,157 @@
+"""phlasma.elec: a clean design passes, and every check catches one planted mistake."""
+import copy, json, os
+
+import pytest
+
+from phlasma.elec.design import Design
+from phlasma.elec import checks as C
+
+DEMO = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "elec", "demo_two_axis.json")))
+
+
+def run(job, **kw):
+    res, ctx = C.run_all(Design(job), **kw)
+    return res
+
+
+def fails(res, name):
+    return [f for f in res[name]["findings"] if f["level"] == "fail"]
+
+
+def test_clean_demo_passes():
+    res = run(copy.deepcopy(DEMO))
+    assert [k for k, v in res.items() if not v["pass"]] == []
+
+
+def test_pump_on_heater_output_has_onboard_flyback():
+    res = run(copy.deepcopy(DEMO))
+    assert any("on-board flyback" in f["msg"] for f in res["flyback"]["findings"])
+
+
+def test_flyback_missing_on_output_without_diode():
+    job = copy.deepcopy(DEMO)
+    job["parts"].append({"ref": "U2", "type": "btt_octopus_v1_1"})
+    job["nets"]["PUMP_N"] = ["P1.-", "U1.BED-"]     # BED- also has a diode; strip it from the library copy
+    from phlasma.elec import design
+    saved = copy.deepcopy(design.LIB["parts"]["btt_octopus_v1_1"]["pin_info"]["BED-"])
+    design.LIB["parts"]["btt_octopus_v1_1"]["pin_info"]["BED-"]["flyback"] = False
+    try:
+        res = run(job)
+        assert fails(res, "flyback")
+        job["parts"].append({"ref": "D1", "type": "diode_schottky"})
+        job["nets"]["PUMP_N"] += ["D1.A"]
+        job["nets"]["PUMP_V"] += ["D1.K"]
+        assert not fails(run(job), "flyback")
+    finally:
+        design.LIB["parts"]["btt_octopus_v1_1"]["pin_info"]["BED-"].update(saved)
+
+
+def test_driver_current_over_rating():
+    job = copy.deepcopy(DEMO)
+    job["drivers"][0]["run_current_a"] = 2.4
+    assert fails(run(job), "drivers")
+
+
+def test_driver_over_motor_rating():
+    job = copy.deepcopy(DEMO)
+    job["parts"][5]["model"] = "17HS15-1684S-PG5"
+    job["drivers"][0]["run_current_a"] = 1.9
+    assert any("motor rating" in f["msg"] for f in fails(run(job), "drivers"))
+
+
+def test_i2c_too_long():
+    job = copy.deepcopy(DEMO)
+    job["parts"] += [{"ref": "PI", "type": "raspberry_pi_5"}, {"ref": "ENC", "type": "as5600_adafruit_6357"}]
+    job["nets"].update({"SDA": ["PI.SDA", "ENC.SDA"], "SCL": ["PI.SCL", "ENC.SCL"], "ENC_V": ["PI.3V3", "ENC.VIN"]})
+    job["nets"]["GND"] += ["PI.GND", "ENC.GND"]
+    job["nets"]["V5"] = ["PI.5V_IN"]
+    job["placements"].update({"PI": [0, 0, 0], "ENC": [0, 0, 0]})
+    job["cables"].append({"id": "W_ENC", "nets": ["SDA", "SCL", "ENC_V"], "type": "twisted", "length_m": 1.0, "awg": 26})
+    assert not fails(run(job), "buses")
+    job["cables"][-1]["length_m"] = 9.0
+    assert fails(run(job), "buses")
+
+
+def test_estop_bypassed():
+    job = copy.deepcopy(DEMO)
+    job["nets"]["V24"].append("U1.MOTOR_PWR+")      # feed the board straight from the live rail
+    job["nets"]["V24_SW"].remove("U1.MOTOR_PWR+")
+    assert any("not through the contactor" in f["msg"] for f in fails(run(job), "estop"))
+
+
+def test_estop_contact_must_be_normally_open_is_rejected():
+    job = copy.deepcopy(DEMO)
+    job["parts"][2]["contact"] = "NO"
+    assert fails(run(job), "estop")
+
+
+def test_no_contactor_is_firmware_only():
+    job = copy.deepcopy(DEMO)
+    job["parts"] = [p for p in job["parts"] if p["ref"] != "K1"]
+    for n in list(job["nets"]):
+        job["nets"][n] = [x for x in job["nets"][n] if not x.startswith("K1.")]
+    assert fails(run(job), "estop")
+
+
+def test_connector_pin_overload():
+    job = copy.deepcopy(DEMO)
+    job["parts"][5]["model"] = "23HS22-2804S"
+    job["drivers"][0]["run_current_a"] = 2.2       # 3.1 A peak on a 3 A JST XH contact
+    res = run(job)
+    assert any(f["level"] in ("warn", "fail") for f in res["connectors"]["findings"] if "M_A" in f["where"])
+    job["drivers"][0]["run_current_a"] = 3.2       # RMS over the TMC2209 limit
+    assert fails(run(job), "drivers")
+
+
+def test_wire_too_thin_and_drop():
+    job = copy.deepcopy(DEMO)
+    job["cables"][0]["awg"] = 28
+    assert fails(run(job), "wires")
+
+
+def test_harness_length_comes_from_cad_positions():
+    d = Design(copy.deepcopy(DEMO))
+    res, ctx = C.run_all(d)
+    L = ctx["lengths"]["W_MOTOR"]
+    assert L[1] == "cad" and 0.3 + 0.1 < L[0] < 0.6    # 300 mm x 1.15 chain + two 80 mm loops
+
+
+def test_level_mismatch_5v_into_3v3_pin():
+    job = copy.deepcopy(DEMO)
+    job["parts"] += [{"ref": "PI", "type": "raspberry_pi_5"}, {"ref": "LC", "type": "hx711_sparkfun_13879"}]
+    job["nets"]["V5"] = ["PI.5V_IN"]
+    job["nets"]["GND"] += ["PI.GND", "LC.GND"]
+    job["nets"]["LC_V"] = ["LC.VCC", "U1.5V"]
+    job["nets"]["DT"] = ["LC.DT", "PI.SDA"]         # 5 V data line on a Pi GPIO
+    assert fails(run(job), "levels")
+
+
+def test_bom_drift_caught():
+    job = copy.deepcopy(DEMO)
+    job["parts"][5]["model"] = "23HS30-2804S"
+    assert fails(run(job, bom_text="NEMA 23 stepper 23HS22-2804S"), "bom")
+
+
+def test_pin_on_two_nets_and_unwired_power():
+    job = copy.deepcopy(DEMO)
+    job["nets"]["X"] = ["U1.GND"]
+    assert fails(run(job), "pins")
+    job = copy.deepcopy(DEMO)
+    job["nets"]["V24_SW"].remove("U1.LOGIC_PWR+")
+    assert fails(run(job), "pins")
+
+
+def test_klipper_pin_not_wired_and_wrong_socket():
+    cfg = "[stepper_x]\nstep_pin: PF13\ndir_pin: PF12\nenable_pin: !PF14\nendstop_pin: ^PG6\n[tmc2209 stepper_x]\nuart_pin: PC4\nrun_current: 1.2\n"
+    job = copy.deepcopy(DEMO)
+    job["drivers"][0]["klipper"] = "stepper_x"
+    assert not fails(run(job, klipper_text=cfg), "klipper")
+    assert fails(run(job, klipper_text=cfg.replace("PF13", "PF11")), "klipper")
+    assert fails(run(job, klipper_text=cfg + "[output_pin p]\npin: PA3\n"), "klipper")
+
+
+def test_verbs_write_outputs(tmp_path):
+    from phlasma.elec import VERBS
+    out = VERBS["build"](copy.deepcopy(DEMO), str(tmp_path), lambda *a, **k: None)
+    assert os.path.exists(out["outputs"]["netlist"]) and "(export" in open(out["outputs"]["netlist"]).read()
+    assert not out["metrics"]["failed"]
