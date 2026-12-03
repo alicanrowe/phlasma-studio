@@ -5,7 +5,7 @@ marks a corner (line break); line k runs from corner k to corner k+1 (wrapping).
 b0, b1, kind}: pattern a line la from fraction a0 to a1 is sewn to pattern b line lb from b0 to b1.
 """
 import numpy as np
-import triangle as tr
+from . import mesher
 
 
 def _arclen(P):
@@ -109,8 +109,7 @@ def build(job, h=0.012, log=print):
         nb = len(B)
         segs = np.c_[np.arange(nb), (np.arange(nb) + 1) % nb]
         area = (h ** 2) * 0.5
-        T = tr.triangulate(dict(vertices=B, segments=segs), f"pq28a{area:.8f}YQ")
-        V, F = T["vertices"], T["triangles"]
+        V, F, _ = mesher.triangulate([B], area)
         # orient triangles CCW in uv
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
         cr = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
