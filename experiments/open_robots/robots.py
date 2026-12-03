@@ -10,10 +10,10 @@ ROBOTS = {
     src="https://docs.source-robotics.com/PAROL-docs/latest/ ; https://github.com/PCrnjak/PAROL6-Desktop-robot-arm",
     rated_payload_kg=0.5, rated_note="0.5 kg at full reach, tool included (1 kg near the base)",
     joints={
-      "J2": dict(motor_nm=0.65, ratio=20.0, eff=0.90, rated_a=2.0, run_a=1.7, d_payload=0.385, self_kg=1.6, self_d=0.20,
-                 src="motor NEMA17 65 N.cm, EG planetary 20:1, moving current 1700 mA (docs, drives-and-ratios, operating-temperatures); reach 408 mm minus 23 mm base offset (DH a2); gearbox eff 0.90 EST; rated_a 2.0 A EST; mass beyond J2 1.6 kg @0.20 m EST (total robot 5.5 kg)"),
-      "J3": dict(motor_nm=0.45, ratio=18.095, eff=0.90, rated_a=1.9, run_a=1.615, d_payload=0.205, self_kg=1.1, self_d=0.13,
-                 src="motor NEMA17 45 N.cm, 20:1 planetary then 38:42 belt = 18.095:1, moving 1615 mA (docs); upper arm a3 = 180 mm (DH); eff and masses EST"),
+      "J2": dict(motor_nm=0.65, ratio=20.0, eff=0.90, rated_a=2.0, run_a=1.7, d_payload=0.381, self_nm=5.498,
+                 src="motor NEMA17 65 N.cm, EG planetary 20:1, moving current 1700 mA (docs, drives-and-ratios, operating-temperatures); gearbox eff 0.90 EST; rated_a 2.0 A EST; self torque 5.498 N.m and payload distance 0.381 m = worst posture of the published URDF (parol6_urdf.zip, link masses from CAD, read as data by urdf_moment.py)"),
+      "J3": dict(motor_nm=0.45, ratio=18.095, eff=0.90, rated_a=1.9, run_a=1.615, d_payload=0.232, self_nm=1.888,
+                 src="motor NEMA17 45 N.cm, 20:1 planetary then 38:42 belt = 18.095:1, moving 1615 mA (docs); eff EST; self torque and payload distance from the published URDF, worst posture"),
     },
     weak="payload over the limit loses steps silently (docs: errors-and-recovery, drives-and-ratios 'why open loop works here')"),
  "ar4": dict(
@@ -21,8 +21,8 @@ ROBOTS = {
     src="https://wiki.opensourceecology.org/wiki/AR4_Robot_Arm ; https://www.omc-stepperonline.com (J2 motor listing) ; ycheng517/ar4_ros_driver annin_ar4_description (Apache-2.0 URDF)",
     rated_payload_kg=1.9, rated_note="1.9 kg (4.15 lb), reach 629 mm, robot 12.25 kg",
     joints={
-      "J2": dict(motor_nm=1.02, ratio=50.0, eff=0.94, rated_a=1.0, run_a=1.0, cap_nm=25.0, d_payload=0.565, self_kg=2.4, self_d=0.25,
-                 src="23HS22-2804D-YGS50-AR4: 102 N.cm, 50:1, 94 % eff, gearbox max permissible torque 25 N.m (vendor listing, so the output is capped at 25); reach 629 mm minus 64 mm (URDF y=0.0642); URDF link masses 0.58+0.18+0.35+0.12+0.01 kg plus motors EST 2.4 kg beyond J2 @0.25 m"),
+      "J2": dict(motor_nm=1.02, ratio=50.0, eff=0.94, rated_a=1.0, run_a=1.0, cap_nm=25.0, d_payload=0.525, self_nm=3.135,
+                 src="23HS22-2804D-YGS50-AR4: 102 N.cm, 50:1, 94 % eff, gearbox max permissible torque 25 N.m (vendor listing, so the output is capped at 25); self torque and payload distance from the ar4_ros_driver URDF (MIT), worst posture; those link masses (2.9 kg of a 12.25 kg robot) may leave out motors and hardware, so its uncertainty stays wide"),
     },
     weak="J2 planetary gearbox permissible torque 25 N.m caps the joint; vendor warns the gearbox coupling is not locked tight"),
  "so101": dict(
@@ -30,11 +30,9 @@ ROBOTS = {
     src="https://github.com/TheRobotStudio/SO-ARM100 (README, Simulation/SO101/so101_new_calib.urdf)",
     rated_payload_kg=None, rated_note="no payload rating published; README: the 7.4 V servo 'was sufficient', 12 V (30 kg.cm) for more power",
     joints={
-      "shoulder_lift_7V4": dict(motor_nm=16.5 * 0.0980665, ratio=1.0, eff=1.0, rated_a=1.0, run_a=1.0, derate=0.8, d_payload=0.41,
-                 self_moments=[(0.103, 0.058), (0.104, 0.186), (0.079, 0.280), (0.099, 0.352)],
-                 src="STS3215 7.4 V stall 16.5 kg.cm (README); usable 0.8 of stall because the servo's overload protection trips at 80 % of stall for 2 s (DFRobot listing); link masses and joint origins from the Apache-2.0 URDF"),
-      "shoulder_lift_12V": dict(motor_nm=30 * 0.0980665, ratio=1.0, eff=1.0, rated_a=1.0, run_a=1.0, derate=0.8, d_payload=0.41,
-                 self_moments=[(0.103, 0.058), (0.104, 0.186), (0.079, 0.280), (0.099, 0.352)],
+      "shoulder_lift_7V4": dict(motor_nm=16.5 * 0.0980665, ratio=1.0, eff=1.0, rated_a=1.0, run_a=1.0, derate=0.8, d_payload=0.410, self_nm=0.863,
+                 src="STS3215 7.4 V stall 16.5 kg.cm (README); usable 0.8 of stall because the servo's overload protection trips at 80 % of stall for 2 s (DFRobot listing); self torque and payload distance from the Apache-2.0 URDF, worst posture"),
+      "shoulder_lift_12V": dict(motor_nm=30 * 0.0980665, ratio=1.0, eff=1.0, rated_a=1.0, run_a=1.0, derate=0.8, d_payload=0.410, self_nm=0.863,
                  src="STS3215 12 V stall 30 kg.cm (README), same geometry"),
     },
     weak="servo overload protection; 7.4 V version is the weaker option (README)"),
@@ -60,8 +58,8 @@ ROBOTS = {
 
 
 def need_nm(j, payload_kg):
-    self_m = sum(m * d for m, d in j["self_moments"]) if "self_moments" in j else j["self_kg"] * j["self_d"]
-    return G * (payload_kg * j["d_payload"] + self_m)
+    self_nm = j["self_nm"] if "self_nm" in j else G * j["self_kg"] * j["self_d"]
+    return G * payload_kg * j["d_payload"] + self_nm
 
 
 def holding_nm(j):
