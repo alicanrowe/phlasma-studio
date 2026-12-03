@@ -212,6 +212,64 @@ def buildable(job, out, log, **opts):
             "metrics": {"flat": len(rep["flat"]), "machined": len(rep["machined"]), "drives": len(rep["drives"])}}
 
 
+def judge(job, out, log, **opts):
+    """physics is the judge: simulated verdicts decide pass/fail, the old rules only warn (see judge.py).
+    job: {"drives": [{"name", "holding_nm", "rated_a", "run_a", "need_nm" | "move": {...}}],
+          "plates": [{"name", "dxf", "material", "stock_in", "supports": [...], "loads": [...]}], "calibration": "path.json"}"""
+    from . import judge as Jg, buildable as B
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    base = job.get("_dir", ".")
+    from . import benchmarks as Bm
+    bench = Bm.run()                      # a solver that misses a textbook answer cannot judge anything
+    rep = Jg.judge(job, base, cal)
+    rep["benchmarks"] = bench
+    legacy = B.check({k: v for k, v in job.items() if k in ("flat", "machined", "drives")}, base=base) if any(k in job for k in ("flat", "machined", "drives")) else None
+    rep["legacy_rules"] = None if legacy is None else {"ready": legacy["ready"], "failed": legacy["failed"], "role": "warnings only, not used for the verdict"}
+    path = os.path.join(out, "judge_report.json")
+    with open(path, "w") as f:
+        json.dump(rep, f, indent=1, default=float)
+    checks = {"solver_benchmarks": {"pass": all(b["pass"] for b in bench), "cases": {b["name"]: round(b["error"], 4) for b in bench}}}
+    checks |= {k: {"pass": v["pass_"], "p_pass": v["p_pass"], "margin_median": v["margin_median"],
+                  "assumed_not_measured": v["assumed_not_measured"]} for k, v in rep["verdicts"].items()}
+    try:                                  # every verdict is a labelled row for the model that will learn to predict it
+        from phlasma.design import runlog
+        for k, v in rep["verdicts"].items():
+            src = next((x for x in job.get("drives", []) + job.get("plates", []) if x.get("name") == k), {})
+            runlog.record(job.get("dataset") or os.path.join(os.path.dirname(os.path.abspath(out)), "design_runs.jsonl"), "physics_judge",
+                          {kk: vv for kk, vv in src.items() if kk != "field"}, forward={kk: vv for kk, vv in v.items() if kk != "field"}, passed=v["pass_"],
+                          files=dict(run=out), note="solver verdict; real-world result to be attached with runlog.attach_forward")
+    except Exception as e:                # logging never changes a verdict
+        log("runlog_failed", "warn", msg=repr(e))
+    return {"outputs": {"report": path}, "checks": checks, "metrics": {"warnings": rep["warnings"], "legacy_rules": rep["legacy_rules"]}}
+
+
+def calibrate(job, out, log, **opts):
+    """a real-world result disagrees with the simulator: move the parameter, do not add a rule.
+    job: {"param": "drive.need_error", "value": 0.4, "sd": 0.1, "note": "what was measured, how", "calibration": "path.json"}"""
+    from . import judge as Jg
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    before = dict(cal.p(job["param"]))
+    q = cal.update(job["param"], job["value"], job["sd"], job["note"])
+    return {"outputs": {}, "checks": {}, "metrics": {"param": job["param"], "mean": [before["mean"], q["mean"]], "sd": [before["sd"], q["sd"]]}}
+
+
+def evidence(job, out, log, **opts):
+    """one machine-readable evidence record for a design (requirements -> checks -> verdicts, benchmarks, calibration,
+    safety, gaps, traceability); see evidence.py. job: see evidence.py"""
+    from . import evidence as Ev, judge as Jg
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    base = opts.get("base") or (os.path.join(job["_dir"], job["base"]) if job.get("base") else job.get("_dir", "."))
+    rec = Ev.build(job, base, cal)
+    path = os.path.join(out, "evidence_record.json")
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=1, default=float)
+    return {"outputs": {"record": path},
+            "checks": {"design_verified": {"pass": rec["status"] == "verified", "status": rec["status"], "counts": rec["counts"],
+                                           "unverified": [r["id"] for r in rec["requirements"] if r["status"] == "unverified"]},
+                       "solver_benchmarks": {"pass": rec["solver_benchmarks"]["pass_"]}},
+            "metrics": {"requirements": len(rec["requirements"]), "still_assumed": rec["calibration"]["still_assumed"]}}
+
+
 from .assemble import assemble, render_assembly  # noqa: E402
 
-VERBS = {"buildable": buildable, "mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

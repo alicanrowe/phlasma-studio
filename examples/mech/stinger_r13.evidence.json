@@ -1,0 +1,286 @@
+{
+ "design": {
+  "name": "Stinger",
+  "revision": "r13",
+  "date": "2026-12-03",
+  "note": "nothing built or bench tested; nothing ordered"
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "Drum indexing motor (17HS15 planetary) delivers the torque the working modes need, without stalling",
+   "source": "stinger heat-map table motors.json (after = r13); available torque = listed margin x need",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "drum",
+     "holding_nm": 1.197,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 0.45
+    }
+   }
+  },
+  {
+   "id": "R2",
+   "text": "Pitch (tilt) motor, NEMA 23 (23HS30-2804S) at its output delivers the torque the working modes need, without stalling",
+   "source": "stinger heat-map table motors.json (after = r13); available torque = listed margin x need",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "tiltm",
+     "holding_nm": 24.215,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 8.87
+    }
+   }
+  },
+  {
+   "id": "R3",
+   "text": "Pitch reducer NMRVS30 40:1 (17 N m rated) delivers the torque the working modes need, without stalling",
+   "source": "stinger heat-map table motors.json (after = r13); available torque = listed margin x need",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "gearbox",
+     "holding_nm": 16.871,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 8.27
+    }
+   }
+  },
+  {
+   "id": "R4",
+   "text": "Z lift motor delivers the torque the working modes need, without stalling",
+   "source": "stinger heat-map table motors.json (after = r13); available torque = listed margin x need",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "lift",
+     "holding_nm": 0.384,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 0.181
+    }
+   }
+  },
+  {
+   "id": "R5",
+   "text": "Stroke (X/Y) motor delivers the torque the working modes need, without stalling",
+   "source": "stinger heat-map table motors.json (after = r13); available torque = listed margin x need",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "stroke",
+     "holding_nm": 0.412,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 0.197
+    }
+   }
+  },
+  {
+   "id": "R6",
+   "text": "Yoke tilt under the working force stays within the 0.05 degree budget",
+   "source": "CHANGES_r13.md (stress model: 0.067 mm and 0.018 deg); JUDGING.md budget",
+   "verify": {
+    "kind": "imported",
+    "value": 0.018,
+    "limit": 0.05,
+    "op": "<=",
+    "unit": "deg",
+    "from": "stress model run for r13 (inputs not in this repo); stinger_heatmaps yoke.json numbers r12 push 0.0654 mm / 0.018 deg"
+   }
+  },
+  {
+   "id": "R7",
+   "text": "No part clashes in the working poses and the stone-flattening poses",
+   "source": "CHANGES_r13.md checks passed (31 working + 7 flattening poses)",
+   "verify": {
+    "kind": "imported",
+    "value": 0,
+    "limit": 0,
+    "op": "<=",
+    "unit": "clashes",
+    "from": "cad mech sweep, r13 (stinger_mech_report.json for the Geneva drive; 72 poses, 0 clashes)"
+   }
+  },
+  {
+   "id": "R8",
+   "text": "Every touching plate pair is held by a screw",
+   "source": "CHANGES_r13.md (97 screws, 35 touching joints, 0 unheld, connection audit 88/88)",
+   "verify": {
+    "kind": "imported",
+    "value": 0,
+    "limit": 0,
+    "op": "<=",
+    "unit": "unheld joints",
+    "from": "connection audit, r13"
+   }
+  },
+  {
+   "id": "R9",
+   "text": "Cradle structure carries its loads without yielding",
+   "source": "CHANGES_r13.md: cradle stress only partly analysed",
+   "verify": {
+    "kind": "none",
+    "why": "only partly analysed; no loads and supports recorded yet"
+   }
+  },
+  {
+   "id": "R10",
+   "text": "Electronics: power, wiring, driver cooling",
+   "source": "CHANGES_r13.md: phlasma elec desk check not re-run on r13",
+   "verify": {
+    "kind": "none",
+    "why": "desk check not re-run on r13"
+   }
+  },
+  {
+   "id": "R11",
+   "text": "Bought parts (rails, motors) mount correctly to the plates",
+   "source": "CHANGES_r13.md: outside the joint check; MGN12H hole pattern and screw lengths unconfirmed",
+   "verify": {
+    "kind": "none",
+    "why": "hole patterns and thread depths unconfirmed against bought parts"
+   }
+  },
+  {
+   "id": "R12",
+   "text": "Cut parts can be made by the vendor (walls, stock, units)",
+   "source": "buildable rules, now warnings only",
+   "verify": {
+    "kind": "none",
+    "why": "rules warn but no process simulation of laser cutting exists; see rule_warnings"
+   }
+  }
+ ],
+ "flat": [
+  {
+   "file": "X_plate_0.250in.dxf",
+   "material": "5052",
+   "stock_in": 0.25
+  },
+  {
+   "file": "Y_plate_0.250in.dxf",
+   "material": "6061",
+   "stock_in": 0.25
+  },
+  {
+   "file": "Z_carriage_plate_0.250in.dxf",
+   "material": "6061",
+   "stock_in": 0.25
+  },
+  {
+   "file": "back_tongue_0.250in.dxf",
+   "material": "4130",
+   "stock_in": 0.25
+  },
+  {
+   "file": "base_plate_0.250in.dxf",
+   "material": "5052",
+   "stock_in": 0.25
+  },
+  {
+   "file": "bed_plate_0.250in.dxf",
+   "material": "5052",
+   "stock_in": 0.25
+  },
+  {
+   "file": "bridge_beam_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "bridge_leg_0.250in.dxf",
+   "material": "6061",
+   "stock_in": 0.25
+  },
+  {
+   "file": "cradle_cheek_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "cradle_front_plate_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "cradle_rear_plate_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "drum_lamination_0.250in.dxf",
+   "material": "6061",
+   "stock_in": 0.25
+  },
+  {
+   "file": "flattening_carrier_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "geneva_crank_0.250in.dxf",
+   "material": "4130",
+   "stock_in": 0.25
+  },
+  {
+   "file": "geneva_locking_disc_0.250in.dxf",
+   "material": "4130",
+   "stock_in": 0.25
+  },
+  {
+   "file": "geneva_wheel_0.250in.dxf",
+   "material": "4130",
+   "stock_in": 0.25
+  },
+  {
+   "file": "tower_cross_plate_0.313in.dxf",
+   "material": "5052",
+   "stock_in": 0.313
+  },
+  {
+   "file": "tower_upright_0.313in.dxf",
+   "material": "6061",
+   "stock_in": 0.313
+  },
+  {
+   "file": "yoke_arm_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  },
+  {
+   "file": "yoke_beam_0.500in.dxf",
+   "material": "6061",
+   "stock_in": 0.5
+  }
+ ],
+ "overrides": [],
+ "inputs": [
+  "X_plate_0.250in.dxf",
+  "Y_plate_0.250in.dxf",
+  "Z_carriage_plate_0.250in.dxf",
+  "back_tongue_0.250in.dxf",
+  "base_plate_0.250in.dxf",
+  "bed_plate_0.250in.dxf",
+  "bridge_beam_0.500in.dxf",
+  "bridge_leg_0.250in.dxf",
+  "cradle_cheek_0.500in.dxf",
+  "cradle_front_plate_0.500in.dxf",
+  "cradle_rear_plate_0.500in.dxf",
+  "drum_lamination_0.250in.dxf",
+  "flattening_carrier_0.500in.dxf",
+  "geneva_crank_0.250in.dxf",
+  "geneva_locking_disc_0.250in.dxf",
+  "geneva_wheel_0.250in.dxf",
+  "tower_cross_plate_0.313in.dxf",
+  "tower_upright_0.313in.dxf",
+  "yoke_arm_0.500in.dxf",
+  "yoke_beam_0.500in.dxf",
+  "CHANGES_r13.md"
+ ]
+}
