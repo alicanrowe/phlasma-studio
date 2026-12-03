@@ -54,11 +54,27 @@ def _torso(p, T):
     return d
 
 
+_BODY = None  # a mesh body (garment/body_mesh.py) in place of the parametric mannequin; set with use_body()
+
+
+def use_body(path=None):
+    """Select a mesh body from an npz (see body_mesh.py), or None for the parametric mannequin. Returns its rest arm angle."""
+    global _BODY
+    if path is None:
+        _BODY = None
+        return None
+    from .body_mesh import Body
+    _BODY = Body(path)
+    return _BODY.rest_arm_angle()
+
+
 STANCE_DEG = 0.0  # each leg turned out from the hip (a showroom stance), set per job via drape opt "stance_deg"
 
 
 def joints(arm_angle_deg=50.0, cm=1.0):
     """Key points (cm). arm_angle = angle of the arm from vertical (A-pose)."""
+    if _BODY is not None:
+        return _BODY.joints(arm_angle_deg)
     th = np.radians(arm_angle_deg)
     J = {}
     for s, name in ((1, "R"), (-1, "L")):
@@ -86,6 +102,8 @@ def joints(arm_angle_deg=50.0, cm=1.0):
 
 def field(p, arm_angle_deg=50.0):
     """Signed distance-ish field in cm, p (...,3) in cm."""
+    if _BODY is not None:
+        return _BODY.field(p, arm_angle_deg)
     J = joints(arm_angle_deg)
     d = _torso(p, TORSO_40R)
     neck = _round_cone(p, np.array([0, -1.3, 150.0]), np.array([0, -0.6, 165.0]), 6.0, 5.6)
@@ -116,6 +134,8 @@ def field(p, arm_angle_deg=50.0):
 
 def build_mesh(res_cm=0.7, arm_angle_deg=50.0):
     """Returns (verts [m], faces) via marching cubes."""
+    if _BODY is not None:
+        return _BODY.mesh()
     from skimage.measure import marching_cubes
     lo = np.array([-78.0, -26.0, -1.0])
     hi = np.array([78.0, 30.0, 186.0])
@@ -141,6 +161,8 @@ if __name__ == "__main__":
 
 def arm_weights(V, arm_angle_deg=50.0):
     """Per-vertex weight (0 torso .. 1 arm) for each side, from the A-pose mesh V [m]."""
+    if _BODY is not None:
+        return _BODY.arm_weights(V)
     J = joints(arm_angle_deg)
     W = {}
     for n in ("R", "L"):
