@@ -1,0 +1,127 @@
+{
+  "_help": "One object per catch, newest first. See CATCHES.md. Only write what was checked: say calculated or measured, never claim a part was built or tested unless it was.",
+  "entries": [
+    {
+      "id": "stinger-yoke-beam-twist",
+      "date": "2026-12-03",
+      "date_label": "3 Dec 2026",
+      "project": "Stinger",
+      "mechanism": "Tilt yoke cross beam",
+      "status": "Fix tested in analysis, not yet in the design",
+      "found_by": "Stress solver",
+      "wrong": "The yoke cross beam twists. Under load including weight, the drum end of the arms moves about 1.06 mm and the arms tilt 0.18° and 0.23°. The working force alone gives 0.14° against a 0.05° budget.",
+      "changed": "A full-height beam brings this to 0.09 mm and 0.01° and 0.02°, with the working force at 0.018°. It adds 0.8 kg and needs a new quote. The design has not been changed yet.",
+      "basis": "Calculated. Linear analysis with the joints assumed rigid, so the real twist is worse. Nothing built or measured.",
+      "images": [
+        {
+          "src": "/assets/catches/yoke-before.jpg",
+          "alt": "Yoke before: the arms coloured by deflection, red at the drum end",
+          "caption": "Before: thin cross beam. Red is about 1 mm."
+        },
+        {
+          "src": "/assets/catches/yoke-after.jpg",
+          "alt": "Yoke after: full-height beam, almost no deflection",
+          "caption": "After: full-height beam, same scale."
+        }
+      ]
+    },
+    {
+      "id": "stinger-plates-no-screws",
+      "date": "2026-12-03",
+      "date_label": "3 Dec 2026",
+      "project": "Stinger",
+      "mechanism": "Structural plates",
+      "status": "Open, fix in progress",
+      "found_by": "Assembly check",
+      "wrong": "The structural plates have no screw holes. 34 of the 39 touching pairs have nothing holding them together in the model.",
+      "changed": "Adding the fasteners is in progress. This is not fixed.",
+      "basis": "Calculated from the CAD. Nothing built."
+    },
+    {
+      "id": "stinger-placeholder-clearance",
+      "date": "2026-12-03",
+      "date_label": "3 Dec 2026",
+      "project": "Stinger",
+      "mechanism": "Clearance check",
+      "status": "Found, reading corrected",
+      "found_by": "Review of the clearance result",
+      "wrong": "An earlier clearance check read an invisible placeholder part, so its gap numbers were not about the real machine.",
+      "changed": "The check was re-read on the real geometry. The smallest honing gap is 2.0 mm.",
+      "basis": "Calculated from the CAD (surface sampling, good to about 1 mm). Nothing measured.",
+      "link": {
+        "href": "/results/heat-maps/",
+        "label": "Clearance heat map"
+      }
+    },
+    {
+      "id": "stinger-drive-margin-2x",
+      "date": "2026-12-02",
+      "date_label": "2 Dec 2026",
+      "project": "Stinger",
+      "mechanism": "Drive motors and tilt gearbox",
+      "status": "Fixed in the design",
+      "found_by": "cad buildable drives check",
+      "wrong": "Several drives had under the 2× reserve the rule asks for. Heat map, first version: drum turning motor 0.92×, tilt motor 1.37×, stroke motor 1.66×, tilt gearbox 1.65×.",
+      "changed": "Moved the tilt axis 25 mm back and re-sized the drives. Now: drum motor 2.66×, tilt motor 2.74×, stroke motor 2.09×, tilt gearbox 2.06×. The lift motor went from 2.19× to 2.13× because the moving mass changed, and still passes.",
+      "basis": "Calculated from the CAD, not measured on a bench",
+      "images": [
+        {
+          "src": "/assets/heat/motors.jpg",
+          "alt": "Stinger before and after, each motor coloured by how much reserve it has",
+          "caption": "Motor reserve, first version and now"
+        }
+      ],
+      "link": {
+        "href": "/results/heat-maps/",
+        "label": "Interactive heat maps"
+      }
+    },
+    {
+      "id": "stinger-thin-walls",
+      "date_label": "Nov–Dec 2026",
+      "date": "2026-12-01",
+      "project": "Stinger",
+      "mechanism": "Laser-cut plates",
+      "status": "Fixed in the design",
+      "found_by": "A person saw it first; cad buildable walls now checks every cut file",
+      "wrong": "Thin webs beside bores. Thinnest wall, first version: drum slice 0.75 mm, lift bearing retainer 0.50 mm, drum lock disc and crank 1.55 mm, drum index wheel 2.25 mm. The rule is at least half the sheet thickness.",
+      "changed": "Redrew the parts. Now: drum slice 4.25 mm, retainer 1.80 mm, lock disc and crank 3.25 mm, index wheel 3.25 mm, cradle side plate 3.95 mm to 6.98 mm.",
+      "basis": "Calculated from the exported cut files",
+      "images": [
+        {
+          "src": "/assets/heat/walls.jpg",
+          "alt": "Six laser-cut parts, each before and after, coloured by wall thickness",
+          "caption": "Wall thickness against the limit, first version then now"
+        }
+      ],
+      "link": {
+        "href": "/results/heat-maps/",
+        "label": "Interactive heat maps"
+      }
+    },
+    {
+      "id": "stinger-floating-drives",
+      "date_label": "Nov–Dec 2026",
+      "date": "2026-11-30",
+      "project": "Stinger",
+      "mechanism": "Drive connections",
+      "status": "Fixed in the design",
+      "found_by": "Mech.mate check",
+      "wrong": "A model that was clash-free still had five drives not connected to their motors.",
+      "changed": "Parts that drive each other must now touch, and any drive left floating fails the job.",
+      "basis": "Calculated"
+    },
+    {
+      "id": "stinger-midmotion-clashes",
+      "date_label": "Nov–Dec 2026",
+      "date": "2026-11-29",
+      "project": "Stinger",
+      "mechanism": "Moving parts",
+      "status": "Fixed in the design",
+      "found_by": "Swept clash test",
+      "wrong": "Collisions that only happen mid-motion do not show in a model checked at rest.",
+      "changed": "The arm is now swept through more than 60 poses on every change. Stinger v2 had no clashes in the sweep.",
+      "basis": "Simulated"
+    }
+  ]
+}
