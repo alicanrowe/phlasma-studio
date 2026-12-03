@@ -1,0 +1,31 @@
+{
+ "name": "demo_two_axis",
+ "_note": "Generic demo: one stepper axis, one pump on a heater output, a limit switch, behind an e-stop contactor. Not a real robot; used by tests/test_elec.py.",
+ "settings": {"i2c_hz": 100000},
+ "parts": [
+  {"ref": "INL", "type": "iec_inlet", "fuse_a": 3.15, "slow_blow": true},
+  {"ref": "PSU", "type": "mean_well_lrs_150_24"},
+  {"ref": "ES1", "type": "estop_nc"},
+  {"ref": "K1", "type": "contactor_24vdc"},
+  {"ref": "U1", "type": "btt_octopus_v1_1"},
+  {"ref": "M_A", "type": "stepper", "model": "17HS19-2004S1"},
+  {"ref": "P1", "type": "pump_24v"},
+  {"ref": "SW1", "type": "switch_no"}
+ ],
+ "nets": {
+  "AC_L": ["INL.L_OUT", "PSU.L"], "AC_N": ["INL.N_OUT", "PSU.N"], "PE": ["INL.PE", "PSU.PE"],
+  "V24": ["PSU.V+", "ES1.1", "K1.L1"],
+  "V24_ESTOP": ["ES1.2", "K1.A1"],
+  "V24_SW": ["K1.T1", "U1.MOTOR_PWR+", "U1.LOGIC_PWR+"],
+  "GND": ["PSU.V-", "K1.A2", "U1.PWR-", "U1.GND", "SW1.2"],
+  "PUMP_V": ["U1.HE+", "P1.+"], "PUMP_N": ["U1.HE0-", "P1.-"],
+  "LIMIT": ["U1.DIAG0", "SW1.1"],
+  "A_A1": ["M_A.A1", "U1.M0_A1"], "A_A2": ["M_A.A2", "U1.M0_A2"], "A_B1": ["M_A.B1", "U1.M0_B1"], "A_B2": ["M_A.B2", "U1.M0_B2"]
+ },
+ "drivers": [{"motor": "M_A", "board": "U1", "socket": "M0", "type": "tmc2209_v1_3", "run_current_a": 1.2}],
+ "cables": [
+  {"id": "W_DC", "nets": ["V24", "GND"], "awg": 18, "type": "power", "route": ["PSU", "K1", "U1"]},
+  {"id": "W_MOTOR", "nets": ["A_A1", "A_A2", "A_B1", "A_B2"], "awg": 24, "type": "power", "route": ["U1", "M_A"], "chain": true}
+ ],
+ "placements": {"PSU": [0, 0, 0], "K1": [100, 0, 0], "U1": [250, 0, 0], "M_A": [250, 300, 0]}
+}
