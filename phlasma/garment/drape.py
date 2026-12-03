@@ -710,6 +710,59 @@ def drape(job, out, log, **opts):
                     items.append({"name": f"lstitch_{M['name']}_{len(items)}", "curve": topstitch(
                         P3, nf, rows=tuple(ln.get("rows", (0.005,))), lift=thick + 0.0006),
                         "radius": 0.00045, "mat": "clay", "color": _rgb(o["stitch"]), "frame": False})
+        for hi_, hw in enumerate(job.get("hardware") or []):  # zips (tape, teeth, slider + pull), snaps: real 3D parts placed on the draped hide; pattern mm
+            import trimesh as _tmh
+            from scipy.spatial import cKDTree as _T3
+            for M in G["meshes"]:
+                sp = M["piece"].spec
+                if sp.get("base") != hw["piece"] or (hw.get("side") and sp.get("side") != hw["side"]):
+                    continue
+                mir = [-1.0, 1.0] if sp.get("side") == "R" else [1.0, 1.0]
+                P2 = np.asarray(hw["pts"], float) / 1000.0 * mir
+                if hw["kind"] == "zip":
+                    d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]
+                    tl = np.linspace(0, d[-1], max(2, int(d[-1] / 0.004)))
+                    P2 = np.c_[np.interp(tl, d, P2[:, 0]), np.interp(tl, d, P2[:, 1])]
+                dd, jj = _T3(M["uv"]).query(P2, k=6)
+                w = 1.0 / np.maximum(dd, 1e-5) ** 2
+                P3 = (Xr[M["offset"] + jj] * w[..., None]).sum(1) / w.sum(1)[:, None]
+                nrm = nf(P3)
+                metal_c = _rgb(hw.get("metal", "#b9b6ae"))
+                if hw["kind"] == "zip":
+                    tape_c = _rgb(hw.get("tape", "#0b0b0c"))
+                    items.append({"name": f"zip{hi_}_tape", "curve": P3 + nrm * (thick + 0.0009), "radius": hw.get("tape_w", 0.0042),
+                                  "mat": "clay", "color": tape_c, "frame": False})
+                    items.append({"name": f"zip{hi_}_teeth", "curve": topstitch(P3, nf, rows=(0.0,), lift=thick + 0.0030, on=0.0019, off=0.0011),
+                                  "radius": 0.0017, "mat": "metal", "color": metal_c, "frame": False})
+                    if hw.get("pull", "start") == "none":
+                        continue
+                    end = P3[0] if hw.get("pull", "start") == "start" else P3[-1]
+                    en = nrm[0] if hw.get("pull", "start") == "start" else nrm[-1]
+                    tg = (P3[1] - P3[0]) if hw.get("pull", "start") == "start" else (P3[-1] - P3[-2])
+                    tg = tg / max(np.linalg.norm(tg), 1e-9)
+                    sl = np.cross(en, tg); sl /= max(np.linalg.norm(sl), 1e-9)
+                    tg2 = np.cross(sl, en)   # tangent in the surface plane
+                    down = np.array([0.0, 0.0, -1.0]); down = down - en * (down @ en)
+                    down = down / max(np.linalg.norm(down), 1e-9) if np.linalg.norm(down) > 1e-6 else tg2
+                    sz = hw.get("slider", (0.016, 0.011, 0.005))
+                    bx = _tmh.creation.box(extents=sz)
+                    T = np.eye(4); T[:3, :3] = np.c_[sl, tg2, en]; bx.apply_transform(T)
+                    bx.apply_translation(end + en * (thick + 0.0030 + sz[2] / 2))
+                    items.append({"name": f"zip{hi_}_slider", "V": bx.vertices, "F": bx.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
+                    tl_ = hw.get("tab", (0.008, 0.030, 0.0022))
+                    tb = _tmh.creation.box(extents=tl_)
+                    T = np.eye(4); T[:3, :3] = np.c_[np.cross(down, en), down, en]; tb.apply_transform(T)
+                    tb.apply_translation(end + en * (thick + 0.0030 + sz[2] + tl_[2] / 2) + down * (tl_[1] / 2 + sz[1] * 0.2))
+                    items.append({"name": f"zip{hi_}_pull", "V": tb.vertices, "F": tb.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
+                elif hw["kind"] == "snap":
+                    for q, nq in zip(P3, nrm):
+                        cy = _tmh.creation.cylinder(radius=hw.get("r", 0.0058), height=0.0032, sections=28)
+                        z = nq / max(np.linalg.norm(nq), 1e-9)
+                        ax = np.cross([0.0, 0.0, 1.0], z); ax = ax / max(np.linalg.norm(ax), 1e-9) if np.linalg.norm(ax) > 1e-6 else np.array([1.0, 0.0, 0.0])
+                        ay = np.cross(z, ax)
+                        T = np.eye(4); T[:3, :3] = np.c_[ax, ay, z]; cy.apply_transform(T)
+                        cy.apply_translation(q + z * (thick + 0.0016))
+                        items.append({"name": f"snap{hi_}", "V": cy.vertices, "F": cy.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
         for k, ins in enumerate(job.get("inserts") or []):
             # hidden hardware (magnet | stiffener | weight) sewn between two layers: it shows only as a soft dome in
             # the hide over it plus a saddle-stitched ring round it, never as a visible part on top
