@@ -118,3 +118,13 @@ def normal_wobble(N_leather, N_form, nbr, rings=6, limit_deg=3.0, p95_limit_deg=
     p95, mx = float(np.percentile(w, 95)), float(w.max())
     return {"pass": bool(mx <= limit_deg and p95 <= p95_limit_deg), "p95_deg": round(p95, 2), "max_deg": round(mx, 2),
             "limits_deg": [p95_limit_deg, limit_deg], "wobble_deg": w}
+
+
+def form_normals_from_mesh(P, V, F):
+    """Form normals at points P (same units as V) from the nearest point on the form's triangle mesh. Use this instead
+    of the gradient of a 0.5 cm distance grid: on the MakeHuman test body the grid gradient is 6 to 10 degrees off the
+    mesh normal at the median (p95 20 to 28), which is bigger than the lumps normal_wobble is meant to catch."""
+    import trimesh
+    m = trimesh.Trimesh(np.asarray(V), np.asarray(F), process=False)
+    _, _, tid = trimesh.proximity.closest_point(m, np.asarray(P))
+    return m.face_normals[tid]
