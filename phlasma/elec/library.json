@@ -1,0 +1,901 @@
+{
+ "_note": "Part and board data for phlasma.elec. Every number carries a source. 'est' = catalog typical, confirm on the real part before ordering.",
+ "wire": {
+  "ampacity_a": {
+   "30": 0.5,
+   "28": 1.4,
+   "26": 2.2,
+   "24": 3.5,
+   "22": 5,
+   "20": 7.5,
+   "18": 10,
+   "16": 13,
+   "14": 15,
+   "12": 20
+  },
+  "ohm_per_m": {
+   "30": 0.339,
+   "28": 0.213,
+   "26": 0.134,
+   "24": 0.0842,
+   "22": 0.053,
+   "20": 0.0333,
+   "18": 0.021,
+   "16": 0.0132,
+   "14": 0.00829,
+   "12": 0.00521
+  },
+  "source": "standard annealed-copper resistance table; ampacity = conservative chassis-wiring value (bundled, 60 C rise)"
+ },
+ "cable": {
+  "twisted": {
+   "c_pf_per_m": 60,
+   "note": "unshielded twisted pair, est"
+  },
+  "shielded": {
+   "c_pf_per_m": 110,
+   "note": "shielded twisted pair, est"
+  },
+  "ribbon": {
+   "c_pf_per_m": 50,
+   "note": "flat ribbon or loose Dupont wires, est"
+  },
+  "power": {
+   "c_pf_per_m": 80,
+   "note": "bundled power wire, est"
+  }
+ },
+ "connector": {
+  "jst_xh": {
+   "pin_a": 3.0,
+   "source": "JST XH datasheet, 3 A per contact"
+  },
+  "dupont_2.54": {
+   "pin_a": 1.0,
+   "source": "generic 0.1 in header contact, est"
+  },
+  "micro_fit_3.0": {
+   "pin_a": 8.5,
+   "source": "Molex Micro-Fit 3.0 datasheet, 18 AWG"
+  },
+  "screw_5.08": {
+   "pin_a": 10.0,
+   "source": "KF128 5.08 mm terminal, typical, est"
+  },
+  "screw_3.5": {
+   "pin_a": 6.0,
+   "source": "3.5 mm pluggable terminal, typical, est"
+  },
+  "xt30": {
+   "pin_a": 15.0,
+   "source": "Amass XT30 continuous"
+  },
+  "wago_221": {
+   "pin_a": 32.0,
+   "source": "WAGO 221 datasheet"
+  }
+ },
+ "parts": {
+  "btt_octopus_v1_1": {
+   "kind": "board",
+   "mcu": "STM32F446",
+   "logic_v": 3.3,
+   "source": "BIGTREETECH Octopus V1.1 schematic (sheets 2-5) and manual; github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0",
+   "pins": [
+    "MOTOR_PWR+",
+    "LOGIC_PWR+",
+    "PWR-",
+    "HE0-",
+    "HE1-",
+    "HE2-",
+    "HE3-",
+    "HE+",
+    "BED-",
+    "M0_A1",
+    "M0_A2",
+    "M0_B1",
+    "M0_B2",
+    "M1_A1",
+    "M1_A2",
+    "M1_B1",
+    "M1_B2",
+    "M2_A1",
+    "M2_A2",
+    "M2_B1",
+    "M2_B2",
+    "M3_A1",
+    "M3_A2",
+    "M3_B1",
+    "M3_B2",
+    "M4_A1",
+    "M4_A2",
+    "M4_B1",
+    "M4_B2",
+    "DIAG0",
+    "DIAG1",
+    "DIAG2",
+    "DIAG3",
+    "DIAG4",
+    "DIAG5",
+    "DIAG6",
+    "DIAG7",
+    "PB6",
+    "PB7",
+    "PB0",
+    "RGB_DIN",
+    "5V",
+    "3V3",
+    "GND",
+    "USB"
+   ],
+   "pin_info": {
+    "MOTOR_PWR+": {
+     "role": "pwr_in",
+     "v_min": 12,
+     "v_max": 28,
+     "socket": "POWER",
+     "rail": "motor"
+    },
+    "LOGIC_PWR+": {
+     "role": "pwr_in",
+     "v_min": 12,
+     "v_max": 28,
+     "socket": "POWER",
+     "rail": "logic"
+    },
+    "PWR-": {
+     "role": "gnd",
+     "socket": "POWER"
+    },
+    "HE0-": {
+     "role": "out_sw",
+     "mcu": "PA2",
+     "v_max": 28,
+     "max_a": 10,
+     "flyback": true,
+     "flyback_to": "HE+",
+     "socket": "HE_OUT",
+     "ref": "sheet 3: Q1 HY1904C low-side, D7 SS54 drain to V_FUSED"
+    },
+    "HE1-": {
+     "role": "out_sw",
+     "mcu": "PA3",
+     "v_max": 28,
+     "max_a": 10,
+     "flyback": true,
+     "flyback_to": "HE+",
+     "socket": "HE_OUT",
+     "ref": "sheet 3: Q3 HY1904C, D8 SS54"
+    },
+    "HE2-": {
+     "role": "out_sw",
+     "mcu": "PB10",
+     "v_max": 28,
+     "max_a": 10,
+     "flyback": true,
+     "flyback_to": "HE+",
+     "socket": "HE_OUT",
+     "ref": "sheet 3: Q6 HY1904C, D10 SS54"
+    },
+    "HE3-": {
+     "role": "out_sw",
+     "mcu": "PB11",
+     "v_max": 28,
+     "max_a": 10,
+     "flyback": true,
+     "flyback_to": "HE+",
+     "socket": "HE_OUT",
+     "ref": "sheet 3: Q4 HY1904C, D14 SS54"
+    },
+    "HE+": {
+     "role": "pwr_out",
+     "v": "LOGIC_PWR+",
+     "socket": "HE_OUT"
+    },
+    "BED-": {
+     "role": "out_sw",
+     "mcu": "PA1",
+     "v_max": 28,
+     "max_a": 10,
+     "flyback": true,
+     "flyback_to": "HE+",
+     "socket": "BED_OUT"
+    },
+    "DIAG0": {
+     "role": "in",
+     "mcu": "PG6",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG1": {
+     "role": "in",
+     "mcu": "PG9",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG2": {
+     "role": "in",
+     "mcu": "PG10",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG3": {
+     "role": "in",
+     "mcu": "PG11",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG4": {
+     "role": "in",
+     "mcu": "PG12",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG5": {
+     "role": "in",
+     "mcu": "PG13",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG6": {
+     "role": "in",
+     "mcu": "PG14",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000
+    },
+    "DIAG7": {
+     "role": "in",
+     "mcu": "PG15",
+     "socket": "ENDSTOP",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 10000,
+     "ref": "sheet 2: DIAGn to 3V3 pull-up R17.. 10k, 100R series"
+    },
+    "PB6": {
+     "role": "io",
+     "mcu": "PB6",
+     "socket": "BL_TOUCH",
+     "level_v": 3.3,
+     "max_in_v": 5.0,
+     "note": "BL_Touch header J43, direct to MCU (5 V tolerant pin)"
+    },
+    "PB7": {
+     "role": "io",
+     "mcu": "PB7",
+     "socket": "BL_TOUCH",
+     "level_v": 3.3,
+     "max_in_v": 5.0,
+     "pullup_ohm": 1000,
+     "note": "BL_Touch header J43; same net has the PROBE opto output with a 1k pull-up (sheet 2, U16 EL357C). Use J43, not the PROBE port J40"
+    },
+    "PB0": {
+     "role": "out",
+     "mcu": "PB0"
+    },
+    "RGB_DIN": {
+     "role": "out",
+     "mcu": "PB0",
+     "level_v": 5.0,
+     "socket": "RGB",
+     "ref": "sheet 2: 74LVC1G125 level shift to 5 V"
+    },
+    "5V": {
+     "role": "pwr_out",
+     "v": 5.0,
+     "rail": "5V",
+     "max_a": 8,
+     "usable_frac": 0.5,
+     "source_pin": "LOGIC_PWR+",
+     "eff": 0.9,
+     "ref": "manual 2.1: 5 V up to 8 A, not recommended above half"
+    },
+    "3V3": {
+     "role": "pwr_out",
+     "v": 3.3,
+     "rail": "3V3",
+     "max_a": 1,
+     "usable_frac": 0.5,
+     "source_pin": "5V",
+     "eff": 0.9
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "USB": {
+     "role": "io"
+    }
+   },
+   "sockets": {
+    "POWER": {
+     "conn": "screw_5.08",
+     "note": "J67 8-way: MOTOR_POWER, POWER, BED_POWER each need their own feed"
+    },
+    "HE_OUT": {
+     "conn": "screw_5.08",
+     "note": "J64 KF128-8P"
+    },
+    "BED_OUT": {
+     "conn": "screw_5.08"
+    },
+    "ENDSTOP": {
+     "conn": "jst_xh"
+    },
+    "BL_TOUCH": {
+     "conn": "dupont_2.54"
+    },
+    "RGB": {
+     "conn": "jst_xh"
+    },
+    "MOTOR": {
+     "conn": "jst_xh"
+    }
+   },
+   "motor_sockets": [
+    "M0",
+    "M1",
+    "M2",
+    "M3",
+    "M4"
+   ],
+   "fuses": {
+    "F1 motor power": {
+     "rating_a": null,
+     "note": "MCCQ-122-4P holder (sheet 4); read the installed fuse label"
+    },
+    "F3 logic/HE power": {
+     "rating_a": null,
+     "note": "carries pumps, 12 V/5 V bucks and the board; read the installed fuse label"
+    }
+   },
+   "base_draw_a": 0.3,
+   "motor_pins": {
+    "M0": {
+     "step": "PF13",
+     "dir": "PF12",
+     "enable": "PF14",
+     "uart": "PC4"
+    },
+    "M1": {
+     "step": "PG0",
+     "dir": "PG1",
+     "enable": "PF15",
+     "uart": "PD11"
+    },
+    "M2": {
+     "step": "PF11",
+     "dir": "PG3",
+     "enable": "PG5",
+     "uart": "PC6"
+    },
+    "M3": {
+     "step": "PG4",
+     "dir": "PC1",
+     "enable": "PA0",
+     "uart": "PC7"
+    },
+    "M4": {
+     "step": "PF9",
+     "dir": "PF10",
+     "enable": "PG2",
+     "uart": "PF2"
+    }
+   },
+   "motor_pins_ref": "Octopus V1.1 schematic sheet 5 (DRIVERn_STEP/DIR/EN/CS net labels on the STM32F446 symbol) and BTT Klipper generic-btt-octopus-v1.1.cfg"
+  },
+  "tmc2209_v1_3": {
+   "kind": "driver",
+   "rms_max_a": 2.0,
+   "peak_a": 2.8,
+   "derate_no_cooling": 0.7,
+   "v_motor_max": 28,
+   "source": "Trinamic TMC2209 datasheet: 2.0 A RMS / 2.8 A peak with cooling; 0.7 derate without heatsink and airflow is a design rule here"
+  },
+  "stepper": {
+   "kind": "motor_stepper"
+  },
+  "mean_well_lrs_150_24": {
+   "kind": "psu",
+   "v": 24,
+   "max_a": 6.5,
+   "margin": 0.8,
+   "ac_a_115": 1.8,
+   "ac_a_230": 0.95,
+   "inrush_a_230": 60,
+   "eff": 0.89,
+   "slow_blow_ac_fuse": true,
+   "pins": [
+    "L",
+    "N",
+    "PE",
+    "V+",
+    "V-"
+   ],
+   "pin_info": {
+    "L": {
+     "role": "ac"
+    },
+    "N": {
+     "role": "ac"
+    },
+    "PE": {
+     "role": "gnd"
+    },
+    "V+": {
+     "role": "pwr_out",
+     "v": 24,
+     "socket": "DC",
+     "max_a": 6.5
+    },
+    "V-": {
+     "role": "gnd",
+     "socket": "DC"
+    }
+   },
+   "source": "Mean Well LRS-150-24 datasheet (150 W, 6.5 A, 1.8 A at 115 VAC, cold-start inrush 60 A at 230 VAC)"
+  },
+  "buck_24_5v": {
+   "kind": "dcdc",
+   "pins": [
+    "VIN+",
+    "VIN-",
+    "VOUT+",
+    "VOUT-"
+   ],
+   "v_out": 5.1,
+   "max_a": 5,
+   "eff": 0.9,
+   "logic_supply": true,
+   "pin_info": {
+    "VIN+": {
+     "role": "pwr_in",
+     "v_min": 9,
+     "v_max": 36
+    },
+    "VIN-": {
+     "role": "gnd"
+    },
+    "VOUT+": {
+     "role": "pwr_out",
+     "v": 5.1,
+     "max_a": 5
+    },
+    "VOUT-": {
+     "role": "gnd"
+    }
+   },
+   "source": "generic 24 V to 5.1 V 5 A USB-C buck (BOM line), est"
+  },
+  "raspberry_pi_5": {
+   "kind": "computer",
+   "pins": [
+    "5V_IN",
+    "GND",
+    "SDA",
+    "SCL",
+    "3V3",
+    "USB"
+   ],
+   "logic_v": 3.3,
+   "draw": [
+    {
+     "pin": "5V_IN",
+     "typ": 1.6,
+     "peak": 3.0,
+     "v": 5.1
+    }
+   ],
+   "pin_info": {
+    "5V_IN": {
+     "role": "pwr_in",
+     "v_min": 4.75,
+     "v_max": 5.25
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "SDA": {
+     "role": "io",
+     "bus": "i2c_sda",
+     "mcu": "GPIO2",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 1800,
+     "cap_pf": 10,
+     "ref": "Pi 5 header pins 3/5 carry 1.8k pull-ups to 3.3 V"
+    },
+    "SCL": {
+     "role": "io",
+     "bus": "i2c_scl",
+     "mcu": "GPIO3",
+     "level_v": 3.3,
+     "max_in_v": 3.3,
+     "pullup_ohm": 1800,
+     "cap_pf": 10
+    },
+    "3V3": {
+     "role": "pwr_out",
+     "v": 3.3,
+     "max_a": 0.5
+    },
+    "USB": {
+     "role": "io"
+    }
+   },
+   "source": "Raspberry Pi 5 datasheet and schematic; 5 V 5 A supply recommended, 3.0 A is the peak without USB devices, est"
+  },
+  "as5600_adafruit_6357": {
+   "kind": "sensor",
+   "pins": [
+    "VIN",
+    "GND",
+    "SDA",
+    "SCL"
+   ],
+   "draw": [
+    {
+     "pin": "VIN",
+     "typ": 0.0065,
+     "peak": 0.01,
+     "v": 3.3
+    }
+   ],
+   "pin_info": {
+    "VIN": {
+     "role": "pwr_in",
+     "v_min": 3.0,
+     "v_max": 5.5
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "SDA": {
+     "role": "io",
+     "bus": "i2c_sda",
+     "cap_pf": 10,
+     "pullup_ohm": 10000,
+     "pullup_assumed": true
+    },
+    "SCL": {
+     "role": "io",
+     "bus": "i2c_scl",
+     "cap_pf": 10,
+     "pullup_ohm": 10000,
+     "pullup_assumed": true
+    }
+   },
+   "i2c_max_hz": 1000000,
+   "i2c_addr": "0x36",
+   "source": "ams AS5600 datasheet (fast-mode plus I2C); Adafruit 6357 pull-up values assumed 10k, confirm on the board"
+  },
+  "hx711_sparkfun_13879": {
+   "kind": "sensor",
+   "pins": [
+    "VCC",
+    "GND",
+    "DT",
+    "SCK"
+   ],
+   "draw": [
+    {
+     "pin": "VCC",
+     "typ": 0.0015,
+     "peak": 0.002,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "VCC": {
+     "role": "pwr_in",
+     "v_min": 2.6,
+     "v_max": 5.5
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "DT": {
+     "role": "out",
+     "level_v": 5.0,
+     "bus": "hx711_data",
+     "cap_pf": 10
+    },
+    "SCK": {
+     "role": "in",
+     "max_in_v": 5.0,
+     "bus": "hx711_clock",
+     "cap_pf": 10
+    }
+   },
+   "source": "Avia HX711 datasheet; DT swings to the supply voltage (5 V here), SCK is clocked by the MCU"
+  },
+  "switch_no": {
+   "kind": "switch",
+   "pins": [
+    "1",
+    "2"
+   ],
+   "through": [
+    [
+     "1",
+     "2"
+    ]
+   ],
+   "pin_info": {
+    "1": {
+     "role": "io"
+    },
+    "2": {
+     "role": "io"
+    }
+   }
+  },
+  "hall_a1104": {
+   "kind": "sensor",
+   "pins": [
+    "VCC",
+    "GND",
+    "OUT"
+   ],
+   "draw": [
+    {
+     "pin": "VCC",
+     "typ": 0.005,
+     "peak": 0.008,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "VCC": {
+     "role": "pwr_in",
+     "v_min": 3.8,
+     "v_max": 24
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "OUT": {
+     "role": "out",
+     "level_v": 3.3,
+     "open_drain": true
+    }
+   },
+   "source": "Allegro A1104 datasheet, open-drain output"
+  },
+  "neopixel_ring_12": {
+   "kind": "load",
+   "pins": [
+    "5V",
+    "GND",
+    "DIN"
+   ],
+   "draw": [
+    {
+     "pin": "5V",
+     "typ": 0.3,
+     "peak": 0.72,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "5V": {
+     "role": "pwr_in",
+     "v_min": 3.5,
+     "v_max": 5.3
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "DIN": {
+     "role": "in",
+     "max_in_v": 5.3,
+     "min_high_v": 3.5
+    }
+   },
+   "source": "Adafruit 1643: 60 mA per pixel at full white (12 x 60 mA)"
+  },
+  "pump_24v": {
+   "kind": "load",
+   "inductive": true,
+   "pins": [
+    "+",
+    "-"
+   ],
+   "pin_info": {
+    "+": {
+     "role": "pwr_in",
+     "v_min": 18,
+     "v_max": 28
+    },
+    "-": {
+     "role": "io"
+    }
+   },
+   "source": "Kamoer KPHM400 24 V and generic 24 V diaphragm pump: brushed DC motor, est 0.5 A typical, 1.0 A stall"
+  },
+  "estop_nc": {
+   "kind": "estop",
+   "contact": "NC",
+   "pins": [
+    "1",
+    "2"
+   ],
+   "through": [
+    [
+     "1",
+     "2"
+    ]
+   ],
+   "rating_a": 6,
+   "pin_info": {
+    "1": {
+     "role": "io"
+    },
+    "2": {
+     "role": "io"
+    }
+   },
+   "source": "mushroom e-stop, normally-closed contact block"
+  },
+  "contactor_24vdc": {
+   "kind": "contactor",
+   "inductive": true,
+   "pins": [
+    "A1",
+    "A2",
+    "L1",
+    "T1"
+   ],
+   "through": [
+    [
+     "L1",
+     "T1"
+    ]
+   ],
+   "contact_a": 10,
+   "coil_a": 0.1,
+   "draw": [
+    {
+     "pin": "A1",
+     "typ": 0.1,
+     "peak": 0.15,
+     "v": 24
+    }
+   ],
+   "pin_info": {
+    "A1": {
+     "role": "pwr_in",
+     "v_min": 20,
+     "v_max": 28
+    },
+    "A2": {
+     "role": "gnd"
+    },
+    "L1": {
+     "role": "io"
+    },
+    "T1": {
+     "role": "io"
+    }
+   },
+   "source": "24 V DC coil mini contactor, 10 A main contact, est"
+  },
+  "fuse": {
+   "kind": "fuse",
+   "pins": [
+    "1",
+    "2"
+   ],
+   "through": [
+    [
+     "1",
+     "2"
+    ]
+   ],
+   "pin_info": {
+    "1": {
+     "role": "io"
+    },
+    "2": {
+     "role": "io"
+    }
+   }
+  },
+  "diode_schottky": {
+   "kind": "diode",
+   "pins": [
+    "A",
+    "K"
+   ],
+   "pin_info": {
+    "A": {
+     "role": "io"
+    },
+    "K": {
+     "role": "io"
+    }
+   },
+   "i_f_a": 3,
+   "v_r": 40,
+   "source": "1N5822 class"
+  },
+  "iec_inlet": {
+   "kind": "inlet",
+   "pins": [
+    "L",
+    "N",
+    "PE",
+    "L_OUT",
+    "N_OUT"
+   ],
+   "through": [
+    [
+     "L",
+     "L_OUT"
+    ],
+    [
+     "N",
+     "N_OUT"
+    ]
+   ],
+   "pin_info": {
+    "L": {
+     "role": "ac"
+    },
+    "N": {
+     "role": "ac"
+    },
+    "PE": {
+     "role": "gnd"
+    },
+    "L_OUT": {
+     "role": "ac"
+    },
+    "N_OUT": {
+     "role": "ac"
+    }
+   },
+   "source": "IEC C14 inlet with switch and fuse drawer"
+  }
+ },
+ "motors": {
+  "17HS19-2004S1": {
+   "rated_a": 2.0,
+   "r_ohm": 1.6,
+   "source": "StepperOnline 17HS19-2004S1 datasheet"
+  },
+  "23HS22-2804S": {
+   "rated_a": 2.8,
+   "r_ohm": 0.9,
+   "source": "StepperOnline 23HS22-2804S datasheet"
+  },
+  "23HS30-2804S": {
+   "rated_a": 2.8,
+   "r_ohm": 1.13,
+   "source": "StepperOnline 23HS30-2804S datasheet, est resistance"
+  },
+  "17HS15-1684S-PG5": {
+   "rated_a": 1.68,
+   "r_ohm": 1.65,
+   "source": "StepperOnline 17HS15-1684S-PG5 datasheet"
+  },
+  "nema17_generic": {
+   "rated_a": 1.5,
+   "r_ohm": 2.0,
+   "source": "generic NEMA 17, est"
+  }
+ }
+}
