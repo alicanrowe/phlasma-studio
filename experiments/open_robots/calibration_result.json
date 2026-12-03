@@ -1,0 +1,79 @@
+{
+ "per_robot_bound": {
+  "ar4": 0.25,
+  "omx": 0.23,
+  "parol6": 0.11,
+  "so101": 0.17
+ },
+ "leave_one_out": {
+  "ar4": {
+   "sd_from_others": 0.11,
+   "held_out": [
+    {
+     "id": "ar4_rated",
+     "expect": "pass",
+     "got": "pass",
+     "ok": true
+    },
+    {
+     "id": "ar4_double",
+     "expect": "fail",
+     "got": "fail",
+     "ok": true
+    }
+   ]
+  },
+  "omx": {
+   "sd_from_others": 0.11,
+   "held_out": [
+    {
+     "id": "omx_rated",
+     "expect": "pass",
+     "got": "pass",
+     "ok": true
+    },
+    {
+     "id": "omx_double",
+     "expect": "fail",
+     "got": "fail",
+     "ok": true
+    }
+   ]
+  },
+  "parol6": {
+   "sd_from_others": 0.17,
+   "held_out": [
+    {
+     "id": "parol6_rated",
+     "expect": "pass",
+     "got": "fail",
+     "ok": false
+    },
+    {
+     "id": "parol6_double",
+     "expect": "fail",
+     "got": "fail",
+     "ok": true
+    }
+   ]
+  },
+  "so101": {
+   "sd_from_others": 0.11,
+   "held_out": [
+    {
+     "id": "so101_7v4_bare",
+     "expect": "pass",
+     "got": "pass",
+     "ok": true
+    }
+   ]
+  }
+ },
+ "sd_all": 0.11,
+ "fit_robots": [
+  "ar4",
+  "omx",
+  "parol6",
+  "so101"
+ ]
+}

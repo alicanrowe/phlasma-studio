@@ -2,14 +2,13 @@
 python experiments/open_robots/run.py [--calibration path.json] [--tag before]  -> results_<tag>.json"""
 import json, os, subprocess, sys, argparse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-from robots import ROBOTS, need_nm, holding_nm
+from robots import ROBOTS, need_nm, holding_nm, extra_uncertainty
 
-EXTRA = {"parol6": 0.10, "ar4": 0.20, "so101": 0.10, "omx": 0.20, "openarm": 0.30}   # what is still estimated: masses, reach, efficiency (URDF-sourced robots small, estimated robots large)
 
 def drive(rb, jn, payload):
     j = ROBOTS[rb]["joints"][jn]
     d = dict(name=f"{rb}.{jn}", holding_nm=holding_nm(j), rated_a=j["rated_a"], run_a=j["run_a"], need_nm=round(need_nm(j, payload), 4),
-             extra_uncertainty=EXTRA[rb])
+             extra_uncertainty=round(extra_uncertainty(j, payload), 4))
     for k in ("peak_nm", "hold_s"):
         if k in j: d[k] = j[k]
     return d
@@ -33,4 +32,5 @@ def main():
     for r in res:
         print(f"{r['id']:18s} {r['kind']:12s} expect {r['expect']:4s} got {r['verdict']:4s} {'ok' if r['match'] else 'MISS'}  " + "  ".join(f"{k.split('.')[1]} p={v['p_pass']} m={v['margin_median']}" for k, v in r["joints_report"].items()))
     print(f"ground truth: {sum(r['match'] for r in gt)}/{len(gt)} correct; predictions: {sum(r['match'] for r in res if r['kind']=='prediction')}/{len(res)-len(gt)}")
-main()
+if __name__ == "__main__":
+    main()

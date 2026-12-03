@@ -48,7 +48,22 @@ def monte_carlo_probability():
     return dict(name="monte carlo probability", expected=0.8413, got=r["p_pass"], tol=0.01, source="normal CDF, one sigma")
 
 
-CASES = [cantilever_stress, cantilever_deflection, move_torque, monte_carlo_probability]
+def thermal_hold():
+    """A motor rated 1 N.m held for t = tau ln2 may carry 1/sqrt(1 - 1/2) = 1.4142 N.m (first-order winding heating, copper loss ~ T^2);
+    peak far above, tau fixed, need placed 1 % either side: the verdict must flip at the analytic torque."""
+    from .judge import Calibration, drive_judge
+    import copy
+    c = copy.deepcopy(Calibration())
+    c.d["params"]["drive.thermal_tau_s"].update(mean=100.0, sd=1e-9)
+    c.d["params"]["drive.holding_tolerance"].update(mean=1.0, sd=1e-9)
+    c.d["params"]["drive.need_error"].update(mean=0.0, sd=1e-9)
+    t = 100.0 * np.log(2)
+    lo = drive_judge({"name": "t", "holding_nm": 1.0, "rated_a": 1, "run_a": 1, "peak_nm": 5.0, "hold_s": t, "need_nm": 1.4142 * 0.99}, c, n=200)["p_pass"]
+    hi = drive_judge({"name": "t", "holding_nm": 1.0, "rated_a": 1, "run_a": 1, "peak_nm": 5.0, "hold_s": t, "need_nm": 1.4142 * 1.01}, c, n=200)["p_pass"]
+    return dict(name="thermal hold torque", expected=1.0, got=float(lo == 1.0 and hi == 0.0), tol=0.0, source="analytic: T_rated / sqrt(1 - exp(-t/tau)) at t = tau ln 2")
+
+
+CASES = [cantilever_stress, cantilever_deflection, move_torque, monte_carlo_probability, thermal_hold]
 
 
 def run():
