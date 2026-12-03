@@ -75,6 +75,14 @@ def drive_judge(d, calib=None, confidence=0.99, n=4000, seed=0, extra_uncertaint
     base = d["holding_nm"] * min(d["run_a"] / d["rated_a"], 1.0) * d.get("derate", 1.0)
     hold = base * c.draw("drive.holding_tolerance", n, rng)
     used = ["drive.holding_tolerance"]
+    if "peak_nm" in d and "hold_s" in d:
+        # a load held for a limited time may exceed the rated (continuous) torque: copper heating goes as T^2 and warms with a
+        # first-order time constant tau, so the torque that just reaches the rated temperature after t seconds is
+        # T_rated / sqrt(1 - exp(-t / tau)), never above the peak the datasheet gives
+        tau = np.clip(c.draw("drive.thermal_tau_s", n, rng), 20.0, None)
+        boost = np.minimum(1.0 / np.sqrt(1.0 - np.exp(-d["hold_s"] / tau)), d["peak_nm"] / max(base, 1e-12))
+        hold = hold * boost
+        used.append("drive.thermal_tau_s")
     if "move" in d:
         m = d["move"]
         t, th, w, a = _profile(np.radians(m["angle_deg"]), m["time_s"])

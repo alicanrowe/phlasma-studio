@@ -1,0 +1,282 @@
+{
+ "robots": {
+  "parol6": {
+   "name": "PAROL6",
+   "maker": "Source Robotics",
+   "license": "Hardware CERN-OHL-S-2.0; manual CC BY-SA 4.0 (facts only, no files copied)",
+   "source": "https://docs.source-robotics.com/PAROL-docs/latest/ ; https://github.com/PCrnjak/PAROL6-Desktop-robot-arm",
+   "rated": "0.5 kg at full reach, tool included (1 kg near the base)",
+   "rated_payload_kg": 0.5,
+   "joint": "J2",
+   "verdict_at_rating": "pass",
+   "p_at_rating": 0.9905,
+   "margin_median": 1.35,
+   "implied_max_payload_kg": 0.51,
+   "implied_max_uncalibrated_kg": 0.15,
+   "weak_spot": "payload over the limit loses steps silently (docs: errors-and-recovery, drives-and-ratios 'why open loop works here')",
+   "cases": [
+    {
+     "id": "parol6_rated",
+     "kind": "ground_truth",
+     "expect": "pass",
+     "before": "fail",
+     "after": "pass",
+     "ok_after": true,
+     "ok_before": false,
+     "payload_kg": 0.5,
+     "why": "0.5 kg at full reach is the published rating"
+    },
+    {
+     "id": "parol6_double",
+     "kind": "ground_truth",
+     "expect": "fail",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": true,
+     "ok_before": true,
+     "payload_kg": 1.0,
+     "why": "docs: over the limit loses steps; 1 kg is only rated near the base, not at full reach"
+    }
+   ]
+  },
+  "ar4": {
+   "name": "Annin AR4",
+   "maker": "Annin Robotics",
+   "license": "not verified here: only published specs are used, no files copied",
+   "source": "https://wiki.opensourceecology.org/wiki/AR4_Robot_Arm ; https://www.omc-stepperonline.com (J2 motor listing) ; ycheng517/ar4_ros_driver annin_ar4_description (Apache-2.0 URDF)",
+   "rated": "1.9 kg (4.15 lb), reach 629 mm, robot 12.25 kg",
+   "rated_payload_kg": 1.9,
+   "joint": "J2",
+   "verdict_at_rating": "pass",
+   "p_at_rating": 1.0,
+   "margin_median": 1.93,
+   "implied_max_payload_kg": 3.06,
+   "implied_max_uncalibrated_kg": 2.37,
+   "weak_spot": "J2 planetary gearbox permissible torque 25 N.m caps the joint; vendor warns the gearbox coupling is not locked tight",
+   "cases": [
+    {
+     "id": "ar4_rated",
+     "kind": "ground_truth",
+     "expect": "pass",
+     "before": "pass",
+     "after": "pass",
+     "ok_after": true,
+     "ok_before": true,
+     "payload_kg": 1.9,
+     "why": "1.9 kg is the published payload"
+    },
+    {
+     "id": "ar4_double",
+     "kind": "ground_truth",
+     "expect": "fail",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": true,
+     "ok_before": true,
+     "payload_kg": 4.2,
+     "why": "the J2 gearbox is rated 25 N.m maximum permissible; 2.2x the payload exceeds it"
+    }
+   ]
+  },
+  "so101": {
+   "name": "SO-ARM101",
+   "maker": "TheRobotStudio / Hugging Face LeRobot",
+   "license": "Apache-2.0",
+   "source": "https://github.com/TheRobotStudio/SO-ARM100 (README, Simulation/SO101/so101_new_calib.urdf)",
+   "rated": "no payload rating published; README: the 7.4 V servo 'was sufficient', 12 V (30 kg.cm) for more power",
+   "rated_payload_kg": null,
+   "joint": "shoulder_lift_7V4",
+   "verdict_at_rating": "pass",
+   "p_at_rating": 0.9988,
+   "margin_median": 1.49,
+   "implied_max_payload_kg": 0.02,
+   "implied_max_uncalibrated_kg": 0.0,
+   "weak_spot": "servo overload protection; 7.4 V version is the weaker option (README)",
+   "cases": [
+    {
+     "id": "so101_7v4_bare",
+     "kind": "ground_truth",
+     "expect": "pass",
+     "before": "fail",
+     "after": "pass",
+     "ok_after": true,
+     "ok_before": false,
+     "payload_kg": 0.0,
+     "why": "README: the 7.4 V servo was sufficient; the arm is used stretched out"
+    },
+    {
+     "id": "so101_7v4_300g",
+     "kind": "prediction",
+     "expect": "fail",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": true,
+     "ok_before": true,
+     "payload_kg": 0.3,
+     "why": "no published payload; servo overload protection expected to trip"
+    },
+    {
+     "id": "so101_12v_300g",
+     "kind": "prediction",
+     "expect": "pass",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": false,
+     "ok_before": false,
+     "payload_kg": 0.3,
+     "why": "README offers 12 V for more power"
+    }
+   ]
+  },
+  "omx": {
+   "name": "OpenMANIPULATOR-X",
+   "maker": "ROBOTIS",
+   "license": "Apache-2.0 (software); hardware facts from the e-Manual",
+   "source": "https://emanual.robotis.com/docs/en/platform/openmanipulator_x/specification/ ; https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/",
+   "rated": "500 g, reach 380 mm, arm 0.70 kg",
+   "rated_payload_kg": 0.5,
+   "joint": "joint2",
+   "verdict_at_rating": "pass",
+   "p_at_rating": 1.0,
+   "margin_median": 1.6,
+   "implied_max_payload_kg": 0.64,
+   "implied_max_uncalibrated_kg": 0.48,
+   "weak_spot": "none documented beyond the 500 g rating",
+   "cases": [
+    {
+     "id": "omx_rated",
+     "kind": "ground_truth",
+     "expect": "pass",
+     "before": "fail",
+     "after": "pass",
+     "ok_after": true,
+     "ok_before": false,
+     "payload_kg": 0.5,
+     "why": "500 g is the published payload"
+    },
+    {
+     "id": "omx_double",
+     "kind": "ground_truth",
+     "expect": "fail",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": true,
+     "ok_before": true,
+     "payload_kg": 1.0,
+     "why": "2x the published payload at full reach exceeds the XM430 stall torque"
+    }
+   ]
+  },
+  "openarm": {
+   "name": "OpenArm 2.0",
+   "maker": "Enactic",
+   "license": "Hardware CERN-OHL-S-2.0, software Apache-2.0 (facts only)",
+   "source": "https://docs.openarm.dev/hardware/openarm-2.0/general ; .../motor",
+   "rated": "4.1 kg nominal = held 1 minute in the worst posture, END EFFECTOR INCLUDED",
+   "rated_payload_kg": 4.1,
+   "joint": "shoulder_J2",
+   "verdict_at_rating": "fail",
+   "p_at_rating": 0.843,
+   "margin_median": 1.18,
+   "implied_max_payload_kg": 1.99,
+   "implied_max_uncalibrated_kg": 1.78,
+   "weak_spot": "a held payload is limited by motor heating, not by a torque curve: 'nominal' is a 1-minute hold",
+   "cases": [
+    {
+     "id": "openarm_nominal",
+     "kind": "ground_truth",
+     "expect": "pass",
+     "before": "fail",
+     "after": "fail",
+     "ok_after": false,
+     "ok_before": false,
+     "payload_kg": 4.1,
+     "why": "4.1 kg nominal, held 1 minute in the worst posture, is the published rating"
+    }
+   ]
+  }
+ },
+ "calibration": {
+  "per_robot_bound": {
+   "ar4": 0.25,
+   "omx": 0.23,
+   "parol6": 0.11,
+   "so101": 0.17
+  },
+  "leave_one_out": {
+   "ar4": {
+    "sd_from_others": 0.11,
+    "held_out": [
+     {
+      "id": "ar4_rated",
+      "expect": "pass",
+      "got": "pass",
+      "ok": true
+     },
+     {
+      "id": "ar4_double",
+      "expect": "fail",
+      "got": "fail",
+      "ok": true
+     }
+    ]
+   },
+   "omx": {
+    "sd_from_others": 0.11,
+    "held_out": [
+     {
+      "id": "omx_rated",
+      "expect": "pass",
+      "got": "pass",
+      "ok": true
+     },
+     {
+      "id": "omx_double",
+      "expect": "fail",
+      "got": "fail",
+      "ok": true
+     }
+    ]
+   },
+   "parol6": {
+    "sd_from_others": 0.17,
+    "held_out": [
+     {
+      "id": "parol6_rated",
+      "expect": "pass",
+      "got": "fail",
+      "ok": false
+     },
+     {
+      "id": "parol6_double",
+      "expect": "fail",
+      "got": "fail",
+      "ok": true
+     }
+    ]
+   },
+   "so101": {
+    "sd_from_others": 0.11,
+    "held_out": [
+     {
+      "id": "so101_7v4_bare",
+      "expect": "pass",
+      "got": "pass",
+      "ok": true
+     }
+    ]
+   }
+  },
+  "sd_all": 0.11,
+  "fit_robots": [
+   "ar4",
+   "omx",
+   "parol6",
+   "so101"
+  ]
+ },
+ "score": {
+  "ground_truth_before": "4/8",
+  "ground_truth_after": "7/8"
+ }
+}

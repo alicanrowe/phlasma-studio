@@ -1,0 +1,28 @@
+{
+ "design": {
+  "name": "Annin AR4",
+  "revision": "published spec",
+  "date": "2026-12-03",
+  "note": "evidence from published numbers only; nothing built or measured by us"
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "ar4 J2 holds 1.9 kg at the worst posture (vendor rating)",
+   "source": "https://wiki.opensourceecology.org/wiki/AR4_Robot_Arm",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "ar4.J2",
+     "holding_nm": 25.0,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 12.920475,
+     "extra_uncertainty": 0.0763
+    }
+   }
+  }
+ ],
+ "calibration": "calibration_cad_static.json",
+ "base": "."
+}
