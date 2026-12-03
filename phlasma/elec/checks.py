@@ -72,6 +72,22 @@ def flyback(d, ctx):
 
 
 # ------------------------------------------------------------------ drivers
+def _fan_cools(d, ctx, dr):
+    fan = d.parts.get(dr["cooled_by"])
+    if not fan:
+        return False
+    sw = [(a, b) for a, b in d.nets.get(d.net_of(fan.ref, "-"), []) if d.pin_info(a, b).get("role") == "out_sw"]
+    if not sw:
+        return False
+    mcu = d.pin_info(*sw[0]).get("mcu")
+    cfg = _cfg(ctx.get("klipper_text", ""))
+    for sec in {s for s, k, v in cfg if s.startswith("controller_fan")}:
+        kv = {k: v for s, k, v in cfg if s == sec}
+        if kv.get("pin", "").lstrip("!") == mcu and dr.get("klipper") in [x.strip() for x in kv.get("stepper", "").split(",")]:
+            return True
+    return False
+
+
 def drivers(d, ctx):
     r = _r("driver current over its rating, or over the motor's; output FET over its rating; coils on the wrong socket")
     for dr in d.job.get("drivers", []):
@@ -82,7 +98,11 @@ def drivers(d, ctx):
             _f(r, "fail", w, f"run current {I} A is over the {dr['type']} limit of {lib['rms_max_a']} A RMS")
         if I > m.lib["motor"]["rated_a"]:
             _f(r, "fail", w, f"run current {I} A is over the motor rating of {m.lib['motor']['rated_a']} A")
-        if I > lib["derate_no_cooling"] * lib["rms_max_a"] and not dr.get("cooled"):
+        cooled = dr.get("cooled")
+        if dr.get("cooled_by"):
+            cooled = _fan_cools(d, ctx, dr)
+            _f(r, "info" if cooled else "warn", w, f"driver cooling by {dr['cooled_by']}: " + ("fan wired to a switched output and listed in the config's controller_fan" if cooled else "fan not wired to a switched output, or not run by printer.cfg"))
+        if I > lib["derate_no_cooling"] * lib["rms_max_a"] and not cooled:
             _f(r, "warn", w, f"{I} A is above {lib['derate_no_cooling']:.0%} of the driver limit ({lib['derate_no_cooling'] * lib['rms_max_a']:.2f} A); needs a heatsink and airflow, or set cooled:true once fitted")
         for c in ("A1", "A2", "B1", "B2"):
             a, b = d.net_of(m.ref, c), d.net_of(board.ref, f"{dr['socket']}_{c}")
