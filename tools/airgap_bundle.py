@@ -39,7 +39,12 @@ def main():
     wh = os.path.join(a.out, "wheelhouse")
     os.makedirs(wh, exist_ok=True)
     py = [sys.executable, "-m", "pip"]
-    subprocess.check_call(py + ["wheel", "--no-deps", "-w", wh, ROOT])
+    env = dict(os.environ)
+    try:  # same inputs -> same wheel: file times come from the last commit (see tools/repro_check.py)
+        env["SOURCE_DATE_EPOCH"] = subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT, text=True).strip()
+    except Exception:  # noqa: BLE001 - not a git checkout
+        pass
+    subprocess.check_call(py + ["wheel", "--no-deps", "-w", wh, ROOT], env=env)
     spec = ROOT + (f"[{','.join(extras)}]" if extras else "")
     cmd = py + ["download", "-d", wh, spec]
     if a.platform:
@@ -55,7 +60,7 @@ def main():
         name, ver = base.split("-")[0], base.split("-")[1]
         lines.append(f"{name}=={ver} --hash=sha256:{sha(os.path.join(wh, f))}")
     open(os.path.join(a.out, "requirements.lock"), "w").write("\n".join(lines) + "\n")
-    man = {"phlasma_wheel": own, "extras": extras, "python": sys.version.split()[0], "platform": a.platform or "this machine",
+    man = {"phlasma_wheel": own, "source_date_epoch": env.get("SOURCE_DATE_EPOCH"), "extras": extras, "python": sys.version.split()[0], "platform": a.platform or "this machine",
            "files": {f: sha(os.path.join(wh, f)) for f in files}}
     json.dump(man, open(os.path.join(a.out, "MANIFEST.json"), "w"), indent=1)
     open(os.path.join(a.out, "install_offline.sh"), "w").write(
