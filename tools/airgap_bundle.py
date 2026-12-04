@@ -12,7 +12,7 @@ Refuses to bundle an extra that carries a 'block' licence (triangle, bpy) unless
 import argparse, hashlib, json, os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BLOCKED = {"garment": "triangle (non-commercial) is in this extra", "render": "bpy is GPL-3.0"}
+BLOCKED = {"render": "bpy is GPL-3.0"}
 
 
 def sha(p):

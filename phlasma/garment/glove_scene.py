@@ -100,21 +100,8 @@ def _even_odd(contours):
 
 
 def _tri_poly(poly, max_area):
-    import triangle as tr
-    from shapely.geometry import Polygon
-    V, S, H = [], [], []
-    for ring in [poly.exterior] + list(poly.interiors):
-        c = np.asarray(ring.coords)[:-1]
-        k = len(V)
-        V += c.tolist()
-        S += [(k + i, k + (i + 1) % len(c)) for i in range(len(c))]
-    for ring in poly.interiors:
-        H.append(list(Polygon(ring).representative_point().coords)[0])
-    d = dict(vertices=np.array(V), segments=np.array(S))
-    if H:
-        d["holes"] = np.array(H)
-    T = tr.triangulate(d, f"pa{max_area:.4f}Q")
-    return T["vertices"], T["triangles"]
+    from ..cad.mesh2d import mesh_polygon
+    return mesh_polygon(poly, 1.52 * float(max_area) ** 0.5)
 
 
 def relax(X, tris, pairs, t, hand_kw, iters=10, lam=0.5, mu=-0.52, keep=0.0004, free=None):

@@ -96,9 +96,11 @@ def test_core_dependencies_have_no_blocked_licence():
     assert "triangle" not in core and "bpy" not in core
 
 
-def test_judge_path_does_not_import_triangle():
-    import re, phlasma.cad.judge as J
-    assert not re.search(r"^\s*import triangle", open(J.__file__).read(), re.M)
+def test_nothing_imports_triangle():
+    import re, glob
+    root = os.path.join(os.path.dirname(__file__), "..", "phlasma")
+    bad = [f for f in glob.glob(root + "/**/*.py", recursive=True) if re.search(r"^\s*(import triangle|from triangle)", open(f).read(), re.M)]
+    assert not bad
 
 
 def test_mesher_covers_polygon_with_holes():
