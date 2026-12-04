@@ -122,3 +122,46 @@ def test_demo_path(tmp_path):
 
 def test_cli_version(capsys):
     assert cli(["--version"]) == 0 and "phlasma 0.2" in capsys.readouterr().out
+
+
+def _req(port, method, path, tok=None, body=None):
+    import urllib.request, urllib.error
+    r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
+                               headers={"Authorization": f"Bearer {tok}"} if tok else {})
+    try:
+        with urllib.request.urlopen(r) as x:
+            return x.status, x.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def test_registry_service(tmp_path):
+    import threading
+    from phlasma.assure.service import make_server
+    srv, store = make_server(str(tmp_path), port=0)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        eng, view, adm = store.add_user("e", "engineer"), store.add_user("v", "viewer"), store.add_user("a", "admin")
+        assert "token_sha256" in open(tmp_path / "users.json").read() and eng not in open(tmp_path / "users.json").read()
+        a = S.seal(REC); b = S.seal(REC, prev_digest=a["seal"]["digest"])
+        assert _req(port, "GET", "/healthz")[0] == 200
+        assert _req(port, "GET", "/v1/records")[0] == 401 and _req(port, "GET", "/v1/records", "wrong")[0] == 401
+        assert _req(port, "POST", "/v1/records", view, a)[0] == 403
+        assert _req(port, "POST", "/v1/records", eng, a)[0] == 201 and _req(port, "POST", "/v1/records", eng, a)[0] == 200
+        assert _req(port, "POST", "/v1/records", eng, b)[0] == 201
+        bad = copy.deepcopy(a); bad["requirements"][1]["status"] = "verified_simulated"
+        assert _req(port, "POST", "/v1/records", eng, bad)[0] == 422
+        assert _req(port, "POST", "/v1/records", eng, REC)[0] == 400          # unsealed
+        code, txt = _req(port, "GET", "/v1/records", view)
+        assert code == 200 and len(json.loads(txt)) == 2
+        code, txt = _req(port, "GET", f"/v1/records/{b['seal']['digest']}/verify", view)
+        assert code == 200 and json.loads(txt)["accepted"]
+        assert "Evidence record" in _req(port, "GET", f"/v1/records/{a['seal']['digest']}/report", view)[1]
+        chain = json.loads(_req(port, "GET", "/v1/designs/t", view)[1])
+        assert [c["digest"] for c in chain] == [a["seal"]["digest"], b["seal"]["digest"]]
+        assert _req(port, "GET", "/v1/audit", eng)[0] == 403
+        assert any(r["code"] == 401 for r in json.loads(_req(port, "GET", "/v1/audit", adm)[1]))
+        assert _req(port, "GET", "/v1/records/../../etc/passwd", view)[0] == 404
+    finally:
+        srv.shutdown()

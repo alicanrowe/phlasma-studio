@@ -31,6 +31,6 @@ clean sheet. Real design: `phlasma cad evidence examples/mech/stinger_r13.eviden
 ## Other docs
 [GAP_AUDIT.md](GAP_AUDIT.md) what a defense buyer needs and where we are · [AIRGAP.md](AIRGAP.md) on-prem / air-gapped install ·
 [LICENSING.md](LICENSING.md) what can be sold · [COMPLIANCE.md](COMPLIANCE.md) export control and CMMC basics ·
-[EVIDENCE.md](EVIDENCE.md) the record format.
+[EVIDENCE.md](EVIDENCE.md) the record format · [SERVICE.md](SERVICE.md) the multi-user registry.
 
 PHLASMA is independent software. It is not affiliated with, endorsed by, or built for any named company.

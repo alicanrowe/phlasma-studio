@@ -43,13 +43,16 @@ def verify(rec, base=".", prev=None, expected_public_key=None, rerun=False, requ
     add((rec.get("solver_benchmarks") or {}).get("pass_") is True, "solver benchmarks (textbook answers) passed when the record was made")
     tr = rec.get("traceability", {})
     changed, gone = [], []
-    for p, h in (tr.get("input_sha256") or {}).items():
+    if base is None:
+        add(True, "input hashes NOT re-checked here (the input files are not held by this machine); the customer re-checks them with the files")
+    for p, h in ((tr.get("input_sha256") or {}).items() if base is not None else []):
         fp = os.path.join(base, p)
         if not os.path.exists(fp):
             gone.append(p)
         elif S.hashlib.sha256(open(fp, "rb").read()).hexdigest() != h:
             changed.append(p)
-    add(not changed, "input files are unchanged since the record was made", rows=changed)
+    if base is not None:
+        add(not changed, "input files are unchanged since the record was made", rows=changed)
     if gone:
         add(False, "input files are present to re-hash", rows=gone)
     add(not tr.get("inputs_missing"), "no input listed in the job was missing when the record was made", rows=tr.get("inputs_missing"))
