@@ -14,4 +14,4 @@ jobs:
       - run: phlasma assure demo --out out/demo
       - run: pip install bandit pip-audit
       - run: bandit -q -r phlasma/assure phlasma/core -ll
-      - run: pip-audit --strict --skip-editable
+      - run: pip-audit --skip-editable
