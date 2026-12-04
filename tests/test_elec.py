@@ -155,3 +155,17 @@ def test_verbs_write_outputs(tmp_path):
     out = VERBS["build"](copy.deepcopy(DEMO), str(tmp_path), lambda *a, **k: None)
     assert os.path.exists(out["outputs"]["netlist"]) and "(export" in open(out["outputs"]["netlist"]).read()
     assert not out["metrics"]["failed"]
+
+
+def test_driver_fan_must_be_wired_and_run_by_config():
+    cfg = "[controller_fan f]\npin: PA8\nstepper: stepper_x\n"
+    job = copy.deepcopy(DEMO)
+    job["drivers"][0].update(run_current_a=1.6, klipper="stepper_x", cooled_by="F1")
+    warn = lambda res: [f for f in res["drivers"]["findings"] if f["level"] == "warn"]
+    assert warn(run(job, klipper_text=cfg))                       # no fan part at all
+    job["parts"].append({"ref": "F1", "type": "fan_24v_40mm", "typ_a": 0.1, "peak_a": 0.2})
+    job["nets"]["FAN_V"] = ["U1.FAN0+", "F1.+"]
+    job["nets"]["FAN_N"] = ["U1.FAN0-", "F1.-"]
+    assert not warn(run(job, klipper_text=cfg))                    # wired and run by controller_fan
+    assert warn(run(job, klipper_text=cfg.replace("PA8", "PA9")))  # config runs a different pin
+    assert not fails(run(job, klipper_text=cfg), "flyback")

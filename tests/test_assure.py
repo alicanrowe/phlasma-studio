@@ -1,0 +1,122 @@
+"""assure: seal / verify / markings / licences / demo path / the plate mesher that replaced Triangle."""
+import copy, json, os
+import numpy as np
+import pytest
+from shapely.geometry import Point, Polygon
+
+from phlasma.assure import licenses as L, markings as M, seal as S, verify as V
+from phlasma.cad.mesh2d import mesh_polygon
+from phlasma.core.cli import main as cli
+
+REC = {"design": {"name": "t", "revision": "A"}, "data_class": "x",
+       "requirements": [{"id": "R1", "text": "a", "status": "verified_simulated", "safety": {"p_pass": 1.0}},
+                        {"id": "R2", "text": "b", "status": "unverified", "result": {"why": "none"}}],
+       "counts": {"verified_simulated": 1, "verified_imported": 0, "failed": 0, "unverified": 1}, "status": "not_fully_verified",
+       "solver_benchmarks": {"pass_": True, "cases": []},
+       "traceability": {"input_sha256": {}, "inputs_missing": []}, "data_handling": {"declared_class": "public-unclassified", "marking_scan": {"findings": []}}}
+
+
+def ok(f):
+    return all(x["ok"] for x in f)
+
+
+def test_seal_roundtrip_and_tamper():
+    s = S.seal(REC, signer="t")
+    assert ok(V.verify(s))
+    t = copy.deepcopy(s); t["requirements"][1]["status"] = "verified_simulated"
+    assert not ok(V.verify(t))                                      # edited after sealing
+    t = copy.deepcopy(s); t["seal"]["sealed_at"] = "2020-01-01T00:00:00+0000"
+    assert not ok(V.verify(t))                                      # seal metadata is covered too
+
+
+def test_unsealed_is_rejected():
+    assert not ok(V.verify(REC))
+
+
+def test_status_must_follow_rows():
+    r = copy.deepcopy(REC); r["status"] = "verified"
+    assert not ok(V.verify(S.seal(r)))                              # sealed, but claims more than its rows say
+
+
+def test_chain_link():
+    a = S.seal(REC)
+    b = S.seal(REC, prev_digest=a["seal"]["digest"])
+    assert ok(V.verify(b, prev=a))
+    assert not ok(V.verify(S.seal(REC, prev_digest="0" * 64), prev=a))
+
+
+def test_input_change_detected(tmp_path):
+    p = tmp_path / "in.txt"; p.write_text("one")
+    import hashlib
+    r = copy.deepcopy(REC); r["traceability"]["input_sha256"] = {"in.txt": hashlib.sha256(b"one").hexdigest()}
+    s = S.seal(r)
+    assert ok(V.verify(s, str(tmp_path)))
+    p.write_text("two")
+    assert not ok(V.verify(s, str(tmp_path)))
+
+
+def test_signature(tmp_path):
+    pytest.importorskip("cryptography")
+    pub = S.new_keypair(str(tmp_path / "k.pem"))
+    s = S.seal(REC, key_path=str(tmp_path / "k.pem"))
+    assert ok(V.verify(s, expected_public_key=pub))
+    assert not ok(V.verify(s, expected_public_key="00" * 32))
+    s["seal"]["signature"] = "00" * 64
+    assert not ok(V.verify(s))
+
+
+@pytest.mark.parametrize("text,kind", [("DISTRIBUTION STATEMENT C", "export control"), ("this is ITAR data", "export control"), ("CUI//SP-CTI", "CUI"),
+                                       ("SECRET//NOFORN", "classified"), ("FOR OFFICIAL USE ONLY", "proprietary")])
+def test_markings_found(text, kind):
+    assert any(h["kind"] == kind for h in M.scan_text(text))
+
+
+def test_markings_not_triggered_by_plain_text():
+    assert not M.scan_text("a 6061 bracket, 200 N load, circuit of 24 V; secret sauce is not a marking")
+
+
+def test_marking_blocks_record(tmp_path):
+    r = copy.deepcopy(REC); r["data_handling"]["marking_scan"]["findings"] = [{"file": "x", "kind": "CUI", "match": "CUI//"}]
+    assert not ok(V.verify(S.seal(r)))
+
+
+def test_licence_audit_blocks_triangle_and_gpl():
+    assert L.classify("GNU General Public License v3 (GPLv3)") == "block"
+    assert L.classify("MIT License") == "ok" and L.classify("LGPL-3.0") == "review" and L.classify("UNKNOWN") == "review"
+    rows = {r["name"].lower(): r["verdict"] for r in L.audit(["triangle"])}
+    if "triangle" in rows:
+        assert rows["triangle"] == "block"
+
+
+def test_core_dependencies_have_no_blocked_licence():
+    import tomllib
+    pp = tomllib.load(open(os.path.join(os.path.dirname(__file__), "..", "pyproject.toml"), "rb"))["project"]
+    core = [d.split(">")[0].split("=")[0].split("[")[0] for d in pp["dependencies"]]
+    assert not [r for r in L.audit(core) if r["verdict"] == "block"]
+    assert "triangle" not in core and "bpy" not in core
+
+
+def test_judge_path_does_not_import_triangle():
+    import re, phlasma.cad.judge as J
+    assert not re.search(r"^\s*import triangle", open(J.__file__).read(), re.M)
+
+
+def test_mesher_covers_polygon_with_holes():
+    poly = Polygon([(0, 0), (100, 0), (100, 80), (0, 80)]).difference(Point(30, 40).buffer(10)).difference(Point(70, 20).buffer(5))
+    P, T = mesh_polygon(poly, 2.0)
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
+    assert abs(area.sum() - poly.area) < 0.005 * poly.area and len(P) > 1000
+
+
+def test_demo_path(tmp_path):
+    from phlasma.assure.verbs import demo
+    from phlasma.core.jobs import run_verb
+    r = run_verb("assure", "demo", demo, None, str(tmp_path), echo=False)
+    assert r["status"] == "ok", r
+    assert r["metrics"]["steps"]["tampered_copy_rejected"] and r["metrics"]["design_status"] == "not_fully_verified"
+    assert os.path.exists(tmp_path / "4_report" / "report.html")
+
+
+def test_cli_version(capsys):
+    assert cli(["--version"]) == 0 and "phlasma 0.2" in capsys.readouterr().out

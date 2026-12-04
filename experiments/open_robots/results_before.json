@@ -1,0 +1,308 @@
+[
+ {
+  "id": "parol6_rated",
+  "robot": "parol6",
+  "payload_kg": 0.5,
+  "joints": [
+   "J2",
+   "J3"
+  ],
+  "expect": "pass",
+  "kind": "ground_truth",
+  "why": "0.5 kg at full reach is the published rating",
+  "verdict": "pass",
+  "match": true,
+  "joints_report": {
+   "parol6.J2": {
+    "pass_": true,
+    "p_pass": 0.9925,
+    "margin_median": 1.97,
+    "margin_p1": 1.02,
+    "peak_torque_nm": 5.0276,
+    "available_nm": 9.945,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   },
+   "parol6.J3": {
+    "pass_": true,
+    "p_pass": 1.0,
+    "margin_median": 2.58,
+    "margin_p1": 1.34,
+    "peak_torque_nm": 2.4084,
+    "available_nm": 6.2292,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "parol6_double",
+  "robot": "parol6",
+  "payload_kg": 1.0,
+  "joints": [
+   "J2",
+   "J3"
+  ],
+  "expect": "fail",
+  "kind": "ground_truth",
+  "why": "docs: over the limit loses steps; 1 kg is only rated near the base, not at full reach",
+  "verdict": "fail",
+  "match": true,
+  "joints_report": {
+   "parol6.J2": {
+    "pass_": false,
+    "p_pass": 0.8568,
+    "margin_median": 1.43,
+    "margin_p1": 0.74,
+    "peak_torque_nm": 6.9161,
+    "available_nm": 9.945,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   },
+   "parol6.J3": {
+    "pass_": false,
+    "p_pass": 0.979,
+    "margin_median": 1.82,
+    "margin_p1": 0.94,
+    "peak_torque_nm": 3.4139,
+    "available_nm": 6.2292,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "ar4_rated",
+  "robot": "ar4",
+  "payload_kg": 1.9,
+  "joints": [
+   "J2"
+  ],
+  "expect": "pass",
+  "kind": "ground_truth",
+  "why": "1.9 kg is the published payload",
+  "verdict": "fail",
+  "match": false,
+  "joints_report": {
+   "ar4.J2": {
+    "pass_": false,
+    "p_pass": 0.904,
+    "margin_median": 1.52,
+    "margin_p1": 0.79,
+    "peak_torque_nm": 16.417,
+    "available_nm": 25.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "ar4_double",
+  "robot": "ar4",
+  "payload_kg": 4.2,
+  "joints": [
+   "J2"
+  ],
+  "expect": "fail",
+  "kind": "ground_truth",
+  "why": "the J2 gearbox is rated 25 N.m maximum permissible; 2.2x the payload exceeds it",
+  "verdict": "fail",
+  "match": true,
+  "joints_report": {
+   "ar4.J2": {
+    "pass_": false,
+    "p_pass": 0.3488,
+    "margin_median": 0.86,
+    "margin_p1": 0.44,
+    "peak_torque_nm": 29.1651,
+    "available_nm": 25.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "so101_7v4_bare",
+  "robot": "so101",
+  "payload_kg": 0.0,
+  "joints": [
+   "shoulder_lift_7V4"
+  ],
+  "expect": "pass",
+  "kind": "ground_truth",
+  "why": "README: the 7.4 V servo was sufficient; the arm is used stretched out",
+  "verdict": "fail",
+  "match": false,
+  "joints_report": {
+   "so101.shoulder_lift_7V4": {
+    "pass_": false,
+    "p_pass": 0.9842,
+    "margin_median": 1.6,
+    "margin_p1": 0.97,
+    "peak_torque_nm": 0.8072,
+    "available_nm": 1.2945,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "so101_7v4_300g",
+  "robot": "so101",
+  "payload_kg": 0.3,
+  "joints": [
+   "shoulder_lift_7V4"
+  ],
+  "expect": "fail",
+  "kind": "prediction",
+  "why": "no published payload; servo overload protection expected to trip",
+  "verdict": "fail",
+  "match": true,
+  "joints_report": {
+   "so101.shoulder_lift_7V4": {
+    "pass_": false,
+    "p_pass": 0.0907,
+    "margin_median": 0.64,
+    "margin_p1": 0.39,
+    "peak_torque_nm": 2.0139,
+    "available_nm": 1.2945,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "so101_12v_300g",
+  "robot": "so101",
+  "payload_kg": 0.3,
+  "joints": [
+   "shoulder_lift_12V"
+  ],
+  "expect": "pass",
+  "kind": "prediction",
+  "why": "README offers 12 V for more power",
+  "verdict": "fail",
+  "match": false,
+  "joints_report": {
+   "so101.shoulder_lift_12V": {
+    "pass_": false,
+    "p_pass": 0.7225,
+    "margin_median": 1.17,
+    "margin_p1": 0.71,
+    "peak_torque_nm": 2.0139,
+    "available_nm": 2.3536,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "omx_rated",
+  "robot": "omx",
+  "payload_kg": 0.5,
+  "joints": [
+   "joint2"
+  ],
+  "expect": "pass",
+  "kind": "ground_truth",
+  "why": "500 g is the published payload",
+  "verdict": "fail",
+  "match": false,
+  "joints_report": {
+   "omx.joint2": {
+    "pass_": false,
+    "p_pass": 0.9633,
+    "margin_median": 1.6,
+    "margin_p1": 0.91,
+    "peak_torque_nm": 2.5506,
+    "available_nm": 4.1,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "omx_double",
+  "robot": "omx",
+  "payload_kg": 1.0,
+  "joints": [
+   "joint2"
+  ],
+  "expect": "fail",
+  "kind": "ground_truth",
+  "why": "2x the published payload at full reach exceeds the XM430 stall torque",
+  "verdict": "fail",
+  "match": true,
+  "joints_report": {
+   "omx.joint2": {
+    "pass_": false,
+    "p_pass": 0.4223,
+    "margin_median": 0.94,
+    "margin_p1": 0.53,
+    "peak_torque_nm": 4.3655,
+    "available_nm": 4.1,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ },
+ {
+  "id": "openarm_nominal",
+  "robot": "openarm",
+  "payload_kg": 4.1,
+  "joints": [
+   "shoulder_J2"
+  ],
+  "expect": "pass",
+  "kind": "ground_truth",
+  "why": "4.1 kg nominal, held 1 minute in the worst posture, is the published rating",
+  "verdict": "fail",
+  "match": false,
+  "joints_report": {
+   "openarm.shoulder_J2": {
+    "pass_": false,
+    "p_pass": 0.1552,
+    "margin_median": 0.61,
+    "margin_p1": 0.31,
+    "peak_torque_nm": 32.9616,
+    "available_nm": 20.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   }
+  },
+  "solver_benchmarks_ok": true
+ }
+]

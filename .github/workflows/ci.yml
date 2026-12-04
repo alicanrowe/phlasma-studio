@@ -1,0 +1,14 @@
+name: ci
+on: [pull_request, push]
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -e ".[cad,sign,dev]"
+      - run: python -m pytest tests/test_assure.py tests/test_judge.py tests/test_drive.py tests/test_elec.py tests/test_buildable.py tests/test_cad.py tests/test_assemble.py tests/test_mech.py tests/test_thermal_hold.py -q
+      - run: phlasma assure doctor --out out/doctor
+      - run: phlasma assure licenses --out out/lic
+      - run: phlasma assure demo --out out/demo

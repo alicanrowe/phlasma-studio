@@ -90,3 +90,66 @@ def structure(job, out, log, **opts):
 
 
 VERBS = {"garment": garment, "structure": structure}
+
+
+def coat(job, out, log, **opts):
+    """Cut a coat from a body mesh, flatten every panel, close the seams by gradient, report seam error and stretch.
+    job: {"body": "x.npz", "hem_z": 0.9, "ease": 0.03, "sleeve_len": 0.5, "limits": {...}}"""
+    from . import bodypanels as bp
+    V, F, J = bp.load(os.path.join(job.get("_dir", "."), job["body"]))
+    kw = {k: job[k] for k in ("hem_z", "sleeve_len", "ease", "sleeve_ease", "arm_radius", "armhole_in", "smooth", "torso_cuts_x", "yoke_z", "sleeve_split") if k in job}
+    Vs, lab = bp.coat_labels(V, F, J, **kw)
+    lab = bp.largest_component(F, lab)
+    panels, seam_edges = bp.split(Vs, F, lab)
+    pidx = {p["name"]: i for i, p in enumerate(panels)}
+    lim = dict(seam_mm=3.0, strain=0.03); lim.update(job.get("limits", {}))
+    for p in panels:
+        p["uv"] = fl.arap(p["V"] * 1000, p["F"], fl.lscm(p["V"] * 1000, p["F"]), iters=opts.get("arap_iters", 30))
+        p["V"] = p["V"] * 1000.0
+    seams, group = [], []
+    for (a, b), edges in seam_edges.items():
+        for u, v in edges:
+            seams.append((pidx[a], [panels[pidx[a]]["loc"][u], panels[pidx[a]]["loc"][v]],
+                          pidx[b], [panels[pidx[b]]["loc"][u], panels[pidx[b]]["loc"][v]]))
+            group.append(f"{a}|{b}")
+    L = sf.Layout(panels, seams)
+    group = np.array(group)
+
+    def seam_err(uv):
+        a = np.linalg.norm(uv[L.S[:, 0]] - uv[L.S[:, 1]], axis=1); b = np.linalg.norm(uv[L.S[:, 2]] - uv[L.S[:, 3]], axis=1)
+        return {g: float(abs(a[group == g].sum() - b[group == g].sum())) for g in sorted(set(group))}
+    eb = seam_err(L.uv0)
+    before = np.concatenate([fl.distortion(p["V"], p["F"], p["uv"])["strain"] for p in panels])
+    res = L.optimise(w_seam=job.get("w_seam", 50.0), iters=job.get("iters", 500), device=opts.get("device"))
+    ea = seam_err(L.uv)
+    uvs = L.per_panel(L.uv)
+    dist = [fl.distortion(p["V"], p["F"], u) for p, u in zip(panels, uvs)]
+    after = np.concatenate([d["strain"] for d in dist])
+    seam_len = {g: float(np.linalg.norm(L.V[L.S[group == g, 0]] - L.V[L.S[group == g, 1]], axis=1).sum()) for g in sorted(set(group))}
+    m = dict(panels=len(panels), seam_err_mm_before=max(eb.values()), seam_err_mm_after=max(ea.values()),
+             strain_p95_before=float(np.percentile(before, 95)), strain_p95_after=float(np.percentile(after, 95)),
+             strain_max_after=float(after.max()), flipped=int(sum(d["flipped"] for d in dist)),
+             seams={g: dict(length_mm=round(seam_len[g], 1), err_before_mm=round(eb[g], 2), err_after_mm=round(ea[g], 2)) for g in ea},
+             per_panel={p["name"]: dict(strain_p95=round(d["strain_p95"], 4), strain_max=round(d["strain_max"], 4)) for p, d in zip(panels, dist)}, **res)
+    checks = {"seams_closed": {"pass": m["seam_err_mm_after"] < lim["seam_mm"], "max_mm": round(m["seam_err_mm_after"], 2)},
+              "stretch": {"pass": m["strain_p95_after"] < lim["strain"], "p95_pct": round(100 * m["strain_p95_after"], 2)},
+              "no_flipped_triangles": {"pass": m["flipped"] == 0}}
+    os.makedirs(out, exist_ok=True)
+    viz.panels_strain(os.path.join(out, "strain_after.png"), panels, uvs, vmax=0.09)
+    viz.panels_strain(os.path.join(out, "strain_before.png"), panels, [p["uv"] for p in panels], vmax=0.09)
+    outlines = {}
+    for p, u in zip(panels, uvs):
+        loop = max(fl.boundary_loops(p["F"]), key=len)
+        outlines[p["name"]] = dict(outline_mm=np.round(u[loop], 2).tolist(), vertex_ids=[int(p["vid"][i]) for i in loop],
+                                   centroid_3d_mm=np.round(p["V"].mean(0), 1).tolist())
+    with open(os.path.join(out, "coat_panels.json"), "w") as f:
+        json.dump(dict(units="mm", note="flat outlines (counter-clockwise, outside of the shell up) with the body-mesh vertex id of every point; "
+                       "seams are the mesh edges shared by two panels (see run.json seams).", panels=outlines), f)
+    runlog.record(_dataset(job, out), "coat_flatten", dict(body=os.path.basename(job["body"]), **kw, limits=lim),
+                  design=dict(panels=len(panels)), forward=m, passed=all(c["pass"] for c in checks.values()),
+                  files=dict(run=out), note="surrogate (strain + seam length on flat mesh), not a drape")
+    log("coat_designed", **{k: v for k, v in m.items() if not isinstance(v, dict)})
+    return dict(metrics=m, checks=checks, outputs=dict(panels="coat_panels.json", before="strain_before.png", after="strain_after.png"))
+
+
+VERBS["coat"] = coat
