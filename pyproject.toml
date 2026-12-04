@@ -17,6 +17,7 @@ vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
 dev = ["pytest"]
+optimize = ["optuna", "cmaes"]
 
 [project.scripts]
 phlasma = "phlasma.core.cli:main"
