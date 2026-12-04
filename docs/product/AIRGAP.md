@@ -14,8 +14,8 @@ python tools/airgap_bundle.py --out bundle --extras cad,sign
 installs with `--no-index --require-hashes` (a swapped file fails), then runs `phlasma assure doctor`.
 
 **Checked 4 Dec 2026:** the core bundle (26 files, ~90 MB, Linux x86-64, Python 3.13) installed into an empty venv with
-`--no-index --require-hashes`; `doctor`, `demo` and `licenses` all passed there. Not yet checked: Windows, macOS, the
-`cad` extra on a bare machine, GPU extras, the Dockerfile (no Docker on the build host).
+`--no-index --require-hashes`; `doctor`, `demo` and `licenses` all passed there. CI (`.github/workflows/portable.yml`, `tools/test_bundle.py`) repeats the build, offline install, doctor, demo and licence audit on Linux,
+Windows and macOS with Python 3.11 and 3.13; all six passed on 4 Dec. The Dockerfile builds from the bundle in CI and runs doctor and demo with `--network none` (passed 4 Dec). Not yet checked: the `cad` extra on a bare machine, GPU extras.
 
 **Docker:** `Dockerfile` builds from the same lock; build it on a connected host, `docker save` the image, `docker load` inside.
 Runs as a non-root user, no network needed, outputs go to a mounted `/work`.

@@ -1,6 +1,6 @@
 # On-prem image. Build on a connected host from the offline bundle, then `docker save` and `docker load` inside.
 #   python tools/airgap_bundle.py --out bundle --extras cad,sign && docker build -t phlasma:0.2 .
-# Not yet built or tested (no Docker on the build host).
+# CI (.github/workflows/docker.yml) builds this and runs doctor and demo with --network none.
 FROM python:3.13-slim
 RUN useradd -m -u 10001 phlasma
 COPY bundle/wheelhouse /opt/wheelhouse
