@@ -3,7 +3,13 @@ import json, os, time
 import numpy as np
 
 from phlasma.core.jobs import BadJob
-from . import model as M, checks as C, export as X, preview as P
+try:
+    from . import model as M, checks as C, export as X, preview as P
+except ImportError as _e:  # core install (no build123d): evidence / judge / drive verbs still work, the geometry verbs say what is missing
+    class _Missing:
+        def __getattr__(self, name):
+            raise ImportError(f"this verb needs the CAD extra: pip install 'phlasma-studio[cad]' ({_e})")
+    M = C = X = P = _Missing()
 
 DEFAULT_EXPORTS = ["step", "stl", "glb", "dxf", "cnc", "cutlist", "preview"]
 
@@ -150,4 +156,129 @@ def schema(job, out, log, **opts):
     return {"outputs": {"schema": f}, "checks": {}, "metrics": {}}
 
 
-VERBS = {"build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+
+def _load_mech(job, set_):
+    import importlib.util
+    path = job.get("model")
+    if not path:
+        raise BadJob("job needs 'model': a Python file with build(p) -> Mech (see examples/mech/stinger_geneva.py)")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"model not found: {path}")
+    spec = importlib.util.spec_from_file_location("mech_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    p = dict(getattr(mod, "PARAMS", {}))
+    p.update(job.get("set", {}))
+    p.update(set_ or {})
+    return mod.build(p)
+
+
+def mech(job, out, log, **opts):
+    """assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable.
+    job: {"model": "x.py" (build(p) -> Mech), "set": {param: value}, "n": 72 (sweep poses), "step": true, "poses": true}"""
+    m = _load_mech(job, opts.get("set"))
+    rep = m.check(out=out, n=int(job.get("n", 72)), log=lambda *a, **k: log(a[0] if a else "mech", **k))
+    outs = {"report": os.path.join(out, "mech_report.json")}
+    if job.get("poses", True):
+        outs["poses"] = os.path.join(out, "poses.json")
+        m.export_poses(outs["poses"], m.frames(n=int(job.get("frames", 120))))
+    if job.get("step", False):
+        outs["step"] = os.path.join(out, f"{m.name}.step")
+        m.export_step(outs["step"])
+    return {"outputs": outs, "checks": {k: v for k, v in rep["checks"].items()},
+            "metrics": {"parts": rep["parts"], "joints": rep["joints"], "ready": rep["ready"], "failed": rep["failed"], "seconds": rep["seconds"]}}
+
+
+def render_mech(job, out, log, **opts):
+    """render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only).
+    job: {"model", "set", "frames": 120, "size": [1280, 720], "spp": 64, "fps": 30, "hide": ["disc*"], "target": [x,y,z], "height": mm,
+          "azimuth": 38, "orbit": 40, "elevation": 22, "accent": ["crank"], "still": null}"""
+    from . import mech_render
+    m = _load_mech(job, opts.get("set"))
+    r = mech_render.render(m, out, n=int(job.get("frames", 120)), size=tuple(job.get("size", (1280, 720))), spp=int(job.get("spp", 64)),
+                           fps=int(job.get("fps", 30)), hide=tuple(job.get("hide", ())), accent=tuple(job.get("accent", ("crank", "pin"))),
+                           azimuth=float(job.get("azimuth", 38)), orbit=float(job.get("orbit", 40)), elevation=float(job.get("elevation", 22)),
+                           target=job.get("target"), height=job.get("height"), still=job.get("still"), device=job.get("device"),
+                           name=job.get("name", "clip"), log=lambda s: log("render", msg=s))
+    return {"outputs": {k: v for k, v in r.items() if k in ("mp4", "dir")}, "checks": {}, "metrics": {"frames": r["frames"]}}
+
+
+def buildable(job, out, log, **opts):
+    """will a shop accept these files and will the parts survive: walls, stock, counterbores, units, vendors.
+    job: {"flat": [{"file": "a.dxf", "material": "6061", "stock_in": 0.25, "step": "a.step"}], "machined": [{"file": "b.step", "material": "6061"}],
+    "drives": [{"name": "index", "holding_nm": 0.59, "rated_a": 2.0, "run_a": 1.0, "need_nm": 0.55}]}"""
+    from . import buildable as B
+    rep = B.check(job, base=job.get("_dir", "."))
+    path = os.path.join(out, "buildable_report.json")
+    with open(path, "w") as f:
+        json.dump(rep, f, indent=1)
+    return {"outputs": {"report": path}, "checks": {"ready": {"pass": rep["ready"], "failed": rep["failed"]}},
+            "metrics": {"flat": len(rep["flat"]), "machined": len(rep["machined"]), "drives": len(rep["drives"])}}
+
+
+def judge(job, out, log, **opts):
+    """physics is the judge: simulated verdicts decide pass/fail, the old rules only warn (see judge.py).
+    job: {"drives": [{"name", "holding_nm", "rated_a", "run_a", "need_nm" | "move": {...}}],
+          "plates": [{"name", "dxf", "material", "stock_in", "supports": [...], "loads": [...]}], "calibration": "path.json"}"""
+    from . import judge as Jg, buildable as B
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    base = job.get("_dir", ".")
+    from . import benchmarks as Bm
+    bench = Bm.run()                      # a solver that misses a textbook answer cannot judge anything
+    rep = Jg.judge(job, base, cal)
+    rep["benchmarks"] = bench
+    legacy = B.check({k: v for k, v in job.items() if k in ("flat", "machined", "drives")}, base=base) if any(k in job for k in ("flat", "machined", "drives")) else None
+    rep["legacy_rules"] = None if legacy is None else {"ready": legacy["ready"], "failed": legacy["failed"], "role": "warnings only, not used for the verdict"}
+    path = os.path.join(out, "judge_report.json")
+    with open(path, "w") as f:
+        json.dump(rep, f, indent=1, default=float)
+    checks = {"solver_benchmarks": {"pass": all(b["pass"] for b in bench), "cases": {b["name"]: round(b["error"], 4) for b in bench}}}
+    checks |= {k: {"pass": v["pass_"], "p_pass": v["p_pass"], "margin_median": v["margin_median"],
+                  "assumed_not_measured": v["assumed_not_measured"]} for k, v in rep["verdicts"].items()}
+    try:                                  # every verdict is a labelled row for the model that will learn to predict it
+        from phlasma.design import runlog
+        for k, v in rep["verdicts"].items():
+            src = next((x for x in job.get("drives", []) + job.get("plates", []) if x.get("name") == k), {})
+            runlog.record(job.get("dataset") or os.path.join(os.path.dirname(os.path.abspath(out)), "design_runs.jsonl"), "physics_judge",
+                          {kk: vv for kk, vv in src.items() if kk != "field"}, forward={kk: vv for kk, vv in v.items() if kk != "field"}, passed=v["pass_"],
+                          files=dict(run=out), note="solver verdict; real-world result to be attached with runlog.attach_forward")
+    except Exception as e:                # logging never changes a verdict
+        log("runlog_failed", "warn", msg=repr(e))
+    return {"outputs": {"report": path}, "checks": checks, "metrics": {"warnings": rep["warnings"], "legacy_rules": rep["legacy_rules"]}}
+
+
+def calibrate(job, out, log, **opts):
+    """a real-world result disagrees with the simulator: move the parameter, do not add a rule.
+    job: {"param": "drive.need_error", "value": 0.4, "sd": 0.1, "note": "what was measured, how", "calibration": "path.json"}"""
+    from . import judge as Jg
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    before = dict(cal.p(job["param"]))
+    q = cal.update(job["param"], job["value"], job["sd"], job["note"])
+    return {"outputs": {}, "checks": {}, "metrics": {"param": job["param"], "mean": [before["mean"], q["mean"]], "sd": [before["sd"], q["sd"]]}}
+
+
+def evidence(job, out, log, **opts):
+    """one machine-readable evidence record for a design (requirements -> checks -> verdicts, benchmarks, calibration,
+    safety, gaps, traceability); see evidence.py. job: see evidence.py"""
+    from . import evidence as Ev, judge as Jg
+    cal = Jg.Calibration(os.path.join(job["_dir"], job["calibration"])) if job.get("calibration") else Jg.Calibration()
+    base = opts.get("base") or (os.path.join(job["_dir"], job["base"]) if job.get("base") else job.get("_dir", "."))
+    rec = Ev.build(job, base, cal)
+    path = os.path.join(out, "evidence_record.json")
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=1, default=float)
+    return {"outputs": {"record": path},
+            "checks": {"design_verified": {"pass": rec["status"] == "verified", "status": rec["status"], "counts": rec["counts"],
+                                           "unverified": [r["id"] for r in rec["requirements"] if r["status"] == "unverified"]},
+                       "solver_benchmarks": {"pass": rec["solver_benchmarks"]["pass_"]}},
+            "metrics": {"requirements": len(rec["requirements"]), "still_assumed": rec["calibration"]["still_assumed"]}}
+
+
+try:
+    from .assemble import assemble, render_assembly  # noqa: E402
+except ImportError:
+    assemble = render_assembly = None
+
+VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
