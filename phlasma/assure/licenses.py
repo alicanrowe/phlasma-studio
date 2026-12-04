@@ -69,7 +69,9 @@ def audit(roots):
     rows = []
     for n, d in sorted(closure(roots).items()):
         if d is None:
-            rows.append(dict(name=n, version=None, declared="not installed", verdict="unknown", note="not installed, so not audited"))
+            q = pol.get(n)
+            rows.append(dict(name=n, version=None, declared="not installed", verdict=q["verdict"] if q else "unknown",
+                             note=q["note"] if q else "not installed, so not audited"))
             continue
         dec = declared(d)
         v = classify(dec)
