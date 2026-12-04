@@ -11,7 +11,7 @@ dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "
 [project.optional-dependencies]
 cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
 sign = ["cryptography"]
-garment = ["warp-lang>=1.10", "scikit-image", "triangle", "imageio-ffmpeg"]  # triangle is NOT cleared for commercial sale: see docs/product/LICENSING.md
+garment = ["warp-lang>=1.10", "scikit-image"]
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]

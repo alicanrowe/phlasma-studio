@@ -63,3 +63,40 @@ def mesh_polygon(poly, h, min_angle_deg=12.0):
     remap = -np.ones(len(P), dtype=int)
     remap[used] = np.arange(len(used))
     return P[used], remap[T]
+
+
+def mesh_ring(B, h):
+    """Mesh the polygon whose boundary is the closed point list B exactly as given. Returns (V, F) with V[:len(B)] == B in the
+    same order (no points are added on the boundary), interior points on a hex lattice 0.6 h clear of it. Raises ValueError
+    if a boundary edge is not an edge of the triangulation (the outline is too jagged for h)."""
+    from shapely.geometry import Polygon
+    B = np.asarray(B, float)
+    nb = len(B)
+    poly = Polygon(B)
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    x0, y0, x1, y1 = poly.bounds
+    dy = h * np.sqrt(3) / 2
+    xs = np.arange(x0, x1 + h, h)
+    ys = np.arange(y0, y1 + dy, dy)
+    G = np.array([(x + (h / 2 if i % 2 else 0.0), y) for i, y in enumerate(ys) for x in xs])
+    inner = poly.buffer(-0.6 * h)
+    G = G[shapely.contains_xy(inner, G[:, 0], G[:, 1])] if not inner.is_empty else G[:0]
+    P = np.vstack([B, G])
+    T = Delaunay(P).simplices
+    c = P[T].mean(axis=1)
+    T = T[shapely.contains_xy(poly.buffer(1e-9 * max(1.0, h)), c[:, 0], c[:, 1])]
+    a, b, cc = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (cc[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (cc[:, 0] - a[:, 0]))
+    T = T[area > 1e-12]
+    edges = {tuple(sorted(e)) for t in T for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
+    miss = [i for i in range(nb) if tuple(sorted((i, (i + 1) % nb))) not in edges and np.linalg.norm(B[i] - B[(i + 1) % nb]) > 1e-12]
+    if miss:
+        raise ValueError(f"{len(miss)} boundary edges are not in the mesh (first at vertex {miss[0]}); outline too jagged for h={h}")
+    tri_area = 0.5 * np.abs((P[T[:, 1], 0] - P[T[:, 0], 0]) * (P[T[:, 2], 1] - P[T[:, 0], 1]) - (P[T[:, 1], 1] - P[T[:, 0], 1]) * (P[T[:, 2], 0] - P[T[:, 0], 0]))
+    if abs(tri_area.sum() - poly.area) > 0.005 * poly.area:
+        raise ValueError(f"mesh covers {tri_area.sum():.3f} of {poly.area:.3f}")
+    used = np.union1d(np.unique(T), np.arange(nb))
+    remap = -np.ones(len(P), dtype=int)
+    remap[used] = np.arange(len(used))
+    return P[used], remap[T]

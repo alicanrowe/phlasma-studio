@@ -8,7 +8,7 @@ cloud account or telemetry. Install it from a folder.
 python tools/airgap_bundle.py --out bundle --extras cad,sign
 ```
 `bundle/` holds `wheelhouse/` (our wheel plus every dependency), `requirements.lock` (exact versions with SHA-256 hashes),
-`MANIFEST.json`, `install_offline.sh` and `.ps1`. The tool refuses extras that carry a blocked licence (`garment`, `render`).
+`MANIFEST.json`, `install_offline.sh` and `.ps1`. The tool refuses extras that carry a blocked licence (`render`).
 
 **Carry it across** (approved media, per your transfer rules). **On the target:** `sh install_offline.sh`. It makes a venv,
 installs with `--no-index --require-hashes` (a swapped file fails), then runs `phlasma assure doctor`.
