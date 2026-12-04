@@ -3,7 +3,7 @@ import argparse, importlib, json, sys
 
 from .jobs import EXIT, run_verb
 
-MODULES = ("garment", "vfx", "cad", "render", "elec", "design")
+MODULES = ("garment", "vfx", "cad", "render", "elec", "design", "assure")
 
 
 def verbs(module):
@@ -21,6 +21,10 @@ def main(argv=None):
             except Exception as e:  # module not built yet
                 out[m] = f"unavailable: {e!r}"
         print(json.dumps(out, indent=1))
+        return 0
+    if argv[0] in ("--version", "version"):
+        from .. import __version__
+        print(f"phlasma {__version__}")
         return 0
     if argv[0] == "mcp":
         from .mcp import serve

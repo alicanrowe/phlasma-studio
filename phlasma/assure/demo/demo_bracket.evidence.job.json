@@ -1,0 +1,88 @@
+{
+ "design": {
+  "name": "Demo bracket",
+  "revision": "A",
+  "date": "2026-12-04",
+  "note": "synthetic example for the demo path: not a real design, nothing built or tested"
+ },
+ "data_class": "public-unclassified",
+ "provenance": {
+  "demo_bracket.dxf": {
+   "source": "drawn by hand for this example",
+   "license": "Apache-2.0 (same as this repository)"
+  }
+ },
+ "inputs": [
+  "demo_bracket.dxf"
+ ],
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "Bracket plate carries a 200 N tip load at the free end without yielding",
+   "source": "example requirement",
+   "verify": {
+    "kind": "plate",
+    "plate": {
+     "dxf": "demo_bracket.dxf",
+     "stock_in": 0.25,
+     "material": "6061",
+     "supports": [
+      {
+       "edge": "x_min"
+      }
+     ],
+     "loads": [
+      {
+       "at": [
+        100,
+        30
+       ],
+       "r": 3,
+       "force": [
+        0,
+        -200
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "R2",
+   "text": "Actuator motor delivers the torque the move needs",
+   "source": "example datasheet number",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "demo_motor",
+     "holding_nm": 1.68,
+     "rated_a": 1.68,
+     "run_a": 1.2,
+     "need_nm": 0.45
+    }
+   }
+  },
+  {
+   "id": "R3",
+   "text": "Mass under 0.5 kg",
+   "source": "example CAD report",
+   "verify": {
+    "kind": "imported",
+    "value": 0.31,
+    "limit": 0.5,
+    "op": "<=",
+    "unit": "kg",
+    "from": "example CAD mass report (not re-run)"
+   }
+  },
+  {
+   "id": "R4",
+   "text": "Survives a 1 m drop onto concrete",
+   "source": "example requirement",
+   "verify": {
+    "kind": "none",
+    "why": "no drop test or impact simulation exists yet"
+   }
+  }
+ ]
+}

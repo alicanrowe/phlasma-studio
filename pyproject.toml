@@ -1,19 +1,30 @@
 [project]
 name = "phlasma-studio"
-version = "0.1.0"
-description = "Agent-first garment, VFX and CAD suite (clean-room, open-source stack)"
+version = "0.2.0"
+description = "Design tool for robots and platforms: physics-judged designs with a sealed, verifiable evidence record per design"
+readme = "README.md"
+license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "warp-lang>=1.10", "triangle", "trimesh", "rtree", "scikit-image", "shapely", "pillow", "jsonschema", "imageio-ffmpeg"]
+# core = the evidence / judge / assure path: no non-commercial or copyleft dependency, runs fully offline
+dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx"]
 
 [project.optional-dependencies]
-render = ["bpy"]
+cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
+sign = ["cryptography"]
+garment = ["warp-lang>=1.10", "scikit-image", "triangle", "imageio-ffmpeg"]  # triangle is NOT cleared for commercial sale: see docs/product/LICENSING.md
+render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
-midi = ["python-rtmidi"]  # hardware MIDI ports; no Windows wheel for Python 3.13, so optional
-cad = ["build123d", "manifold3d", "ezdxf", "numba", "fast-simplification", "rtree"]
+midi = ["python-rtmidi"]
+dev = ["pytest"]
 
 [project.scripts]
 phlasma = "phlasma.core.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["phlasma*"]
+
+[tool.setuptools.package-data]
+"phlasma.assure" = ["license_policy.json", "demo/*"]
+"phlasma.cad" = ["*.json"]
+"phlasma.elec" = ["*.json"]

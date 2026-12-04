@@ -1,0 +1,45 @@
+{
+ "note": "Hand-checked overrides, only where package metadata is missing, wrong or misleading. Not legal advice; have counsel confirm before a sale. Checked 4 Dec 2026 against each project's own licence text.",
+ "packages": {
+  "triangle": {
+   "verdict": "block",
+   "note": "The PyPI wrapper is LGPL-3.0 but bundles J. R. Shewchuk's Triangle, whose licence forbids sale or inclusion in a commercial product without his written permission. Not used by the evidence, judge or CAD path (replaced by phlasma.cad.mesh2d). Only the garment module still uses it; do not ship that module commercially until it is replaced or licensed."
+  },
+  "bpy": {
+   "verdict": "block",
+   "note": "Blender as a Python module is GPL-3.0. Optional render extra only. Ship it as a separate user-installed program called over a process boundary, or not at all, after counsel signs off."
+  },
+  "imageio-ffmpeg": {
+   "verdict": "review",
+   "note": "Wrapper is BSD-2, but the ffmpeg binary it fetches or bundles is LGPL/GPL depending on the build. VFX extra only; swap for an LGPL-only ffmpeg build or leave it out of the commercial bundle."
+  },
+  "cadquery-ocp": {
+   "verdict": "review",
+   "note": "Wrapper is Apache-2.0; OpenCascade itself is LGPL-2.1 with the OCCT exception. Allowed for commercial use if the shared libraries stay replaceable (dynamic link) and the notice ships."
+  },
+  "ocp": {
+   "verdict": "review",
+   "note": "Same as cadquery-ocp (OpenCascade, LGPL-2.1 with exception)."
+  },
+  "wgpu": {
+   "verdict": "review",
+   "note": "wgpu-py is BSD-2; it downloads wgpu-native (Apache-2.0/MIT) binaries. VFX extra only."
+  },
+  "warp-lang": {
+   "verdict": "review",
+   "note": "Apache-2.0 source; the prebuilt CUDA binaries need the NVIDIA CUDA runtime, whose redistribution terms must be read for an air-gapped bundle."
+  },
+  "cadquery-ocp-novtk": {
+   "verdict": "review",
+   "note": "Wrapper is Apache-2.0; OpenCascade itself is LGPL-2.1 with the OCCT exception. Allowed for commercial use if the shared libraries stay replaceable (dynamic link) and the notice ships."
+  },
+  "cadquery-ocp-proxy": {
+   "verdict": "review",
+   "note": "Wrapper is Apache-2.0; OpenCascade itself is LGPL-2.1 with the OCCT exception. Allowed for commercial use if the shared libraries stay replaceable (dynamic link) and the notice ships."
+  },
+  "ocpsvg": {
+   "verdict": "review",
+   "note": "No licence declared in package metadata; confirm upstream (MIT per its repository at time of writing; verify) before shipping."
+  }
+ }
+}

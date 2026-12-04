@@ -129,26 +129,11 @@ def _solve_plate(poly, thickness_mm, material, supports, loads, h):
     import skfem as fem
     import pyamg
     import scipy.sparse as sp
-    import triangle as tr
+    from .mesh2d import mesh_polygon
     from skfem.models.elasticity import linear_elasticity
     m = MAT[material]
-    rings = [np.asarray(poly.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in poly.interiors]
-    V, seg, holes, k = [], [], [], 0
-    for ring in rings:
-        n_ = max(8, int(np.ceil(np.sum(np.linalg.norm(np.diff(np.vstack([ring, ring[:1]]), axis=0), axis=1)) / h)))
-        pts = np.vstack([ring, ring[:1]])
-        d_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
-        s = np.linspace(0, d_[-1], n_, endpoint=False)
-        P = np.c_[np.interp(s, d_, pts[:, 0]), np.interp(s, d_, pts[:, 1])]
-        V.append(P); seg += [[k + i, k + (i + 1) % n_] for i in range(n_)]; k += n_
-    for r in poly.interiors:
-        from shapely.geometry import Polygon as _P
-        holes.append(list(_P(r).representative_point().coords)[0])
-    spec = dict(vertices=np.vstack(V), segments=np.array(seg))
-    if holes:
-        spec["holes"] = np.array(holes)
-    T = tr.triangulate(spec, f"pq28a{h * h * 0.5:.4f}Q")
-    mesh = fem.MeshTri(T["vertices"].T, T["triangles"].T)
+    V, T = mesh_polygon(poly, h)
+    mesh = fem.MeshTri(V.T, T.T)
     basis = fem.Basis(mesh, fem.ElementVector(fem.ElementTriP1()))
     lam = m["E"] * m["nu"] / (1 - m["nu"] ** 2); mu = m["E"] / (2 * (1 + m["nu"]))
     K = fem.asm(linear_elasticity(lam, mu), basis) * thickness_mm

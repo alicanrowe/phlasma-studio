@@ -40,7 +40,7 @@ def _sha(path):
 
 def _versions():
     out = {}
-    for p in ("numpy", "scipy", "scikit-fem", "pyamg", "triangle", "shapely", "build123d", "warp-lang"):
+    for p in ("numpy", "scipy", "scikit-fem", "pyamg", "shapely", "build123d", "warp-lang"):
         try:
             out[p] = md.version(p)
         except md.PackageNotFoundError:
@@ -92,7 +92,12 @@ def build(job, base=".", calib=None):
     inputs = {p: _sha(os.path.join(base, p)) for p in job.get("inputs", []) if os.path.exists(os.path.join(base, p))}
     missing = [p for p in job.get("inputs", []) if not os.path.exists(os.path.join(base, p))]
     cal = {k: dict(mean=v["mean"], sd=v["sd"], unit=v["unit"], source=v["source"], observations=len(v["observations"]), what=v["what"]) for k, v in c.d["params"].items()}
-    return dict(schema=SCHEMA, design=job["design"], generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), status=status, counts=counts,
+    from ..assure import markings
+    found, skipped = markings.scan_files(list(inputs) , base)
+    dh = dict(declared_class=job.get("data_class", "undeclared"), provenance=job.get("provenance", {}),
+              marking_scan=dict(findings=found, not_scanned=skipped + missing,
+                                note="tripwire for classification / export-control / CUI markings in text inputs; not a legal review"))
+    return dict(schema=SCHEMA, design=job["design"], job={k: v for k, v in job.items() if not k.startswith("_")}, data_handling=dh, generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), status=status, counts=counts,
                 requirements=reqs,
                 solver_benchmarks=dict(pass_=all(b["pass"] for b in bench), cases=[{k: b[k] for k in ("name", "expected", "got", "error", "tol", "pass", "source")} for b in bench]),
                 calibration=dict(parameters=cal, still_assumed=sorted(k for k, v in cal.items() if v["source"] == "assumption"),
