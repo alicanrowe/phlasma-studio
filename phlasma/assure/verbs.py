@@ -193,15 +193,23 @@ def user_add(job, out, log, **opts):
     """job: {"dir": registry folder, "name": "ana", "role": "viewer|engineer|admin"} -> token (shown once, only its hash is stored)"""
     from .service import Store
     job = {**job, **opts}
-    tok = Store(job["dir"]).add_user(job["name"], job.get("role", "viewer"))
+    tok = Store(job["dir"]).add_user(job["name"], job.get("role", "viewer"), int(job.get("days", 90)))
     return {"outputs": {}, "metrics": {"name": job["name"], "role": job.get("role", "viewer"), "token": tok}}
+
+
+def user_revoke(job, out, log, **opts):
+    """job: {"dir": registry folder, "name": "ana"}: removes the user; their token stops working at once"""
+    from .service import Store
+    job = {**job, **opts}
+    Store(job["dir"]).revoke_user(job["name"])
+    return {"outputs": {}, "metrics": {"revoked": job["name"]}}
 
 
 def serve(job, out, log, **opts):
     """job: {"dir": registry folder, "host": "127.0.0.1", "port": 8443, "cert": pem, "key": pem}. Blocks until stopped."""
     from .service import make_server
     job = {**job, **opts}
-    srv, _ = make_server(job["dir"], job.get("host", "127.0.0.1"), int(job.get("port", 8443)), job.get("cert"), job.get("key"))
+    srv, _ = make_server(job["dir"], job.get("host", "127.0.0.1"), int(job.get("port", 8443)), job.get("cert"), job.get("key"), job.get("auth_hook"), job.get("proxy_secret"))
     log("serving", host=job.get("host", "127.0.0.1"), port=srv.server_address[1], tls=bool(job.get("cert")))
     try:
         srv.serve_forever()
@@ -210,4 +218,4 @@ def serve(job, out, log, **opts):
     return {"outputs": {}, "metrics": {}}
 
 
-VERBS = {"import_requirements": import_requirements, "diff": diff, "verify_bundle": verify_bundle, "user_add": user_add, "serve": serve, "seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}
+VERBS = {"user_revoke": user_revoke, "import_requirements": import_requirements, "diff": diff, "verify_bundle": verify_bundle, "user_add": user_add, "serve": serve, "seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}

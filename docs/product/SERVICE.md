@@ -21,5 +21,7 @@ Tokens are compared in constant time. The server does not hold input files, so i
 verification; the customer re-checks inputs with the files (`phlasma assure verify`).
 
 **Checked 4 Dec:** `tests/test_assure.py::test_registry_service` (auth, roles, dedup, tamper, unsealed, chain, audit, path
-traversal) and a manual run over TLS with a self-signed certificate. **Not done:** SSO / LDAP, per-design permissions, token
-expiry and rotation, rate limiting, a security review or pen test. Treat it as v0 until those are done.
+traversal) and a manual run over TLS with a self-signed certificate. **Hardening (4 Dec):** tokens expire after 90 days by default (`--set days=N`, 0 = never); re-running `user_add` rotates a token and kills the old one; `user_revoke` removes a user; 10 failed logins from an address lock it out for a minute; 300 requests per user per minute; internal errors return a bare 500, never a traceback.
+**SSO / LDAP:** `--set auth_hook=pkg.mod:fn` calls your function with the request headers and expects `(name, role)` or `None` (an exception denies). Or put the registry behind a reverse proxy that does SSO and set `--set proxy_secret=...`; requests carrying `X-Phlasma-Proxy-Secret` are trusted to name `X-Remote-User` and `X-Remote-Role`. Only expose the registry through that proxy in this mode.
+**Self-run scan:** `docs/product/SECURITY_SCAN.md` (`tools/security_scan.py`). Found and fixed a crash on malformed records by fuzzing the submit endpoint.
+**Not done:** a bundled LDAP/OIDC client, per-design permissions, an independent review or pen test. Treat it as v0 until those are done.

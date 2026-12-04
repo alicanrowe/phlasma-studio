@@ -56,7 +56,7 @@ class Expr:
 
     def __call__(self, env):
         try:
-            v = eval(self.code, {"__builtins__": {}}, env)  # noqa: S307 - AST is whitelisted above
+            v = eval(self.code, {"__builtins__": {}}, env)  # noqa: S307  # nosec B307 - AST is whitelisted above
         except AttributeError as e:
             raise ExprError(f"{self.src!r}: {e}") from None
         except ZeroDivisionError:

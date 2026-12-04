@@ -197,3 +197,69 @@ def test_bundle_manifest_signature(tmp_path):
     assert not all(o for o, _ in T.verify_bundle(str(tmp_path), pub))
     (tmp_path / "wheelhouse" / "evil.whl").unlink()
     assert not all(o for o, _ in T.verify_bundle(str(tmp_path), "00" * 32))
+
+
+def test_registry_token_expiry_rotation_revoke_and_lockout(tmp_path):
+    import threading
+    from phlasma.assure import service as SV
+    srv, store = SV.make_server(str(tmp_path), port=0)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        t1 = store.add_user("a", "viewer")
+        assert _req(port, "GET", "/v1/records", t1)[0] == 200
+        t2 = store.add_user("a", "viewer")                              # rotation: old token dead at once
+        assert _req(port, "GET", "/v1/records", t1)[0] == 401 and _req(port, "GET", "/v1/records", t2)[0] == 200
+        short = store.add_user("b", "viewer", days=0.0000001)           # expires within a moment
+        import time; time.sleep(0.05)
+        assert _req(port, "GET", "/v1/records", short)[0] == 401
+        store.revoke_user("a")
+        assert _req(port, "GET", "/v1/records", t2)[0] == 401
+        t3 = store.add_user("c", "viewer")
+        codes = [_req(port, "GET", "/v1/records", "bad")[0] for _ in range(SV.FAIL_LIMIT + 2)]
+        assert codes[-1] == 429
+        assert _req(port, "GET", "/v1/records", t3)[0] == 429           # the address is locked out, even with a good token
+    finally:
+        srv.shutdown()
+
+
+def test_registry_sso_hooks_and_garbage_input(tmp_path):
+    import http.client, os, random, threading
+    from phlasma.assure import service as SV
+
+    def hook(h):
+        if h.get("X-Corp-User") == "ldap-ana":
+            return ("ana", "engineer")
+        if h.get("X-Corp-User") == "boom":
+            raise RuntimeError("ldap down")
+        return None
+    srv, store = SV.make_server(str(tmp_path), port=0, auth_hook=hook, proxy_secret="s3cret")
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def raw(method, path, headers=None, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse(); out = (r.status, r.read()); c.close()
+        return out
+    try:
+        assert raw("GET", "/v1/records", {"X-Corp-User": "ldap-ana"})[0] == 200
+        assert raw("GET", "/v1/records", {"X-Corp-User": "boom"})[0] == 401          # a broken hook denies
+        assert raw("GET", "/v1/records", {"X-Remote-User": "x", "X-Remote-Role": "admin"})[0] == 401   # no secret, no trust
+        assert raw("GET", "/v1/records", {"X-Phlasma-Proxy-Secret": "wrong", "X-Remote-User": "x", "X-Remote-Role": "admin"})[0] == 401
+        assert raw("GET", "/v1/audit", {"X-Phlasma-Proxy-Secret": "s3cret", "X-Remote-User": "ops", "X-Remote-Role": "admin"})[0] == 200
+        assert raw("GET", "/v1/audit", {"X-Phlasma-Proxy-Secret": "s3cret", "X-Remote-User": "ops", "X-Remote-Role": "root"})[0] == 401
+        # garbage must never produce a 500 or a stored record
+        tok = store.add_user("e", "engineer", days=0)
+        rnd = random.Random(1)
+        bodies = [b"", b"{", b"[]", b"null", b'{"seal": 5}', b'{"seal": {"digest": "x"}}', os.urandom(2000), b'{"seal":{"digest":"' + b"a" * 64 + b'"},"requirements":"x"}',
+                  json.dumps({"seal": {"digest": "0" * 64}, "requirements": [{}], "counts": [], "status": 1, "design": 3}).encode()]
+        bodies += [bytes(rnd.getrandbits(8) for _ in range(rnd.randint(1, 300))) for _ in range(30)]
+        for b in bodies:
+            code, _ = raw("POST", "/v1/records", {"Authorization": f"Bearer {tok}", "Content-Length": str(len(b))}, b)
+            assert code in (400, 413, 422), (code, b[:40])
+        for path in ["/v1/records/" + "z" * 64, "/v1/records/%2e%2e%2fusers.json", "/v1/designs/" + "a" * 500, "/v1/designs/../x", "/%00", "/v1/records/" + "a" * 64 + "/verify"]:
+            assert raw("GET", path, {"Authorization": f"Bearer {tok}"})[0] in (400, 404)
+        assert os.listdir(tmp_path / "records") == []
+    finally:
+        srv.shutdown()
