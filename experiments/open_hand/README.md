@@ -1,0 +1,37 @@
+# OpenHand Model O as a calibration reference for the judge (4 Dec 2026)
+
+**Licence line.** The OpenHand hardware files are CC BY-NC 3.0 (non-commercial). They are used here only as a reference to check PHLASMA's judge, the same way the five open arms were. `mass_model.py` reads the reference STL files at run time to take a volume (one number per part) and keeps no geometry. The hand in `hand_env.py` is original: own rounded dimensions, topology taken from the published description (3 fingers, 2 phalanges, one tendon each, return springs). Nothing from the reference ships in a PHLASMA product or bundle, and this folder must stay out of any commercial bundle.
+
+**Published figures checked** (Yale Model O page, vendor claims, evidence grade B): 750 g, 3 fingers, 4 actuators (XM430), holding force 11 to 13 N ("holding force" is not defined on the page). Rule and assumptions were committed first in `expected.json`.
+
+## Step 1: what the judge predicts
+| quantity | prediction | published | verdict (rule in expected.json) |
+|---|---|---|---|
+| mass | 676 g (627 to 725 g for print fill 0.35 to 0.65) | 750 g | **pass**, -10 % |
+| holding force | sim ceiling: 95 % of randomized objects held at 18 N weight at full stall (4.1 N.m); 78 % at 24 N | 11 to 13 N | **miss as a point prediction** (about +50 to +100 %); consistent as a ceiling only |
+
+Mass: 4 x XM430-W350 (82 g each, datasheet) + 315 cm3 of printed parts x 1.04 g/cm3 x 0.5 fill + fasteners, pins, standoffs from the OTS list + estimated urethane pads. It under-predicts by about 75 g, the right sign: wiring, the controller board and print overfill are not in the budget. The fill factor of 0.5 was set before running and was not tuned; 0.65 would sit inside 3 % but that would be tuning to the answer.
+
+Force: the real hand's 11 to 13 N is far below what the motors and tendon can deliver, so it is set by something the published specs do not give (current limit in software, finger structure, pad friction). In the sim the same grasp succeeds at about 23 % at 12 N when the motors are limited to 40 % of stall, 75 % at 70 %, 97 % at 100 %; the published figure is therefore consistent with a current limit somewhere between 40 % and 70 % of stall, but that is a fit, not a prediction. Step 6 (calibrate from a measured hold test) is what would close it.
+
+## Step 2: grasp sim (MuJoCo, original 3-finger tendon hand)
+Randomized: object radius 22 to 36 mm, friction 0.4 to 1.2, 4 mm placement error, joint noise. Task: close, lift 4 cm, hold 1 s. Held-out episodes: 40 per cell (`hold_sweep.json`). Success by object weight, constant maximum squeeze:
+
+| motor limit | 1 N | 4 N | 8 N | 12 N | 18 N | 24 N |
+|---|---|---|---|---|---|---|
+| 0.41 N.m (10 %) | 0.28 | 0.05 | 0 | 0 | 0 | 0 |
+| 1.64 N.m (40 %) | 0.72 | 0.65 | 0.35 | 0.23 | 0.10 | 0.03 |
+| 2.87 N.m (70 %) | 0.97 | 0.95 | 0.88 | 0.75 | 0.60 | 0.35 |
+| 4.10 N.m (100 %) | 1.00 | 0.97 | 0.97 | 0.97 | 0.95 | 0.78 |
+
+Design sensitivity (`design_sweep.json`, 40 % of stall, 8 N): distal-joint moment arm 3 / 6 / 8 mm gives 0.17 / 0.30 / 0.47 success; the return-spring stiffness (0.01 to 0.06 N.m/rad) changes nothing. So the judge can rank this design choice from the sim; the static judge cannot see it.
+
+Learning: I did not train a policy here. With one scalar command per finger and a motor already saturated at the limit, a learned squeeze has no headroom over "squeeze fully"; learning only pays off with something to decide (abduction of two fingers to switch between spherical and power grasp as the real Model O does, or gaiting as in Model Q). That is the next experiment, not a result.
+
+## Limits
+* Sim only; nothing measured. Reference figures are vendor claims.
+* Pulley radius (12 mm), phalanx lengths, moment arms (8 mm and 3 to 8 mm), springs, pad friction and contact softness are my assumptions from published overall dimensions, not the real hand's values. XM430 current limit unknown.
+* The mass pass depends on estimated urethane (about 55 g) and fastener masses; the fill factor is a generic guess.
+* Model T (single motor, pulley differential) and Model Q (finger gaiting) are not modeled yet.
+
+Files: `expected.json`, `mass_model.py`, `mass_result.json`, `hand_env.py`, `hold_sweep.py`, `hold_sweep.json`, `design_sweep.py`, `design_sweep.json`. Run: `python3 mass_model.py <openhand-hardware clone>`, `python3 hold_sweep.py`, `python3 design_sweep.py`.

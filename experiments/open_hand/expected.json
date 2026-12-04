@@ -1,0 +1,7 @@
+{
+ "committed_before_first_run": "4 Dec 2026",
+ "reference": "Yale OpenHand Model O (v2.0, XM430 build), https://www.eng.yale.edu/grablab/openhand/model_o.html ; license CC BY-NC 3.0: used as a reference to check the judge only, no geometry is copied into PHLASMA",
+ "published": {"mass_g": 750, "holding_force_N": [11, 13], "fingers": 3, "actuators": 4, "evidence_grade": "B (vendor page, not our measurement; 'holding force' is not defined on the page)"},
+ "pass_rule": {"mass": "predicted within +-15 % of 750 g (638 to 862 g)", "force": "predicted interval overlaps 11 to 13 N, point estimate within +-30 % of 12 N (8.4 to 15.6 N)"},
+ "assumptions_set_before_running": {"abs_density_g_cm3": 1.04, "print_effective_fill": 0.5, "xm430_w350_mass_g": 82, "note": "fill 0.5 is a generic FDM guess, not tuned to 750 g; if the result misses it is reported as a miss"}
+}
