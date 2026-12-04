@@ -92,7 +92,7 @@ def licenses(job, out, log, **opts):
             "checks": {"no_blocked_licence": {"pass": not blocked, "blocked": blocked}}}
 
 
-GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree", "networkx", "mapbox_earcut"],
+GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree", "networkx", "mapbox_earcut", "defusedxml"],
           "cad": ["build123d", "manifold3d", "numba", "fast_simplification"], "garment": ["warp", "triangle", "skimage"],
           "render": ["bpy"], "vfx": ["wgpu", "imageio_ffmpeg"], "sign": ["cryptography"]}
 
@@ -164,10 +164,10 @@ def demo(job, out, log, **opts):
 
 
 def import_requirements(job, out, log, **opts):
-    """job: {"csv": requirements.csv, "design": {"name","revision","date","note"}, "data_class": "public-unclassified"} -> evidence job JSON
-    (every row UNVERIFIED unless it carries an imported number); link drive / plate checks by editing the job afterwards"""
+    """job: {"csv": requirements.csv | "reqif": requirements.reqif, "design": {"name","revision","date","note"}, "data_class": "public-unclassified"}
+    -> evidence job JSON (every row UNVERIFIED unless a CSV row carries an imported number); link drive / plate checks by editing the job afterwards"""
     job = {**job, **opts}
-    reqs = Tl.requirements_from_csv(_path(job, "csv"))
+    reqs = Tl.requirements_from_reqif(_path(job, "reqif")) if job.get("reqif") else Tl.requirements_from_csv(_path(job, "csv"))
     ej = {"design": job["design"], "data_class": job.get("data_class", "undeclared"), "requirements": reqs, "inputs": []}
     return {"outputs": {"evidence_job": _write(out, "evidence.job.json", ej)}, "metrics": {"requirements": len(reqs), "unverified": sum(r["verify"]["kind"] == "none" for r in reqs)}}
 

@@ -121,3 +121,65 @@ def verify_bundle(bundle_dir, expected_public_key=None):
     elif expected_public_key:
         out.append((False, "a signature was expected and the bundle has none"))
     return out
+
+
+MAX_REQIF = 20 * 1024 * 1024
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def requirements_from_reqif(path):
+    """Read requirements from an OMG ReqIF file (the exchange format of DOORS, Polarion, Jama, Codebeamer...). Text comes from the attribute
+    named ReqIF.Text (else the first string/XHTML attribute), the id from ReqIF.ForeignID (else the object IDENTIFIER), the source from the
+    file name and IDENTIFIER. Order follows the SPECIFICATIONS hierarchy when there is one. Every requirement comes in as UNVERIFIED.
+    Refuses files with a DOCTYPE or entities (entity-expansion attacks), and files over 20 MB."""
+    from defusedxml import ElementTree as ET
+    raw = open(path, "rb").read(MAX_REQIF + 1)
+    if len(raw) > MAX_REQIF:
+        raise ValueError("ReqIF file is over 20 MB")
+    head = raw.lower()
+    if b"<!doctype" in head or b"<!entity" in head:
+        raise ValueError("ReqIF file contains a DOCTYPE or entity declaration; refused")
+    root = ET.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    defs = {}
+    for el in root.iter():
+        if _local(el.tag).startswith("ATTRIBUTE-DEFINITION-"):
+            defs[el.get("IDENTIFIER")] = el.get("LONG-NAME") or el.get("IDENTIFIER")
+    objs = {}
+    for so in root.iter():
+        if _local(so.tag) != "SPEC-OBJECT":
+            continue
+        vals = []
+        for v in so.iter():
+            if _local(v.tag).startswith("ATTRIBUTE-VALUE-") and _local(v.tag) in ("ATTRIBUTE-VALUE-STRING", "ATTRIBUTE-VALUE-XHTML"):
+                ref = next((r.text for r in v.iter() if _local(r.tag).startswith("ATTRIBUTE-DEFINITION-") and _local(r.tag).endswith("-REF")), None)
+                if _local(v.tag) == "ATTRIBUTE-VALUE-STRING":
+                    text = v.get("THE-VALUE") or ""
+                else:
+                    text = " ".join(" ".join("".join(t.itertext()) for t in v.iter() if _local(t.tag) == "THE-VALUE").split())
+                vals.append((defs.get(ref, ref), text.strip()))
+        by = {}
+        for name, text in vals:
+            by.setdefault(name, text)
+        text = by.get("ReqIF.Text") or by.get("ReqIF.ChapterName") or next((t for _, t in vals if t), "")
+        objs[so.get("IDENTIFIER")] = (by.get("ReqIF.ForeignID") or so.get("IDENTIFIER"), text)
+    order = [r.text for r in root.iter() if _local(r.tag) == "SPEC-OBJECT-REF" and r.text in objs]
+    seen, ids = set(), []
+    for i in order + list(objs):
+        if i not in seen:
+            seen.add(i); ids.append(i)
+    reqs, used = [], set()
+    for i in ids:
+        rid, text = objs[i]
+        if not text:
+            continue
+        rid = str(rid)
+        if rid in used:
+            rid = f"{rid}#{i}"
+        used.add(rid)
+        reqs.append(dict(id=rid, text=text, source=f"{os.path.basename(path)} {i}", verify=dict(kind="none", why="imported from ReqIF; no check linked yet")))
+    if not reqs:
+        raise ValueError("no requirements with text found in the ReqIF file")
+    return reqs

@@ -263,3 +263,37 @@ def test_registry_sso_hooks_and_garbage_input(tmp_path):
         assert os.listdir(tmp_path / "records") == []
     finally:
         srv.shutdown()
+
+
+REQIF = """<?xml version="1.0" encoding="UTF-8"?>
+<REQ-IF xmlns="http://www.omg.org/spec/ReqIF/20110401/reqif.xsd" xmlns:xhtml="http://www.w3.org/1999/xhtml"><THE-HEADER/>
+<CORE-CONTENT><REQ-IF-CONTENT>
+<SPEC-TYPES><SPEC-OBJECT-TYPE IDENTIFIER="T1" LONG-NAME="Req"><SPEC-ATTRIBUTES>
+ <ATTRIBUTE-DEFINITION-XHTML IDENTIFIER="AD-T" LONG-NAME="ReqIF.Text"/><ATTRIBUTE-DEFINITION-STRING IDENTIFIER="AD-ID" LONG-NAME="ReqIF.ForeignID"/>
+</SPEC-ATTRIBUTES></SPEC-OBJECT-TYPE></SPEC-TYPES>
+<SPEC-OBJECTS>
+ <SPEC-OBJECT IDENTIFIER="o2"><VALUES>
+   <ATTRIBUTE-VALUE-STRING THE-VALUE="SYS-2"><DEFINITION><ATTRIBUTE-DEFINITION-STRING-REF>AD-ID</ATTRIBUTE-DEFINITION-STRING-REF></DEFINITION></ATTRIBUTE-VALUE-STRING>
+   <ATTRIBUTE-VALUE-XHTML><DEFINITION><ATTRIBUTE-DEFINITION-XHTML-REF>AD-T</ATTRIBUTE-DEFINITION-XHTML-REF></DEFINITION><THE-VALUE><xhtml:div>Operates at <xhtml:b>-20 C</xhtml:b> ambient</xhtml:div></THE-VALUE></ATTRIBUTE-VALUE-XHTML>
+ </VALUES></SPEC-OBJECT>
+ <SPEC-OBJECT IDENTIFIER="o1"><VALUES>
+   <ATTRIBUTE-VALUE-XHTML><DEFINITION><ATTRIBUTE-DEFINITION-XHTML-REF>AD-T</ATTRIBUTE-DEFINITION-XHTML-REF></DEFINITION><THE-VALUE><xhtml:div>Mass under 5 kg</xhtml:div></THE-VALUE></ATTRIBUTE-VALUE-XHTML>
+ </VALUES></SPEC-OBJECT>
+</SPEC-OBJECTS>
+<SPECIFICATIONS><SPECIFICATION IDENTIFIER="s1"><CHILDREN>
+ <SPEC-HIERARCHY IDENTIFIER="h1"><OBJECT><SPEC-OBJECT-REF>o1</SPEC-OBJECT-REF></OBJECT></SPEC-HIERARCHY>
+ <SPEC-HIERARCHY IDENTIFIER="h2"><OBJECT><SPEC-OBJECT-REF>o2</SPEC-OBJECT-REF></OBJECT></SPEC-HIERARCHY>
+</CHILDREN></SPECIFICATION></SPECIFICATIONS>
+</REQ-IF-CONTENT></CORE-CONTENT></REQ-IF>"""
+
+
+def test_reqif_import(tmp_path):
+    from phlasma.assure import tools as T
+    p = tmp_path / "r.reqif"; p.write_text(REQIF)
+    r = T.requirements_from_reqif(str(p))
+    assert [x["id"] for x in r] == ["o1", "SYS-2"]                           # hierarchy order; ForeignID preferred
+    assert r[1]["text"] == "Operates at -20 C ambient" and all(x["verify"]["kind"] == "none" for x in r)
+    for bad in ('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><REQ-IF/>', "<REQ-IF/>"):
+        (tmp_path / "b.reqif").write_text(bad)
+        with pytest.raises(ValueError):
+            T.requirements_from_reqif(str(tmp_path / "b.reqif"))

@@ -35,4 +35,4 @@ parameters are still assumptions today (`drive.*`, `process.min_web_frac`, `stru
 **Requirements in, revisions compared.** `phlasma assure import_requirements` turns a customer's CSV (id, text, source; optional
 kind, value, limit, op, unit, from) into an evidence job where every row without a check is honestly UNVERIFIED. `phlasma assure diff`
 compares two sealed records of one design: statuses, P(pass) and margins, inputs, which parameters became measured, and whether the
-second record is chained to the first. ReqIF is not supported yet.
+second record is chained to the first. `import_requirements` also reads ReqIF (`--set reqif=file.reqif`): text from `ReqIF.Text`, id from `ReqIF.ForeignID`, order from the specification hierarchy; files with a DOCTYPE or entities are refused. Tested on a hand-written ReqIF file, not yet on exports from DOORS, Polarion or Jama.
