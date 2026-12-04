@@ -31,7 +31,7 @@ def load_job(src):
 
 
 def job_hash(job):
-    return hashlib.sha1(json.dumps({k: v for k, v in job.items() if not k.startswith("_")}, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps({k: v for k, v in job.items() if not k.startswith("_")}, sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def run_verb(module, verb, fn, job_src, out, **opts):

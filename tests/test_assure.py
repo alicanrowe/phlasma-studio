@@ -165,3 +165,35 @@ def test_registry_service(tmp_path):
         assert _req(port, "GET", "/v1/records/../../etc/passwd", view)[0] == 404
     finally:
         srv.shutdown()
+
+
+def test_import_requirements_and_diff(tmp_path):
+    from phlasma.assure import tools as T
+    c = tmp_path / "r.csv"
+    c.write_text("id,text,source,kind,value,limit,op,unit,from\nR1,Mass under 1 kg,spec 3.1,imported,0.8,1,<=,kg,CAD mass report\nR2,Survives drop,spec 4.2,,,,,,\n")
+    reqs = T.requirements_from_csv(str(c))
+    assert [r["verify"]["kind"] for r in reqs] == ["imported", "none"]
+    (tmp_path / "bad.csv").write_text("id,text,kind\nR1,x,imported\n")
+    with pytest.raises(ValueError):
+        T.requirements_from_csv(str(tmp_path / "bad.csv"))
+    r2 = copy.deepcopy(REC); r2["requirements"][1].update(status="verified_simulated", safety={"p_pass": 0.9}); r2["counts"] = {"verified_simulated": 2, "verified_imported": 0, "failed": 0, "unverified": 0}; r2["status"] = "verified"
+    r2["calibration"] = {"still_assumed": []}; r1 = copy.deepcopy(REC); r1["calibration"] = {"still_assumed": ["struct.model_error"]}
+    a = S.seal(r1); b = S.seal(r2, prev_digest=a["seal"]["digest"])
+    d = T.diff(a, b)
+    assert d["chained"] and d["status"] == ["not_fully_verified", "verified"] and d["requirements"][0]["id"] == "R2" and d["newly_measured"] == ["struct.model_error"]
+    assert not T.diff(a, S.seal(r2))["chained"]
+
+
+def test_bundle_manifest_signature(tmp_path):
+    pytest.importorskip("cryptography")
+    from phlasma.assure import tools as T
+    (tmp_path / "wheelhouse").mkdir(); w = tmp_path / "wheelhouse" / "a.whl"; w.write_bytes(b"abc")
+    (tmp_path / "MANIFEST.json").write_text(json.dumps({"files": {"a.whl": T.sha(str(w))}}))
+    pub = S.new_keypair(str(tmp_path / "k.pem")); T.sign_manifest(str(tmp_path), str(tmp_path / "k.pem"))
+    assert all(o for o, _ in T.verify_bundle(str(tmp_path), pub))
+    w.write_bytes(b"abd")
+    assert not all(o for o, _ in T.verify_bundle(str(tmp_path), pub))
+    w.write_bytes(b"abc"); (tmp_path / "wheelhouse" / "evil.whl").write_bytes(b"x")
+    assert not all(o for o, _ in T.verify_bundle(str(tmp_path), pub))
+    (tmp_path / "wheelhouse" / "evil.whl").unlink()
+    assert not all(o for o, _ in T.verify_bundle(str(tmp_path), "00" * 32))

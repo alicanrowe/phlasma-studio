@@ -21,4 +21,4 @@ installs with `--no-index --require-hashes` (a swapped file fails), then runs `p
 Runs as a non-root user, no network needed, outputs go to a mounted `/work`.
 
 **Supply chain:** `phlasma assure licenses` writes `sbom.cdx.json` (CycloneDX 1.5) and a licence verdict per package;
-`MANIFEST.json` carries file hashes. Not done yet: signed releases, reproducible builds, vulnerability scanning of the lock.
+`MANIFEST.json` carries file hashes. `--sign-key key.pem` signs the manifest (Ed25519); the target checks it with `phlasma assure verify_bundle --set dir=bundle --set public_key=<hex>` before installing. Not done yet: reproducible builds, vulnerability scanning of the lock.
