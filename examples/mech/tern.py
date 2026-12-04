@@ -130,7 +130,7 @@ def build(p=None, hi=True):
     wR = wR - cuts
     wL = S.mirror_y(wR)
     for n, w in (("wingR", wR), ("wingL", wL)):
-        m.add(n, shape=w, material="composite", process="printed", bom={"mass_kg": skin_kg(w, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
+        m.add(n, shape=w, material="composite", process="printed", bom={"mass_kg": skin_kg(w, t)}, tol=0.05, ang=0.12, look=("wood", (0.058, 0.066, 0.082)))
         m.fixed(n + "_mount", "fuselage", n)
     # ---- four tilt ducts: inner pair ahead of the wing, outer pair at the tips
     pods = {}
@@ -148,7 +148,7 @@ def build(p=None, hi=True):
         # trunnion pins on the duct ring, local frame at the pivot
         pins = Pos(0, side * 0, 0) * (Rot(90, 0, 0) * Cylinder(9, 2 * (r_in + 20), align=C))
         d = housing + pins
-        m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.08, ang=0.3, look=("metal", (0.62, 0.64, 0.68)))
+        m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.03, ang=0.1, look=("metal", (0.62, 0.64, 0.68)))
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14) * Cylinder(27, 44, align=C), material="steel", role="bought",
               bom=bom("Outrunner for 210 mm EDF, 12S, ~6 kW", "T-Motor / HET class", 520.0, mass_kg=0.62))
@@ -193,7 +193,7 @@ def build(p=None, hi=True):
         panel = Solid.make_loft([root, tip.moved(Location((0, 0, 360)))], ruled=False)
         panel = Rot(38 * side, 0, 0) * panel          # lean about the X axis (the roll axis) into a V
         panel = Pos(0, 0, 20) * panel
-        m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
+        m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.05, ang=0.12, look=("wood", (0.058, 0.066, 0.082)))
         m.fixed(f"tail{nm}_mount", "fuselage", f"tail{nm}")
         tail[nm] = panel
     # ---- three retractable legs: hinge in the belly, swing aft and up into their bays

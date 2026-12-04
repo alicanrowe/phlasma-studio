@@ -70,7 +70,7 @@ def build(p=None):
         hull = hull - S.groove(fn, x, width=0.9, depth=0.45)
     hull = hull + S.body([(190, 6, 6, 56, 2), (140, 70, 20, 56, 2.5), (-140, 70, 20, 56, 2.5), (-190, 6, 6, 56, 2)])      # dorsal cover
     hull = hull - Pos(284, 0, 4) * Sphere(26)
-    m.add("body", shape=hull, material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, look=GUN, tol=0.1, ang=0.25)
+    m.add("body", shape=hull, material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, look=GUN, tol=0.04, ang=0.12)
     m.add("eye", shape=Sphere(26), material="steel", role="bought",
           bom=bom("Wide-angle depth camera + IMU module", "Intel RealSense / OAK-D class", 350.0, mass_kg=0.12), look=("clay", (0.5, 0.02, 0.02)))
     m.revolute("eye_pan", "body", "eye", origin=T(284, 0, 4), axis=(0, 0, 1), limits=(-60.0, 60.0))
