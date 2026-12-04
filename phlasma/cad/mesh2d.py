@@ -1,0 +1,65 @@
+"""2D triangle mesher for the plate solver, built only on scipy + shapely (BSD) so the judge carries no
+non-commercial dependency. (Shewchuk's Triangle, which the `triangle` package wraps, may not be sold in a product
+without his permission, so the evidence path does not use it.)
+
+mesh_polygon(poly, h) -> (vertices (n, 2), triangles (m, 3)). Boundary rings are sampled every ~h, the inside is filled
+with a hexagonal point lattice that keeps 0.6 h clear of the boundary, the Delaunay triangulation is taken and every
+triangle whose centroid is outside the polygon (or that is a sliver) is dropped. The result is checked: the triangle
+areas must add up to the polygon area within 0.5 %, otherwise ValueError (a boundary edge was not respected).
+"""
+import numpy as np
+from scipy.spatial import Delaunay
+from shapely.geometry import Point
+import shapely
+
+
+def _ring_points(ring, h):
+    pts = np.asarray(ring.coords)
+    d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    out = []
+    for i in range(len(pts) - 1):  # keep every corner exactly, subdivide each side
+        L = d[i + 1] - d[i]
+        k = max(1, int(round(L / h)))
+        for j in range(k):
+            out.append(pts[i] + (pts[i + 1] - pts[i]) * (j / k))
+    return np.array(out)
+
+
+def mesh_polygon(poly, h, min_angle_deg=12.0):
+    rings = [poly.exterior] + list(poly.interiors)
+    B = np.vstack([_ring_points(r, h) for r in rings])
+    x0, y0, x1, y1 = poly.bounds
+    dy = h * np.sqrt(3) / 2
+    xs = np.arange(x0 - h, x1 + h, h)
+    ys = np.arange(y0 - h, y1 + h, dy)
+    G = np.array([(x + (h / 2 if i % 2 else 0.0), y) for i, y in enumerate(ys) for x in xs])
+    inner = poly.buffer(-0.6 * h)
+    if not inner.is_empty:
+        keep = shapely.contains_xy(inner, G[:, 0], G[:, 1])
+        G = G[keep]
+    else:
+        G = G[:0]
+    P = np.vstack([B, G])
+    P = np.unique(np.round(P, 9), axis=0)
+    T = Delaunay(P).simplices
+    c = P[T].mean(axis=1)
+    T = T[shapely.contains_xy(poly.buffer(1e-9 * max(1.0, h)), c[:, 0], c[:, 1])]
+    a, b, cc = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    ab, bc, ca = b - a, cc - b, a - cc
+    area2 = np.abs(ab[:, 0] * (-ca[:, 1]) - ab[:, 1] * (-ca[:, 0]))
+    l = np.stack([np.linalg.norm(ab, axis=1), np.linalg.norm(bc, axis=1), np.linalg.norm(ca, axis=1)], axis=1)
+    # smallest angle from the law of cosines
+    cosm = np.stack([(l[:, 0] ** 2 + l[:, 2] ** 2 - l[:, 1] ** 2) / (2 * l[:, 0] * l[:, 2] + 1e-30),
+                     (l[:, 0] ** 2 + l[:, 1] ** 2 - l[:, 2] ** 2) / (2 * l[:, 0] * l[:, 1] + 1e-30),
+                     (l[:, 1] ** 2 + l[:, 2] ** 2 - l[:, 0] ** 2) / (2 * l[:, 1] * l[:, 2] + 1e-30)], axis=1)
+    ang = np.degrees(np.arccos(np.clip(cosm, -1, 1))).min(axis=1)
+    good = (area2 > 1e-12) & (ang >= 1.0)
+    T = T[good]
+    a, b, cc = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (cc[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (cc[:, 0] - a[:, 0]))
+    if abs(area.sum() - poly.area) > 0.005 * poly.area:
+        raise ValueError(f"mesh covers {area.sum():.3f} of {poly.area:.3f} mm2: boundary not respected (h={h} too coarse for this outline)")
+    used = np.unique(T)
+    remap = -np.ones(len(P), dtype=int)
+    remap[used] = np.arange(len(used))
+    return P[used], remap[T]

@@ -3,7 +3,13 @@ import json, os, time
 import numpy as np
 
 from phlasma.core.jobs import BadJob
-from . import model as M, checks as C, export as X, preview as P
+try:
+    from . import model as M, checks as C, export as X, preview as P
+except ImportError as _e:  # core install (no build123d): evidence / judge / drive verbs still work, the geometry verbs say what is missing
+    class _Missing:
+        def __getattr__(self, name):
+            raise ImportError(f"this verb needs the CAD extra: pip install 'phlasma-studio[cad]' ({_e})")
+    M = C = X = P = _Missing()
 
 DEFAULT_EXPORTS = ["step", "stl", "glb", "dxf", "cnc", "cutlist", "preview"]
 
@@ -270,6 +276,9 @@ def evidence(job, out, log, **opts):
             "metrics": {"requirements": len(rec["requirements"]), "still_assumed": rec["calibration"]["still_assumed"]}}
 
 
-from .assemble import assemble, render_assembly  # noqa: E402
+try:
+    from .assemble import assemble, render_assembly  # noqa: E402
+except ImportError:
+    assemble = render_assembly = None
 
-VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, "assemble": assemble, "render_assembly": render_assembly, "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
