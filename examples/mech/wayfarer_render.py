@@ -20,4 +20,4 @@ for name, q in m._modes.items():
         continue
     for az, tag in ((35.0, "a"), (-140.0, "b"))[: int(os.environ.get("WF_VIEWS", "2"))]:
         render(m, out, frames=[(q, m.pose(q))], n=1, size=(1600, 900), spp=spp, still=0, azimuth=az, orbit=0.0, elevation=14.0,
-               height=1500, accent=("eye",), device=dev, name=f"{name}_{tag}")
+               height=820, accent=("eye",), device=dev, name=f"{name}_{tag}")
