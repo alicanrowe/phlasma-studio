@@ -14,7 +14,7 @@ import numpy as np
 TURN = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)           # machine -> render axes (det +1)
 
 # linear RGB for the tracer: pale matte aluminium, darker steel, a muted red accent for the driving parts
-LOOK = {"aluminium": (0.58, 0.57, 0.54), "steel": (0.20, 0.21, 0.23), "bought": (0.075, 0.078, 0.085), "accent": (0.22, 0.02, 0.016)}
+LOOK = {"aluminium": (0.58, 0.57, 0.54), "steel": (0.20, 0.21, 0.23), "bought": (0.075, 0.078, 0.085), "accent": (0.22, 0.02, 0.016), "composite": (0.17, 0.175, 0.19), "rubber": (0.05, 0.05, 0.055)}
 
 
 def _items(mech, W, hide, accent, skin):
@@ -25,7 +25,9 @@ def _items(mech, W, hide, accent, skin):
         sm = skin[n]
         V = (np.asarray(sm.vertices) @ W[n][:3, :3].T + W[n][:3, 3]) @ TURN.T * 0.001
         col = LOOK["accent"] if n in accent else (LOOK["bought"] if (p.role == "bought" and p.material == "steel" and n in ("motor",)) else LOOK.get(p.material, LOOK["aluminium"]))
-        out.append({"name": n, "V": V, "F": np.asarray(sm.faces), "mat": "clay", "color": col, "smooth": True})
+        look = p.meta.get("look")          # (renderer material kind, colour): "wood" = lacquered/clear-coated, "metal" = bare metal
+        kind, col = (look if look and n not in accent else ("clay", col))
+        out.append({"name": n, "V": V, "F": np.asarray(sm.faces), "mat": kind, "color": col, "smooth": True})
     return out
 
 

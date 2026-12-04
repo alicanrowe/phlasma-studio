@@ -147,7 +147,7 @@ class Joint:
         return translate_along(self.axis, q)
 
 
-def _tess(shape, tol=0.02, ang=0.1):
+def _tess(shape, tol=0.02, ang=0.1):  # tol/ang per part: thin or huge skins can ask for coarser meshes via add(..., tol=, ang=)
     import trimesh
     V, F = shape.tessellate(tol, ang)
     V = np.array([(v.X, v.Y, v.Z) for v in V], float)
@@ -171,7 +171,7 @@ class Mech:
         }
 
     # ------------------------------------------------------------ building
-    def add(self, name, shape=None, mesh=None, step=None, stl=None, **kw):
+    def add(self, name, shape=None, mesh=None, step=None, stl=None, tol=None, ang=None, **kw):
         import trimesh
         if name in self.parts:
             raise ValueError(f"part {name} exists")
@@ -179,7 +179,7 @@ class Mech:
             from build123d import import_step
             shape = import_step(step)
         if shape is not None:
-            mesh = _tess(shape)
+            mesh = _tess(shape, tol or 0.02, ang or 0.1)
         elif stl:
             mesh = trimesh.load(stl, force="mesh")
         if mesh is None:
