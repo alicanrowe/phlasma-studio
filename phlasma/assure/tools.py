@@ -131,8 +131,7 @@ def _local(tag):
 
 
 def requirements_from_reqif(path):
-    """Read requirements from an OMG ReqIF file (the exchange format of DOORS, Polarion, Jama, Codebeamer...). Text comes from the attribute
-    named ReqIF.Text (else the first string/XHTML attribute), the id from ReqIF.ForeignID (else the object IDENTIFIER), the source from the
+    """Read requirements from an OMG ReqIF file (the exchange format of DOORS, Polarion, Jama, Codebeamer...). Text comes from ReqIF.Text / Description / Text (prefixed by Title/Name when both exist), the id from ReqIF.ForeignID / ID / Identifier (else the object IDENTIFIER); objects with neither a body nor an ID attribute are treated as headings and skipped when the file has requirements, the source from the
     file name and IDENTIFIER. Order follows the SPECIFICATIONS hierarchy when there is one. Every requirement comes in as UNVERIFIED.
     Refuses files with a DOCTYPE or entities (entity-expansion attacks), and files over 20 MB."""
     from defusedxml import ElementTree as ET
@@ -163,17 +162,23 @@ def requirements_from_reqif(path):
         by = {}
         for name, text in vals:
             by.setdefault(name, text)
-        text = by.get("ReqIF.Text") or by.get("ReqIF.ChapterName") or next((t for _, t in vals if t), "")
-        objs[so.get("IDENTIFIER")] = (by.get("ReqIF.ForeignID") or so.get("IDENTIFIER"), text)
+        low = {str(k).lower(): v for k, v in by.items()}
+        pick = lambda names: next((low[n] for n in names if low.get(n)), "")
+        body = pick(("reqif.text", "description", "text", "object text", "requirement", "requirement text", "reqif.description"))
+        title = pick(("title", "name", "reqif.chaptername", "object heading", "heading", "summary"))
+        text = (f"{title}: {body}" if title and body and title not in body else body)
+        explicit = pick(("reqif.foreignid", "id", "identifier", "key", "object identifier", "reqif.chapternumber"))
+        objs[so.get("IDENTIFIER")] = (explicit or so.get("IDENTIFIER"), text or title, bool(body or explicit))
     order = [r.text for r in root.iter() if _local(r.tag) == "SPEC-OBJECT-REF" and r.text in objs]
     seen, ids = set(), []
     for i in order + list(objs):
         if i not in seen:
             seen.add(i); ids.append(i)
     reqs, used = [], set()
+    has_body = any(o[2] for o in objs.values())      # headings (no body, no ID) are structure, not requirements, when the file has requirements
     for i in ids:
-        rid, text = objs[i]
-        if not text:
+        rid, text, body = objs[i]
+        if not text or (has_body and not body):
             continue
         rid = str(rid)
         if rid in used:
