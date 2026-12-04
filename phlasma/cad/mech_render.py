@@ -25,7 +25,9 @@ def _items(mech, W, hide, accent, skin):
         sm = skin[n]
         V = (np.asarray(sm.vertices) @ W[n][:3, :3].T + W[n][:3, 3]) @ TURN.T * 0.001
         col = LOOK["accent"] if n in accent else (LOOK["bought"] if (p.role == "bought" and p.material == "steel" and n in ("motor",)) else LOOK.get(p.material, LOOK["aluminium"]))
-        out.append({"name": n, "V": V, "F": np.asarray(sm.faces), "mat": "clay", "color": col, "smooth": True})
+        look = p.meta.get("look")          # (renderer material kind, colour): "wood" = lacquered/clear-coated, "metal" = bare metal
+        kind, col = (look if look and n not in accent else ("clay", col))
+        out.append({"name": n, "V": V, "F": np.asarray(sm.faces), "mat": kind, "color": col, "smooth": True})
     return out
 
 

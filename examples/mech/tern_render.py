@@ -24,7 +24,9 @@ modes = {
     "cruise": {f"tilt{k}": 90.0 for k in ("FR", "FL", "AR", "AL")} | {f"leg{n}_fold": 90.0 for n in ("MR", "ML", "N")},
 }
 for name, q in modes.items():
+    if os.environ.get('TERN_ONLY') and os.environ['TERN_ONLY'] != name:
+        continue
     frames = [(q, m.pose(q))]
-    for az, tag in ((38.0, "a"), (-130.0, "b")):
-        render(m, out, frames=frames, n=1, size=(1600, 900), spp=spp, still=0, azimuth=az, orbit=0.0, elevation=16.0, height=1900, accent=("sensor",),
+    for az, tag in ((38.0, "a"), (-130.0, "b"))[: int(os.environ.get("TERN_VIEWS", "2"))]:
+        render(m, out, frames=frames, n=1, size=(1600, 900), spp=spp, still=0, azimuth=az, orbit=0.0, elevation=13.0, height=1050, accent=("sensor",),
                device=dev, name=f"{name}_{tag}")

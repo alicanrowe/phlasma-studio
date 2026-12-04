@@ -112,17 +112,25 @@ def build(p=None, hi=True):
     t = p["skin_mm"]
     # ---- fuselage with panel lines, three leg bays and a chin window cut in
     fus = fus_fn()
+    spine = S.body([(430, 6, 6, 88, 2.0), (360, 34, 24, 84, 2.4), (120, 46, 32, 96, 2.6), (-200, 38, 28, 98, 2.5), (-430, 8, 8, 90, 2.0)])
+    fus = fus + spine
     for x in (480, 200, -300):
         fus = fus - S.groove(fus_fn, x, width=0.9, depth=0.45)
     fus = fus - Pos(470, 0, -75) * Box(300, 34, 60, align=C)             # nose leg bay
     fus = fus - Pos(655, 0, -38) * Sphere(66)                            # chin ball pocket
-    m.add("fuselage", shape=fus, material="composite", process="printed", bom={"mass_kg": skin_kg(fus, t)})
+    m.add("fuselage", shape=fus, material="composite", process="printed", bom={"mass_kg": skin_kg(fus, t)}, look=("wood", (0.058, 0.066, 0.082)))
     # ---- wing halves
     secs = wing_secs(p)
     wR = S.wing(secs)
     wL = S.mirror_y(wR)
+    cuts = None
+    for xg in (-120.0, -250.0):
+        g = S.groove(lambda sh: S.wing(secs, sh), xg, width=0.9, depth=0.5)
+        cuts = g if cuts is None else cuts + g
+    wR = wR - cuts
+    wL = S.mirror_y(wR)
     for n, w in (("wingR", wR), ("wingL", wL)):
-        m.add(n, shape=w, material="composite", process="printed", bom={"mass_kg": skin_kg(w, t)}, tol=0.15, ang=0.25)
+        m.add(n, shape=w, material="composite", process="printed", bom={"mass_kg": skin_kg(w, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
         m.fixed(n + "_mount", "fuselage", n)
     # ---- four tilt ducts: inner pair ahead of the wing, outer pair at the tips
     pods = {}
@@ -140,13 +148,13 @@ def build(p=None, hi=True):
         # trunnion pins on the duct ring, local frame at the pivot
         pins = Pos(0, side * 0, 0) * (Rot(90, 0, 0) * Cylinder(9, 2 * (r_in + 20), align=C))
         d = housing + pins
-        m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.08, ang=0.3)
+        m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.08, ang=0.3, look=("metal", (0.62, 0.64, 0.68)))
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14) * Cylinder(27, 44, align=C), material="steel", role="bought",
               bom=bom("Outrunner for 210 mm EDF, 12S, ~6 kW", "T-Motor / HET class", 520.0, mass_kg=0.62))
         m.fixed(f"motor{k}_mount", f"duct{k}", f"motor{k}")
         m.add(f"fan{k}", shape=rotor, material="composite", role="bought",
-              bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=0.2), tol=0.25, ang=0.5)
+              bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=0.2), tol=0.25, ang=0.5, look=("metal", (0.10, 0.10, 0.11)))
         m.revolute(f"spin{k}", f"duct{k}", f"fan{k}", origin=T(0, 0, 0), axis=(0, 0, 1))
         pods[k] = (x, y, z)
         # tilt arm: a streamlined blade from the wing to the near trunnion
@@ -185,16 +193,17 @@ def build(p=None, hi=True):
         panel = Solid.make_loft([root, tip.moved(Location((0, 0, 360)))], ruled=False)
         panel = Rot(38 * side, 0, 0) * panel          # lean about the X axis (the roll axis) into a V
         panel = Pos(0, 0, 20) * panel
-        m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.15, ang=0.25)
+        m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
         m.fixed(f"tail{nm}_mount", "fuselage", f"tail{nm}")
         tail[nm] = panel
     # ---- three retractable legs: hinge in the belly, swing aft and up into their bays
     LEGS = {"legMR": (-100, 205, -80.0, 250, 17), "legML": (-100, -205, -80.0, 250, 17), "legN": (470, 0, -60.0, 260, 14)}
     for nm, (x, y, hz, L, rad) in LEGS.items():
-        leg = Pos(0, 0, -L / 2) * Cylinder(rad, L, align=C)
-        pad = Pos(0, 0, -L) * Sphere(rad * 2.1)
+        from build123d import Wire, Plane
+        leg = Solid.make_loft([Wire.make_ellipse(rad * 1.35, rad * 2.4, Plane.XY), Wire.make_ellipse(rad * 0.8, rad * 1.1, Plane.XY.offset(-L))])
+        pad = Pos(0, 0, -L) * (Rot(90, 0, 0) * Cylinder(rad * 2.1, rad * 1.6, align=C))
         leg = leg + pad + Rot(90, 0, 0) * Cylinder(rad * 1.2, 40, align=C)
-        m.add(nm, shape=leg, material="aluminium", process="printed", bom={"mass_kg": 0.34 if nm != "legN" else 0.24})
+        m.add(nm, shape=leg, material="aluminium", process="printed", bom={"mass_kg": 0.34 if nm != "legN" else 0.24}, look=("metal", (0.55, 0.56, 0.58)))
         m.revolute(nm + "_fold", "fuselage", nm, origin=T(x, y, hz), axis=(0, 1, 0), limits=(0.0, 90.0))
     p["_legs"] = LEGS
     # ---- sensor ball, battery, avionics

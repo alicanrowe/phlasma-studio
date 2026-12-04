@@ -99,7 +99,7 @@ def duct(r_in=100.0, length=130.0, lip=16.0, wall=3.0, hub_r=28.0, hub_len=70.0,
     housing = ring + pod + nose
     for k in range(vanes):
         a = 360 * k / vanes
-        v = Rot(0, 0, a) * Pos((hub_r + r_in) / 2 - 1, 0, -hub_len * 0.35) * Box(r_in - hub_r + 4, 2.6, vane_chord, align=_C)
+        v = Rot(0, 0, a) * Pos((hub_r + r_in) / 2 - 1, 0, -hub_len * 0.35) * Box(r_in - hub_r + 4, 3.0, vane_chord, align=_C)
         housing = housing + v
     return housing, r_in * 0.985
 
