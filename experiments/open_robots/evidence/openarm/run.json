@@ -1,0 +1,12 @@
+{
+ "module": "cad",
+ "verb": "evidence",
+ "job_hash": "a388c5659fd9",
+ "host": "vm",
+ "started": "2026-12-03T23:44:37+0000",
+ "opts": {},
+ "status": "error",
+ "error": "FileNotFoundError(2, 'No such file or directory')",
+ "trace": "Traceback (most recent call last):\n  File \"/home/user/phlasma-studio/phlasma/core/jobs.py\", line 54, in run_verb\n    res = fn(job, out, log, **opts) or {}\n          ~~^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/phlasma-studio/phlasma/cad/verbs.py\", line 260, in evidence\n    cal = Jg.Calibration(os.path.join(job[\"_dir\"], job[\"calibration\"])) if job.get(\"calibration\") else Jg.Calibration()\n          ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/phlasma-studio/phlasma/cad/judge.py\", line 30, in __init__\n    with open(path) as f:\n         ~~~~^^^^^^\nFileNotFoundError: [Errno 2] No such file or directory: '/home/user/phlasma-studio/experiments/open_robots/evidence/calibration_cad_static.json'\n",
+ "seconds": 0.0
+}

@@ -1,0 +1,155 @@
+{
+ "mold": "/tmp/kstl",
+ "video": {
+  "clips": [
+   "demold",
+   "build"
+  ],
+  "views": [
+   "shaded",
+   "wire"
+  ],
+  "fps": 20,
+  "size": [
+   960,
+   540
+  ]
+ },
+ "name": "k_mold_1026",
+ "units": "mm",
+ "up": "z",
+ "speed": 340,
+ "parts": {
+  "^BASE": {
+   "role": "base",
+   "material": "base"
+  },
+  "^CAP": {
+   "role": "cap",
+   "material": "shell"
+  },
+  "^F_": {
+   "role": "funnel",
+   "material": "shell"
+  },
+  "^K": {
+   "role": "core",
+   "material": "core"
+  },
+  "^[A-D]\\d": {
+   "role": "shell",
+   "material": "shell"
+  }
+ },
+ "demold": [
+  {
+   "label": "funnel off",
+   "parts": "^F$",
+   "move": "pull",
+   "dist": 300
+  },
+  {
+   "label": "cap off",
+   "parts": "^CAP$",
+   "move": "pull",
+   "dist": 300
+  },
+  {
+   "label": "neck band",
+   "parts": "^D\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "shoulder band",
+   "parts": "^C\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "belly band",
+   "parts": "^B\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "lower band",
+   "parts": "^A\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "pot off the base",
+   "parts": "^BASE$",
+   "move": "pull",
+   "dist": 260,
+   "stagger": 0
+  },
+  {
+   "label": "core out",
+   "parts": "^K",
+   "move": "plan",
+   "first": [
+    "key",
+    "Neck",
+    "Shoulder",
+    "Belly"
+   ],
+   "avoid": "^BASE$",
+   "unlock": 48,
+   "speed": 850,
+   "overlap": 0.35
+  }
+ ],
+ "build": [
+  {
+   "label": "base plate",
+   "parts": "^BASE$",
+   "move": "drop",
+   "dist": 260
+  },
+  {
+   "label": "core, piece by piece",
+   "parts": "^K",
+   "move": "reverse",
+   "speed": 850,
+   "overlap": 0.35
+  },
+  {
+   "label": "lower band",
+   "parts": "^A\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "belly band",
+   "parts": "^B\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "shoulder band",
+   "parts": "^C\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "neck band",
+   "parts": "^D\\d",
+   "move": "pull",
+   "dist": 280
+  },
+  {
+   "label": "cap",
+   "parts": "^CAP$",
+   "move": "pull",
+   "dist": 300
+  },
+  {
+   "label": "funnel",
+   "parts": "^F$",
+   "move": "pull",
+   "dist": 300
+  }
+ ]
+}

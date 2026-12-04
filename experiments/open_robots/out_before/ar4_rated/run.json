@@ -1,0 +1,51 @@
+{
+ "module": "cad",
+ "verb": "judge",
+ "job_hash": "f83abf6a650f",
+ "host": "vm",
+ "started": "2026-12-03T23:34:52+0000",
+ "opts": {},
+ "status": "check_failed",
+ "outputs": {
+  "report": "/home/user/phlasma-studio/experiments/open_robots/out_before/ar4_rated/judge_report.json"
+ },
+ "checks": {
+  "solver_benchmarks": {
+   "pass": true,
+   "cases": {
+    "cantilever bending stress": 0.0093,
+    "cantilever tip deflection": 0.0054,
+    "minimum-jerk peak torque": 0.0,
+    "monte carlo probability": 0.0007
+   }
+  },
+  "ar4.J2": {
+   "pass": false,
+   "p_pass": 0.904,
+   "margin_median": 1.52,
+   "assumed_not_measured": [
+    "drive.holding_tolerance",
+    "drive.need_error"
+   ]
+  }
+ },
+ "metrics": {
+  "warnings": [
+   {
+    "text": "ar4.J2: motor has 1.52 x the torque it needs, wants 2 x",
+    "override": null
+   }
+  ],
+  "legacy_rules": {
+   "ready": false,
+   "failed": [
+    "ar4.J2"
+   ],
+   "role": "warnings only, not used for the verdict"
+  }
+ },
+ "failed_checks": [
+  "ar4.J2"
+ ],
+ "seconds": 2.6
+}

@@ -1,0 +1,633 @@
+"""phlasma cad mech: the assembly layer. Parts joined by named joints, an exact interference check, every joint swept
+through its range, and the function and manufacturing checks a design must pass before it is called ready.
+
+    m = Mech("stinger")
+    m.add("plate", step="plate.step", material="aluminium", process="plate_cut")
+    m.add("crank", step="crank.step", material="aluminium", process="plate_cut")
+    m.revolute("motor", "plate", "crank", origin=T(0, 63.5, 14), axis=(0, 0, 1))        # continuous: no limits
+    m.revolute("wheel", "plate", "wheel", origin=T(0, 0, 14), mimic=geneva(6, 63.5, 31.75, crank="motor"))
+    m.allow("crank", "motor_shaft", why="shaft in bore, measured by fit()")
+    m.fit("motor_shaft", "crank", lo=0.02, hi=0.25)
+    report = m.check(out="run/")            # report["ready"] is True only when every check passes
+
+Frames: every part is modelled in its own frame (a STEP file as it came, a build123d shape, or a mesh). A joint places
+the child's frame in the parent's: T_child = T_parent @ origin @ Rot(axis, q). The part with no parent joint is the ground.
+Units: mm and degrees. Joint values are degrees (revolute) or mm (prismatic).
+
+Checks (all exact or sampled from the meshes, nothing is typed in):
+  mobility        every part reaches the ground through joints; degrees of freedom per joint
+  interference    manifold boolean volume of every overlapping pair, at the home pose and over every sweep; pairs the
+                  designer declared with allow() may touch or overlap up to a stated volume
+  clearance       smallest gap of every moving pair over the sweep (>= min_clear_mm unless allowed)
+  limits          every joint's range is reached in the sweep without a clash
+  function        assertions about the motion itself (geneva_indexing, stroke, ratio) with the numbers they measured
+  fits            shaft in bore: smallest and largest radial gap over the circumference
+  walls           plate-cut and milled parts: thinnest web between holes and edges (2D, at mid thickness) and the
+                  thinnest 3D wall (ray sampled) against the process floor
+  purchasable     every bought part has a maker part number, a vendor and a price; "verified" says a person checked it
+"""
+import json
+import math
+import os
+import time
+from itertools import combinations
+
+import numpy as np
+
+# ---------------------------------------------------------------- transforms
+
+
+def T(x=0.0, y=0.0, z=0.0, rx=0.0, ry=0.0, rz=0.0):
+    """4x4 from a position (mm) and XYZ Euler angles (deg), applied X then Y then Z about fixed axes."""
+    cx, sx = math.cos(math.radians(rx)), math.sin(math.radians(rx))
+    cy, sy = math.cos(math.radians(ry)), math.sin(math.radians(ry))
+    cz, sz = math.cos(math.radians(rz)), math.sin(math.radians(rz))
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    M = np.eye(4)
+    M[:3, :3] = Rz @ Ry @ Rx
+    M[:3, 3] = (x, y, z)
+    return M
+
+
+def axis_rot(axis, deg):
+    a = np.asarray(axis, float)
+    a = a / np.linalg.norm(a)
+    t = math.radians(deg)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    M = np.eye(4)
+    M[:3, :3] = np.eye(3) + math.sin(t) * K + (1 - math.cos(t)) * (K @ K)
+    return M
+
+
+def translate_along(axis, d):
+    a = np.asarray(axis, float)
+    a = a / np.linalg.norm(a)
+    M = np.eye(4)
+    M[:3, 3] = a * d
+    return M
+
+
+# ---------------------------------------------------------------- couplings (a joint that follows another)
+
+
+class Mimic:
+    """value(child joint) = f(value(driver joint)). fn(q_driver) -> q_child."""
+
+    def __init__(self, of, fn, name="mimic", **info):
+        self.of, self.fn, self.name, self.info = of, fn, name, info
+
+    def __call__(self, q):
+        return self.fn(q)
+
+
+def gear(of, ratio, offset=0.0):
+    """q_child = offset + ratio * q_driver. ratio is negative for an external gear pair (it turns the other way)."""
+    return Mimic(of, lambda q: offset + ratio * q, "gear", ratio=ratio, offset=offset)
+
+
+def geneva(n, C, a, crank, engage_deg=180.0, sign=-1.0, rest_deg=0.0):
+    """Geneva wheel (n slots, centre distance C, crank radius a) driven by joint `crank`.
+
+    The pin is on the line between the two axes, nearest the wheel, when the crank joint reads `engage_deg`.
+    While the pin is in a slot the wheel turns 360/n; for the rest of the crank turn it is still.
+    sign -1 = the wheel turns the opposite way to the crank (the external Geneva). rest_deg = the wheel's angle
+    when the crank sits at engage_deg - 180 (pin far from the wheel).
+    Needs a/C = sin(180/n); this is checked, because any other ratio makes the pin jam or leave the slot.
+    """
+    half = 90.0 - 180.0 / n                         # crank angle either side of centre while the pin is in the slot
+    ratio = a / C
+
+    def f(q):
+        th = ((q - engage_deg + 180.0) % 360.0) - 180.0      # -180..180, 0 = pin at the wheel
+        k = math.floor((q - engage_deg + 180.0) / 360.0)     # whole crank turns so far
+        step = 360.0 / n
+        if abs(th) <= half:
+            t = math.radians(th)
+            phi = math.degrees(math.atan2(ratio * math.sin(t), 1.0 - ratio * math.cos(t)))   # -180/n .. +180/n
+            ind = k * step + step / 2 + phi
+        else:
+            ind = k * step + (step if th > 0 else 0.0)
+        return rest_deg + sign * ind
+
+    ok = abs(ratio - math.sin(math.radians(180.0 / n))) < 1e-3
+    return Mimic(crank, f, "geneva", n=n, C=C, a=a, ratio_ok=bool(ok), engage_deg=engage_deg, sign=sign,
+                 in_slot_deg=2 * half)
+
+
+# ---------------------------------------------------------------- parts and joints
+
+
+class MPart:
+    def __init__(self, name, mesh, shape=None, material="aluminium", role="part", process=None, bom=None, **meta):
+        self.name, self.mesh, self.shape = name, mesh, shape
+        self.material, self.role, self.process, self.bom, self.meta = material, role, process, bom or {}, meta
+        self._man = None
+        self.lo, self.hi = mesh.bounds[0].copy(), mesh.bounds[1].copy()
+
+    def manifold(self):
+        if self._man is None:
+            import manifold3d as mf
+            self._man = mf.Manifold(mf.Mesh(vert_properties=np.asarray(self.mesh.vertices, np.float32),
+                                            tri_verts=np.asarray(self.mesh.faces, np.uint32)))
+        return self._man
+
+
+class Joint:
+    def __init__(self, name, kind, parent, child, origin, axis, limits, home, mimic):
+        self.name, self.kind, self.parent, self.child = name, kind, parent, child
+        self.origin, self.axis, self.limits, self.home, self.mimic = origin, np.asarray(axis, float), limits, home, mimic
+
+    def motion(self, q):
+        if self.kind == "fixed":
+            return np.eye(4)
+        if self.kind in ("revolute", "continuous"):
+            return axis_rot(self.axis, q)
+        return translate_along(self.axis, q)
+
+
+def _tess(shape, tol=0.02, ang=0.1):
+    import trimesh
+    V, F = shape.tessellate(tol, ang)
+    V = np.array([(v.X, v.Y, v.Z) for v in V], float)
+    m = trimesh.Trimesh(V, np.array(F, int), process=True)
+    m.merge_vertices()
+    return m
+
+
+class Mech:
+    def __init__(self, name):
+        self.name = name
+        self.parts, self.joints = {}, {}
+        self.allowed, self.fits, self.functions = {}, [], []
+        self.min_clear_mm = 0.15
+        self.tol_mm3 = 0.5
+        self.process = {   # floors a manufacturer would accept; plate_cut = laser / waterjet / mill from sheet
+            "plate_cut": {"web_floor_mm": 1.5, "web_frac_of_thickness": 0.5},
+            "milled": {"web_floor_mm": 1.0},
+            "turned": {"web_floor_mm": 0.8},
+            "printed": {"web_floor_mm": 0.8},
+        }
+
+    # ------------------------------------------------------------ building
+    def add(self, name, shape=None, mesh=None, step=None, stl=None, **kw):
+        import trimesh
+        if name in self.parts:
+            raise ValueError(f"part {name} exists")
+        if step:
+            from build123d import import_step
+            shape = import_step(step)
+        if shape is not None:
+            mesh = _tess(shape)
+        elif stl:
+            mesh = trimesh.load(stl, force="mesh")
+        if mesh is None:
+            raise ValueError(f"part {name} has no geometry")
+        self.parts[name] = MPart(name, mesh, shape, **kw)
+        return self.parts[name]
+
+    def joint(self, name, kind, parent, child, origin=None, axis=(0, 0, 1), limits=None, home=0.0, mimic=None):
+        if parent not in self.parts or child not in self.parts:
+            raise ValueError(f"joint {name}: unknown part")
+        if any(j.child == child for j in self.joints.values()):
+            raise ValueError(f"part {child} already has a parent joint (the assembly is a tree)")
+        self.joints[name] = Joint(name, kind, parent, child, np.eye(4) if origin is None else np.asarray(origin, float),
+                                  axis, limits, home, mimic)
+        return self.joints[name]
+
+    def fixed(self, name, parent, child, origin=None):
+        return self.joint(name, "fixed", parent, child, origin)
+
+    def revolute(self, name, parent, child, origin=None, axis=(0, 0, 1), limits=None, home=0.0, mimic=None):
+        return self.joint(name, "revolute" if limits else "continuous", parent, child, origin, axis, limits, home, mimic)
+
+    def prismatic(self, name, parent, child, origin=None, axis=(0, 0, 1), limits=(0.0, 1.0), home=0.0, mimic=None):
+        return self.joint(name, "prismatic", parent, child, origin, axis, limits, home, mimic)
+
+    def allow(self, a, b, max_mm3=0.0, why="", min_clear=0.0):
+        """declare a pair that is meant to touch (or, for a press fit, overlap up to max_mm3)."""
+        self.allowed[frozenset((a, b))] = {"max_mm3": max_mm3, "why": why, "min_clear": min_clear}
+
+    def fit(self, shaft, bore, lo, hi, why=""):
+        """shaft in bore: radial gap over the circumference must lie in [lo, hi] mm (lo < 0 is an interference fit)."""
+        self.fits.append({"shaft": shaft, "bore": bore, "lo": lo, "hi": hi, "why": why})
+
+    def mate(self, a, b, max_gap=0.05, why=""):
+        """a and b must be physically joined (touching) at home. A joint in the model is a claim; this checks it."""
+        self.__dict__.setdefault("mates", []).append((a, b, float(max_gap), why))
+
+    def check_mates(self):
+        import trimesh
+        W = self.pose()
+        out, ok = {}, True
+        for a, b, gap, why in getattr(self, "mates", []):
+            A, B = self._world_mesh(a, W), self._world_mesh(b, W)
+            d = min(float(trimesh.proximity.closest_point(B, A.sample(4000))[1].min()),
+                    float(trimesh.proximity.closest_point(A, B.sample(4000))[1].min()))
+            good = d <= gap
+            out[f"{a}/{b}"] = {"pass": good, "gap_mm": round(d, 3), "max_gap_mm": gap, "why": why}
+            ok &= good
+        return {"pass": bool(ok), "mates": out}
+
+    def expect(self, name, fn):
+        """function check: fn(mech) -> (ok, metrics dict)."""
+        self.functions.append((name, fn))
+
+    # ------------------------------------------------------------ kinematics
+    def root(self):
+        kids = {j.child for j in self.joints.values()}
+        roots = [p for p in self.parts if p not in kids]
+        return roots
+
+    def drivers(self):
+        return [j for j in self.joints.values() if j.kind != "fixed" and j.mimic is None]
+
+    def values(self, q=None):
+        """full joint values: the driven ones from q (default home), followers from their mimic."""
+        q = dict(q or {})
+        v = {}
+        for j in self.joints.values():
+            if j.mimic is None:
+                v[j.name] = q.get(j.name, j.home)
+        for _ in range(len(self.joints)):
+            for j in self.joints.values():
+                if j.mimic is not None and j.mimic.of in v and j.name not in v:
+                    v[j.name] = j.mimic(v[j.mimic.of])
+        return v
+
+    def pose(self, q=None):
+        """{part: 4x4 world} for joint values q."""
+        v = self.values(q)
+        roots = self.root()
+        W = {r: np.eye(4) for r in roots}
+        todo = list(self.joints.values())
+        for _ in range(len(todo) + 1):
+            for j in todo:
+                if j.parent in W and j.child not in W:
+                    W[j.child] = W[j.parent] @ j.origin @ j.motion(v[j.name])
+        return W
+
+    def groups(self):
+        """rigid groups: parts that never move relative to each other (fixed joints), so their pairs are checked once."""
+        par = {p: p for p in self.parts}
+
+        def f(x):
+            while par[x] != x:
+                par[x] = par[par[x]]
+                x = par[x]
+            return x
+        for j in self.joints.values():
+            if j.kind == "fixed":
+                par[f(j.child)] = f(j.parent)
+        return {p: f(p) for p in self.parts}
+
+    # ------------------------------------------------------------ geometry at a pose
+    def _bounds(self, W):
+        B = {}
+        for n, p in self.parts.items():
+            c = np.array([[x, y, z, 1] for x in (p.lo[0], p.hi[0]) for y in (p.lo[1], p.hi[1]) for z in (p.lo[2], p.hi[2])])
+            w = (W[n] @ c.T).T[:, :3]
+            B[n] = (w.min(0), w.max(0))
+        return B
+
+    def _pairs(self, W, margin, only=None):
+        B = self._bounds(W)
+        names = list(self.parts)
+        out = []
+        for a, b in combinations(names, 2):
+            if only is not None and (a, b) not in only and (b, a) not in only:
+                continue
+            (la, ha), (lb, hb) = B[a], B[b]
+            if np.all(la - margin <= hb) and np.all(lb - margin <= ha):
+                out.append((a, b))
+        return out
+
+    def _meas(self, a, b, W, search):
+        """(overlap volume mm3, smallest gap mm) of two parts at the pose W. gap is 0 when they overlap."""
+        import manifold3d as mf
+        ma = self.parts[a].manifold().transform(W[a][:3, :4])
+        mb = self.parts[b].manifold().transform(W[b][:3, :4])
+        vol = float((ma ^ mb).volume())
+        gap = 0.0 if vol > 0 else float(ma.min_gap(mb, search))
+        return vol, gap
+
+    def interference(self, q=None, pairs=None, search=5.0, moving_only=False):
+        """[(a, b, volume, gap)] for every pair that overlaps or comes within `search` mm at joint values q.
+        moving_only skips pairs inside one rigid group (they cannot change)."""
+        W = self.pose(q)
+        grp = self.groups() if moving_only else None
+        out = []
+        for a, b in self._pairs(W, search, pairs):
+            if moving_only and grp[a] == grp[b]:
+                continue
+            vol, gap = self._meas(a, b, W, search)
+            out.append((a, b, vol, gap))
+        return out
+
+    # ------------------------------------------------------------ sweep
+    def sweep_values(self, n=72):
+        """default sweep: each driven joint alone over its range (continuous joints over 360), others at home;
+        plus the all-together run of every continuous joint (the machine's real cycle)."""
+        runs = []
+        for j in self.drivers():
+            lo, hi = (0.0, 360.0) if j.limits is None else j.limits
+            m = n if j.limits is None else max(2, n // 2)
+            vals = np.linspace(lo, hi, m, endpoint=j.limits is not None)
+            runs.append((j.name, [{j.name: float(x)} for x in vals]))
+        cont = [j for j in self.drivers() if j.limits is None]
+        if len(cont) > 1:
+            runs.append(("cycle", [{j.name: float(360.0 * i / n * (k + 1)) for k, j in enumerate(cont)} for i in range(n)]))
+        return runs
+
+    def sweep(self, runs=None, n=72, log=lambda *a, **k: None):
+        """walk the runs, measure every pair that can move relative to each other. Returns per-pair worst numbers."""
+        runs = runs or self.sweep_values(n)
+        grp = self.groups()
+        res = {}      # pair -> {"max_vol", "min_gap", "at"}
+        n_eval = 0
+        for rname, qs in runs:
+            for q in qs:
+                W = self.pose(q)
+                for a, b, vol, gap in self.interference(q, search=self.min_clear_mm * 4 + 2, moving_only=True):
+                    k = tuple(sorted((a, b)))
+                    r = res.setdefault(k, {"max_vol": 0.0, "min_gap": 1e9, "at_vol": None, "at_gap": None})
+                    if vol > r["max_vol"]:
+                        r["max_vol"], r["at_vol"] = vol, {"run": rname, **{k_: round(v_, 3) for k_, v_ in self.values(q).items()}}
+                    if gap < r["min_gap"]:
+                        r["min_gap"], r["at_gap"] = gap, {"run": rname, **{k_: round(v_, 3) for k_, v_ in self.values(q).items()}}
+                n_eval += 1
+            log("sweep", run=rname, poses=len(qs))
+        return {"pairs": res, "poses": n_eval}
+
+    # ------------------------------------------------------------ checks
+    def check_mobility(self):
+        roots = self.root()
+        W = self.pose()
+        unreached = [p for p in self.parts if p not in W]
+        dof = {j.name: ("mimics " + j.mimic.of + " (" + j.mimic.name + ")" if j.mimic else (1 if j.kind != "fixed" else 0))
+               for j in self.joints.values()}
+        nfree = sum(1 for j in self.joints.values() if j.kind != "fixed" and j.mimic is None)
+        bad_geneva = [j.name for j in self.joints.values() if j.mimic and j.mimic.name == "geneva" and not j.mimic.info["ratio_ok"]]
+        return {"pass": len(roots) == 1 and not unreached and not bad_geneva, "roots": roots, "unreached": unreached,
+                "joints": dof, "free_dof": nfree, "geneva_ratio_wrong": bad_geneva}
+
+    def check_motion(self, sw=None, log=lambda *a, **k: None):
+        sw = sw or self.sweep(log=log)
+        grp = self.groups()
+        clashes, tight, rows = [], [], []
+        # static pairs, checked once at home
+        for a, b, vol, gap in self.interference(search=self.min_clear_mm * 4 + 2):
+            if grp[a] != grp[b]:
+                continue
+            al = self.allowed.get(frozenset((a, b)))
+            mx = al["max_mm3"] if al else self.tol_mm3
+            if vol > max(mx, self.tol_mm3 if not al else mx):
+                clashes.append({"pair": [a, b], "volume_mm3": round(vol, 3), "when": "home (rigid pair)"})
+        for k, r in sorted(sw["pairs"].items()):
+            al = self.allowed.get(frozenset(k))
+            mx = al["max_mm3"] if al else self.tol_mm3
+            mc = al["min_clear"] if al else self.min_clear_mm
+            rows.append({"pair": list(k), "max_overlap_mm3": round(r["max_vol"], 3), "min_gap_mm": round(r["min_gap"], 3) if r["min_gap"] < 1e8 else None})
+            if r["max_vol"] > max(mx, 0.0) and r["max_vol"] > self.tol_mm3 * (0 if al else 1):
+                clashes.append({"pair": list(k), "volume_mm3": round(r["max_vol"], 3), "when": r["at_vol"]})
+            elif r["min_gap"] < mc and not (al and al["min_clear"] == 0.0):
+                tight.append({"pair": list(k), "gap_mm": round(r["min_gap"], 3), "need_mm": mc, "when": r["at_gap"]})
+        return {"pass": not clashes and not tight, "poses": sw["poses"], "clashes": clashes, "too_tight": tight,
+                "pairs_that_move": len(rows), "closest": sorted(rows, key=lambda r: (r["min_gap_mm"] is None, r["min_gap_mm"] or 0))[:12]}
+
+    def check_limits(self, sw):
+        """a joint's range counts only if every pose in it is free of clashes: report the free sub-range of each driver."""
+        out, ok = {}, True
+        for j in self.drivers():
+            lo, hi = (0.0, 360.0) if j.limits is None else j.limits
+            vals = np.linspace(lo, hi, 181)
+            free = []
+            for x in vals:
+                q = {j.name: float(x)}
+                bad = False
+                W = self.pose(q)
+                grp = self.groups()
+                for a, b, vol, gap in self.interference(q, search=0.5, moving_only=True):
+                    al = self.allowed.get(frozenset((a, b)))
+                    if vol > (al["max_mm3"] if al else self.tol_mm3) and vol > self.tol_mm3:
+                        bad = True
+                        break
+                free.append(not bad)
+            frac = float(np.mean(free))
+            out[j.name] = {"range": [lo, hi], "free_fraction": round(frac, 3)}
+            ok &= frac >= 0.999
+        return {"pass": bool(ok), "joints": out}
+
+    def _world_mesh(self, name, W):
+        import trimesh
+        p = self.parts[name]
+        v = (W[name] @ np.c_[p.mesh.vertices, np.ones(len(p.mesh.vertices))].T).T[:, :3]
+        return trimesh.Trimesh(v, p.mesh.faces, process=False)
+
+    def check_fits(self, steps=180):
+        """shaft in bore, measured: from the shaft's axis, cast a ray every 2 degrees at mid-height of the overlap; the
+        radial gap is (distance to the bore wall) - (distance to the shaft skin). Axis is world Z unless fit(axis=...)."""
+        out, ok = {}, True
+        W = self.pose()
+        for f in self.fits:
+            ma, mb = self._world_mesh(f["shaft"], W), self._world_mesh(f["bore"], W)
+            ax = f.get("axis", 2)
+            oth = [i for i in range(3) if i != ax]
+            z0 = max(ma.bounds[0][ax], mb.bounds[0][ax]); z1 = min(ma.bounds[1][ax], mb.bounds[1][ax])
+            if z1 <= z0:
+                out[f"{f['shaft']}/{f['bore']}"] = {"pass": False, "why": "do not overlap along the axis"}
+                ok = False
+                continue
+            zm = (z0 + z1) / 2
+            c = (ma.bounds[0] + ma.bounds[1]) / 2
+            gaps = []
+            for k in range(steps):
+                t = 2 * math.pi * k / steps
+                d = np.zeros(3); d[oth[0]] = math.cos(t); d[oth[1]] = math.sin(t)
+                o = c.copy(); o[ax] = zm
+                ls, _, _ = ma.ray.intersects_location([o], [d], multiple_hits=True)
+                lb, _, _ = mb.ray.intersects_location([o], [d], multiple_hits=True)
+                if not len(ls) or not len(lb):
+                    continue
+                rs = max(np.linalg.norm(ls - o, axis=1))
+                rb_all = np.linalg.norm(lb - o, axis=1)
+                rb = rb_all[rb_all >= rs - 0.5]
+                if len(rb):
+                    gaps.append(float(rb.min() - rs))
+            if not gaps:
+                out[f"{f['shaft']}/{f['bore']}"] = {"pass": False, "why": "no rays hit"}
+                ok = False
+                continue
+            mn, mx = min(gaps), max(gaps)
+            g = (mn >= f["lo"] - 0.01) and (mx <= f["hi"] + 0.01)
+            out[f"{f['shaft']}/{f['bore']}"] = {"pass": bool(g), "min_gap_mm": round(mn, 3), "max_gap_mm": round(mx, 3),
+                                                "want": [f["lo"], f["hi"]], "why": f["why"]}
+            ok &= bool(g)
+        return {"pass": bool(ok), "fits": out}
+
+    def check_walls(self):
+        from .checks import wall_thickness
+        out, ok = {}, True
+        for n, p in self.parts.items():
+            if not p.process or p.role == "bought":
+                continue
+            rule = self.process.get(p.process, {})
+            floor = rule.get("web_floor_mm", 0.8)
+            th = None
+            res = {"process": p.process}
+            if p.process == "plate_cut":
+                web, th = _web_2d(p.mesh)
+                frac = rule.get("web_frac_of_thickness", 0.5)
+                need = max(floor, frac * th)
+                res.update({"thickness_mm": round(th, 3), "web_mm": round(web, 3), "need_mm": round(need, 3), "pass": bool(web >= need - 1e-3)})
+            else:
+                d = wall_thickness(p.mesh)
+                p5 = float(np.percentile(d, 5)) if len(d) else 99.0
+                res.update({"p5_mm": round(p5, 3), "need_mm": floor, "pass": bool(p5 >= floor)})
+            ok &= res["pass"]
+            out[n] = res
+        return {"pass": bool(ok), "parts": out}
+
+    def check_purchasable(self):
+        out, ok, unver = {}, True, []
+        for n, p in self.parts.items():
+            if p.role != "bought":
+                continue
+            miss = [k for k in ("mpn", "vendor", "price_usd") if not p.bom.get(k)]
+            res = {"missing": miss, "bom": p.bom}
+            if miss:
+                ok = False
+            if not p.bom.get("verified"):
+                unver.append(n)
+            out[n] = res
+        return {"pass": bool(ok and not unver), "parts": out, "unverified": unver,
+                "note": "verified means a person checked the part number, size and price at the vendor"}
+
+    def check_functions(self):
+        out, ok = {}, True
+        for name, fn in self.functions:
+            try:
+                good, m = fn(self)
+            except Exception as e:  # a broken check is a failed check
+                good, m = False, {"error": repr(e)}
+            out[name] = {"pass": bool(good), **m}
+            ok &= bool(good)
+        return {"pass": bool(ok), "checks": out}
+
+    def check(self, out=None, n=72, log=lambda *a, **k: print(*a, k)):
+        """run everything. report['ready'] is True only if every check passes."""
+        t0 = time.time()
+        rep = {"name": self.name, "parts": len(self.parts), "joints": len(self.joints), "checks": {}}
+        rep["checks"]["mobility"] = self.check_mobility()
+        log("mobility", ok=rep["checks"]["mobility"]["pass"])
+        sw = self.sweep(n=n, log=lambda *a, **k: log(*a, **k))
+        rep["checks"]["motion"] = self.check_motion(sw)
+        rep["checks"]["limits"] = self.check_limits(sw)
+        rep["checks"]["function"] = self.check_functions()
+        rep["checks"]["fits"] = self.check_fits()
+        rep["checks"]["walls"] = self.check_walls()
+        rep["checks"]["purchasable"] = self.check_purchasable()
+        if getattr(self, "mates", None):
+            rep["checks"]["mates"] = self.check_mates()
+        rep["ready"] = all(c["pass"] for c in rep["checks"].values())
+        rep["failed"] = [k for k, c in rep["checks"].items() if not c["pass"]]
+        rep["seconds"] = round(time.time() - t0, 1)
+        if out:
+            os.makedirs(out, exist_ok=True)
+            json.dump(rep, open(os.path.join(out, "mech_report.json"), "w"), indent=1, default=float)
+        return rep
+
+    # ------------------------------------------------------------ output
+    def frames(self, runs=None, n=120):
+        """joint trajectories as world poses, for the renderer. Default: the machine cycle (all continuous joints)."""
+        if runs is None:
+            cont = [j for j in self.drivers() if j.limits is None]
+            lim = [j for j in self.drivers() if j.limits is not None]
+            qs = []
+            for i in range(n):
+                q = {j.name: 360.0 * i / n * (k + 1) for k, j in enumerate(cont)}
+                for j in lim:
+                    lo, hi = j.limits
+                    q[j.name] = lo + (hi - lo) * (0.5 - 0.5 * math.cos(2 * math.pi * i / n))
+                qs.append(q)
+        else:
+            qs = runs
+        return [(q, self.pose(q)) for q in qs]
+
+    def export_poses(self, path, frames):
+        P = {"parts": {n: {"material": p.material, "role": p.role} for n, p in self.parts.items()},
+             "frames": [{"q": self.values(q), "T": {n: W[n].tolist() for n in W}} for q, W in frames]}
+        json.dump(P, open(path, "w"))
+
+    def export_step(self, path, q=None):
+        from build123d import Compound, Location, export_step
+        W = self.pose(q)
+        shapes = []
+        for n, p in self.parts.items():
+            if p.shape is None:
+                continue
+            M = W[n]
+            s = p.shape.moved(Location(tuple(M[:3, 3]), _euler_zyx(M[:3, :3])))
+            s.label = n
+            shapes.append(s)
+        export_step(Compound(shapes, label=self.name), path)
+
+
+def _euler_zyx(R):
+    """rotation matrix -> build123d Location rotation (deg about X, Y, Z, applied in the order build123d uses)."""
+    from scipy.spatial.transform import Rotation
+    return tuple(Rotation.from_matrix(R).as_euler("xyz", degrees=True))
+
+
+def _web_2d(mesh, step=0.3):
+    """thinnest web of a flat part, from the mid-thickness section: from every boundary point (every `step` mm along
+    the outline and every hole) cast a ray into the material along the inward normal and take the distance to the
+    boundary on the far side. Returns (min web mm, plate thickness mm)."""
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+    ext = mesh.bounds[1] - mesh.bounds[0]
+    ax = int(np.argmin(ext))
+    th = float(ext[ax])
+    o = np.zeros(3); o[ax] = mesh.bounds[0][ax] + th / 2
+    n = np.zeros(3); n[ax] = 1.0
+    sec = mesh.section(plane_origin=o, plane_normal=n)
+    if sec is None:
+        return 99.0, th
+    p2, _ = sec.to_2D()
+    P = unary_union(list(p2.polygons_full))
+    if P.is_empty:
+        return 99.0, th
+    geoms = list(P.geoms) if hasattr(P, "geoms") else [P]
+    bnd = P.boundary
+    web = 1e9
+    for g in geoms:
+        for ring in [g.exterior, *g.interiors]:
+            L = ring.length
+            m = max(16, int(L / step))
+            ccw = ring.is_ccw
+            for i in range(m):
+                d = L * i / m
+                p = ring.interpolate(d)
+                q = ring.interpolate((d + 0.05) % L)
+                tx, ty = q.x - p.x, q.y - p.y
+                tl = math.hypot(tx, ty)
+                if tl < 1e-9:
+                    continue
+                # inward normal: left of travel for a ccw exterior / cw hole ring, right otherwise
+                nx, ny = (-ty / tl, tx / tl)
+                if (ring is g.exterior) != ccw:
+                    nx, ny = -nx, -ny
+                # step off the boundary a hair so the start is not a hit
+                s0 = Point(p.x + nx * 0.02, p.y + ny * 0.02)
+                if not g.contains(s0):
+                    continue
+                ray = LineString([(s0.x, s0.y), (p.x + nx * 40, p.y + ny * 40)])
+                hit = ray.intersection(bnd)
+                if hit.is_empty:
+                    continue
+                pts = list(hit.geoms) if hasattr(hit, "geoms") else [hit]
+                dm = min(math.hypot(h.x - p.x, h.y - p.y) for h in pts if hasattr(h, "x"))
+                if dm > 0.03:
+                    web = min(web, dm)
+    return float(web), th

@@ -9,6 +9,7 @@ phlasma cad build  job.json --out run/     # model + every check + STEP/STL/GLB/
 phlasma cad check  job.json --out run/     # checks only, the fast loop while designing
 phlasma cad check_mesh job.json --out run/ # check existing STL/GLB files
 phlasma cad schema x.json --out run/       # what the module takes (for an agent discovering it)
+phlasma cad assemble job.json --out run/   # take-apart / assembly animation of real parts, collision-proved, GLB + MP4
   --set p.Li=12   override a model parameter     exit 0 ok, 2 bad job, 3 check failed, 4 error
 ```
 
@@ -83,3 +84,51 @@ No paid service, no GPU, no non-commercial models. Everything runs on a CPU in s
 ## Not in v0 (next)
 Sketch constraints, the furniture skill's wood-movement rules (cross-grain glue, panel room), drawings, faceted stone
 render, Blender render through core.render, Windows exe build with the rest of the suite.
+
+## Assembly animation (`cad assemble`)
+Explains how a multi-part model goes together or comes apart, from the real geometry, and proves the motion.
+Ported from the concrete-mold-casting skill's `moldanim.py` (the logic behind the K concrete vessels reel).
+- Input: a folder of STL (or one GLB), one watertight solid per part, all in assembled position. Part names carry the
+  pull (`A3_..._pull_137_deg`, `..._pull_up`, `..._pull_down`); the job's `parts` regexes can override (`pull`, `role`, `material`).
+- Stages (`demold`, `build`): `pull` along the part's own pull, `drop`, `vector`, `reverse` (demold backwards), `plan`
+  (a translation search in configuration space for parts that can't leave along their pull; the order is chosen so every
+  piece can leave). Optional `pour` clip when a `cast` STL is given.
+- Proof: every clip is sampled every 2 mm of motion; each moving part is tested against every other visible part with a
+  signed distance field. `checks.collisions` fails (exit 3) if anything goes deeper than `tol` (default 1 mm) into a part
+  it didn't already touch at rest.
+- Provenance is written to `run.json` `metrics.motion`: the stage order is `manual` (the job), each part's direction is
+  `named` (from its name), `manual` (job pull) or `derived` (planner).
+- Output: `assembly.glb` (clips build/pour/demold for a web viewer), `<clip>_<view>.mp4` (`shaded` or `wire` hidden-line,
+  moving parts in the accent colour, orbit camera, no browser), `assembly_report.json`.
+- Example: `examples/cad/assemble/k_mold.job.json` (K, 53 parts; point `mold` at the STL folder). Not yet done:
+  automatic sequence search for unnamed parts, connection highlights, camera presets other than the slow orbit.
+
+## Mechanisms: the assembly layer (`cad mech`, v0.4)
+Parts joined by named joints, checked as a machine and not as a pile. A mechanism is a Python file with `build(p) -> Mech`
+(examples/mech/stinger_geneva.py); parts come from STEP, a build123d shape, or a mesh.
+```
+phlasma cad mech        job.json --out run/   # every check below, mech_report.json, poses.json, assembled STEP
+phlasma cad render_mech job.json --out run/   # motion on black with the PHLASMA path tracer (tower GPU), MP4
+job: {"model": "x.py", "set": {param: v}, "n": 72, "step": true}      exit 3 unless report["ready"]
+```
+```python
+m = Mech("arm");  m.add("base", step="base.step");  m.add("link", step="link.step", process="plate_cut")
+m.revolute("shoulder", "base", "link", origin=T(0, 0, 40), axis=(0, 1, 0), limits=(-60, 90))   # degrees; prismatic() in mm
+m.revolute("wheel", "plate", "wheel", mimic=geneva(6, 63.5, 31.75, crank="motor"))               # or gear("j", -3.0)
+m.allow("axle", "hub", why="shaft in bore"); m.fit("axle", "hub", lo=0.05, hi=0.25)            # declared contacts, measured fits
+```
+Frames: a joint puts the child's frame in the parent's, `T_child = T_parent @ origin @ Rot(axis, q)`. Mimic joints follow a
+driver (`gear`, `geneva`, any function); a Geneva with a/C != sin(180/n) fails mobility because the pin would jam.
+Checks (a design is `ready` only when all pass): mobility (one root, every part reached, Geneva ratio), motion (exact
+manifold overlap volume of every pair that can move, at home and over a sweep of every joint; smallest gap over the sweep;
+declared `allow()` pairs may touch), limits (free fraction of every joint's range), function (`expect(name, fn)`; the
+Geneva example measures net index per turn, dwell, and the pin's offset from the slot centre line), fits (radial gap
+measured by rays round the shaft), walls (plate_cut: thinnest web from inward rays at mid thickness against max(1.5 mm,
+half the plate); other processes: ray-sampled 3D wall), purchasable (bought parts need a maker part number, vendor, price;
+`verified: True` means a person checked them, so an unchecked bought part keeps the design from `ready`).
+45 parts, 72 poses: about 9 s. Learned on the Stinger index drive: the sweep found no clash in the Geneva, and the wall
+check found that the v3 front flange's guide-screw holes break into the chamber bores (wall -0.035 mm); v3.1 moves them to Y -40.5.
+
+## buildable: run before any file goes to a shop
+
+`phlasma cad buildable job.json` checks the exported DXF and STEP files: wall thickness against the sheet, stocked sizes, counterbores in laser parts, model thickness against stock, small parts a vendor may read as inches, and materials no known vendor machines. Rules: `buildable_rules.json`. Why each exists: `LESSONS.md`. In assemblies, `Mech.mate(a, b)` fails parts that should be joined and are not.

@@ -1,0 +1,24 @@
+# On-prem and air-gapped install
+
+The core product (evidence, judge, assure, CAD plate and drive checks) makes **no network calls** and needs no licence server,
+cloud account or telemetry. Install it from a folder.
+
+**On a connected build machine** (same OS, CPU and Python minor version as the target, or pass `--platform`/`--python-version`):
+```
+python tools/airgap_bundle.py --out bundle --extras cad,sign
+```
+`bundle/` holds `wheelhouse/` (our wheel plus every dependency), `requirements.lock` (exact versions with SHA-256 hashes),
+`MANIFEST.json`, `install_offline.sh` and `.ps1`. The tool refuses extras that carry a blocked licence (`garment`, `render`).
+
+**Carry it across** (approved media, per your transfer rules). **On the target:** `sh install_offline.sh`. It makes a venv,
+installs with `--no-index --require-hashes` (a swapped file fails), then runs `phlasma assure doctor`.
+
+**Checked 4 Dec 2026:** the core bundle (26 files, ~90 MB, Linux x86-64, Python 3.13) installed into an empty venv with
+`--no-index --require-hashes`; `doctor`, `demo` and `licenses` all passed there. Not yet checked: Windows, macOS, the
+`cad` extra on a bare machine, GPU extras, the Dockerfile (no Docker on the build host).
+
+**Docker:** `Dockerfile` builds from the same lock; build it on a connected host, `docker save` the image, `docker load` inside.
+Runs as a non-root user, no network needed, outputs go to a mounted `/work`.
+
+**Supply chain:** `phlasma assure licenses` writes `sbom.cdx.json` (CycloneDX 1.5) and a licence verdict per package;
+`MANIFEST.json` carries file hashes. Not done yet: signed releases, reproducible builds, vulnerability scanning of the lock.

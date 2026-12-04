@@ -1,0 +1,28 @@
+{
+ "design": {
+  "name": "OpenMANIPULATOR-X",
+  "revision": "published spec",
+  "date": "2026-12-03",
+  "note": "evidence from published numbers only; nothing built or measured by us"
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "omx joint2 holds 0.5 kg at the worst posture (vendor rating)",
+   "source": "https://emanual.robotis.com/docs/en/platform/openmanipulator_x/specification/",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "omx.joint2",
+     "holding_nm": 4.1,
+     "rated_a": 1.0,
+     "run_a": 1.0,
+     "need_nm": 2.5506,
+     "extra_uncertainty": 0.0891
+    }
+   }
+  }
+ ],
+ "calibration": "calibration_cad_static.json",
+ "base": "."
+}

@@ -1,0 +1,72 @@
+{
+ "pass": false,
+ "verdicts": {
+  "ar4.J2": {
+   "name": "ar4.J2",
+   "mode": "static need",
+   "pass_": false,
+   "p_pass": 0.3488,
+   "confidence": 0.99,
+   "margin_median": 0.86,
+   "margin_p1": 0.44,
+   "peak_torque_nm": 29.1651,
+   "available_nm": 25.0,
+   "extra_uncertainty": 0.3,
+   "assumed_not_measured": [
+    "drive.holding_tolerance",
+    "drive.need_error"
+   ]
+  }
+ },
+ "warnings": [
+  {
+   "text": "ar4.J2: motor has 0.86 x the torque it needs, wants 2 x",
+   "override": null
+  }
+ ],
+ "benchmarks": [
+  {
+   "name": "cantilever bending stress",
+   "expected": 22.14566929133858,
+   "got": 21.940705890688438,
+   "tol": 0.05,
+   "source": "Euler-Bernoulli 6FL/(t h^2)",
+   "error": 0.009255236224913147,
+   "pass": true
+  },
+  {
+   "name": "cantilever tip deflection",
+   "expected": 0.29954136429608125,
+   "got": 0.29793061422254147,
+   "tol": 0.05,
+   "source": "Timoshenko beam",
+   "error": 0.00537738778523969,
+   "pass": true
+  },
+  {
+   "name": "minimum-jerk peak torque",
+   "expected": 0.0680174444456275,
+   "got": 0.06801741725675266,
+   "tol": 0.01,
+   "source": "analytic: peak acceleration of 10s^3-15s^4+6s^5 is 5.7735 theta/T^2",
+   "error": 3.9973384868523375e-07,
+   "pass": true
+  },
+  {
+   "name": "monte carlo probability",
+   "expected": 0.8413,
+   "got": 0.8407,
+   "tol": 0.01,
+   "source": "normal CDF, one sigma",
+   "error": 0.0007131819802686852,
+   "pass": true
+  }
+ ],
+ "legacy_rules": {
+  "ready": false,
+  "failed": [
+   "ar4.J2"
+  ],
+  "role": "warnings only, not used for the verdict"
+ }
+}
