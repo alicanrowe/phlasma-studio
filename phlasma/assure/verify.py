@@ -17,7 +17,28 @@ def load(path):
         return json.load(f)
 
 
+def _shape_ok(rec):
+    """the record has the structure every check below reads; anything else is rejected, never crashed on"""
+    try:
+        return (isinstance(rec, dict) and isinstance(rec.get("requirements"), list) and all(isinstance(r, dict) for r in rec["requirements"])
+                and isinstance(rec.get("counts", {}), dict) and isinstance(rec.get("design", {}), dict) and isinstance(rec.get("traceability", {}), dict)
+                and isinstance(rec.get("data_handling", {}), dict) and isinstance(rec.get("solver_benchmarks", {}), dict)
+                and isinstance(rec.get("seal", {}), dict) and all(isinstance(r.get("id", ""), str) and isinstance(r.get("status", ""), str) for r in rec["requirements"])
+                and isinstance((rec.get("traceability") or {}).get("input_sha256", {}), dict))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def verify(rec, base=".", prev=None, expected_public_key=None, rerun=False, require_sealed=True):
+    if not _shape_ok(rec):
+        return [dict(ok=False, text="record has the structure of an evidence record")]
+    try:
+        return _verify(rec, base, prev, expected_public_key, rerun, require_sealed)
+    except Exception as e:  # noqa: BLE001 - a malformed record fails verification, it does not crash the verifier
+        return [dict(ok=False, text=f"record could be checked ({type(e).__name__})")]
+
+
+def _verify(rec, base, prev, expected_public_key, rerun, require_sealed):
     out = []
 
     def add(ok, text, **kw):
