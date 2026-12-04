@@ -181,7 +181,8 @@ def make_handler(store):
                     return 413, {"error": f"body must be 1..{MAX_BODY} bytes"}, J
                 try:
                     rec = json.loads(self.rfile.read(n))
-                    assert isinstance(rec, dict) and rec.get("seal", {}).get("digest")
+                    if not (isinstance(rec, dict) and isinstance(rec.get("seal"), dict) and rec["seal"].get("digest")):
+                        raise ValueError("not a sealed record")
                 except Exception:  # noqa: BLE001
                     return 400, {"error": "body must be a sealed evidence record (JSON)"}, J
                 f = Ver.verify(rec, None)
