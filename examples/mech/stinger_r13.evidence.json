@@ -3,7 +3,8 @@
   "name": "Stinger",
   "revision": "r13",
   "date": "2026-12-03",
-  "note": "nothing built or bench tested; nothing ordered"
+  "note": "nothing built or bench tested; nothing ordered",
+  "supersedes": "unsealed evidence record of 3 Dec 2026 23:20 UTC (sha256 b652ba57264634668a3168e356e23400566a501d50fd91661dd7585d3a9ac67b); same job, same 21 input hashes, now sealed and verifiable"
  },
  "requirements": [
   {
@@ -282,5 +283,13 @@
   "yoke_arm_0.500in.dxf",
   "yoke_beam_0.500in.dxf",
   "CHANGES_r13.md"
- ]
+ ],
+ "base": "stinger_r13",
+ "data_class": "public-unclassified",
+ "provenance": {
+  "*": {
+   "source": "alican's own design files (cut files exported from the r13 CAD, build kit stinger_build_kit_r13.zip, 3 Dec 2026); vendor numbers from public datasheets named in each requirement",
+   "license": "Apache-2.0 (this repository)"
+  }
+ }
 }

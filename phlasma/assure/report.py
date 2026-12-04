@@ -47,7 +47,7 @@ def to_html(rec, findings=None):
 <div class="sub">Design status: <b class="{ 'ok' if rec.get('status') == 'verified' else ('bad' if rec.get('status') == 'failed' else 'gap') }">{_e(rec.get('status'))}</b>
  · {rec.get('counts', {}).get('verified_simulated', 0)} simulated · {rec.get('counts', {}).get('verified_imported', 0)} imported ·
  {rec.get('counts', {}).get('failed', 0)} failed · {rec.get('counts', {}).get('unverified', 0)} unverified · data class: {_e(dh.get('declared_class'))}</div>
-<div class="sub">{_e(d.get('note') or '')}</div>
+<div class="sub">{_e(d.get('note') or '')}</div>{('<div class="sub">Supersedes: ' + _e(d['supersedes']) + '</div>') if d.get('supersedes') else ''}
 <h2>Requirements</h2><table><tr><th>ID</th><th>Requirement and source</th><th>Status</th><th>Method</th><th>Result</th></tr>{''.join(rows)}</table>
 <h2>How far to trust it</h2><ul>{''.join('<li>' + _e(x) + '</li>' for x in rec.get('limits_of_this_record', []))}
 <li>Parameters still assumed, not measured: {_e(', '.join(cal.get('still_assumed', [])) or 'none')}</li>
@@ -64,7 +64,7 @@ seal: <code>{_e(s.get('digest') or 'not sealed')}</code>{'<br>previous revision:
 
 def to_markdown(rec, findings=None):
     d = rec.get("design", {})
-    L = [f"# Evidence record: {d.get('name')} {d.get('revision')}", "", f"Design status: **{rec.get('status')}**  (counts {rec.get('counts')})", ""]
+    L = [f"# Evidence record: {d.get('name')} {d.get('revision')}", "", *([f"Supersedes: {d['supersedes']}", ""] if d.get("supersedes") else []), f"Design status: **{rec.get('status')}**  (counts {rec.get('counts')})", ""]
     L += ["| ID | Requirement | Status | Method | Result |", "|---|---|---|---|---|"]
     for r in rec.get("requirements", []):
         sf = r.get("safety") or {}
