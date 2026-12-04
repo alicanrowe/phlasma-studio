@@ -92,7 +92,7 @@ def licenses(job, out, log, **opts):
             "checks": {"no_blocked_licence": {"pass": not blocked, "blocked": blocked}}}
 
 
-GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree", "networkx", "mapbox_earcut"],
+GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree", "networkx", "mapbox_earcut", "defusedxml"],
           "cad": ["build123d", "manifold3d", "numba", "fast_simplification"], "garment": ["warp", "triangle", "skimage"],
           "render": ["bpy"], "vfx": ["wgpu", "imageio_ffmpeg"], "sign": ["cryptography"]}
 

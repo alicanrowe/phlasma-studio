@@ -6,7 +6,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 # core = the evidence / judge / assure path: no non-commercial or copyleft dependency, runs fully offline
-dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx", "mapbox-earcut"]
+dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx", "mapbox-earcut", "defusedxml"]
 
 [project.optional-dependencies]
 cad = ["build123d", "manifold3d", "numba", "fast-simplification"]

@@ -135,14 +135,14 @@ def requirements_from_reqif(path):
     named ReqIF.Text (else the first string/XHTML attribute), the id from ReqIF.ForeignID (else the object IDENTIFIER), the source from the
     file name and IDENTIFIER. Order follows the SPECIFICATIONS hierarchy when there is one. Every requirement comes in as UNVERIFIED.
     Refuses files with a DOCTYPE or entities (entity-expansion attacks), and files over 20 MB."""
-    import xml.etree.ElementTree as ET
+    from defusedxml import ElementTree as ET
     raw = open(path, "rb").read(MAX_REQIF + 1)
     if len(raw) > MAX_REQIF:
         raise ValueError("ReqIF file is over 20 MB")
     head = raw.lower()
     if b"<!doctype" in head or b"<!entity" in head:
         raise ValueError("ReqIF file contains a DOCTYPE or entity declaration; refused")
-    root = ET.fromstring(raw)
+    root = ET.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
     defs = {}
     for el in root.iter():
         if _local(el.tag).startswith("ATTRIBUTE-DEFINITION-"):
