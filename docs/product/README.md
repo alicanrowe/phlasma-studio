@@ -16,8 +16,10 @@ phlasma assure demo --out demo     # evidence record -> seal -> verify (with re-
 open demo/4_report/report.html     # sample: docs/product/sample_report.html
 ```
 The demo design is a synthetic bracket with one deliberately unverified requirement, so the report shows a gap rather than a
-clean sheet. Real design: `phlasma cad evidence examples/mech/stinger_r13.evidence.json` gives 5 simulated, 3 imported, 4 unverified (not built). Its
-20 flat-part DXF inputs live outside this repo, so `assure verify` correctly reports them as missing until they are placed beside the job.
+clean sheet. Real design: Stinger r13, sealed and verified with a re-run of every verdict: `examples/mech/stinger_r13.sealed_record.json`, report
+`examples/mech/stinger_r13.report.html` (5 simulated, 3 imported, 4 unverified; **not built, not bench tested**). It supersedes the
+unsealed record of 3 Dec; the 21 input files are the exact ones that record hashed. Rebuild:
+`phlasma cad evidence examples/mech/stinger_r13.evidence.json --out o` then `phlasma assure seal` and `verify` (base `examples/mech/stinger_r13`).
 
 ## The workflow a customer sees
 | Step | Command | What it gives |
