@@ -9,7 +9,7 @@ import shutil
 import sys
 
 from .. import __version__
-from . import licenses as Lic, markings, report as Rep, seal as Sl, verify as Ver
+from . import licenses as Lic, markings, report as Rep, seal as Sl, tools as Tl, verify as Ver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -163,6 +163,32 @@ def demo(job, out, log, **opts):
             "metrics": {"steps": steps, "design_status": json.load(open(rec))["status"]}}
 
 
+def import_requirements(job, out, log, **opts):
+    """job: {"csv": requirements.csv, "design": {"name","revision","date","note"}, "data_class": "public-unclassified"} -> evidence job JSON
+    (every row UNVERIFIED unless it carries an imported number); link drive / plate checks by editing the job afterwards"""
+    job = {**job, **opts}
+    reqs = Tl.requirements_from_csv(_path(job, "csv"))
+    ej = {"design": job["design"], "data_class": job.get("data_class", "undeclared"), "requirements": reqs, "inputs": []}
+    return {"outputs": {"evidence_job": _write(out, "evidence.job.json", ej)}, "metrics": {"requirements": len(reqs), "unverified": sum(r["verify"]["kind"] == "none" for r in reqs)}}
+
+
+def diff(job, out, log, **opts):
+    """job: {"a": earlier sealed record, "b": later sealed record}: what changed (statuses, margins, inputs, calibration). Fails if b is not chained to a."""
+    job = {**job, **opts}
+    a, b = Ver.load(_path(job, "a")), Ver.load(_path(job, "b"))
+    d = Tl.diff(a, b)
+    open(os.path.join(out, "diff.md"), "w").write(Tl.diff_markdown(d))
+    return {"outputs": {"diff": _write(out, "diff.json", d), "markdown": os.path.join(out, "diff.md")}, "checks": {"chained": {"pass": d["chained"]}},
+            "metrics": {"changed": len(d["requirements"]), "status": d["status"]}}
+
+
+def verify_bundle(job, out, log, **opts):
+    """job: {"dir": offline bundle folder, "public_key": optional hex}: wheel hashes against the manifest and the manifest signature"""
+    job = {**job, **opts}
+    r = Tl.verify_bundle(job["dir"], job.get("public_key"))
+    return {"outputs": {"bundle_check": _write(out, "bundle_check.json", [dict(ok=o, text=t) for o, t in r])}, "checks": {"bundle_ok": {"pass": all(o for o, _ in r), "failed": [t for o, t in r if not o]}}}
+
+
 def user_add(job, out, log, **opts):
     """job: {"dir": registry folder, "name": "ana", "role": "viewer|engineer|admin"} -> token (shown once, only its hash is stored)"""
     from .service import Store
@@ -184,4 +210,4 @@ def serve(job, out, log, **opts):
     return {"outputs": {}, "metrics": {}}
 
 
-VERBS = {"user_add": user_add, "serve": serve, "seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}
+VERBS = {"import_requirements": import_requirements, "diff": diff, "verify_bundle": verify_bundle, "user_add": user_add, "serve": serve, "seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}

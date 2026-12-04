@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--platform", default=None)
     ap.add_argument("--python-version", default=None)
     ap.add_argument("--allow-blocked", action="store_true")
+    ap.add_argument("--sign-key", default=None, help="Ed25519 PEM (phlasma assure keygen): signs MANIFEST.json -> MANIFEST.sig / MANIFEST.pub")
     a = ap.parse_args()
     extras = [e for e in a.extras.split(",") if e]
     for e in extras:
@@ -66,6 +67,10 @@ def main():
         ".\\.venv\\Scripts\\pip install --no-index --find-links wheelhouse --require-hashes -r requirements.lock\n"
         ".\\.venv\\Scripts\\phlasma assure doctor --out doctor_out\n")
     os.chmod(os.path.join(a.out, "install_offline.sh"), 0o755)
+    if a.sign_key:
+        sys.path.insert(0, ROOT)
+        from phlasma.assure.tools import sign_manifest
+        sign_manifest(a.out, a.sign_key)
     print(f"bundle ready: {len(files)} files in {wh}; copy '{a.out}' to the target and run install_offline.sh")
 
 
