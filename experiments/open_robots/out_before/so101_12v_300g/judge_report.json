@@ -1,0 +1,72 @@
+{
+ "pass": false,
+ "verdicts": {
+  "so101.shoulder_lift_12V": {
+   "name": "so101.shoulder_lift_12V",
+   "mode": "static need",
+   "pass_": false,
+   "p_pass": 0.7225,
+   "confidence": 0.99,
+   "margin_median": 1.17,
+   "margin_p1": 0.71,
+   "peak_torque_nm": 2.0139,
+   "available_nm": 2.3536,
+   "extra_uncertainty": 0.1,
+   "assumed_not_measured": [
+    "drive.holding_tolerance",
+    "drive.need_error"
+   ]
+  }
+ },
+ "warnings": [
+  {
+   "text": "so101.shoulder_lift_12V: motor has 1.17 x the torque it needs, wants 2 x",
+   "override": null
+  }
+ ],
+ "benchmarks": [
+  {
+   "name": "cantilever bending stress",
+   "expected": 22.14566929133858,
+   "got": 21.940705890688918,
+   "tol": 0.05,
+   "source": "Euler-Bernoulli 6FL/(t h^2)",
+   "error": 0.00925523622489149,
+   "pass": true
+  },
+  {
+   "name": "cantilever tip deflection",
+   "expected": 0.29954136429608125,
+   "got": 0.2979306142222789,
+   "tol": 0.05,
+   "source": "Timoshenko beam",
+   "error": 0.005377387786116256,
+   "pass": true
+  },
+  {
+   "name": "minimum-jerk peak torque",
+   "expected": 0.0680174444456275,
+   "got": 0.06801741725675266,
+   "tol": 0.01,
+   "source": "analytic: peak acceleration of 10s^3-15s^4+6s^5 is 5.7735 theta/T^2",
+   "error": 3.9973384868523375e-07,
+   "pass": true
+  },
+  {
+   "name": "monte carlo probability",
+   "expected": 0.8413,
+   "got": 0.8407,
+   "tol": 0.01,
+   "source": "normal CDF, one sigma",
+   "error": 0.0007131819802686852,
+   "pass": true
+  }
+ ],
+ "legacy_rules": {
+  "ready": false,
+  "failed": [
+   "so101.shoulder_lift_12V"
+  ],
+  "role": "warnings only, not used for the verdict"
+ }
+}

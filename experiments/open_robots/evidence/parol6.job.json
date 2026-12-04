@@ -1,0 +1,44 @@
+{
+ "design": {
+  "name": "PAROL6",
+  "revision": "published spec",
+  "date": "2026-12-03",
+  "note": "evidence from published numbers only; nothing built or measured by us"
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "parol6 J2 holds 0.5 kg at the worst posture (vendor rating)",
+   "source": "https://docs.source-robotics.com/PAROL-docs/latest/",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "parol6.J2",
+     "holding_nm": 11.700000000000001,
+     "rated_a": 2.0,
+     "run_a": 1.7,
+     "need_nm": 7.366805,
+     "extra_uncertainty": 0.075
+    }
+   }
+  },
+  {
+   "id": "R2",
+   "text": "parol6 J3 holds 0.5 kg at the worst posture (vendor rating)",
+   "source": "https://docs.source-robotics.com/PAROL-docs/latest/",
+   "verify": {
+    "kind": "drive",
+    "drive": {
+     "name": "parol6.J3",
+     "holding_nm": 7.328475,
+     "rated_a": 1.9,
+     "run_a": 1.615,
+     "need_nm": 3.02596,
+     "extra_uncertainty": 0.0634
+    }
+   }
+  }
+ ],
+ "calibration": "calibration_cad_static.json",
+ "base": "."
+}

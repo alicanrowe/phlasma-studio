@@ -1,0 +1,6 @@
+{"t": 0.001, "lvl": "error", "ev": "error", "msg": "FileNotFoundError(2, 'No such file or directory')"}
+{"t": 0.001, "lvl": "info", "ev": "done", "status": "error", "seconds": 0.0}
+{"t": 0.001, "lvl": "error", "ev": "error", "msg": "FileNotFoundError(2, 'No such file or directory')"}
+{"t": 0.001, "lvl": "info", "ev": "done", "status": "error", "seconds": 0.0}
+{"t": 0.002, "lvl": "error", "ev": "error", "msg": "FileNotFoundError(2, 'No such file or directory')"}
+{"t": 0.002, "lvl": "info", "ev": "done", "status": "error", "seconds": 0.0}

@@ -1,0 +1,247 @@
+{
+  "_help": "One object per tool under its group. Only list what PHLASMA actually uses. Licence must match the project's own licence file. See CREDITS.md.",
+  "groups": [
+    {
+      "title": "Rendering",
+      "items": [
+        {
+          "name": "Blender",
+          "use": "Host application for the Cycles export on the render machine.",
+          "licence": "GPL-3.0-or-later",
+          "url": "https://www.blender.org"
+        },
+        {
+          "name": "Cycles",
+          "use": "Path-traced final renders of every image and clip on this site.",
+          "licence": "Apache-2.0",
+          "url": "https://www.cycles-renderer.org"
+        },
+        {
+          "name": "FFmpeg (via imageio-ffmpeg)",
+          "use": "Encodes the video output.",
+          "licence": "LGPL-2.1-or-later (some builds GPL)",
+          "url": "https://ffmpeg.org"
+        }
+      ]
+    },
+    {
+      "title": "Platform",
+      "items": [
+        {
+          "name": "Ubuntu Linux",
+          "use": "Operating system of the GPU render and compute machine.",
+          "licence": "GPL and others (open source)",
+          "url": "https://ubuntu.com"
+        },
+        {
+          "name": "NVIDIA driver, CUDA and OptiX",
+          "use": "GPU compute and ray-tracing acceleration and denoising on an RTX 4090. Not open source: proprietary NVIDIA licences.",
+          "licence": "Proprietary (NVIDIA)",
+          "url": "https://developer.nvidia.com"
+        },
+        {
+          "name": "Ollama",
+          "use": "Runs the local language model that writes CAD code for the design loop.",
+          "licence": "MIT",
+          "url": "https://ollama.com"
+        }
+      ]
+    },
+    {
+      "title": "Simulation and geometry",
+      "items": [
+        {
+          "name": "NVIDIA Warp",
+          "use": "GPU kernels for the cloth solver and path tracer, with a CPU fallback.",
+          "licence": "Apache-2.0",
+          "url": "https://github.com/NVIDIA/warp"
+        },
+        {
+          "name": "build123d",
+          "use": "Exact solid modelling for CAD parts and assemblies.",
+          "licence": "Apache-2.0",
+          "url": "https://github.com/gumyr/build123d"
+        },
+        {
+          "name": "Open CASCADE Technology",
+          "use": "The solid-modelling kernel under build123d; reads and writes STEP.",
+          "licence": "LGPL-2.1 with the OCCT exception",
+          "url": "https://dev.opencascade.org"
+        },
+        {
+          "name": "manifold3d",
+          "use": "Fast, watertight boolean operations on meshes.",
+          "licence": "Apache-2.0",
+          "url": "https://github.com/elalish/manifold"
+        },
+        {
+          "name": "trimesh",
+          "use": "Mesh loading, repair, checks and export.",
+          "licence": "MIT",
+          "url": "https://github.com/mikedh/trimesh"
+        },
+        {
+          "name": "Triangle (Python wrapper)",
+          "use": "2D meshing for cloth panels. The Python wrapper is LGPL-3.0. Triangle itself, by Jonathan Shewchuk, is free to use but its author says it may not be sold or included in commercial products without a licence.",
+          "licence": "LGPL-3.0 (wrapper). Triangle: author's own terms",
+          "url": "https://www.cs.cmu.edu/~quake/triangle.html"
+        },
+        {
+          "name": "Shapely",
+          "use": "2D geometry: outlines, offsets and clearances for flat parts and pattern pieces.",
+          "licence": "BSD-3-Clause",
+          "url": "https://github.com/shapely/shapely"
+        },
+        {
+          "name": "Rtree",
+          "use": "Spatial index for fast contact and clash queries.",
+          "licence": "MIT",
+          "url": "https://github.com/Toblerity/rtree"
+        },
+        {
+          "name": "fast-simplification",
+          "use": "Reduces mesh size for lightweight models.",
+          "licence": "MIT",
+          "url": "https://github.com/pyvista/fast-simplification"
+        },
+        {
+          "name": "Numba",
+          "use": "Compiles hot Python loops in the CAD checks.",
+          "licence": "BSD-2-Clause",
+          "url": "https://numba.pydata.org"
+        },
+        {
+          "name": "scikit-fem",
+          "use": "Finite-element solver for the Stinger stress analysis.",
+          "licence": "BSD-3-Clause",
+          "url": "https://github.com/kinnala/scikit-fem"
+        },
+        {
+          "name": "Gmsh",
+          "use": "Meshes parts for the stress analysis. Run as a separate tool.",
+          "licence": "GPL-2.0-or-later",
+          "url": "https://gmsh.info"
+        },
+        {
+          "name": "PyAMG",
+          "use": "Algebraic multigrid solver for the stress analysis.",
+          "licence": "MIT",
+          "url": "https://github.com/pyamg/pyamg"
+        }
+      ]
+    },
+    {
+      "title": "Numerics and checks",
+      "items": [
+        {
+          "name": "NumPy",
+          "use": "Array maths throughout.",
+          "licence": "BSD-3-Clause",
+          "url": "https://numpy.org"
+        },
+        {
+          "name": "SciPy",
+          "use": "Nearest-neighbour lookups and numerical routines.",
+          "licence": "BSD-3-Clause",
+          "url": "https://scipy.org"
+        },
+        {
+          "name": "scikit-image",
+          "use": "Image and field processing for the check maps.",
+          "licence": "BSD-3-Clause",
+          "url": "https://scikit-image.org"
+        },
+        {
+          "name": "jsonschema",
+          "use": "Validates job files before they run.",
+          "licence": "MIT",
+          "url": "https://github.com/python-jsonschema/jsonschema"
+        }
+      ]
+    },
+    {
+      "title": "Optimizer and plots",
+      "items": [
+        {
+          "name": "Optuna",
+          "use": "Hyperparameter search for the design optimizer.",
+          "licence": "MIT",
+          "url": "https://optuna.org"
+        },
+        {
+          "name": "cmaes",
+          "use": "CMA-ES sampler used by the optimizer.",
+          "licence": "MIT",
+          "url": "https://github.com/CyberAgentAILab/cmaes"
+        },
+        {
+          "name": "Matplotlib",
+          "use": "Charts and plots for run records.",
+          "licence": "Matplotlib licence (PSF-based)",
+          "url": "https://matplotlib.org"
+        }
+      ]
+    },
+    {
+      "title": "Files and images",
+      "items": [
+        {
+          "name": "ezdxf",
+          "use": "Reads and writes DXF cut files.",
+          "licence": "MIT",
+          "url": "https://github.com/mozman/ezdxf"
+        },
+        {
+          "name": "CairoSVG",
+          "use": "Turns pattern SVGs into PDF and PNG.",
+          "licence": "LGPL-3.0-or-later",
+          "url": "https://cairosvg.org"
+        },
+        {
+          "name": "Pillow",
+          "use": "Image handling for stills and sheets.",
+          "licence": "HPND (MIT-CMU)",
+          "url": "https://python-pillow.org"
+        },
+        {
+          "name": "glTF-Transform",
+          "use": "Mesh handling and optimization for the 3D viewer files.",
+          "licence": "MIT",
+          "url": "https://gltf-transform.dev"
+        }
+      ]
+    },
+    {
+      "title": "This site",
+      "items": [
+        {
+          "name": "DM Sans",
+          "use": "Body type.",
+          "licence": "SIL OFL 1.1",
+          "url": "https://fonts.google.com/specimen/DM+Sans"
+        },
+        {
+          "name": "Space Grotesk",
+          "use": "Headings.",
+          "licence": "SIL OFL 1.1",
+          "url": "https://fonts.google.com/specimen/Space+Grotesk"
+        },
+        {
+          "name": "Inter",
+          "use": "Text on the heat-map page.",
+          "licence": "SIL OFL 1.1",
+          "url": "https://rsms.me/inter/"
+        }
+      ]
+    }
+  ],
+  "methods": [
+    {
+      "name": "XPBD: Position-Based Simulation of Compliant Constrained Dynamics",
+      "use": "The constraint model of the cloth solver.",
+      "authors": "Miles Macklin, Matthias Müller, Nuttapong Chentanez",
+      "year": "2016"
+    }
+  ],
+  "pending": "Being added once confirmed: the exact Qwen model and its licence, and MakeHuman as a test body. They are not listed as used until their licences and use are confirmed."
+}

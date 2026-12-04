@@ -1,0 +1,68 @@
+{
+  "_help": "Simulator parameters the judge uses. Every value is a belief (mean, sd) with where it came from. A real-world mismatch is fixed HERE (phlasma cad calibrate), never by adding a rule. source 'assumption' = not measured, a handbook or engineering starting point; the judge says so in its report.",
+  "params": {
+    "drive.need_error": {
+      "mean": 0.0,
+      "sd": 0.10999999999999999,
+      "unit": "fraction",
+      "source": "assumption",
+      "what": "relative error of a hand-calculated torque need (actual = need x (1 + e))",
+      "observations": [
+        {
+          "value": 0.0,
+          "sd": 0.12249473587652783,
+          "note": "BOUND, not a measurement: vendor-rated designs PAROL6 0.5 kg, SO-101 bare, OpenMANIPULATOR-X 0.5 kg, AR4 1.9 kg must pass at 99 %; largest consistent sd = 0.11; applies to CAD-derived static holds only",
+          "when": "2026-12-03"
+        }
+      ]
+    },
+    "drive.holding_tolerance": {
+      "mean": 1.0,
+      "sd": 0.05,
+      "unit": "x",
+      "source": "assumption",
+      "what": "motor holding torque vs datasheet (batch, temperature)",
+      "observations": []
+    },
+    "drive.coulomb_friction": {
+      "mean": 1.0,
+      "sd": 0.4,
+      "unit": "x",
+      "source": "assumption",
+      "what": "multiplier on the friction torque given for a load (actual = given x f)",
+      "observations": []
+    },
+    "drive.thermal_tau_s": {
+      "mean": 300.0,
+      "sd": 120.0,
+      "unit": "s",
+      "source": "assumption",
+      "what": "motor winding thermal time constant, used only when a drive gives peak_nm and hold_s (a load held for a limited time); small frame motors tens of seconds to minutes, 98 mm frame several minutes",
+      "observations": []
+    },
+    "struct.model_error": {
+      "mean": 0.0,
+      "sd": 0.2,
+      "unit": "fraction",
+      "source": "assumption",
+      "what": "relative error of the FE stress against a real part (actual = fe x (1 + e))",
+      "observations": []
+    },
+    "struct.yield_factor": {
+      "mean": 0.9,
+      "sd": 0.05,
+      "unit": "x",
+      "source": "assumption",
+      "what": "usable fraction of handbook yield (stock, cut edge, tolerance)",
+      "observations": []
+    },
+    "process.min_web_frac": {
+      "mean": 0.5,
+      "sd": 0.1,
+      "unit": "x thickness",
+      "source": "assumption",
+      "what": "thinnest laser-cut wall as a fraction of sheet thickness; one Stinger drum plate wall of 0.75 mm in 6.35 mm stock was flagged by a person",
+      "observations": []
+    }
+  }
+}
