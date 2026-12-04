@@ -14,7 +14,7 @@ import numpy as np
 TURN = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)           # machine -> render axes (det +1)
 
 # linear RGB for the tracer: pale matte aluminium, darker steel, a muted red accent for the driving parts
-LOOK = {"aluminium": (0.58, 0.57, 0.54), "steel": (0.20, 0.21, 0.23), "bought": (0.075, 0.078, 0.085), "accent": (0.22, 0.02, 0.016)}
+LOOK = {"aluminium": (0.58, 0.57, 0.54), "steel": (0.20, 0.21, 0.23), "bought": (0.075, 0.078, 0.085), "accent": (0.22, 0.02, 0.016), "composite": (0.17, 0.175, 0.19), "rubber": (0.05, 0.05, 0.055)}
 
 
 def _items(mech, W, hide, accent, skin):
