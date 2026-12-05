@@ -35,3 +35,20 @@ Learning: I did not train a policy here. With one scalar command per finger and 
 * Model T (single motor, pulley differential) and Model Q (finger gaiting) are not modeled yet.
 
 Files: `expected.json`, `mass_model.py`, `mass_result.json`, `hand_env.py`, `hold_sweep.py`, `hold_sweep.json`, `design_sweep.py`, `design_sweep.json`. Run: `python3 mass_model.py <openhand-hardware clone>`, `python3 hold_sweep.py`, `python3 design_sweep.py`.
+
+## Step 3: PHLASMA generates its own underactuated hand from a requirement (`own_hand.py`, `judge_hand.py`, `rating.py`)
+**Requirement** (`own_hand_evidence.json`): three fingers, one actuator (equal-tension differential), hold a 10 N cylinder of 40 to 72 mm diameter with surface friction 0.4 to 1.2 and 4 mm placement error at 95 % success, at most 600 g, FDM printable. Original design, no reference geometry.
+**Method (fixed approach, no hard rules):** goal-backwards search (CEM, 8 generations x 32 candidates x 16 randomized episodes) over moment arms, phalanx lengths, finger width and pulley radius; the MuJoCo hold sim is the judge; the motor is chosen by trying the lightest first; the motor is also judged by `phlasma.cad.judge.drive_judge` (need = 3 x tendon force x pulley radius, calibrated need error, 99 % confidence). Held-out 100 episodes per verdict.
+
+| motor (stall, mass) | sim hold at 10 N, designed | same, reference-like geometry | tendon N available / needed (95 %) | drive judge | mass | verdict |
+|---|---|---|---|---|---|---|
+| XL430-W250 (1.5 N.m, 57 g) | 0.08 | 0.00 | 46 / 208 | fail, P 0.001 | 337 g | fail |
+| XM430-W350 (4.1 N.m, 82 g) | 0.63 | 0.07 | 131 / 254 | fail, P 0.03 | 363 g | fail |
+| XM540-W270 (10.6 N.m, 165 g) | **0.99** | 0.72 | 418 / 317 | fail, P 0.886, margin 1.31 | 430 g | **fail at the 99 % bar** |
+
+Designed XM540 hand (mm): moment arms 7.3 / 6.9, phalanges 55.9 / 50.9, finger width 12.7, pulley radius 4.2.
+
+**Result, stated plainly.** The sim says the XM540 design holds 10 N objects in 99 % of held-out randomized cases, but the motor judge does not certify it at the project's 99 % bar (margin 1.31 x). Its rating by `rating.py`: needed tendon force barely falls with weight (268 N at 5 N, 317 N at 10 N) because the worst-case objects (low friction, small radius, placement error) set it, not the weight. Drive-judge P(pass) is 0.98 at 5 N and 0.95 at 7 N, so the design is rated **about 7 N at 95 % motor confidence, not 10 N at 99 %**. The optimizer maximised hold success at the available force; it did not minimise the needed force. The next step is to optimise to margin (minimise needed force subject to the hold), or re-state the requirement.
+Also: the search improves a reference-like geometry (0.72 to 0.99 on the 165 g motor; 0.07 to 0.63 on the 82 g motor), a real design gain. A single-motor hand needs a very small pulley (4 to 5 mm) and about two motor turns of travel, which is an assumption not yet checked against a real build.
+
+Limits: same as above; additionally the motor hold derate (0.5), travel limit (2 turns), the 3 x equal-tension differential with no friction loss, 3-contact power grasp only, and no printed-part strength check. No CAD of this hand was generated yet, so nothing here is printable as is.
