@@ -51,3 +51,17 @@ def test_more_voltage_is_faster_and_tip_mach_cap_binds():
 def test_more_drag_is_slower():
     d = dict(AF.DEFAULT, pitch_in=11.0, cant=52.0, cap_Ah=2.4)
     assert _top(d, cda_mult=1.6) < _top(d, cda_mult=1.0)
+
+
+def test_assembly_has_joints_and_every_mate_holds():
+    pytest.importorskip("rtree")
+    pytest.importorskip("manifold3d")
+    import json
+    import package
+    d = json.load(open(os.path.join(os.path.dirname(__file__), "..", "experiments", "speed_drone", "swift_r1", "final.json")))["design"]
+    m = package.mech_for(d)
+    kinds = [j.kind for j in m.joints.values()]
+    assert kinds.count("continuous") == 4 and "revolute" in kinds and len(kinds) == 14
+    assert m.check_mates()["pass"]
+    bad = [r for r in m.interference() if r[2] > 1.0 and frozenset(r[:2]) not in m.allowed]
+    assert not bad

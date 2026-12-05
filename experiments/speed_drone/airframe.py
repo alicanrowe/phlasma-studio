@@ -9,6 +9,7 @@ airframe is rebuilt, never hand-edited. Layout (all original, not copied from an
 """
 import math
 
+import numpy as np
 from build123d import Align, Box, Cylinder, Location, Plane, Pos, Rot, Solid, Sphere, Vector, Wire, Edge, mirror
 
 import sys, os
@@ -83,7 +84,7 @@ def layout(d):
     return {"FR": (xf, yo, 0.0), "FL": (xf, -yo, 0.0), "RR": (xr, yo, 0.0), "RL": (xr, -yo, 0.0)}
 
 
-def build(d):
+def build(d, hollow=False):
     """returns dict name -> (shape, role, material) in the body frame, plus numbers read from the B-rep."""
     d = {**DEFAULT, **d}
     f = fus_fn(d)
@@ -94,6 +95,10 @@ def build(d):
     cut_box = Pos((xs + d["L"]) / 2 + 0.0, 0, 0) * Box(d["L"] - (xs + d["L"] / 2) + d["L"] / 2 + 200, 6000, 6000, align=C)
     can = fus & Pos(xs + 1500, 0, 0) * Box(3000, 6000, 6000, align=C)
     body = fus - Pos(xs + 1500, 0, 0) * Box(3000, 6000, 6000, align=C)
+    if hollow:                                   # real shells: the judge reads the solid outer skin, the assembly gets the hollow one
+        inner = f(d["wall"])
+        can = can - inner
+        body = body - inner
     parts["canopy"] = (can, "clear", "polycarbonate")
     parts["fuselage"] = (body, "frame", "pa-cf")
     parts["gimbal"] = (Pos(xs + d["gimbal_r"] * 1.15, 0, -2) * Sphere(d["gimbal_r"]), "bought", "alu")
@@ -105,7 +110,9 @@ def build(d):
     for k, (x, y, z) in L.items():
         side = 1 if y > 0 else -1
         # strut: lofted symmetric section from the fuselage skin out to the nacelle
-        y_root = side * (d["w"] * 0.7)
+        xs_ = [q[0] for q in stations(d)][::-1]
+        hw_local = float(np.interp(x + 0.4 * d["strut_chord"], xs_, [q[1] for q in stations(d)][::-1]))
+        y_root = side * (hw_local * 0.55)               # root buried in the local skin, wherever the body tapers
         sec = []
         for yy, ch in ((y_root, d["strut_chord"] * 1.25), (y - side * d["nac_r"] * 0.6, d["strut_chord"] * 0.85)):
             sec.append(S.airfoil(yy, x + ch * 0.4, ch, z, thick=0.14, camber=0.0))

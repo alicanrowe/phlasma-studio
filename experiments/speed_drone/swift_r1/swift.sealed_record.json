@@ -19,7 +19,7 @@
     "source": "requirement",
     "verify": {
      "kind": "imported",
-     "value": 580.2046207973927,
+     "value": 579.1525935438053,
      "limit": 500.0,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -31,7 +31,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 1.8336527702835381,
+     "value": 1.872773924224009,
      "limit": 2.0,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -43,7 +43,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 4.452919269606761,
+     "value": 4.359900385705462,
      "limit": 2.0,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -55,7 +55,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 7.478985596942683,
+     "value": 7.461850817623513,
      "limit": 8.0,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -67,7 +67,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 64.09742624087913,
+     "value": 64.32524354213481,
      "limit": 80.0,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -79,7 +79,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 3.4898446655021402,
+     "value": 3.4814324583955805,
      "limit": 3.2,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -91,7 +91,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 50.10309709513873,
+     "value": 50.41113303366375,
      "limit": 120.0,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -103,7 +103,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 59.12425615088028,
+     "value": 59.72721201833851,
      "limit": 70.0,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -115,7 +115,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 0.44413270371555474,
+     "value": 0.4442111899718314,
      "limit": 0.7,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -127,7 +127,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 3.356040420147239,
+     "value": 3.3296848674910233,
      "limit": 1.5,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -135,11 +135,11 @@
    },
    {
     "id": "fuselage_margin",
-    "text": "fuselage margin >= 1.5 (P(pass) over assumptions = 0.96); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+    "text": "fuselage margin >= 1.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 1.6187615351231028,
+     "value": 1.8118621705018019,
      "limit": 1.5,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -147,11 +147,11 @@
    },
    {
     "id": "skin_buckling_margin",
-    "text": "skin buckling margin >= 1.5 (P(pass) over assumptions = 0.97); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+    "text": "skin buckling margin >= 1.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 1.5962337774996442,
+     "value": 1.927323608999686,
      "limit": 1.5,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -163,7 +163,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 13.900531829152076,
+     "value": 13.930173686687045,
      "limit": 3.0,
      "op": ">=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -199,7 +199,7 @@
     "source": "engineering limit set before the search",
     "verify": {
      "kind": "imported",
-     "value": 0.5986118153438679,
+     "value": 0.5978861653769288,
      "limit": 0.6,
      "op": "<=",
      "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
@@ -288,7 +288,7 @@
    "note": "tripwire for classification / export-control / CUI markings in text inputs; not a legal review"
   }
  },
- "generated": "2026-12-05T18:26:01+0000",
+ "generated": "2026-12-05T18:37:56+0000",
  "status": "not_fully_verified",
  "counts": {
   "verified_simulated": 0,
@@ -305,14 +305,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 580.2046207973927,
+    "value": 579.1525935438053,
     "limit": 500.0,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.16
+    "margin": 1.158
    }
   },
   {
@@ -323,14 +323,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 1.8336527702835381,
+    "value": 1.872773924224009,
     "limit": 2.0,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.091
+    "margin": 1.068
    }
   },
   {
@@ -341,14 +341,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 4.452919269606761,
+    "value": 4.359900385705462,
     "limit": 2.0,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 2.226
+    "margin": 2.18
    }
   },
   {
@@ -359,14 +359,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 7.478985596942683,
+    "value": 7.461850817623513,
     "limit": 8.0,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.07
+    "margin": 1.072
    }
   },
   {
@@ -377,14 +377,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 64.09742624087913,
+    "value": 64.32524354213481,
     "limit": 80.0,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.248
+    "margin": 1.244
    }
   },
   {
@@ -395,14 +395,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 3.4898446655021402,
+    "value": 3.4814324583955805,
     "limit": 3.2,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.091
+    "margin": 1.088
    }
   },
   {
@@ -413,14 +413,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 50.10309709513873,
+    "value": 50.41113303366375,
     "limit": 120.0,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 2.395
+    "margin": 2.38
    }
   },
   {
@@ -431,14 +431,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 59.12425615088028,
+    "value": 59.72721201833851,
     "limit": 70.0,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.184
+    "margin": 1.172
    }
   },
   {
@@ -449,7 +449,7 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 0.44413270371555474,
+    "value": 0.4442111899718314,
     "limit": 0.7,
     "op": "<=",
     "unit": "",
@@ -467,50 +467,50 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 3.356040420147239,
+    "value": 3.3296848674910233,
     "limit": 1.5,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 2.237
+    "margin": 2.22
    }
   },
   {
    "id": "fuselage_margin",
-   "text": "fuselage margin >= 1.5 (P(pass) over assumptions = 0.96); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "text": "fuselage margin >= 1.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
    "source": "engineering limit set before the search",
    "check": "imported",
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 1.6187615351231028,
+    "value": 1.8118621705018019,
     "limit": 1.5,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.079
+    "margin": 1.208
    }
   },
   {
    "id": "skin_buckling_margin",
-   "text": "skin buckling margin >= 1.5 (P(pass) over assumptions = 0.97); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "text": "skin buckling margin >= 1.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
    "source": "engineering limit set before the search",
    "check": "imported",
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 1.5962337774996442,
+    "value": 1.927323608999686,
     "limit": 1.5,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.064
+    "margin": 1.285
    }
   },
   {
@@ -521,14 +521,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 13.900531829152076,
+    "value": 13.930173686687045,
     "limit": 3.0,
     "op": ">=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 4.634
+    "margin": 4.643
    }
   },
   {
@@ -575,14 +575,14 @@
    "status": "verified_imported",
    "method": "imported number, not re-run here",
    "result": {
-    "value": 0.5986118153438679,
+    "value": 0.5978861653769288,
     "limit": 0.6,
     "op": "<=",
     "unit": "",
     "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
    },
    "safety": {
-    "margin": 1.002
+    "margin": 1.004
    }
   },
   {
@@ -665,8 +665,8 @@
    {
     "name": "cantilever bending stress",
     "expected": 22.14566929133858,
-    "got": 21.95643280915118,
-    "error": 0.008545078484551058,
+    "got": 21.956432809151103,
+    "error": 0.008545078484554589,
     "tol": 0.05,
     "pass": true,
     "source": "Euler-Bernoulli 6FL/(t h^2)"
@@ -674,8 +674,8 @@
    {
     "name": "cantilever tip deflection",
     "expected": 0.29954136429608125,
-    "got": 0.29789902392395734,
-    "error": 0.00548285000965856,
+    "got": 0.29789902392394596,
+    "error": 0.00548285000969655,
     "tol": 0.05,
     "pass": true,
     "source": "Timoshenko beam"
@@ -781,7 +781,7 @@
  },
  "rule_warnings": [],
  "traceability": {
-  "code_commit": "a8f9a2a",
+  "code_commit": "03f058a",
   "libraries": {
    "numpy": "2.5.3",
    "scipy": "1.18.1",
@@ -792,10 +792,10 @@
    "warp-lang": "1.20.0"
   },
   "input_sha256": {
-   "speed_drone/swift_r1/final.json": "77f67e941be095f46f860a8e6e0a80856401cea40feae9fc94a8bf60d6ad477d",
+   "speed_drone/swift_r1/final.json": "220d67e9e895d0931feed6da5b39d49590b1327f68c3173a5e8344d7c9797ac2",
    "speed_drone/judge.py": "8d5af937791c697c27d73f7e31a59cff93c7b398222fd08071e2bb76f12b3138",
    "speed_drone/prop.py": "b9cfc6a3819c99bb636d38791b2a09b7093ec52c0e95833498225cbc4db940f6",
-   "speed_drone/airframe.py": "63f7881975924c063912cd179932f51f2c53c162c7d146afa83e3221ae7d2797",
+   "speed_drone/airframe.py": "1091d994d99db841e45bacbb63ed3ed552ac6236960f183e6bb474d091748e48",
    "speed_drone/swift.py": "76dd46ae8132adccd6c539099f7a0bc1f9cf6e0b2b6b4b4414df03383484d15d",
    "speed_drone/final.py": "b68a6da39a8a72d45a2b3e465d29545a8110d5af1f148719549bab7c4524c1ae"
   },
@@ -811,9 +811,9 @@
  ],
  "seal": {
   "algo": "sha256",
-  "digest": "68b8c9b456ec004eb030931cb5accb51e94e4292bccde500b6d7b509bd12b698",
+  "digest": "1fca344c035806dff1c5291c3b7ee9f62aeff92fe69191067c965714ebfccb1f",
   "prev_digest": null,
-  "sealed_at": "2026-12-05T18:26:01+0000",
+  "sealed_at": "2026-12-05T18:37:56+0000",
   "signer": null,
   "tool": "phlasma 0.2.0",
   "signature": null,

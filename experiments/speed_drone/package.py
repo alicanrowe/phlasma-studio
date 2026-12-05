@@ -38,23 +38,54 @@ def step(run_dir, out_dir):
     fin = json.load(open(os.path.join(run_dir, "final.json")))
     d, parts, plist = parts_for(fin["design"])
     p = os.path.join(out_dir, "swift.step")
-    rep = nx.write_assembly(plist, p, "SWIFT-speed-quad", None, {"design": fin["design"]})
-    chk = nx.check_step(p, plist)
+    m = mech_for(fin["design"])
+    rep = nx.export_mech(m, p)
+    chk = nx.check_step(p, nx.from_mech(m)[0])
+    chk["mates"] = m.check_mates()
+    chk["interference"] = m.interference()
+    chk["joints"] = [(j.name, j.kind) for j in m.joints.values()]
     json.dump({"write": rep if isinstance(rep, dict) else str(rep), "check": chk}, open(os.path.join(out_dir, "step_check.json"), "w"), indent=1, default=str)
     return chk
 
 
-def mech_for(d):
+def mech_for(d, fine=False):
+    """the assembly with real joints: every prop spins on a continuous joint about its thrust axis, the gimbal pans, everything else is
+    a fixed joint, with declared mates (must touch) and declared interference allowances (bonded joints)."""
+    import math
+    from build123d import Pos
     from phlasma.cad.mech import Mech, T
-    d, parts = AF.build(d)
+    d, parts = AF.build(d, hollow=True)
     m = Mech("swift")
-    for n, (shape, role, mat) in sorted(parts.items(), key=lambda kv: kv[0] != "fuselage"):
-        look = {"fuselage": ("wood", (0.16, 0.18, 0.22)), "canopy": ("metal", (0.10, 0.16, 0.22)), "gimbal": ("metal", (0.62, 0.64, 0.68))}.get(n)
-        if look is None:
-            look = ("metal", (0.05, 0.05, 0.06)) if n.startswith("prop") else (("metal", (0.62, 0.64, 0.68)) if n.startswith("nac") else ("wood", (0.055, 0.06, 0.075)))
-        m.add(n, shape=shape, material="composite", tol=0.04, ang=0.12, look=look)
-        if n != "fuselage":
-            m.fixed(n + "_mount", "fuselage", n)
+    look = lambda n: (("wood", (0.16, 0.18, 0.22)) if n in ("fuselage",) or n.startswith("strut") else
+                      ("metal", (0.10, 0.16, 0.22)) if n == "canopy" else ("metal", (0.62, 0.64, 0.68)) if n.startswith("nac") or n == "gimbal" else
+                      ("metal", (0.14, 0.14, 0.15)))
+    kw = dict(tol=0.04, ang=0.12) if fine else dict(tol=0.3, ang=0.35)
+    m.add("fuselage", shape=parts["fuselage"][0], material="printed", look=look("fuselage"), **kw)
+    for n in ("canopy",) + tuple(k for k in parts if k.startswith("strut") or k.startswith("nac")):
+        m.add(n, shape=parts[n][0], material="" if n == "canopy" else ("printed" if n.startswith("strut") else "aluminium"), look=look(n), **kw)
+        m.fixed(n + "_mount", "nac" + n[3:] if False else ("strut" + n[3:] if n.startswith("nac") else "fuselage"), n)
+    # gimbal sphere in its own frame, panning about the vertical through its centre
+    xs = d["L"] / 2 - 0.26 * d["L"]
+    gc = (xs + d["gimbal_r"] * 1.15, 0.0, -2.0)
+    from build123d import Sphere
+    m.add("gimbal", shape=Sphere(d["gimbal_r"]), material="aluminium", role="bought", look=look("gimbal"), **kw)
+    m.revolute("gimbal_pan", "fuselage", "gimbal", origin=T(*gc), axis=(0, 0, 1), limits=(-60.0, 60.0))
+    R = AF.layout(d)
+    ca = math.radians(d["cant"])
+    ax = (math.sin(ca), 0.0, math.cos(ca))
+    for k, (x, y, z) in R.items():
+        hub = (x + ax[0] * 37.0, y + ax[1] * 37.0, z + ax[2] * 37.0)
+        m.add("prop" + k, shape=AF.prop_solid(d["D_in"], d["pitch_in"]), material="composite", role="bought", look=look("prop"), **kw)
+        m.revolute("spin" + k, "nac" + k, "prop" + k, origin=T(*hub, 0.0, d["cant"], 0.0), axis=(0, 0, 1))
+    for k in R:
+        m.allow("strut" + k, "fuselage", max_mm3=3e4, why="strut root bonded into the fuselage skin")
+        m.allow("nac" + k, "strut" + k, max_mm3=3e4, why="nacelle bonded to the strut tip")
+        m.mate("strut" + k, "fuselage", 0.5, "strut root meets the fuselage skin")
+        m.mate("nac" + k, "strut" + k, 0.5, "nacelle meets the strut tip")
+        m.mate("prop" + k, "nac" + k, 3.0, "prop hub seats on the motor bell at the nacelle nose")
+    m.allow("canopy", "fuselage", max_mm3=2e3, why="bonded split at the canopy plane")
+    m.mate("canopy", "fuselage", 0.5, "canopy bonded to the body at the split plane")
+    m.allow("gimbal", "canopy", max_mm3=0.0, why="gimbal sphere sits free inside the canopy")
     return m
 
 
@@ -63,7 +94,7 @@ def render(run_dir, out_dir, spp=48, device=None, views=("a", "b")):
     mech_render.TURN = np.eye(3)
     from phlasma.cad.mech_render import render as R
     fin = json.load(open(os.path.join(run_dir, "final.json")))
-    m = mech_for(fin["design"])
+    m = mech_for(fin["design"], fine=True)
     frames = [({}, m.pose({}))]
     az = {"a": 38.0, "b": -130.0, "c": 90.0}
     for v in views:

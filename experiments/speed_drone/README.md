@@ -13,17 +13,26 @@ Monte Carlo over every assumption, sealed record, STEP hand-off.
 
 | | |
 |---|---|
-| Top speed, nominal | **588 km/h** (163 m/s) |
-| Top speed over the assumption ranges (400 draws) | p5 579, median 587, p95 595 km/h |
-| P(at least 500 km/h) / P(at least 578 km/h) | 1.00 / 0.95 |
-| P(every check passes at once) | 0.87 |
-| Mass | 1.76 kg (battery 0.68, shell 0.34, motors 0.29) |
+| Top speed, nominal | **587 km/h** (163 m/s) |
+| Top speed over the assumption ranges (400 draws) | p5 578, median 586, p95 594 km/h |
+| P(at least 500 km/h) / P(at least 578 km/h) | 1.00 / 0.93 |
+| P(every check passes at once) | 0.92 |
+| Mass | 1.80 kg (battery 0.68, shell 0.37, motors 0.29) |
 | Powertrain | 11S 2.4 Ah (97 Wh), 4 motors at 654 Kv, 6.6 in 3-blade props at 12.1 in pitch, 9.4 kW electrical |
-| Time to 99 % of top speed | about 14 s over about 1.9 km (quasi-steady, see limits) |
+| Time to 99 % of top speed | about 13 s over about 1.8 km (quasi-steady, see limits) |
 | Binding limit | advancing-blade tip Mach (held at 1.0 by the throttle), then motor current |
 
-Files: `swift.step` (STEP AP242 assembly, 15 parts, passes `nx.check_step`), `swift.sealed_record.json` (17 requirements judged,
+Files: `swift.step` (STEP AP242 assembly, 15 parts with 14 joints, passes `nx.check_step`), `swift.sealed_record.json` (17 requirements judged,
 5 listed unverified, seal verifies), `final.json` (every number), `swift_a.png` and `swift_b.png` (renders, no text in pixels).
+
+## The assembly (parts, joints, mates)
+
+`package.mech_for` builds a `phlasma.cad.mech` assembly, exported with `nx.export_mech`: 15 parts, 14 joints (4 continuous prop spin joints
+about each thrust axis, a gimbal pan, 9 fixed joints), 13 declared mates that must touch (all pass, gaps under 0.5 mm; props seat 2 mm off the nacelle nose),
+and declared interference allowances for the bonded joints only; interference everywhere else is zero. The body and canopy are real hollow shells
+(the judge reads the solid outer skin; the assembly gets the hollow one), and the gimbal sphere sits clear inside them. Building this exposed two defects
+in the first version: the rear struts stopped 5 mm short of the tapering body, and the body was a solid loft. Both are fixed.
+Not modelled: fasteners, wiring, motor internals, the bonded joint's glue line.
 
 ## What the judge is
 
@@ -44,13 +53,13 @@ penalty. Both were added and the search was re-run; the table above is the secon
 ## The 578 km/h claim, as numbers only
 
 A published claim gave only: 4 motors at 900 Kv, 12S, 6 in props. Run through this model with this airframe (their build is unknown; the prop pitch and
-pack size are the two unknowns, so they are scanned), the best case is 608 km/h at 12 in pitch with a 3 Ah pack; with 1.3 Ah the pack current limit holds
+pack size are the two unknowns, so they are scanned), the best case is 607 km/h at 12 in pitch with a 3 Ah pack; with 1.3 Ah the pack current limit holds
 it to about 316 km/h. So the stated powertrain is not ruled out by this model, but it needs a high-pitch prop and a large pack, both of which the claim leaves out.
 
 ## What this does not show (read before quoting a number)
 
 * **Top speed here is set by an assumption.** The throttle is held to advancing tip Mach 1.0 because the wave-drag model is generic and unvalidated past it.
-  Sweep of that cap, same design: 0.80 gives 471, 0.90 gives 532, 1.00 gives 588, 1.05 gives 615 km/h. The Monte Carlo range above does not include this
+  Sweep of that cap, same design: 0.80 gives 470, 0.90 gives 531, 1.00 gives 587, 1.05 gives 615 km/h. The Monte Carlo range above does not include this
   uncertainty. A bench test of the real prop at transonic tip speed is the first thing to do.
 * BEMT thrust and power, the drag multiplier, and the 55 MPa printed-material strength are assumptions, not measurements; the record lists them as open items.
 * The time run is quasi-steady with no rotor or attitude dynamics, and a controller for a body this canted is not designed.
