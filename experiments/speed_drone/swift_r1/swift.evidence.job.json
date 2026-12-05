@@ -1,0 +1,271 @@
+{
+ "design": {
+  "name": "SWIFT speed quad (simulation)",
+  "revision": "r1",
+  "date": "2026-12-05"
+ },
+ "data_class": "public-unclassified",
+ "requirements": [
+  {
+   "id": "top_speed_kmh",
+   "text": "top speed kmh >= 500 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "requirement",
+   "verify": {
+    "kind": "imported",
+    "value": 580.2046207973927,
+    "limit": 500.0,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "mass_kg",
+   "text": "mass kg <= 2 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 1.8336527702835381,
+    "limit": 2.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "hover_thrust_to_weight",
+   "text": "hover thrust to weight >= 2 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 4.452919269606761,
+    "limit": 2.0,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "body_alpha_deg",
+   "text": "body alpha deg <= 8 (P(pass) over assumptions = 0.96); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 7.478985596942683,
+    "limit": 8.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "esc_current_a",
+   "text": "esc current a <= 80 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 64.09742624087913,
+    "limit": 80.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "cell_voltage_under_load",
+   "text": "cell voltage under load >= 3.2 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 3.4898446655021402,
+    "limit": 3.2,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "winding_temp_c",
+   "text": "winding temp c <= 120 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 50.10309709513873,
+    "limit": 120.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "pack_temp_c",
+   "text": "pack temp c <= 70 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 59.12425615088028,
+    "limit": 70.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "run_energy_fraction",
+   "text": "run energy fraction <= 0.7 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 0.44413270371555474,
+    "limit": 0.7,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "strut_margin",
+   "text": "strut margin >= 1.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 3.356040420147239,
+    "limit": 1.5,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "fuselage_margin",
+   "text": "fuselage margin >= 1.5 (P(pass) over assumptions = 0.96); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 1.6187615351231028,
+    "limit": 1.5,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "skin_buckling_margin",
+   "text": "skin buckling margin >= 1.5 (P(pass) over assumptions = 0.97); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 1.5962337774996442,
+    "limit": 1.5,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "canopy_margin",
+   "text": "canopy margin >= 3 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 13.900531829152076,
+    "limit": 3.0,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "prop_margin",
+   "text": "prop margin >= 2 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 18.89981208761107,
+    "limit": 2.0,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "not_clipped_by_sweep",
+   "text": "not clipped by sweep >= 0.5 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 1.0,
+    "limit": 0.5,
+    "op": ">=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "edgewise_advance_ratio",
+   "text": "edgewise advance ratio <= 0.6 (P(pass) over assumptions = 0.92); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 0.5986118153438679,
+    "limit": 0.6,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "pitch_over_diameter",
+   "text": "pitch over diameter <= 2 (P(pass) over assumptions = 1.00); value shown is the pessimistic 10th/90th percentile, so a pass means P(pass) >= 0.9",
+   "source": "engineering limit set before the search",
+   "verify": {
+    "kind": "imported",
+    "value": 1.8363891186562933,
+    "limit": 2.0,
+    "op": "<=",
+    "from": "experiments/speed_drone judge (BEMT prop + powertrain + drag + thermal + structure), Monte Carlo n=400 over 9 stated assumptions, seed 7"
+   }
+  },
+  {
+   "id": "prop_thrust_and_torque_match_a_bench_tes",
+   "text": "Prop thrust and torque match a bench test of the real prop on the real motor",
+   "source": "open item",
+   "verify": {
+    "kind": "none",
+    "why": "no bench data; BEMT is uncalibrated"
+   }
+  },
+  {
+   "id": "drag_area_matches_a_wind-tunnel_or_coast",
+   "text": "Drag area matches a wind-tunnel or coast-down measurement",
+   "source": "open item",
+   "verify": {
+    "kind": "none",
+    "why": "drag is flat-plate buildup + stated multiplier"
+   }
+  },
+  {
+   "id": "printed_material_allowables_from_coupons",
+   "text": "Printed material allowables from coupons in the print orientation",
+   "source": "open item",
+   "verify": {
+    "kind": "none",
+    "why": "55 MPa is an assumption"
+   }
+  },
+  {
+   "id": "flight_test_at_speed_with_telemetry",
+   "text": "Flight test at speed with telemetry",
+   "source": "open item",
+   "verify": {
+    "kind": "none",
+    "why": "nothing has flown; nothing ordered"
+   }
+  },
+  {
+   "id": "transonic_prop_behaviour_above_mach_0.9",
+   "text": "Transonic prop behaviour above Mach 0.9",
+   "source": "open item",
+   "verify": {
+    "kind": "none",
+    "why": "wave-drag model is generic and unvalidated; throttle held under Mach 1.0 advancing"
+   }
+  }
+ ],
+ "inputs": [
+  "speed_drone/swift_r1/final.json",
+  "speed_drone/judge.py",
+  "speed_drone/prop.py",
+  "speed_drone/airframe.py",
+  "speed_drone/swift.py",
+  "speed_drone/final.py"
+ ],
+ "provenance": {
+  "origin": "generated by PHLASMA from the sentence in README, public physics only, civilian platform",
+  "code": "phlasma-studio experiments/speed_drone"
+ }
+}
