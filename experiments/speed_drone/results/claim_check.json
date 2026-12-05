@@ -1,0 +1,31 @@
+{
+ "claim": "4 x 900 KV, 12S, 6 in props, 578 km/h (578 km/h = 160.6 m/s)",
+ "rows": [
+  {
+   "label": "ESC 80 A per motor, pack 120C (this project's limits)",
+   "vtop_kmh": 520.4956261544459,
+   "mc": 1,
+   "pd": 2.2,
+   "cap": 3000,
+   "beta": 20,
+   "Mtip": 0.8218722207885559,
+   "I_motor": 79.24609892848606,
+   "Itot": 319.9981850414874,
+   "mass": 1.5110827994614349,
+   "pel_kw": 13.879734016740857
+  },
+  {
+   "label": "no practical limit: ESC 150 A per motor, pack 300C",
+   "vtop_kmh": 547.4469307940698,
+   "mc": 1,
+   "pd": 2.2,
+   "cap": 3000,
+   "beta": 20,
+   "Mtip": 0.9015326392620404,
+   "I_motor": 149.24360828965823,
+   "Itot": 599.9963763247173,
+   "mass": 1.5229827994614349,
+   "pel_kw": 22.967300472364148
+  }
+ ]
+}
