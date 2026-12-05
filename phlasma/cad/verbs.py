@@ -281,4 +281,84 @@ try:
 except ImportError:
     assemble = render_assembly = None
 
-VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+def nx_export(job, out, log, **opts):
+    """STEP AP242 assembly for Siemens NX (and any AP242 reader), written and then checked without NX.
+    job: {"model": "x.py" (build(p) -> Mech), "set": {...}, "q": {joint: value}}  or  {"cad_model": "x.py"} for an exact-part cad model.
+    Writes <name>.step + <name>.nx.json (joints, mates, fits, validation values) + nx_check.json."""
+    from . import nx
+    if job.get("cad_model"):
+        m = _load({**job, "model": job["cad_model"]}, opts, log)
+        parts, joints, extra = nx.from_model(m)
+        name = m.name
+    else:
+        mm = _load_mech(job, opts.get("set"))
+        parts, joints, extra = nx.from_mech(mm, job.get("q"))
+        name = mm.name
+    f = os.path.join(out, f"{name}.step")
+    rep = nx.write_assembly(parts, f, name, joints, extra)
+    chk = nx.check_step(f, parts)
+    cf = os.path.join(out, "nx_check.json")
+    with open(cf, "w") as fh:
+        json.dump(chk, fh, indent=1, default=str)
+    for k, v in chk.items():
+        if isinstance(v, dict):
+            log("nx_check", "info" if v.get("pass", True) else "warn", name=k, ok=v.get("pass", True))
+    return {"outputs": {"step": f, "sidecar": rep["sidecar"], "check": cf},
+            "checks": {k: v for k, v in chk.items() if isinstance(v, dict)},
+            "metrics": {"parts": len(parts), "joints": len(joints), "schema": "AP242", "nx_opened": "not verified (no NX here)"}}
+
+
+def nx_check(job, out, log, **opts):
+    """check any STEP file for NX hand-off without NX: Part 21 syntax and references, AP242, units, names, solids, tolerance, colours.
+    job: {"step": "file.step"}"""
+    from . import nx
+    path = job.get("step")
+    if not path:
+        raise BadJob("job needs 'step': a STEP file path")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"step not found: {path}")
+    chk = nx.check_step(path)
+    cf = os.path.join(out, "nx_check.json")
+    with open(cf, "w") as fh:
+        json.dump(chk, fh, indent=1, default=str)
+    return {"outputs": {"check": cf}, "checks": {k: v for k, v in chk.items() if isinstance(v, dict)}, "metrics": {}}
+
+
+def nx_import(job, out, log, **opts):
+    """read a STEP assembly from NX (or SolidWorks, Fusion, anything): part tree, names, colours, placements, mass properties.
+    Writes the tree to nx_import.json and one GLB for a quick look. job: {"step": "file.step", "glb": true}"""
+    from . import nx
+    path = job.get("step")
+    if not path or not os.path.exists(path if os.path.isabs(path) else os.path.join(job.get("_dir", "."), path)):
+        raise BadJob("job needs 'step': an existing STEP file")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    a = nx.read_assembly(path)
+    rows = []
+    for p in a["parts"]:
+        pr = nx._shape_props(p["shape"].moved(nx._loc_from(p["M"])))
+        rows.append({"name": p["name"], "path": p["path"], "color": p["color"], "material": p["material"], "props": p["props"],
+                     "volume_mm3": round(pr["volume_mm3"], 3), "centroid_mm": [round(x, 3) for x in pr["centroid_mm"]],
+                     "bbox_mm": [[round(x, 3) for x in b] for b in pr["bbox_mm"]]})
+    f = os.path.join(out, "nx_import.json")
+    with open(f, "w") as fh:
+        json.dump({"unit": a["unit"], "tree": a["tree"], "parts": rows}, fh, indent=1, default=str)
+    outs = {"tree": f}
+    if job.get("glb", True):
+        import trimesh
+        sc = trimesh.Scene()
+        for p in a["parts"]:
+            V, F = p["shape"].moved(nx._loc_from(p["M"])).tessellate(0.05, 0.2)
+            if not F:
+                continue
+            msh = trimesh.Trimesh(np.array([(v.X, v.Y, v.Z) for v in V]) / 1000.0, np.array(F), process=False)
+            msh.apply_transform(np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]]))
+            sc.add_geometry(msh, node_name=p["name"])
+        outs["glb"] = os.path.join(out, "nx_import.glb")
+        sc.export(outs["glb"])
+    return {"outputs": outs, "checks": {}, "metrics": {"parts": len(rows), "assembly_nodes": len(a["tree"])}}
+
+
+VERBS = {"nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

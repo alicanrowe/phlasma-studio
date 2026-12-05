@@ -10,6 +10,9 @@ phlasma cad check  job.json --out run/     # checks only, the fast loop while de
 phlasma cad check_mesh job.json --out run/ # check existing STL/GLB files
 phlasma cad schema x.json --out run/       # what the module takes (for an agent discovering it)
 phlasma cad assemble job.json --out run/   # take-apart / assembly animation of real parts, collision-proved, GLB + MP4
+phlasma cad nx_export job.json --out run/  # mechanism -> STEP AP242 assembly for Siemens NX, then checked (see NX below)
+phlasma cad nx_check  job.json --out run/  # any STEP file: is it ready for NX? (job: {"step": "file.step"})
+phlasma cad nx_import job.json --out run/  # STEP assembly from NX/others -> part tree, colours, placements, mass props, GLB
   --set p.Li=12   override a model parameter     exit 0 ok, 2 bad job, 3 check failed, 4 error
 ```
 
@@ -132,3 +135,22 @@ check found that the v3 front flange's guide-screw holes break into the chamber 
 ## buildable: run before any file goes to a shop
 
 `phlasma cad buildable job.json` checks the exported DXF and STEP files: wall thickness against the sheet, stocked sizes, counterbores in laser parts, model thickness against stock, small parts a vendor may read as inches, and materials no known vendor machines. Rules: `buildable_rules.json`. Why each exists: `LESSONS.md`. In assemblies, `Mech.mate(a, b)` fails parts that should be joined and are not.
+
+## NX (Siemens Designcenter NX) hand-off: `nx_export`, `nx_check`, `nx_import`
+NX reads STEP AP242 natively, so PHLASMA hands over a STEP file and never needs NX, a licence or its GUI. `nx_export` takes
+a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) and writes `<name>.step` plus `<name>.nx.json`.
+- In the STEP: schema AP242, millimetres, a real assembly tree (one product per part in its own frame, one placed
+  instance per use), unique ASCII names, surface colours, material name and density, and user properties (role, process,
+  bought-part BOM lines) as STEP properties.
+- In the sidecar only: joints (kind, axis, limits, parent/child, home, mimic), mates, fits, and per-part volume, centroid and bbox
+  to compare with what NX reports after import. OpenCascade cannot write kinematics or PMI/GD&T into STEP.
+- `nx_import` reads an assembly from NX or any CAD tool back in (units converted to mm, tree, names, colours, placements).
+  User properties round-trip only for files PHLASMA wrote.
+- `nx_check` is what can be proved without NX: independent ISO 10303-21 parse (framing, no dangling references), AP242 schema
+  string, length unit, names, every solid valid and with positive volume, placements rigid, colours present, and (for
+  `nx_export`) re-read volume and centroid against the source. Edge tolerance vs NX's sewing tolerance is advisory.
+- Not verified: a real NX open. No NX in the build environment, so import into NX, mass-property agreement and the
+  assembly tree display are untested. Known limits: OpenCascade's STEP write+read moves lofted B-spline solids by up
+  to about 0.3 % in volume (same with plain build123d), and no Parasolid (.x_t) output exists in open tools.
+- Findings on the shipped vehicles (the check working as intended): TERN ducts (4) and WAYFARER pods (4) are invalid solids
+  and TERN tailR has zero volume in the source model; NX would have to heal or reject them.
