@@ -143,7 +143,7 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
   instance per use), unique ASCII names, surface colours, material name and density, and user properties (role, process,
   bought-part BOM lines) as STEP properties.
 - In the sidecar only: joints (kind, axis, limits, parent/child, home, mimic), one mate connector pair per joint (`connectors`: frame on the parent, frame on the child, axis, allowed motion, limits), mates, fits, and per-part volume, centroid and bbox
-  to compare with what NX reports after import. OpenCascade cannot write kinematics or PMI/GD&T into STEP.
+  to compare with what NX reports after import. OpenCascade cannot write kinematics into STEP. It can write AP242 *semantic* size dimensions, so every full hole or boss (cylinder, up to 24 per part, largest first; `"pmi": false` on a part turns it off) is written as a diameter dimension (`DIMENSIONAL_SIZE`) with the nominal value from the CAD and the note "NOMINAL FROM CAD. TOLERANCE TBD. ENGINEER REVIEW REQUIRED". It reads them back (`read_assembly()["pmi"]`) and `nx_check` item `pmi` fails if the count changed or a note is missing. No tolerances, no GD&T zones or datums, no presentation (the dimensions have no drawn position); whether NX shows them on import is unverified.
 - `nx_import` reads an assembly from NX or any CAD tool back in (units converted to mm, tree, names, colours, placements).
   User properties round-trip only for files PHLASMA wrote.
 - `nx_check` is what can be proved without NX: independent ISO 10303-21 parse (framing, no dangling references), AP242 schema

@@ -231,6 +231,24 @@ def t_sheetmetal_verb_unfolds_a_step():
         assert os.path.exists(out["outputs"]["flat_dxf"]) and "ENGINEER" in open(out["outputs"]["flat_svg"]).read()
 
 
+def t_pmi_diameters_roundtrip_with_tbd_tolerance():
+    """AP242 semantic size dimensions are written for holes, read back, and every one says its tolerance is TBD"""
+    from build123d import Pos
+    sh = Box(40, 30, 10) - Pos(10, 0, 0) * Cylinder(4, 20) - Pos(-10, 0, 0) * Cylinder(2.5, 20)
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "a.step")
+        rep = nx.write_assembly([{"name": "plate", "shape": sh, "M": np.eye(4), "material": "6061"}], f, "asm")
+        assert sorted(p["value_mm"] for p in rep["parts"][0]["pmi"]) == [5.0, 8.0]
+        txt = open(f).read()
+        assert "DIMENSIONAL_SIZE" in txt and "TBD" in txt
+        back = nx.read_assembly(f)["pmi"]
+        assert sorted(x["value_mm"] for x in back) == [5.0, 8.0] and all("TBD" in x["descriptions"][0] for x in back)
+        ck = nx.check_step(f)
+        assert ck["pmi"]["pass"] and ck["units"]["pass"] and ck["pmi"]["read"] == 2
+        off = nx.write_assembly([{"name": "plate", "shape": sh, "M": np.eye(4), "pmi": False}], os.path.join(d, "b.step"), "asm")
+        assert off["parts"][0]["pmi"] == []
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):
