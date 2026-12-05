@@ -441,6 +441,47 @@ def trim(p, iters=8, log=print):
     return p, m, m.check_functions()["checks"]
 
 
+def from_sentence(sentence, log=print):
+    """the push-button entry: sentence -> requirements -> sized and trimmed design -> the assembly (phlasma cad vehicle)."""
+    req = read_sentence(sentence)
+    p, m, _ = trim(size(req), log=log)
+    return m, req, p
+
+
+def evidence_requirements(req, p, rep):
+    """each requirement the sentence set (and each stated default), tied to the judge number that answers it."""
+    f = rep["checks"]["function"]["checks"]
+    mo, li = rep["checks"]["motion"], rep["checks"]["limits"]
+    src = "design/mech_report.json (mechanism judge, this run)"
+
+    def imp(text, source, value, limit, op, unit):
+        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+
+    def none(text, why):
+        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+    folds = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("leg"))
+    tilts = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("tilt"))
+    rows = [
+        imp(f"Take-off mass stays under {req['mtow_kg']:g} kg with the {req['payload_kg']:g} kg payload aboard", "sentence", f["under_mtow"]["total_kg"], req["mtow_kg"], "<=", "kg"),
+        imp("Hover thrust is at least 1.8 times the weight on four fans", "PHLASMA sizing rule for VTOL", f["hover_thrust_and_trim"]["thrust_to_weight"], f["hover_thrust_and_trim"]["need"], ">=", "T/W"),
+        imp("In hover the centre of mass sits on the thrust centroid", "PHLASMA sizing rule for VTOL", f["hover_thrust_and_trim"]["trim_arm_mm"], f["hover_thrust_and_trim"]["limit_mm"], "<=", "mm"),
+        imp("Statically stable in cruise (static margin at least 0.05 of the mean chord)", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][0], ">=", "MAC"),
+        imp("Static margin no more than 0.22 of the mean chord, so the tail can still trim it", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][1], "<=", "MAC"),
+        imp(f"Wing carries the aircraft below the {req['min_cruise_ms']:g} m/s cruise speed (stall below transition speed)", "sentence", f["stall_below_transition"]["stall_ms"], f["stall_below_transition"]["need_below"], "<=", "m/s"),
+        imp("Stands on its legs without tipping", "PHLASMA ground rule", f["stands_on_legs"]["tip_over_deg"], f["stands_on_legs"]["need_deg"], ">=", "deg"),
+        imp(f"Fits a {req['case_m']:g} m transport case", "sentence, or the stated default of 2.4 m when it names no case", f["fits_transport_case"]["span_mm"], f["fits_transport_case"]["case_mm"], "<=", "mm"),
+        imp("Legs fold for flight through their whole travel without hitting anything", "sentence", folds, 1.0, ">=", "free fraction of travel"),
+        imp("Fans tilt from hover to cruise through their whole travel without hitting anything", "sentence", tilts, 1.0, ">=", "free fraction of travel"),
+        imp(f"No part passes through another in any of {mo['poses']} checked poses", "PHLASMA assembly rule", len(mo["clashes"]), 0.0, "<=", "clashes"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate from disc loading; no vendor curve or bench run is linked"),
+        none("Skin and structure mass matches a weighed build", "skin mass is area times an assumed thickness and density; nothing has been built or weighed"),
+        none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),
+    ]
+    for i, r in enumerate(rows):
+        r["id"] = f"R{i + 1}"
+    return rows
+
+
 if __name__ == "__main__":
     sentence = sys.argv[1] if len(sys.argv) > 1 else ("Design an original quad tilt-duct VTOL survey aircraft that carries a 2 kg camera ball, "
                                                      "under 20 kg, cruises faster than 22 m/s, and folds its legs for flight.")

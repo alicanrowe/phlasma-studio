@@ -312,6 +312,65 @@ def transitions(m, steps=14):
     return runs
 
 
+def read_sentence(text):
+    """one sentence -> numbers. Only what it says; the rest are stated defaults."""
+    import re
+    r = {"mtow_kg": PARAMS["mtow"], "modes": ["roll", "stand", "fly"]}
+    mm = re.search(r"under\s+(\d+(?:\.\d+)?)\s*kg", text.lower())
+    if mm:
+        r["mtow_kg"] = float(mm.group(1))
+    return r
+
+
+def from_sentence(sentence, log=print):
+    """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
+    req = read_sentence(sentence)
+    p = {**PARAMS, "mtow": req["mtow_kg"]}
+    return build(p), req, p
+
+
+def run_checks(m, out, n=36, log=print):
+    """the judge for a machine that changes mode in a set order: function, the staged motion sweep, and the standing checks."""
+    t0 = time.time()
+    fn = m.check_functions()
+    mo = m.check_motion(m.sweep(runs=transitions(m)))
+    checks = {"constraints": m.check_constraints(), "mobility": m.check_mobility(), "motion": {k: mo[k] for k in ("pass", "poses", "clashes", "too_tight", "closest")},
+              "function": fn, "fits": m.check_fits(), "walls": m.check_walls(), "purchasable": m.check_purchasable()}
+    failed = [k for k, v in checks.items() if not v["pass"]]
+    rep = {"name": m.name, "parts": len(m.parts), "joints": len(m.joints), "checks": checks, "ready": not failed, "failed": failed, "seconds": round(time.time() - t0, 1)}
+    json.dump(rep, open(os.path.join(out, "mech_report.json"), "w"), indent=1, default=float)
+    return rep
+
+
+def evidence_requirements(req, p, rep):
+    f, mo = rep["checks"]["function"]["checks"], rep["checks"]["motion"]
+    src = "design/mech_report.json (mechanism judge, this run)"
+
+    def imp(text, source, value, limit, op, unit):
+        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+
+    def none(text, why):
+        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+    hb, kd = f["fly_hover_balance"], f["knee_drives_hold_weight"]
+    rows = [
+        imp(f"All-up mass stays under {req['mtow_kg']:g} kg", "sentence", f["under_mtow"]["total_kg"], f["under_mtow"]["limit_kg"], "<=", "kg"),
+        imp("Flies: hover thrust is at least 1.6 times the weight", "sentence (flies)", hb["thrust_to_weight"], hb["need"], ">=", "T/W"),
+        imp("Flies: the centre of mass sits on the thrust centroid", "sentence (flies)", hb["cg_offset_from_thrust_centroid_mm"], hb["limit_mm"], "<=", "mm"),
+        imp("Rolls: stable on four wheels", "sentence (rolls)", f["rolls_stable"]["tip_over_deg"], f["rolls_stable"]["need_deg"], ">=", "deg"),
+        imp("Rolls: the body clears the ground", "sentence (rolls)", f["rolls_stable"]["body_clearance_mm"], f["rolls_stable"]["need_mm"], ">=", "mm"),
+        imp("Stands: stable when standing tall", "sentence (stands)", f["stands_stable"]["tip_over_deg"], f["stands_stable"]["need_deg"], ">=", "deg"),
+        imp("Knee drives hold the weight while rolling (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["roll"]["margin_p1"], 1.0, ">=", "x need"),
+        imp("Knee drives hold the weight while standing (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["stand"]["margin_p1"], 1.0, ">=", "x need"),
+        imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
+        none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate; no vendor curve or bench run is linked"),
+        none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
+    ]
+    for i, r in enumerate(rows):
+        r["id"] = f"R{i + 1}"
+    return rows
+
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "wayfarer_out"
     os.makedirs(out, exist_ok=True)

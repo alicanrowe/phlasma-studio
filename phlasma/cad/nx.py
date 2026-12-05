@@ -403,7 +403,7 @@ def part21_summary(path):
     units = set()
     for b in ents.values():
         if "GLOBAL_UNIT_ASSIGNED_CONTEXT" in b and "REPRESENTATION_CONTEXT" in b:     # geometric contexts only (not density units)
-            gu = re.search(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\(\(([^)]*)\)\)", b)
+            gu = re.search(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\s*\(([^)]*)\)\s*\)", b)
             for r in re.findall(r"#(\d+)", gu.group(1) if gu else ""):
                 u = ents.get(int(r), "")
                 if "LENGTH_UNIT()" in u:
