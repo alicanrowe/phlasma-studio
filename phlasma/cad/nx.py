@@ -81,6 +81,43 @@ def from_model(model):
     return parts, [], {}
 
 
+# ------------------------------------------------------------------------------------------------ constraints
+def check_constraints(names, joints, mates=()):
+    """an assembly of more than one part must be constrained: at least one joint, and exactly one root (every other part
+    has a parent joint, so nothing floats). `joints`: [{name, parent, child, kind}]. Fails an empty joint list."""
+    names = list(names)
+    if len(names) <= 1:
+        return {"pass": True, "parts": len(names), "joints": len(joints), "roots": names}
+    kids = {j["child"] for j in joints}
+    unknown = sorted({x for j in joints for x in (j["parent"], j["child"]) if x not in names})
+    roots = [n for n in names if n not in kids]
+    dup = sorted({j["child"] for j in joints if [k["child"] for k in joints].count(j["child"]) > 1})
+    ok = bool(joints) and len(roots) == 1 and not unknown and not dup
+    out = {"pass": ok, "parts": len(names), "joints": len(joints), "mates": len(mates), "roots": roots[:10],
+           "kinds": {k: sum(1 for j in joints if j["kind"] == k) for k in sorted({j["kind"] for j in joints})}}
+    if not joints:
+        out["why"] = "no joints: every part is unconstrained, so NX would get loose bodies with no mates"
+    elif len(roots) != 1:
+        out["why"] = f"{len(roots)} parts have no parent joint (they float): {roots[:6]}"
+    elif unknown or dup:
+        out["why"] = f"joint names unknown parts {unknown[:4]} or a part has two parent joints {dup[:4]}"
+    return out
+
+
+def connectors(joints):
+    """one mate connector pair per joint: the frame on the parent (the joint origin, in the parent's coordinates) and the
+    frame on the child (its own origin), with the axis, the allowed motion and the limits. What an NX user would mate."""
+    out = []
+    for j in joints:
+        dof = {"fixed": "rigid", "revolute": "rotate about axis", "continuous": "rotate about axis (no limit)",
+               "prismatic": "slide along axis"}.get(j["kind"], j["kind"])
+        out.append({"name": j["name"], "parent": j["parent"], "child": j["child"], "kind": j["kind"], "motion": dof,
+                    "parent_connector": {"frame": j["origin"], "axis": j["axis"]},
+                    "child_connector": {"frame": np.eye(4).tolist(), "axis": j["axis"]},
+                    "limits": j["limits"], "home": j["home"], "mimic_of": j.get("mimic_of")})
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ writer
 def _bake_location(w):
     """move the shape's own TopLoc location into its geometry, so the part sits in its own frame and the only placement left
@@ -216,8 +253,9 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
         raise RuntimeError("STEP write failed")
     _stamp_header(path, name)
     rep = {"assembly": part_name(name), "step": os.path.basename(path), "schema": "AP242", "unit": "mm",
-           "parts": report_parts, "joints": joints or [], **(extra or {}),
-           "not_in_step": ["joints", "mates", "fits", "PMI/GD&T", "validation properties are in this file only"]}
+           "parts": report_parts, "joints": joints or [], "connectors": connectors(joints or []), **(extra or {}),
+           "constraints": check_constraints([r["name"] for r in report_parts], joints or [], (extra or {}).get("mates", [])),
+           "not_in_step": ["joints", "connectors", "mates", "fits", "PMI/GD&T", "validation properties are in this file only"]}
     if sidecar:
         side = os.path.splitext(path)[0] + ".nx.json"
         with open(side, "w") as f:
@@ -378,7 +416,7 @@ def part21_summary(path):
                                                                                "SHELL_BASED_SURFACE_MODEL", "GEOMETRIC_CURVE_SET") if k in kinds}}
 
 
-def check_step(path, source_parts=None, vol_tol=5e-3, pos_tol=1.0, nx_tol_mm=0.01):
+def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos_tol=1.0, nx_tol_mm=0.01):
     """what can be checked without NX. source_parts: the part dicts that were written, to compare after a re-read.
     Every item is {pass, ...}; "pass" overall is all of them. Items marked advisory never fail the file."""
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -414,6 +452,17 @@ def check_step(path, source_parts=None, vol_tol=5e-3, pos_tol=1.0, nx_tol_mm=0.0
                         "note": "NX sews to a distance tolerance (default about 0.01 mm metric); edges looser than that can import as sheets"}
     rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]
     res["placements"] = {"pass": not rig, "non_rigid": rig[:10]}
+    side = os.path.splitext(path)[0] + ".nx.json"
+    if joints is None and os.path.exists(side):
+        try:
+            sd = json.load(open(side))
+            joints, mates = sd.get("joints", []), sd.get("mates", [])
+        except Exception:
+            joints = None
+    if len(ps) > 1:
+        res["constraints"] = check_constraints(names, joints if joints is not None else [], mates)
+        if joints is None:
+            res["constraints"]["why"] = "no <name>.nx.json next to the STEP: joints and mates are unknown. " + res["constraints"].get("why", "")
     if source_parts is not None:
         src = {part_name(p["name"]): p for p in source_parts}
         miss, drift, worst = [], [], 0.0
