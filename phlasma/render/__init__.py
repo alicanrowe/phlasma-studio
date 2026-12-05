@@ -68,7 +68,7 @@ def camera(ctr, h, ang_deg, size, elev=0.0, lens=85.0):
 def render_views(items, out_dir, views=("34",), size=(1080, 1350), spp=96, target=None, height=None, device=None,
                  log=lambda *a, **k: print(*a, k), prefix="view", elev=0.0, lens=85.0, exposure=1.0, denoise=True, style="dark",
                  ground="#090c0e", progress=None, lights=None, ambient=0.0, lines=False, line_color="#05070a",
-                 line_opacity=0.85, line_width=1.0, crease_deg=28.0, floor_fade=None):
+                 line_opacity=0.85, line_width=1.0, crease_deg=28.0, floor_fade=None, albedo_edge=None):
     import warp as wp
     from .scene import Scene
     from .pt import Tracer
@@ -95,7 +95,7 @@ def render_views(items, out_dir, views=("34",), size=(1080, 1350), spp=96, targe
         t1 = time.time()
         res = tr.render(cam, Ls, size, spp=spp, ambient=(ambient,) * 3 if np.isscalar(ambient) else tuple(ambient), on_progress=(lambda f, v=v: print(f"ORGANON progress {f:.2f} {v}", flush=True)) if progress else None)
         t2 = time.time()
-        img, alpha = finish(res, exposure=exposure, denoise=denoise, ground=ground)
+        img, alpha = finish(res, exposure=exposure, denoise=denoise, ground=ground, albedo_edge=albedo_edge)
         if floor_fade:
             from .post import fade_floor
             img = fade_floor(img, res, float(floor_fade))

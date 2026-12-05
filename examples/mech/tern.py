@@ -16,10 +16,11 @@ import sys
 import time
 
 import numpy as np
-from build123d import Box, Cylinder, Align, Part, Pos, Rot, Sphere, Solid
+from build123d import Box, Cylinder, Align, Pos, Rot, Sphere, Solid
 
 from phlasma.cad import surface as S
 from phlasma.cad.mech import Mech, T
+from phlasma.cad.finish import (add, band, seg, BODY, UNDER, RADOME, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, CARBON, BLADE)
 
 C = (Align.CENTER, Align.CENTER, Align.CENTER)
 DENS = {"aluminium": 2700.0, "steel": 7850.0, "printed": 1250.0, "composite": 1600.0, "rubber": 1100.0}
@@ -57,36 +58,51 @@ def size(req):
     fan_kgf = round(mtow * 2.0 / 4 * 1.0, 2)             # hover at 2x thrust-to-weight on four fans
     wing_loading = 28.0                                  # kg/m^2: stall near 19 m/s at CL 1.25, under the 21 m/s transition speed
     area = mtow / wing_loading
-    semi = req["case_m"] * 1000 / 2 - 2 * 121.5 - 20.0    # wing plus the tip pods must fit the case (pod outer radius 121.5)
+    semi = req["case_m"] * 1000 / 2 - 2 * R_OUT - 20.0    # wing plus the tip pods must fit the case
     cr = 460.0
-    wing_scale = round(max(1.0, area / (2 * (470 + 340) / 2 * (semi * 0.58 - 70) * 1e-6 + 2 * (340 + 170) / 2 * (semi * 0.42) * 1e-6)), 3)
+    wing_scale = round(max(1.0, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)
     return {"fan_kgf": fan_kgf, "wing_area_m2": area, "semi": semi, "c_root": cr, "payload_kg": req["payload_kg"], "mtow": mtow,
             "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"]}
 
 
 # ------------------------------------------------------------------------------------------------ geometry
-FUS = [(740, 5, 5, -8, 2.0), (690, 38, 30, -10, 2.1), (560, 90, 62, -6, 2.4), (330, 128, 88, 0, 2.7), (60, 138, 94, 6, 2.9),
-       (-220, 118, 82, 10, 2.8), (-480, 72, 54, 14, 2.4), (-680, 30, 26, 20, 2.1), (-760, 6, 6, 24, 2.0)]
-
+# chined hull: (x, half width, height above the chine, depth below it, z of the chine). The chine runs into the wing's leading edge.
+FUS = [(760, 3, 3, 3, -14), (715, 30, 20, 16, -15), (600, 82, 50, 36, -17), (400, 124, 80, 50, -16), (120, 140, 94, 56, -12),
+       (-180, 126, 86, 52, -6), (-450, 84, 58, 38, 4), (-660, 36, 28, 20, 14), (-760, 4, 4, 4, 20)]
+_FX = np.array([f[0] for f in FUS][::-1], float)
+_FZ = np.array([f[4] for f in FUS][::-1], float)
+R_IN, DUCT_LEN = 105.0, 135.0
+R_OUT = S.shroud(R_IN, DUCT_LEN)[3]
+GROUND = -305.0
 
 def fus_fn(shrink=0.0):
-    return S.body(FUS, shrink)
+    return S.hull(FUS, shrink)
+
+
+def chine_z(x):
+    return np.interp(x, _FX, _FZ)
 
 
 def wing_secs(p):
     s = p["semi"]
     k = p["wing_scale"]
-    return [dict(y=70, x_le=150, chord=470 * k, z=-14, thick=0.150, camber=0.035, twist=3.0),
+    return [dict(y=66, x_le=292, chord=630 * k, z=-15, thick=0.115, camber=0.02, twist=2.0),          # strake buried in the hull side
+            dict(y=160, x_le=160, chord=480 * k, z=-14, thick=0.150, camber=0.035, twist=3.0),
             dict(y=s * 0.58, x_le=-20, chord=340 * k, z=0, thick=0.125, camber=0.03, twist=1.0),
             dict(y=s - 5, x_le=-215, chord=170 * k, z=22, thick=0.10, camber=0.02, twist=-3.0)]
 
 
+def wing_area_m2(secs):
+    return 2 * sum((a["chord"] + b["chord"]) / 2 * (b["y"] - a["y"]) for a, b in zip(secs, secs[1:])) * 1e-6
+
+
+def at_span(secs, y, key):
+    ys = [s["y"] for s in secs]
+    return float(np.interp(abs(y), ys, [s[key] for s in secs]))
+
+
 def x_le_at(secs, y):
-    for a, b in zip(secs, secs[1:]):
-        if a["y"] <= y <= b["y"]:
-            f = (y - a["y"]) / (b["y"] - a["y"])
-            return a["x_le"] + f * (b["x_le"] - a["x_le"]), a["z"] + f * (b["z"] - a["z"])
-    return secs[-1]["x_le"], secs[-1]["z"]
+    return at_span(secs, y, "x_le"), at_span(secs, y, "z")
 
 
 def skin_kg(shape, t):
@@ -94,7 +110,7 @@ def skin_kg(shape, t):
 
 
 def place(m, p):
-    """the two trim handles move parts without rebuilding any geometry: the wing (with its pods and arms) slides along the
+    """the two trim handles move parts without rebuilding any geometry: the wing (with its pods and pylons) slides along the
     fuselage, and the battery slides inside it."""
     m.joints["wingR_mount"].origin = T(p["wing_dx"], 0, 0)
     m.joints["wingL_mount"].origin = T(p["wing_dx"], 0, 0)
@@ -110,126 +126,190 @@ def build(p=None, hi=True):
         p = q
     m = Mech("tern-quad-tilt-vtol")
     t = p["skin_mm"]
-    # ---- fuselage with panel lines, three leg bays and a chin window cut in
-    fus = fus_fn()
-    spine = S.body([(430, 6, 6, 88, 2.0), (360, 34, 24, 84, 2.4), (120, 46, 32, 96, 2.6), (-200, 38, 28, 98, 2.5), (-430, 8, 8, 90, 2.0)])
-    fus = fus + spine
-    for x in (480, 200, -300):
-        fus = fus - S.groove(fus_fn, x, width=0.9, depth=0.45)
-    fus = fus - Pos(470, 0, -75) * Box(300, 34, 60, align=C)             # nose leg bay
-    fus = fus - Pos(655, 0, -38) * Sphere(66)                            # chin ball pocket
-    m.add("fuselage", shape=fus, material="composite", process="printed", bom={"mass_kg": skin_kg(fus, t)}, look=("wood", (0.058, 0.066, 0.082)))
-    # ---- wing halves
+    V3 = S.Vector
+    # ---- fuselage: chined hull, dorsal fairing, gear blisters, antennas, air-data boom, turret collar, nose-gear bay
+    hull = fus_fn()
+    for x in (618, 120, -300):                                            # panel breaks are cut into the skin, not only painted
+        hull = hull - S.groove(fus_fn, x, width=1.4, depth=0.7)
+    hull = hull - Pos(335, 0, -64) * Box(330, 46, 92, align=C)             # nose gear bay
+    spine = S.pod([(400, 5, 4, 0, 70), (300, 40, 22, 0, 74), (60, 54, 28, 0, 82), (-240, 42, 24, 0, 82), (-500, 6, 5, 0, 56)], n=2.6)
+    blister = [S.pod([(25, 2, 2, sd * 122, -50), (-55, 21, 22, sd * 125, -58), (-145, 31, 30, sd * 128, -64), (-235, 21, 20, sd * 127, -58),
+                      (-315, 2, 2, sd * 125, -50)]) for sd in (1, -1)]
+    ant_top = S.blade([dict(origin=(-30, 0, 100), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=52, thick=0.13),
+                       dict(origin=(-62, 0, 172), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=28, thick=0.13)])
+    ant_bot = S.blade([dict(origin=(170, 0, -60), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=44, thick=0.14),
+                       dict(origin=(150, 0, -108), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=26, thick=0.14)])
+    gnss = Pos(215, 0, 92) * S.revolved([(0.0, 0.0), (24.0, 0.0), (24.0, 0.0), (23.0, 7.0), (15.0, 11.5), (0.0, 13.0)])
+    boom = Pos(752, 0, -14) * (Rot(0, 90, 0) * S.revolved([(0.0, -6.0), (3.4, -6.0), (3.4, -6.0), (3.2, 70.0), (1.8, 84.0), (1.8, 84.0), (1.8, 120.0), (0.0, 122.0)]))
+    collar = Pos(560, 0, -57) * Cylinder(50, 16, align=C)
+    upper = lambda V, N: chine_z(V[:, 0]) - V[:, 2]                       # negative above the chine line
+    hatch = lambda V, N: np.where(V[:, 0] > 505, ((V[:, 0] - 505) / 112) ** 2, ((V[:, 0] - 505) / 92) ** 2) + (V[:, 1] / 58) ** 2 - 1.0   # ahead of the dorsal fairing
+    top = lambda V, N: 20.0 - V[:, 2]
+    fus_paint = [([upper], BODY), ([lambda V, N: 618 - V[:, 0]], RADOME), ([hatch, top], GLASS),
+                 (band(0, 618, 2.0), LINE), (band(0, 120, 1.6) + [upper], LINE), (band(0, -300, 1.6) + [upper], LINE), (band(0, -520, 26.0) + [upper], SIGNAL)]
+    for xv in (-330, -352, -374, -396):                                   # cooling louvres on the back, aft of the dorsal fairing
+        fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78, lambda V, N: 30 - np.abs(V[:, 1]), lambda V, N: 30.0 - V[:, 2]], LINE))
+    add(m, "fuselage", [(hull, UNDER, fus_paint), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
+                        (ant_top, CARBON), (ant_bot, CARBON), (gnss, ("paint", (0.62, 0.63, 0.62))), (boom, ALU), (collar, ANOD)],
+        material="composite", process="printed", bom={"mass_kg": skin_kg(hull, t) + 0.25})
+    # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
     secs = wing_secs(p)
-    wR = S.wing(secs)
-    wL = S.mirror_y(wR)
-    cuts = None
-    for xg in (-120.0, -250.0):
-        g = S.groove(lambda sh: S.wing(secs, sh), xg, width=0.9, depth=0.5)
-        cuts = g if cuts is None else cuts + g
-    wR = wR - cuts
-    wL = S.mirror_y(wR)
-    for n, w in (("wingR", wR), ("wingL", wL)):
-        m.add(n, shape=w, material="composite", process="printed", bom={"mass_kg": skin_kg(w, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
+    s_ = p["semi"]
+    # each half is lofted in place (a mirrored copy of a lofted solid drifts in volume through STEP)
+    wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
+    wR = wings[1]
+    canoes = {1: [], -1: []}
+    for yy in (0.36 * s_ + 150, 0.80 * s_):
+        xl, zz, ch = at_span(secs, yy, "x_le"), at_span(secs, yy, "z"), at_span(secs, yy, "chord")
+        for sd in (1, -1):
+            canoes[sd].append(S.pod([(xl - 0.42 * ch, 2, 2, sd * yy, zz - 8), (xl - 0.55 * ch, 7, 10, sd * yy, zz - 13), (xl - 0.80 * ch, 8.5, 12, sd * yy, zz - 12),
+                                     (xl - 0.98 * ch, 6, 7, sd * yy, zz - 5), (xl - 1.08 * ch, 1.5, 1.5, sd * yy, zz - 1)]))
+    xt, zt, ct = secs[-1]["x_le"], secs[-1]["z"], secs[-1]["chord"]
+
+    def hinge(y, f):
+        return (at_span(secs, y, "x_le") - f * at_span(secs, y, "chord"), y)
+    y0, y1, y2 = 0.60 * s_, 0.965 * s_, 190.0
+    lines = [seg(hinge(y0 + 6, 0.72), hinge(y1 - 6, 0.72)), seg(hinge(y2, 0.74), hinge(y0 - 6, 0.74))]
+    for yy, f in ((y0 + 6, 0.72), (y1 - 6, 0.72), (y2, 0.74), (y0 - 6, 0.74)):
+        hx, _ = hinge(yy, f)
+        lines.append(seg((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
+    lines.append(seg((at_span(secs, 172, "x_le"), 172), (at_span(secs, 172, "x_le") - at_span(secs, 172, "chord"), 172)))
+    # the control-surface outlines are real channels in both skins; the paint line sits in the channel
+    cuts = [(hinge(y0 + 6, 0.72), hinge(y1 - 6, 0.72)), (hinge(y2, 0.74), hinge(y0 - 6, 0.74))]
+    for yy, f in ((y0 + 6, 0.72), (y1 - 6, 0.72), (y2, 0.74), (y0 - 6, 0.74)):
+        hx, _ = hinge(yy, f)
+        cuts.append(((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
+    wings = {sd: S.plan_groove(wings[sd], [((a, sd * b), (c, sd * d)) for (a, b), (c, d) in cuts]) for sd in (1, -1)}
+    wR = wings[1]
+    under = lambda V, N: N[:, 2] + 0.22                                   # negative where the skin faces down
+    wing_paint = [([under], UNDER)] + [(ln, LINE) for ln in lines] + [([lambda V, N: (s_ - 62) - V[:, 1]], SIGNAL)]
+    lamps = {sd: S.pod([(xt + 4, 1, 1, sd * (s_ - 14), zt), (xt - 6, 5, 3.4, sd * (s_ - 12), zt), (xt - 26, 6, 4, sd * (s_ - 9), zt + 0.5),
+                        (xt - 44, 1, 1, sd * (s_ - 7), zt + 1)]) for sd in (1, -1)}
+    for n, sd in (("wingR", 1), ("wingL", -1)):
+        flip = (lambda f: f) if sd > 0 else (lambda f: (lambda V, N: f(V * np.array([1.0, -1.0, 1.0]), N)))
+        wp_ = [([flip(f) for f in phis], lk) for phis, lk in wing_paint]
+        subs = [(wings[sd], BODY, wp_)] + [(c, UNDER) for c in canoes[sd]] + [(lamps[sd], ("gloss", (0.02, 0.5, 0.06) if sd > 0 else (0.6, 0.02, 0.02)))]
+        w = add(m, n, subs, tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(wR, t)})
         m.fixed(n + "_mount", "fuselage", n)
-    # ---- four tilt ducts: inner pair ahead of the wing, outer pair at the tips
+    # ---- four tilt fans: inner pair in forks ahead of the wing, outer pair on tip pods
     pods = {}
-    r_in = 105.0
-    housing, disc = S.duct(r_in=r_in, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5, fan_clear=-16.5)
-    rotor = S.fan_rotor(r=r_in - 4.0, blades=9, hub_r=26.0, hub_len=30.0)
-    out_r = r_in + 3.0 + 15.0 * 0.9
-    ys_in, ys_out = 340.0, p["semi"] + out_r + 10.0
+    fu = {k: S.fan_unit(R_IN, DUCT_LEN, hub_r=30.0, boss=b) for k, b in (("in", (1, -1)), ("R", (-1,)), ("L", (1,)))}
+    rot = S.rotor(r=R_IN - 4.0)
+    out_r = R_OUT
+    zlip = fu["in"]["zin"]
+    ys_in, ys_out = 340.0, s_ + out_r + 10.0
     xin, zin = x_le_at(secs, ys_in)
-    xout, zout = x_le_at(secs, p["semi"] - 5)
-    spots = {"FR": (xin + 168.0, ys_in, zin + 10), "FL": (xin + 168.0, -ys_in, zin + 10),
-             "AR": (xout - 70.0, ys_out, zout), "AL": (xout - 70.0, -ys_out, zout)}
+    spots = {"FR": (xin + 172.0, ys_in, zin + 10), "FL": (xin + 172.0, -ys_in, zin + 10),
+             "AR": (xt - 0.42 * ct, ys_out, zt), "AL": (xt - 0.42 * ct, -ys_out, zt)}
+    bore = lambda V, N: (V[:, 0] * N[:, 0] + V[:, 1] * N[:, 1]) / np.maximum(np.hypot(V[:, 0], V[:, 1]), 1e-6) + 0.35
+    zexit = fu["in"]["zout"]
+    duct_paint = [([bore, lambda V, N: V[:, 2] - (zlip - 30)], UNDER), ([lambda V, N: (zlip - 9.0) - V[:, 2]], ALU),
+                  ([lambda V, N: V[:, 2] - (zexit + 24.0)], ("anod", (0.16, 0.15, 0.14))), (band(2, zexit + 24.0, 1.4), LINE), (band(2, -4.0, 7.0) + [lambda V, N: -bore(V, N)], SIGNAL)]
     for k, (x, y, z) in spots.items():
         side = 1 if y > 0 else -1
-        # trunnion pins on the duct ring, local frame at the pivot
-        # two stub pins out through the ring wall (the old single bar ran across the duct through the rotor hub: an overlap
-        # the invalid housing had been hiding)
-        pins = sum([Pos(0, s * (r_in + 10.5), 0) * (Rot(90, 0, 0) * Cylinder(9, 19, align=C)) for s in (1, -1)], Part())
-        d = housing + pins
-        m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.08, ang=0.3, look=("metal", (0.62, 0.64, 0.68)))
+        f = fu["in"] if k[0] == "F" else fu["R" if side > 0 else "L"]
+        d = add(m, f"duct{k}", [(f["shroud"], BODY, duct_paint), (f["pod"], ANOD), (f["vanes"], ANOD), (f["boss"], ANOD)], tol=0.04, ang=0.09,
+                material="aluminium", process="printed", bom={"mass_kg": skin_kg(f["shroud"], 1.2)})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14) * Cylinder(27, 44, align=C), material="steel", role="bought",
               bom=bom("Outrunner for 210 mm EDF, 12S, ~6 kW", "T-Motor / HET class", 520.0, mass_kg=0.62))
         m.fixed(f"motor{k}_mount", f"duct{k}", f"motor{k}")
-        m.add(f"fan{k}", shape=rotor, material="composite", role="bought",
-              bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=0.2), tol=0.25, ang=0.5, look=("metal", (0.10, 0.10, 0.11)))
+        add(m, f"fan{k}", [(rot["spinner"], ALU), (rot["blades"], BLADE)], tol=0.08, ang=0.2, material="composite", role="bought",
+            bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=0.2))
         m.revolute(f"spin{k}", f"duct{k}", f"fan{k}", origin=T(0, 0, 0), axis=(0, 0, 1))
         pods[k] = (x, y, z)
-        # tilt arm: a streamlined blade from the wing to the near trunnion
-        ytip = p["semi"] - 25 if k[0] == "A" else ys_in - out_r + 4
-        # (inner pods hang on the wing LE through a short arm; outer pods sit just outboard of the tip)
-    # arms from the wing out to each trunnion
     for k, (x, y, z) in pods.items():
         side = 1 if y > 0 else -1
-        y_in = side * (abs(y) - r_in - 20)
-        if k[0] == "A":
-            y0 = side * (p["semi"] - 40)
-            L = abs(y_in - y0)
-            arm = Pos(x, (y0 + y_in) / 2, z) * (Rot(90, 0, 0) * Cylinder(10, max(L, 1.0), align=C))
-        else:
-            x_attach = xin + 2
-            arm = Pos(x, y_in - side * 2, z) * (Rot(90, 0, 0) * Cylinder(10, 6.0, align=C))
-            arm = arm + Pos((x + x_attach) / 2, y_in, z) * Box(abs(x - x_attach), 8, 14, align=C)
-        m.add(f"arm{k}", shape=arm, material="aluminium", process="printed", bom={"mass_kg": 0.09})
-        m.fixed(f"arm{k}_mount", "wingR" if side > 0 else "wingL", f"arm{k}")
-        m.allow(f"arm{k}", "wingR" if side > 0 else "wingL", why="arm root bonded into the wing tip rib", max_mm3=2e4, min_clear=0.0)
-    # ---- V tail: two lofted panels at +/-38 deg, hinged ruddervators on the trailing edge
-    tail = {}
+        wn = "wingR" if side > 0 else "wingL"
+        if k[0] == "F":          # fork: two faired prongs grow out of the leading edge and carry a trunnion each side of the ring
+            prongs = []
+            for yo in (abs(y) - out_r - 13.0, abs(y) + out_r + 13.0):
+                xl, zl = x_le_at(secs, yo)
+                prongs.append(S.pod([(x + 30, 2, 2, side * yo, z), (x + 16, 9, 10, side * yo, z), (x - 6, 12.5, 15, side * yo, z), (x - 70, 11.5, 16, side * yo, (z + zl) / 2 + 2),
+                                     (xl - 20, 11, 15, side * yo, zl + 1), (xl - 150, 8, 8, side * yo, zl + 1), (xl - 230, 1.5, 1.5, side * yo, zl)]))
+            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
+        else:                    # tip pod: a small streamlined body on the wing tip that carries the tilt actuator
+            yo = s_ + 1.0
+            tip = S.pod([(xt + 70, 2, 2, side * yo, z), (xt + 30, 12, 12, side * yo, z), (x, 17, 19, side * yo, z), (x - 0.42 * ct, 13, 14, side * yo, z),
+                         (x - 0.42 * ct - 90, 2, 2, side * yo, z + 2)])
+            add(m, f"arm{k}", [(tip, SIGNAL)], material="aluminium", process="printed", bom={"mass_kg": 0.09})
+        m.fixed(f"arm{k}_mount", wn, f"arm{k}")
+        m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
+    # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips
     for side, nm in ((1, "R"), (-1, "L")):
-        a = math.radians(38 * side)
-        sec = []
-        for r, x_le, ch, th in ((20, -470, 280, 0.12), (360, -640, 130, 0.09)):
-            w = S.airfoil(0, x_le, ch, 0, thick=th, camber=0.0, twist=0)
-            sec.append(w)
-        panel = Solid.make_loft([Pos(0, 0, 0) * sec[0], Pos(0, 360 * math.sin(a) * 0 + 0, 0) * sec[1]], ruled=False)
-        # place the two sections along the dihedral direction: root at the fuselage top-rear, tip up and out
-        root = S.airfoil(0, -470, 280, 0, thick=0.12, camber=0.0)
-        tip = S.airfoil(0, -640, 130, 0, thick=0.09, camber=0.0)
-        from build123d import Location
-        root = root.moved(Location((0, 0, 40)))
-        tip = tip.moved(Location((0, 360 * side, 40)))       # span along Y, then lean into the V (this used to step along Z: a zero-volume panel)
-        panel = Solid.make_loft([root, tip], ruled=False)
-        panel = Rot(38 * side, 0, 0) * panel          # lean about the X axis (the roll axis) into a V
-        panel = Pos(0, 0, 20) * panel
-        m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))
+        a = math.radians(38.0)
+        sd = V3(0, side * math.sin(a), math.cos(a))
+        td = V3(0, side * math.cos(a), -math.sin(a))
+        base = V3(0, side * 20, 36)
+        st = [(-30, -440, 330, 0.13), (45, -480, 268, 0.105), (360, -648, 126, 0.09)]
+        panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(-1, 0, 0), thick_dir=td, chord=ch, thick=th) for s, xl, ch, th in st])
+        b0, sdn = np.array([0, side * 20, 36.0]), np.array([0, side * math.sin(a), math.cos(a)])
+        along = lambda V, N, b0=b0, sdn=sdn: (V - b0) @ sdn
+        hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [45, 360], [-480 - 0.66 * 268, -648 - 0.66 * 126])
+        tail_paint = [([lambda V, N, f=along: 300.0 - f(V, N)], SIGNAL),
+                      ([lambda V, N, h=hl: h(V, N) - 0.9, lambda V, N, h=hl: -h(V, N) - 0.9, lambda V, N, f=along: 62.0 - f(V, N), lambda V, N, f=along: f(V, N) - 292.0], LINE)]
+        add(m, f"tail{nm}", [(panel, BODY, tail_paint)], tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)})
         m.fixed(f"tail{nm}_mount", "fuselage", f"tail{nm}")
-        tail[nm] = panel
-    # ---- three retractable legs: hinge in the belly, swing aft and up into their bays
-    LEGS = {"legMR": (-100, 205, -80.0, 250, 17), "legML": (-100, -205, -80.0, 250, 17), "legN": (470, 0, -60.0, 260, 14)}
-    for nm, (x, y, hz, L, rad) in LEGS.items():
-        from build123d import Wire, Plane
-        leg = Solid.make_loft([Wire.make_ellipse(rad * 1.35, rad * 2.4, Plane.XY), Wire.make_ellipse(rad * 0.8, rad * 1.1, Plane.XY.offset(-L))])
-        pad = Pos(0, 0, -L) * (Rot(90, 0, 0) * Cylinder(rad * 2.1, rad * 1.6, align=C))
-        leg = leg + pad + Rot(90, 0, 0) * Cylinder(rad * 1.2, 40, align=C)
-        m.add(nm, shape=leg, material="aluminium", process="printed", bom={"mass_kg": 0.34 if nm != "legN" else 0.24}, look=("metal", (0.55, 0.56, 0.58)))
-        m.revolute(nm + "_fold", "fuselage", nm, origin=T(x, y, hz), axis=(0, 1, 0), limits=(0.0, 90.0))
-    p["_legs"] = LEGS
-    # ---- sensor ball, battery, avionics
-    m.add("sensor", shape=Pos(0, 0, 0) * Sphere(56), material="steel", role="bought",
-          bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
-    m.revolute("sensor_pan", "fuselage", "sensor", origin=T(655, 0, -38), axis=(0, 0, 1))
-    m.add("battery", shape=Pos(-10.0, 0, -6) * Box(260, 120, 90, align=C), material="steel", role="bought",
+    # ---- landing gear. Mains: a swept composite leaf from a belly blister to a wheel; nose: oleo strut, torque link, fork.
+    #      All three hinge about Y and swing aft; the nose leg stows in its bay, the mains lie in the wake of their blisters.
+    feet = []
+    Lm, rw = 181.0, 40.0
+    for side, nm in ((1, "legMR"), (-1, "legML")):
+        hx, hy, hz = -145.0, side * 128.0, -84.0
+        path = [(0, 0, 6), (-2, side * 26, -50), (-4, side * 62, -115), (-2, side * 84, -Lm + 6)]
+        leaf = S.blade([dict(origin=V3(px + ch * 0.5, py, pz), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0.45 * side), chord=ch, thick=th)
+                        for (px, py, pz), ch, th in zip(path, (46, 46, 40, 34), (0.40, 0.34, 0.32, 0.36))])
+        knuckle = Rot(90, 0, 0) * Cylinder(13, 40, align=C)
+        axle = Pos(0, side * 98, -Lm) * (Rot(90, 0, 0) * Cylinder(6.5, 34, align=C))
+        wh = S.wheel(rw, 26.0)
+        wpos = Pos(0, side * 114, -Lm)
+        add(m, nm, [(leaf, BODY), (knuckle, ANOD), (axle, ALU), (wpos * wh["tyre"], TYRE), (wpos * wh["hub"], STRUT)], material="aluminium", process="printed",
+            bom={"mass_kg": 0.34})
+        m.revolute(nm + "_fold", "fuselage", nm, origin=T(hx, hy, hz), axis=(0, 1, 0), limits=(0.0, 90.0))
+        feet.append((hx, hy + side * 114, hz - Lm - rw))
+    hxn, hzn, rn = 470.0, -58.0, 36.0
+    Ln = hzn - (GROUND + rn)
+    upper_t = Pos(0, 0, -45) * Cylinder(11.5, 100, align=C)
+    piston = Pos(0, 0, -(95 + Ln - 30) / 2) * Cylinder(7.0, Ln - 30 - 85, align=C)
+    crown = Pos(0, 9, -(Ln - 34)) * Box(20, 34, 16, align=C)
+    fork = Pos(-6, 17, -(Ln - 14)) * Box(18, 6, 52, align=C)
+    axle = Pos(-6, 6, -Ln) * (Rot(90, 0, 0) * Cylinder(5.0, 30, align=C))
+    link = Pos(-22, 0, -92) * (Rot(0, 32, 0) * Box(5, 12, 46, align=C)) + Pos(-22, 0, -(Ln - 62)) * (Rot(0, -32, 0) * Box(5, 12, 46, align=C)) \
+        + Pos(-7, 0, -76) * Box(14, 12, 8, align=C) + Pos(-7, 0, -(Ln - 46)) * Box(14, 12, 8, align=C)
+    whn = S.wheel(rn, 22.0)
+    wposn = Pos(-6, 0, -Ln)
+    add(m, "legN", [(upper_t, STRUT), (piston, ("metal", (0.86, 0.87, 0.89))), (crown, STRUT), (fork, STRUT), (axle, ALU), (link, ANOD),
+                    (wposn * whn["tyre"], TYRE), (wposn * whn["hub"], STRUT), (Rot(90, 0, 0) * Cylinder(11, 36, align=C), ANOD)],
+        material="aluminium", process="printed", bom={"mass_kg": 0.24})
+    m.revolute("legN_fold", "fuselage", "legN", origin=T(hxn, 0, hzn), axis=(0, 1, 0), limits=(0.0, 90.0))
+    feet.append((hxn - 6, 0.0, GROUND))
+    p["_feet"] = feet
+    # ---- sensor turret (pans about Z under the nose): yoke, ball, main and spotter optics. Battery and avionics inside.
+    yoke = Pos(0, 0, 49) * Cylinder(48, 10, align=C) + Pos(0, 46, 22) * Box(36, 9, 52, align=C) + Pos(0, -46, 22) * Box(36, 9, 52, align=C)
+    ball = Sphere(41) + Rot(90, 0, 0) * Cylinder(9, 88, align=C)
+    bezel = Pos(28, 0, 4) * (Rot(0, 90, 0) * Cylinder(24, 28, align=C)) + Pos(31, 0, -24) * (Rot(0, 90, 0) * Cylinder(9.5, 22, align=C))
+    glass = Pos(30, 0, 4) * (Rot(0, 90, 0) * Cylinder(20.5, 26, align=C)) + Pos(33, 0, -24) * (Rot(0, 90, 0) * Cylinder(7, 20, align=C))
+    add(m, "sensor", [(yoke, ANOD), (ball, ("paint", (0.11, 0.115, 0.125))), (bezel, ANOD), (glass, GLASS)], material="steel", role="bought",
+        bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
+    m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, -119), axis=(0, 0, 1))
+    m.add("battery", shape=Pos(-10.0, 0, -4) * Box(260, 120, 86, align=C), material="steel", role="bought",
           bom=bom("12S 20 Ah Li-ion pack", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"]))
     m.fixed("battery_mount", "fuselage", "battery")
-    m.add("avionics", shape=Pos(270, 0, 10) * Box(110, 80, 50, align=C), material="aluminium", role="bought",
+    m.add("avionics", shape=Pos(270, 0, 30) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
           bom=bom("Flight controller, GNSS, radio, ESCs", "Cube Orange+ / Holybro class", 1100.0, mass_kg=0.7))
     m.fixed("avionics_mount", "fuselage", "avionics")
     for a, b in [("fuselage", "wingR"), ("fuselage", "wingL"), ("fuselage", "tailR"), ("fuselage", "tailL"), ("tailR", "tailL"),
                  ("fuselage", "battery"), ("fuselage", "avionics"), ("fuselage", "sensor")]:
-        m.allow(a, b, why="bonded joint, internal mount or ball socket", max_mm3=6e6, min_clear=0.0)
+        m.allow(a, b, why="bonded joint, internal mount or turret collar", max_mm3=9e6, min_clear=0.0)
     for k in pods:
         side = "wingR" if pods[k][1] > 0 else "wingL"
-        m.allow(f"duct{k}", f"arm{k}", why="trunnion pin passes through the arm boss", max_mm3=4e5, min_clear=0.0)
+        m.allow(f"duct{k}", f"arm{k}", why="trunnion boss seats in the pylon", max_mm3=4e5, min_clear=0.0)
         m.allow(f"duct{k}", side, why="tilt corridor", max_mm3=0.0, min_clear=0.0)
-        m.allow(f"duct{k}", f"motor{k}", why="motor sits in the hub", max_mm3=2e5, min_clear=0.0)
+        m.allow(f"duct{k}", f"motor{k}", why="motor sits in the pod", max_mm3=2e5, min_clear=0.0)
         m.allow(f"fan{k}", f"motor{k}", why="rotor on the motor shaft", max_mm3=2e5, min_clear=0.0)
         m.allow(f"fan{k}", f"duct{k}", why="rotor in the duct", max_mm3=0.0, min_clear=0.0)
     for nm in ("legMR", "legML", "legN"):
-        m.allow("fuselage", nm, why="hinge boss and bay", max_mm3=4e5, min_clear=0.0)
+        m.allow("fuselage", nm, why="hinge knuckle in its blister or bay", max_mm3=4e5, min_clear=0.0)
     # ---- the judge's functional checks, all from simulation or physics, no rules about geometry
     def mass_cg(mm, q=None, names=None):
         W = mm.pose(q)
@@ -296,9 +376,8 @@ def build(p=None, hi=True):
     def tip(mm):
         # legs down: tip-over angle about the line between feet, from the CG height above the ground
         tot, cg = mass_cg(mm)
-        L = p["_legs"]
-        feet = np.array([(v[0], v[1]) for v in L.values()], float)
-        zf = min(v[2] - v[3] - 2.1 * v[4] for v in L.values())
+        feet = np.array([(v[0], v[1]) for v in p["_feet"]], float)
+        zf = min(v[2] for v in p["_feet"])
         h = cg[2] - zf
         best = 1e9
         for i in range(3):
