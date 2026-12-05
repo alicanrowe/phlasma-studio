@@ -1,0 +1,120 @@
+{
+ "requirement": {
+  "objects": "vertical cylinders, diameter 40 to 72 mm, surface friction 0.4 to 1.2, 4 mm placement error",
+  "weight_N": 10.0,
+  "confidence": 0.95,
+  "fingers": 3,
+  "actuators": 1,
+  "mass_g_max": 600,
+  "process": "FDM ABS/PETG, urethane pads",
+  "note": "platform end-effector; reference hand not used"
+ },
+ "candidates": {
+  "XL430-W250": {
+   "design_mm": {
+    "r1": 9.0,
+    "r2": 9.32,
+    "L1": 49.38,
+    "L2": 43.09,
+    "W": 22.39,
+    "rp": 5.48
+   },
+   "mass_g": 337.2,
+   "mass_ok": true,
+   "sim_hold_success_at_10N": 0.08,
+   "sim_hold_success_reference_geometry": 0.0,
+   "tendon_N_available": 45.6,
+   "tendon_N_needed_95": 207.5625,
+   "tendon_margin": 0.22,
+   "drive_judge": {
+    "name": "XL430-W250 single-motor differential",
+    "mode": "static need",
+    "pass_": false,
+    "p_pass": 0.0013,
+    "confidence": 0.99,
+    "margin_median": 0.22,
+    "margin_p1": 0.14,
+    "peak_torque_nm": 3.4114,
+    "available_nm": 0.75,
+    "extra_uncertainty": 0.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   },
+   "sim_verdict": "fail",
+   "overall": "fail"
+  },
+  "XM430-W350": {
+   "design_mm": {
+    "r1": 9.18,
+    "r2": 8.29,
+    "L1": 52.5,
+    "L2": 52.43,
+    "W": 20.2,
+    "rp": 5.24
+   },
+   "mass_g": 363.3,
+   "mass_ok": true,
+   "sim_hold_success_at_10N": 0.63,
+   "sim_hold_success_reference_geometry": 0.07,
+   "tendon_N_available": 130.5,
+   "tendon_N_needed_95": 254.28125,
+   "tendon_margin": 0.51,
+   "drive_judge": {
+    "name": "XM430-W350 single-motor differential",
+    "mode": "static need",
+    "pass_": false,
+    "p_pass": 0.0265,
+    "confidence": 0.99,
+    "margin_median": 0.51,
+    "margin_p1": 0.32,
+    "peak_torque_nm": 3.9948,
+    "available_nm": 2.05,
+    "extra_uncertainty": 0.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   },
+   "sim_verdict": "fail",
+   "overall": "fail"
+  },
+  "XM540-W270": {
+   "design_mm": {
+    "r1": 7.26,
+    "r2": 6.94,
+    "L1": 55.85,
+    "L2": 50.92,
+    "W": 12.66,
+    "rp": 4.23
+   },
+   "mass_g": 429.5,
+   "mass_ok": true,
+   "sim_hold_success_at_10N": 0.99,
+   "sim_hold_success_reference_geometry": 0.72,
+   "tendon_N_available": 417.7,
+   "tendon_N_needed_95": 317.3515625,
+   "tendon_margin": 1.32,
+   "drive_judge": {
+    "name": "XM540-W270 single-motor differential",
+    "mode": "static need",
+    "pass_": false,
+    "p_pass": 0.886,
+    "confidence": 0.99,
+    "margin_median": 1.31,
+    "margin_p1": 0.82,
+    "peak_torque_nm": 4.0264,
+    "available_nm": 5.3,
+    "extra_uncertainty": 0.0,
+    "assumed_not_measured": [
+     "drive.holding_tolerance",
+     "drive.need_error"
+    ]
+   },
+   "sim_verdict": "pass",
+   "overall": "fail"
+  }
+ },
+ "honesty": "simulation only; nothing built or measured; motor derate, pulley, moment arms, pad friction and contact softness are assumptions"
+}

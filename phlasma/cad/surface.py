@@ -75,9 +75,11 @@ def wing(secs, shrink=0.0):
 
 
 # ----------------------------------------------------------------------------------------------- ducted fan
-def duct(r_in=100.0, length=130.0, lip=16.0, wall=3.0, hub_r=28.0, hub_len=70.0, vanes=5, vane_chord=46.0, flare=1.18):
+def duct(r_in=100.0, length=130.0, lip=16.0, wall=3.0, hub_r=28.0, hub_len=70.0, vanes=5, vane_chord=46.0, flare=1.18, fan_clear=None):
     """Ducted-fan housing on the Z axis, fan plane at z = 0, inlet toward +Z. Real aerodynamic lip (a rolled bell mouth on the
-    inlet), a diffuser flare at the exit, a motor pod and straightening vanes. Returns (housing, fan_disc_radius)."""
+    inlet), a diffuser flare at the exit, a motor pod and straightening vanes. Returns (housing, fan_disc_radius).
+    fan_clear: z of the lowest point of the rotor (e.g. -16.5 for a 30 mm hub). When given, the pod and the vanes stop below it and
+    the nose cone is left to the rotor's own spinner, so the housing never occupies the space the rotor spins in."""
     zin, zout = 0.55 * length, -0.45 * length
     r_out = r_in + wall
     prof = [Vector(r_in, 0, zout), Vector(r_in, 0, zout + 0.12 * length)]
@@ -87,20 +89,35 @@ def duct(r_in=100.0, length=130.0, lip=16.0, wall=3.0, hub_r=28.0, hub_len=70.0,
                               Vector(r_in + lip * 0.95, 0, zin)])
     top = Edge.make_spline([Vector(r_in + lip * 0.95, 0, zin), Vector(r_out + lip * 0.9, 0, zin - lip * 0.35),
                             Vector(r_out + lip * 0.2, 0, zin - lip * 1.6)], tangents=[(1, 0, -0.35), (-0.05, 0, -1)])
+    # outer skin follows the inner wall at one wall thickness (it used to cut across the diffuser, a self-crossing profile
+    # that revolved into an invalid solid with a wrong volume)
     outer = Edge.make_spline([Vector(r_out + lip * 0.2, 0, zin - lip * 1.6), Vector(r_out, 0, 0.1 * length),
-                              Vector(r_out * 0.99, 0, zout + 0.2 * length), Vector(r_in * flare + 1.5, 0, zout)])
+                              Vector(r_in * 1.04 + wall, 0, zout + 0.32 * length), Vector(r_in * flare + 1.5, 0, zout)])
     bot = Edge.make_line(Vector(r_in * flare + 1.5, 0, zout), Vector(r_in * flare, 0, zout))
     w = Wire([inner, top, outer, bot])
     ring = Solid.revolve(Face(w), 360, Axis.Z)
-    pod = Pos(0, 0, -hub_len * 0.55) * Cylinder(hub_r, hub_len, align=_C)
-    cone = Solid.make_cone(hub_r, 4.0, 40, plane=Plane.XY.offset(-hub_len * 0.55 + hub_len / 2 - 0.1))
-    cone = Pos(0, 0, 0) * cone
-    nose = Pos(0, 0, hub_len * 0.5 - hub_len * 0.55 - 0.1) * Solid.make_cone(hub_r, 5.0, 36)
-    housing = ring + pod + nose
+    if fan_clear is None:
+        pod = Pos(0, 0, -hub_len * 0.55) * Cylinder(hub_r, hub_len, align=_C)
+        nose = Pos(0, 0, hub_len * 0.5 - hub_len * 0.55 - 0.1) * Solid.make_cone(hub_r, 5.0, 36)
+    else:
+        hub_top, bot_z = fan_clear, -hub_len * 1.05
+        pod = Pos(0, 0, (hub_top + bot_z) / 2) * Cylinder(hub_r, hub_top - bot_z, align=_C)
+        nose = None
+    housing = ring + pod
+    if nose is not None:
+        housing = housing + nose
+    # vanes run from the hub to the duct wall; cut to the outer skin so none pokes out where the diffuser is narrower
+    top_env = zin - lip * 1.6
+    env = Solid.revolve(Face(Wire([outer, Edge.make_line(Vector(r_in * flare + 1.5, 0, zout), Vector(0, 0, zout)),
+                                   Edge.make_line(Vector(0, 0, zout), Vector(0, 0, top_env)),
+                                   Edge.make_line(Vector(0, 0, top_env), Vector(r_out + lip * 0.2, 0, top_env))])), 360, Axis.Z)
+    vh = vane_chord if fan_clear is None else min(vane_chord, fan_clear - zout - 2.0)
+    vz = -hub_len * 0.35 if fan_clear is None else fan_clear - vh / 2
+    reach = r_in * flare + 2.0
     for k in range(vanes):
         a = 360 * k / vanes
-        v = Rot(0, 0, a) * Pos((hub_r + r_in) / 2 - 1, 0, -hub_len * 0.35) * Box(r_in - hub_r + 4, 3.0, vane_chord, align=_C)
-        housing = housing + v
+        v = Rot(0, 0, a) * Pos((hub_r + reach) / 2 - 1, 0, vz) * Box(reach - hub_r + 2, 3.0, vh, align=_C)
+        housing = housing + (v & env)
     return housing, r_in * 0.985
 
 
