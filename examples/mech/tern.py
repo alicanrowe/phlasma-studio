@@ -149,18 +149,21 @@ def build(p=None, hi=True):
                  (band(0, 618, 2.0), LINE), (band(0, 120, 1.6) + [upper], LINE), (band(0, -300, 1.6) + [upper], LINE), (band(0, -520, 26.0) + [upper], SIGNAL)]
     for xv in (-330, -352, -374, -396):                                   # cooling louvres on the back, aft of the dorsal fairing
         fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78, lambda V, N: 30 - np.abs(V[:, 1]), lambda V, N: 30.0 - V[:, 2]], LINE))
-    add(m, "fuselage", [(hull, UNDER, fus_paint), (spine, BODY, [([lambda V, N: 250 - V[:, 0]], GLASS)]), (blister[0], UNDER), (blister[1], UNDER),
+    add(m, "fuselage", [(hull, UNDER, fus_paint), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
                         (ant_top, CARBON), (ant_bot, CARBON), (gnss, ("paint", (0.62, 0.63, 0.62))), (boom, ALU), (collar, ANOD)],
         material="composite", process="printed", bom={"mass_kg": skin_kg(hull, t) + 0.25})
     # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
     secs = wing_secs(p)
     s_ = p["semi"]
-    wR = S.wing(secs)
-    canoes = []
+    # each half is lofted in place (a mirrored copy of a lofted solid drifts in volume through STEP)
+    wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
+    wR = wings[1]
+    canoes = {1: [], -1: []}
     for yy in (0.36 * s_ + 150, 0.80 * s_):
         xl, zz, ch = at_span(secs, yy, "x_le"), at_span(secs, yy, "z"), at_span(secs, yy, "chord")
-        canoes.append(S.pod([(xl - 0.42 * ch, 2, 2, yy, zz - 8), (xl - 0.55 * ch, 7, 10, yy, zz - 13), (xl - 0.80 * ch, 8.5, 12, yy, zz - 12),
-                             (xl - 0.98 * ch, 6, 7, yy, zz - 5), (xl - 1.08 * ch, 1.5, 1.5, yy, zz - 1)]))
+        for sd in (1, -1):
+            canoes[sd].append(S.pod([(xl - 0.42 * ch, 2, 2, sd * yy, zz - 8), (xl - 0.55 * ch, 7, 10, sd * yy, zz - 13), (xl - 0.80 * ch, 8.5, 12, sd * yy, zz - 12),
+                                     (xl - 0.98 * ch, 6, 7, sd * yy, zz - 5), (xl - 1.08 * ch, 1.5, 1.5, sd * yy, zz - 1)]))
     xt, zt, ct = secs[-1]["x_le"], secs[-1]["z"], secs[-1]["chord"]
 
     def hinge(y, f):
@@ -173,12 +176,12 @@ def build(p=None, hi=True):
     lines.append(seg((at_span(secs, 172, "x_le"), 172), (at_span(secs, 172, "x_le") - at_span(secs, 172, "chord"), 172)))
     under = lambda V, N: N[:, 2] + 0.22                                   # negative where the skin faces down
     wing_paint = [([under], UNDER)] + [(ln, LINE) for ln in lines] + [([lambda V, N: (s_ - 62) - V[:, 1]], SIGNAL)]
-    lamp = S.pod([(xt + 4, 1, 1, s_ - 14, zt), (xt - 6, 5, 3.4, s_ - 12, zt), (xt - 26, 6, 4, s_ - 9, zt + 0.5), (xt - 44, 1, 1, s_ - 7, zt + 1)])
+    lamps = {sd: S.pod([(xt + 4, 1, 1, sd * (s_ - 14), zt), (xt - 6, 5, 3.4, sd * (s_ - 12), zt), (xt - 26, 6, 4, sd * (s_ - 9), zt + 0.5),
+                        (xt - 44, 1, 1, sd * (s_ - 7), zt + 1)]) for sd in (1, -1)}
     for n, sd in (("wingR", 1), ("wingL", -1)):
-        mir = (lambda sh: sh) if sd > 0 else S.mirror_y
         flip = (lambda f: f) if sd > 0 else (lambda f: (lambda V, N: f(V * np.array([1.0, -1.0, 1.0]), N)))
         wp_ = [([flip(f) for f in phis], lk) for phis, lk in wing_paint]
-        subs = [(mir(wR), BODY, wp_)] + [(mir(c), UNDER) for c in canoes] + [(mir(lamp), ("gloss", (0.0, 0.5, 0.06) if sd > 0 else (0.6, 0.01, 0.01)))]
+        subs = [(wings[sd], BODY, wp_)] + [(c, UNDER) for c in canoes[sd]] + [(lamps[sd], ("gloss", (0.02, 0.5, 0.06) if sd > 0 else (0.6, 0.02, 0.02)))]
         w = add(m, n, subs, tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(wR, t)})
         m.fixed(n + "_mount", "fuselage", n)
     # ---- four tilt fans: inner pair in forks ahead of the wing, outer pair on tip pods
@@ -217,12 +220,12 @@ def build(p=None, hi=True):
                 xl, zl = x_le_at(secs, yo)
                 prongs.append(S.pod([(x + 30, 2, 2, side * yo, z), (x + 16, 9, 10, side * yo, z), (x - 6, 12.5, 15, side * yo, z), (x - 70, 11.5, 16, side * yo, (z + zl) / 2 + 2),
                                      (xl - 20, 11, 15, side * yo, zl + 1), (xl - 150, 8, 8, side * yo, zl + 1), (xl - 230, 1.5, 1.5, side * yo, zl)]))
-            add(m, f"arm{k}", [(prongs[0], BODY, [([under], UNDER)]), (prongs[1], BODY, [([under], UNDER)])], material="aluminium", process="printed", bom={"mass_kg": 0.14})
+            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
         else:                    # tip pod: a small streamlined body on the wing tip that carries the tilt actuator
             yo = s_ + 1.0
             tip = S.pod([(xt + 70, 2, 2, side * yo, z), (xt + 30, 12, 12, side * yo, z), (x, 17, 19, side * yo, z), (x - 0.42 * ct, 13, 14, side * yo, z),
                          (x - 0.42 * ct - 90, 2, 2, side * yo, z + 2)])
-            add(m, f"arm{k}", [(tip, SIGNAL, [([under], UNDER)])], material="aluminium", process="printed", bom={"mass_kg": 0.09})
+            add(m, f"arm{k}", [(tip, SIGNAL)], material="aluminium", process="printed", bom={"mass_kg": 0.09})
         m.fixed(f"arm{k}_mount", wn, f"arm{k}")
         m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
     # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips

@@ -82,11 +82,11 @@ def build(p=None):
     shoulders = [S.pod([(sx * 200 + 78, 3, 3, sy * 112, 0), (sx * 200 + 40, 30, 23, sy * 118, 0), (sx * 200, 33, 30, sy * 119, 0), (sx * 200 - 40, 30, 23, sy * 118, 0),
                         (sx * 200 - 78, 3, 3, sy * 112, 0)]) for sx in (1, -1) for sy in (1, -1)]
     upper = lambda V, N: -4.0 - V[:, 2] + 0.0 * V[:, 0]
-    visor = [lambda V, N: 206.0 - V[:, 0], lambda V, N: -2.0 - V[:, 2], lambda V, N: V[:, 2] - 30.0]
+    visor = [lambda V, N: 206.0 - V[:, 0], upper, lambda V, N: V[:, 2] - 30.0]
     body_paint = [([upper], BODY), (visor, GLASS), (band(0, 150, 1.6) + [upper], LINE), (band(0, -150, 1.6) + [upper], LINE),
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
-        + [(sh, BODY, [([lambda V, N: N[:, 2] + 0.25], UNDER)]) for sh in shoulders],
+        + [(sh, BODY) for sh in shoulders],
         material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, tol=0.04, ang=0.1)
     eye = Sphere(25.5)
     lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
@@ -127,14 +127,13 @@ def build(p=None):
             m.revolute(f"knee{k}", f"thigh{k}", f"shank{k}", origin=T(0, sy * KNEE_OUT, -THIGH), axis=(0, 1, 0), limits=(-155.0, 155.0))
             # yoke: torque tube, two prongs reaching round the wheel, pins into the duct wall; its wrist keeps the pod level
             L = POD_OUT + PIVOT - BAR_Y
-            tube = Rot(0, 90, 0) * Cylinder(12, 2 * (R_TIRE + 14), align=C)
+            # (each cylinder is turned about its own axis so its seam stays clear of the joints: a seam on an intersection breaks STEP re-read)
+            tube = Rot(0, 90, 0) * (Rot(0, 0, 37) * Cylinder(12, 2 * (R_TIRE + 14) + 20, align=C))
             prongs, pins = [], []
             for sxp in (-1, 1):
-                prongs.append(Pos(sxp * (R_TIRE + 14), sy * L / 2, 0) * (Rot(90, 0, 0) * Cylinder(10, L, align=C)))
-                prongs.append(Pos(sxp * (R_TIRE + 14), 0, 0) * Sphere(12))
-                prongs.append(Pos(sxp * (R_TIRE + 14), sy * L, 0) * Sphere(11.5))
-                pins.append(Pos(sxp * (R_TIRE + 14 - 25), sy * L, 0) * (Rot(0, 90, 0) * Cylinder(8, 50, align=C)))
-            add(m, f"yoke{k}", [(tube, ANOD), (prongs, ANOD), (pins, ALU), (ycyl(20, 30, 0, 0, 0), STRUT)], material="aluminium", process="printed", bom={"mass_kg": 0.22})
+                prongs.append(Pos(sxp * (R_TIRE + 14), sy * L / 2, 0) * (Rot(90, 0, 0) * (Rot(0, 0, 37) * Cylinder(10, L + 22, align=C))))
+                pins.append(Pos(sxp * (R_TIRE + 14 - 25), sy * L, 0) * (Rot(0, 90, 0) * (Rot(0, 0, 87) * Cylinder(8, 50, align=C))))
+            add(m, f"yoke{k}", [(tube, ANOD), (prongs, ANOD), (pins, ALU), (Rot(90, 0, 0) * (Rot(0, 0, 57) * Cylinder(20, 30, align=C)), STRUT)], material="aluminium", process="printed", bom={"mass_kg": 0.22})
             m.revolute(f"wrist{k}", f"shank{k}", f"yoke{k}", origin=T(0, sy * BAR_Y, -SHANK), axis=(0, 1, 0), limits=(-165.0, 165.0))
             place = lambda sh: Rot(-90 * sy, 0, 0) * (Pos(0, 0, -PIVOT) * sh)
             # paint masks are written in the duct's own frame (Z = fan axis) and mapped into the pod's frame

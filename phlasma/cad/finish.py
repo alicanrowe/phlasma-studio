@@ -71,11 +71,18 @@ def add(m, name, subs, tol=0.04, ang=0.1, jtol=0.08, jang=0.18, **kw):
     mm = man.to_mesh()
     mesh = trimesh.Trimesh(np.asarray(mm.vert_properties, float)[:, :3], np.asarray(mm.tri_verts, int), process=False)
     pt = m.add(name, mesh=mesh, **kw)
-    try:
-        shape = solids[0]
-        for g in solids[1:]:
-            shape = shape + g
-    except Exception:
+    shape = None
+    for order in (solids, solids[::-1]):          # a kernel fuse can come out invalid in one order and clean in the other
+        try:
+            sh = order[0]
+            for g in order[1:]:
+                sh = sh + g
+            if sh.is_valid:
+                shape = sh
+                break
+        except Exception:
+            pass
+    if shape is None:
         shape = Compound(solids)
     pt.shape = shape
     pt.meta["subs"] = rsubs
