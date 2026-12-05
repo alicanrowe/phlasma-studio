@@ -75,10 +75,12 @@ def build(p=None):
     st = [(300, 4, 4, 4, 0), (268, 62, 28, 24, -2), (140, 126, 50, 42, -4), (-140, 132, 52, 42, -4), (-268, 66, 30, 24, -2), (-300, 4, 4, 4, 0)]
     fn = lambda s=0.0: S.hull(st, s, chine=0.7)
     hull = fn()
-    for x in (0.0,):
-        hull = hull - S.groove(fn, x, width=1.2, depth=0.6)
+    for x in (150.0, -150.0):                                             # panel breaks cut into the skin
+        hull = hull - S.groove(fn, x, width=1.4, depth=0.7)
     hull = hull - Pos(284, 0, 4) * Sphere(27)
     cover = S.pod([(196, 4, 4, 0, 44), (150, 62, 16, 0, 46), (0, 78, 20, 0, 50), (-150, 62, 16, 0, 46), (-196, 4, 4, 0, 44)], n=2.8)
+    cover = S.plan_groove(cover, [((0.0, -70.0), (0.0, 70.0))], sides=(1,))  # the cover's split line, cut in
+    cover, screws = S.fasteners(cover, [(x, sy * (30 if abs(x) > 160 else 56 if abs(x) > 100 else 62)) for x in (165, 120, 40, -40, -120, -165) for sy in (1, -1)], d=5.0)
     shoulders = [S.pod([(sx * 200 + 78, 3, 3, sy * 112, 0), (sx * 200 + 40, 30, 23, sy * 118, 0), (sx * 200, 33, 30, sy * 119, 0), (sx * 200 - 40, 30, 23, sy * 118, 0),
                         (sx * 200 - 78, 3, 3, sy * 112, 0)]) for sx in (1, -1) for sy in (1, -1)]
     upper = lambda V, N: -4.0 - V[:, 2] + 0.0 * V[:, 0]
@@ -86,7 +88,7 @@ def build(p=None):
     body_paint = [([upper], BODY), (visor, GLASS), (band(0, 150, 1.6) + [upper], LINE), (band(0, -150, 1.6) + [upper], LINE),
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
-        + [(sh, BODY) for sh in shoulders],
+        + [(screws, ALU)] + [(sh, BODY) for sh in shoulders],
         material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, tol=0.04, ang=0.1)
     eye = Sphere(25.5)
     lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
