@@ -16,7 +16,7 @@ import sys
 import time
 
 import numpy as np
-from build123d import Box, Cylinder, Align, Pos, Rot, Sphere, Solid
+from build123d import Box, Cylinder, Align, Part, Pos, Rot, Sphere, Solid
 
 from phlasma.cad import surface as S
 from phlasma.cad.mech import Mech, T
@@ -135,7 +135,7 @@ def build(p=None, hi=True):
     # ---- four tilt ducts: inner pair ahead of the wing, outer pair at the tips
     pods = {}
     r_in = 105.0
-    housing, disc = S.duct(r_in=r_in, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5)
+    housing, disc = S.duct(r_in=r_in, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5, fan_clear=-16.5)
     rotor = S.fan_rotor(r=r_in - 4.0, blades=9, hub_r=26.0, hub_len=30.0)
     out_r = r_in + 3.0 + 15.0 * 0.9
     ys_in, ys_out = 340.0, p["semi"] + out_r + 10.0
@@ -146,7 +146,9 @@ def build(p=None, hi=True):
     for k, (x, y, z) in spots.items():
         side = 1 if y > 0 else -1
         # trunnion pins on the duct ring, local frame at the pivot
-        pins = Pos(0, side * 0, 0) * (Rot(90, 0, 0) * Cylinder(9, 2 * (r_in + 20), align=C))
+        # two stub pins out through the ring wall (the old single bar ran across the duct through the rotor hub: an overlap
+        # the invalid housing had been hiding)
+        pins = sum([Pos(0, s * (r_in + 10.5), 0) * (Rot(90, 0, 0) * Cylinder(9, 19, align=C)) for s in (1, -1)], Part())
         d = housing + pins
         m.add(f"duct{k}", shape=d, material="aluminium", process="printed", bom={"mass_kg": skin_kg(d, 1.2)}, tol=0.08, ang=0.3, look=("metal", (0.62, 0.64, 0.68)))
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
@@ -189,8 +191,8 @@ def build(p=None, hi=True):
         tip = S.airfoil(0, -640, 130, 0, thick=0.09, camber=0.0)
         from build123d import Location
         root = root.moved(Location((0, 0, 40)))
-        tip = tip.moved(Location((0, 0, 40)))
-        panel = Solid.make_loft([root, tip.moved(Location((0, 0, 360)))], ruled=False)
+        tip = tip.moved(Location((0, 360 * side, 40)))       # span along Y, then lean into the V (this used to step along Z: a zero-volume panel)
+        panel = Solid.make_loft([root, tip], ruled=False)
         panel = Rot(38 * side, 0, 0) * panel          # lean about the X axis (the roll axis) into a V
         panel = Pos(0, 0, 20) * panel
         m.add(f"tail{nm}", shape=panel, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)}, tol=0.15, ang=0.25, look=("wood", (0.058, 0.066, 0.082)))

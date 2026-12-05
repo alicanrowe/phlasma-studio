@@ -90,6 +90,15 @@ def t_planted_missing_part_is_caught_by_roundtrip():
     assert not chk["roundtrip"]["pass"] and "ghost" in chk["roundtrip"]["missing_in_file"]
 
 
+def t_duct_housing_is_one_valid_solid_with_sane_volume():
+    """regression: the duct profile used to cross itself (invalid solid, volume a sixth of the real one)"""
+    from phlasma.cad import surface as S
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    for fc in (None, -16.5):
+        h, _ = S.duct(r_in=105.0, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5, fan_clear=fc)
+        assert BRepCheck_Analyzer(h.wrapped).IsValid() and len(h.solids()) == 1 and h.volume > 5e5, (fc, h.volume)
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):

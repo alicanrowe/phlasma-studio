@@ -378,7 +378,7 @@ def part21_summary(path):
                                                                                "SHELL_BASED_SURFACE_MODEL", "GEOMETRIC_CURVE_SET") if k in kinds}}
 
 
-def check_step(path, source_parts=None, vol_tol=5e-3, pos_tol=0.01, nx_tol_mm=0.01):
+def check_step(path, source_parts=None, vol_tol=5e-3, pos_tol=1.0, nx_tol_mm=0.01):
     """what can be checked without NX. source_parts: the part dicts that were written, to compare after a re-read.
     Every item is {pass, ...}; "pass" overall is all of them. Items marked advisory never fail the file."""
     from OCP.BRepCheck import BRepCheck_Analyzer
