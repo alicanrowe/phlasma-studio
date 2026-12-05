@@ -404,12 +404,39 @@ def drawing(job, out, log, **opts):
 
 
 
+def _unfold_step(job, out, log):
+    """job {"step": path, "k": 0.4, "thickness": optional}: unfold a sheet metal STEP to a flat DXF (see unfold.py for what it can and cannot do)"""
+    from . import unfold as UF
+    from build123d import import_step
+    path = job["step"]
+    if not os.path.exists(path):
+        raise BadJob(f"step not found: {path}")
+    name = job.get("name") or os.path.splitext(os.path.basename(path))[0]
+    shape = import_step(path)
+    res = UF.unfold(shape, k=float(job.get("k", 0.4)), thickness=job.get("thickness"))
+    log("unfold", "info" if res["ok"] else "warn", name=name, ok=res["ok"], reason=res["reason"])
+    if res.get("polygon") is None:
+        raise BadJob(f"{name}: {res['reason']}")
+    dxf, svg = os.path.join(out, f"{name}_flat.dxf"), os.path.join(out, f"{name}_flat.svg")
+    UF.write_flat(res, dxf, svg, name)
+    rep = {k: v for k, v in res.items() if k != "polygon"}
+    f = os.path.join(out, f"{name}_unfold.json")
+    with open(f, "w") as fh:
+        json.dump(rep, fh, indent=1)
+    return {"outputs": {"report": f, "flat_dxf": dxf, "flat_svg": svg},
+            "checks": {"unfold": {"pass": res["ok"], "reason": res["reason"], "volume_ratio": res["volume_check"]["ratio"]},
+                       "k_factor": {"pass": True, "advisory": True, "note": "K-factor is an assumed number; the maker's value and radii need an engineer's review"}},
+            "metrics": {"thickness_mm": res["thickness"], "bends": len(res["bends"]), "flat_bounds_mm": res["bounds"], "holes": len(res["holes"])}}
+
+
 def sheetmetal(job, out, log, **opts):
     """sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part,
     from one description so they cannot disagree. See sheetmetal.py for the job. job: the spec itself, or {"parts": [spec, ...]}.
     K-factor and radii are the job's numbers, not a maker's: the checks are advisory and the sheets say an engineer must review."""
     from . import sheetmetal as SM, drawing as DR
     from build123d import export_step
+    if job.get("step"):
+        return _unfold_step(job, out, log)
     specs = job.get("parts") or [job]
     outs, checks, rows = {}, {}, []
     for sp in specs:

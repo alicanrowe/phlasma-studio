@@ -172,4 +172,12 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
   the flat pattern DXF (CUT_OUTER, CUT_INNER and a BEND layer with the bend lines, plus an SVG preview) and a drawing of the folded part. Flat length =
   sum of segments + sum of bend allowances (r + k t) * angle; folded volume matches the maths exactly (tests/test_nx.py). Advisory checks: minimum flange
   (4 t), bend radius >= t, hole to bend (2.5 t + r) and hole to edge (1.5 t). K-factor and radii are the job's numbers, not a maker's, and the sheets say so.
-  It does not unfold an arbitrary STEP, and one chain of parallel bends only (no corner reliefs, hems or lofted flanges yet).
+  Also: `"widths": [...]` gives each segment its own width; where neighbours differ the wider one gets a relief notch (depth `relief`, default t + r)
+  and the check `bend_reliefs` fails a short one. A bend can be a hem, `{"hem": "closed"}` (180 degrees, radius 0, K 0.5) or `{"hem": "open", "gap": 3}`;
+  check `hems` wants a return length of 4 t. One chain of parallel bends only; no lofted flanges, cones or jogs.
+- `phlasma cad sheetmetal job.json` with `{"step": "part.step", "k": 0.4}` unfolds an existing sheet metal STEP (phlasma/cad/unfold.py): the biggest planar face is
+  the root, each bend (a cylindrical face with its axis in the sheet) is unbent and slid by (r_inner + k t) * angle, faces are unioned in 2D and written as
+  DXF (CUT_OUTER, CUT_INNER, BEND) with a report of thickness, bends and holes. It trusts nothing: flat area times thickness must come within 3 % of the
+  solid's volume or the check `unfold` fails and says so. Tested on folded L, Z (up and down bends), U and open-hem parts, where the flat length comes back to
+  within 0.1 mm of the description. Not supported (reported, not guessed): closed hems, cones, jogs, lances, parts that are not one constant thickness.
+  Not verified against a real sheet metal package or a fabricator.

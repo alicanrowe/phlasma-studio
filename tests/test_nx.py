@@ -188,6 +188,49 @@ def t_sheetmetal_verb():
     assert os.path.exists(os.path.join(o, "bracket_L_flat.dxf")) and os.path.exists(os.path.join(o, "bracket_L.step"))
 
 
+
+def t_sheetmetal_unfold_roundtrip_and_hems():
+    """fold a described part, unfold the STEP, and get the described flat length back; reliefs and hems build valid solids"""
+    from build123d import export_step
+    from phlasma.cad import sheetmetal as SM, unfold as UF
+    cases = [
+        {"name": "z", "t": 2, "w": 30, "k": 0.4, "segments": [30, 20, 30], "bends": [{"angle": 90, "r": 3}, {"angle": 90, "r": 3, "dir": "down"}]},
+        {"name": "u", "t": 1.5, "w": 25, "k": 0.4, "segments": [20, 50, 20], "bends": [{"angle": 90, "r": 2}, {"angle": 90, "r": 2}],
+         "cutouts": [{"seg": 1, "x": 25, "y": 12.5, "d": 6}]},
+        {"name": "open_hem", "t": 1.5, "w": 40, "k": 0.4, "segments": [50, 30, 12], "widths": [40, 24, 24], "bends": [{"angle": 90, "r": 1.5}, {"hem": "open", "gap": 3}]},
+    ]
+    for sp in cases:
+        sol = SM.folded(sp)
+        assert sol.is_valid
+        _, L = SM.layout(sp)
+        res = UF.unfold(sol, k=sp["k"])
+        assert res["ok"], res["reason"]
+        minx, miny, maxx, maxy = res["bounds"]
+        assert abs(max(maxx - minx, maxy - miny) - L) < 0.1, (sp["name"], res["bounds"], L)
+        assert len(res["bends"]) == len(sp["bends"])
+    assert [h["d"] for h in UF.unfold(SM.folded(cases[1]))["holes"]] == [6.0]
+    # a closed hem builds and is flagged as not unfoldable rather than guessed
+    hem = {"name": "closed", "t": 1.5, "w": 30, "segments": [40, 20, 10], "bends": [{"angle": 90, "r": 1.5}, {"hem": "closed"}]}
+    assert SM.folded(hem).is_valid
+    assert not UF.unfold(SM.folded(hem))["ok"]
+    # relief too short is caught
+    bad = dict(cases[2], relief=0.5)
+    assert not SM.checks(bad)["bend_reliefs"]["pass"] and SM.checks(cases[2])["bend_reliefs"]["pass"]
+
+
+def t_sheetmetal_verb_unfolds_a_step():
+    from build123d import export_step
+    from phlasma.cad import sheetmetal as SM
+    from phlasma.cad.verbs import VERBS
+    sp = {"name": "brk", "t": 2, "w": 40, "k": 0.4, "segments": [60, 40], "bends": [{"angle": 90, "r": 2}], "cutouts": [{"seg": 0, "x": 20, "y": 20, "d": 5}]}
+    with tempfile.TemporaryDirectory() as d:
+        step = os.path.join(d, "brk.step")
+        export_step(SM.folded(sp), step)
+        out = VERBS["sheetmetal"]({"step": step, "k": 0.4}, d, lambda *a, **k: None)
+        assert out["checks"]["unfold"]["pass"] and out["metrics"]["bends"] == 1 and out["metrics"]["holes"] == 1
+        assert os.path.exists(out["outputs"]["flat_dxf"]) and "ENGINEER" in open(out["outputs"]["flat_svg"]).read()
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):
