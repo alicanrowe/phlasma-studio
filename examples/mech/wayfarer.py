@@ -36,9 +36,19 @@ def bom(mpn, vendor, price, **kw):
     return {"mpn": mpn, "vendor": vendor, "price_usd": price, "verified": False, **kw}
 
 
+def zsec(z, a, b, n=3.2, y0=0.0, pts=20):
+    """rounded-rectangle section in the plane Z = z (half sizes a along X, b along Y)"""
+    P = []
+    for i in range(pts):
+        t = 2 * math.pi * i / pts
+        c, s = math.cos(t), math.sin(t)
+        P.append(Vector(a * math.copysign(abs(c) ** (2 / n), c), y0 + b * math.copysign(abs(s) ** (2 / n), s), z))
+    return Wire([Edge.make_spline(P, periodic=True)])
+
+
 def limb(length, a0, b0, a1, b1):
-    """tapered elliptical link hanging from z=0 to z=-length"""
-    return Solid.make_loft([Wire.make_ellipse(a0, b0, Plane.XY), Wire.make_ellipse(a1, b1, Plane.XY.offset(-length))])
+    """sculpted link hanging from z=0 to z=-length: boxy with soft corners, waisted in the middle"""
+    return Solid.make_loft([zsec(0, a0, b0), zsec(-length * 0.5, (a0 + a1) / 2 * 0.86, (b0 + b1) / 2 * 0.94), zsec(-length, a1, b1)], ruled=False)
 
 
 def ycyl(r, h, x=0.0, y=0.0, z=0.0):
@@ -46,33 +56,42 @@ def ycyl(r, h, x=0.0, y=0.0, z=0.0):
 
 
 def tire_ring(sy):
-    """wheel: a revolved rubber ring around the duct, axis along Y, with tread grooves"""
-    prof = Wire.make_polygon([Vector(R_TIRE_IN, 0, -24), Vector(R_TIRE - 6, 0, -24), Vector(R_TIRE, 0, -16), Vector(R_TIRE, 0, 16),
-                              Vector(R_TIRE - 6, 0, 24), Vector(R_TIRE_IN, 0, 24)], close=True)
-    ring = Solid.revolve(Face(prof), 360, Axis.Z)
+    """wheel: a revolved rubber ring around the duct, axis along Y, rounded shoulders, tread grooves"""
+    r0, r1 = R_TIRE_IN, R_TIRE
+    ring = Solid.revolve(Face(Wire([Edge.make_line(Vector(r0, 0, -24), Vector(r0, 0, 24)),
+                                    Edge.make_spline([Vector(r0, 0, 24), Vector(r0 + 9, 0, 25.5), Vector(r1 - 7, 0, 23), Vector(r1 - 1.2, 0, 15), Vector(r1, 0, 0),
+                                                      Vector(r1 - 1.2, 0, -15), Vector(r1 - 7, 0, -23), Vector(r0 + 9, 0, -25.5), Vector(r0, 0, -24)])])), 360, Axis.Z)
     for k in range(-2, 3):                                   # tread: shallow rings
-        ring = ring - Pos(0, 0, k * 9) * (Solid.revolve(Face(Wire.make_polygon([Vector(R_TIRE - 2.4, 0, -1.4), Vector(R_TIRE + 1, 0, -1.4),
-                                                                              Vector(R_TIRE + 1, 0, 1.4), Vector(R_TIRE - 2.4, 0, 1.4)], close=True)), 360, Axis.Z))
+        ring = ring - Pos(0, 0, k * 7.5) * (Solid.revolve(Face(Wire.make_polygon([Vector(R_TIRE - 3.2, 0, -1.3), Vector(R_TIRE + 1, 0, -1.3),
+                                                                                Vector(R_TIRE + 1, 0, 1.3), Vector(R_TIRE - 3.2, 0, 1.3)], close=True)), 360, Axis.Z))
     return Rot(-90 * sy, 0, 0) * ring
 
 
 def build(p=None):
+    from phlasma.cad.finish import add, band, BODY, UNDER, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, BLADE
     p = {**PARAMS, **(p or {})}
     m = Mech("wayfarer-roll-stand-fly")
-    GUN = ("wood", (0.058, 0.066, 0.082))
-    ORANGE = ("metal", (0.90, 0.30, 0.03))
-    ALU = ("metal", (0.62, 0.64, 0.68))
-    # ---- body: a flat lofted hull with panel grooves and a sensor eye
-    st = [(300, 6, 6, 0, 2.0), (262, 70, 38, 0, 2.5), (130, 128, 56, 4, 3.0), (-130, 134, 56, 4, 3.0), (-262, 70, 38, 2, 2.5), (-300, 6, 6, 0, 2.0)]
-    fn = lambda s=0.0: S.body(st, s)
+    # ---- body: a flat chined hull, a dorsal cover, shoulder fairings out to the four hips, a visor band and a sensor eye
+    st = [(300, 4, 4, 4, 0), (268, 62, 28, 24, -2), (140, 126, 50, 42, -4), (-140, 132, 52, 42, -4), (-268, 66, 30, 24, -2), (-300, 4, 4, 4, 0)]
+    fn = lambda s=0.0: S.hull(st, s, chine=0.7)
     hull = fn()
-    for x in (180.0, 0.0, -180.0):
-        hull = hull - S.groove(fn, x, width=0.9, depth=0.45)
-    hull = hull + S.body([(190, 6, 6, 56, 2), (140, 70, 20, 56, 2.5), (-140, 70, 20, 56, 2.5), (-190, 6, 6, 56, 2)])      # dorsal cover
-    hull = hull - Pos(284, 0, 4) * Sphere(26)
-    m.add("body", shape=hull, material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, look=GUN, tol=0.04, ang=0.12)
-    m.add("eye", shape=Sphere(26), material="steel", role="bought",
-          bom=bom("Wide-angle depth camera + IMU module", "Intel RealSense / OAK-D class", 350.0, mass_kg=0.12), look=("clay", (0.5, 0.02, 0.02)))
+    for x in (0.0,):
+        hull = hull - S.groove(fn, x, width=1.2, depth=0.6)
+    hull = hull - Pos(284, 0, 4) * Sphere(27)
+    cover = S.pod([(196, 4, 4, 0, 44), (150, 62, 16, 0, 46), (0, 78, 20, 0, 50), (-150, 62, 16, 0, 46), (-196, 4, 4, 0, 44)], n=2.8)
+    shoulders = [S.pod([(sx * 200 + 78, 3, 3, sy * 112, 0), (sx * 200 + 40, 30, 23, sy * 118, 0), (sx * 200, 33, 30, sy * 119, 0), (sx * 200 - 40, 30, 23, sy * 118, 0),
+                        (sx * 200 - 78, 3, 3, sy * 112, 0)]) for sx in (1, -1) for sy in (1, -1)]
+    upper = lambda V, N: -4.0 - V[:, 2] + 0.0 * V[:, 0]
+    visor = [lambda V, N: 206.0 - V[:, 0], lambda V, N: -2.0 - V[:, 2], lambda V, N: V[:, 2] - 30.0]
+    body_paint = [([upper], BODY), (visor, GLASS), (band(0, 150, 1.6) + [upper], LINE), (band(0, -150, 1.6) + [upper], LINE),
+                  (band(0, -236, 16.0) + [upper], SIGNAL)]
+    add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
+        + [(sh, BODY, [([lambda V, N: N[:, 2] + 0.25], UNDER)]) for sh in shoulders],
+        material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, tol=0.04, ang=0.1)
+    eye = Sphere(25.5)
+    lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
+    add(m, "eye", [(eye, ANOD), (lens, GLASS)], material="steel", role="bought",
+        bom=bom("Wide-angle depth camera + IMU module", "Intel RealSense / OAK-D class", 350.0, mass_kg=0.12))
     m.revolute("eye_pan", "body", "eye", origin=T(284, 0, 4), axis=(0, 0, 1), limits=(-60.0, 60.0))
     m.add("battery", shape=Pos(p["batt_x"], 0, -4) * Box(190, 150, 62, align=C), material="steel", role="bought",
           bom=bom("12S 10 Ah Li-ion pack", "Molicel P42A build class", 640.0, mass_kg=p["batt_kg"]))
@@ -84,51 +103,64 @@ def build(p=None):
         m.allow("body", a, why="internal mount", max_mm3=6e6, min_clear=0.0)
     m.allow("body", "eye", why="ball socket", max_mm3=4e4, min_clear=0.0)
 
-    housing, _ = S.duct(r_in=R_IN, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5)
+    fu = S.fan_unit(R_IN, 130.0, hub_r=30.0, thick=0.105)
     race = Solid.revolve(Face(Wire.make_polygon([Vector(R_IN + 2.5, 0, -14), Vector(R_TIRE_IN - 0.4, 0, -14), Vector(R_TIRE_IN - 0.4, 0, 14),
                                                  Vector(R_IN + 2.5, 0, 14)], close=True)), 360, Axis.Z)
-    housing = housing + race
-    rotor = S.fan_rotor(r=R_IN - 4.0, blades=9, hub_r=26.0, hub_len=30.0)
+    rot = S.rotor(r=R_IN - 4.0)
+    zlip, zexit = fu["zin"], fu["zout"]
     legs = {}
+    cap = lambda r, y: ycyl(r, 3.0, 0, y, 0)
     for fb, sx in (("F", 1), ("R", -1)):
         for lr, sy in (("L", 1), ("R", -1)):
             k = fb + lr
-            thigh = limb(THIGH, 30, 19, 24, 15) + ycyl(27, 44, 0, 0, 0) + ycyl(25, 44, 0, sy * KNEE_OUT / 2, -THIGH)
-            thigh = thigh + Pos(0, sy * KNEE_OUT / 2, -THIGH) * (Rot(90, 0, 0) * Cylinder(14, KNEE_OUT, align=C))
-            m.add(f"thigh{k}", shape=thigh, material="aluminium", process="printed", bom={"mass_kg": 0.32}, look=ORANGE)
+            # thigh: sculpted link between two actuator housings (hip and knee), the knee housing carries the offset pin
+            link = limb(THIGH, 28, 18, 23, 14.5)
+            hip = ycyl(27, 44, 0, 0, 0)
+            knee = ycyl(25, 44, 0, sy * KNEE_OUT / 2, -THIGH) + Pos(0, sy * KNEE_OUT / 2, -THIGH) * (Rot(90, 0, 0) * Cylinder(14, KNEE_OUT, align=C))
+            add(m, f"thigh{k}", [(link, BODY), (hip, ANOD), (knee, ANOD), (cap(21, sy * 21.0), ALU)], material="aluminium", process="printed", bom={"mass_kg": 0.32})
             m.revolute(f"hip{k}", "body", f"thigh{k}", origin=T(sx * HIP_X, sy * HIP_Y, 0), axis=(0, 1, 0), limits=(-100.0, 100.0))
-            shank = limb(SHANK, 24, 15, 20, 13) + ycyl(24, 38, 0, 0, 0)
-            shank = shank + Pos(0, sy * BAR_Y / 2, -SHANK) * (Rot(90, 0, 0) * Cylinder(12, BAR_Y, align=C))
-            m.add(f"shank{k}", shape=shank, material="aluminium", process="printed", bom={"mass_kg": 0.26}, look=ORANGE)
+            slink = limb(SHANK, 23, 14, 19, 12)
+            shub = ycyl(24, 38, 0, 0, 0)
+            sbar = Pos(0, sy * BAR_Y / 2, -SHANK) * (Rot(90, 0, 0) * Cylinder(12, BAR_Y, align=C))
+            add(m, f"shank{k}", [(slink, BODY, [(band(2, -SHANK * 0.5, 14.0), SIGNAL)]), (shub, ANOD), (sbar, ANOD), (cap(18, sy * 18.0), ALU)],
+                material="aluminium", process="printed", bom={"mass_kg": 0.26})
             m.revolute(f"knee{k}", f"thigh{k}", f"shank{k}", origin=T(0, sy * KNEE_OUT, -THIGH), axis=(0, 1, 0), limits=(-155.0, 155.0))
-            # yoke: crossbar, two prongs reaching round the wheel, pins into the duct wall; its wrist keeps the pod level
+            # yoke: torque tube, two prongs reaching round the wheel, pins into the duct wall; its wrist keeps the pod level
             L = POD_OUT + PIVOT - BAR_Y
-            yoke = Pos(0, 0, 0) * (Rot(0, 90, 0) * Cylinder(12, 2 * (R_TIRE + 14), align=C))
+            tube = Rot(0, 90, 0) * Cylinder(12, 2 * (R_TIRE + 14), align=C)
+            prongs, pins = [], []
             for sxp in (-1, 1):
-                yoke = yoke + Pos(sxp * (R_TIRE + 14), sy * L / 2, 0) * (Rot(90, 0, 0) * Cylinder(10, L, align=C))
-                yoke = yoke + Pos(sxp * (R_TIRE + 14 - 25), sy * L, 0) * (Rot(0, 90, 0) * Cylinder(8, 50, align=C))
-            yoke = yoke + ycyl(20, 30, 0, 0, 0)
-            m.add(f"yoke{k}", shape=yoke, material="aluminium", process="printed", bom={"mass_kg": 0.22}, look=ORANGE)
+                prongs.append(Pos(sxp * (R_TIRE + 14), sy * L / 2, 0) * (Rot(90, 0, 0) * Cylinder(10, L, align=C)))
+                prongs.append(Pos(sxp * (R_TIRE + 14), 0, 0) * Sphere(12))
+                prongs.append(Pos(sxp * (R_TIRE + 14), sy * L, 0) * Sphere(11.5))
+                pins.append(Pos(sxp * (R_TIRE + 14 - 25), sy * L, 0) * (Rot(0, 90, 0) * Cylinder(8, 50, align=C)))
+            add(m, f"yoke{k}", [(tube, ANOD), (prongs, ANOD), (pins, ALU), (ycyl(20, 30, 0, 0, 0), STRUT)], material="aluminium", process="printed", bom={"mass_kg": 0.22})
             m.revolute(f"wrist{k}", f"shank{k}", f"yoke{k}", origin=T(0, sy * BAR_Y, -SHANK), axis=(0, 1, 0), limits=(-165.0, 165.0))
-            pod = Rot(-90 * sy, 0, 0) * (Pos(0, 0, -PIVOT) * housing)
-            m.add(f"pod{k}", shape=pod, material="aluminium", process="printed", bom={"mass_kg": 0.55}, look=ALU, tol=0.08, ang=0.3)
+            place = lambda sh: Rot(-90 * sy, 0, 0) * (Pos(0, 0, -PIVOT) * sh)
+            # paint masks are written in the duct's own frame (Z = fan axis) and mapped into the pod's frame
+            Rm = np.array([[1, 0, 0], [0, 0, -sy], [0, sy, 0]], float)             # pod frame -> duct frame (inverse of the placement turn)
+            dz = lambda V, Rm=Rm: (V @ Rm.T)[:, 2] + PIVOT
+            radial = lambda V, N, Rm=Rm: np.einsum("ij,ij->i", (V @ Rm.T)[:, :2], (N @ Rm.T)[:, :2]) / np.maximum(np.linalg.norm((V @ Rm.T)[:, :2], axis=1), 1e-6)
+            pod_paint = [([lambda V, N, f=radial, g=dz: f(V, N) + 0.35, lambda V, N, g=dz: g(V) - (zlip - 26)], UNDER), ([lambda V, N, g=dz: (zlip - 8.0) - g(V)], ALU),
+                         ([lambda V, N, g=dz: g(V) - (zexit + 20.0)], ("anod", (0.16, 0.15, 0.14)))]
+            add(m, f"pod{k}", [(place(fu["shroud"]), BODY, pod_paint), (place(fu["pod"]), ANOD), ([place(v) for v in fu["vanes"]], ANOD), (place(race), ALU)],
+                material="aluminium", process="printed", bom={"mass_kg": 0.55}, tol=0.04, ang=0.09)
             m.revolute(f"tilt{k}", f"yoke{k}", f"pod{k}", origin=T(0, sy * L, 0), axis=(sy, 0, 0), limits=(0.0, 90.0))
             m.add(f"motor{k}", shape=Pos(0, -PIVOT * sy, 0) * (Rot(-90 * sy, 0, 0) * (Pos(0, 0, -14) * Cylinder(26, 44, align=C))), material="steel", role="bought",
                   bom=bom("Outrunner for 210 mm EDF, 12S, 5 kW", "T-Motor / HET class", 480.0, mass_kg=0.6))
             m.fixed(f"motor{k}_mount", f"pod{k}", f"motor{k}")
-            m.add(f"fan{k}", shape=Rot(-90 * sy, 0, 0) * rotor, material="composite", role="bought",
-                  bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 190.0, mass_kg=0.17), look=("metal", (0.10, 0.10, 0.11)), tol=0.25, ang=0.5)
+            turn = lambda sh: Rot(-90 * sy, 0, 0) * sh
+            add(m, f"fan{k}", [(turn(rot["spinner"]), ALU), ([turn(b_) for b_ in rot["blades"]], BLADE)], material="composite", role="bought",
+                bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 190.0, mass_kg=0.17), tol=0.08, ang=0.2)
             m.revolute(f"spin{k}", f"pod{k}", f"fan{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
-            m.add(f"tire{k}", shape=tire_ring(sy), material="rubber", process="printed", bom={"mass_kg": 0.38}, look=("clay", (0.025, 0.025, 0.03)))
+            add(m, f"tire{k}", [(tire_ring(sy), TYRE)], material="rubber", process="printed", bom={"mass_kg": 0.38}, tol=0.05, ang=0.1)
             m.revolute(f"roll{k}", f"pod{k}", f"tire{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
-            for a, b, why, vol in ((f"body", f"thigh{k}", "hip boss in the hull side", 1e5), (f"thigh{k}", f"shank{k}", "knee knuckle", 1.2e5),
+            for a, b, why, vol in ((f"body", f"thigh{k}", "hip actuator seats in the shoulder fairing", 1e5), (f"thigh{k}", f"shank{k}", "knee knuckle", 1.2e5),
                                    (f"yoke{k}", f"pod{k}", "pins in the duct wall", 6e4), (f"shank{k}", f"yoke{k}", "wrist hub", 1.2e5), (f"pod{k}", f"motor{k}", "motor in the hub", 3e5),
                                    (f"fan{k}", f"motor{k}", "rotor on the shaft", 3e5), (f"pod{k}", f"tire{k}", "tire rides on the bearing race", 8e4),
                                    (f"fan{k}", f"pod{k}", "rotor in the duct", 0.0)):
                 m.allow(a, b, why=why, max_mm3=vol, min_clear=0.0)
             legs[k] = (sx, sy)
-    for a in ("thighFL", "thighFR", "thighRL", "thighRR"):
-        pass
 
     # -------------------------------------------------------------------------------------- modes
     def q_mode(alpha, beta, tilt, spin=0.0):
