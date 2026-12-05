@@ -158,6 +158,173 @@ def groove(shape_fn, x0, x1=None, width=0.9, depth=0.5, bounds=(-4000, 4000)):
     return cuts
 
 
+def plan_groove(body, segs, width=1.4, depth=0.7, step=45.0, sides=(1, -1)):
+    """panel lines drawn in plan (control-surface outlines, access panels): a shallow channel cut into the skin of a body
+    along each straight segment ((x0, y0), (x1, y1)) seen from above, on the top (1) and bottom (-1) skins. The channel
+    follows the skin: the surface height is probed every `step` mm and a small bar is laid between the probes.
+    Returns the body with the channels cut."""
+    from build123d import Axis, Compound
+    bars = []
+    for (x0, y0), (x1, y1) in segs:
+        n = max(1, int(math.ceil(math.hypot(x1 - x0, y1 - y0) / step)))
+        P = {1: [], -1: []}
+        for i in range(n + 1):
+            x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
+            hits = sorted(pt.Z for pt, _ in body.find_intersection_points(Axis((x, y, -3000), (0, 0, 1))))
+            for sd in sides:
+                P[sd].append(Vector(x, y, hits[-1] if sd > 0 else hits[0]) if hits else None)
+        for sd in sides:
+            for a, b in zip(P[sd], P[sd][1:]):
+                if a is None or b is None:
+                    continue
+                d = b - a
+                L = d.length
+                yaw, pitch = math.degrees(math.atan2(d.Y, d.X)), -math.degrees(math.asin(d.Z / L))
+                mid = (a + b) * 0.5
+                bars.append(Pos(mid.X, mid.Y, mid.Z) * (Rot(0, 0, yaw) * (Rot(0, pitch, 0) * Box(L + width, width, 2 * depth, align=_C))))
+    out = body
+    for k in range(0, len(bars), 12):
+        out = out - Compound(bars[k:k + 12])
+    return out
+
+
 def mirror_y(shape):
     from build123d import mirror
     return mirror(shape, Plane.XZ)
+
+
+# ----------------------------------------------------------------------------------------------- production surfacing
+# The second kit: chined hulls with a real crease edge, airfoil-section blades anywhere in space, shrouded fans with an
+# airfoil ring, bodies of revolution, wheels and landing gear. Same kernel, same STEP out.
+def _V(p):
+    return p if isinstance(p, Vector) else Vector(*p)
+
+
+def chine_section(x, hw, hu, hd, zc=0.0, chine=0.6, yc=0.0, pts=12):
+    """closed section in the plane X = x with a crease along each side (the chine): a rounded back of height hu above the
+    chine line and a flatter belly of depth hd below it. chine 0 = plain ellipse, 1 = hard edge and flat belly.
+    Two spline edges (back, belly), so a loft through these keeps the crease as a real edge."""
+    ez = 1.0 + 0.8 * chine
+
+    def half(h, ey, t0):
+        P = []
+        for i in range(pts + 1):
+            t = t0 + math.pi * i / pts
+            c, s = math.cos(t), math.sin(t)
+            P.append(Vector(x, yc + hw * math.copysign(abs(c) ** ey, c), zc + h * math.copysign(abs(s) ** ez, s)))
+        return P
+    up, dn = half(hu, 1.0 - 0.12 * chine, 0.0), half(hd, 1.0 - 0.42 * chine, math.pi)
+    return Wire([Edge.make_spline(up), Edge.make_spline(dn)])
+
+
+def hull(stations, shrink=0.0, chine=0.6):
+    """Chined lofted hull. stations = [(x, half_width, height_above_chine, depth_below_chine, z_of_chine), ...]."""
+    g = lambda v: max(v - shrink, 0.4)
+    return Solid.make_loft([chine_section(x, g(hw), g(hu), g(hd), zc, chine) for x, hw, hu, hd, zc in stations], ruled=False)
+
+
+def pod(stations, n=2.3):
+    """small streamlined body along X: stations = [(x, half_width, half_height, y_centre, z_centre), ...]."""
+    return Solid.make_loft([superellipse(x, hw, hh, zc, yc, n, pts=20) for x, hw, hh, yc, zc in stations], ruled=False)
+
+
+def foil_wire(origin, chord_dir, thick_dir, chord, thick=0.12, camber=0.0, camber_pos=0.4, n=18):
+    """closed airfoil anywhere in space: leading edge at origin, chord along chord_dir, thickness along thick_dir."""
+    o, c, t = _V(origin), _V(chord_dir).normalized(), _V(thick_dir).normalized()
+    up, lo = _naca4(camber, camber_pos, thick, n)
+    pts = list(up) + list(reversed(lo[1:-1]))
+    return Wire([Edge.make_spline([o + c * (xc * chord) + t * (zc * chord) for xc, zc in pts], periodic=True)])
+
+
+def blade(sections):
+    """lofted airfoil-section blade (fin, strut, vane, antenna): sections = [dict(origin, chord_dir, thick_dir, chord, thick)...]"""
+    return Solid.make_loft([foil_wire(**s) for s in sections], ruled=False)
+
+
+def revolved(profile, axis=Axis.Z):
+    """body of revolution about Z from a profile [(r, z), ...] that starts and ends on the axis (r = 0); corners are kept
+    where a point is repeated, the rest is one smooth spline."""
+    runs, cur = [], [profile[0]]
+    for p in profile[1:]:
+        if p == cur[-1]:
+            runs.append(cur)
+            cur = [p]
+        else:
+            cur.append(p)
+    runs.append(cur)
+    edges = []
+    for r in runs:
+        P = [Vector(a, 0, b) for a, b in r]
+        edges.append(Edge.make_line(P[0], P[1]) if len(P) == 2 else Edge.make_spline(P))
+    edges.append(Edge.make_line(Vector(profile[-1][0], 0, profile[-1][1]), Vector(profile[0][0], 0, profile[0][1])))
+    return Solid.revolve(Face(Wire(edges)), 360, axis)
+
+
+def shroud(r_in=105.0, length=150.0, thick=0.17, fan_at=0.32, bell=7.0, diffuse=5.0, te=1.4, n=26):
+    """annular wing for a ducted fan, on Z, fan plane at z = 0, inlet toward +Z. The wall is an airfoil: round lip, thickest
+    near the fan, thin trailing edge; the bore opens into a bell mouth ahead of the fan and a mild diffuser behind it.
+    Returns (ring solid, z of the lip, z of the exit, outer radius)."""
+    zin, zout = fan_at * length, -(1 - fan_at) * length
+    xs = [0.5 * (1 - math.cos(math.pi * i / (n - 1))) for i in range(n)]
+    inner, outer = [], []
+    for x in xs:
+        yt = 5 * thick * (0.2969 * math.sqrt(x) - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4) * length
+        ri = r_in + (bell * (1 - x / fan_at) ** 2 if x < fan_at else diffuse * ((x - fan_at) / (1 - fan_at)) ** 1.5)
+        z = zin - x * length
+        inner.append(Vector(ri, 0, z))
+        outer.append(Vector(ri + 2 * yt + te * x, 0, z))
+    loop = list(reversed(inner[1:])) + outer            # exit (inner) -> lip -> exit (outer)
+    e = Edge.make_spline(loop)
+    ring = Solid.revolve(Face(Wire([e, Edge.make_line(loop[-1], loop[0])])), 360, Axis.Z)
+    return ring, zin, zout, max(v.X for v in outer)
+
+
+def fan_unit(r_in=105.0, length=150.0, hub_r=30.0, vanes=7, vane_chord=44.0, boss=None, thick=0.17):
+    """Shrouded fan housing as separate solids for separate finishes: {"shroud", "pod", "vanes", "boss"}. The pod is the
+    motor fairing with a tail cone behind the fan; the vanes are airfoil stators that carry it; boss = list of +1/-1 for a
+    faired trunnion boss on the +Y / -Y side of the ring. "vanes" and "boss" are lists of solids."""
+    ring, zin, zout, r_out = shroud(r_in, length, thick)
+    z0 = -16.0
+    podp = [(0.0, z0), (hub_r, z0), (hub_r, z0), (hub_r, z0 - 30.0), (hub_r * 0.86, z0 - 58.0), (hub_r * 0.45, z0 - 86.0), (0.0, z0 - 100.0)]
+    body = revolved(podp)
+    vs = []
+    for k in range(vanes):
+        a = math.radians(360.0 * k / vanes + 12.0)
+        rad, tan = Vector(math.cos(a), math.sin(a), 0), Vector(-math.sin(a), math.cos(a), 0)
+        v = blade([dict(origin=rad * (hub_r - 3) + Vector(0, 0, z0 - 8), chord_dir=(0, 0, -1), thick_dir=tan, chord=vane_chord, thick=0.11),
+                   dict(origin=rad * (r_in + 3) + Vector(0, 0, z0 - 4), chord_dir=(0, 0, -1), thick_dir=tan, chord=vane_chord * 1.15, thick=0.10)])
+        vs.append(v)
+    out = {"shroud": ring, "pod": body, "vanes": vs, "zin": zin, "zout": zout, "r_out": r_out}
+    bs = []
+    for s in boss or ():
+        b = Rot(-90 * s, 0, 0) * revolved([(0.0, r_in + 6.0), (17.0, r_in + 6.0), (17.0, r_in + 6.0), (15.0, r_out + 3.0), (11.5, r_out + 9.0), (11.5, r_out + 9.0), (0.0, r_out + 9.0)])
+        bs.append(b)
+    out["boss"] = bs
+    return out
+
+
+def rotor(r=101.0, blades=9, hub_r=27.0, pitch=30.0, chord=40.0):
+    """fan rotor: spinner of revolution plus twisted airfoil blades whose pitch washes out to the tip."""
+    spin = revolved([(0.0, -15.0), (hub_r, -15.0), (hub_r, -15.0), (hub_r, 6.0), (hub_r * 0.9, 22.0), (hub_r * 0.62, 40.0), (hub_r * 0.25, 52.0), (0.0, 55.0)])
+    out = []
+    for k in range(blades):
+        secs = []
+        for rr, ch, pt, th in ((hub_r - 3, chord * 0.85, pitch + 16, 0.11), ((hub_r + r) / 2, chord, pitch, 0.08), (r, chord * 0.72, pitch - 10, 0.06)):
+            a = math.radians(pt)
+            cd = Vector(0, math.cos(a), -math.sin(a))                 # chord: mostly tangential, tilted down by the pitch
+            td = Vector(0, math.sin(a), math.cos(a))
+            secs.append(dict(origin=Vector(rr, 0, 0) - cd * (ch * 0.4), chord_dir=cd, thick_dir=td, chord=ch, thick=th, camber=0.04))
+        out.append(Rot(0, 0, 360.0 * k / blades) * blade(secs))
+    return {"spinner": spin, "blades": out}
+
+
+def wheel(r=45.0, width=26.0, rim=0.62):
+    """wheel on the Y axis, centred at the origin: {"tyre", "hub"}. The tyre is a rounded section revolved; the hub is dished."""
+    w, ri = width / 2, r * rim
+    tyre = revolved([(0.0, -w * 0.2), (ri, -w * 0.2), (ri, -w * 0.2), (ri, -w * 0.8), (ri + (r - ri) * 0.35, -w), (r - 3.0, -w * 0.82), (r, -w * 0.3), (r, w * 0.3),
+                     (r - 3.0, w * 0.82), (ri + (r - ri) * 0.35, w), (ri, w * 0.8), (ri, w * 0.8), (ri, w * 0.2), (ri, w * 0.2), (0.0, w * 0.2)])
+    tyre = tyre - Cylinder(ri - 0.5, width * 2, align=_C)
+    hub = revolved([(0.0, -w * 0.5), (ri * 0.3, -w * 0.62), (ri * 0.75, -w * 0.55), (ri + 0.5, -w * 0.7), (ri + 0.5, -w * 0.7), (ri + 0.5, w * 0.7), (ri + 0.5, w * 0.7),
+                    (ri * 0.75, w * 0.55), (ri * 0.3, w * 0.62), (0.0, w * 0.5)])
+    turn = Rot(90, 0, 0)
+    return {"tyre": turn * tyre, "hub": turn * hub}
