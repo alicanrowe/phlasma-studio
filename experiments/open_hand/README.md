@@ -63,3 +63,16 @@ The first round maximised hold success at the full available force. The second r
 | 40 % | similar | 0.97 | 264 / 348 N (1.32x) | lower | 445 g |
 
 Best design now clears the sim hold at 100 % of held-out cases and the motor judge at P 0.939, which is **still below the 95 % and 99 % bars** (this judge uses the product default 25 % need error, uncalibrated; I did not shrink it to pass). Searching with less force did not help further (40 % is worse), so on this requirement (friction down to 0.4, 4 mm placement error, 40 to 72 mm objects) the plateau is about 1.4x motor margin. To clear the bar: a higher torque or lower-travel pulley (3 turns instead of 2 is an unchecked assumption), a tighter requirement (friction at least 0.5 or a tighter placement error), or a measured need error from a hold test. `own_hand_XM540-W270_margin055.json` is the best design; `..._margin040.json` the negative result.
+
+## Clearing the 99% motor bar (5 Dec): a reduction stage, same judge
+`reduction.py` / `reduction.json`. The grasp sim need (243.8 tendon N at 95% hold) and the judge (confidence 0.99, need_error sd 0.25) are unchanged. The only change is hardware: a reduction stage of ratio N between the motor and the spool, eta 0.9 and +60 g (both estimates). Motor-side need = 3 F rp / (N eta).
+
+| ratio | motor need N.m | P pass | pass at 99% | mass g |
+|---|---|---|---|---|
+| 1.0 | 3.76 | 0.939 | no | 447 |
+| 1.2 | 3.49 | 0.974 | no | 507 |
+| 1.3 | 3.22 | 0.9935 | yes (barely) | 507 |
+| 1.5 | 2.79 | 0.9998 | yes | 507 |
+| 2.0 | 2.09 | 1.000 | yes | 507 |
+
+Suggested: 1.5:1 (leaves real margin). Costs: backlash, closing speed lower by 1/N, one more part to build. A smaller spool was not used: it needs a stronger cable and a tighter bend radius, and that limit is not modelled, so shrinking rp would only look better on paper. Simulation and a datasheet only; nothing built or measured.

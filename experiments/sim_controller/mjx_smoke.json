@@ -1,0 +1,29 @@
+{
+ "device": "cpu:0",
+ "envs": 32,
+ "ctrl_steps": 250,
+ "log": [
+  {
+   "iter": 0,
+   "mean_reward": -0.3112638592720032,
+   "hold_ok_frac": 0.0,
+   "mean_hold_err_m": 0.3065952658653259,
+   "seconds": 12.1
+  },
+  {
+   "iter": 1,
+   "mean_reward": -0.25286146998405457,
+   "hold_ok_frac": 0.0,
+   "mean_hold_err_m": 0.23728437721729279,
+   "seconds": 15.3
+  },
+  {
+   "iter": 2,
+   "mean_reward": -0.25644734501838684,
+   "hold_ok_frac": 0.0,
+   "mean_hold_err_m": 0.25253260135650635,
+   "seconds": 18.4
+  }
+ ],
+ "note": "smoke run: proves the loop, not a trained policy"
+}
