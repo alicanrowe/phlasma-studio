@@ -361,4 +361,79 @@ def nx_import(job, out, log, **opts):
     return {"outputs": outs, "checks": {}, "metrics": {"parts": len(rows), "assembly_nodes": len(a["tree"])}}
 
 
-VERBS = {"nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+
+def drawing(job, out, log, **opts):
+    """dimensioned multi-view drawings (SVG + DXF) from any STEP assembly or a mechanism: one sheet per part and one for the whole
+    assembly. Dimensions are nominal from the B-rep; tolerances are marked TBD and the sheet says an engineer must review them.
+    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": 40, "sheet": "A3"|"A4"."""
+    from . import drawing as DR, nx
+    from build123d import Compound
+    if job.get("step"):
+        path = job["step"] if os.path.isabs(job["step"]) else os.path.join(job.get("_dir", "."), job["step"])
+        if not os.path.exists(path):
+            raise BadJob(f"step not found: {path}")
+        a = nx.read_assembly(path)
+        items = [(p["name"], p["shape"].moved(nx._loc_from(p["M"]))) for p in a["parts"]]
+        title = os.path.splitext(os.path.basename(path))[0]
+    else:
+        m = _load_mech(job, opts.get("set"))
+        W = m.pose()
+        items = [(n, p.shape.moved(nx._loc_from(W[n]))) for n, p in m.parts.items() if p.shape is not None]
+        title = m.name
+    if not items:
+        raise BadJob("no solid geometry to draw")
+    size = job.get("sheet", "A3")
+    folder = os.path.join(out, "drawings")
+    os.makedirs(folder, exist_ok=True)
+    index = {"title": title, "sheets": [], "note": DR.NOTE}
+    r = DR.sheet(Compound([s for _, s in items]), f"{title} ASSEMBLY", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
+                 size, info=f"{len(items)} parts (mesh hidden-line removal)", fast=True)
+    index["sheets"].append({"name": "assembly", "svg": "drawings/assembly.svg", "dxf": "drawings/assembly.dxf", **r})
+    log("drawing", name="assembly", parts=len(items))
+    if job.get("per_part", True):
+        for n, s in items[: int(job.get("max_parts", 40))]:
+            fn = nx.part_name(n)
+            r = DR.sheet(s, f"{title} / {n}", os.path.join(folder, fn + ".svg"), os.path.join(folder, fn + ".dxf"), size)
+            index["sheets"].append({"name": n, "svg": f"drawings/{fn}.svg", "dxf": f"drawings/{fn}.dxf", **r})
+        log("drawing", name="parts", count=len(index["sheets"]) - 1)
+    f = os.path.join(out, "drawings.json")
+    with open(f, "w") as fh:
+        json.dump(index, fh, indent=1)
+    return {"outputs": {"index": f, "folder": folder}, "checks": {"tolerances": {"pass": True, "advisory": True, "note": "TBD on every dimension: engineer review required"}},
+            "metrics": {"sheets": len(index["sheets"]), "tolerances": "TBD, needs engineer review"}}
+
+
+
+def sheetmetal(job, out, log, **opts):
+    """sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part,
+    from one description so they cannot disagree. See sheetmetal.py for the job. job: the spec itself, or {"parts": [spec, ...]}.
+    K-factor and radii are the job's numbers, not a maker's: the checks are advisory and the sheets say an engineer must review."""
+    from . import sheetmetal as SM, drawing as DR
+    from build123d import export_step
+    specs = job.get("parts") or [job]
+    outs, checks, rows = {}, {}, []
+    for sp in specs:
+        name = sp.get("name", "part")
+        try:
+            folded = SM.folded(sp)
+            rep = SM.flat_pattern(sp, os.path.join(out, f"{name}_flat.dxf"), os.path.join(out, f"{name}_flat.svg"))
+        except (KeyError, ValueError, TypeError) as e:
+            raise BadJob(f"{name}: {e}")
+        step = os.path.join(out, f"{name}.step")
+        export_step(folded, step)
+        DR.sheet(folded, f"{name} (folded)", os.path.join(out, f"{name}_drawing.svg"), None,
+                 info=f"sheet metal t {sp['t']} mm, flat length {rep['flat_length_mm']} mm")
+        ck = SM.checks(sp)
+        for k, v in ck.items():
+            checks[f"{name}.{k}"] = v
+            log("sheetmetal_check", "info" if v["pass"] else "warn", name=f"{name}.{k}", ok=v["pass"])
+        rows.append({"name": name, **rep, "volume_mm3": round(folded.volume, 1), "solids": len(folded.solids())})
+        outs[name] = {"flat_dxf": f"{name}_flat.dxf", "flat_svg": f"{name}_flat.svg", "step": f"{name}.step", "drawing": f"{name}_drawing.svg"}
+    f = os.path.join(out, "sheetmetal.json")
+    with open(f, "w") as fh:
+        json.dump({"parts": rows, "files": outs}, fh, indent=1)
+    return {"outputs": {"report": f, **{f"{k}_flat_dxf": os.path.join(out, v["flat_dxf"]) for k, v in outs.items()}}, "checks": checks,
+            "metrics": {"parts": len(rows), "flat_lengths_mm": {r["name"]: r["flat_length_mm"] for r in rows}}}
+
+
+VERBS = {"sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

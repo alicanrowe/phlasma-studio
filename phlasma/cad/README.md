@@ -160,3 +160,16 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
   Stinger drive (39 parts, 38 joints), WAYFARER (32, 31) and TERN (27, 26) each have one root and pass.
 - TERN's wing moves 0.23 % in volume and 0.6 mm in centroid through OpenCascade's STEP round trip (two end-cap faces re-trim on read;
   writer precision, read modes, sewing and curve rebuilds were tried and change nothing). The round-trip tolerance is 0.5 % and 1 mm, and the measured worst case is reported, not hidden.
+
+## Drawings and sheet metal flats: `drawing`, `sheetmetal`
+- `phlasma cad drawing job.json --out run/` (job: `{"step": "x.step"}` or `{"model": "x.py"}`) writes `drawings/assembly.svg|dxf` and one sheet per
+  part: front, top, right (third angle) and an isometric, visible edges solid and hidden edges dashed, overall dimensions, a hole and boss
+  table (diameter, length, position from the B-rep), a title block and a scale. SVG on black, DXF with VISIBLE/HIDDEN layers.
+  **Every dimension says TBD and every sheet says tolerances, fits and finish are not set and need an engineer's review.** Nothing is a released drawing.
+  Hidden-line removal on large lofted bodies is slow (about 12 s for the WAYFARER body, about 50 s for its whole assembly).
+- `phlasma cad sheetmetal job.json --out run/` (examples/cad/sheetmetal_bracket.job.json) builds a sheet metal part from one description: flat
+  segments joined by straight bends (angle, inside radius, up/down), one width and thickness, circular and rectangular cutouts. It writes the folded STEP,
+  the flat pattern DXF (CUT_OUTER, CUT_INNER and a BEND layer with the bend lines, plus an SVG preview) and a drawing of the folded part. Flat length =
+  sum of segments + sum of bend allowances (r + k t) * angle; folded volume matches the maths exactly (tests/test_nx.py). Advisory checks: minimum flange
+  (4 t), bend radius >= t, hole to bend (2.5 t + r) and hole to edge (1.5 t). K-factor and radii are the job's numbers, not a maker's, and the sheets say so.
+  It does not unfold an arbitrary STEP, and one chain of parallel bends only (no corner reliefs, hems or lofted flanges yet).

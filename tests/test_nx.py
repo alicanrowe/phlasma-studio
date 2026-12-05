@@ -126,6 +126,68 @@ def t_step_without_sidecar_is_unconstrained_and_connectors_are_written():
     assert not nx.check_step(f)["constraints"]["pass"]
 
 
+def t_drawing_sheet_dimensions_holes_and_tbd_tolerances():
+    from build123d import Align, Pos
+    from phlasma.cad import drawing as D
+    import ezdxf
+    b = Box(60, 30, 12) - Pos(15, 0, 0) * Cylinder(4, 12) - Pos(-15, 0, 0) * Cylinder(3, 12)
+    d = tempfile.mkdtemp()
+    r = D.sheet(b, "T", os.path.join(d, "t.svg"), os.path.join(d, "t.dxf"))
+    assert r["size_mm"] == [60.0, 30.0, 12.0]
+    assert sorted((h["kind"], h["d"], h["len"]) for h in r["holes"]) == [("hole", 6.0, 12.0), ("hole", 8.0, 12.0)], r["holes"]
+    svg = open(os.path.join(d, "t.svg")).read()
+    for want in ("60.00 (TBD)", "30.00 (TBD)", "12.00 (TBD)", "NEEDS ENGINEER REVIEW", "FRONT", "TOP", "RIGHT", "ISO", "stroke-dasharray"):
+        assert want in svg, want
+    doc = ezdxf.readfile(os.path.join(d, "t.dxf"))
+    assert {"VISIBLE", "HIDDEN"} <= {l.dxf.name for l in doc.layers}
+    assert len(doc.modelspace().query("LWPOLYLINE")) > 10
+
+
+def t_drawing_verb_on_a_step_assembly():
+    from phlasma.core.jobs import run_verb
+    from phlasma.cad import VERBS
+    d = tempfile.mkdtemp()
+    f, parts, _ = export(machine(), d)
+    o = tempfile.mkdtemp()
+    r = run_verb("cad", "drawing", VERBS["drawing"], {"step": f}, o, echo=False)
+    assert r["status"] == "ok", r
+    idx = json.load(open(os.path.join(o, "drawings.json")))
+    assert [s["name"] for s in idx["sheets"]] == ["assembly", "base", "arm", "arm2", "pin"] and "ENGINEER REVIEW" in idx["note"]
+
+
+def t_sheetmetal_folded_matches_flat_and_checks_catch_mistakes():
+    import math
+    from phlasma.cad import sheetmetal as SM
+    spec = {"name": "z", "t": 2.0, "w": 30.0, "k": 0.4, "segments": [30, 30, 30],
+            "bends": [{"angle": 90, "r": 2.0}, {"angle": 90, "r": 2.0, "dir": "down"}], "cutouts": [{"seg": 0, "x": 15, "y": 15, "d": 5}]}
+    f = SM.folded(spec)
+    bb = f.bounding_box()
+    assert len(f.solids()) == 1 and abs(bb.max.X - 66) < 1e-6 and abs(bb.max.Z - 38) < 1e-6, (bb.max.X, bb.max.Z)
+    exp = 90 * 30 * 2 - math.pi * 2.5 ** 2 * 2 + sum(30 * (math.pi / 2) / 2 * ((2 + 2) ** 2 - 2 ** 2) for _ in range(2))
+    assert abs(f.volume - exp) < 0.5, (f.volume, exp)                       # solid, bends and hole all agree with the maths
+    d = tempfile.mkdtemp()
+    rep = SM.flat_pattern(spec, os.path.join(d, "z.dxf"), os.path.join(d, "z.svg"))
+    assert abs(rep["flat_length_mm"] - (90 + 2 * (2 + 0.8) * math.pi / 2)) < 1e-3
+    import ezdxf
+    doc = ezdxf.readfile(os.path.join(d, "z.dxf"))
+    assert {"CUT_OUTER", "CUT_INNER", "BEND"} <= {l.dxf.name for l in doc.layers}
+    assert len(doc.modelspace().query('LINE[layer=="BEND"]')) == 2 and len(doc.modelspace().query("CIRCLE")) == 1
+    assert all(v["pass"] for v in SM.checks(spec).values())
+    bad = {**spec, "segments": [30, 5, 30], "cutouts": [{"seg": 0, "x": 28, "y": 15, "d": 5}], "bends": [{"angle": 90, "r": 0.5}, {"angle": 90, "r": 2.0}]}
+    ck = SM.checks(bad)
+    assert not ck["min_flange"]["pass"] and not ck["bend_radius"]["pass"] and not ck["hole_distances"]["pass"]
+
+
+def t_sheetmetal_verb():
+    from phlasma.core.jobs import run_verb
+    from phlasma.cad import VERBS
+    job = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "cad", "sheetmetal_bracket.job.json")))
+    o = tempfile.mkdtemp()
+    r = run_verb("cad", "sheetmetal", VERBS["sheetmetal"], job, o, echo=False)
+    assert r["status"] == "ok", r.get("checks")
+    assert os.path.exists(os.path.join(o, "bracket_L_flat.dxf")) and os.path.exists(os.path.join(o, "bracket_L.step"))
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):
