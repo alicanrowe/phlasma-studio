@@ -1,0 +1,57 @@
+{
+ "part21": {
+  "pass": true,
+  "entities": 22024,
+  "dangling_refs": []
+ },
+ "schema": {
+  "pass": true,
+  "schema": "'AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }'"
+ },
+ "units": {
+  "pass": true,
+  "units": [
+   "mm"
+  ]
+ },
+ "reread": {
+  "pass": true,
+  "parts": 21,
+  "tree_nodes": 22
+ },
+ "names": {
+  "pass": true,
+  "bad": [],
+  "duplicates": []
+ },
+ "solids": {
+  "pass": true,
+  "invalid": [],
+  "no_volume": []
+ },
+ "tolerance": {
+  "pass": true,
+  "advisory": true,
+  "max_mm": 1e-07,
+  "nx_default_mm": 0.01,
+  "over_nx_default": [],
+  "note": "NX sews to a distance tolerance (default about 0.01 mm metric); edges looser than that can import as sheets"
+ },
+ "placements": {
+  "pass": true,
+  "non_rigid": []
+ },
+ "roundtrip": {
+  "pass": true,
+  "missing_in_file": [],
+  "unexpected": [],
+  "drift": [],
+  "worst_volume_change_rel": 1.4282498590565455e-10,
+  "note": "OpenCascade STEP write+read moves some lofted B-spline solids by up to ~0.3 % in volume (same with plain build123d export_step/import_step)"
+ },
+ "colors": {
+  "pass": true,
+  "uncoloured": []
+ },
+ "pass": true
+}
