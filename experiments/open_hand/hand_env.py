@@ -4,7 +4,7 @@ overall dims (base 100 to 125 mm, finger ~118 mm long). Task: close on a vertica
 import numpy as np, mujoco
 R_BASE, L1, L2, W = 0.045, 0.058, 0.050, 0.016
 DT, SUB = 0.002, 10
-def mjcf(r1=0.008, r2=0.006, k1=0.03, k2=0.02, mu=1.0, spread=(0, 120, 240)):
+def mjcf(r1=0.008, r2=0.006, k1=0.03, k2=0.02, mu=1.0, spread=(0, 120, 240), L1=L1, L2=L2, W=W):
     fingers = ""
     for i, a in enumerate(spread):
         c, s = np.cos(np.radians(a)), np.sin(np.radians(a))
@@ -32,9 +32,11 @@ def mjcf(r1=0.008, r2=0.006, k1=0.03, k2=0.02, mu=1.0, spread=(0, 120, 240)):
     <position name="lift_pos" joint="lift" kp="3000" ctrlrange="-0.2 0.2"/></actuator></mujoco>"""
 class Hand:
     def __init__(self, **kw):
-        self.kw = kw; self.m = mujoco.MjModel.from_xml_string(mjcf(**kw)); self.d = mujoco.MjData(self.m)
+        self.kw = kw; self.tip_off = kw.get('L1', L1) + kw.get('L2', L2) - (L1 + L2)       # hand height offset keeps the fingertips at the same depth
+        self.m = mujoco.MjModel.from_xml_string(mjcf(**kw)); self.d = mujoco.MjData(self.m)
         n = lambda t, k: mujoco.mj_name2id(self.m, t, k); O = mujoco.mjtObj
         self.obj = n(O.mjOBJ_BODY, "obj"); self.hand = n(O.mjOBJ_BODY, "hand"); self.og = n(O.mjOBJ_GEOM, "og")
+        self.lift = n(O.mjOBJ_JOINT, 'lift'); self.lq = self.m.jnt_qposadr[self.lift]
         self.jq = [self.m.jnt_qposadr[n(O.mjOBJ_JOINT, f"j{k}_{i}")] for i in range(3) for k in (1, 2)]
         self.jv = [self.m.jnt_dofadr[n(O.mjOBJ_JOINT, f"j{k}_{i}")] for i in range(3) for k in (1, 2)]
 def rollout(h, policy, f_cap, rng, mass=None, nominal=False, T_CLOSE=1.2, T_LIFT=0.8, T_HOLD=1.0):
@@ -45,13 +47,13 @@ def rollout(h, policy, f_cap, rng, mass=None, nominal=False, T_CLOSE=1.2, T_LIFT
     m.geom_friction[:, 0] = mu
     off = np.zeros(2) if nominal else rng.normal(0, 0.004, 2)
     d.qpos[m.jnt_qposadr[m.body_jntadr[h.obj]]:][:3] = [off[0], off[1], -0.12 + 0.0]     # resting on table (table at -0.16, half height .04)
-    mujoco.mj_forward(m, d)
+    d.qpos[h.lq] = h.tip_off; mujoco.mj_forward(m, d)
     n = int((T_CLOSE + T_LIFT + T_HOLD) / (DT * SUB)); lift_t0 = int(T_CLOSE / (DT * SUB)); u = np.zeros(3); z_hist = []
     for k in range(n):
         q = d.qpos[h.jq] + (0 if nominal else rng.normal(0, 0.01, 6)); obs = np.concatenate([q, d.qvel[h.jv], [k / n]])
         u = np.clip(u + np.clip(policy(obs) - u, -0.1, 0.1), 0, 1)
         d.ctrl[:3] = u                                           # [0,1] x gear (= peak tendon force)
-        d.ctrl[3] = 0.0 if k < lift_t0 else 0.04 * min(1.0, (k - lift_t0) / (T_LIFT / (DT * SUB)))
+        d.ctrl[3] = h.tip_off + (0.0 if k < lift_t0 else 0.04 * min(1.0, (k - lift_t0) / (T_LIFT / (DT * SUB))))
         m.actuator_gear[:3, 0] = f_cap
         for _ in range(SUB): mujoco.mj_step(m, d)
         if not np.isfinite(d.qpos).all(): return dict(ok=False, drop=1.0, mass=mass, r=r, mu=mu)
