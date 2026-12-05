@@ -84,7 +84,7 @@ def build(p=None):
         m.allow("body", a, why="internal mount", max_mm3=6e6, min_clear=0.0)
     m.allow("body", "eye", why="ball socket", max_mm3=4e4, min_clear=0.0)
 
-    housing, _ = S.duct(r_in=R_IN, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5)
+    housing, _ = S.duct(r_in=R_IN, length=130.0, lip=15.0, wall=3.0, hub_r=30.0, hub_len=80.0, vanes=5, fan_clear=-16.5)
     race = Solid.revolve(Face(Wire.make_polygon([Vector(R_IN + 2.5, 0, -14), Vector(R_TIRE_IN - 0.4, 0, -14), Vector(R_TIRE_IN - 0.4, 0, 14),
                                                  Vector(R_IN + 2.5, 0, 14)], close=True)), 360, Axis.Z)
     housing = housing + race

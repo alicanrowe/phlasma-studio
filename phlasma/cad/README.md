@@ -152,5 +152,6 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
 - Not verified: a real NX open. No NX in the build environment, so import into NX, mass-property agreement and the
   assembly tree display are untested. Known limits: OpenCascade's STEP write+read moves lofted B-spline solids by up
   to about 0.3 % in volume (same with plain build123d), and no Parasolid (.x_t) output exists in open tools.
-- Findings on the shipped vehicles (the check working as intended): TERN ducts (4) and WAYFARER pods (4) are invalid solids
-  and TERN tailR has zero volume in the source model; NX would have to heal or reject them.
+- Findings on the shipped vehicles, all fixed: TERN ducts and WAYFARER pods were invalid solids because the duct profile crossed itself
+  (volume a sixth of real), and TERN's V-tail was a zero-volume loft. After the fixes WAYFARER passes every `nx_check` and the judge
+  (only `purchasable` stays open on TERN, bought parts unverified by design). TERN's wing still shifts 0.23 % in volume through OpenCascade's STEP.
