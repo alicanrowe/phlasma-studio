@@ -82,7 +82,7 @@ def build(p=None):
     shoulders = [S.pod([(sx * 200 + 78, 3, 3, sy * 112, 0), (sx * 200 + 40, 30, 23, sy * 118, 0), (sx * 200, 33, 30, sy * 119, 0), (sx * 200 - 40, 30, 23, sy * 118, 0),
                         (sx * 200 - 78, 3, 3, sy * 112, 0)]) for sx in (1, -1) for sy in (1, -1)]
     upper = lambda V, N: -4.0 - V[:, 2] + 0.0 * V[:, 0]
-    visor = [lambda V, N: 206.0 - V[:, 0], upper, lambda V, N: V[:, 2] - 30.0]
+    visor = [lambda V, N: 214.0 - V[:, 0], upper, lambda V, N: V[:, 2] - 30.0, lambda V, N: np.abs(V[:, 1]) - 52.0]     # clear of the shoulder fairings
     body_paint = [([upper], BODY), (visor, GLASS), (band(0, 150, 1.6) + [upper], LINE), (band(0, -150, 1.6) + [upper], LINE),
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]

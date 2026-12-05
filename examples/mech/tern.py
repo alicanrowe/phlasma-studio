@@ -143,7 +143,7 @@ def build(p=None, hi=True):
     boom = Pos(752, 0, -14) * (Rot(0, 90, 0) * S.revolved([(0.0, -6.0), (3.4, -6.0), (3.4, -6.0), (3.2, 70.0), (1.8, 84.0), (1.8, 84.0), (1.8, 120.0), (0.0, 122.0)]))
     collar = Pos(560, 0, -57) * Cylinder(50, 16, align=C)
     upper = lambda V, N: chine_z(V[:, 0]) - V[:, 2]                       # negative above the chine line
-    hatch = lambda V, N: np.where(V[:, 0] > 470, ((V[:, 0] - 470) / 150) ** 2, ((V[:, 0] - 470) / 215) ** 2) + (V[:, 1] / 62) ** 2 - 1.0
+    hatch = lambda V, N: np.where(V[:, 0] > 505, ((V[:, 0] - 505) / 112) ** 2, ((V[:, 0] - 505) / 92) ** 2) + (V[:, 1] / 58) ** 2 - 1.0   # ahead of the dorsal fairing
     top = lambda V, N: 20.0 - V[:, 2]
     fus_paint = [([upper], BODY), ([lambda V, N: 618 - V[:, 0]], RADOME), ([hatch, top], GLASS),
                  (band(0, 618, 2.0), LINE), (band(0, 120, 1.6) + [upper], LINE), (band(0, -300, 1.6) + [upper], LINE), (band(0, -520, 26.0) + [upper], SIGNAL)]
