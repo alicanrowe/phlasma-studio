@@ -504,6 +504,12 @@ class Mech:
         return {"pass": bool(ok and not unver), "parts": out, "unverified": unver,
                 "note": "verified means a person checked the part number, size and price at the vendor"}
 
+    def check_constraints(self):
+        """joints are part of every assembly: more than one part and no joints (or a part nothing constrains) fails"""
+        from . import nx
+        js = [{"name": j.name, "kind": j.kind, "parent": j.parent, "child": j.child} for j in self.joints.values()]
+        return nx.check_constraints(list(self.parts), js, getattr(self, "mates", []))
+
     def check_functions(self):
         out, ok = {}, True
         for name, fn in self.functions:
@@ -519,6 +525,8 @@ class Mech:
         """run everything. report['ready'] is True only if every check passes."""
         t0 = time.time()
         rep = {"name": self.name, "parts": len(self.parts), "joints": len(self.joints), "checks": {}}
+        rep["checks"]["constraints"] = self.check_constraints()
+        log("constraints", ok=rep["checks"]["constraints"]["pass"])
         rep["checks"]["mobility"] = self.check_mobility()
         log("mobility", ok=rep["checks"]["mobility"]["pass"])
         sw = self.sweep(n=n, log=lambda *a, **k: log(*a, **k))

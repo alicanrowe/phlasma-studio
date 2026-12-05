@@ -142,7 +142,7 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
 - In the STEP: schema AP242, millimetres, a real assembly tree (one product per part in its own frame, one placed
   instance per use), unique ASCII names, surface colours, material name and density, and user properties (role, process,
   bought-part BOM lines) as STEP properties.
-- In the sidecar only: joints (kind, axis, limits, parent/child, home, mimic), mates, fits, and per-part volume, centroid and bbox
+- In the sidecar only: joints (kind, axis, limits, parent/child, home, mimic), one mate connector pair per joint (`connectors`: frame on the parent, frame on the child, axis, allowed motion, limits), mates, fits, and per-part volume, centroid and bbox
   to compare with what NX reports after import. OpenCascade cannot write kinematics or PMI/GD&T into STEP.
 - `nx_import` reads an assembly from NX or any CAD tool back in (units converted to mm, tree, names, colours, placements).
   User properties round-trip only for files PHLASMA wrote.
@@ -155,6 +155,12 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
 - Findings on the shipped vehicles, all fixed: TERN ducts and WAYFARER pods were invalid solids because the duct profile crossed itself
   (volume a sixth of real), and TERN's V-tail was a zero-volume loft. After the fixes WAYFARER passes every `nx_check` and the judge
   (only `purchasable` stays open on TERN, bought parts unverified by design). TERN's wing still shifts 0.23 % in volume through OpenCascade's STEP.
+
+- Constraints are part of every assembly: `Mech.check` and `nx_check` run a `constraints` check that fails an assembly of more than one
+  part with an empty joint list, or with more than one root (a part nothing constrains floats), or a STEP with no `.nx.json` beside it.
+  Stinger drive (39 parts, 38 joints), WAYFARER (32, 31) and TERN (27, 26) each have one root and pass.
+- TERN's wing moves 0.23 % in volume and 0.6 mm in centroid through OpenCascade's STEP round trip (two end-cap faces re-trim on read;
+  writer precision, read modes, sewing and curve rebuilds were tried and change nothing). The round-trip tolerance is 0.5 % and 1 mm, and the measured worst case is reported, not hidden.
 
 ## Vehicle finish: `surface.py` production kit, `finish.py`, painted renders
 - Shapes: `hull` (chined loft, the chine is a real edge), `pod`, `blade` / `foil_wire` (airfoil sections anywhere in space),

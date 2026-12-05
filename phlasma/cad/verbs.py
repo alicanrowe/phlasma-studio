@@ -296,7 +296,7 @@ def nx_export(job, out, log, **opts):
         name = mm.name
     f = os.path.join(out, f"{name}.step")
     rep = nx.write_assembly(parts, f, name, joints, extra)
-    chk = nx.check_step(f, parts)
+    chk = nx.check_step(f, parts, joints, extra.get("mates", []))
     cf = os.path.join(out, "nx_check.json")
     with open(cf, "w") as fh:
         json.dump(chk, fh, indent=1, default=str)

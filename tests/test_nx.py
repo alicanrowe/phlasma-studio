@@ -99,6 +99,33 @@ def t_duct_housing_is_one_valid_solid_with_sane_volume():
         assert BRepCheck_Analyzer(h.wrapped).IsValid() and len(h.solids()) == 1 and h.volume > 5e5, (fc, h.volume)
 
 
+def t_empty_joint_list_fails_and_floating_part_fails():
+    m = Mech("loose")
+    m.add("a", shape=Box(10, 10, 10), material="steel")
+    m.add("b", shape=Box(10, 10, 10), material="steel")
+    c = m.check_constraints()
+    assert not c["pass"] and "no joints" in c["why"], c
+    d = tempfile.mkdtemp()
+    f, parts, rep = export(m, d)
+    chk = nx.check_step(f, parts, [], [])
+    assert not chk["constraints"]["pass"] and not chk["pass"]
+    m.fixed("ab", "a", "b")
+    assert m.check_constraints()["pass"]
+    m.add("c", shape=Box(5, 5, 5), material="steel")                    # joined to nothing: floats
+    c = m.check_constraints()
+    assert not c["pass"] and "float" in c["why"], c
+
+
+def t_step_without_sidecar_is_unconstrained_and_connectors_are_written():
+    d = tempfile.mkdtemp()
+    f, parts, rep = export(machine(), d)
+    assert nx.check_step(f, parts)["constraints"]["pass"]               # sidecar sits next to the STEP
+    cs = rep["connectors"]
+    assert [c["name"] for c in cs] == ["hinge", "f2", "fp"] and cs[0]["motion"].startswith("rotate") and cs[0]["limits"] == [-90.0, 90.0]
+    os.remove(os.path.splitext(f)[0] + ".nx.json")
+    assert not nx.check_step(f)["constraints"]["pass"]
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):
