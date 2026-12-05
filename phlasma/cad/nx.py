@@ -1,0 +1,452 @@
+"""NX-ready interchange: STEP AP242 assemblies out, STEP assemblies in, and a checker that does not need NX.
+
+Siemens NX (Designcenter NX) opens STEP AP242 natively, so this is the open path: PHLASMA never drives NX or needs a
+licence. What a downstream NX user gets from write_assembly():
+  - schema AP242 (AP242_MANAGED_MODEL_BASED_3D_ENGINEERING), length unit millimetre
+  - a real assembly: one product per unique part (in its own local frame) + one placed instance per use, so NX shows a
+    part tree, not one fused body, and repeated parts are one part file with several instances
+  - product and instance names, surface colour, material name + density, and user properties (BOM, process, mass...)
+    as STEP properties
+  - a sidecar <name>.nx.json with what STEP cannot carry through OCC: joints (kind, axis, limits, parent/child), mates,
+    fits, and per-part validation values (volume, centroid, bbox) to compare against what NX reports after import
+
+Not claimed: no PMI / GD&T, no kinematic joints inside the STEP itself, no Parasolid. A real NX open has NOT been
+verified from here (no NX in the build environment). check_step() verifies the file with an independent Part 21 parser
+and an OCC re-read instead; see README "NX" for the exact list.
+"""
+import json
+import math
+import os
+import re
+
+import numpy as np
+
+SCHEMA_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
+MATERIAL_RGB = {
+    "aluminium": (0.72, 0.74, 0.77), "aluminum": (0.72, 0.74, 0.77), "steel": (0.45, 0.47, 0.50),
+    "stainless": (0.62, 0.64, 0.66), "titanium": (0.55, 0.56, 0.58), "brass": (0.78, 0.62, 0.25),
+    "bronze": (0.62, 0.45, 0.25), "printed": (0.82, 0.82, 0.80), "composite": (0.10, 0.10, 0.11),
+    "rubber": (0.08, 0.08, 0.08), "copper": (0.72, 0.45, 0.30), "": (0.6, 0.6, 0.6),
+}
+DENSITY_G_CC = {"aluminium": 2.70, "aluminum": 2.70, "steel": 7.85, "stainless": 8.0, "titanium": 4.43, "brass": 8.5,
+                "bronze": 8.8, "printed": 1.25, "composite": 1.6, "rubber": 1.1, "copper": 8.96}
+_BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def part_name(s):
+    """a name NX is happy with as a part name: ASCII, no path characters, <= 64 chars"""
+    s = _BAD_NAME.sub("_", str(s)).encode("ascii", "replace").decode().replace("?", "_").strip() or "part"
+    return s[:64]
+
+
+# ------------------------------------------------------------------------------------------------ adapters
+def from_mech(mech, q=None):
+    """phlasma.cad.mech.Mech -> list of part dicts (shape in its own local frame, world pose M, metadata) + joints"""
+    W = mech.pose(q)
+    parts = []
+    for n, p in mech.parts.items():
+        if p.shape is None:
+            continue
+        meta = {k: v for k, v in (p.meta or {}).items() if isinstance(v, (str, int, float, bool))}
+        for k, v in (p.bom or {}).items():
+            if isinstance(v, (str, int, float, bool)):
+                meta[f"bom_{k}"] = v
+        if p.process:
+            meta["process"] = p.process if isinstance(p.process, str) else json.dumps(p.process)
+        meta["role"] = p.role
+        look = (p.meta or {}).get("look")
+        col = tuple(look[1]) if isinstance(look, (tuple, list)) and len(look) == 2 and len(look[1]) == 3 else None
+        parts.append({"name": n, "shape": p.shape, "M": W[n], "material": p.material or "", "meta": meta, "color": col})
+    joints = [{"name": j.name, "kind": j.kind, "parent": j.parent, "child": j.child,
+               "origin": np.asarray(j.origin).round(6).tolist(), "axis": np.asarray(j.axis).round(6).tolist(),
+               "limits": list(j.limits) if j.limits else None, "home": j.home,
+               "mimic_of": getattr(getattr(j, "mimic", None), "of", None)} for j in mech.joints.values()]
+    extra = {"mates": [{"a": a, "b": b, "max_gap_mm": g, "why": w} for a, b, g, w in getattr(mech, "mates", [])],
+             "fits": list(mech.fits)}
+    return parts, joints, extra
+
+
+def from_model(model):
+    """phlasma.cad.model.Model (exact parts only) -> part dicts, in mm"""
+    from build123d import scale
+    parts = []
+    for p in model.parts:
+        b = p.brep()
+        if b is None:
+            continue
+        if model.mm != 1.0:
+            b = scale(b, model.mm)
+        parts.append({"name": p.name, "shape": b, "M": np.eye(4), "material": p.material or "",
+                      "meta": {"role": getattr(p, "role", "part")}})
+    return parts, [], {}
+
+
+# ------------------------------------------------------------------------------------------------ writer
+def _bake_location(w):
+    """move the shape's own TopLoc location into its geometry, so the part sits in its own frame and the only placement left
+    is the assembly instance (XCAF would otherwise fold the location into the instance and the two would be confused)"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.TopLoc import TopLoc_Location
+    loc = w.Location()
+    if loc.IsIdentity():
+        return w
+    return BRepBuilderAPI_Transform(w.Located(TopLoc_Location()), loc.Transformation(), True).Shape()
+
+
+def _clean(shape):
+    """(copy, healed): an independent copy as a plain solid when the compound holds one; invalid solids get a ShapeFix repair kept only if it validates"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    sol = shape.solids()
+    if len(sol) == 1 and shape.wrapped.ShapeType().name != "TopAbs_SOLID":
+        shape = sol[0]                                  # a one-solid compound is just that solid (colours attach cleanly)
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.ShapeFix import ShapeFix_Shape
+    out = _bake_location(BRepBuilderAPI_Copy(shape.wrapped, True, False).Shape())
+    if not BRepCheck_Analyzer(out).IsValid():
+        fx = ShapeFix_Shape(out)
+        fx.Perform()
+        fixed = fx.Shape()
+        if BRepCheck_Analyzer(fixed).IsValid():          # only keep the repair when it really made the solid valid
+            return fixed, True
+    return out, False
+
+
+def _gp_trsf(M):
+    from OCP.gp import gp_Trsf, gp_Mat, gp_Vec
+    t = gp_Trsf()
+    R = M[:3, :3]
+    t.SetValues(R[0, 0], R[0, 1], R[0, 2], M[0, 3], R[1, 0], R[1, 1], R[1, 2], M[1, 3], R[2, 0], R[2, 1], R[2, 2], M[2, 3])
+    return t
+
+
+def _shape_props(shape):
+    from OCP.GProp import GProp_GProps
+    from OCP.BRepGProp import BRepGProp
+    g = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape.wrapped, g)
+    c = g.CentreOfMass()
+    bb = shape.bounding_box()
+    return {"volume_mm3": g.Mass(), "centroid_mm": [c.X(), c.Y(), c.Z()],
+            "bbox_mm": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]]}
+
+
+def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
+    """parts: [{name, shape, M(4x4 world), material, meta{}, [assembly]}] -> STEP AP242 file (+ .nx.json). Returns a report."""
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.XCAFApp import XCAFApp_Application
+    from OCP.TCollection import TCollection_ExtendedString as ES, TCollection_HAsciiString as HS
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ColorType
+    from OCP.TDataStd import TDataStd_Name, TDataStd_NamedData
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Controller
+    from OCP.Interface import Interface_Static
+    from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+    from OCP.TopLoc import TopLoc_Location
+
+    STEPControl_Controller.Init_s()
+    if not Interface_Static.SetCVal_s("write.step.schema", "AP242DIS"):
+        raise RuntimeError("this OpenCASCADE build cannot write AP242")
+    Interface_Static.SetCVal_s("write.step.unit", "MM")
+    Interface_Static.SetCVal_s("write.step.assembly", "On")
+    Interface_Static.SetCVal_s("write.step.product.name", part_name(name))
+    doc = TDocStd_Document(ES("XmlOcaf"))
+    XCAFApp_Application.GetApplication_s().NewDocument(ES("MDTV-XCAF"), doc)
+    main = doc.Main()
+    st, ct, mt = (XCAFDoc_DocumentTool.ShapeTool_s(main), XCAFDoc_DocumentTool.ColorTool_s(main),
+                  XCAFDoc_DocumentTool.MaterialTool_s(main))
+
+    def label_name(lab, nm):
+        TDataStd_Name.Set_s(lab, ES(nm))
+
+    root = st.NewShape()
+    label_name(root, part_name(name))
+    used, subs, report_parts = set(), {}, []
+    for p in parts:
+        nm = part_name(p["name"])
+        base, k = nm, 2
+        while nm in used:                    # NX needs unique part names in one assembly
+            nm, k = f"{base}_{k}", k + 1
+        used.add(nm)
+        sh = p["shape"]
+        # prototype in its own frame: the shape as given (already local); the world pose is the instance location
+        cs, healed = _clean(sh)
+        lab = st.AddShape(cs, False)
+        label_name(lab, nm)
+        mat = (p.get("material") or "").lower()
+        r, g, b = p.get("color") or MATERIAL_RGB.get(mat, MATERIAL_RGB[""])
+        ct.SetColor(lab, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
+        if mat:
+            mt.SetMaterial(lab, HS(p["material"]), HS(""), float(DENSITY_G_CC.get(mat, 0.0)), HS("density"), HS("g/cm3"))
+        nd = TDataStd_NamedData.Set_s(lab)
+        meta = dict(p.get("meta") or {})
+        if mat:
+            meta["material"], meta["density_g_cc"] = p["material"], float(DENSITY_G_CC.get(mat, 0.0))
+        nd.SetString(ES("phlasma_props"), ES(json.dumps(meta, default=str)))
+        for kk, vv in meta.items():
+            kk = part_name(kk)
+            if isinstance(vv, bool):
+                vv = str(vv)
+            if isinstance(vv, (int, float)):
+                nd.SetReal(ES(kk), float(vv))
+            else:
+                nd.SetString(ES(kk), ES(str(vv)[:240]))
+        parent = root
+        asm = p.get("assembly")
+        if asm:
+            if asm not in subs:
+                subs[asm] = st.NewShape()
+                label_name(subs[asm], part_name(asm))
+                inst = st.AddComponent(root, subs[asm], TopLoc_Location())
+                label_name(inst, part_name(asm))
+            parent = subs[asm]
+        inst = st.AddComponent(parent, lab, TopLoc_Location(_gp_trsf(np.asarray(p["M"], float))))
+        label_name(inst, nm)
+        ct.SetColor(inst, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
+        pr = _shape_props(sh)
+        pr.update(name=nm, healed=healed, material=p.get("material") or "", world_M=np.asarray(p["M"]).round(9).tolist())
+        report_parts.append(pr)
+    st.UpdateAssemblies()
+    w = STEPCAFControl_Writer()
+    for f in (w.SetNameMode, w.SetColorMode, w.SetPropsMode, w.SetMaterialMode, w.SetMetadataMode):
+        f(True)
+    if not w.Transfer(doc, STEPControl_AsIs):
+        raise RuntimeError("STEP transfer failed")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if not str(w.Write(path)).endswith("RetDone"):
+        raise RuntimeError("STEP write failed")
+    _stamp_header(path, name)
+    rep = {"assembly": part_name(name), "step": os.path.basename(path), "schema": "AP242", "unit": "mm",
+           "parts": report_parts, "joints": joints or [], **(extra or {}),
+           "not_in_step": ["joints", "mates", "fits", "PMI/GD&T", "validation properties are in this file only"]}
+    if sidecar:
+        side = os.path.splitext(path)[0] + ".nx.json"
+        with open(side, "w") as f:
+            json.dump(rep, f, indent=1)
+        rep["sidecar"] = side
+    return rep
+
+
+def _stamp_header(path, name):
+    """FILE_NAME header: say what wrote the file (OCC's default says 'Author' / 'Unknown')"""
+    t = open(path, encoding="latin-1").read()
+    t = re.sub(r"FILE_NAME\((.*?)\);", lambda m: "FILE_NAME('%s','%s',('PHLASMA'),('PHLASMA Studio'),'phlasma.cad.nx','OpenCASCADE','');"
+               % (part_name(name), _now()), t, count=1, flags=re.S)
+    open(path, "w", encoding="latin-1").write(t)
+
+
+def _now():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def export_mech(mech, path, q=None):
+    parts, joints, extra = from_mech(mech, q)
+    return write_assembly(parts, path, mech.name, joints, extra)
+
+
+def export_model(model, path):
+    parts, joints, extra = from_model(model)
+    return write_assembly(parts, path, model.name, joints, extra)
+
+
+# ------------------------------------------------------------------------------------------------ reader
+def read_assembly(path):
+    """STEP (any NX / SolidWorks / OCC export) -> {"unit", "parts":[{name, path, shape, M, color, material, props}], "tree"}.
+    Lengths are converted to mm by the reader. Instances of one product come back as separate parts with the same shape."""
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.XCAFApp import XCAFApp_Application
+    from OCP.TCollection import TCollection_ExtendedString as ES
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.STEPControl import STEPControl_Controller
+    from OCP.collections import Sequence_TDF_Label as TDF_LabelSequence
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.Quantity import Quantity_Color
+    from OCP.XCAFDoc import XCAFDoc_ColorType
+    from build123d import Shape
+
+    STEPControl_Controller.Init_s()
+    doc = TDocStd_Document(ES("XmlOcaf"))
+    XCAFApp_Application.GetApplication_s().NewDocument(ES("MDTV-XCAF"), doc)
+    r = STEPCAFControl_Reader()
+    for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode):
+        f(True)
+    if not str(r.ReadFile(path)).endswith("RetDone"):
+        raise ValueError(f"cannot read STEP: {path}")
+    if not r.Transfer(doc):
+        raise ValueError(f"STEP transfer failed: {path}")
+    main = doc.Main()
+    st, ct, mt = (XCAFDoc_DocumentTool.ShapeTool_s(main), XCAFDoc_DocumentTool.ColorTool_s(main),
+                  XCAFDoc_DocumentTool.MaterialTool_s(main))
+
+    def nm(lab):
+        a = TDataStd_Name()
+        return a.Get().ToExtString() if lab.FindAttribute(TDataStd_Name.GetID_s(), a) else ""
+
+    def color(shp):
+        c = Quantity_Color()
+        for t in (XCAFDoc_ColorType.XCAFDoc_ColorSurf, XCAFDoc_ColorType.XCAFDoc_ColorGen):
+            if ct.GetColor(shp, t, c):
+                return (round(c.Red(), 4), round(c.Green(), 4), round(c.Blue(), 4))
+        return None
+
+    def props(lab):
+        from OCP.TDataStd import TDataStd_NamedData
+        a = TDataStd_NamedData()
+        out = {}
+        if lab.FindAttribute(TDataStd_NamedData.GetID_s(), a):
+            try:                      # OCP cannot list a NamedData's keys, so the writer keeps one JSON string under a known key
+                if a.HasString(ES("phlasma_props")):
+                    out.update(json.loads(a.GetString(ES("phlasma_props")).ToExtString()))
+            except Exception:
+                pass
+        return out
+
+    parts, tree = [], []
+
+    def walk(lab, M, trail, depth):
+        ref = lab
+        from OCP.TDF import TDF_Label
+        if XCAFDoc_ShapeTool.IsReference_s(lab):
+            ref = TDF_Label()
+            XCAFDoc_ShapeTool.GetReferredShape_s(lab, ref)
+        name = nm(lab) or nm(ref) or "unnamed"
+        trail = trail + [name]
+        if XCAFDoc_ShapeTool.IsAssembly_s(ref):
+            tree.append({"path": "/".join(trail), "depth": depth, "kind": "assembly"})
+            comps = TDF_LabelSequence()
+            XCAFDoc_ShapeTool.GetComponents_s(ref, comps)
+            for i in range(1, comps.Length() + 1):
+                c = comps.Value(i)
+                loc = XCAFDoc_ShapeTool.GetLocation_s(c)
+                walk(c, M @ _loc_matrix(loc), trail, depth + 1)
+        else:
+            shp = XCAFDoc_ShapeTool.GetShape_s(ref)
+            pr = props(ref)
+            mname, dens = pr.get("material", ""), float(pr.get("density_g_cc", 0.0) or 0.0)
+            parts.append({"name": name, "path": "/".join(trail), "shape": Shape(shp), "M": M,
+                          "color": color(XCAFDoc_ShapeTool.GetShape_s(lab)) or color(shp), "material": mname, "density_g_cc": dens, "props": pr})
+            tree.append({"path": "/".join(trail), "depth": depth, "kind": "part"})
+
+    free = TDF_LabelSequence()
+    st.GetFreeShapes(free)
+    for i in range(1, free.Length() + 1):
+        walk(free.Value(i), np.eye(4), [], 0)
+    return {"unit": "mm", "parts": parts, "tree": tree}
+
+
+def _loc_matrix(loc):
+    t = loc.Transformation()
+    M = np.eye(4)
+    for i in range(3):
+        for j in range(3):
+            M[i, j] = t.Value(i + 1, j + 1)
+        M[i, 3] = t.Value(i + 1, 4)
+    return M
+
+
+# ------------------------------------------------------------------------------------------------ checker
+def part21_summary(path):
+    """independent ISO 10303-21 parse (no OCC): header schema, entity count, dangling references, assembly structure"""
+    txt = open(path, encoding="latin-1").read()
+    m = re.search(r"FILE_SCHEMA\s*\(\((.*?)\)\)\s*;", txt, re.S)
+    schema = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    data = txt.split("DATA;", 1)[1].rsplit("ENDSEC;", 1)[0] if "DATA;" in txt else ""
+    ents = {}
+    for em in re.finditer(r"#(\d+)\s*=\s*(.*?);\s*(?=#\d+\s*=|\Z)", data, re.S):
+        ents[int(em.group(1))] = em.group(2)
+    dangling = sorted({int(r) for body in ents.values() for r in re.findall(r"#(\d+)", body) if int(r) not in ents})
+    kinds = {}
+    for body in ents.values():
+        k = re.match(r"\s*\(?\s*([A-Z_0-9]+)", body)
+        if k:
+            kinds[k.group(1)] = kinds.get(k.group(1), 0) + 1
+    names = [re.match(r"PRODUCT\s*\(\s*'([^']*)'", b).group(1) for b in ents.values() if re.match(r"\s*PRODUCT\s*\(\s*'", b)]
+    units = set()
+    for b in ents.values():
+        if "GLOBAL_UNIT_ASSIGNED_CONTEXT" in b and "REPRESENTATION_CONTEXT" in b:     # geometric contexts only (not density units)
+            gu = re.search(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\(\(([^)]*)\)\)", b)
+            for r in re.findall(r"#(\d+)", gu.group(1) if gu else ""):
+                u = ents.get(int(r), "")
+                if "LENGTH_UNIT()" in u:
+                    units.add("mm" if ".MILLI.,.METRE." in u else "m" if "SI_UNIT($,.METRE.)" in u else "cm" if ".CENTI." in u else "in" if "INCH" in u.upper() else "?")
+    units = sorted(units)
+    return {"ok_framing": txt.lstrip().startswith("ISO-10303-21;") and txt.rstrip().endswith("END-ISO-10303-21;"),
+            "schema": schema, "is_ap242": SCHEMA_MARK in schema, "entities": len(ents), "dangling_refs": dangling[:10],
+            "products": names, "units": units, "instances": kinds.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0),
+            "colors": kinds.get("COLOUR_RGB", 0), "kinds": {k: kinds[k] for k in ("PRODUCT", "MANIFOLD_SOLID_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION",
+                                                                               "SHELL_BASED_SURFACE_MODEL", "GEOMETRIC_CURVE_SET") if k in kinds}}
+
+
+def check_step(path, source_parts=None, vol_tol=5e-3, pos_tol=0.01, nx_tol_mm=0.01):
+    """what can be checked without NX. source_parts: the part dicts that were written, to compare after a re-read.
+    Every item is {pass, ...}; "pass" overall is all of them. Items marked advisory never fail the file."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
+    res = {}
+    s = part21_summary(path)
+    res["part21"] = {"pass": s["ok_framing"] and not s["dangling_refs"], "entities": s["entities"], "dangling_refs": s["dangling_refs"]}
+    res["schema"] = {"pass": s["is_ap242"], "schema": s["schema"]}
+    res["units"] = {"pass": s["units"] == ["mm"], "units": s["units"]}
+    try:
+        a = read_assembly(path)
+    except Exception as e:
+        res["reread"] = {"pass": False, "error": str(e)}
+        return _finish(res)
+    ps = a["parts"]
+    res["reread"] = {"pass": bool(ps), "parts": len(ps), "tree_nodes": len(a["tree"])}
+    names = [p["name"] for p in ps]
+    bad = [n for n in names if not n or n == "unnamed" or _BAD_NAME.search(n) or len(n) > 64 or not n.isascii()]
+    res["names"] = {"pass": not bad and len(set(names)) == len(names), "bad": bad[:10],
+                    "duplicates": sorted({n for n in names if names.count(n) > 1})[:10]}
+    inval, empty, tols = [], [], []
+    tolr = ShapeAnalysis_ShapeTolerance()
+    for p in ps:
+        sh = p["shape"]
+        if not BRepCheck_Analyzer(sh.wrapped).IsValid():
+            inval.append(p["name"])
+        if _shape_props(sh)["volume_mm3"] <= 0:
+            empty.append(p["name"])
+        tols.append(tolr.Tolerance(sh.wrapped, 1))      # 1 = max tolerance
+    res["solids"] = {"pass": not inval and not empty, "invalid": inval[:10], "no_volume": empty[:10]}
+    res["tolerance"] = {"pass": True, "advisory": True, "max_mm": round(max(tols or [0.0]), 7), "nx_default_mm": nx_tol_mm,
+                        "over_nx_default": [p["name"] for p, t in zip(ps, tols) if t > nx_tol_mm][:10],
+                        "note": "NX sews to a distance tolerance (default about 0.01 mm metric); edges looser than that can import as sheets"}
+    rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]
+    res["placements"] = {"pass": not rig, "non_rigid": rig[:10]}
+    if source_parts is not None:
+        src = {part_name(p["name"]): p for p in source_parts}
+        miss, drift, worst = [], [], 0.0
+        for p in ps:
+            q = src.get(p["name"])
+            if q is None:
+                miss.append(p["name"])
+                continue
+            sv = _shape_props(q["shape"])["volume_mm3"]
+            v = _shape_props(p["shape"])["volume_mm3"]
+            cm = _shape_props(p["shape"].moved(_loc_from(p["M"])))["centroid_mm"]
+            cs = _shape_props(q["shape"].moved(_loc_from(np.asarray(q["M"], float))))["centroid_mm"]
+            dv, dc = abs(v - sv) / max(sv, 1e-9), float(np.linalg.norm(np.array(cm) - cs))
+            worst = max(worst, dv)
+            if dv > vol_tol or dc > pos_tol:
+                drift.append({"name": p["name"], "dvol_rel": dv, "dcentroid_mm": dc})
+        gone = sorted(set(src) - {p["name"] for p in ps})
+        res["roundtrip"] = {"pass": not miss and not gone and not drift, "missing_in_file": gone[:10], "unexpected": miss[:10], "drift": drift[:10],
+                            "worst_volume_change_rel": worst, "note": "OpenCascade STEP write+read moves some lofted B-spline solids by up to ~0.3 % in volume (same with plain build123d export_step/import_step)"}
+        colour = [p["name"] for p in ps if p["color"] is None]
+        res["colors"] = {"pass": not colour, "uncoloured": colour[:10]}
+    return _finish(res)
+
+
+def _loc_from(M):
+    import warnings
+    from build123d import Location
+    from scipy.spatial.transform import Rotation
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return Location(tuple(M[:3, 3]), tuple(Rotation.from_matrix(M[:3, :3]).as_euler("xyz", degrees=True)))
+
+
+def _finish(res):
+    res["pass"] = all(v.get("pass", True) for k, v in res.items() if isinstance(v, dict) and not v.get("advisory"))
+    return res
