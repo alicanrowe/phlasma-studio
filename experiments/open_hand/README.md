@@ -52,3 +52,14 @@ Designed XM540 hand (mm): moment arms 7.3 / 6.9, phalanges 55.9 / 50.9, finger w
 Also: the search improves a reference-like geometry (0.72 to 0.99 on the 165 g motor; 0.07 to 0.63 on the 82 g motor), a real design gain. A single-motor hand needs a very small pulley (4 to 5 mm) and about two motor turns of travel, which is an assumption not yet checked against a real build.
 
 Limits: same as above; additionally the motor hold derate (0.5), travel limit (2 turns), the 3 x equal-tension differential with no friction loss, 3-contact power grasp only, and no printed-part strength check. No CAD of this hand was generated yet, so nothing here is printable as is.
+
+### Optimize to margin (second round, same requirement)
+The first round maximised hold success at the full available force. The second round searches with only a fraction of the available tendon force (`MARGIN_F`), so a design that holds there has headroom.
+
+| search force | design | held-out hold at full force | needed tendon force (95 %) / available | drive judge P (99 % bar) | mass |
+|---|---|---|---|---|---|
+| 100 % (round 1) | moment arms 7.3 / 6.9 mm, rp 4.2 mm | 0.99 | 317 / 418 N (1.32x) | 0.886 | 430 g |
+| 55 % | moment arms 8.7 / 8.6 mm, phalanges 59.7 / 51.7, width 19.2, rp 5.1 mm | **1.00** | **244 / 343 N (1.41x)** | **0.939** | 447 g |
+| 40 % | similar | 0.97 | 264 / 348 N (1.32x) | lower | 445 g |
+
+Best design now clears the sim hold at 100 % of held-out cases and the motor judge at P 0.939, which is **still below the 95 % and 99 % bars** (this judge uses the product default 25 % need error, uncalibrated; I did not shrink it to pass). Searching with less force did not help further (40 % is worse), so on this requirement (friction down to 0.4, 4 mm placement error, 40 to 72 mm objects) the plateau is about 1.4x motor margin. To clear the bar: a higher torque or lower-travel pulley (3 turns instead of 2 is an unchecked assumption), a tighter requirement (friction at least 0.5 or a tighter placement error), or a measured need error from a hold test. `own_hand_XM540-W270_margin055.json` is the best design; `..._margin040.json` the negative result.

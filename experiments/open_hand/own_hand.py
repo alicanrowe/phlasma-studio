@@ -24,8 +24,9 @@ def hand(x):
     return _h[key]
 TRAVEL_TURNS = 2.0       # the single motor is multi-turn (XL/XM430 extended-position mode, assumption); pulley turns needed to close all three fingers ~1.2 rad each
 def travel_ok(x): return 3 * (x[0] + x[1]) * 1.2 / x[5] <= TRAVEL_TURNS * 2 * np.pi
-def success(x, motor, seeds, weight=REQ["weight_N"], smooth=False):
-    h = hand(x); F = tendon_force(x, motor)
+MARGIN_F = float(os.environ.get("MARGIN_F", "1.0"))      # optimise-to-margin: search with only this fraction of the available tendon force, so a pass leaves 1/MARGIN_F x headroom
+def success(x, motor, seeds, weight=REQ["weight_N"], smooth=False, f_scale=None):
+    h = hand(x); F = tendon_force(x, motor) * (MARGIN_F if f_scale is None else f_scale)
     rs = [H.rollout(h, lambda o: np.ones(3), F, np.random.default_rng(s), mass=weight / 9.81) for s in seeds]
     ok = float(np.mean([r["ok"] for r in rs]))
     return ok + 0.5 * float(np.mean([np.clip(1 - abs(r["drop"]) / 0.04, 0, 1) for r in rs])) if smooth else ok
@@ -55,7 +56,7 @@ def need_for(x, weight, n=60):
     return hi
 if __name__ == "__main__":
     motor = sys.argv[1]; mu, hist = cem(motor)
-    out = dict(requirement=REQ, motor=motor, design=dict(zip(NAMES, [float(v) for v in mu])), mass_g=round(mass_g(mu, motor), 1), cem=hist,
-               held_out_success_design=held_out(mu, motor), held_out_success_baseline=held_out(BASE, motor), tendon_force_N=round(float(tendon_force(mu, motor)), 1))
+    out = dict(requirement=REQ, motor=motor, margin_f=MARGIN_F, design=dict(zip(NAMES, [float(v) for v in mu])), mass_g=round(mass_g(mu, motor), 1), cem=hist,
+               held_out_success_design=success(mu, motor, [50000 + i for i in range(100)], f_scale=1.0), held_out_success_at_search_force=held_out(mu, motor), held_out_success_baseline=held_out(BASE, motor), tendon_force_N=round(float(tendon_force(mu, motor)), 1))
     out["need_tendon_N_design"] = need_for(mu, REQ["weight_N"]); out["need_tendon_N_baseline"] = need_for(BASE, REQ["weight_N"])
-    json.dump(out, open(f"own_hand_{motor}.json", "w"), indent=1); print(json.dumps({k: v for k, v in out.items() if k != "cem"}, indent=1))
+    json.dump(out, open(f"own_hand_{motor}{"_margin" if MARGIN_F < 1 else ""}.json", "w"), indent=1); print(json.dumps({k: v for k, v in out.items() if k != "cem"}, indent=1))
