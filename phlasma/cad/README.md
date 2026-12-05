@@ -204,5 +204,5 @@ anything rests on an estimate: fan thrust, skin mass and bought parts are listed
 
 A model takes part by providing `from_sentence(sentence, log) -> (mech, requirements, params)` and
 `evidence_requirements(requirements, params, report)`. A model with staged motion can add `run_checks(mech, out, n, log)`.
-Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a laptop-class CPU) and
+Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a cloud CPU, no GPU) and
 `examples/mech/wayfarer.vehicle.job.json` (about 3 minutes).
