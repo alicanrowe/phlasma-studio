@@ -129,8 +129,8 @@ def build(p=None, hi=True):
     V3 = S.Vector
     # ---- fuselage: chined hull, dorsal fairing, gear blisters, antennas, air-data boom, turret collar, nose-gear bay
     hull = fus_fn()
-    for x in (330, -300):
-        hull = hull - S.groove(fus_fn, x, width=1.2, depth=0.6)
+    for x in (618, 120, -300):                                            # panel breaks are cut into the skin, not only painted
+        hull = hull - S.groove(fus_fn, x, width=1.4, depth=0.7)
     hull = hull - Pos(335, 0, -64) * Box(330, 46, 92, align=C)             # nose gear bay
     spine = S.pod([(400, 5, 4, 0, 70), (300, 40, 22, 0, 74), (60, 54, 28, 0, 82), (-240, 42, 24, 0, 82), (-500, 6, 5, 0, 56)], n=2.6)
     blister = [S.pod([(25, 2, 2, sd * 122, -50), (-55, 21, 22, sd * 125, -58), (-145, 31, 30, sd * 128, -64), (-235, 21, 20, sd * 127, -58),
@@ -174,6 +174,13 @@ def build(p=None, hi=True):
         hx, _ = hinge(yy, f)
         lines.append(seg((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
     lines.append(seg((at_span(secs, 172, "x_le"), 172), (at_span(secs, 172, "x_le") - at_span(secs, 172, "chord"), 172)))
+    # the control-surface outlines are real channels in both skins; the paint line sits in the channel
+    cuts = [(hinge(y0 + 6, 0.72), hinge(y1 - 6, 0.72)), (hinge(y2, 0.74), hinge(y0 - 6, 0.74))]
+    for yy, f in ((y0 + 6, 0.72), (y1 - 6, 0.72), (y2, 0.74), (y0 - 6, 0.74)):
+        hx, _ = hinge(yy, f)
+        cuts.append(((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
+    wings = {sd: S.plan_groove(wings[sd], [((a, sd * b), (c, sd * d)) for (a, b), (c, d) in cuts]) for sd in (1, -1)}
+    wR = wings[1]
     under = lambda V, N: N[:, 2] + 0.22                                   # negative where the skin faces down
     wing_paint = [([under], UNDER)] + [(ln, LINE) for ln in lines] + [([lambda V, N: (s_ - 62) - V[:, 1]], SIGNAL)]
     lamps = {sd: S.pod([(xt + 4, 1, 1, sd * (s_ - 14), zt), (xt - 6, 5, 3.4, sd * (s_ - 12), zt), (xt - 26, 6, 4, sd * (s_ - 9), zt + 0.5),

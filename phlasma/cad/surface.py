@@ -158,6 +158,36 @@ def groove(shape_fn, x0, x1=None, width=0.9, depth=0.5, bounds=(-4000, 4000)):
     return cuts
 
 
+def plan_groove(body, segs, width=1.4, depth=0.7, step=45.0, sides=(1, -1)):
+    """panel lines drawn in plan (control-surface outlines, access panels): a shallow channel cut into the skin of a body
+    along each straight segment ((x0, y0), (x1, y1)) seen from above, on the top (1) and bottom (-1) skins. The channel
+    follows the skin: the surface height is probed every `step` mm and a small bar is laid between the probes.
+    Returns the body with the channels cut."""
+    from build123d import Axis, Compound
+    bars = []
+    for (x0, y0), (x1, y1) in segs:
+        n = max(1, int(math.ceil(math.hypot(x1 - x0, y1 - y0) / step)))
+        P = {1: [], -1: []}
+        for i in range(n + 1):
+            x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
+            hits = sorted(pt.Z for pt, _ in body.find_intersection_points(Axis((x, y, -3000), (0, 0, 1))))
+            for sd in sides:
+                P[sd].append(Vector(x, y, hits[-1] if sd > 0 else hits[0]) if hits else None)
+        for sd in sides:
+            for a, b in zip(P[sd], P[sd][1:]):
+                if a is None or b is None:
+                    continue
+                d = b - a
+                L = d.length
+                yaw, pitch = math.degrees(math.atan2(d.Y, d.X)), -math.degrees(math.asin(d.Z / L))
+                mid = (a + b) * 0.5
+                bars.append(Pos(mid.X, mid.Y, mid.Z) * (Rot(0, 0, yaw) * (Rot(0, pitch, 0) * Box(L + width, width, 2 * depth, align=_C))))
+    out = body
+    for k in range(0, len(bars), 12):
+        out = out - Compound(bars[k:k + 12])
+    return out
+
+
 def mirror_y(shape):
     from build123d import mirror
     return mirror(shape, Plane.XZ)
