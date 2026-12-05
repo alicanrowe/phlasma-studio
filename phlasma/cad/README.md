@@ -155,3 +155,17 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
 - Findings on the shipped vehicles, all fixed: TERN ducts and WAYFARER pods were invalid solids because the duct profile crossed itself
   (volume a sixth of real), and TERN's V-tail was a zero-volume loft. After the fixes WAYFARER passes every `nx_check` and the judge
   (only `purchasable` stays open on TERN, bought parts unverified by design). TERN's wing still shifts 0.23 % in volume through OpenCascade's STEP.
+
+## Vehicle finish: `surface.py` production kit, `finish.py`, painted renders
+- Shapes: `hull` (chined loft, the chine is a real edge), `pod`, `blade` / `foil_wire` (airfoil sections anywhere in space),
+  `revolved`, `shroud` and `fan_unit` (airfoil ring, stators, motor pod, trunnion bosses), `rotor`, `wheel`.
+- `finish.add(m, name, [(solid or [solids], finish, paint), ...])` makes one part from several solids, each with its own
+  finish. The judge gets one watertight union (exact mesh booleans), the STEP gets the kernel fuse, the renderer gets the
+  constituents. A finish is (material, linear RGB); materials: paint, gloss, anod, metal, rubber, matte.
+- Paint masks (`band`, `seg`, or any `phi(V, N)`) cut the render mesh cleanly along a line or a side of the skin. Paint
+  changes pixels only: it is not in the judged geometry or the STEP. On TERN and WAYFARER the control-surface outlines,
+  louvres and most panel breaks are paint; only two hull stations are cut grooves.
+- `examples/mech/tern.py` and `wayfarer.py` use the kit. Both pass every judge check except `purchasable` (bought parts
+  unverified by design) and pass `nx_check`. Fan thrust and skin mass are still estimates, nothing here has been built.
+- Lessons that cost time: mesh coarse for the judge before fine for the render (the kernel keeps its finest mesh); loft
+  each mirrored half in place (a mirrored loft drifts through STEP); keep cylinder seams off intersections.
