@@ -44,7 +44,7 @@ else:
     pickle.dump((prep, poses), open(cache, "wb"))
 # name: (mode, azimuth, elevation, look-at in mm, frame height in mm, lens)
 shots = {
-    "hover_a": ("hover", 32.0, 12.0, (0, 0, -60), 980, 70.0),
+    "hover_a": ("hover", 32.0, 12.0, (-40, 0, -60), 1220, 70.0),
     "hover_b": ("hover", -128.0, 16.0, (-60, 0, -60), 1250, 70.0),
     "cruise_a": ("cruise", 36.0, 9.0, (0, 0, 10), 1050, 70.0),
     "cruise_b": ("cruise", -140.0, 20.0, (-60, 0, 0), 1200, 70.0),
