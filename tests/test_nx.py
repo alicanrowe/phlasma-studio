@@ -136,7 +136,7 @@ def t_drawing_sheet_dimensions_holes_and_tbd_tolerances():
     assert r["size_mm"] == [60.0, 30.0, 12.0]
     assert sorted((h["kind"], h["d"], h["len"]) for h in r["holes"]) == [("hole", 6.0, 12.0), ("hole", 8.0, 12.0)], r["holes"]
     svg = open(os.path.join(d, "t.svg")).read()
-    for want in ("60.00 (TBD)", "30.00 (TBD)", "12.00 (TBD)", "NEEDS ENGINEER REVIEW", "FRONT", "TOP", "RIGHT", "ISO", "stroke-dasharray"):
+    for want in ("60.00 +-0.30 (TBD)", "30.00 +-0.20 (TBD)", "12.00 +-0.20 (TBD)", "ISO 2768-m", "NEEDS ENGINEER REVIEW", "FRONT", "TOP", "RIGHT", "ISO", "stroke-dasharray"):
         assert want in svg, want
     doc = ezdxf.readfile(os.path.join(d, "t.dxf"))
     assert {"VISIBLE", "HIDDEN"} <= {l.dxf.name for l in doc.layers}

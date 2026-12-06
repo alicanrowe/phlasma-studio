@@ -17,7 +17,14 @@ VIEWS = {   # name: (viewport origin direction, up)  third angle: top above fron
     "front": ((0, -1, 0), (0, 0, 1)), "top": ((0, 0, 1), (0, 1, 0)), "right": ((1, 0, 0), (0, 0, 1)),
     "iso": ((1, -1, 0.8), (0, 0, 1)),
 }
-NOTE = "TOLERANCES, FITS AND FINISH NOT SET (TBD): NEEDS ENGINEER REVIEW BEFORE ANY USE. NOMINAL DIMENSIONS FROM CAD. NOT A RELEASED DRAWING."
+NOTE = ("TOLERANCES, FITS AND FINISH NOT SET (TBD): NEEDS ENGINEER REVIEW BEFORE ANY USE. NOMINAL DIMENSIONS FROM CAD. NOT A RELEASED DRAWING. "
+        "+- VALUES ARE THE ISO 2768-m GENERAL TOLERANCE SHOWN AS A DEFAULT, NOT ENGINEER-SET.")
+
+
+def _tol(v):
+    from .nx import iso2768_m
+    t = iso2768_m(abs(float(v)))
+    return f" +-{t:.2f}" if t is not None else ""
 
 
 def _safe_analytic():
@@ -197,9 +204,9 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     lab(pos["right"][0], pos["right"][1] - 3, "RIGHT")
     # overall dimensions (nominal, tolerance TBD)
     fx0, fy1 = pos["front"][0], pos["front"][1] + hf * s
-    _dim_h(svg, fx0, fx0 + wf * s, fy1, f"{sx:.2f} (TBD)")
-    _dim_v(svg, pos["front"][1], pos["front"][1] + hf * s, fx0 + wf * s, f"{sz:.2f} (TBD)", off=7)
-    _dim_v(svg, pos["top"][1], pos["top"][1] + ht * s, pos["top"][0] + wt * s, f"{sy:.2f} (TBD)", off=7)
+    _dim_h(svg, fx0, fx0 + wf * s, fy1, f"{sx:.2f}{_tol(sx)} (TBD)")
+    _dim_v(svg, pos["front"][1], pos["front"][1] + hf * s, fx0 + wf * s, f"{sz:.2f}{_tol(sz)} (TBD)", off=7)
+    _dim_v(svg, pos["top"][1], pos["top"][1] + ht * s, pos["top"][0] + wt * s, f"{sy:.2f}{_tol(sy)} (TBD)", off=7)
     # isometric in the top-right free corner, scaled to fit
     vis, hid = proj["iso"]
     bi = extent["iso"]
@@ -218,14 +225,16 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     tx = W - m - 118
     svg.append(f'<text class="k" x="{tx}" y="{ty - 3}">HOLES AND BOSSES (nominal, tolerance TBD)</text>')
     for i, h in enumerate(hs[:9]):
-        svg.append(f'<text class="t" x="{tx}" y="{ty + 3.4 * i:.1f}">{i + 1}  {h["kind"]:<4} dia {h["d"]:.2f}  len {h["len"]:.2f}  at {h["at"][0]:.1f},{h["at"][1]:.1f},{h["at"][2]:.1f}</text>')
+        svg.append(f'<text class="t" x="{tx}" y="{ty + 3.4 * i:.1f}">{i + 1}  {h["kind"]:<4} dia {h["d"]:.2f}{_tol(h["d"])}  len {h["len"]:.2f}  at {h["at"][0]:.1f},{h["at"][1]:.1f},{h["at"][2]:.1f}</text>')
     if len(hs) > 9:
         svg.append(f'<text class="t" x="{tx}" y="{ty + 3.4 * 9:.1f}">... {len(hs) - 9} more in the sidecar JSON</text>')
     # title block + warning
     svg.append(f'<text class="k" x="{m + 4}" y="{H - m - 18}">{_esc(title)}   scale {_scale_txt(s)}   units mm   third angle   sheet {size}</text>')
     if info:
         svg.append(f'<text class="t" x="{m + 4}" y="{H - m - 13}">{_esc(info)}</text>')
-    svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 6}">{NOTE}</text>')
+    n1, n2 = NOTE.split("+- VALUES")
+    svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 7.5}">{n1.strip()}</text>')
+    svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 3}">+- VALUES{n2}</text>')
     svg.append("</svg>")
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     open(out_svg, "w").write("\n".join(svg))
