@@ -168,7 +168,18 @@ def _shape_props(shape):
 
 
 
-PMI_NOTE = "NOMINAL FROM CAD. TOLERANCE TBD. ENGINEER REVIEW REQUIRED"
+PMI_NOTE = "NOMINAL FROM CAD. TOLERANCE TBD: ISO 2768-m GENERAL TOLERANCE SHOWN AS A DEFAULT, NOT ENGINEER-SET. ENGINEER REVIEW REQUIRED"
+NEEDS_ENGINEER = ["datums", "GD&T zones (position, flatness, runout)", "fits and tolerance classes for mating parts", "surface finish"]
+# ISO 2768-1 class m, permissible deviation for linear sizes (mm): (over, up to, +-)
+ISO2768_M = [(0.5, 3, 0.1), (3, 6, 0.1), (6, 30, 0.2), (30, 120, 0.3), (120, 400, 0.5), (400, 1000, 0.8), (1000, 2000, 1.2), (2000, 4000, 2.0)]
+
+
+def iso2768_m(size_mm):
+    """general linear tolerance (+-mm) for a nominal size under ISO 2768-m; None outside 0.5 to 4000 mm"""
+    for lo, hi, t in ISO2768_M:
+        if lo <= size_mm <= hi:
+            return t
+    return None
 
 
 def pmi_candidates(shape, limit=24):
@@ -205,6 +216,10 @@ def _add_pmi(st, dt, lab, shape):
         obj = X.XCAFDimTolObjects_DimensionObject()
         obj.SetType(X.XCAFDimTolObjects_DimensionType.XCAFDimTolObjects_DimensionType_Size_Diameter)
         obj.SetValue(float(val))
+        tol = iso2768_m(val)
+        if tol is not None:
+            obj.SetUpperTolValue(tol)
+            obj.SetLowerTolValue(tol)
         obj.AddDescription(HS(PMI_NOTE), HS("note"))
         seq = Seq()
         seq.Append(sub)
@@ -212,7 +227,7 @@ def _add_pmi(st, dt, lab, shape):
         XCAFDoc_Dimension.Set_s(dl).SetObject(obj)
         dt.SetDimension(seq, Seq(), dl)
         if True:
-            out.append({"kind": kind, "value_mm": val, "note": PMI_NOTE})
+            out.append({"kind": kind, "value_mm": val, "tol_pm_mm": tol, "tol_source": "ISO 2768-m default" if tol is not None else None, "note": PMI_NOTE})
     return out
 
 
@@ -306,7 +321,7 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
     rep = {"assembly": part_name(name), "step": os.path.basename(path), "schema": "AP242", "unit": "mm",
            "parts": report_parts, "joints": joints or [], "connectors": connectors(joints or []), **(extra or {}),
            "constraints": check_constraints([r["name"] for r in report_parts], joints or [], (extra or {}).get("mates", [])),
-           "not_in_step": ["joints", "connectors", "mates", "fits", "GD&T tolerance zones and datums", "dimension tolerances (the semantic size dimensions carry nominal values only)", "validation properties are in this file only"]}
+           "needs_engineer": NEEDS_ENGINEER, "not_in_step": ["joints", "connectors", "mates", "fits", "GD&T tolerance zones and datums", "engineer-set tolerances (the size dimensions carry the ISO 2768-m default only)", "validation properties are in this file only"]}
     if sidecar:
         side = os.path.splitext(path)[0] + ".nx.json"
         with open(side, "w") as f:
@@ -431,7 +446,8 @@ def read_assembly(path):
             if True:
                 o = XCAFDoc_Dimension.Set_s(labs.Value(i)).GetObject()
                 desc = [o.GetDescription(j).ToCString() for j in range(o.NbDescriptions())] if o.HasDescriptions() else []
-                pmi.append({"type": str(o.GetType()).rsplit("_", 1)[-1], "value_mm": round(float(o.GetValue()), 4), "descriptions": desc})
+                pmi.append({"type": str(o.GetType()).rsplit("_", 1)[-1], "value_mm": round(float(o.GetValue()), 4), "upper_tol_mm": round(float(o.GetUpperTolValue()), 4),
+                            "lower_tol_mm": round(float(o.GetLowerTolValue()), 4), "descriptions": desc})
     except Exception as e:                       # PMI is a bonus on read; never fail the geometry for it
         pmi = [{"error": str(e)}]
     return {"unit": "mm", "parts": parts, "tree": tree, "pmi": pmi}
@@ -525,7 +541,9 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
     untbd = [d for d in pm if not any("TBD" in x for x in d.get("descriptions", []))]
     geo = sorted({v for q in ps for _, _, v in pmi_candidates(q["shape"], limit=10 ** 6)})
     stale = [d["value_mm"] for d in pm if "value_mm" in d and not any(abs(d["value_mm"] - g) < 5e-3 for g in geo)]
-    res["pmi"] = {"pass": (wrote is None or len(pm) == wrote) and not untbd and not stale, "read": len(pm), "written": wrote, "without_tbd_note": len(untbd),
+    wrong_tol = [d["value_mm"] for d in pm if "upper_tol_mm" in d and iso2768_m(d["value_mm"]) is not None
+                 and (abs(d["upper_tol_mm"] - iso2768_m(d["value_mm"])) > 1e-3 or abs(d["lower_tol_mm"] - iso2768_m(d["value_mm"])) > 1e-3)]
+    res["pmi"] = {"pass": (wrote is None or len(pm) == wrote) and not untbd and not stale and not wrong_tol, "tolerance_not_default": wrong_tol[:10], "read": len(pm), "written": wrote, "without_tbd_note": len(untbd),
                   "not_in_geometry": stale[:10],
                   "note": "semantic size dimensions only, values nominal, tolerance TBD; GD&T zones and datums are not written; a real NX read of this PMI is unverified"}
     rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]

@@ -520,8 +520,11 @@ def sheetmetal(job, out, log, **opts):
         for k, v in ck.items():
             checks[f"{name}.{k}"] = v
             log("sheetmetal_check", "info" if v["pass"] else "warn", name=f"{name}.{k}", ok=v["pass"])
-        rows.append({"name": name, **rep, "volume_mm3": round(folded.volume, 1), "solids": len(folded.solids())})
-        outs[name] = {"flat_dxf": f"{name}_flat.dxf", "flat_svg": f"{name}_flat.svg", "step": f"{name}.step", "drawing": f"{name}_drawing.svg"}
+        hist = SM.history(sp)
+        with open(os.path.join(out, f"{name}_history.json"), "w") as fh:
+            json.dump(hist, fh, indent=1)
+        rows.append({"name": name, "features": len(hist["features"]), **rep, "volume_mm3": round(folded.volume, 1), "solids": len(folded.solids())})
+        outs[name] = {"flat_dxf": f"{name}_flat.dxf", "flat_svg": f"{name}_flat.svg", "step": f"{name}.step", "drawing": f"{name}_drawing.svg", "history": f"{name}_history.json"}
     f = os.path.join(out, "sheetmetal.json")
     with open(f, "w") as fh:
         json.dump({"parts": rows, "files": outs}, fh, indent=1)

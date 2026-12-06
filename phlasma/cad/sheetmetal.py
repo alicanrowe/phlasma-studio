@@ -287,3 +287,47 @@ def checks(spec):
     out["hems"] = {"pass": not hem, "rule": "hem return length >= 4 t; open hem gap >= t", "short": hem}
     out["advisory"] = {"pass": True, "note": "rules of thumb only; K-factor, radii, tooling and tolerances need the manufacturer's review"}
     return out
+
+
+def history(spec):
+    """the part as an ordered feature list, the way a sheet metal package keeps it: base flange, then (bend + flange) pairs, then reliefs and
+    cutouts. replay(history(spec)) gives the same spec back, so the list is a true parametric record and not a log."""
+    t = float(spec["t"])
+    ws, segs, bends = widths(spec), list(spec["segments"]), [_bend(b, t) for b in spec.get("bends", [])]
+    feats = [{"n": 1, "op": "base_flange", "t": t, "material": spec.get("material", "TBD"), "k": float(spec.get("k", 0.4)), "length": float(segs[0]),
+              "width": ws[0]}]
+    for i, b in enumerate(spec.get("bends", [])):
+        bb = {"op": "hem" if b.get("hem") else "bend", **({"hem": b["hem"], **({"gap": b["gap"]} if "gap" in b else {})} if b.get("hem")
+                                                           else {"angle": float(b["angle"]), "r": float(b["r"]), "dir": b.get("dir", "up")}),
+              **({"k": b["k"]} if "k" in b else {})}
+        feats.append({"n": len(feats) + 1, **bb})
+        feats.append({"n": len(feats) + 1, "op": "flange", "length": float(segs[i + 1]), "width": ws[i + 1]})
+    if "relief" in spec:
+        feats.append({"n": len(feats) + 1, "op": "relief", "depth": float(spec["relief"])})
+    for c in spec.get("cutouts", []):
+        feats.append({"n": len(feats) + 1, "op": "hole" if "d" in c else "slot", **{k: c[k] for k in ("seg", "x", "y", "d", "w", "h") if k in c}})
+    return {"name": spec.get("name", "part"), "features": feats,
+            "note": "feature order is the build order; reliefs and hems are simplified (see sheetmetal.py); K-factor and radii need maker review"}
+
+
+def replay(hist):
+    """spec from a history()"""
+    f = hist["features"]
+    base = f[0]
+    spec = {"name": hist.get("name", "part"), "t": base["t"], "material": base["material"], "k": base["k"], "w": base["width"],
+            "segments": [base["length"]], "widths": [base["width"]], "bends": [], "cutouts": []}
+    for x in f[1:]:
+        if x["op"] in ("bend", "hem"):
+            b = ({"hem": x["hem"], **({"gap": x["gap"]} if "gap" in x else {})} if x["op"] == "hem" else {"angle": x["angle"], "r": x["r"], "dir": x["dir"]})
+            if "k" in x:
+                b["k"] = x["k"]
+            spec["bends"].append(b)
+        elif x["op"] == "flange":
+            spec["segments"].append(x["length"])
+            spec["widths"].append(x["width"])
+        elif x["op"] == "relief":
+            spec["relief"] = x["depth"]
+        elif x["op"] in ("hole", "slot"):
+            spec["cutouts"].append({k: x[k] for k in ("seg", "x", "y", "d", "w", "h") if k in x})
+    spec["w"] = max(spec["widths"])
+    return spec
