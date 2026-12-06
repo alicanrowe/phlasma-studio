@@ -245,6 +245,12 @@ def t_pmi_diameters_roundtrip_with_tbd_tolerance():
         assert sorted(x["value_mm"] for x in back) == [5.0, 8.0] and all("TBD" in x["descriptions"][0] for x in back)
         ck = nx.check_step(f)
         assert ck["pmi"]["pass"] and ck["units"]["pass"] and ck["pmi"]["read"] == 2
+        assert ck["pmi"]["not_in_geometry"] == []
+        bent = os.path.join(d, "stale.step")       # planted: a dimension that no longer matches the geometry
+        t8 = re.sub(r"(MEASURE_REPRESENTATION_ITEM\([^;]*?LENGTH_MEASURE\()8\.?0*(\))", r"\g<1>9.\2", txt, count=1, flags=re.S)
+        assert t8 != txt
+        open(bent, "w").write(t8)
+        assert not nx.check_step(bent)["pmi"]["pass"] and nx.check_step(bent)["pmi"]["not_in_geometry"] == [9.0]
         off = nx.write_assembly([{"name": "plate", "shape": sh, "M": np.eye(4), "pmi": False}], os.path.join(d, "b.step"), "asm")
         assert off["parts"][0]["pmi"] == []
 

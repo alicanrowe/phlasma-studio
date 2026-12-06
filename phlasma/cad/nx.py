@@ -523,7 +523,10 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
             wrote = None
     pm = a.get("pmi", [])
     untbd = [d for d in pm if not any("TBD" in x for x in d.get("descriptions", []))]
-    res["pmi"] = {"pass": (wrote is None or len(pm) == wrote) and not untbd, "read": len(pm), "written": wrote, "without_tbd_note": len(untbd),
+    geo = sorted({v for q in ps for _, _, v in pmi_candidates(q["shape"], limit=10 ** 6)})
+    stale = [d["value_mm"] for d in pm if "value_mm" in d and not any(abs(d["value_mm"] - g) < 5e-3 for g in geo)]
+    res["pmi"] = {"pass": (wrote is None or len(pm) == wrote) and not untbd and not stale, "read": len(pm), "written": wrote, "without_tbd_note": len(untbd),
+                  "not_in_geometry": stale[:10],
                   "note": "semantic size dimensions only, values nominal, tolerance TBD; GD&T zones and datums are not written; a real NX read of this PMI is unverified"}
     rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]
     res["placements"] = {"pass": not rig, "non_rigid": rig[:10]}
