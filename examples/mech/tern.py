@@ -49,6 +49,10 @@ def read_sentence(text):
     m = re.search(r"fits?\s+(?:in|a)\s+(?:a\s+)?(\d+(?:\.\d+)?)\s*m", t)
     if m:
         r["case_m"] = float(m.group(1))
+    r["cruise_min"] = 20.0                                # stated default: a short survey leg, on top of the hover allowance
+    m = re.search(r"(\d+(?:\.\d+)?)\s*min", t)
+    if m:
+        r["cruise_min"] = float(m.group(1))
     return r
 
 
@@ -62,7 +66,8 @@ def size(req):
     cr = 460.0
     wing_scale = round(max(1.0, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)
     return {"fan_kgf": fan_kgf, "wing_area_m2": area, "semi": semi, "c_root": cr, "payload_kg": req["payload_kg"], "mtow": mtow,
-            "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"]}
+            "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"],
+            "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0)}
 
 
 # ------------------------------------------------------------------------------------------------ geometry
@@ -374,6 +379,24 @@ def build(p=None, hi=True):
                                                              "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
     m.expect("hover_endurance", endurance)
 
+    def mission(mm):
+        from phlasma.cad import propulsion
+        tot, _ = mass_cg(mm)
+        pts = [(s["y"], s["chord"]) for s in secs]
+        area = 2 * sum((c0 + c1) / 2 * (y1 - y0) for (y0, c0), (y1, c1) in zip(pts, pts[1:])) * 1e-6
+        mac = area / (2 * (pts[-1][0] - pts[0][0]) * 1e-3)
+        surf = [(SKIN_AREA[k] * 1e-6, mac if k.startswith("wing") else 0.2, 0.125 if k.startswith("wing") else 0.10) for k in SKIN_AREA if k != "fuselage"]
+        fb = mm.parts["fuselage"].mesh.bounds
+        body = [(SKIN_AREA["fuselage"] * 1e-6, float(fb[1][0] - fb[0][0]) * 1e-3, float(fb[1][1] - fb[0][1]) * 1e-3)]
+        rings = [(float(pt.mesh.area) * 1e-6, DUCT_LEN * 1e-3) for n, pt in mm.parts.items() if n.startswith("duct")]
+        v = p.get("cruise_ms", 22.0)
+        cr = propulsion.cruise(tot, v, area, 2 * p["semi"] * 1e-3, surf, body, rings)
+        hp = fans(mm)[1]["conservative"]["hover_power_w"]
+        ms = propulsion.mission(4.0, hp, p.get("cruise_min", 20.0), cr["power_w"], p["batt_kg"])
+        return ms["margin"] >= 1.0, {"cruise": cr, "hover_allowance_min": 4.0, "cruise_minutes_needed": p.get("cruise_min", 20.0), **ms,
+                                     "range_km": round(ms["cruise_minutes_available"] * 60.0 * v / 1000.0, 1), "pack_kg": p["batt_kg"]}
+    m.expect("mission_energy", mission)
+
     def stable(mm):
         # wing planform: mean aerodynamic chord and a.c. at 25 % (fuselage and tail effects nudged in as +4 % chord aft)
         tot, cg = mass_cg(mm)
@@ -475,6 +498,14 @@ def from_sentence(sentence, log=print):
     """the push-button entry: sentence -> requirements -> sized and trimmed design -> the assembly (phlasma cad vehicle)."""
     req = read_sentence(sentence)
     p, m, _ = trim(size(req), log=log)
+    # goal-backwards: the pack is sized from the mission (hover allowance plus the cruise leg), then the design is re-trimmed
+    for _i in range(3):
+        need = m.check_functions()["checks"]["mission_energy"]["pack_kg_needed"] * 1.04
+        log("pack for the mission:", round(need, 2), "kg (has", p["batt_kg"], ")")
+        if abs(need - p["batt_kg"]) < 0.06:
+            break
+        p["batt_kg"] = round(need, 2)
+        p, m, _ = trim(p, log=log)
     return m, req, p
 
 
@@ -507,6 +538,9 @@ def evidence_requirements(req, p, rep):
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
         imp("Pack holds 4 minutes of hover for take-off, transitions and landing (conservative fan efficiency, 80 % of the pack used)", "stated default",
             f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
+        imp(f"Pack carries the hover allowance plus {req['cruise_min']:g} minutes of cruise at {req['min_cruise_ms']:g} m/s (drag build-up, 80 % of the pack used)",
+            "sentence for the speed; the cruise time is the sentence's, or the stated default of 20 minutes", f["mission_energy"]["usable_wh"], f["mission_energy"]["need_wh"], ">=", "Wh"),
+        none("Cruise drag matches a wind-tunnel or flight measurement", "drag is a component build-up with assumed interference and fan efficiency in cruise; nothing has flown"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),

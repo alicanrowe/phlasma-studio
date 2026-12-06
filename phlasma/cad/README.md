@@ -224,3 +224,12 @@ names none).
 an allowance for ribs, spars and joints. Every layup gives a light, nominal and heavy figure from the fibre weight fraction
 (0.60, 0.55, 0.48). TERN and WAYFARER use the nominal figure for their mass and carry the check
 `mass_holds_with_heavy_layup`: the design must stay under its mass limit if the skins come out resin-heavy.
+
+## Cruise drag and mission energy
+
+`propulsion.cruise` builds level-flight drag from the parts (skin friction and form factor for each wing, tail, body and
+duct ring, plus induced drag) and `propulsion.mission` adds a hover allowance to a cruise leg and compares the energy with
+what the pack can give. TERN carries the check `mission_energy`, and its pack is sized backwards from the mission before the
+design is re-trimmed: the sentence's cruise speed, 4 minutes of hover, and the cruise time the sentence names (20 minutes
+when it names none). The drag is a build-up, not a measurement, so the record lists "matches a wind-tunnel or flight
+measurement" as unverified. The TERN run now takes about 27 minutes on a cloud CPU because it re-trims as the pack grows.
