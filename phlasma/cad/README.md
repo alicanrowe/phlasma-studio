@@ -272,7 +272,10 @@ the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_
 ## What a different sentence does today
 
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
-span, chords, pack and trim follow them. The fuselage, fans, motors and gear do not scale yet, so a much lighter aircraft
-does not close: "1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" builds with no clash and passes every check except
-mass (17.12 kg against 15 kg), and the run ends `check_failed` with the record marked `failed`. That is the judge doing its
-job. Scaling the fans and body with the mass limit is the next step for the model.
+span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
+with the thrust the mass limit needs, at the same disc loading. The fuselage, gear and avionics do not scale yet.
+
+"1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" builds with no clash and passes every check except mass: 15.51 kg
+against 15 kg (it was 17.12 kg before the fans scaled). The run ends `check_failed` and the record is marked `failed`, which
+is the judge doing its job. The 20 kg sentence is unchanged by the scaling (19.51 kg, same checks). Scaling the body with
+the payload and pack is the next step.
