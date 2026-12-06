@@ -89,3 +89,19 @@ The reduction study above ignored the cable. Adding it (class estimates: UHMWPE 
 | 3 | 1:1 | 1.40 | 4.2 | 1.13 | 1.000 | 463 |
 
 So the 1.5:1 suggestion above is withdrawn: with a real cable it only reaches 0.91. Simplest passing option: a 2-fall block (cable runs over a pulley on the equalizer slider), no gearbox, 455 g, P 1.000. Cost: 1.86 spool turns (inside the 2-turn travel assumption, thin), cable and pulley friction (0.95 per pulley) are assumed. Nothing built or measured.
+
+## Braided-tendon finger drive: stretch and creep (6 Dec, `tendon_hand.py`, `tendon_compare.py`, `tendon_creep.sealed_record.json`)
+Original model: each finger cable is a MuJoCo spring tendon (pulls, never pushes) from a force-limited spool, with axial stiffness EA/L and log-time creep that lengthens the cable permanently. All cable numbers (EA 28 kN, 0.25 m path, 1150 N break, creep constant 0.02) are class estimates. No vendor figures are used as inputs; claims made by others about braided-tendon hands are unverified and not relied on.
+
+Needed tension for 10 N at 95%, same design and objects (24 episodes per bisection step, so about +/-10%):
+
+| drive | needed tension N | spool travel mm (of 30) |
+|---|---|---|
+| rigid ideal tendon | 238 | 0 |
+| stretch only, current-limited spool | 238 | 4 |
+| stretch + creep, 1 h hold, current-limited | 219 to 241 | 7 to 12 |
+| stretch only, spool locked | 251 | 4 |
+| locked, creep, 1 min hold | 432 | 8 |
+| locked, creep, 1 h hold | none up to 700 | 8 |
+
+A current-limited spool keeps the hold margin of the rigid version and pays in travel; a locked spool loses tension as the cable creeps, so it needs a retension loop or tensioner. The record is sealed (SHA-256, unsigned). Simulation only.
