@@ -83,3 +83,17 @@ MJX has no cylinder-box contact, so the round peg of `peg3d_env.py` cannot be ru
 A non-learned comparator for the 3D round-peg task: the goal is moved on an expanding horizontal spiral (radius ramps to 6 mm, one turn per 160 control steps, starting at the descent), mapped to joint offsets by a Jacobian from finite-difference IK at a nominal hole. It uses no extra sensing and no knowledge of the true hole offset. Radius and period were tuned on separate seeds (12 configurations, 144 episodes each, so tuning noise is about +/-0.04); results are on the held-out seeds 50_000+ (91 valid episodes per design, +/-0.05), the same episodes as `peg3d_eval.json`.
 
 Mean over the 9 designs: plain servo 0.39, **spiral 0.60**, trained policy 0.82. The spiral beats the servo on 8 of 9 designs and ties on the ninth (2 mm clearance, 4 mm chamfer). The trained policy beats the spiral by 15 to 50 points on 8 designs; the exception is 0.3 mm clearance with no chamfer, where the spiral (0.67) beats the trained policy (0.45). So most of the learned policy's gain over the servo is not just "dither", but a hand-designed search recovers about half of it for free, and any Spark-trained policy should be compared with the spiral, not only the servo. Simulation only; the peg is the round cylinder of the CPU task.
+
+## Stress test: shifted conditions (6 Dec, `peg_stress.py`, `peg_stress.json`)
+Same episodes for every controller (1 mm and 0.3 mm clearance, 2 mm chamfer, pooled, about 120 episodes per cell, +/-0.05). The trained policy was trained only at the baseline conditions; the spiral was tuned there too.
+
+| condition | plain servo | spiral | trained policy |
+|---|---|---|---|
+| baseline | 0.36 | 0.62 | 0.84 |
+| hole offset 5 mm (was 3) | 0.18 | 0.51 | 0.65 |
+| wrist calibration 0.03 rad (was 0.015) | 0.36 | 0.58 | 0.78 |
+| sensor noise x3 | 0.36 | 0.54 | 0.77 |
+| motor torque x0.6 | 0.36 | 0.46 | 0.84 |
+| all together | 0.20 | 0.58 | 0.59 |
+
+The trained policy stays ahead of the spiral in every single-factor case, but it loses the most (0.84 to 0.59 when everything shifts) and ties with the spiral there. The spiral degrades gracefully, except under weak motors (0.46). The plain servo's results are identical, episode by episode, under calibration, noise and torque changes: its target integrates the error, which cancels a constant offset (checked: identical per-episode outcomes, not a missing parameter). So a Spark-trained policy should be trained with these conditions randomised wider, and judged on this table, not only on baseline numbers.
