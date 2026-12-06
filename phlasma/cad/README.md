@@ -260,3 +260,22 @@ TERN's wing came out of that check. With the aft fans on tip pods the wing could
 aspect ratio was 4.8 and the lift-to-drag at 22 m/s was 8.2. All four fans now sit inboard on forks (front pair ahead of the
 leading edge, aft pair behind the trailing edge, staggered in span), the wing takes the full width, the aspect ratio is 7.9
 and the lift-to-drag is 10.7, so the pack the mission needs fell from 4.98 kg to 4.31 kg.
+
+## First structural checks
+
+`phlasma/cad/structures.py` holds the hand calculations a stress engineer does first: a cantilevered tube (the fan fork
+prongs, at full thrust with a 1.5 gust factor) and wing-root bending carried by two spar caps (a 3.8 g pull-up), both with
+a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_carry_fan_thrust` and `wing_root_bending`, and
+the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
+"matches a detailed analysis or a static test" as unverified.
+
+## What a different sentence does today
+
+The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
+span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
+with the thrust the mass limit needs, at the same disc loading. The fuselage, gear and avionics do not scale yet.
+
+"1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" builds with no clash and passes every check except mass: 15.51 kg
+against 15 kg (it was 17.12 kg before the fans scaled). The run ends `check_failed` and the record is marked `failed`, which
+is the judge doing its job. The 20 kg sentence is unchanged by the scaling (19.51 kg, same checks). Scaling the body with
+the payload and pack is the next step.

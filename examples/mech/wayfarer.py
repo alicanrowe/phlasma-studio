@@ -28,6 +28,7 @@ G = 9.81
 HIP_X, HIP_Y, THIGH, SHANK, KNEE_OUT, BAR_Y, POD_OUT = 200.0, 175.0, 180.0, 180.0, 50.0, 55.0, 215.0
 PIVOT = 35.0                                            # the pod turns about pins this far from the ring centre, on the inlet side
 R_IN, R_TIRE_IN, R_TIRE = 105.0, 124.0, 152.0
+LANDING_G, LEG_WALL = 3.0, 2.0                          # hard-landing load factor; wall of the printed aluminium leg links, mm
 MOTOR_W = 5000.0                                        # rated electrical power of each fan motor
 PARAMS = {"mtow": 14.0, "fan_kgf": 5.6, "batt_kg": 2.4, "batt_x": 0.0}
 SKIN = 1.6e-6 * 1.4
@@ -258,6 +259,17 @@ def build(p=None):
         return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
 
+    def landing(mm):
+        from phlasma.cad import structures
+        tot, _ = mass_cg(mm)
+        f = tot * 9.80665 * LANDING_G / 2.0                 # a hard landing taken on two wheels
+        # worst case for bending: the leg stretched out level, so the wheel load acts at the full leg length from the hip
+        out = {"thigh": structures.cantilever_tube(f, THIGH + SHANK, 28.0, 18.0, LEG_WALL, load_factor=1.0),
+               "shank": structures.cantilever_tube(f, SHANK, 23.0, 14.0, LEG_WALL, load_factor=1.0)}
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "wheel_force_n": round(f, 1), **out}
+    m.expect("legs_carry_hard_landing", landing)
+
     def endurance(mm):
         r = fans(mm)[1]
         need = p.get("hover_min", 6.0)
@@ -403,6 +415,9 @@ def evidence_requirements(req, p, rep):
         imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
         imp("Still under the mass limit if the shell comes out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
+        imp("Leg links carry a 3 g landing on two wheels with a 1.5 ultimate factor (beam theory, printed aluminium, leg stretched out level)", "PHLASMA structure rule",
+            f["legs_carry_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a detailed analysis or a drop test", "leg links are a hand calculation with a data-sheet allowable; joints, housings and the shell are not analysed and nothing has been dropped"),
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
