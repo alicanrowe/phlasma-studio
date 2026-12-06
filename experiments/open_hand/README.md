@@ -76,3 +76,16 @@ Best design now clears the sim hold at 100 % of held-out cases and the motor jud
 | 2.0 | 2.09 | 1.000 | yes | 507 |
 
 Suggested: 1.5:1 (leaves real margin). Costs: backlash, closing speed lower by 1/N, one more part to build. A smaller spool was not used: it needs a stronger cable and a tighter bend radius, and that limit is not modelled, so shrinking rp would only look better on paper. Simulation and a datasheet only; nothing built or measured.
+
+## Cable and spool sized (5 Dec, `cable_spool.py` / `cable_spool.json`)
+The reduction study above ignored the cable. Adding it (class estimates: UHMWPE break 800 N/mm2 x d2, 30% lost at a 6 d spool bend, safety factor 3, motor current limit set at 1.5 x the need) changes the answer, because the cable diameter sets the smallest spool, and the spool radius sets the motor torque:
+
+| falls | reduction | cable mm | spool radius mm | motor need N.m | P pass | mass g |
+|---|---|---|---|---|---|---|
+| 1 | 1:1 | 2.42 | 7.3 | 5.32 | 0.49 | 447 |
+| 1 | 1.5:1 | 2.42 | 7.3 | 3.94 | 0.91 | 507 |
+| 1 | 2:1 | 2.42 | 7.3 | 2.95 | 0.9988 | 507 |
+| 2 | 1:1 | 1.71 | 5.1 | 1.98 | 1.000 | 455 |
+| 3 | 1:1 | 1.40 | 4.2 | 1.13 | 1.000 | 463 |
+
+So the 1.5:1 suggestion above is withdrawn: with a real cable it only reaches 0.91. Simplest passing option: a 2-fall block (cable runs over a pulley on the equalizer slider), no gearbox, 455 g, P 1.000. Cost: 1.86 spool turns (inside the 2-turn travel assumption, thin), cable and pulley friction (0.95 per pulley) are assumed. Nothing built or measured.

@@ -60,3 +60,5 @@ Limits: simulation only; contact softness, friction 0.3 and the servo gains are 
 
 ## MJX + PPO (ready for the Spark or a 4090)
 `mjx_ppo.py`: the pick-and-hold task in MJX with PPO in plain jax. CPU smoke only (32 envs, 3 iterations, ~3 s per iteration, `mjx_smoke.json`); reward moves slightly, nothing is trained and there is no GPU result. On a GPU: `pip install -U "jax[cuda12]" mujoco-mjx`, then `python mjx_ppo.py --envs 4096 --iters 300 --stall 1.62`. Not yet ported to MJX: the peg tasks (contact and chamfer geometry), the 12 V design needs `--stall 2.94`.
+
+CPU sanity run (60 iterations, 128 envs, 8 minutes, `mjx_cpu_sanity.json`): mean reward -0.31 -> -0.08, mean hold error 0.30 m -> 0.15 m, **0% of episodes within 2 cm**. So the loop learns, the task is not solved; that needs the Spark's scale (thousands of envs, hundreds of iterations).
