@@ -68,7 +68,10 @@ def size(req):
     wing_scale = round(max(0.7, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)   # chords follow the area the stall speed needs
     return {"fan_kgf": fan_kgf, "fan_r": fan_r, "wing_area_m2": area, "semi": semi, "c_root": cr, "payload_kg": req["payload_kg"], "mtow": mtow,
             "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"],
-            "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0)}
+            "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0),
+            # the hull section follows the load it encloses: payload, pack and electronics go with the take-off mass, and a
+            # section that keeps its length holds a volume that goes with its width times its height
+            "body_k": round(min(1.0, max(0.82, math.sqrt(mtow / 20.0))), 3)}
 
 
 # ------------------------------------------------------------------------------------------------ geometry
@@ -89,12 +92,41 @@ def motor_w(p):
     return MOTOR_W * p["fan_kgf"] / 10.0
 GROUND = -305.0
 
-def fus_fn(shrink=0.0):
-    return S.hull(FUS, shrink)
+Z0 = -12.0                                              # the hull section scales about this height, the chine at the wing root
 
 
-def chine_z(x):
-    return np.interp(x, _FX, _FZ)
+def zb(z, k=1.0):
+    return Z0 + (z - Z0) * k
+
+
+def fus_rows(k=1.0):
+    return [(x, hw * k, up * k, dn * k, zb(zc, k)) for x, hw, up, dn, zc in FUS]
+
+
+def fus_fn(shrink=0.0, k=1.0):
+    return S.hull(fus_rows(k), shrink)
+
+
+def chine_z(x, k=1.0):
+    return zb(np.interp(x, _FX, _FZ), k)
+
+
+def planform(secs):
+    """wing area (mm^2, both halves), mean aerodynamic chord and the leading edge at that chord"""
+    pts = [(s["y"], s["x_le"], s["chord"]) for s in secs]
+    A = xm = mac = 0.0
+    for (y0, l0, c0), (y1, l1, c1) in zip(pts, pts[1:]):
+        dy = y1 - y0
+        a = (c0 + c1) / 2 * dy
+        lam = c1 / c0
+        mac += 2 / 3 * c0 * (1 + lam + lam ** 2) / (1 + lam) * a
+        xm += (l0 + (l1 - l0) * (1 + 2 * lam) / (3 * (1 + lam))) * a
+        A += a
+    return 2 * A, mac / A, xm / A
+
+
+TAIL = [(-30, -440, 330, 0.13), (45, -480, 268, 0.105), (360, -648, 126, 0.09)]     # V tail panel: (along the panel, x of the leading edge, chord, thickness)
+TAIL_X = -522.0                                         # the root quarter chord: a scaled tail keeps it, and so keeps its arm
 
 
 def wing_secs(p):
@@ -148,35 +180,39 @@ def build(p=None, hi=True):
     m = Mech("tern-quad-tilt-vtol")
     t = p["skin_mm"]
     V3 = S.Vector
+    ks = p.get("body_k", 1.0)
+    gk = p["mtow"] / 20.0                                  # landing loads go with the weight, and the gear mass with them
+    fus = lambda shrink=0.0: fus_fn(shrink, ks)
+    Zb = lambda z: zb(z, ks)
     # ---- fuselage: chined hull, dorsal fairing, gear blisters, antennas, air-data boom, turret collar, nose-gear bay
-    hull = fus_fn()
+    hull = fus()
     for x in (618, 120, -300):                                            # panel breaks are cut into the skin, not only painted
-        hull = hull - S.groove(fus_fn, x, width=1.4, depth=0.7)
-    hull = hull - Pos(335, 0, -64) * Box(330, 46, 92, align=C)             # nose gear bay
+        hull = hull - S.groove(fus, x, width=1.4, depth=0.7)
+    hull = hull - Pos(335, 0, Zb(-64)) * Box(330, 46, 92, align=C)             # nose gear bay
     # flush screws: a ring round the forward hatch frame and a row each side of the two panel breaks on the back
-    scr = [(505 + (124 if c > 0 else 104) * c, 68 * s_) for c, s_ in ((math.cos(a), math.sin(a)) for a in (math.radians(15 + 30 * i) for i in range(12)))]
-    scr += [(xb + dx, sy * yy) for xb in (120, -300) for dx in (-11, 11) for sy in (1, -1) for yy in (66, 92)]
+    scr = [(505 + (124 if c > 0 else 104) * c, 68 * ks * s_) for c, s_ in ((math.cos(a), math.sin(a)) for a in (math.radians(15 + 30 * i) for i in range(12)))]
+    scr += [(xb + dx, sy * yy * ks) for xb in (120, -300) for dx in (-11, 11) for sy in (1, -1) for yy in (66, 92)]
     hull, screws = S.fasteners(hull, scr, d=5.0)
-    spine = S.pod([(400, 5, 4, 0, 70), (300, 40, 22, 0, 74), (60, 54, 28, 0, 82), (-240, 42, 24, 0, 82), (-500, 6, 5, 0, 56)], n=2.6)
-    blister = [S.pod([(25, 2, 2, sd * 122, -50), (-55, 21, 22, sd * 125, -58), (-145, 31, 30, sd * 128, -64), (-235, 21, 20, sd * 127, -58),
-                      (-315, 2, 2, sd * 125, -50)]) for sd in (1, -1)]
-    ant_top = S.blade([dict(origin=(-30, 0, 100), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=52, thick=0.13),
-                       dict(origin=(-62, 0, 172), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=28, thick=0.13)])
-    ant_bot = S.blade([dict(origin=(170, 0, -60), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=44, thick=0.14),
-                       dict(origin=(150, 0, -108), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=26, thick=0.14)])
-    gnss = Pos(215, 0, 92) * S.revolved([(0.0, 0.0), (24.0, 0.0), (24.0, 0.0), (23.0, 7.0), (15.0, 11.5), (0.0, 13.0)])
-    boom = Pos(752, 0, -14) * (Rot(0, 90, 0) * S.revolved([(0.0, -6.0), (3.4, -6.0), (3.4, -6.0), (3.2, 70.0), (1.8, 84.0), (1.8, 84.0), (1.8, 120.0), (0.0, 122.0)]))
-    collar = Pos(560, 0, -57) * Cylinder(50, 16, align=C)
-    upper = lambda V, N: chine_z(V[:, 0]) - V[:, 2]                       # negative above the chine line
-    hatch = lambda V, N: np.where(V[:, 0] > 505, ((V[:, 0] - 505) / 112) ** 2, ((V[:, 0] - 505) / 92) ** 2) + (V[:, 1] / 58) ** 2 - 1.0   # ahead of the dorsal fairing
-    top = lambda V, N: 20.0 - V[:, 2]
+    spine = S.pod([(x_, a_ * ks, b_ * ks, 0, Zb(z_)) for x_, a_, b_, z_ in ((400, 5, 4, 70), (300, 40, 22, 74), (60, 54, 28, 82), (-240, 42, 24, 82), (-500, 6, 5, 56))], n=2.6)
+    blister = [S.pod([(x_, a_, b_, sd * y_ * ks, Zb(z_)) for x_, a_, b_, y_, z_ in ((25, 2, 2, 122, -50), (-55, 21, 22, 125, -58), (-145, 31, 30, 128, -64),
+                                                                                  (-235, 21, 20, 127, -58), (-315, 2, 2, 125, -50))]) for sd in (1, -1)]
+    ant_top = S.blade([dict(origin=(-30, 0, Zb(100)), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=52, thick=0.13),
+                       dict(origin=(-62, 0, Zb(172)), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=28, thick=0.13)])
+    ant_bot = S.blade([dict(origin=(170, 0, Zb(-60)), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=44, thick=0.14),
+                       dict(origin=(150, 0, Zb(-108)), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0), chord=26, thick=0.14)])
+    gnss = Pos(215, 0, Zb(92)) * S.revolved([(0.0, 0.0), (24.0, 0.0), (24.0, 0.0), (23.0, 7.0), (15.0, 11.5), (0.0, 13.0)])
+    boom = Pos(752, 0, Zb(-14)) * (Rot(0, 90, 0) * S.revolved([(0.0, -6.0), (3.4, -6.0), (3.4, -6.0), (3.2, 70.0), (1.8, 84.0), (1.8, 84.0), (1.8, 120.0), (0.0, 122.0)]))
+    collar = Pos(560, 0, Zb(-57)) * Cylinder(50, 16, align=C)
+    upper = lambda V, N: chine_z(V[:, 0], ks) - V[:, 2]                       # negative above the chine line
+    hatch = lambda V, N: np.where(V[:, 0] > 505, ((V[:, 0] - 505) / 112) ** 2, ((V[:, 0] - 505) / 92) ** 2) + (V[:, 1] / (58 * ks)) ** 2 - 1.0   # ahead of the dorsal fairing
+    top = lambda V, N: Zb(20.0) - V[:, 2]
     fus_paint = [([upper], BODY), ([lambda V, N: 618 - V[:, 0]], RADOME), ([hatch, top], GLASS),
                  (band(0, 618, 2.0), LINE), (band(0, 120, 1.6) + [upper], LINE), (band(0, -300, 1.6) + [upper], LINE), (band(0, -520, 26.0) + [upper], SIGNAL)]
     for xv in (-330, -352, -374, -396):                                   # cooling louvres on the back, aft of the dorsal fairing
-        fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78, lambda V, N: 30 - np.abs(V[:, 1]), lambda V, N: 30.0 - V[:, 2]], LINE))
+        fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78 * ks, lambda V, N: 30 * ks - np.abs(V[:, 1]), lambda V, N: Zb(30.0) - V[:, 2]], LINE))
     add(m, "fuselage", [(hull, UNDER, fus_paint), (screws, ALU), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
                         (ant_top, CARBON), (ant_bot, CARBON), (gnss, ("paint", (0.62, 0.63, 0.62))), (boom, ALU), (collar, ANOD)],
-        material="composite", process="printed", bom={"mass_kg": skin_kg(hull, "fuselage") + 0.25})
+        material="composite", process="printed", bom={"mass_kg": skin_kg(hull, "fuselage") + 0.25 * ks})   # frames, hatch and mounts on top of the skin
     # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
     secs = wing_secs(p)
     s_ = p["semi"]
@@ -277,27 +313,33 @@ def build(p=None, hi=True):
                 bom={"mass_kg": round(sum(pr.area for pr in prongs) * FORK_WALL * 2.7e-6 * 1.25, 3)})   # shell at the fork wall, +25 % for the trunnion bosses and root fittings
         m.fixed(f"arm{k}_mount", wn, f"arm{k}")
         m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
+    # the tail keeps the tail volume of the 20 kg aircraft: its area times its arm follows the wing's area times its mean chord
+    a_w, mac_w, _ = planform(secs)
+    a_0, mac_0, _ = planform(wing_secs(size(read_sentence(""))))
+    tk = round(min(1.15, max(0.75, math.sqrt(a_w * mac_w / (a_0 * mac_0)))), 3)
+    p["tail_k"] = tk
     # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips
     for side, nm in ((1, "R"), (-1, "L")):
         a = math.radians(38.0)
         sd = V3(0, side * math.sin(a), math.cos(a))
         td = V3(0, side * math.cos(a), -math.sin(a))
-        base = V3(0, side * 20, 36)
-        st = [(-30, -440, 330, 0.13), (45, -480, 268, 0.105), (360, -648, 126, 0.09)]
+        base = V3(0, side * 20 * ks, Zb(36))
+        st = [(s * tk, TAIL_X + (xl - TAIL_X) * tk, ch * tk, th) for s, xl, ch, th in TAIL]
         panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(-1, 0, 0), thick_dir=td, chord=ch, thick=th) for s, xl, ch, th in st])
-        b0, sdn = np.array([0, side * 20, 36.0]), np.array([0, side * math.sin(a), math.cos(a)])
+        b0, sdn = np.array([0, side * 20 * ks, Zb(36.0)]), np.array([0, side * math.sin(a), math.cos(a)])
         along = lambda V, N, b0=b0, sdn=sdn: (V - b0) @ sdn
-        hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [45, 360], [-480 - 0.66 * 268, -648 - 0.66 * 126])
-        tail_paint = [([lambda V, N, f=along: 300.0 - f(V, N)], SIGNAL),
-                      ([lambda V, N, h=hl: h(V, N) - 0.9, lambda V, N, h=hl: -h(V, N) - 0.9, lambda V, N, f=along: 62.0 - f(V, N), lambda V, N, f=along: f(V, N) - 292.0], LINE)]
+        hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [st[1][0], st[2][0]], [st[1][1] - 0.66 * st[1][2], st[2][1] - 0.66 * st[2][2]])
+        tail_paint = [([lambda V, N, f=along: 300.0 * tk - f(V, N)], SIGNAL),
+                      ([lambda V, N, h=hl: h(V, N) - 0.9, lambda V, N, h=hl: -h(V, N) - 0.9, lambda V, N, f=along: 62.0 * tk - f(V, N), lambda V, N, f=along: f(V, N) - 292.0 * tk], LINE)]
         add(m, f"tail{nm}", [(panel, BODY, tail_paint)], tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, f"tail{nm}")})
         m.fixed(f"tail{nm}_mount", "fuselage", f"tail{nm}")
     # ---- landing gear. Mains: a swept composite leaf from a belly blister to a wheel; nose: oleo strut, torque link, fork.
     #      All three hinge about Y and swing aft; the nose leg stows in its bay, the mains lie in the wake of their blisters.
     feet = []
-    Lm, rw = 181.0, 40.0
+    rw = 40.0
+    Lm = Zb(-84.0) - rw - GROUND                          # the leaf reaches from its blister to the ground whatever the hull depth
     for side, nm in ((1, "legMR"), (-1, "legML")):
-        hx, hy, hz = -145.0, side * 128.0, -84.0
+        hx, hy, hz = -145.0, side * 128.0 * ks, Zb(-84.0)
         path = [(0, 0, 6), (-2, side * 26, -50), (-4, side * 62, -115), (-2, side * 84, -Lm + 6)]
         leaf = S.blade([dict(origin=V3(px + ch * 0.5, py, pz), chord_dir=(-1, 0, 0), thick_dir=(0, 1, 0.45 * side), chord=ch, thick=th)
                         for (px, py, pz), ch, th in zip(path, (46, 46, 40, 34), (0.40, 0.34, 0.32, 0.36))])
@@ -306,10 +348,10 @@ def build(p=None, hi=True):
         wh = S.wheel(rw, 26.0)
         wpos = Pos(0, side * 114, -Lm)
         add(m, nm, [(leaf, BODY), (knuckle, ANOD), (axle, ALU), (wpos * wh["tyre"], TYRE), (wpos * wh["hub"], STRUT)], material="aluminium", process="printed",
-            bom={"mass_kg": 0.34})
+            bom={"mass_kg": round(0.34 * gk, 3)})
         m.revolute(nm + "_fold", "fuselage", nm, origin=T(hx, hy, hz), axis=(0, 1, 0), limits=(0.0, 90.0))
         feet.append((hx, hy + side * 114, hz - Lm - rw))
-    hxn, hzn, rn = 470.0, -58.0, 36.0
+    hxn, hzn, rn = 470.0, Zb(-58.0), 36.0
     Ln = hzn - (GROUND + rn)
     upper_t = Pos(0, 0, -45) * Cylinder(11.5, 100, align=C)
     piston = Pos(0, 0, -(95 + Ln - 30) / 2) * Cylinder(7.0, Ln - 30 - 85, align=C)
@@ -322,7 +364,7 @@ def build(p=None, hi=True):
     wposn = Pos(-6, 0, -Ln)
     add(m, "legN", [(upper_t, STRUT), (piston, ("metal", (0.86, 0.87, 0.89))), (crown, STRUT), (fork, STRUT), (axle, ALU), (link, ANOD),
                     (wposn * whn["tyre"], TYRE), (wposn * whn["hub"], STRUT), (Rot(90, 0, 0) * Cylinder(11, 36, align=C), ANOD)],
-        material="aluminium", process="printed", bom={"mass_kg": 0.24})
+        material="aluminium", process="printed", bom={"mass_kg": round(0.24 * gk, 3)})
     m.revolute("legN_fold", "fuselage", "legN", origin=T(hxn, 0, hzn), axis=(0, 1, 0), limits=(0.0, 90.0))
     feet.append((hxn - 6, 0.0, GROUND))
     p["_feet"] = feet
@@ -333,12 +375,13 @@ def build(p=None, hi=True):
     glass = Pos(30, 0, 4) * (Rot(0, 90, 0) * Cylinder(20.5, 26, align=C)) + Pos(33, 0, -24) * (Rot(0, 90, 0) * Cylinder(7, 20, align=C))
     add(m, "sensor", [(yoke, ANOD), (ball, ("paint", (0.11, 0.115, 0.125))), (bezel, ANOD), (glass, GLASS)], material="steel", role="bought",
         bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
-    m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, -119), axis=(0, 0, 1))
-    m.add("battery", shape=Pos(-10.0, 0, -4) * Box(260, 120, 86, align=C), material="steel", role="bought",
+    m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, Zb(-57) - 62.0), axis=(0, 0, 1))
+    m.add("battery", shape=Pos(-10.0, 0, Zb(-4)) * Box(260, 120 * ks, 86 * ks, align=C), material="steel", role="bought",
           bom=bom("12S 20 Ah Li-ion pack", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"]))
     m.fixed("battery_mount", "fuselage", "battery")
-    m.add("avionics", shape=Pos(270, 0, 30) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
-          bom=bom("Flight controller, GNSS, radio, ESCs", "Cube Orange+ / Holybro class", 1100.0, mass_kg=0.7))
+    m.add("avionics", shape=Pos(270, 0, Zb(30)) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
+          bom=bom("Flight controller, GNSS, radio, ESCs", "Cube Orange+ / Holybro class", 1100.0,
+                  mass_kg=round(0.35 + 0.35 * p["fan_kgf"] / 10.0, 3)))   # half is the flight computer and radios, half the four ESCs, which go with fan power
     m.fixed("avionics_mount", "fuselage", "avionics")
     for a, b in [("fuselage", "wingR"), ("fuselage", "wingL"), ("fuselage", "tailR"), ("fuselage", "tailL"), ("tailR", "tailL"),
                  ("fuselage", "battery"), ("fuselage", "avionics"), ("fuselage", "sensor")]:

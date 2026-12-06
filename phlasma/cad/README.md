@@ -273,12 +273,16 @@ the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_
 
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
 span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
-with the thrust the mass limit needs, at the same disc loading. The fuselage, gear and avionics do not scale yet.
+with the thrust the mass limit needs, at the same disc loading. The body follows too: the hull section (width and depth, at
+the same length) goes with the square root of the mass limit, down to 0.82 of the 20 kg section, and everything mounted on
+it moves with it; the V tail keeps the 20 kg aircraft's tail volume (area times arm over wing area times mean chord); gear
+mass goes with the weight and the speed controllers' share of the electronics with fan power.
 
-"1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" builds with no clash and passes every check except mass: 15.51 kg
-against 15 kg (it was 17.12 kg before the fans scaled). The run ends `check_failed` and the record is marked `failed`, which
-is the judge doing its job. The 20 kg sentence is unchanged by the scaling (19.51 kg, same checks). Scaling the body with
-the payload and pack is the next step.
-When the mass limit is missed, the mass check also says what limit the layout would meet (`closes_at_kg`, the mass with
-resin-heavy skins, given only while the fans still lift 1.8 times that weight), and the failed requirement carries it: for
-the 15 kg sentence above, 15.9 kg.
+"1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" (`examples/mech/tern.small.vehicle.job.json`) now passes every
+check: 14.41 kg, 14.69 kg with resin-heavy skins, pack 3.19 kg, L/D 9.9, no clash in any pose, NX hand-off clean. It was
+17.12 kg before the fans scaled and 15.51 kg before the body did. The 20 kg sentence is unchanged (19.51 kg, same checks).
+
+Not scaled, and not judged: the gear mass is a ratio, not a landing-load calculation; the tail has no stability check of
+its own beyond the wing's static margin; a mass limit above 20 kg keeps the 20 kg hull. A sentence the layout cannot meet
+still ends `check_failed` with a `failed` record, and the mass check then says what limit the layout would meet
+(`closes_at_kg`, the mass with resin-heavy skins, given only while the fans still lift 1.8 times that weight).
