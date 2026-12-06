@@ -132,6 +132,10 @@ def build(p=None, hi=True):
     for x in (618, 120, -300):                                            # panel breaks are cut into the skin, not only painted
         hull = hull - S.groove(fus_fn, x, width=1.4, depth=0.7)
     hull = hull - Pos(335, 0, -64) * Box(330, 46, 92, align=C)             # nose gear bay
+    # flush screws: a ring round the forward hatch frame and a row each side of the two panel breaks on the back
+    scr = [(505 + (124 if c > 0 else 104) * c, 68 * s_) for c, s_ in ((math.cos(a), math.sin(a)) for a in (math.radians(15 + 30 * i) for i in range(12)))]
+    scr += [(xb + dx, sy * yy) for xb in (120, -300) for dx in (-11, 11) for sy in (1, -1) for yy in (66, 92)]
+    hull, screws = S.fasteners(hull, scr, d=5.0)
     spine = S.pod([(400, 5, 4, 0, 70), (300, 40, 22, 0, 74), (60, 54, 28, 0, 82), (-240, 42, 24, 0, 82), (-500, 6, 5, 0, 56)], n=2.6)
     blister = [S.pod([(25, 2, 2, sd * 122, -50), (-55, 21, 22, sd * 125, -58), (-145, 31, 30, sd * 128, -64), (-235, 21, 20, sd * 127, -58),
                       (-315, 2, 2, sd * 125, -50)]) for sd in (1, -1)]
@@ -149,7 +153,7 @@ def build(p=None, hi=True):
                  (band(0, 618, 2.0), LINE), (band(0, 120, 1.6) + [upper], LINE), (band(0, -300, 1.6) + [upper], LINE), (band(0, -520, 26.0) + [upper], SIGNAL)]
     for xv in (-330, -352, -374, -396):                                   # cooling louvres on the back, aft of the dorsal fairing
         fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78, lambda V, N: 30 - np.abs(V[:, 1]), lambda V, N: 30.0 - V[:, 2]], LINE))
-    add(m, "fuselage", [(hull, UNDER, fus_paint), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
+    add(m, "fuselage", [(hull, UNDER, fus_paint), (screws, ALU), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
                         (ant_top, CARBON), (ant_bot, CARBON), (gnss, ("paint", (0.62, 0.63, 0.62))), (boom, ALU), (collar, ANOD)],
         material="composite", process="printed", bom={"mass_kg": skin_kg(hull, t) + 0.25})
     # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
@@ -435,6 +439,47 @@ def trim(p, iters=8, log=print):
             p["batt_x"], p["wing_dx"] = round(float(nb), 1), round(float(p["wing_dx"] + dw), 1)
             place(m, p)
     return p, m, m.check_functions()["checks"]
+
+
+def from_sentence(sentence, log=print):
+    """the push-button entry: sentence -> requirements -> sized and trimmed design -> the assembly (phlasma cad vehicle)."""
+    req = read_sentence(sentence)
+    p, m, _ = trim(size(req), log=log)
+    return m, req, p
+
+
+def evidence_requirements(req, p, rep):
+    """each requirement the sentence set (and each stated default), tied to the judge number that answers it."""
+    f = rep["checks"]["function"]["checks"]
+    mo, li = rep["checks"]["motion"], rep["checks"]["limits"]
+    src = "design/mech_report.json (mechanism judge, this run)"
+
+    def imp(text, source, value, limit, op, unit):
+        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+
+    def none(text, why):
+        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+    folds = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("leg"))
+    tilts = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("tilt"))
+    rows = [
+        imp(f"Take-off mass stays under {req['mtow_kg']:g} kg with the {req['payload_kg']:g} kg payload aboard", "sentence", f["under_mtow"]["total_kg"], req["mtow_kg"], "<=", "kg"),
+        imp("Hover thrust is at least 1.8 times the weight on four fans", "PHLASMA sizing rule for VTOL", f["hover_thrust_and_trim"]["thrust_to_weight"], f["hover_thrust_and_trim"]["need"], ">=", "T/W"),
+        imp("In hover the centre of mass sits on the thrust centroid", "PHLASMA sizing rule for VTOL", f["hover_thrust_and_trim"]["trim_arm_mm"], f["hover_thrust_and_trim"]["limit_mm"], "<=", "mm"),
+        imp("Statically stable in cruise (static margin at least 0.05 of the mean chord)", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][0], ">=", "MAC"),
+        imp("Static margin no more than 0.22 of the mean chord, so the tail can still trim it", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][1], "<=", "MAC"),
+        imp(f"Wing carries the aircraft below the {req['min_cruise_ms']:g} m/s cruise speed (stall below transition speed)", "sentence", f["stall_below_transition"]["stall_ms"], f["stall_below_transition"]["need_below"], "<=", "m/s"),
+        imp("Stands on its legs without tipping", "PHLASMA ground rule", f["stands_on_legs"]["tip_over_deg"], f["stands_on_legs"]["need_deg"], ">=", "deg"),
+        imp(f"Fits a {req['case_m']:g} m transport case", "sentence, or the stated default of 2.4 m when it names no case", f["fits_transport_case"]["span_mm"], f["fits_transport_case"]["case_mm"], "<=", "mm"),
+        imp("Legs fold for flight through their whole travel without hitting anything", "sentence", folds, 1.0, ">=", "free fraction of travel"),
+        imp("Fans tilt from hover to cruise through their whole travel without hitting anything", "sentence", tilts, 1.0, ">=", "free fraction of travel"),
+        imp(f"No part passes through another in any of {mo['poses']} checked poses", "PHLASMA assembly rule", len(mo["clashes"]), 0.0, "<=", "clashes"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate from disc loading; no vendor curve or bench run is linked"),
+        none("Skin and structure mass matches a weighed build", "skin mass is area times an assumed thickness and density; nothing has been built or weighed"),
+        none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),
+    ]
+    for i, r in enumerate(rows):
+        r["id"] = f"R{i + 1}"
+    return rows
 
 
 if __name__ == "__main__":

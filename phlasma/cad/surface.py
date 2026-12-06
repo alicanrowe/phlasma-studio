@@ -188,6 +188,31 @@ def plan_groove(body, segs, width=1.4, depth=0.7, step=45.0, sides=(1, -1)):
     return out
 
 
+def fasteners(body, pts, d=5.0, sink=0.8, proud=0.5, side=1):
+    """flush screws on a skin: at each plan point (x, y) the skin is probed from above (side 1) or below (-1), a shallow
+    counterbore is cut square to the skin, and a socket-head screw is seated in it. Returns (body with counterbores,
+    [screw heads]). Points that miss the body are skipped."""
+    from build123d import Axis, Compound, RegularPolygon, extrude, Location, Plane
+    heads, bores = [], []
+    for x, y in pts:
+        hits = sorted(body.find_intersection_points(Axis((x, y, -3000), (0, 0, 1))), key=lambda h: h[0].Z)
+        if not hits:
+            continue
+        pt, nrm = hits[-1] if side > 0 else hits[0]
+        nrm = nrm if nrm.Z * side > 0 else nrm * -1.0
+        if abs(nrm.Z) < 0.35:
+            continue
+        loc = Plane(origin=pt, z_dir=nrm).location
+        bores.append(loc * (Pos(0, 0, -sink + 25.0) * Cylinder(d / 2 + 0.7, 50.0, align=_C)))
+        head = Pos(0, 0, (proud - sink - 3.0) / 2) * Cylinder(d / 2, sink + proud + 3.0, align=_C)
+        hexa = Pos(0, 0, proud - 0.9) * extrude(RegularPolygon(d * 0.28, 6), 2.0)
+        heads.append(loc * (head - hexa))
+    out = body
+    for k in range(0, len(bores), 12):
+        out = out - Compound(bores[k:k + 12])
+    return out, heads
+
+
 def mirror_y(shape):
     from build123d import mirror
     return mirror(shape, Plane.XZ)

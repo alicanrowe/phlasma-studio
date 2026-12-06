@@ -196,3 +196,34 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
   unverified by design) and pass `nx_check`. Fan thrust and skin mass are still estimates, nothing here has been built.
 - Lessons that cost time: mesh coarse for the judge before fine for the render (the kernel keeps its finest mesh); loft
   each mirrored half in place (a mirrored loft drifts through STEP); keep cylinder seams off intersections.
+
+## One sentence to a sealed record
+
+`phlasma cad vehicle job.json --out run/` takes a sentence and returns a judged assembly with a sealed evidence record.
+
+```json
+{"model": "tern.py", "sentence": "Design an original quad tilt-duct VTOL survey aircraft that carries a 2 kg camera ball, under 20 kg, cruises faster than 22 m/s, and folds its legs for flight.", "revision": "r2", "signer": "phlasma"}
+```
+
+What happens, in order: the model reads the numbers out of the sentence (anything it does not say is a stated default), sizes
+and trims the design, builds the assembly, and the mechanism judge checks it. The STEP AP242 assembly is written and re-read
+for the NX hand-off check. Each requirement is then tied to the judge number that answers it, and the record is sealed,
+verified and written up.
+
+| In the run folder | What |
+|---|---|
+| `design/design.json` | sentence, requirements, final parameters |
+| `design/mech_report.json` | every judge check with its numbers |
+| `design/<name>.step`, `<name>.nx.json`, `nx_check.json` | the assembly, its joints, and the hand-off check |
+| `seal/sealed_record.json` | the evidence record, hash-sealed over every input file |
+| `verify/verification.json` | the seal and inputs re-checked |
+| `report/report.html` | the record as one offline page |
+
+The run fails if the judge fails (bought parts not yet confirmed at a vendor do not count), if the hand-off check fails, if
+any requirement misses its limit, or if the sealed record is not accepted. A record stays `not_fully_verified` while
+anything rests on an estimate: fan thrust, skin mass and bought parts are listed as unverified, never hidden.
+
+A model takes part by providing `from_sentence(sentence, log) -> (mech, requirements, params)` and
+`evidence_requirements(requirements, params, report)`. A model with staged motion can add `run_checks(mech, out, n, log)`.
+Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a cloud CPU, no GPU) and
+`examples/mech/wayfarer.vehicle.job.json` (about 3 minutes).
