@@ -40,13 +40,14 @@ def make_run(env, policy, with_params=False):
         (d, _, _, _), _ = jax.lax.scan(ctrl_step, (d, ep["q0"], jnp.zeros(4), key), jnp.arange(n_ctrl))
         tp = tip(d); depth = ep["zt"] - tp[2]
         return (depth >= P.DEPTH - 0.001) & (jnp.abs(tp[0] - ep["hx"]) < env.clear + 0.0007) & (jnp.abs(tp[1] - ep["hy"]) < env.clear + 0.0007)
-    return jax.jit(jax.vmap(run, in_axes=(0, 0, None, None))) if not with_params else jax.jit(jax.vmap(jax.vmap(run, in_axes=(0, 0, None, None)), in_axes=(None, None, None, 0)))
+    return jax.jit(jax.vmap(lambda e, k, kp: run(e, k, kp), in_axes=(0, 0, None))) if not with_params else jax.jit(jax.vmap(jax.vmap(run, in_axes=(0, 0, None, None)), in_axes=(None, None, None, 0)))
 
 def mlp_policy(theta, sizes=(21, 32, 4)):
     """residual MLP on top of the plain servo law; theta is one flat vector (so a whole ES population is one vmap)."""
     i = 0; W1 = theta[i:i + sizes[0] * sizes[1]].reshape(sizes[0], sizes[1]); i += sizes[0] * sizes[1]; b1 = theta[i:i + sizes[1]]; i += sizes[1]
     W2 = theta[i:i + sizes[1] * sizes[2]].reshape(sizes[1], sizes[2]); b2 = theta[i:i + sizes[2]]; return W1, b1, W2, b2
 SIG, LR = 0.02, 0.03
+HELD_OUT_N = 512
 N_THETA = 21 * 32 + 32 + 32 * 4 + 4
 def residual(o, theta):
     W1, b1, W2, b2 = mlp_policy(theta); return jnp.clip((o[8:12] - o[12:16]) / 0.02, -1, 1) + jnp.tanh(jnp.tanh(o @ W1 + b1) @ W2 + b2)
@@ -57,7 +58,10 @@ def es_train(clear, chamfer, gens, pop, n_ep, out):
         ep = episodes(env, n_ep, 100_000 + g * n_ep); n = ep["hx"].shape[0]; eps = rng.normal(size=(pop, N_THETA)).astype(np.float32); cand = np.concatenate([theta + SIG * eps, theta - SIG * eps])
         ok = np.array(run(ep, jax.random.split(jax.random.PRNGKey(g), n), A.KP, jnp.array(cand))).mean(1); f = (ok - ok.mean()) / (ok.std() + 1e-8)
         grad = (f[:pop] - f[pop:]) @ eps / (2 * pop * SIG); theta = theta + LR * grad; log.append(dict(gen=g, mean_success=float(ok.mean()), best=float(ok.max()), episodes=n)); print(log[-1], flush=True)
-    np.save(out.replace(".json", ".npy"), theta); json.dump(dict(clear=clear, chamfer=chamfer, log=log, note="smoke run on CPU; not a Spark result"), open(out, "w"), indent=1)
+    ho_ep = episodes(env, HELD_OUT_N, 900_000); nho = ho_ep["hx"].shape[0]; keys = jax.random.split(jax.random.PRNGKey(12345), nho)
+    tr = float(np.array(run(ho_ep, keys, A.KP, jnp.array(theta)[None])).mean()); sv = float(jnp.mean(make_run(env, SERVO)(ho_ep, keys, A.KP)))
+    held = dict(trained=tr, plain_servo=sv, episodes=int(nho)); print("held-out:", held)
+    np.save(out.replace(".json", ".npy"), theta); json.dump(dict(clear=clear, chamfer=chamfer, log=log, held_out=held, note="CPU smoke runs are not Spark results; check device in the mjx_ppo json for GPU runs"), open(out, "w"), indent=1)
 SERVO = lambda o: jnp.clip((o[8:12] - o[12:16]) / 0.02, -1, 1)      # the plain servo baseline of peg3d_eval.py
 if __name__ == "__main__" and "--es" in sys.argv:
     es_train(0.001, 0.002, gens=int(sys.argv[sys.argv.index("--es") + 1]), pop=int(sys.argv[sys.argv.index("--es") + 2]), n_ep=int(sys.argv[sys.argv.index("--es") + 3]), out="mjx_peg_es_smoke.json")
