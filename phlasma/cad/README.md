@@ -205,7 +205,7 @@ anything rests on an estimate: fan thrust, skin mass and bought parts are listed
 A model takes part by providing `from_sentence(sentence, log) -> (mech, requirements, params)` and
 `evidence_requirements(requirements, params, report)`. A model with staged motion can add `run_checks(mech, out, n, log)`.
 Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a cloud CPU, no GPU) and
-`examples/mech/wayfarer.vehicle.job.json` (about 3 minutes).
+`examples/mech/wayfarer.vehicle.job.json` (about 5 minutes; it builds twice, because the pack is sized from the hover time and the design is rebuilt around it).
 
 ## Fan thrust from first principles
 
@@ -214,3 +214,6 @@ momentum theory. `fan_check` gives a conservative and a nominal thrust at rated 
 the pack allows. TERN and WAYFARER both carry the check `fans_deliver_hover_thrust`: the conservative thrust at rated motor
 power must cover the thrust the hover balance counts on. It is physics with a stated band, not a measurement, so the
 records still list "matches the vendor's measured curve" as unverified.
+Hover time is a requirement too: `hover_endurance` checks the conservative hover time against the need, and
+`propulsion.battery_for_hover` sizes the pack backwards from it (WAYFARER reads "N min" from the sentence, 6 minutes when it
+names none).

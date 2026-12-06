@@ -351,6 +351,13 @@ def build(p=None, hi=True):
         return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
 
+    def endurance(mm):
+        r = fans(mm)[1]
+        need = 4.0                                        # stated default: vertical take-off, two transitions and a landing with a reserve
+        return r["conservative"]["hover_minutes"] >= need, {"hover_minutes": r["conservative"]["hover_minutes"], "nominal_minutes": r["nominal"]["hover_minutes"],
+                                                             "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
+    m.expect("hover_endurance", endurance)
+
     def stable(mm):
         # wing planform: mean aerodynamic chord and a.c. at 25 % (fuselage and tail effects nudged in as +4 % chord aft)
         tot, cg = mass_cg(mm)
@@ -482,6 +489,8 @@ def evidence_requirements(req, p, rep):
         imp(f"No part passes through another in any of {mo['poses']} checked poses", "PHLASMA assembly rule", len(mo["clashes"]), 0.0, "<=", "clashes"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
+        imp("Pack holds 4 minutes of hover for take-off, transitions and landing (conservative fan efficiency, 80 % of the pack used)", "stated default",
+            f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         none("Skin and structure mass matches a weighed build", "skin mass is area times an assumed thickness and density; nothing has been built or weighed"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),

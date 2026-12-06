@@ -20,3 +20,10 @@ def test_an_undersized_motor_fails_the_check():
     ok, r = P.fan_check(10.0, 6000, 105, 30, 110, 19.3, 4, 4.0)
     bad, r2 = P.fan_check(10.0, 2500, 105, 30, 110, 19.3, 4, 4.0)
     assert ok and not bad and r["nominal"]["thrust_kgf"] > r["conservative"]["thrust_kgf"]
+
+
+def test_pack_is_sized_backwards_from_the_hover_time():
+    kg = P.battery_for_hover(6.0, 11.3, 4, 101, 30)
+    ok, r = P.fan_check(5.6, 5000, 101, 30, 101, 11.3 + kg, 4, kg)
+    assert 6.0 <= r["conservative"]["hover_minutes"] < 6.6, (kg, r)
+    assert P.battery_for_hover(600.0, 11.3, 4, 101, 30) is None

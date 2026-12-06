@@ -246,6 +246,13 @@ def build(p=None):
         return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
 
+    def endurance(mm):
+        r = fans(mm)[1]
+        need = p.get("hover_min", 6.0)
+        return r["conservative"]["hover_minutes"] >= need, {"hover_minutes": r["conservative"]["hover_minutes"], "nominal_minutes": r["nominal"]["hover_minutes"],
+                                                             "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
+    m.expect("hover_endurance", endurance)
+
     def roll(mm):
         q = MODES["roll"]
         tot, cg = mass_cg(mm, q)
@@ -326,14 +333,27 @@ def read_sentence(text):
     mm = re.search(r"under\s+(\d+(?:\.\d+)?)\s*kg", text.lower())
     if mm:
         r["mtow_kg"] = float(mm.group(1))
+    r["hover_min"] = 6.0                                  # stated default: long enough to fly over an obstacle and land with a reserve
+    mm = re.search(r"(\d+(?:\.\d+)?)\s*min", text.lower())
+    if mm:
+        r["hover_min"] = float(mm.group(1))
     return r
 
 
 def from_sentence(sentence, log=print):
     """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
     req = read_sentence(sentence)
-    p = {**PARAMS, "mtow": req["mtow_kg"]}
-    return build(p), req, p
+    from phlasma.cad import propulsion
+    p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"]}
+    m = build(p)
+    tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
+    # goal-backwards: the pack is sized from the hover time, then the design is rebuilt around it
+    kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, R_IN - 4.0, 30.0)
+    log("pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
+    if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
+        p["batt_kg"] = kg
+        m = build(p)
+    return m, req, p
 
 
 def run_checks(m, out, n=36, log=print):
@@ -372,6 +392,8 @@ def evidence_requirements(req, p, rep):
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
+        imp(f"Holds a hover for at least {req['hover_min']:g} minutes on its pack (conservative fan efficiency, 80 % of the pack used)", "sentence, or the stated default of 6 minutes when it names no time",
+            f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
     ]

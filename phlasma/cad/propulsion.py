@@ -48,3 +48,19 @@ def fan_check(need_kgf, motor_w, r_tip_mm, r_hub_mm, r_exit_mm, mass_kg, fans, b
     out["assumed"] = {"figure_of_merit": [BANDS["conservative"]["fm"], BANDS["nominal"]["fm"]], "motor_and_controller_efficiency": eta,
                       "pack_wh_per_kg": batt_wh_per_kg, "usable_fraction": usable, "air_density": RHO}
     return out["conservative"]["margin"] >= 1.0, out
+
+
+def battery_for_hover(minutes, mass_without_pack_kg, fans, r_tip_mm, r_hub_mm, batt_wh_per_kg=200.0, usable=0.8, eta=0.85, band="conservative", margin=1.03):
+    """goal-backwards: the pack mass that holds a hover for this long. A heavier pack also has to be lifted, so the answer
+    is found by stepping up until the hover time (with a small margin) is met. Returns None when no pack can do it (each
+    added kilogram costs more hover power than the energy it brings)."""
+    A, b = disc_area_m2(r_tip_mm, r_hub_mm), BANDS[band]
+    kg = 0.1
+    while kg < 0.6 * (mass_without_pack_kg + kg) + 50.0:
+        pw = hover_power_w((mass_without_pack_kg + kg) * G / fans, A, b["sigma_cap"], b["fm"], eta) * fans
+        if kg * batt_wh_per_kg * usable / pw * 60.0 >= minutes * margin:
+            return round(kg, 2)
+        kg += 0.05
+        if kg > 3.0 * mass_without_pack_kg:
+            return None
+    return None
