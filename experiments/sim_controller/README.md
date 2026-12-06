@@ -65,3 +65,16 @@ CPU sanity run (60 iterations, 128 envs, 8 minutes, `mjx_cpu_sanity.json`): mean
 
 ### MJX env check and the baseline to beat (6 Dec)
 `mjx_check.py` drives the MJX env with the hand-written integral law (k=0.02): 50% of episodes hold within 2 cm at 7.4 V with payload 0.05 to 0.40 kg, against 48% for the CPU env on the same law, so the MJX env matches (a first version of that check used too high a gain and looked broken; it was the controller, not the env). `mjx_ppo.py --residual` starts PPO from that law. After 40 CPU iterations (128 envs) the deterministic held-out score is **49% trained vs 57% for the plain law** on the same 256 episodes: PPO at CPU scale does not beat the baseline, and plain PPO from scratch reaches 0%. The Spark run is the real test: `python mjx_ppo.py --envs 4096 --iters 300 --residual`; the number to beat is the law's 57%.
+
+## Peg-in-hole in MJX (6 Dec, `mjx_peg.py`)
+MJX has no cylinder-box contact, so the round peg of `peg3d_env.py` cannot be run there. Two substitutes were tried, plain servo policy, same episodes:
+
+| design | original CPU (cylinder) | CPU capsule | CPU square bar | MJX square bar |
+|---|---|---|---|---|
+| 1 mm clear, no chamfer | 0.198 | 0.75 | 0.083 | 0.093 |
+| 1 mm clear, 2 mm chamfer | 0.429 | 0.75 | 0.111 | 0.116 |
+| 2 mm clear, 2 mm chamfer | 0.593 | n/a | 0.306 | 0.372 |
+
+(40 to 43 episodes each, so +/- 0.07.) A capsule's rounded tip inserts far too easily and is not comparable; a square bar is a harder, different task. **MJX matches the CPU engine on the same geometry** (0.093 vs 0.083, 0.116 vs 0.111, 0.372 vs 0.306: close within noise) but the ported task is the square-bar variant, not the round peg, so its numbers must not be compared with the earlier peg results. Episodes are set up on the CPU with the same random draws; physics runs under vmap.
+
+`python mjx_peg.py --es GENS POP EPISODES` runs evolution strategies on it (residual MLP on the servo law). Smoke only: 8 generations, 8 candidates, about 20 episodes each, 30 minutes on 4 CPU cores, no learning visible (success 5 to 21%, noise level). It runs end to end; it is not a trained policy. For the Spark use thousands of episodes and a few hundred candidates.
