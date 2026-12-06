@@ -36,14 +36,14 @@ class THand(H.Hand):
             da = self.m.jnt_dofadr[n(O.mjOBJ_JOINT, f's{i}')]; self.m.dof_solref[da] = [0.004, 1.0]; self.m.dof_solimp[da] = [0.999, 0.9999, 0.001, 0.5, 2.0]     # stiff brake
         self.sq = [self.m.jnt_qposadr[n(O.mjOBJ_JOINT, f"s{i}")] for i in range(3)]
         self.act_sp = [n(O.mjOBJ_ACTUATOR, f"sp{i}") for i in range(3)]; self.act_lift = n(O.mjOBJ_ACTUATOR, "lift_pos")
-def rollout(h, mode, F_N, rng, mass=None, warp=1.0, nominal=False, T_CLOSE=1.2, T_LIFT=0.8, T_HOLD=1.0):
+def rollout(h, mode, F_N, rng, mass=None, warp=1.0, retension_s=None, nominal=False, T_CLOSE=1.2, T_LIFT=0.8, T_HOLD=1.0):
     """F_N: tension cap per finger (N). Same object, friction, placement randomisation and success rule as hand_env.rollout."""
     m, d = h.m, h.d; mujoco.mj_resetData(m, d); DT, SUB = H.DT, H.SUB
     r = 0.03 if nominal else rng.uniform(0.022, 0.036); mass = (rng.uniform(0.05, 0.6) if mass is None else mass); mu = 1.0 if nominal else rng.uniform(0.4, 1.2)
     m.geom_size[h.og] = [r, 0.04, 0]; m.body_mass[h.obj] = mass; m.body_inertia[h.obj] = [mass * (3 * r * r + 0.0064) / 12] * 2 + [mass * r * r / 2]; m.geom_friction[:, 0] = mu
     off = np.zeros(2) if nominal else rng.normal(0, 0.004, 2)
     d.qpos[m.jnt_qposadr[m.body_jntadr[h.obj]]:][:3] = [off[0], off[1], -0.12]; d.qpos[h.lq] = h.tip_off; mujoco.mj_forward(m, d)
-    n = int((T_CLOSE + T_LIFT + T_HOLD) / (DT * SUB)); lift_t0 = int(T_CLOSE / (DT * SUB)); u = 0.0; z = []; creep = np.zeros(3); t_ctrl = DT * SUB
+    n = int((T_CLOSE + T_LIFT + T_HOLD) / (DT * SUB)); lift_t0 = int(T_CLOSE / (DT * SUB)); u = 0.0; z = []; creep = np.zeros(3); t_ctrl = DT * SUB; last_ret = lift_t0 * t_ctrl; ret_left = 0; n_ret = 0
     m.dof_frictionloss[[m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f's{i}')] for i in range(3)]] = 0.0
     m.tendon_lengthspring[:, 0] = 0.0; m.tendon_lengthspring[:, 1] = 1e9; maxs = 0.0
     for k in range(n):
@@ -56,13 +56,19 @@ def rollout(h, mode, F_N, rng, mass=None, warp=1.0, nominal=False, T_CLOSE=1.2, 
                 creep[i] = max(creep[i], new); m.tendon_lengthspring[i, 0] = -creep[i]
         for i in range(3):
             a = h.act_sp[i]
-            if mode == "servo" or (mode == "locked" and k < lift_t0):
+            if mode == "locked" and retension_s and k >= lift_t0:
+                t_now = lift_t0 * t_ctrl + warp * (k - lift_t0) * t_ctrl
+                if i == 0 and ret_left == 0 and t_now - last_ret >= retension_s: ret_left = 3; last_ret = t_now; n_ret += 1
+            retensioning = mode == "locked" and ret_left > 0
+            if mode == "servo" or (mode == "locked" and k < lift_t0) or retensioning:
+                if retensioning: m.dof_frictionloss[m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"s{i}")]] = 0.0
                 m.actuator_forcerange[a] = [-u * F_N, u * F_N]; d.ctrl[a] = S_MAX_M
             else:                                                 # locked: freeze the spool where it is
                 m.actuator_forcerange[a] = [0.0, 0.0]; m.dof_frictionloss[m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"s{i}")]] = BRAKE_N   # brake / non-backdrivable drive
+        if ret_left > 0: ret_left -= 1
         d.ctrl[h.act_lift] = h.tip_off + (0.0 if k < lift_t0 else 0.04 * min(1.0, (k - lift_t0) / (T_LIFT / (DT * SUB))))
         for _ in range(SUB): mujoco.mj_step(m, d)
         if not np.isfinite(d.qpos).all(): return dict(ok=False, drop=1.0)
         maxs = max(maxs, max(d.qpos[q] for q in h.sq)); z.append(d.xpos[h.obj][2] - d.xpos[h.hand][2])
     rel = np.array(z); ok = bool(abs(rel[-1] - rel[lift_t0 - 1]) < 0.012 and d.xpos[h.obj][2] > -0.14)
-    return dict(ok=ok, drop=float(rel[-1] - rel[lift_t0 - 1]), spool_max_mm=maxs * 1000, creep_mm=float(creep.max() * 1000), mass=mass)
+    return dict(ok=ok, drop=float(rel[-1] - rel[lift_t0 - 1]), spool_max_mm=maxs * 1000, creep_mm=float(creep.max() * 1000), retensions=n_ret, mass=mass)

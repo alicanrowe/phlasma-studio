@@ -105,3 +105,6 @@ Needed tension for 10 N at 95%, same design and objects (24 episodes per bisecti
 | locked, creep, 1 h hold | none up to 700 | 8 |
 
 A current-limited spool keeps the hold margin of the rigid version and pays in travel; a locked spool loses tension as the cable creeps, so it needs a retension loop or tensioner. The record is sealed (SHA-256, unsigned). Simulation only.
+
+### Retension schedule (`tendon_hand.py` retension_s, `tendon_retension.py`, `tendon_retension.sealed_record.json`)
+Locked spool, 300 N per finger cap, one real hour of hold, creep constant 0.02 (assumed): no retension 0/24 holds; every 60 min 0/24; every 30 min 0/24; every 15 min 2/24; every 5 min 24/24; every 1 min 24/24. An always-pulling servo spool holds 24/24 at 16 mm of travel. So a locked drive needs a retension about every 5 minutes, or a current-limited spool. Estimates for the creep constant and stiffness; simulation only; sealed unsigned.
