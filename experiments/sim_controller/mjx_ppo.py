@@ -48,15 +48,17 @@ def adam(ps, g, st, lr=3e-4, b1=0.9, b2=0.999):
     ps = jax.tree.map(lambda p, a, b: p - lr * (a / (1 - b1 ** t)) / (jnp.sqrt(b / (1 - b2 ** t)) + 1e-8), ps, m, v); return ps, (m, v, t)
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--envs", type=int, default=64); ap.add_argument("--iters", type=int, default=5); ap.add_argument("--stall", type=float, default=1.62); ap.add_argument("--out", default="mjx_smoke.json")
+    ap = argparse.ArgumentParser(); ap.add_argument("--envs", type=int, default=64); ap.add_argument("--iters", type=int, default=5); ap.add_argument("--stall", type=float, default=1.62); ap.add_argument("--out", default="mjx_smoke.json"); ap.add_argument("--residual", action="store_true", help="policy output is added to the hand-written integral law (k=0.02), so training starts from the known 50% baseline")
     a = ap.parse_args(); env, mx, goals, tcp = make(a.stall); reset, obs, step, n_ctrl = build(env, mx, goals, tcp, a.stall, a.envs); N, T = a.envs, n_ctrl
+    base = (lambda o: jnp.clip(0.02 * o[..., 6:9] / 0.06, -1, 1)) if a.residual else (lambda o: 0.0)
+    mean = lambda Pp, o: base(o) + mlp(Pp, o)
     key = jax.random.PRNGKey(0); pol = mlp_init(key, [15, 64, 64, 3]); val = mlp_init(key, [15, 64, 64, 1]); logstd = jnp.full(3, -1.0); P = (pol, val, logstd)
     z = lambda t: jax.tree.map(jnp.zeros_like, t); st = (z(P), z(P), 0)
     vreset = jax.jit(jax.vmap(reset)); vobs = jax.vmap(obs); vstep = jax.jit(jax.vmap(step))
     def rollout(P, key):
         s = vreset(jax.random.split(key, N)); O, A_, LP, R, V, E = [], [], [], [], [], []
         for t in range(T):
-            o = vobs(s); mu = jax.vmap(lambda x: mlp(P[0], x))(o); key, k = jax.random.split(key); act = mu + jnp.exp(P[2]) * jax.random.normal(k, mu.shape)
+            o = vobs(s); mu = jax.vmap(lambda x: mean(P[0], x))(o); key, k = jax.random.split(key); act = mu + jnp.exp(P[2]) * jax.random.normal(k, mu.shape)
             lp = jnp.sum(-0.5 * ((act - mu) / jnp.exp(P[2])) ** 2 - P[2] - 0.919, -1); v = jax.vmap(lambda x: mlp(P[1], x))(o)[:, 0]
             s, r, e = vstep(s, act); O.append(o); A_.append(act); LP.append(lp); R.append(r); V.append(v); E.append(e)
         return [jnp.stack(x) for x in (O, A_, LP, R, V, E)]
@@ -65,7 +67,7 @@ def main():
         for t in reversed(range(T)): d = R[t] + g * nv[t] - V[t]; last = d + g * l * last; adv.append(last)
         adv = jnp.stack(adv[::-1]); return adv, adv + V
     def loss(P, O, A_, LP, adv, ret):
-        mu = mlp(P[0], O); lp = jnp.sum(-0.5 * ((A_ - mu) / jnp.exp(P[2])) ** 2 - P[2] - 0.919, -1); rt = jnp.exp(lp - LP)
+        mu = mean(P[0], O); lp = jnp.sum(-0.5 * ((A_ - mu) / jnp.exp(P[2])) ** 2 - P[2] - 0.919, -1); rt = jnp.exp(lp - LP)
         pl = -jnp.mean(jnp.minimum(rt * adv, jnp.clip(rt, 0.8, 1.2) * adv)); vl = jnp.mean((mlp(P[1], O)[..., 0] - ret) ** 2); return pl + 0.5 * vl
     upd = jax.jit(lambda P, st, O, A_, LP, adv, ret: (lambda g: adam(P, g, st))(jax.grad(loss)(P, O, A_, LP, adv, ret)))
     log = []; t0 = time.time()
@@ -74,5 +76,14 @@ def main():
         fl = lambda x: x.reshape((-1,) + x.shape[2:])
         for _ in range(4): P, st = upd(P, st, fl(O), fl(A_), fl(LP), fl(adv), fl(ret))
         hold = E[int(0.7 * T):]; row = dict(iter=it, mean_reward=float(R.mean()), hold_ok_frac=float(jnp.mean(jnp.all(hold < 0.02, 0))), mean_hold_err_m=float(hold.mean()), seconds=round(time.time() - t0, 1)); log.append(row); print(row, flush=True)
-    json.dump(dict(device=str(jax.devices()[0]), envs=N, ctrl_steps=T, log=log, note="smoke run: proves the loop, not a trained policy"), open(a.out, "w"), indent=1)
+    # deterministic evaluation on held-out keys: trained policy vs the plain integral law, same episodes
+    def evaluate(act_fn, seed, n=256):
+        s = jax.jit(jax.vmap(reset))(jax.random.split(jax.random.PRNGKey(seed), n)); Es = []
+        for t in range(T):
+            o = vobs(s); s, r, e = vstep(s, jax.vmap(act_fn)(o)); Es.append(e)
+        Es = jnp.stack(Es); return float(jnp.mean(jnp.all(Es[int(0.7 * T):] < 0.02, 0)))
+    law = lambda o: jnp.clip(0.02 * o[6:9] / 0.06, -1, 1)
+    ev = dict(trained=evaluate(lambda o: jnp.clip(mean(P[0], o), -1, 1), 777), integral_law=evaluate(law, 777)); print("held-out (deterministic):", ev)
+    import pickle; pickle.dump(jax.tree.map(np.asarray, P), open(a.out.replace(".json", ".pkl"), "wb"))
+    json.dump(dict(device=str(jax.devices()[0]), envs=N, ctrl_steps=T, residual=a.residual, log=log, held_out=ev, note="CPU run; not a Spark result"), open(a.out, "w"), indent=1)
 if __name__ == "__main__": main()
