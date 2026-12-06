@@ -266,5 +266,5 @@ and the lift-to-drag is 10.7, so the pack the mission needs fell from 4.98 kg to
 `phlasma/cad/structures.py` holds the hand calculations a stress engineer does first: a cantilevered tube (the fan fork
 prongs, at full thrust with a 1.5 gust factor) and wing-root bending carried by two spar caps (a 3.8 g pull-up), both with
 a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_carry_fan_thrust` and `wing_root_bending`, and
-the fork mass now follows its wall thickness. They catch a member that is plainly too small; the record still lists
+the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
 "matches a detailed analysis or a static test" as unverified.
