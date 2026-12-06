@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#090c0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Router">
+<title>PHLASMA Router</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">PHLASMA <span>Router</span></div>
+  <button id="statBtn" class="stat" type="button" aria-label="Usage and spend">SPENT TODAY <b id="statSpent">$0.00</b></button>
+</header>
+
+<main id="thread" aria-live="polite"></main>
+
+<footer class="dock">
+  <details id="adv" class="adv">
+    <summary><span id="preview" class="preview">Auto</span><span class="advlabel">Advanced</span></summary>
+    <div id="chips" class="chips" role="radiogroup" aria-label="Model"></div>
+    <label class="check"><input id="privOn" type="checkbox"> Keep prompts from this device on my own machines</label>
+    <label class="check" id="notesRow"><input id="notesOn" type="checkbox"> Let local models read my notes</label>
+  </details>
+  <form id="composer" class="composer">
+    <button id="menuBtn" class="sq" type="button" aria-label="History and settings">&#9776;</button>
+    <textarea id="prompt" rows="1" placeholder="Prompt" aria-label="Prompt" autocomplete="off"></textarea>
+    <button id="sendBtn" class="send" type="submit">Send</button>
+  </form>
+</footer>
+
+<dialog id="menu" class="sheet" closedby="any">
+  <div class="sheet-head"><span>History</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div class="row3">
+    <button type="button" id="newBtn">New prompt</button>
+    <button type="button" id="settingsBtn">Settings</button>
+    <button type="button" id="savingsBtn">Usage</button>
+  </div>
+  <div id="convs" class="list"></div>
+</dialog>
+
+<dialog id="settings" class="sheet" closedby="any">
+  <div class="sheet-head"><span>Settings</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div class="scroll">
+    <h2>Keys</h2>
+    <p class="hint">Best set on the host: <code>python -m phlasma.router keys set NAME</code> asks at a hidden prompt. Pasting here also works; the key goes straight to the host and is never shown again.</p>
+    <div id="keys"></div>
+    <h2>Your machines</h2>
+    <p class="hint">Address of an OpenAI-compatible server, for example http://tower:11434/v1 for Ollama.</p>
+    <div id="endpoints"></div>
+    <h2>Notes</h2>
+    <p class="hint">Local models can read your notes to answer with project context. The notes are searched on this host, go only to a model on your own machines, and each answer lists the notes it was given. Folders are chosen on the host, not here.</p>
+    <p id="notesStat" class="hint"></p>
+    <button type="button" id="notesReindex">Read the notes again</button>
+    <h2>Spending</h2>
+    <p class="hint">Separately billed models stay off until you switch them on here. Limits are checked on the host before every paid call, and a call that could cost more than the last number asks first.</p>
+    <label class="check"><input id="paidOn" type="checkbox"> Allow paid API calls</label>
+    <div class="grid3">
+      <label>Daily $ <input id="capDay" type="number" inputmode="decimal" step="0.5" min="0"></label>
+      <label>Monthly $ <input id="capMonth" type="number" inputmode="decimal" step="1" min="0"></label>
+      <label>Ask over $ <input id="capAsk" type="number" inputmode="decimal" step="0.05" min="0"></label>
+    </div>
+    <label class="block">Claude API credit included in your plan, $ per month (from the Claude Console; 0 if none) <input id="capCredit" type="number" inputmode="decimal" step="1" min="0"></label>
+    <button type="button" id="saveSpend">Save spending</button>
+    <h2>Routing</h2>
+    <p class="hint">Auto picks the route for every prompt: a calculator for plain sums, your own machines for routine and private work, and your Claude subscription only for harder work while the allowance below has room. Auto never uses a paid model. To pick a model by hand, open Advanced next to the prompt box.</p>
+    <label class="check"><input id="localOnly" type="checkbox"> Local only: nothing leaves my machines</label>
+    <div class="grid2">
+      <label>Claude answers a day <input id="capPlanDay" type="number" inputmode="numeric" step="1" min="0"></label>
+      <label>Claude answers a week <input id="capPlanWeek" type="number" inputmode="numeric" step="1" min="0"></label>
+    </div>
+    <div class="grid2">
+      <label>Medium from <input id="thMedium" type="number" inputmode="numeric" step="1"></label>
+      <label>Hard from <input id="thHard" type="number" inputmode="numeric" step="1"></label>
+    </div>
+    <label class="block">Savings measured against <select id="baseline"></select></label>
+    <button type="button" id="saveRouting">Save routing</button>
+    <details>
+      <summary>All settings (JSON)</summary>
+      <p class="hint">Backends, prices, tier order and every rule. Saved as a whole.</p>
+      <textarea id="cfgJson" spellcheck="false" rows="14"></textarea>
+      <button type="button" id="saveJson">Save JSON</button>
+    </details>
+    <p id="settingsMsg" class="msg" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="savings" class="sheet" closedby="any">
+  <div class="sheet-head"><span>Usage</span><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+  <div id="savingsBody" class="scroll"></div>
+</dialog>
+
+<dialog id="codeDlg" class="sheet" closedby="none">
+  <div class="sheet-head"><span>Access code</span></div>
+  <form id="codeForm" class="scroll">
+    <p class="hint">The router prints an access code when it starts. Enter it once on this device.</p>
+    <input id="codeInput" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <button type="submit">Unlock</button>
+    <p id="codeMsg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<script src="app.js" defer></script>
+</body>
+</html>
