@@ -75,10 +75,12 @@ def build(p=None):
     st = [(300, 4, 4, 4, 0), (268, 62, 28, 24, -2), (140, 126, 50, 42, -4), (-140, 132, 52, 42, -4), (-268, 66, 30, 24, -2), (-300, 4, 4, 4, 0)]
     fn = lambda s=0.0: S.hull(st, s, chine=0.7)
     hull = fn()
-    for x in (0.0,):
-        hull = hull - S.groove(fn, x, width=1.2, depth=0.6)
+    for x in (150.0, -150.0):                                             # panel breaks cut into the skin
+        hull = hull - S.groove(fn, x, width=1.4, depth=0.7)
     hull = hull - Pos(284, 0, 4) * Sphere(27)
     cover = S.pod([(196, 4, 4, 0, 44), (150, 62, 16, 0, 46), (0, 78, 20, 0, 50), (-150, 62, 16, 0, 46), (-196, 4, 4, 0, 44)], n=2.8)
+    cover = S.plan_groove(cover, [((0.0, -70.0), (0.0, 70.0))], sides=(1,))  # the cover's split line, cut in
+    cover, screws = S.fasteners(cover, [(x, sy * (30 if abs(x) > 160 else 56 if abs(x) > 100 else 62)) for x in (165, 120, 40, -40, -120, -165) for sy in (1, -1)], d=5.0)
     shoulders = [S.pod([(sx * 200 + 78, 3, 3, sy * 112, 0), (sx * 200 + 40, 30, 23, sy * 118, 0), (sx * 200, 33, 30, sy * 119, 0), (sx * 200 - 40, 30, 23, sy * 118, 0),
                         (sx * 200 - 78, 3, 3, sy * 112, 0)]) for sx in (1, -1) for sy in (1, -1)]
     upper = lambda V, N: -4.0 - V[:, 2] + 0.0 * V[:, 0]
@@ -86,7 +88,7 @@ def build(p=None):
     body_paint = [([upper], BODY), (visor, GLASS), (band(0, 150, 1.6) + [upper], LINE), (band(0, -150, 1.6) + [upper], LINE),
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
-        + [(sh, BODY) for sh in shoulders],
+        + [(screws, ALU)] + [(sh, BODY) for sh in shoulders],
         material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, tol=0.04, ang=0.1)
     eye = Sphere(25.5)
     lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
@@ -308,6 +310,65 @@ def transitions(m, steps=14):
             qs.append(q)
         runs.append((f"tilt@{mode}", qs))
     return runs
+
+
+def read_sentence(text):
+    """one sentence -> numbers. Only what it says; the rest are stated defaults."""
+    import re
+    r = {"mtow_kg": PARAMS["mtow"], "modes": ["roll", "stand", "fly"]}
+    mm = re.search(r"under\s+(\d+(?:\.\d+)?)\s*kg", text.lower())
+    if mm:
+        r["mtow_kg"] = float(mm.group(1))
+    return r
+
+
+def from_sentence(sentence, log=print):
+    """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
+    req = read_sentence(sentence)
+    p = {**PARAMS, "mtow": req["mtow_kg"]}
+    return build(p), req, p
+
+
+def run_checks(m, out, n=36, log=print):
+    """the judge for a machine that changes mode in a set order: function, the staged motion sweep, and the standing checks."""
+    t0 = time.time()
+    fn = m.check_functions()
+    mo = m.check_motion(m.sweep(runs=transitions(m)))
+    checks = {"constraints": m.check_constraints(), "mobility": m.check_mobility(), "motion": {k: mo[k] for k in ("pass", "poses", "clashes", "too_tight", "closest")},
+              "function": fn, "fits": m.check_fits(), "walls": m.check_walls(), "purchasable": m.check_purchasable()}
+    failed = [k for k, v in checks.items() if not v["pass"]]
+    rep = {"name": m.name, "parts": len(m.parts), "joints": len(m.joints), "checks": checks, "ready": not failed, "failed": failed, "seconds": round(time.time() - t0, 1)}
+    json.dump(rep, open(os.path.join(out, "mech_report.json"), "w"), indent=1, default=float)
+    return rep
+
+
+def evidence_requirements(req, p, rep):
+    f, mo = rep["checks"]["function"]["checks"], rep["checks"]["motion"]
+    src = "design/mech_report.json (mechanism judge, this run)"
+
+    def imp(text, source, value, limit, op, unit):
+        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+
+    def none(text, why):
+        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+    hb, kd = f["fly_hover_balance"], f["knee_drives_hold_weight"]
+    rows = [
+        imp(f"All-up mass stays under {req['mtow_kg']:g} kg", "sentence", f["under_mtow"]["total_kg"], f["under_mtow"]["limit_kg"], "<=", "kg"),
+        imp("Flies: hover thrust is at least 1.6 times the weight", "sentence (flies)", hb["thrust_to_weight"], hb["need"], ">=", "T/W"),
+        imp("Flies: the centre of mass sits on the thrust centroid", "sentence (flies)", hb["cg_offset_from_thrust_centroid_mm"], hb["limit_mm"], "<=", "mm"),
+        imp("Rolls: stable on four wheels", "sentence (rolls)", f["rolls_stable"]["tip_over_deg"], f["rolls_stable"]["need_deg"], ">=", "deg"),
+        imp("Rolls: the body clears the ground", "sentence (rolls)", f["rolls_stable"]["body_clearance_mm"], f["rolls_stable"]["need_mm"], ">=", "mm"),
+        imp("Stands: stable when standing tall", "sentence (stands)", f["stands_stable"]["tip_over_deg"], f["stands_stable"]["need_deg"], ">=", "deg"),
+        imp("Knee drives hold the weight while rolling (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["roll"]["margin_p1"], 1.0, ">=", "x need"),
+        imp("Knee drives hold the weight while standing (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["stand"]["margin_p1"], 1.0, ">=", "x need"),
+        imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
+        none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate; no vendor curve or bench run is linked"),
+        none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
+    ]
+    for i, r in enumerate(rows):
+        r["id"] = f"R{i + 1}"
+    return rows
 
 
 if __name__ == "__main__":
