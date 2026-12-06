@@ -62,9 +62,9 @@ def size(req):
     fan_kgf = round(mtow * 2.0 / 4 * 1.0, 2)             # hover at 2x thrust-to-weight on four fans
     wing_loading = 28.0                                  # kg/m^2: stall near 19 m/s at CL 1.25, under the 21 m/s transition speed
     area = mtow / wing_loading
-    semi = req["case_m"] * 1000 / 2 - 2 * R_OUT - 20.0    # wing plus the tip pods must fit the case
+    semi = req["case_m"] * 1000 / 2 - 15.0                # the wing takes the whole case width: all four fans sit inboard on forks
     cr = 460.0
-    wing_scale = round(max(1.0, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)
+    wing_scale = round(max(0.7, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)   # chords follow the area the stall speed needs
     return {"fan_kgf": fan_kgf, "wing_area_m2": area, "semi": semi, "c_root": cr, "payload_kg": req["payload_kg"], "mtow": mtow,
             "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"],
             "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0)}
@@ -176,7 +176,7 @@ def build(p=None, hi=True):
     wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
     wR = wings[1]
     canoes = {1: [], -1: []}
-    for yy in (0.36 * s_ + 150, 0.80 * s_):
+    for yy in (0.30 * s_, 0.86 * s_):
         xl, zz, ch = at_span(secs, yy, "x_le"), at_span(secs, yy, "z"), at_span(secs, yy, "chord")
         for sd in (1, -1):
             canoes[sd].append(S.pod([(xl - 0.42 * ch, 2, 2, sd * yy, zz - 8), (xl - 0.55 * ch, 7, 10, sd * yy, zz - 13), (xl - 0.80 * ch, 8.5, 12, sd * yy, zz - 12),
@@ -185,15 +185,16 @@ def build(p=None, hi=True):
 
     def hinge(y, f):
         return (at_span(secs, y, "x_le") - f * at_span(secs, y, "chord"), y)
-    y0, y1, y2 = 0.60 * s_, 0.965 * s_, 190.0
-    lines = [seg(hinge(y0 + 6, 0.72), hinge(y1 - 6, 0.72)), seg(hinge(y2, 0.74), hinge(y0 - 6, 0.74))]
-    for yy, f in ((y0 + 6, 0.72), (y1 - 6, 0.72), (y2, 0.74), (y0 - 6, 0.74)):
+    y1, y2 = 0.965 * s_, 190.0
+    ya0, yf1 = 0.56 * s_ + R_OUT + 34.0, 0.56 * s_ - R_OUT - 34.0     # aileron starts outboard of the aft fork, flap ends inboard of it
+    lines = [seg(hinge(ya0, 0.72), hinge(y1 - 6, 0.72)), seg(hinge(y2, 0.74), hinge(yf1, 0.74))]
+    for yy, f in ((ya0, 0.72), (y1 - 6, 0.72), (y2, 0.74), (yf1, 0.74)):
         hx, _ = hinge(yy, f)
         lines.append(seg((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
     lines.append(seg((at_span(secs, 172, "x_le"), 172), (at_span(secs, 172, "x_le") - at_span(secs, 172, "chord"), 172)))
     # the control-surface outlines are real channels in both skins; the paint line sits in the channel
-    cuts = [(hinge(y0 + 6, 0.72), hinge(y1 - 6, 0.72)), (hinge(y2, 0.74), hinge(y0 - 6, 0.74))]
-    for yy, f in ((y0 + 6, 0.72), (y1 - 6, 0.72), (y2, 0.74), (y0 - 6, 0.74)):
+    cuts = [(hinge(ya0, 0.72), hinge(y1 - 6, 0.72)), (hinge(y2, 0.74), hinge(yf1, 0.74))]
+    for yy, f in ((ya0, 0.72), (y1 - 6, 0.72), (y2, 0.74), (yf1, 0.74)):
         hx, _ = hinge(yy, f)
         cuts.append(((hx, yy), (hx - 0.4 * at_span(secs, yy, "chord"), yy)))
     wings = {sd: S.plan_groove(wings[sd], [((a, sd * b), (c, sd * d)) for (a, b), (c, d) in cuts]) for sd in (1, -1)}
@@ -208,23 +209,28 @@ def build(p=None, hi=True):
         subs = [(wings[sd], BODY, wp_)] + [(c, UNDER) for c in canoes[sd]] + [(lamps[sd], ("gloss", (0.02, 0.5, 0.06) if sd > 0 else (0.6, 0.02, 0.02)))]
         w = add(m, n, subs, tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(wings[sd], n)})
         m.fixed(n + "_mount", "fuselage", n)
-    # ---- four tilt fans: inner pair in forks ahead of the wing, outer pair on tip pods
+    # ---- four tilt fans in forks: inner pair ahead of the leading edge, outer pair behind the trailing edge, staggered in span
+    # so the aft fans breathe clean air in cruise and the wing keeps its full span
     pods = {}
-    fu = {k: S.fan_unit(R_IN, DUCT_LEN, hub_r=30.0, boss=b) for k, b in (("in", (1, -1)), ("R", (-1,)), ("L", (1,)))}
+    fu = {"in": S.fan_unit(R_IN, DUCT_LEN, hub_r=30.0, boss=(1, -1))}
     rot = S.rotor(r=R_IN - 4.0)
     out_r = R_OUT
     zlip = fu["in"]["zin"]
-    ys_in, ys_out = 340.0, s_ + out_r + 10.0
+    ys_in, ys_out = 340.0, 0.56 * s_
     xin, zin = x_le_at(secs, ys_in)
-    spots = {"FR": (xin + 172.0, ys_in, zin + 10), "FL": (xin + 172.0, -ys_in, zin + 10),
-             "AR": (xt - 0.42 * ct, ys_out, zt), "AL": (xt - 0.42 * ct, -ys_out, zt)}
+    xo, zo = x_le_at(secs, ys_out)
+    xte = xo - at_span(secs, ys_out, "chord")              # trailing edge at the aft fans' station
+    # the front forks are longer than the aft ones: the thrust centroid has to sit ahead of the wing's quarter chord, where
+    # a stable centre of mass can meet it
+    spots = {"FR": (xin + 272.0, ys_in, zin + 10), "FL": (xin + 272.0, -ys_in, zin + 10),
+             "AR": (xte - 150.0, ys_out, zo + 10), "AL": (xte - 150.0, -ys_out, zo + 10)}
     bore = lambda V, N: (V[:, 0] * N[:, 0] + V[:, 1] * N[:, 1]) / np.maximum(np.hypot(V[:, 0], V[:, 1]), 1e-6) + 0.35
     zexit = fu["in"]["zout"]
     duct_paint = [([bore, lambda V, N: V[:, 2] - (zlip - 30)], UNDER), ([lambda V, N: (zlip - 9.0) - V[:, 2]], ALU),
                   ([lambda V, N: V[:, 2] - (zexit + 24.0)], ("anod", (0.16, 0.15, 0.14))), (band(2, zexit + 24.0, 1.4), LINE), (band(2, -4.0, 7.0) + [lambda V, N: -bore(V, N)], SIGNAL)]
     for k, (x, y, z) in spots.items():
         side = 1 if y > 0 else -1
-        f = fu["in"] if k[0] == "F" else fu["R" if side > 0 else "L"]
+        f = fu["in"]
         d = add(m, f"duct{k}", [(f["shroud"], BODY, duct_paint), (f["pod"], ANOD), (f["vanes"], ANOD), (f["boss"], ANOD)], tol=0.04, ang=0.09,
                 material="aluminium", process="printed", bom={"mass_kg": f["shroud"].area * 1.2 * SKIN})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
@@ -245,11 +251,15 @@ def build(p=None, hi=True):
                 prongs.append(S.pod([(x + 30, 2, 2, side * yo, z), (x + 16, 9, 10, side * yo, z), (x - 6, 12.5, 15, side * yo, z), (x - 70, 11.5, 16, side * yo, (z + zl) / 2 + 2),
                                      (xl - 20, 11, 15, side * yo, zl + 1), (xl - 150, 8, 8, side * yo, zl + 1), (xl - 230, 1.5, 1.5, side * yo, zl)]))
             add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
-        else:                    # tip pod: a small streamlined body on the wing tip that carries the tilt actuator
-            yo = s_ + 1.0
-            tip = S.pod([(xt + 70, 2, 2, side * yo, z), (xt + 30, 12, 12, side * yo, z), (x, 17, 19, side * yo, z), (x - 0.42 * ct, 13, 14, side * yo, z),
-                         (x - 0.42 * ct - 90, 2, 2, side * yo, z + 2)])
-            add(m, f"arm{k}", [(tip, SIGNAL)], material="aluminium", process="printed", bom={"mass_kg": 0.09})
+        else:                    # aft fork: the same two prongs, growing out of the trailing edge
+            prongs = []
+            for yo in (abs(y) - out_r - 13.0, abs(y) + out_r + 13.0):
+                xl, zl = x_le_at(secs, yo)
+                xt_ = xl - at_span(secs, yo, "chord")
+                prongs.append(S.pod([(xt_ + 200, 1.5, 1.5, side * yo, zl), (xt_ + 130, 8, 8, side * yo, zl + 1), (xt_ + 20, 11, 14, side * yo, zl + 1),
+                                     (x + 70, 11.5, 15, side * yo, (z + zl) / 2 + 2), (x + 6, 12.5, 15, side * yo, z), (x - 16, 9, 10, side * yo, z),
+                                     (x - 34, 2, 2, side * yo, z)]))
+            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
         m.fixed(f"arm{k}_mount", wn, f"arm{k}")
         m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
     # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips
@@ -447,7 +457,7 @@ def build(p=None, hi=True):
     m.expect("stands_on_legs", tip)
 
     def span(mm):
-        W = p["semi"] + 2 * out_r + 20
+        W = p["semi"] + 15.0
         return 2 * W <= p["case_m"] * 1000, {"span_mm": round(2 * W, 0), "case_mm": p["case_m"] * 1000}
     m.expect("fits_transport_case", span)
     place(m, p)

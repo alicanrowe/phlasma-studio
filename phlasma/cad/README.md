@@ -255,3 +255,8 @@ what the pack can give. TERN carries the check `mission_energy`, and its pack is
 design is re-trimmed: the sentence's cruise speed, 4 minutes of hover, and the cruise time the sentence names (20 minutes
 when it names none). The drag is a build-up, not a measurement, so the record lists "matches a wind-tunnel or flight
 measurement" as unverified. The TERN run now takes about 27 minutes on a cloud CPU because it re-trims as the pack grows.
+
+TERN's wing came out of that check. With the aft fans on tip pods the wing could only use part of the case width, the
+aspect ratio was 4.8 and the lift-to-drag at 22 m/s was 8.2. All four fans now sit inboard on forks (front pair ahead of the
+leading edge, aft pair behind the trailing edge, staggered in span), the wing takes the full width, the aspect ratio is 7.9
+and the lift-to-drag is 10.7, so the pack the mission needs fell from 4.98 kg to 4.31 kg.
