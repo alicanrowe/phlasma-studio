@@ -260,3 +260,11 @@ TERN's wing came out of that check. With the aft fans on tip pods the wing could
 aspect ratio was 4.8 and the lift-to-drag at 22 m/s was 8.2. All four fans now sit inboard on forks (front pair ahead of the
 leading edge, aft pair behind the trailing edge, staggered in span), the wing takes the full width, the aspect ratio is 7.9
 and the lift-to-drag is 10.7, so the pack the mission needs fell from 4.98 kg to 4.31 kg.
+
+## First structural checks
+
+`phlasma/cad/structures.py` holds the hand calculations a stress engineer does first: a cantilevered tube (the fan fork
+prongs, at full thrust with a 1.5 gust factor) and wing-root bending carried by two spar caps (a 3.8 g pull-up), both with
+a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_carry_fan_thrust` and `wing_root_bending`, and
+the fork mass now follows its wall thickness. They catch a member that is plainly too small; the record still lists
+"matches a detailed analysis or a static test" as unverified.

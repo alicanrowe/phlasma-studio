@@ -77,6 +77,8 @@ FUS = [(760, 3, 3, 3, -14), (715, 30, 20, 16, -15), (600, 82, 50, 36, -17), (400
 _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
+FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
+SPAR_CAP = (25.0, 1.2)                                  # mm, width and thickness of each carbon spar cap at the wing root
 MOTOR_W = 6000.0                                        # rated electrical power of each fan motor (the bill of materials names the class)
 R_OUT = S.shroud(R_IN, DUCT_LEN)[3]
 GROUND = -305.0
@@ -250,7 +252,8 @@ def build(p=None, hi=True):
                 xl, zl = x_le_at(secs, yo)
                 prongs.append(S.pod([(x + 30, 2, 2, side * yo, z), (x + 16, 9, 10, side * yo, z), (x - 6, 12.5, 15, side * yo, z), (x - 70, 11.5, 16, side * yo, (z + zl) / 2 + 2),
                                      (xl - 20, 11, 15, side * yo, zl + 1), (xl - 150, 8, 8, side * yo, zl + 1), (xl - 230, 1.5, 1.5, side * yo, zl)]))
-            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
+            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed",
+                bom={"mass_kg": round(sum(pr.area for pr in prongs) * FORK_WALL * 2.7e-6 * 1.25, 3)})   # shell at the fork wall, +25 % for the trunnion bosses and root fittings
         else:                    # aft fork: the same two prongs, growing out of the trailing edge
             prongs = []
             for yo in (abs(y) - out_r - 13.0, abs(y) + out_r + 13.0):
@@ -259,7 +262,8 @@ def build(p=None, hi=True):
                 prongs.append(S.pod([(xt_ + 200, 1.5, 1.5, side * yo, zl), (xt_ + 130, 8, 8, side * yo, zl + 1), (xt_ + 20, 11, 14, side * yo, zl + 1),
                                      (x + 70, 11.5, 15, side * yo, (z + zl) / 2 + 2), (x + 6, 12.5, 15, side * yo, z), (x - 16, 9, 10, side * yo, z),
                                      (x - 34, 2, 2, side * yo, z)]))
-            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed", bom={"mass_kg": 0.14})
+            add(m, f"arm{k}", [(prongs[0], BODY), (prongs[1], BODY)], material="aluminium", process="printed",
+                bom={"mass_kg": round(sum(pr.area for pr in prongs) * FORK_WALL * 2.7e-6 * 1.25, 3)})   # shell at the fork wall, +25 % for the trunnion bosses and root fittings
         m.fixed(f"arm{k}_mount", wn, f"arm{k}")
         m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
     # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips
@@ -381,6 +385,23 @@ def build(p=None, hi=True):
         tot, _ = mass_cg(mm)
         return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
+
+    def forks(mm):
+        from phlasma.cad import structures
+        out = {}
+        for nm, arm, hh in (("front", 272.0 + 20.0, 15.0), ("aft", 150.0 + 20.0, 14.0)):      # fan axis to the wing edge, plus the root fitting
+            out[nm] = structures.cantilever_tube(p["fan_kgf"] * G / 2.0, arm, 11.0, hh, FORK_WALL)   # each prong takes half a fan at full thrust
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0, {"margin": worst["margin"], **out}
+    m.expect("forks_carry_fan_thrust", forks)
+
+    def root(mm):
+        from phlasma.cad import structures
+        tot, _ = mass_cg(mm)
+        hung, _ = mass_cg(mm, names=[n for n in mm.parts if n[-2:] in ("FR", "AR")])       # fans, motors, ducts and forks on one half wing
+        r = structures.wing_root(tot, p["semi"], secs[0]["chord"], secs[0]["thick"], SPAR_CAP[0], SPAR_CAP[1], relief_kg=hung)
+        return r["margin"] >= 1.0, {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
+    m.expect("wing_root_bending", root)
 
     def endurance(mm):
         r = fans(mm)[1]
@@ -551,6 +572,11 @@ def evidence_requirements(req, p, rep):
         imp(f"Pack carries the hover allowance plus {req['cruise_min']:g} minutes of cruise at {req['min_cruise_ms']:g} m/s (drag build-up, 80 % of the pack used)",
             "sentence for the speed; the cruise time is the sentence's, or the stated default of 20 minutes", f["mission_energy"]["usable_wh"], f["mission_energy"]["need_wh"], ">=", "Wh"),
         none("Cruise drag matches a wind-tunnel or flight measurement", "drag is a component build-up with assumed interference and fan efficiency in cruise; nothing has flown"),
+        imp("Fork prongs carry a fan at full thrust with a 1.5 gust factor and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
+            f["forks_carry_fan_thrust"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Wing root spar caps carry a 3.8 g pull-up with a 1.5 ultimate factor (beam theory, carbon caps)", "PHLASMA structure rule",
+            f["wing_root_bending"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a detailed analysis or a static test", "fork and spar are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
