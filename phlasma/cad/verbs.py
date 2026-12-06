@@ -276,6 +276,72 @@ def evidence(job, out, log, **opts):
             "metrics": {"requirements": len(rec["requirements"]), "still_assumed": rec["calibration"]["still_assumed"]}}
 
 
+def vehicle(job, out, log, **opts):
+    """one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the
+    design, builds the full assembly, and the mechanism judge checks it; the numbers land in an evidence record that is sealed,
+    verified and written up, next to the STEP assembly and its NX hand-off check.
+    job: {"model": "tern.py", "sentence": "...", "n": 36 (sweep poses), "revision": "r1", "signer": "name", "data_class": "public-unclassified"}
+    The model file provides from_sentence(sentence, log) -> (mech, requirements, params) and
+    evidence_requirements(requirements, params, report) -> the record's requirement rows; optionally run_checks(mech, out, n, log)
+    -> a report shaped like Mech.check's, for a model with staged motion."""
+    import importlib.util
+    import time as _t
+    from . import evidence as Ev, judge as Jg, nx
+    from ..assure import verbs as Av
+    from ..core.jobs import run_verb
+    path = job.get("model")
+    if not path or not job.get("sentence"):
+        raise BadJob("job needs 'model' (a vehicle model file) and 'sentence'")
+    path = path if os.path.isabs(path) else os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"model not found: {path}")
+    spec = importlib.util.spec_from_file_location("vehicle_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, "from_sentence") or not hasattr(mod, "evidence_requirements"):
+        raise BadJob("model must provide from_sentence(sentence, log) and evidence_requirements(requirements, params, report)")
+    work = os.path.join(out, "design")
+    os.makedirs(work, exist_ok=True)
+    m, req, p = mod.from_sentence(job["sentence"], lambda *a, **k: log("design", msg=" ".join(str(x) for x in a)))
+    with open(os.path.join(work, "design.json"), "w") as f:
+        json.dump({"sentence": job["sentence"], "requirements": req, "params": p}, f, indent=1, default=float)
+    mlog = lambda *a, **k: log(a[0] if a else "mech", **k)
+    # a model whose motion is staged (it changes mode in a set order) brings its own run_checks; same report shape
+    rep = mod.run_checks(m, work, int(job.get("n", 36)), mlog) if hasattr(mod, "run_checks") else m.check(out=work, n=int(job.get("n", 36)), log=mlog)
+    parts, joints, extra = nx.from_mech(m, None)
+    step = os.path.join(work, f"{m.name}.step")
+    nx.write_assembly(parts, step, m.name, joints, extra)
+    chk = nx.check_step(step, parts, joints, extra.get("mates", []))
+    with open(os.path.join(work, "nx_check.json"), "w") as f:
+        json.dump(chk, f, indent=1, default=str)
+    nx_ok = bool(chk.get("pass"))
+    rows = mod.evidence_requirements(req, p, rep)
+    rows.append({"id": f"R{len(rows) + 1}", "text": "The STEP AP242 assembly re-reads cleanly for hand-off to NX (syntax, units, names, solids, placements, constraints, round trip)",
+                 "source": "PHLASMA hand-off rule", "verify": {"kind": "imported", "value": 1.0 if nx_ok else 0.0, "limit": 1.0, "op": ">=", "unit": "pass", "from": "design/nx_check.json (this run)"}})
+    files = [f for f in ("design.json", "mech_report.json", f"{m.name}.step", f"{m.name}.nx.json", "nx_check.json") if os.path.exists(os.path.join(work, f))]
+    ej = {"design": {"name": m.name, "revision": job.get("revision", "r1"), "date": _t.strftime("%Y-%m-%d"),
+                     "note": "generated from one sentence; nothing built or bench tested; nothing ordered", "sentence": job["sentence"]},
+          "data_class": job.get("data_class", "public-unclassified"), "requirements": rows, "inputs": files}
+    with open(os.path.join(work, "evidence.job.json"), "w") as f:
+        json.dump(ej, f, indent=1, default=float)
+    rec = Ev.build(ej, work, Jg.Calibration())
+    rp = os.path.join(work, "evidence_record.json")
+    with open(rp, "w") as f:
+        json.dump(rec, f, indent=1, default=float)
+    s1 = run_verb("assure", "seal", Av.seal, {"record": rp, "signer": job.get("signer", "phlasma"), "_dir": out}, os.path.join(out, "seal"), echo=False)
+    sealed = os.path.join(out, "seal", "sealed_record.json")
+    v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
+    r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
+    return {"outputs": {"step": step, "sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "design": os.path.join(work, "design.json")},
+            "checks": {"judge": {"pass": not [k for k in rep["failed"] if k != "purchasable"], "failed": rep["failed"],
+                                 "note": "purchasable stays open until a person checks each bought part at its vendor"},
+                       "nx_handoff": {"pass": nx_ok},
+                       "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"},
+                       "no_requirement_failed": {"pass": rec["counts"]["failed"] == 0, "counts": rec["counts"]}},
+            "metrics": {"parts": rep["parts"], "joints": rep["joints"], "record_status": rec["status"], "requirements": len(rows),
+                        "unverified": [r["id"] for r in rec["requirements"] if r["status"] == "unverified"], "judge_seconds": rep["seconds"]}}
+
+
 try:
     from .assemble import assemble, render_assembly  # noqa: E402
 except ImportError:
@@ -361,4 +427,4 @@ def nx_import(job, out, log, **opts):
     return {"outputs": outs, "checks": {}, "metrics": {"parts": len(rows), "assembly_nodes": len(a["tree"])}}
 
 
-VERBS = {"nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"vehicle": vehicle, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
