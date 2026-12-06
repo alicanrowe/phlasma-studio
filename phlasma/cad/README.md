@@ -166,7 +166,7 @@ a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) 
 - `phlasma cad drawing job.json --out run/` (job: `{"step": "x.step"}` or `{"model": "x.py"}`) writes `drawings/assembly.svg|dxf` and one sheet per
   part: front, top, right (third angle) and an isometric, visible edges solid and hidden edges dashed, overall dimensions, a hole and boss
   table (diameter, length, position from the B-rep), a title block and a scale. SVG on black, DXF with VISIBLE/HIDDEN layers.
-  **Every dimension says TBD and every sheet says tolerances, fits and finish are not set and need an engineer's review.** Nothing is a released drawing.
+  Dimensions show the ISO 2768-m general tolerance as a labelled default (`+-0.30`), not an engineer-set one. **Every dimension says TBD and every sheet says tolerances, fits and finish are not set and need an engineer's review.** Nothing is a released drawing.
   Hidden-line removal on large lofted bodies is slow (about 12 s for the WAYFARER body, about 50 s for its whole assembly).
 - `phlasma cad sheetmetal job.json --out run/` (examples/cad/sheetmetal_bracket.job.json) builds a sheet metal part from one description: flat
   segments joined by straight bends (angle, inside radius, up/down), one width and thickness, circular and rectangular cutouts. It writes the folded STEP,
