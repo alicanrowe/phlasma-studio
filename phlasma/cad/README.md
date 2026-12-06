@@ -279,3 +279,6 @@ with the thrust the mass limit needs, at the same disc loading. The fuselage, ge
 against 15 kg (it was 17.12 kg before the fans scaled). The run ends `check_failed` and the record is marked `failed`, which
 is the judge doing its job. The 20 kg sentence is unchanged by the scaling (19.51 kg, same checks). Scaling the body with
 the payload and pack is the next step.
+When the mass limit is missed, the mass check also says what limit the layout would meet (`closes_at_kg`, the mass with
+resin-heavy skins, given only while the fans still lift 1.8 times that weight), and the failed requirement carries it: for
+the 15 kg sentence above, 15.9 kg.

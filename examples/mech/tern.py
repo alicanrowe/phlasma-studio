@@ -376,7 +376,11 @@ def build(p=None, hi=True):
         tot, _ = mass_cg(mm)
         area = sum(SKIN_AREA.values()) * 1e-6
         extra = area * (LAYUP["heavy"] - LAYUP["nominal"])
-        return tot + extra <= p["mtow"], {"total_kg_heavy_layup": round(tot + extra, 2), "limit_kg": p["mtow"], "skin_area_m2": round(area, 3),
+        # if the limit is missed, say what limit this layout would meet: the heavy-layup mass, as long as the fans still
+        # give 1.8 times that weight
+        closes = math.ceil((tot + extra) * 10.0) / 10.0
+        closes = closes if 4 * p["fan_kgf"] / closes >= 1.8 else None
+        return tot + extra <= p["mtow"], {"total_kg_heavy_layup": round(tot + extra, 2), "limit_kg": p["mtow"], "closes_at_kg": closes, "skin_area_m2": round(area, 3),
                                           "skin_kg_m2": {k: LAYUP[k] for k in ("light", "nominal", "heavy")}, "breakdown_g_m2": LAYUP["breakdown_g_m2"],
                                           "layup": LAYUP["layup"]}
     m.expect("mass_holds_with_heavy_layup", heavy)
@@ -589,7 +593,9 @@ def evidence_requirements(req, p, rep):
             f["wing_root_bending"]["margin"], 1.0, ">=", "x allowable"),
         none("Structure matches a detailed analysis or a static test", "fork and spar are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
-        imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
+        imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
+            + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else
+               f". This layout would meet a limit of {f['mass_holds_with_heavy_layup']['closes_at_kg']:g} kg"), "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
         none("Skin and structure mass matches a weighed build", "skin mass is counted ply by ply from the layup, with an allowance for ribs, spars and joints; nothing has been built or weighed"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),
