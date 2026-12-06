@@ -47,6 +47,7 @@ def adam(ps, g, st, lr=3e-4, b1=0.9, b2=0.999):
     m, v, t = st; t += 1; m = jax.tree.map(lambda a, b: b1 * a + (1 - b1) * b, m, g); v = jax.tree.map(lambda a, b: b2 * a + (1 - b2) * b * b, v, g)
     ps = jax.tree.map(lambda p, a, b: p - lr * (a / (1 - b1 ** t)) / (jnp.sqrt(b / (1 - b2 ** t)) + 1e-8), ps, m, v); return ps, (m, v, t)
 
+EVAL_N = 1024
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--envs", type=int, default=64); ap.add_argument("--iters", type=int, default=5); ap.add_argument("--stall", type=float, default=1.62); ap.add_argument("--out", default="mjx_smoke.json"); ap.add_argument("--residual", action="store_true", help="policy output is added to the hand-written integral law (k=0.02), so training starts from the known 50% baseline")
     a = ap.parse_args(); env, mx, goals, tcp = make(a.stall); reset, obs, step, n_ctrl = build(env, mx, goals, tcp, a.stall, a.envs); N, T = a.envs, n_ctrl
@@ -77,7 +78,7 @@ def main():
         for _ in range(4): P, st = upd(P, st, fl(O), fl(A_), fl(LP), fl(adv), fl(ret))
         hold = E[int(0.7 * T):]; row = dict(iter=it, mean_reward=float(R.mean()), hold_ok_frac=float(jnp.mean(jnp.all(hold < 0.02, 0))), mean_hold_err_m=float(hold.mean()), seconds=round(time.time() - t0, 1)); log.append(row); print(row, flush=True)
     # deterministic evaluation on held-out keys: trained policy vs the plain integral law, same episodes
-    def evaluate(act_fn, seed, n=256):
+    def evaluate(act_fn, seed, n=EVAL_N):
         s = jax.jit(jax.vmap(reset))(jax.random.split(jax.random.PRNGKey(seed), n)); Es = []
         for t in range(T):
             o = vobs(s); s, r, e = vstep(s, jax.vmap(act_fn)(o)); Es.append(e)
