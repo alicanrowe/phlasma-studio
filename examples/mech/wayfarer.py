@@ -28,6 +28,7 @@ G = 9.81
 HIP_X, HIP_Y, THIGH, SHANK, KNEE_OUT, BAR_Y, POD_OUT = 200.0, 175.0, 180.0, 180.0, 50.0, 55.0, 215.0
 PIVOT = 35.0                                            # the pod turns about pins this far from the ring centre, on the inlet side
 R_IN, R_TIRE_IN, R_TIRE = 105.0, 124.0, 152.0
+MOTOR_W = 5000.0                                        # rated electrical power of each fan motor
 PARAMS = {"mtow": 14.0, "fan_kgf": 5.6, "batt_kg": 2.4, "batt_x": 0.0}
 SKIN = 1.6e-6 * 1.4
 
@@ -239,6 +240,12 @@ def build(p=None):
                     "fan_axes_up_min_cos": round(min(up), 3)}
     m.expect("fly_hover_balance", fly)
 
+    def fans(mm):
+        from phlasma.cad import propulsion
+        tot, _ = mass_cg(mm, MODES["fly"])
+        return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
+    m.expect("fans_deliver_hover_thrust", fans)
+
     def roll(mm):
         q = MODES["roll"]
         tot, cg = mass_cg(mm, q)
@@ -363,7 +370,9 @@ def evidence_requirements(req, p, rep):
         imp("Knee drives hold the weight while standing (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["stand"]["margin_p1"], 1.0, ">=", "x need"),
         imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
-        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate; no vendor curve or bench run is linked"),
+        imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
+            f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
     ]
     for i, r in enumerate(rows):

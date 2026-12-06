@@ -206,3 +206,11 @@ A model takes part by providing `from_sentence(sentence, log) -> (mech, requirem
 `evidence_requirements(requirements, params, report)`. A model with staged motion can add `run_checks(mech, out, n, log)`.
 Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a cloud CPU, no GPU) and
 `examples/mech/wayfarer.vehicle.job.json` (about 3 minutes).
+
+## Fan thrust from first principles
+
+`phlasma/cad/propulsion.py` works out what a ducted fan can deliver from its motor power and its duct, with actuator-disc
+momentum theory. `fan_check` gives a conservative and a nominal thrust at rated power, the hover power, and the hover time
+the pack allows. TERN and WAYFARER both carry the check `fans_deliver_hover_thrust`: the conservative thrust at rated motor
+power must cover the thrust the hover balance counts on. It is physics with a stated band, not a measurement, so the
+records still list "matches the vendor's measured curve" as unverified.

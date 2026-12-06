@@ -72,6 +72,7 @@ FUS = [(760, 3, 3, 3, -14), (715, 30, 20, 16, -15), (600, 82, 50, 36, -17), (400
 _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
+MOTOR_W = 6000.0                                        # rated electrical power of each fan motor (the bill of materials names the class)
 R_OUT = S.shroud(R_IN, DUCT_LEN)[3]
 GROUND = -305.0
 
@@ -344,6 +345,12 @@ def build(p=None, hi=True):
                                             "thrust_centroid_x_mm": round(centroid, 1), "trim_arm_mm": round(arm, 1), "limit_mm": 40.0}
     m.expect("hover_thrust_and_trim", hover)
 
+    def fans(mm):
+        from phlasma.cad import propulsion
+        tot, _ = mass_cg(mm)
+        return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
+    m.expect("fans_deliver_hover_thrust", fans)
+
     def stable(mm):
         # wing planform: mean aerodynamic chord and a.c. at 25 % (fuselage and tail effects nudged in as +4 % chord aft)
         tot, cg = mass_cg(mm)
@@ -473,7 +480,9 @@ def evidence_requirements(req, p, rep):
         imp("Legs fold for flight through their whole travel without hitting anything", "sentence", folds, 1.0, ">=", "free fraction of travel"),
         imp("Fans tilt from hover to cruise through their whole travel without hitting anything", "sentence", tilts, 1.0, ">=", "free fraction of travel"),
         imp(f"No part passes through another in any of {mo['poses']} checked poses", "PHLASMA assembly rule", len(mo["clashes"]), 0.0, "<=", "clashes"),
-        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is an estimate from disc loading; no vendor curve or bench run is linked"),
+        imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
+            f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
+        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         none("Skin and structure mass matches a weighed build", "skin mass is area times an assumed thickness and density; nothing has been built or weighed"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),
     ]
