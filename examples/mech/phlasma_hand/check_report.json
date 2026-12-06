@@ -1,0 +1,617 @@
+{
+ "name": "phlasma-hand-1",
+ "parts": 27,
+ "joints": 26,
+ "checks": {
+  "mobility": {
+   "pass": true,
+   "roots": [
+    "palm"
+   ],
+   "unreached": [],
+   "joints": {
+    "motor_mount": 0,
+    "motor_fix": 0,
+    "slide": 1,
+    "eq1": 1,
+    "pr1_fix": 0,
+    "eq2": 1,
+    "pr2_fix": 0,
+    "motor_shaft": 1,
+    "mount_fix_0": 0,
+    "pin_m_fix_0": 0,
+    "prox_j_0": 1,
+    "dist_j_0": 1,
+    "pin_d_fix_0": 0,
+    "pad_fix_0": 0,
+    "mount_fix_1": 0,
+    "pin_m_fix_1": 0,
+    "prox_j_1": 1,
+    "dist_j_1": 1,
+    "pin_d_fix_1": 0,
+    "pad_fix_1": 0,
+    "mount_fix_2": 0,
+    "pin_m_fix_2": 0,
+    "prox_j_2": 1,
+    "dist_j_2": 1,
+    "pin_d_fix_2": 0,
+    "pad_fix_2": 0
+   },
+   "free_dof": 10,
+   "geneva_ratio_wrong": []
+  },
+  "motion": {
+   "pass": true,
+   "poses": 396,
+   "clashes": [],
+   "too_tight": [],
+   "pairs_that_move": 35,
+   "closest": [
+    {
+     "pair": [
+      "motor",
+      "spool"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.0
+    },
+    {
+     "pair": [
+      "pin_r1",
+      "slider"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.099
+    },
+    {
+     "pair": [
+      "dist_0",
+      "pin_d_0"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "dist_1",
+      "pin_d_1"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "dist_2",
+      "pin_d_2"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "pin_m_0",
+      "prox_0"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "pin_m_1",
+      "prox_1"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "pin_m_2",
+      "prox_2"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "pin_r2",
+      "rocker1"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.174
+    },
+    {
+     "pair": [
+      "palm",
+      "slider"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.2
+    },
+    {
+     "pair": [
+      "dist_0",
+      "prox_0"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.5
+    },
+    {
+     "pair": [
+      "dist_1",
+      "prox_1"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.5
+    }
+   ]
+  },
+  "limits": {
+   "pass": true,
+   "joints": {
+    "slide": {
+     "range": [
+      0.0,
+      30.0
+     ],
+     "free_fraction": 1.0
+    },
+    "eq1": {
+     "range": [
+      -15.0,
+      15.0
+     ],
+     "free_fraction": 1.0
+    },
+    "eq2": {
+     "range": [
+      -15.0,
+      15.0
+     ],
+     "free_fraction": 1.0
+    },
+    "motor_shaft": {
+     "range": [
+      0.0,
+      360.0
+     ],
+     "free_fraction": 1.0
+    },
+    "prox_j_0": {
+     "range": [
+      -5.0,
+      30.0
+     ],
+     "free_fraction": 1.0
+    },
+    "dist_j_0": {
+     "range": [
+      -5.0,
+      45.0
+     ],
+     "free_fraction": 1.0
+    },
+    "prox_j_1": {
+     "range": [
+      -5.0,
+      30.0
+     ],
+     "free_fraction": 1.0
+    },
+    "dist_j_1": {
+     "range": [
+      -5.0,
+      45.0
+     ],
+     "free_fraction": 1.0
+    },
+    "prox_j_2": {
+     "range": [
+      -5.0,
+      30.0
+     ],
+     "free_fraction": 1.0
+    },
+    "dist_j_2": {
+     "range": [
+      -5.0,
+      45.0
+     ],
+     "free_fraction": 1.0
+    }
+   }
+  },
+  "function": {
+   "pass": true,
+   "checks": {
+    "whiffletree_equal_tension": {
+     "pass": true,
+     "tension_ratio_C_to_A": 1.0
+    },
+    "finger_pose_evaluates": {
+     "pass": true,
+     "dist_hinge_world_mm": [
+      36.69,
+      0.0,
+      -71.12
+     ],
+     "note": "pose evaluates at wrap angles; envelope checked by sweep"
+    }
+   }
+  },
+  "fits": {
+   "pass": true,
+   "fits": {
+    "pin_m_0/prox_0": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.512,
+     "want": [
+      0.05,
+      0.6
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_d_0/dist_0": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.298,
+     "want": [
+      0.05,
+      0.4
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_m_1/prox_1": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.512,
+     "want": [
+      0.05,
+      0.6
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_d_1/dist_1": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.298,
+     "want": [
+      0.05,
+      0.4
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_m_2/prox_2": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.512,
+     "want": [
+      0.05,
+      0.6
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_d_2/dist_2": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.298,
+     "want": [
+      0.05,
+      0.4
+     ],
+     "why": "hinge running fit"
+    },
+    "pin_r1/rocker1": {
+     "pass": true,
+     "min_gap_mm": 0.175,
+     "max_gap_mm": 0.235,
+     "want": [
+      0.05,
+      0.4
+     ],
+     "why": "equalizer pivot"
+    }
+   }
+  },
+  "walls": {
+   "pass": true,
+   "parts": {
+    "palm": {
+     "process": "printed",
+     "p5_mm": 7.982,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "bracket": {
+     "process": "printed",
+     "p5_mm": 5.982,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "spool": {
+     "process": "printed",
+     "p5_mm": 1.998,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "slider": {
+     "process": "printed",
+     "p5_mm": 4.492,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "rocker1": {
+     "process": "printed",
+     "p5_mm": 2.274,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "rocker2": {
+     "process": "printed",
+     "p5_mm": 2.319,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "mount_0": {
+     "process": "printed",
+     "p5_mm": 2.596,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "prox_0": {
+     "process": "printed",
+     "p5_mm": 4.592,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "dist_0": {
+     "process": "printed",
+     "p5_mm": 5.467,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "mount_1": {
+     "process": "printed",
+     "p5_mm": 2.596,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "prox_1": {
+     "process": "printed",
+     "p5_mm": 4.592,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "dist_1": {
+     "process": "printed",
+     "p5_mm": 5.467,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "mount_2": {
+     "process": "printed",
+     "p5_mm": 2.596,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "prox_2": {
+     "process": "printed",
+     "p5_mm": 4.592,
+     "need_mm": 0.8,
+     "pass": true
+    },
+    "dist_2": {
+     "process": "printed",
+     "p5_mm": 5.467,
+     "need_mm": 0.8,
+     "pass": true
+    }
+   }
+  },
+  "purchasable": {
+   "pass": false,
+   "parts": {
+    "motor": {
+     "missing": [],
+     "bom": {
+      "mpn": "XM540-W270-R",
+      "vendor": "ROBOTIS",
+      "price_usd": 300.0,
+      "verified": false,
+      "note": "envelope from datasheet, price is an estimate, not checked"
+     }
+    },
+    "pin_r1": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 14",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.6,
+      "verified": false
+     }
+    },
+    "pin_r2": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 14",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.6,
+      "verified": false
+     }
+    },
+    "pin_m_0": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 30",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.8,
+      "verified": false
+     }
+    },
+    "pin_d_0": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 20",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.7,
+      "verified": false
+     }
+    },
+    "pin_m_1": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 30",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.8,
+      "verified": false
+     }
+    },
+    "pin_d_1": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 20",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.7,
+      "verified": false
+     }
+    },
+    "pin_m_2": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 30",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.8,
+      "verified": false
+     }
+    },
+    "pin_d_2": {
+     "missing": [],
+     "bom": {
+      "mpn": "ISO 2338 6 m6 x 20",
+      "vendor": "McMaster-Carr class",
+      "price_usd": 0.7,
+      "verified": false
+     }
+    }
+   },
+   "unverified": [
+    "motor",
+    "pin_r1",
+    "pin_r2",
+    "pin_m_0",
+    "pin_d_0",
+    "pin_m_1",
+    "pin_d_1",
+    "pin_m_2",
+    "pin_d_2"
+   ],
+   "note": "verified means a person checked the part number, size and price at the vendor"
+  },
+  "mates": {
+   "pass": true,
+   "mates": {
+    "mount_0/palm": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.05,
+     "why": "clevis seats on the palm underside"
+    },
+    "pin_m_0/mount_0": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "hinge pin through the clevis ears"
+    },
+    "pin_d_0/prox_0": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "distal pin through the proximal fork"
+    },
+    "pad_0/dist_0": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.2,
+     "why": "urethane pad bonded to the distal link"
+    },
+    "mount_1/palm": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.05,
+     "why": "clevis seats on the palm underside"
+    },
+    "pin_m_1/mount_1": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "hinge pin through the clevis ears"
+    },
+    "pin_d_1/prox_1": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "distal pin through the proximal fork"
+    },
+    "pad_1/dist_1": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.2,
+     "why": "urethane pad bonded to the distal link"
+    },
+    "mount_2/palm": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.05,
+     "why": "clevis seats on the palm underside"
+    },
+    "pin_m_2/mount_2": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "hinge pin through the clevis ears"
+    },
+    "pin_d_2/prox_2": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "distal pin through the proximal fork"
+    },
+    "pad_2/dist_2": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.2,
+     "why": "urethane pad bonded to the distal link"
+    },
+    "bracket/palm": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.05,
+     "why": "posts stand on the palm"
+    },
+    "motor/bracket": {
+     "pass": true,
+     "gap_mm": 0.0,
+     "max_gap_mm": 0.05,
+     "why": "motor on the bracket plate"
+    },
+    "pin_r1/slider": {
+     "pass": true,
+     "gap_mm": 0.1,
+     "max_gap_mm": 0.25,
+     "why": "pin in the slider head"
+    },
+    "pin_r2/rocker1": {
+     "pass": true,
+     "gap_mm": 0.175,
+     "max_gap_mm": 0.25,
+     "why": "pin through the rocker1 short arm"
+    }
+   }
+  }
+ },
+ "ready": false,
+ "failed": [
+  "purchasable"
+ ],
+ "seconds": 382.6
+}
