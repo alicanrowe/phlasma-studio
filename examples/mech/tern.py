@@ -18,7 +18,7 @@ import time
 import numpy as np
 from build123d import Box, Cylinder, Align, Pos, Rot, Sphere, Solid
 
-from phlasma.cad import surface as S
+from phlasma.cad import laminate, surface as S
 from phlasma.cad.mech import Mech, T
 from phlasma.cad.finish import (add, band, seg, BODY, UNDER, RADOME, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, CARBON, BLADE)
 
@@ -106,8 +106,15 @@ def x_le_at(secs, y):
     return at_span(secs, y, "x_le"), at_span(secs, y, "z")
 
 
-def skin_kg(shape, t):
-    return shape.area * t * SKIN
+# the airframe skin: one 200 g/m^2 carbon ply each side of a 3 mm foam core, with 25 % added for ribs, spars and joints
+LAYUP = laminate.layup(plies_per_face=1, fabric_gsm=200.0, core_mm=3.0, structure=0.25)
+SKIN_AREA = {}                     # part -> skin area in mm^2, filled by build (the heavy-layup check needs it)
+
+
+def skin_kg(shape, name=None):
+    if name:
+        SKIN_AREA[name] = shape.area
+    return laminate.skin_mass_kg(shape.area, LAYUP)
 
 
 def place(m, p):
@@ -156,7 +163,7 @@ def build(p=None, hi=True):
         fus_paint.append((band(0, xv, 5.0) + [lambda V, N: np.abs(V[:, 1]) - 78, lambda V, N: 30 - np.abs(V[:, 1]), lambda V, N: 30.0 - V[:, 2]], LINE))
     add(m, "fuselage", [(hull, UNDER, fus_paint), (screws, ALU), (spine, BODY), (blister[0], UNDER), (blister[1], UNDER),
                         (ant_top, CARBON), (ant_bot, CARBON), (gnss, ("paint", (0.62, 0.63, 0.62))), (boom, ALU), (collar, ANOD)],
-        material="composite", process="printed", bom={"mass_kg": skin_kg(hull, t) + 0.25})
+        material="composite", process="printed", bom={"mass_kg": skin_kg(hull, "fuselage") + 0.25})
     # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
     secs = wing_secs(p)
     s_ = p["semi"]
@@ -194,7 +201,7 @@ def build(p=None, hi=True):
         flip = (lambda f: f) if sd > 0 else (lambda f: (lambda V, N: f(V * np.array([1.0, -1.0, 1.0]), N)))
         wp_ = [([flip(f) for f in phis], lk) for phis, lk in wing_paint]
         subs = [(wings[sd], BODY, wp_)] + [(c, UNDER) for c in canoes[sd]] + [(lamps[sd], ("gloss", (0.02, 0.5, 0.06) if sd > 0 else (0.6, 0.02, 0.02)))]
-        w = add(m, n, subs, tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(wR, t)})
+        w = add(m, n, subs, tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(wings[sd], n)})
         m.fixed(n + "_mount", "fuselage", n)
     # ---- four tilt fans: inner pair in forks ahead of the wing, outer pair on tip pods
     pods = {}
@@ -214,7 +221,7 @@ def build(p=None, hi=True):
         side = 1 if y > 0 else -1
         f = fu["in"] if k[0] == "F" else fu["R" if side > 0 else "L"]
         d = add(m, f"duct{k}", [(f["shroud"], BODY, duct_paint), (f["pod"], ANOD), (f["vanes"], ANOD), (f["boss"], ANOD)], tol=0.04, ang=0.09,
-                material="aluminium", process="printed", bom={"mass_kg": skin_kg(f["shroud"], 1.2)})
+                material="aluminium", process="printed", bom={"mass_kg": f["shroud"].area * 1.2 * SKIN})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14) * Cylinder(27, 44, align=C), material="steel", role="bought",
               bom=bom("Outrunner for 210 mm EDF, 12S, ~6 kW", "T-Motor / HET class", 520.0, mass_kg=0.62))
@@ -253,7 +260,7 @@ def build(p=None, hi=True):
         hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [45, 360], [-480 - 0.66 * 268, -648 - 0.66 * 126])
         tail_paint = [([lambda V, N, f=along: 300.0 - f(V, N)], SIGNAL),
                       ([lambda V, N, h=hl: h(V, N) - 0.9, lambda V, N, h=hl: -h(V, N) - 0.9, lambda V, N, f=along: 62.0 - f(V, N), lambda V, N, f=along: f(V, N) - 292.0], LINE)]
-        add(m, f"tail{nm}", [(panel, BODY, tail_paint)], tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, t)})
+        add(m, f"tail{nm}", [(panel, BODY, tail_paint)], tol=0.05, ang=0.1, material="composite", process="printed", bom={"mass_kg": skin_kg(panel, f"tail{nm}")})
         m.fixed(f"tail{nm}_mount", "fuselage", f"tail{nm}")
     # ---- landing gear. Mains: a swept composite leaf from a belly blister to a wheel; nose: oleo strut, torque link, fork.
     #      All three hinge about Y and swing aft; the nose leg stows in its bay, the mains lie in the wake of their blisters.
@@ -334,6 +341,15 @@ def build(p=None, hi=True):
         tot, cg = mass_cg(mm)
         return tot <= p["mtow"], {"total_kg": round(tot, 2), "limit_kg": p["mtow"]}
     m.expect("under_mtow", weight)
+
+    def heavy(mm):
+        tot, _ = mass_cg(mm)
+        area = sum(SKIN_AREA.values()) * 1e-6
+        extra = area * (LAYUP["heavy"] - LAYUP["nominal"])
+        return tot + extra <= p["mtow"], {"total_kg_heavy_layup": round(tot + extra, 2), "limit_kg": p["mtow"], "skin_area_m2": round(area, 3),
+                                          "skin_kg_m2": {k: LAYUP[k] for k in ("light", "nominal", "heavy")}, "breakdown_g_m2": LAYUP["breakdown_g_m2"],
+                                          "layup": LAYUP["layup"]}
+    m.expect("mass_holds_with_heavy_layup", heavy)
 
     def hover(mm):
         tot, cg = mass_cg(mm)
@@ -492,7 +508,9 @@ def evidence_requirements(req, p, rep):
         imp("Pack holds 4 minutes of hover for take-off, transitions and landing (conservative fan efficiency, 80 % of the pack used)", "stated default",
             f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
-        none("Skin and structure mass matches a weighed build", "skin mass is area times an assumed thickness and density; nothing has been built or weighed"),
+        imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
+            f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
+        none("Skin and structure mass matches a weighed build", "skin mass is counted ply by ply from the layup, with an allowance for ribs, spars and joints; nothing has been built or weighed"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock: " + ", ".join(rep["checks"]["purchasable"].get("unverified", [])[:6]) + " ..."),
     ]
     for i, r in enumerate(rows):

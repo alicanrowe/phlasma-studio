@@ -217,3 +217,10 @@ records still list "matches the vendor's measured curve" as unverified.
 Hover time is a requirement too: `hover_endurance` checks the conservative hover time against the need, and
 `propulsion.battery_for_hover` sizes the pack backwards from it (WAYFARER reads "N min" from the sentence, 6 minutes when it
 names none).
+
+## Skin mass from the layup
+
+`phlasma/cad/laminate.py` counts a composite skin layer by layer: fibre, the resin it carries, core, bond lines, paint, and
+an allowance for ribs, spars and joints. Every layup gives a light, nominal and heavy figure from the fibre weight fraction
+(0.60, 0.55, 0.48). TERN and WAYFARER use the nominal figure for their mass and carry the check
+`mass_holds_with_heavy_layup`: the design must stay under its mass limit if the skins come out resin-heavy.
