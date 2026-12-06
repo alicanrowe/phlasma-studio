@@ -19,7 +19,7 @@ import time
 import numpy as np
 from build123d import Box, Cylinder, Align, Pos, Rot, Solid, Wire, Plane, Sphere, Face, Axis, Edge, Vector
 
-from phlasma.cad import surface as S
+from phlasma.cad import laminate, surface as S
 from phlasma.cad.mech import Mech, T
 
 C = (Align.CENTER, Align.CENTER, Align.CENTER)
@@ -31,6 +31,9 @@ R_IN, R_TIRE_IN, R_TIRE = 105.0, 124.0, 152.0
 MOTOR_W = 5000.0                                        # rated electrical power of each fan motor
 PARAMS = {"mtow": 14.0, "fan_kgf": 5.6, "batt_kg": 2.4, "batt_x": 0.0}
 SKIN = 1.6e-6 * 1.4
+# the body shell: a single skin of three 200 g/m^2 carbon plies, with 15 % added for frames, inserts and joints
+LAYUP = laminate.layup(plies_per_face=3, fabric_gsm=200.0, core_mm=0.0, faces=1, structure=0.15)
+SKIN_AREA = {}
 
 
 def bom(mpn, vendor, price, **kw):
@@ -90,7 +93,7 @@ def build(p=None):
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
         + [(screws, ALU)] + [(sh, BODY) for sh in shoulders],
-        material="composite", process="printed", bom={"mass_kg": hull.area * 0.9 * SKIN}, tol=0.04, ang=0.1)
+        material="composite", process="printed", bom={"mass_kg": laminate.skin_mass_kg(SKIN_AREA.setdefault("body", hull.area), LAYUP)}, tol=0.04, ang=0.1)
     eye = Sphere(25.5)
     lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
     add(m, "eye", [(eye, ANOD), (lens, GLASS)], material="steel", role="bought",
@@ -227,6 +230,15 @@ def build(p=None):
         return tot <= p["mtow"], {"total_kg": round(tot, 2), "limit_kg": p["mtow"]}
     m.expect("under_mtow", weight)
 
+    def heavy(mm):
+        tot, _ = mass_cg(mm)
+        area = sum(SKIN_AREA.values()) * 1e-6
+        extra = area * (LAYUP["heavy"] - LAYUP["nominal"])
+        return tot + extra <= p["mtow"], {"total_kg_heavy_layup": round(tot + extra, 2), "limit_kg": p["mtow"], "skin_area_m2": round(area, 3),
+                                          "skin_kg_m2": {k: LAYUP[k] for k in ("light", "nominal", "heavy")}, "breakdown_g_m2": LAYUP["breakdown_g_m2"],
+                                          "layup": LAYUP["layup"]}
+    m.expect("mass_holds_with_heavy_layup", heavy)
+
     def fly(mm):
         q = MODES["fly"]
         tot, cg = mass_cg(mm, q)
@@ -245,6 +257,13 @@ def build(p=None):
         tot, _ = mass_cg(mm, MODES["fly"])
         return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
+
+    def endurance(mm):
+        r = fans(mm)[1]
+        need = p.get("hover_min", 6.0)
+        return r["conservative"]["hover_minutes"] >= need, {"hover_minutes": r["conservative"]["hover_minutes"], "nominal_minutes": r["nominal"]["hover_minutes"],
+                                                             "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
+    m.expect("hover_endurance", endurance)
 
     def roll(mm):
         q = MODES["roll"]
@@ -326,14 +345,27 @@ def read_sentence(text):
     mm = re.search(r"under\s+(\d+(?:\.\d+)?)\s*kg", text.lower())
     if mm:
         r["mtow_kg"] = float(mm.group(1))
+    r["hover_min"] = 6.0                                  # stated default: long enough to fly over an obstacle and land with a reserve
+    mm = re.search(r"(\d+(?:\.\d+)?)\s*min", text.lower())
+    if mm:
+        r["hover_min"] = float(mm.group(1))
     return r
 
 
 def from_sentence(sentence, log=print):
     """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
     req = read_sentence(sentence)
-    p = {**PARAMS, "mtow": req["mtow_kg"]}
-    return build(p), req, p
+    from phlasma.cad import propulsion
+    p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"]}
+    m = build(p)
+    tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
+    # goal-backwards: the pack is sized from the hover time, then the design is rebuilt around it
+    kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, R_IN - 4.0, 30.0)
+    log("pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
+    if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
+        p["batt_kg"] = kg
+        m = build(p)
+    return m, req, p
 
 
 def run_checks(m, out, n=36, log=print):
@@ -369,9 +401,13 @@ def evidence_requirements(req, p, rep):
         imp("Knee drives hold the weight while rolling (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["roll"]["margin_p1"], 1.0, ">=", "x need"),
         imp("Knee drives hold the weight while standing (1st-percentile torque margin)", "PHLASMA drive rule", kd["modes"]["stand"]["margin_p1"], 1.0, ">=", "x need"),
         imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
+        imp("Still under the mass limit if the shell comes out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
+            f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
+        imp(f"Holds a hover for at least {req['hover_min']:g} minutes on its pack (conservative fan efficiency, 80 % of the pack used)", "sentence, or the stated default of 6 minutes when it names no time",
+            f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
     ]
