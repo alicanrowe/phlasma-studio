@@ -268,3 +268,11 @@ prongs, at full thrust with a 1.5 gust factor) and wing-root bending carried by 
 a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_carry_fan_thrust` and `wing_root_bending`, and
 the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
 "matches a detailed analysis or a static test" as unverified.
+
+## What a different sentence does today
+
+The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
+span, chords, pack and trim follow them. The fuselage, fans, motors and gear do not scale yet, so a much lighter aircraft
+does not close: "1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" builds with no clash and passes every check except
+mass (17.12 kg against 15 kg), and the run ends `check_failed` with the record marked `failed`. That is the judge doing its
+job. Scaling the fans and body with the mass limit is the next step for the model.
