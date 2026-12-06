@@ -82,6 +82,8 @@ _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
+LANDING_G = 3.0                                         # a hard vertical landing, taken on the two main wheels
+GEAR_WALL = 2.0                                         # mm, wall of the main leaf and of the nose strut piston
 SPAR_CAP = (25.0, 1.2)                                  # mm, width and thickness of each carbon spar cap at the wing root
 MOTOR_W = 6000.0                                        # rated electrical power of each fan motor (the bill of materials names the class)
 R_OUT = S.shroud(R_IN, DUCT_LEN)[3]
@@ -461,6 +463,21 @@ def build(p=None, hi=True):
         return r["margin"] >= 1.0, {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
     m.expect("wing_root_bending", root)
 
+    def landing(mm):
+        from phlasma.cad import structures
+        tot, _ = mass_cg(mm)
+        fm = tot * G * LANDING_G / 2.0                        # each main wheel
+        fn = tot * G * LANDING_G * 0.3                        # nose wheel: its share when the aircraft pitches onto it
+        out = {
+            # the wheel sits outboard of the hinge, so the wheel load bends the leaf across its thin direction at the root
+            "main_leaf_vertical": structures.cantilever_tube(fm, 114.0, 23.0, 0.40 * 46.0 / 2.0, GEAR_WALL, load_factor=1.0),
+            # wheel spin-up drag, 0.4 of the vertical load, at the full leg height, across the leaf's chord
+            "main_leaf_drag": structures.cantilever_tube(0.4 * fm, Lm + rw, 0.40 * 46.0 / 2.0, 23.0, GEAR_WALL, load_factor=1.0),
+            "nose_piston_drag": structures.cantilever_tube(0.4 * fn, Ln, 7.0, 7.0, GEAR_WALL, load_factor=1.0)}
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "main_wheel_force_n": round(fm, 1), "nose_wheel_force_n": round(fn, 1), **out}
+    m.expect("gear_carries_hard_landing", landing)
+
     def endurance(mm):
         r = fans(mm)[1]
         need = 4.0                                        # stated default: vertical take-off, two transitions and a landing with a reserve
@@ -634,7 +651,9 @@ def evidence_requirements(req, p, rep):
             f["forks_carry_fan_thrust"]["margin"], 1.0, ">=", "x allowable"),
         imp("Wing root spar caps carry a 3.8 g pull-up with a 1.5 ultimate factor (beam theory, carbon caps)", "PHLASMA structure rule",
             f["wing_root_bending"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a static test", "fork and spar are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
+        imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
+            f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
             + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else

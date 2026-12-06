@@ -282,7 +282,9 @@ mass goes with the weight and the speed controllers' share of the electronics wi
 check: 14.41 kg, 14.69 kg with resin-heavy skins, pack 3.19 kg, L/D 9.9, no clash in any pose, NX hand-off clean. It was
 17.12 kg before the fans scaled and 15.51 kg before the body did. The 20 kg sentence is unchanged (19.51 kg, same checks).
 
-Not scaled, and not judged: the gear mass is a ratio, not a landing-load calculation; the tail has no stability check of
+The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
+beam theory, 1.5 ultimate; margin 2.1 at 20 kg, 2.76 at 15 kg, the nose strut piston governs), though its mass is still a
+ratio of the weight. Not judged: the tail has no stability check of
 its own beyond the wing's static margin; a mass limit above 20 kg keeps the 20 kg hull. A sentence the layout cannot meet
 still ends `check_failed` with a `failed` record, and the mass check then says what limit the layout would meet
 (`closes_at_kg`, the mass with resin-heavy skins, given only while the fans still lift 1.8 times that weight).
