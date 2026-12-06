@@ -231,6 +231,44 @@ def t_sheetmetal_verb_unfolds_a_step():
         assert os.path.exists(out["outputs"]["flat_dxf"]) and "ENGINEER" in open(out["outputs"]["flat_svg"]).read()
 
 
+def t_pmi_diameters_roundtrip_with_tbd_tolerance():
+    """AP242 semantic size dimensions are written for holes, read back, and every one says its tolerance is TBD"""
+    from build123d import Pos
+    sh = Box(40, 30, 10) - Pos(10, 0, 0) * Cylinder(4, 20) - Pos(-10, 0, 0) * Cylinder(2.5, 20)
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "a.step")
+        rep = nx.write_assembly([{"name": "plate", "shape": sh, "M": np.eye(4), "material": "6061"}], f, "asm")
+        assert sorted(p["value_mm"] for p in rep["parts"][0]["pmi"]) == [5.0, 8.0]
+        txt = open(f).read()
+        assert "DIMENSIONAL_SIZE" in txt and "TBD" in txt
+        back = nx.read_assembly(f)["pmi"]
+        assert sorted(x["value_mm"] for x in back) == [5.0, 8.0] and all("TBD" in x["descriptions"][0] for x in back)
+        ck = nx.check_step(f)
+        assert ck["pmi"]["pass"] and ck["units"]["pass"] and ck["pmi"]["read"] == 2
+        assert ck["pmi"]["not_in_geometry"] == [] and ck["pmi"]["tolerance_not_default"] == []
+        assert nx.iso2768_m(8.0) == 0.2 and nx.iso2768_m(5.0) == 0.1 and nx.iso2768_m(150) == 0.5 and nx.iso2768_m(5000) is None
+        assert {(x["value_mm"], x["upper_tol_mm"], x["lower_tol_mm"]) for x in back} == {(8.0, 0.2, 0.2), (5.0, 0.1, 0.1)}
+        assert "needs_engineer" in json.load(open(os.path.join(d, "a.nx.json")))
+        bent = os.path.join(d, "stale.step")       # planted: a dimension that no longer matches the geometry
+        t8 = re.sub(r"(MEASURE_REPRESENTATION_ITEM\([^;]*?LENGTH_MEASURE\()8\.?0*(\))", r"\g<1>9.\2", txt, count=1, flags=re.S)
+        assert t8 != txt
+        open(bent, "w").write(t8)
+        assert not nx.check_step(bent)["pmi"]["pass"] and nx.check_step(bent)["pmi"]["not_in_geometry"] == [9.0]
+        off = nx.write_assembly([{"name": "plate", "shape": sh, "M": np.eye(4), "pmi": False}], os.path.join(d, "b.step"), "asm")
+        assert off["parts"][0]["pmi"] == []
+
+
+def t_sheetmetal_history_replays_to_the_same_part():
+    from phlasma.cad import sheetmetal as SM
+    sp = {"name": "tab", "t": 1.5, "w": 40, "k": 0.4, "material": "5052", "segments": [50, 30, 12], "widths": [40, 24, 24],
+          "bends": [{"angle": 90, "r": 1.5}, {"hem": "open", "gap": 3}], "relief": 4.0, "cutouts": [{"seg": 0, "x": 20, "y": 20, "d": 5}, {"seg": 1, "x": 12, "y": 12, "w": 8, "h": 3}]}
+    h = SM.history(sp)
+    assert [f["op"] for f in h["features"]] == ["base_flange", "bend", "flange", "hem", "flange", "relief", "hole", "slot"]
+    sp2 = SM.replay(h)
+    a, b = SM.folded(sp), SM.folded(sp2)
+    assert abs(a.volume - b.volume) < 1e-6 and abs(SM.layout(sp)[1] - SM.layout(sp2)[1]) < 1e-9
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in sorted(globals().items()):

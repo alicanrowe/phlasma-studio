@@ -167,6 +167,70 @@ def _shape_props(shape):
             "bbox_mm": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]]}
 
 
+
+PMI_NOTE = "NOMINAL FROM CAD. TOLERANCE TBD: ISO 2768-m GENERAL TOLERANCE SHOWN AS A DEFAULT, NOT ENGINEER-SET. ENGINEER REVIEW REQUIRED"
+NEEDS_ENGINEER = ["datums", "GD&T zones (position, flatness, runout)", "fits and tolerance classes for mating parts", "surface finish"]
+# ISO 2768-1 class m, permissible deviation for linear sizes (mm): (over, up to, +-)
+ISO2768_M = [(0.5, 3, 0.1), (3, 6, 0.1), (6, 30, 0.2), (30, 120, 0.3), (120, 400, 0.5), (400, 1000, 0.8), (1000, 2000, 1.2), (2000, 4000, 2.0)]
+
+
+def iso2768_m(size_mm):
+    """general linear tolerance (+-mm) for a nominal size under ISO 2768-m; None outside 0.5 to 4000 mm"""
+    for lo, hi, t in ISO2768_M:
+        if lo <= size_mm <= hi:
+            return t
+    return None
+
+
+def pmi_candidates(shape, limit=24):
+    """size dimensions worth carrying as semantic PMI: full cylinders (holes and bosses) as diameters. [(face, kind, value_mm)]"""
+    from build123d import Shape
+    out = []
+    shape = shape if hasattr(shape, "faces") else Shape(shape)
+    for f in shape.faces():
+        if getattr(f.geom_type, "name", str(f.geom_type)) != "CYLINDER":
+            continue
+        rad = None
+        for e in f.edges():
+            if getattr(e.geom_type, "name", "") == "CIRCLE" and e.is_closed:
+                rad = float(e.radius)
+                break
+        if rad and rad > 1e-6:
+            out.append((f, "diameter", round(2 * rad, 4)))
+    out.sort(key=lambda x: -x[2])
+    return out[:limit]
+
+
+def _add_pmi(st, dt, lab, shape):
+    """attach AP242 semantic size dimensions (diameter) with a not-set tolerance note; returns [{kind, value_mm}]"""
+    from OCP import XCAFDimTolObjects as X
+    from OCP.XCAFDoc import XCAFDoc_Dimension
+    from OCP.collections import Sequence_TDF_Label as Seq
+    from OCP.TCollection import TCollection_HAsciiString as HS
+    out = []
+    for f, kind, val in pmi_candidates(shape):
+        r = st.AddSubShape(lab, f.wrapped)
+        ok, sub = r if isinstance(r, tuple) else (True, r)
+        if not ok or sub.IsNull():
+            continue
+        obj = X.XCAFDimTolObjects_DimensionObject()
+        obj.SetType(X.XCAFDimTolObjects_DimensionType.XCAFDimTolObjects_DimensionType_Size_Diameter)
+        obj.SetValue(float(val))
+        tol = iso2768_m(val)
+        if tol is not None:
+            obj.SetUpperTolValue(tol)
+            obj.SetLowerTolValue(tol)
+        obj.AddDescription(HS(PMI_NOTE), HS("note"))
+        seq = Seq()
+        seq.Append(sub)
+        dl = dt.AddDimension()
+        XCAFDoc_Dimension.Set_s(dl).SetObject(obj)
+        dt.SetDimension(seq, Seq(), dl)
+        if True:
+            out.append({"kind": kind, "value_mm": val, "tol_pm_mm": tol, "tol_source": "ISO 2768-m default" if tol is not None else None, "note": PMI_NOTE})
+    return out
+
+
 def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
     """parts: [{name, shape, M(4x4 world), material, meta{}, [assembly]}] -> STEP AP242 file (+ .nx.json). Returns a report."""
     from OCP.TDocStd import TDocStd_Document
@@ -191,6 +255,7 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
     main = doc.Main()
     st, ct, mt = (XCAFDoc_DocumentTool.ShapeTool_s(main), XCAFDoc_DocumentTool.ColorTool_s(main),
                   XCAFDoc_DocumentTool.MaterialTool_s(main))
+    dtool = XCAFDoc_DocumentTool.DimTolTool_s(main)
 
     def label_name(lab, nm):
         TDataStd_Name.Set_s(lab, ES(nm))
@@ -209,6 +274,7 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
         cs, healed = _clean(sh)
         lab = st.AddShape(cs, False)
         label_name(lab, nm)
+        pmi = _add_pmi(st, dtool, lab, cs) if p.get("pmi", True) else []
         mat = (p.get("material") or "").lower()
         r, g, b = p.get("color") or MATERIAL_RGB.get(mat, MATERIAL_RGB[""])
         ct.SetColor(lab, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
@@ -240,11 +306,11 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
         label_name(inst, nm)
         ct.SetColor(inst, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
         pr = _shape_props(sh)
-        pr.update(name=nm, healed=healed, material=p.get("material") or "", world_M=np.asarray(p["M"]).round(9).tolist())
+        pr.update(name=nm, healed=healed, pmi=pmi, material=p.get("material") or "", world_M=np.asarray(p["M"]).round(9).tolist())
         report_parts.append(pr)
     st.UpdateAssemblies()
     w = STEPCAFControl_Writer()
-    for f in (w.SetNameMode, w.SetColorMode, w.SetPropsMode, w.SetMaterialMode, w.SetMetadataMode):
+    for f in (w.SetNameMode, w.SetColorMode, w.SetPropsMode, w.SetMaterialMode, w.SetMetadataMode, w.SetDimTolMode):
         f(True)
     if not w.Transfer(doc, STEPControl_AsIs):
         raise RuntimeError("STEP transfer failed")
@@ -255,7 +321,7 @@ def write_assembly(parts, path, name, joints=None, extra=None, sidecar=True):
     rep = {"assembly": part_name(name), "step": os.path.basename(path), "schema": "AP242", "unit": "mm",
            "parts": report_parts, "joints": joints or [], "connectors": connectors(joints or []), **(extra or {}),
            "constraints": check_constraints([r["name"] for r in report_parts], joints or [], (extra or {}).get("mates", [])),
-           "not_in_step": ["joints", "connectors", "mates", "fits", "PMI/GD&T", "validation properties are in this file only"]}
+           "needs_engineer": NEEDS_ENGINEER, "not_in_step": ["joints", "connectors", "mates", "fits", "GD&T tolerance zones and datums", "engineer-set tolerances (the size dimensions carry the ISO 2768-m default only)", "validation properties are in this file only"]}
     if sidecar:
         side = os.path.splitext(path)[0] + ".nx.json"
         with open(side, "w") as f:
@@ -307,7 +373,7 @@ def read_assembly(path):
     doc = TDocStd_Document(ES("XmlOcaf"))
     XCAFApp_Application.GetApplication_s().NewDocument(ES("MDTV-XCAF"), doc)
     r = STEPCAFControl_Reader()
-    for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode):
+    for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode, r.SetGDTMode):
         f(True)
     if not str(r.ReadFile(path)).endswith("RetDone"):
         raise ValueError(f"cannot read STEP: {path}")
@@ -370,7 +436,21 @@ def read_assembly(path):
     st.GetFreeShapes(free)
     for i in range(1, free.Length() + 1):
         walk(free.Value(i), np.eye(4), [], 0)
-    return {"unit": "mm", "parts": parts, "tree": tree}
+    pmi = []
+    try:
+        dt = XCAFDoc_DocumentTool.DimTolTool_s(main)
+        labs = TDF_LabelSequence()
+        dt.GetDimensionLabels(labs)
+        from OCP.XCAFDoc import XCAFDoc_Dimension
+        for i in range(1, labs.Length() + 1):
+            if True:
+                o = XCAFDoc_Dimension.Set_s(labs.Value(i)).GetObject()
+                desc = [o.GetDescription(j).ToCString() for j in range(o.NbDescriptions())] if o.HasDescriptions() else []
+                pmi.append({"type": str(o.GetType()).rsplit("_", 1)[-1], "value_mm": round(float(o.GetValue()), 4), "upper_tol_mm": round(float(o.GetUpperTolValue()), 4),
+                            "lower_tol_mm": round(float(o.GetLowerTolValue()), 4), "descriptions": desc})
+    except Exception as e:                       # PMI is a bonus on read; never fail the geometry for it
+        pmi = [{"error": str(e)}]
+    return {"unit": "mm", "parts": parts, "tree": tree, "pmi": pmi}
 
 
 def _loc_matrix(loc):
@@ -450,6 +530,22 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
     res["tolerance"] = {"pass": True, "advisory": True, "max_mm": round(max(tols or [0.0]), 7), "nx_default_mm": nx_tol_mm,
                         "over_nx_default": [p["name"] for p, t in zip(ps, tols) if t > nx_tol_mm][:10],
                         "note": "NX sews to a distance tolerance (default about 0.01 mm metric); edges looser than that can import as sheets"}
+    wrote = None
+    sd0 = os.path.splitext(path)[0] + ".nx.json"
+    if os.path.exists(sd0):
+        try:
+            wrote = sum(len(q.get("pmi", [])) for q in json.load(open(sd0)).get("parts", []))
+        except Exception:
+            wrote = None
+    pm = a.get("pmi", [])
+    untbd = [d for d in pm if not any("TBD" in x for x in d.get("descriptions", []))]
+    geo = sorted({v for q in ps for _, _, v in pmi_candidates(q["shape"], limit=10 ** 6)})
+    stale = [d["value_mm"] for d in pm if "value_mm" in d and not any(abs(d["value_mm"] - g) < 5e-3 for g in geo)]
+    wrong_tol = [d["value_mm"] for d in pm if "upper_tol_mm" in d and iso2768_m(d["value_mm"]) is not None
+                 and (abs(d["upper_tol_mm"] - iso2768_m(d["value_mm"])) > 1e-3 or abs(d["lower_tol_mm"] - iso2768_m(d["value_mm"])) > 1e-3)]
+    res["pmi"] = {"pass": (wrote is None or len(pm) == wrote) and not untbd and not stale and not wrong_tol, "tolerance_not_default": wrong_tol[:10], "read": len(pm), "written": wrote, "without_tbd_note": len(untbd),
+                  "not_in_geometry": stale[:10],
+                  "note": "semantic size dimensions only, values nominal, tolerance TBD; GD&T zones and datums are not written; a real NX read of this PMI is unverified"}
     rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]
     res["placements"] = {"pass": not rig, "non_rigid": rig[:10]}
     side = os.path.splitext(path)[0] + ".nx.json"
