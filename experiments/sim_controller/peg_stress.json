@@ -1,0 +1,36 @@
+{
+ "designs": "1 mm and 0.3 mm clearance, 2 mm chamfer, pooled",
+ "episodes_per_cell": "about 120",
+ "results": {
+  "baseline": {
+   "servo": 0.361,
+   "spiral": 0.62,
+   "learned": 0.843
+  },
+  "hole offset 5 mm": {
+   "servo": 0.176,
+   "spiral": 0.509,
+   "learned": 0.648
+  },
+  "wrist calibration 0.03 rad": {
+   "servo": 0.361,
+   "spiral": 0.583,
+   "learned": 0.778
+  },
+  "sensor noise x3": {
+   "servo": 0.361,
+   "spiral": 0.537,
+   "learned": 0.769
+  },
+  "motor torque x0.6": {
+   "servo": 0.361,
+   "spiral": 0.463,
+   "learned": 0.843
+  },
+  "all together": {
+   "servo": 0.204,
+   "spiral": 0.583,
+   "learned": 0.593
+  }
+ }
+}
