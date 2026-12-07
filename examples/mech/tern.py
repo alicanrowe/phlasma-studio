@@ -218,6 +218,34 @@ def build(p=None, hi=True):
     # ---- wing halves: blended strake root, flap-track fairings, tip light, control surface lines
     secs = wing_secs(p)
     s_ = p["semi"]
+    # the tail keeps the tail volume of the 20 kg aircraft: its area times its arm follows the wing's area times its mean chord
+    a_w, mac_w, _ = planform(secs)
+    a_0, mac_0, _ = planform(wing_secs(size(read_sentence(""))))
+    tk = round(min(1.15, max(0.75, math.sqrt(a_w * mac_w / (a_0 * mac_0)))), 3)
+    p["tail_k"] = tk
+    st = [(s * tk, TAIL_X + (xl - TAIL_X) * tk, ch * tk, th) for s, xl, ch, th in TAIL]
+
+    def neutral_point(dx):
+        """where the aircraft is neutrally stable, with the wing slid dx along the hull: wing, V tail and fuselage"""
+        area, mac, le_mac = planform(secs)                                  # mm^2 (both halves), mm, mm
+        ar = (2 * p["semi"]) ** 2 / area
+        lift = lambda r: 2 * math.pi * r / (2 + math.sqrt(4 + r * r))       # lift-curve slope per radian (Helmbold)
+        a_w = lift(ar)
+        ac_w = le_mac + dx - 0.25 * mac
+        # V tail: the area and span it shows in plan view work as a horizontal tail
+        cosd = math.cos(math.radians(38.0))
+        pa = sum((c0 + c1) / 2 * (s1 - s0) for (s0, _, c0, _), (s1, _, c1, _) in zip(st, st[1:]))
+        xq = sum((c0 + c1) / 2 * (s1 - s0) * ((l0 - 0.25 * c0) + (l1 - 0.25 * c1)) / 2 for (s0, l0, c0, _), (s1, l1, c1, _) in zip(st, st[1:])) / pa
+        s_h = 2 * pa * cosd ** 2
+        b_h = 2 * (st[-1][0] - st[0][0]) * cosd
+        a_t = lift(b_h ** 2 / s_h)
+        downwash = min(0.6, 2 * a_w / (math.pi * ar))                       # d(downwash)/d(alpha) behind an elliptically loaded wing
+        vol = s_h * (ac_w - xq) / (area * mac)
+        d_tail = 0.9 * a_t / a_w * vol * (1 - downwash)                     # aft shift in mean chords; 0.9: tail in slowed air
+        # the fuselage pulls the neutral point forward (Raymer's fit to Gilruth: 0.02 per degree for a wing near mid length)
+        wf, lf = 2 * max(r[1] for r in fus_rows(ks)), FUS[0][0] - FUS[-1][0]
+        d_fus = 0.02 * 57.3 * wf ** 2 * lf / (mac * area) / a_w
+        return {"np_x": ac_w - (d_tail - d_fus) * mac, "mac": mac, "ac_w": ac_w, "vol": vol, "d_tail": d_tail, "d_fus": d_fus, "downwash": downwash}
     # each half is lofted in place (a mirrored copy of a lofted solid drifts in volume through STEP)
     wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
     wR = wings[1]
@@ -272,7 +300,14 @@ def build(p=None, hi=True):
     xte = xo - at_span(secs, ys_out, "chord")              # trailing edge at the aft fans' station
     # the front forks are longer than the aft ones: the thrust centroid has to sit ahead of the wing's quarter chord, where
     # a stable centre of mass can meet it
-    reach_f, reach_a = 100.0 + 172.0 * fk, 150.0 * fk
+    # in hover the centre of mass must sit within 40 mm of the thrust centroid, in cruise at least 0.05 of the mean chord
+    # ahead of the neutral point. The front fork reach is solved so both hold: the centroid lands 30 mm behind the point
+    # 0.07 chords ahead of the neutral point (a longer fork is heavier, so it is no longer than that needs, and never
+    # shorter than the duct needs to clear the leading edge)
+    reach_a = 150.0 * fk
+    n0 = neutral_point(0.0)
+    reach_f = round(max(r_out + 60.0, 2.0 * (n0["np_x"] + 0.07 * n0["mac"] - 30.0) - (xte - reach_a) - xin), 1)
+    p["fork_reach_f"] = reach_f
     spots = {"FR": (xin + reach_f, ys_in, zin + 10), "FL": (xin + reach_f, -ys_in, zin + 10),
              "AR": (xte - reach_a, ys_out, zo + 10), "AL": (xte - reach_a, -ys_out, zo + 10)}
     bore = lambda V, N: (V[:, 0] * N[:, 0] + V[:, 1] * N[:, 1]) / np.maximum(np.hypot(V[:, 0], V[:, 1]), 1e-6) + 0.35
@@ -315,18 +350,12 @@ def build(p=None, hi=True):
                 bom={"mass_kg": round(sum(pr.area for pr in prongs) * FORK_WALL * 2.7e-6 * 1.25, 3)})   # shell at the fork wall, +25 % for the trunnion bosses and root fittings
         m.fixed(f"arm{k}_mount", wn, f"arm{k}")
         m.allow(f"arm{k}", wn, why="pylon root bonded into the wing structure", max_mm3=4e5, min_clear=0.0)
-    # the tail keeps the tail volume of the 20 kg aircraft: its area times its arm follows the wing's area times its mean chord
-    a_w, mac_w, _ = planform(secs)
-    a_0, mac_0, _ = planform(wing_secs(size(read_sentence(""))))
-    tk = round(min(1.15, max(0.75, math.sqrt(a_w * mac_w / (a_0 * mac_0)))), 3)
-    p["tail_k"] = tk
     # ---- V tail: two lofted panels at +/-38 deg with a root fillet section, ruddervator lines, signal tips
     for side, nm in ((1, "R"), (-1, "L")):
         a = math.radians(38.0)
         sd = V3(0, side * math.sin(a), math.cos(a))
         td = V3(0, side * math.cos(a), -math.sin(a))
         base = V3(0, side * 20 * ks, Zb(36))
-        st = [(s * tk, TAIL_X + (xl - TAIL_X) * tk, ch * tk, th) for s, xl, ch, th in TAIL]
         panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(-1, 0, 0), thick_dir=td, chord=ch, thick=th) for s, xl, ch, th in st])
         b0, sdn = np.array([0, side * 20 * ks, Zb(36.0)]), np.array([0, side * math.sin(a), math.cos(a)])
         along = lambda V, N, b0=b0, sdn=sdn: (V - b0) @ sdn
@@ -504,27 +533,14 @@ def build(p=None, hi=True):
     m.expect("mission_energy", mission)
 
     def stable(mm):
-        # wing planform: mean aerodynamic chord and a.c. at 25 % (fuselage and tail effects nudged in as +4 % chord aft)
+        # neutral point from the wing, the V tail and the fuselage (handbook methods, stated in neutral_point), against the centre of mass
         tot, cg = mass_cg(mm)
-        pts = [(s["y"], s["x_le"], s["chord"]) for s in secs]
-        A = 0.0
-        xm = 0.0
-        mac = 0.0
-        for (y0, l0, c0), (y1, l1, c1) in zip(pts, pts[1:]):
-            dy = y1 - y0
-            a = (c0 + c1) / 2 * dy
-            lam = c1 / c0
-            mc = 2 / 3 * c0 * (1 + lam + lam ** 2) / (1 + lam)
-            yb = dy / 3 * (1 + 2 * lam) / (1 + lam)
-            le = l0 + (l1 - l0) * yb / dy
-            A += a
-            mac += mc * a
-            xm += le * a
-        mac, le_mac = mac / A, xm / A
-        ac = le_mac + p["wing_dx"] - 0.25 * mac - 0.04 * mac
-        sm = (cg[0] - ac) / mac
-        return 0.05 <= sm <= 0.22, {"cg_x_mm": round(float(cg[0]), 1), "ac_x_mm": round(ac, 1), "mac_mm": round(mac, 1),
-                                    "static_margin": round(sm, 3), "want": [0.05, 0.22]}
+        n = neutral_point(p["wing_dx"])
+        sm = (cg[0] - n["np_x"]) / n["mac"]
+        return 0.05 <= sm <= 0.22, {"cg_x_mm": round(float(cg[0]), 1), "ac_x_mm": round(n["np_x"], 1), "mac_mm": round(n["mac"], 1),
+                                    "static_margin": round(float(sm), 3), "want": [0.05, 0.22], "wing_ac_x_mm": round(n["ac_w"], 1),
+                                    "tail_volume": round(n["vol"], 3), "tail_shift_mac": round(n["d_tail"], 3), "fuselage_shift_mac": round(-n["d_fus"], 3),
+                                    "assumed": {"tail_dynamic_pressure_ratio": 0.9, "downwash_gradient": round(n["downwash"], 3), "fuselage_factor_per_deg": 0.02}}
     m.expect("stable_in_cruise", stable)
 
     def stall(mm):
