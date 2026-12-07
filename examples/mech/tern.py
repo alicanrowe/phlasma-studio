@@ -82,6 +82,8 @@ _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
+PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
+BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
 LANDING_G = 3.0                                         # a hard vertical landing, taken on the two main wheels
 GEAR_WALL = 2.0                                         # mm, wall of the main leaf and of the nose strut piston
 SPAR_CAP = (25.0, 1.2)                                  # mm, width and thickness of each carbon spar cap at the wing root
@@ -407,7 +409,7 @@ def build(p=None, hi=True):
     add(m, "sensor", [(yoke, ANOD), (ball, ("paint", (0.11, 0.115, 0.125))), (bezel, ANOD), (glass, GLASS)], material="steel", role="bought",
         bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
     m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, Zb(-57) - 62.0), axis=(0, 0, 1))
-    m.add("battery", shape=Pos(-10.0, 0, Zb(-4)) * Box(260, 120 * ks, 86 * ks, align=C), material="steel", role="bought",
+    m.add("battery", shape=Pos(-10.0, 0, Zb(-4)) * Box(BAY[0], BAY[1] * ks, BAY[2] * ks, align=C), material="steel", role="bought",
           bom=bom("12S 20 Ah Li-ion pack", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"]))
     m.fixed("battery_mount", "fuselage", "battery")
     m.add("avionics", shape=Pos(270, 0, Zb(30)) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
@@ -506,6 +508,12 @@ def build(p=None, hi=True):
         worst = min(out.values(), key=lambda r: r["margin"])
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "main_wheel_force_n": round(fm, 1), "nose_wheel_force_n": round(fn, 1), **out}
     m.expect("gear_carries_hard_landing", landing)
+
+    def pack_fits(mm):
+        litres = BAY[0] * BAY[1] * BAY[2] * ks * ks * 1e-6
+        room = litres * PACK_KG_PER_L
+        return p["batt_kg"] <= room, {"pack_kg": p["batt_kg"], "bay_litres": round(litres, 2), "bay_holds_kg": round(room, 2), "assumed_pack_kg_per_litre": PACK_KG_PER_L}
+    m.expect("pack_fits_its_bay", pack_fits)
 
     def endurance(mm):
         r = fans(mm)[1]
@@ -667,6 +675,7 @@ def evidence_requirements(req, p, rep):
             f["forks_carry_fan_thrust"]["margin"], 1.0, ">=", "x allowable"),
         imp("Wing root spar caps carry a 3.8 g pull-up with a 1.5 ultimate factor (beam theory, carbon caps)", "PHLASMA structure rule",
             f["wing_root_bending"]["margin"], 1.0, ">=", "x allowable"),
+        imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
             f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
         none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
