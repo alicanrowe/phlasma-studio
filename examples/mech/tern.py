@@ -61,7 +61,7 @@ def size(req):
     mtow = req["mtow_kg"]
     fan_kgf = round(mtow * 2.0 / 4 * 1.0, 2)             # hover at 2x thrust-to-weight on four fans
     fan_r = round(min(115.0, max(80.0, R_IN * math.sqrt(fan_kgf / 10.0))), 1)   # same disc loading as the 20 kg aircraft: radius follows thrust
-    wing_loading = 28.0                                  # kg/m^2: stall near 19 m/s at CL 1.25, under the 21 m/s transition speed
+    wing_loading = 31.0                                  # kg/m^2: stall near 19.7 m/s at CL 1.25, under the 21 m/s transition speed
     area = mtow / wing_loading
     semi = req["case_m"] * 1000 / 2 - 15.0                # the wing takes the whole case width: all four fans sit inboard on forks
     cr = 460.0

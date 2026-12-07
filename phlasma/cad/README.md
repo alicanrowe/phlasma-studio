@@ -278,21 +278,28 @@ the same length) goes with the square root of the mass limit, down to 0.82 of th
 it moves with it; the V tail keeps the 20 kg aircraft's tail volume (area times arm over wing area times mean chord); gear
 mass goes with the weight and the speed controllers' share of the electronics with fan power.
 
-"1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case" (`examples/mech/tern.small.vehicle.job.json`) passes every
-check: 14.58 kg, 14.85 kg with resin-heavy skins, pack 3.28 kg, L/D 9.9, no clash in any pose, NX hand-off clean. It was
-17.12 kg before the fans scaled and 15.51 kg before the body did. The 20 kg sentence gives 19.55 kg (19.90 kg heavy).
+Three sentences pass every check through the full run (judge, motion sweep, NX hand-off, seal):
+
+| Sentence | Job | Mass | Resin-heavy skins | Pack | L/D | Stall |
+|---|---|---|---|---|---|---|
+| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.15 kg | 14.41 kg | 3.12 kg | 10.0 | 19.4 m/s |
+| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.03 kg | 19.36 kg | 4.32 kg | 10.9 | 19.4 m/s |
+| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.01 kg | 24.39 kg | 6.04 kg | 11.7 | 19.5 m/s |
+
+The wing is sized at 31 kg/m^2 (it was 28): stall sits 1.5 m/s under the 21 m/s transition speed instead of 2.3, and the
+area that bought is spent on mass margin (about 0.5 kg on each aircraft). The 15 kg sentence was 17.12 kg before the fans
+scaled and 15.51 kg before the body did; the 25 kg one missed the resin-heavy case by 0.18 kg at the old wing loading.
 
 Cruise stability is judged from a neutral point built from the wing, the V tail and the fuselage (Helmbold lift slopes,
 the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-stream pressure, Raymer's fuselage term at
 0.02 per degree), so a tail that is too small now fails the check. On these aircraft the tail moves the neutral point
 0.09 to 0.11 chords aft and the fuselage 0.11 to 0.13 chords forward. The front fork reach is solved from that neutral
 point so hover balance and cruise stability hold together at any size; both sentences end with a static margin of 0.10
-and the thrust centroid 37 to 38 mm from the centre of mass (limit 40, thin).
+and the thrust centroid 35 to 37 mm from the centre of mass (limit 40, thin).
 
 The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
-beam theory, 1.5 ultimate; margin 2.1 at 20 kg, 2.73 at 15 kg, the nose strut piston governs), though its mass is still a
-ratio of the weight. A mass limit above 20 kg keeps the 20 kg hull: "3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m
-case" came to 24.77 kg and missed only the resin-heavy case (25.18 kg) when tried before the stability change. A sentence
+beam theory, 1.5 ultimate; margin 2.8 at 15 kg, 2.15 at 20 kg, 1.71 at 25 kg, the nose strut piston governs), though its mass is still a
+ratio of the weight. A mass limit above 20 kg keeps the 20 kg hull and the fan radius stops at 115 mm. A sentence
 the layout cannot meet
 still ends `check_failed` with a `failed` record, and the mass check then says what limit the layout would meet
 (`closes_at_kg`, the mass with resin-heavy skins, given only while the fans still lift 1.8 times that weight).
