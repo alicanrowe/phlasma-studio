@@ -282,20 +282,21 @@ Three sentences pass every check through the full run (judge, motion sweep, NX h
 
 | Sentence | Job | Mass | Resin-heavy skins | Pack | L/D | Stall |
 |---|---|---|---|---|---|---|
-| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.15 kg | 14.41 kg | 3.12 kg | 10.0 | 19.4 m/s |
-| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.03 kg | 19.36 kg | 4.32 kg | 10.9 | 19.4 m/s |
-| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.01 kg | 24.39 kg | 6.04 kg | 11.7 | 19.5 m/s |
+| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.31 kg | 14.57 kg | 3.15 kg | 10.0 | 19.4 m/s |
+| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.20 kg | 19.53 kg | 4.37 kg | 10.9 | 19.4 m/s |
+| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.15 kg | 24.54 kg | 6.08 kg | 11.7 | 19.5 m/s |
 
 The wing is sized at 31 kg/m^2 (it was 28): stall sits 1.5 m/s under the 21 m/s transition speed instead of 2.3, and the
-area that bought is spent on mass margin (about 0.5 kg on each aircraft). The 15 kg sentence was 17.12 kg before the fans
+area that bought is spent on mass margin (about 0.5 kg on each aircraft, of which about 0.15 kg goes back into longer
+front forks that centre the hover thrust). The 15 kg sentence was 17.12 kg before the fans
 scaled and 15.51 kg before the body did; the 25 kg one missed the resin-heavy case by 0.18 kg at the old wing loading.
 
 Cruise stability is judged from a neutral point built from the wing, the V tail and the fuselage (Helmbold lift slopes,
 the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-stream pressure, Raymer's fuselage term at
 0.02 per degree), so a tail that is too small now fails the check. On these aircraft the tail moves the neutral point
 0.09 to 0.11 chords aft and the fuselage 0.11 to 0.13 chords forward. The front fork reach is solved from that neutral
-point so hover balance and cruise stability hold together at any size; both sentences end with a static margin of 0.10
-and the thrust centroid 35 to 37 mm from the centre of mass (limit 40, thin).
+point so hover balance and cruise stability hold together at any size: the thrust centroid ends 8 to 18 mm from the
+centre of mass (limit 40) with a static margin of 0.09 at 15 and 20 kg and 0.064 at 25 kg (limit 0.05, thin).
 
 The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
 beam theory, 1.5 ultimate; margin 2.8 at 15 kg, 2.15 at 20 kg, 1.71 at 25 kg, the nose strut piston governs), though its mass is still a
