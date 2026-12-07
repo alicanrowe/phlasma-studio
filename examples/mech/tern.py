@@ -301,12 +301,12 @@ def build(p=None, hi=True):
     # the front forks are longer than the aft ones: the thrust centroid has to sit ahead of the wing's quarter chord, where
     # a stable centre of mass can meet it
     # in hover the centre of mass must sit within 40 mm of the thrust centroid, in cruise at least 0.05 of the mean chord
-    # ahead of the neutral point. The front fork reach is solved so both hold: the centroid lands 30 mm behind the point
+    # ahead of the neutral point. The front fork reach is solved so both hold: the centroid lands 12 mm behind the point
     # 0.07 chords ahead of the neutral point (a longer fork is heavier, so it is no longer than that needs, and never
     # shorter than the duct needs to clear the leading edge)
     reach_a = 150.0 * fk
     n0 = neutral_point(0.0)
-    reach_f = round(max(r_out + 60.0, 2.0 * (n0["np_x"] + 0.07 * n0["mac"] - 30.0) - (xte - reach_a) - xin), 1)
+    reach_f = round(max(r_out + 60.0, 2.0 * (n0["np_x"] + 0.07 * n0["mac"] - 12.0) - (xte - reach_a) - xin), 1)
     p["fork_reach_f"] = reach_f
     spots = {"FR": (xin + reach_f, ys_in, zin + 10), "FL": (xin + reach_f, -ys_in, zin + 10),
              "AR": (xte - reach_a, ys_out, zo + 10), "AL": (xte - reach_a, -ys_out, zo + 10)}
