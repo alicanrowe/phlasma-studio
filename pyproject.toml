@@ -17,6 +17,7 @@ vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
 dev = ["pytest"]
+router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
 
 [project.scripts]
 phlasma = "phlasma.core.cli:main"
@@ -28,3 +29,4 @@ include = ["phlasma*"]
 "phlasma.assure" = ["license_policy.json", "demo/*"]
 "phlasma.cad" = ["*.json"]
 "phlasma.elec" = ["*.json"]
+"phlasma.router" = ["static/*"]
