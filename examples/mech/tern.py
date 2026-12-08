@@ -86,6 +86,7 @@ PACK_KG_PER_L = 2.3                                     # what a built Li-ion pa
 BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
 LANDING_G = 3.0                                         # a hard vertical landing, taken on the two main wheels
 GEAR_WALL = 2.0                                         # mm, wall of the main leaf and of the nose strut piston
+SPAR_WEB = 1.0                                          # mm, carbon-fabric shear web between the spar caps (the finite-element run needs it; the hand calculation ignores it)
 SPAR_CAP = (25.0, 1.2)                                  # mm, width and thickness of each carbon spar cap at the wing root
 MOTOR_W = 6000.0                                        # rated electrical power of each fan motor (the bill of materials names the class)
 R_OUT = S.shroud(R_IN, DUCT_LEN)[3]
@@ -509,6 +510,17 @@ def build(p=None, hi=True):
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "main_wheel_force_n": round(fm, 1), "nose_wheel_force_n": round(fn, 1), **out}
     m.expect("gear_carries_hard_landing", landing)
 
+    def fea_structure(mm):
+        """finite-element runs of the three load paths (fork prong, wing root spar, landing gear), same loads as the hand calculations"""
+        from phlasma.cad import fea_members
+        if fea_members.DEFER:
+            return True, {"deferred": "the finite-element runs happen once, on the final design"}
+        tot, _ = mass_cg(mm)
+        fans = [(ys_in, mass_cg(mm, names=[n for n in mm.parts if n.endswith("FR")])[0]), (ys_out, mass_cg(mm, names=[n for n in mm.parts if n.endswith("AR")])[0])]
+        gear = {"fm": tot * G * LANDING_G / 2.0, "fn": tot * G * LANDING_G * 0.3, "Lm": Lm, "rw": rw, "Ln": Ln, "gear_wall": GEAR_WALL}
+        return fea_members.tern_structure(p, secs, reach_f, reach_a, p["fan_kgf"], FORK_WALL, gear, SPAR_CAP, SPAR_WEB, fans, p["mtow"])
+    m.expect("fea_structure", fea_structure)
+
     def pack_fits(mm):
         litres = BAY[0] * BAY[1] * BAY[2] * ks * ks * 1e-6
         room = litres * PACK_KG_PER_L
@@ -626,16 +638,21 @@ def trim(p, iters=8, log=print):
 
 def from_sentence(sentence, log=print):
     """the push-button entry: sentence -> requirements -> sized and trimmed design -> the assembly (phlasma cad vehicle)."""
+    from phlasma.cad import fea_members
     req = read_sentence(sentence)
-    p, m, _ = trim(size(req), log=log)
-    # goal-backwards: the pack is sized from the mission (hover allowance plus the cruise leg), then the design is re-trimmed
-    for _i in range(3):
-        need = m.check_functions()["checks"]["mission_energy"]["pack_kg_needed"] * 1.04
-        log("pack for the mission:", round(need, 2), "kg (has", p["batt_kg"], ")")
-        if abs(need - p["batt_kg"]) < 0.06:
-            break
-        p["batt_kg"] = round(need, 2)
-        p, m, _ = trim(p, log=log)
+    fea_members.DEFER = True                         # sizing runs the judge many times; the finite-element runs wait for the final design
+    try:
+        p, m, _ = trim(size(req), log=log)
+        # goal-backwards: the pack is sized from the mission (hover allowance plus the cruise leg), then the design is re-trimmed
+        for _i in range(3):
+            need = m.check_functions()["checks"]["mission_energy"]["pack_kg_needed"] * 1.04
+            log("pack for the mission:", round(need, 2), "kg (has", p["batt_kg"], ")")
+            if abs(need - p["batt_kg"]) < 0.06:
+                break
+            p["batt_kg"] = round(need, 2)
+            p, m, _ = trim(p, log=log)
+    finally:
+        fea_members.DEFER = False
     return m, req, p
 
 
@@ -675,10 +692,12 @@ def evidence_requirements(req, p, rep):
             f["forks_carry_fan_thrust"]["margin"], 1.0, ">=", "x allowable"),
         imp("Wing root spar caps carry a 3.8 g pull-up with a 1.5 ultimate factor (beam theory, carbon caps)", "PHLASMA structure rule",
             f["wing_root_bending"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Fork prongs, wing root spar and landing gear hold their ultimate loads in finite-element runs (quadratic tetrahedra, same loads as the hand calculations; worst of the three, see the record's fea_structure for stress, deflection and which member governs)", "PHLASMA structure rule (finite element)",
+            f["fea_structure"]["margin"], 1.0, ">=", "x allowable"),
         imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
             f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
+        none("Structure matches a static test", "fork, spar and gear are finite-element runs with data-sheet allowables; skin buckling, joints, bolt bearing, fatigue and wing torsion are not analysed and nothing has been load tested"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
             + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else

@@ -310,6 +310,15 @@ def build(p=None):
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "wheel_force_n": round(f, 1), **out}
     m.expect("legs_carry_hard_landing", landing)
 
+    def fea_structure(mm):
+        """finite-element runs of the thigh and shank links, same load and sections as the hand calculation"""
+        from phlasma.cad import fea_members
+        if fea_members.DEFER:
+            return True, {"deferred": "the finite-element runs happen once, on the final design"}
+        tot, _ = mass_cg(mm)
+        return fea_members.wayfarer_structure(tot, sc, THIGH, SHANK, LANDING_G, LEG_WALL)
+    m.expect("fea_structure", fea_structure)
+
     def endurance(mm):
         r = fans(mm)[1]
         need = p.get("hover_min", 6.0)
@@ -413,6 +422,15 @@ def read_sentence(text):
 
 def from_sentence(sentence, log=print):
     """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
+    from phlasma.cad import fea_members
+    fea_members.DEFER = True                         # sizing runs the judge many times; the finite-element runs wait for the final design
+    try:
+        return _from_sentence(sentence, log)
+    finally:
+        fea_members.DEFER = False
+
+
+def _from_sentence(sentence, log=print):
     req = read_sentence(sentence)
     from phlasma.cad import propulsion
     # goal-backwards: the machine is sized so its fans, at the 14 kg machine's disc loading, lift the mass limit
@@ -474,9 +492,11 @@ def evidence_requirements(req, p, rep):
         imp("Still under the mass limit if the shell comes out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
         imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
+        imp("Leg links hold a 3 g landing on two wheels with a 1.5 ultimate factor in finite-element runs (quadratic tetrahedra, leg stretched out level; see the record's fea_structure for stress and deflection)", "PHLASMA structure rule (finite element)",
+            f["fea_structure"]["margin"], 1.0, ">=", "x allowable"),
         imp("Leg links carry a 3 g landing on two wheels with a 1.5 ultimate factor (beam theory, printed aluminium, leg stretched out level)", "PHLASMA structure rule",
             f["legs_carry_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a drop test", "leg links are a hand calculation with a data-sheet allowable; joints, housings and the shell are not analysed and nothing has been dropped"),
+        none("Structure matches a drop test", "leg links are finite-element runs with a data-sheet allowable; knee housings, joints, the frame and the shell are not analysed and nothing has been dropped"),
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),

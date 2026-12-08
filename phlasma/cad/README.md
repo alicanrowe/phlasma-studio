@@ -269,6 +269,24 @@ a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_car
 the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
 "matches a detailed analysis or a static test" as unverified.
 
+## Finite-element structure runs
+
+`phlasma/cad/fea.py` is a small 3D linear-elasticity solver (build123d/OpenCascade geometry, gmsh quadratic tetrahedra,
+scikit-fem) and `phlasma/cad/fea_members.py` runs the key load paths with it: TERN fork prongs, the TERN wing root spar
+(carbon caps and a carbon-fabric web, with the pull-up lift, the fan inertia and the outboard wing applied as equivalent
+end loads), TERN landing gear (main leaf two ways, nose strut), and WAYFARER thigh and shank links. They use the same
+loads and allowables as the hand calculations, so each result carries both margins side by side. Both vehicles carry
+a `fea_structure` function check whose numbers (peak von Mises, allowable, margin, deflection, mesh size, which member
+governs) land in the sealed record as one more requirement row. The solver is checked against closed-form beam theory in
+`tests/test_fea.py` (stress and deflection within a few percent). The clamp is read away from its stress spike and scaled
+back to the root with the moment gradient; the raw clamp-face peak is in the numbers but is not used.
+
+The sizing loops call the judge many times, so they set `fea_members.DEFER` and the finite-element runs happen once, on the
+final design. A direct `build()` plus `check_functions()` runs them. One run takes about 1 to 4 minutes per member on 4 CPU
+cores, the wing spar the longest.
+
+Not covered: buckling of thin skins, joints and bolt bearing, fatigue, wing torsion, knee housings and the WAYFARER frame.
+
 ## What a different sentence does today
 
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
