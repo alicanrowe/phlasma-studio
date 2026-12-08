@@ -10,3 +10,9 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+# RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend) only bites a nightly build with the avx512 backend; this binary
+# is built on stable, so that backend is not compiled in. ed25519-dalek 2.x requires curve25519-dalek ^4, and the fix is in 5.x.
+# Revisit when ed25519-dalek 3 ships.
+ignore = ["RUSTSEC-2026-0620"]
