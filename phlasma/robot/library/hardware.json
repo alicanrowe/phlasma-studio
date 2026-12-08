@@ -1,0 +1,244 @@
+{
+ "parts": [
+  {
+   "id": "m5x16",
+   "kind": "hardware",
+   "name": "M5 x 16 socket bolt, 8.8",
+   "price_usd": 0.1,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5x25",
+   "kind": "hardware",
+   "name": "M5 x 25 socket bolt, 8.8",
+   "price_usd": 0.12,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5x40",
+   "kind": "hardware",
+   "name": "M5 x 40 socket bolt, 8.8 (wheel axle)",
+   "price_usd": 0.18,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m8x50",
+   "kind": "hardware",
+   "name": "M8 x 50 bolt, 8.8 (wheel axle)",
+   "price_usd": 0.35,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5-nyloc",
+   "kind": "hardware",
+   "name": "M5 nylon-lock nut",
+   "price_usd": 0.06,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m8-nyloc",
+   "kind": "hardware",
+   "name": "M8 nylon-lock nut",
+   "price_usd": 0.12,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5-washer",
+   "kind": "hardware",
+   "name": "M5 washer",
+   "price_usd": 0.02,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5-setscrew",
+   "kind": "hardware",
+   "name": "M5 x 12 set screw",
+   "price_usd": 0.08,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m3x10",
+   "kind": "hardware",
+   "name": "M3 x 10 socket bolt",
+   "price_usd": 0.05,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m4x16",
+   "kind": "hardware",
+   "name": "M4 x 16 socket bolt (motor)",
+   "price_usd": 0.08,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "m5x50-thread",
+   "kind": "hardware",
+   "name": "M5 threaded bar, per metre",
+   "price_usd": 2.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "pulley-gt2-20",
+   "kind": "hardware",
+   "name": "GT2 pulley 20T, bore for motor shaft",
+   "price_usd": 3.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "idler-gt2",
+   "kind": "hardware",
+   "name": "GT2 idler pulley",
+   "price_usd": 2.5,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "coupler-flex",
+   "kind": "hardware",
+   "name": "flexible shaft coupler",
+   "price_usd": 3.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "wire-18awg-m",
+   "kind": "hardware",
+   "name": "18 AWG stranded wire, per metre",
+   "price_usd": 0.6,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "cable-chain-m",
+   "kind": "hardware",
+   "name": "cable drag chain, per metre",
+   "price_usd": 5.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "hose-m",
+   "kind": "hardware",
+   "name": "drip / nozzle hose 8 mm, per metre",
+   "price_usd": 1.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "nozzle-fan",
+   "kind": "hardware",
+   "name": "fan spray nozzle",
+   "price_usd": 3.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "hose-fittings",
+   "kind": "hardware",
+   "name": "barbs, clamps, adapter set",
+   "price_usd": 8.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "limit-wire",
+   "kind": "hardware",
+   "name": "limit switch lead set",
+   "price_usd": 1.5,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "enclosure-ip65",
+   "kind": "hardware",
+   "name": "IP65 electronics enclosure",
+   "price_usd": 14.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "cable-gland",
+   "kind": "hardware",
+   "name": "cable gland",
+   "price_usd": 1.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "cable-tie",
+   "kind": "hardware",
+   "name": "cable ties, pack",
+   "price_usd": 3.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  },
+  {
+   "id": "thread-lock",
+   "kind": "hardware",
+   "name": "thread locker, small tube",
+   "price_usd": 4.0,
+   "vendor": null,
+   "source": "class-typical hardware-store price, est",
+   "confidence": "class-typical",
+   "perf": {}
+  }
+ ]
+}

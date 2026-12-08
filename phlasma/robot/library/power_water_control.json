@@ -1,0 +1,181 @@
+{
+ "parts": [
+  {
+   "id": "psu-24v-150w",
+   "kind": "psu",
+   "name": "24 V 150 W supply",
+   "vendor": null,
+   "price_usd": 24,
+   "mass_kg": 0.6,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "power_w": 150,
+    "voltage_v": 24
+   }
+  },
+  {
+   "id": "psu-36v-350w",
+   "kind": "psu",
+   "name": "36 V 350 W supply",
+   "vendor": null,
+   "price_usd": 38,
+   "mass_kg": 1.1,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "power_w": 350,
+    "voltage_v": 36
+   }
+  },
+  {
+   "id": "psu-48v-480w",
+   "kind": "psu",
+   "name": "48 V 480 W supply",
+   "vendor": null,
+   "price_usd": 58,
+   "mass_kg": 1.6,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "power_w": 480,
+    "voltage_v": 48
+   }
+  },
+  {
+   "id": "board-4axis-4a",
+   "kind": "board",
+   "name": "4-axis stepper controller with external drivers, 4.2 A class",
+   "vendor": null,
+   "price_usd": 70,
+   "mass_kg": 0.25,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "axes": 4,
+    "current_a_per_axis": 4.2,
+    "voltage_min_v": 12,
+    "voltage_max_v": 48,
+    "idle_w": 3.0,
+    "wifi": true,
+    "gpio": 8,
+    "firmware": "grbl-compatible"
+   }
+  },
+  {
+   "id": "board-4axis-2a",
+   "kind": "board",
+   "name": "4-axis stepper controller board, 2 A class",
+   "vendor": null,
+   "price_usd": 28,
+   "mass_kg": 0.1,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "axes": 4,
+    "current_a_per_axis": 2.0,
+    "voltage_min_v": 12,
+    "voltage_max_v": 24,
+    "idle_w": 1.5,
+    "wifi": false,
+    "gpio": 6,
+    "firmware": "grbl-compatible"
+   }
+  },
+  {
+   "id": "board-4axis-6a",
+   "kind": "board",
+   "name": "4-axis closed-loop-capable controller with external drivers, 6 A class",
+   "vendor": null,
+   "price_usd": 150,
+   "mass_kg": 0.4,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "axes": 4,
+    "current_a_per_axis": 6.0,
+    "voltage_min_v": 24,
+    "voltage_max_v": 60,
+    "idle_w": 4.0,
+    "wifi": true,
+    "gpio": 12,
+    "firmware": "grbl-compatible"
+   }
+  },
+  {
+   "id": "pump-12v-2lpm",
+   "kind": "pump",
+   "name": "12 V diaphragm pump 2 L/min",
+   "vendor": null,
+   "price_usd": 14,
+   "mass_kg": 0.3,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "flow_lpm": 2.0,
+    "pressure_kpa": 300,
+    "power_w": 25,
+    "voltage_v": 12
+   }
+  },
+  {
+   "id": "pump-12v-5lpm",
+   "kind": "pump",
+   "name": "12 V diaphragm pump 5 L/min",
+   "vendor": null,
+   "price_usd": 24,
+   "mass_kg": 0.6,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "flow_lpm": 5.0,
+    "pressure_kpa": 400,
+    "power_w": 60,
+    "voltage_v": 12
+   }
+  },
+  {
+   "id": "valve-12v-10lpm",
+   "kind": "valve",
+   "name": "12 V solenoid valve, mains-water pressure",
+   "vendor": null,
+   "price_usd": 9,
+   "mass_kg": 0.15,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "flow_lpm": 10,
+    "voltage_v": 12,
+    "power_w": 8,
+    "max_kpa": 800
+   }
+  },
+  {
+   "id": "sensor-soil-capacitive",
+   "kind": "sensor",
+   "name": "capacitive soil moisture probe",
+   "vendor": null,
+   "price_usd": 6,
+   "mass_kg": 0.02,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "output": "analog",
+    "voltage_v": 3.3
+   }
+  },
+  {
+   "id": "limit-switch-mech",
+   "kind": "sensor",
+   "name": "mechanical limit switch (home / end stop)",
+   "vendor": null,
+   "price_usd": 2,
+   "mass_kg": 0.01,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "output": "digital"
+   }
+  }
+ ]
+}

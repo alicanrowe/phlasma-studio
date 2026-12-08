@@ -1,0 +1,5 @@
+{"parts": [
+ {"id": "battery-demo-next-gen", "kind": "battery", "name": "DEMO ONLY: a pack twice as energy dense as LiFePO4 with long life", "vendor": null,
+  "source": "hypothetical numbers typed to show a design being re-judged when new battery data arrives; not a product", "confidence": "hypothetical",
+  "perf": {"specific_energy_wh_kg": 300, "voltage_v": 12.8, "c_cont": 3.0, "usable_fraction": 0.9, "cycles": 4000, "price_usd_per_kwh": 150, "cold_derate": 0.9}}
+]}

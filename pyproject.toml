@@ -10,6 +10,7 @@ dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "
 
 [project.optional-dependencies]
 cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
+robot = ["build123d", "manifold3d", "mujoco"]               # Apache-2.0 each
 sign = ["cryptography"]
 garment = ["warp-lang>=1.10", "scikit-image"]
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
@@ -28,3 +29,4 @@ include = ["phlasma*"]
 "phlasma.assure" = ["license_policy.json", "demo/*"]
 "phlasma.cad" = ["*.json"]
 "phlasma.elec" = ["*.json"]
+"phlasma.robot" = ["library/*.json"]
