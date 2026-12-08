@@ -274,7 +274,7 @@ the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
 span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
 with the thrust the mass limit needs, at the same disc loading. The body follows too: the hull section (width and depth, at
-the same length) goes with the square root of the mass limit, down to 0.82 of the 20 kg section, and everything mounted on
+the same length) goes with the square root of the mass limit, from 0.82 to 1.06 of the 20 kg section, and everything mounted on
 it moves with it; the V tail keeps the 20 kg aircraft's tail volume (area times arm over wing area times mean chord); gear
 mass goes with the weight and the speed controllers' share of the electronics with fan power.
 
@@ -284,7 +284,7 @@ Three sentences pass every check through the full run (judge, motion sweep, NX h
 |---|---|---|---|---|---|---|
 | 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.31 kg | 14.57 kg | 3.15 kg | 10.0 | 19.4 m/s |
 | 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.20 kg | 19.53 kg | 4.37 kg | 10.9 | 19.4 m/s |
-| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.15 kg | 24.54 kg | 6.08 kg | 11.7 | 19.5 m/s |
+| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.36 kg | 24.76 kg | 6.17 kg | 11.6 | 19.7 m/s |
 
 The wing is sized at 31 kg/m^2 (it was 28): stall sits 1.5 m/s under the 21 m/s transition speed instead of 2.3, and the
 area that bought is spent on mass margin (about 0.5 kg on each aircraft, of which about 0.15 kg goes back into longer
@@ -296,7 +296,17 @@ the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-
 0.02 per degree), so a tail that is too small now fails the check. On these aircraft the tail moves the neutral point
 0.09 to 0.11 chords aft and the fuselage 0.11 to 0.13 chords forward. The front fork reach is solved from that neutral
 point so hover balance and cruise stability hold together at any size: the thrust centroid ends 8 to 18 mm from the
-centre of mass (limit 40) with a static margin of 0.09 at 15 and 20 kg and 0.064 at 25 kg (limit 0.05, thin).
+centre of mass (limit 40) with a static margin of 0.09 at all three sizes (limit 0.05). The 25 kg aircraft gets there with a
+hull section 6 % larger than the 20 kg one: that costs 0.2 kg and buys the stability margin (it was 0.064) and a bay with
+0.76 kg of room for the pack (it had 0.09 kg).
+
+The fan power model is checked against the static data three production ducted fans publish (`propulsion.PUBLISHED`): it
+reproduces each data sheet's overall efficiency within 3 points and its conservative band asks for 1.42 to 1.53 times their
+power. The method, reference and validation case behind every check are in `docs/ALGORITHMS.md`.
+
+The run's report opens with a page for a reader who is not an engineer: each requirement as a question with yes or no, the
+number against its limit, and what the run does not prove. `examples/mech/vehicle_view.py <model> <run_dir>` adds the picture
+with the inside parts shown through the skin and a numbered mark for each question.
 
 `pack_fits_its_bay` compares the pack with what its bay holds at 2.3 kg per litre (the bay's width and height follow the
 hull section): 3.15 of 4.63 kg at 15 kg, 4.37 of 6.17 kg at 20 kg, 6.08 of 6.17 kg at 25 kg (thin).

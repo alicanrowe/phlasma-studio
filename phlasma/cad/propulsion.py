@@ -1,5 +1,6 @@
-"""Static thrust and hover power of a ducted fan from actuator-disc momentum theory. No vendor data is used, so a verdict
-from here is a physics estimate with a stated band, never a measurement.
+"""Static thrust and hover power of a ducted fan from actuator-disc momentum theory. A verdict from here is a physics
+estimate with a stated band, never a measurement of the fan in the design. The band is checked against the static data three
+production ducted fans publish (PUBLISHED, published_fans): the model must never ask for less power than a real fan needs.
 
 A duct with exit area Ae = sigma * A (A = swept annulus) and no wake contraction needs ideal power
     P_ideal = T^1.5 / sqrt(4 * sigma * rho * A)
@@ -14,6 +15,37 @@ import math
 G = 9.80665
 RHO = 1.225          # kg/m^3, sea level, 15 C
 BANDS = {"conservative": dict(fm=0.60, sigma_cap=1.0), "nominal": dict(fm=0.70, sigma_cap=1.2)}
+
+
+# Static data a vendor publishes for production carbon ducted fans, at the top of each unit's stated range: swept area,
+# thrust and electrical input power. Read 8 Dec 2026 from the reseller's data sheets (turbines-rc.com, Schuebeler HST line);
+# the maker's own pages were not reachable, so these are the reseller's copy of the maker's numbers, not our measurements.
+PUBLISHED = [
+    {"fan": "Schuebeler DS-98-DIA HST, 128 mm", "area_m2": 0.0098, "thrust_n": 107.0, "input_w": 7000.0, "stated_overall_efficiency": 0.72,
+     "source": "https://www.turbines-rc.com/en/schubeler/1281-schubeler-ds-98-hst-128mm-carbon-edf-ducted-fan-dsm-6036-600kv-motor.html"},
+    {"fan": "Schuebeler DS-130-DIA HST, 152 mm", "area_m2": 0.0130, "thrust_n": 175.0, "input_w": 12000.0, "stated_overall_efficiency": 0.75,
+     "source": "https://www.turbines-rc.com/en/schubeler/2329-schubeler-ds-130-dia-hst-152mm-carbon-edf-ducted-fan-motor-dsm-7857-470.html"},
+    {"fan": "Schuebeler DS-215-DIA HST, 195 mm", "area_m2": 0.0215, "thrust_n": 250.0, "input_w": 15600.0, "stated_overall_efficiency": 0.78,
+     "source": "https://www.turbines-rc.com/en/schubeler/2117-schubeler-ds-215-dia-hst-195mm-carbon-edf-ducted-fan-motor.html"},
+]
+
+
+def published_fans(eta=0.85):
+    """the model against the published points. For each fan: the overall efficiency its numbers imply (ideal jet power over
+    electrical input, straight duct), and how much more power the conservative and nominal bands would ask for the same thrust.
+    A ratio under 1 would mean the model is optimistic."""
+    rows = []
+    for d in PUBLISHED:
+        ideal = d["thrust_n"] ** 1.5 / math.sqrt(4.0 * RHO * d["area_m2"])
+        row = {"fan": d["fan"], "disc_loading_n_m2": round(d["thrust_n"] / d["area_m2"]), "implied_overall_efficiency": round(ideal / d["input_w"], 3),
+               "stated_overall_efficiency": d["stated_overall_efficiency"], "source": d["source"]}
+        for name, b in BANDS.items():
+            row[name + "_power_over_published"] = round(hover_power_w(d["thrust_n"], d["area_m2"], 1.0, b["fm"], eta) / d["input_w"], 3)
+        rows.append(row)
+    return {"fans": rows, "conservative_power_over_published_min": min(r["conservative_power_over_published"] for r in rows),
+            "nominal_power_over_published_min": min(r["nominal_power_over_published"] for r in rows),
+            "disc_loading_n_m2_range": [min(r["disc_loading_n_m2"] for r in rows), max(r["disc_loading_n_m2"] for r in rows)],
+            "note": "published points are production fans at higher disc loading than a hover fan; they bound the model, they are not a curve for this fan"}
 
 
 def disc_area_m2(r_tip_mm, r_hub_mm=0.0):
@@ -47,6 +79,7 @@ def fan_check(need_kgf, motor_w, r_tip_mm, r_hub_mm, r_exit_mm, mass_kg, fans, b
                      "hover_minutes": round(batt_kg * batt_wh_per_kg * usable / pw * 60.0, 1)}
     out["assumed"] = {"figure_of_merit": [BANDS["conservative"]["fm"], BANDS["nominal"]["fm"]], "motor_and_controller_efficiency": eta,
                       "pack_wh_per_kg": batt_wh_per_kg, "usable_fraction": usable, "air_density": RHO}
+    out["published"] = published_fans(eta)
     return out["conservative"]["margin"] >= 1.0, out
 
 

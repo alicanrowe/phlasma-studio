@@ -211,3 +211,69 @@ def render(mech, out, frames=None, n=120, size=(1280, 720), spp=64, fps=30, hide
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", mp4], check=True)
         res["mp4"] = mp4
     return res
+
+
+def _project(cam, P):
+    """world points (render axes, metres) -> (u, v) in the frame, each 0..1 from the top left"""
+    rel = np.asarray(P, float) - cam["pos"]
+    z = rel @ cam["fwd"]
+    return np.stack([(rel @ cam["right"] / (z * cam["tx"]) + 1) / 2, (1 - rel @ cam["up"] / (z * cam["ty"])) / 2], 1)
+
+
+def callout_view(mech, W, out, inside=("motor*", "battery", "avionics"), anchors=None, size=(1600, 900), spp=48, azimuth=35.0, elevation=12.0,
+                 lens=70.0, fill=0.86, shell=0.8, glow=(1.0, 0.45, 0.12), name="callout", device=None, log=print):
+    """one textless picture that shows where things are: the outside dimmed, the parts normally hidden inside it drawn through
+    it in one bright colour (two renders from the same camera, laid over each other), and the frame position of each anchor so a
+    page can put its own numbered marks on top. anchors: {key: part name, or (x, y, z) in machine mm}. Returns
+    {"image": png, "points": {key: [u, v]}} with u, v as fractions of the frame from the top left."""
+    from phlasma.render import camera
+    from PIL import Image
+    is_in = lambda n: n in inside or any(n.startswith(h[:-1]) for h in inside if h.endswith("*"))
+    outer = _prepare(mech, inside, ())
+    inner = {n: [r for sm, _, _ in (p.meta.get("subs") or [(p.mesh, None, ())]) for r in painted(sm, ("clay", glow), ())]
+             for n, p in mech.parts.items() if is_in(n)}
+    allv = np.vstack([it["V"] for it in _items(mech, W, {**outer, **inner})])
+    lo, hi = allv.min(0), allv.max(0)
+    ctr = (lo + hi) / 2
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    h = float((hi - lo).max())
+    for _ in range(4):                     # frame height at which every corner of the bounding box sits inside the frame
+        cam, _d = camera(ctr, h, azimuth, size, elevation, lens)
+        worst = np.abs(_project(cam, corners) - 0.5).max() * 2
+        h *= worst / fill
+    cam, _d = camera(ctr, h, azimuth, size, elevation, lens)
+    tgt = tuple(float(v) for v in (TURN.T @ ctr) * 1000.0)
+    kw = dict(frames=[({}, W)], n=1, size=size, spp=spp, still=0, azimuth=azimuth, orbit=0.0, elevation=elevation, target=tgt, height=h * 1000.0, lens=lens,
+              device=device, floor=False, log=lambda *a, **k: None)
+    a = render(None, out, prep=outer, name=name + "_shell", **kw)
+    A = np.asarray(Image.open(os.path.join(a["dir"], "f_0001.png")).convert("RGB"), float)
+    if inner:
+        b = render(None, out, prep=inner, name=name + "_inside", **kw)
+        B = np.asarray(Image.open(os.path.join(b["dir"], "f_0001.png")).convert("RGB"), float)
+        m = np.clip(B.max(2, keepdims=True) / 60.0, 0.0, 1.0)
+        img = A * shell * (1 - 0.55 * m) + B * m
+    else:
+        img = A
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    ys, xs = np.where(img.max(2) > 14)                # trim the empty black around the machine; marks move with it
+    pad = int(0.05 * max(size))
+    x0, x1, y0, y1 = max(xs.min() - pad, 0), min(xs.max() + pad, size[0]), max(ys.min() - pad, 0), min(ys.max() + pad, size[1])
+    png = os.path.join(out, name + ".png")
+    Image.fromarray(img[y0:y1, x0:x1]).save(png)
+    pts = {}
+    for key, a in (anchors or {}).items():
+        if isinstance(a, str):
+            if a not in mech.parts or a not in W:
+                continue
+            c = np.asarray(mech.parts[a].mesh.vertices)
+            c = (c.min(0) + c.max(0)) / 2
+            pw = (W[a][:3, :3] @ c + W[a][:3, 3])
+        else:
+            pw = np.asarray(a, float)
+        u, v = _project(cam, [(TURN @ pw) * 0.001])[0]
+        u, v = (u * size[0] - x0) / (x1 - x0), (v * size[1] - y0) / (y1 - y0)
+        if 0.02 < u < 0.98 and 0.02 < v < 0.98:
+            pts[key] = [round(float(u), 4), round(float(v), 4)]
+    log("callout view", png, len(pts), "anchors")
+    return {"image": png, "points": pts}
+
