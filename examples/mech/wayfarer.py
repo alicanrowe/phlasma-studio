@@ -30,7 +30,42 @@ PIVOT = 35.0                                            # the pod turns about pi
 R_IN, R_TIRE_IN, R_TIRE = 105.0, 124.0, 152.0
 LANDING_G, LEG_WALL = 3.0, 2.0                          # hard-landing load factor; wall of the printed aluminium leg links, mm
 MOTOR_W = 5000.0                                        # rated electrical power of each fan motor
-PARAMS = {"mtow": 14.0, "fan_kgf": 5.6, "batt_kg": 2.4, "batt_x": 0.0}
+PARAMS = {"mtow": 14.0, "fan_kgf": 5.6, "batt_kg": 2.4, "batt_x": 0.0, "scale": 1.0}
+PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
+BAY = (190.0, 150.0, 62.0)                              # battery bay at scale 1, mm
+
+
+def rescale(m, k):
+    """the whole machine at k times its size: every solid, mesh, paint mask, joint position and allowed overlap. Lengths go
+    with k, so disc area, skin area and (at the same disc loading and wall) thrust and structure mass go with k squared."""
+    if abs(k - 1.0) < 1e-9:
+        return m
+    wrap = lambda f: (lambda V, N: f(V / k, N))
+    for pt in m.parts.values():
+        pt.mesh.apply_scale(k)
+        pt._man = None
+        pt.lo, pt.hi = pt.mesh.bounds[0].copy(), pt.mesh.bounds[1].copy()
+        if pt.shape is not None:
+            pt.shape = pt.shape.scale(k)
+        if pt.meta.get("subs"):
+            subs = []
+            for sub in pt.meta["subs"]:
+                mesh = sub[0].copy()
+                mesh.apply_scale(k)
+                paint = None if sub[2] is None else [([wrap(f) for f in phis], look) for phis, look in sub[2]]
+                subs.append((mesh, sub[1], paint))
+            pt.meta["subs"] = subs
+    for j in m.joints.values():
+        j.origin = np.array(j.origin, float)
+        j.origin[:3, 3] *= k
+    for a in m.allowed.values():
+        a["max_mm3"] *= k ** 3
+    return m
+
+
+def motor_w(p):
+    """rated electrical power of each fan motor: at a fixed disc loading it goes with the disc area"""
+    return MOTOR_W * p.get("scale", 1.0) ** 2
 SKIN = 1.6e-6 * 1.4
 # the body shell: a single skin of three 200 g/m^2 carbon plies, with 15 % added for frames, inserts and joints
 LAYUP = laminate.layup(plies_per_face=3, fabric_gsm=200.0, core_mm=0.0, faces=1, structure=0.15)
@@ -76,6 +111,8 @@ def build(p=None):
     from phlasma.cad.finish import add, band, BODY, UNDER, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, BLADE
     p = {**PARAMS, **(p or {})}
     m = Mech("wayfarer-roll-stand-fly")
+    sc = p.get("scale", 1.0)                               # everything below is drawn at scale 1 and resized at the end
+    k2 = sc * sc
     # ---- body: a flat chined hull, a dorsal cover, shoulder fairings out to the four hips, a visor band and a sensor eye
     st = [(300, 4, 4, 4, 0), (268, 62, 28, 24, -2), (140, 126, 50, 42, -4), (-140, 132, 52, 42, -4), (-268, 66, 30, 24, -2), (-300, 4, 4, 4, 0)]
     fn = lambda s=0.0: S.hull(st, s, chine=0.7)
@@ -94,17 +131,19 @@ def build(p=None):
                   (band(0, -236, 16.0) + [upper], SIGNAL)]
     add(m, "body", [(hull, UNDER, body_paint), (cover, BODY, [(band(0, 0, 1.6), LINE), ([lambda V, N: np.abs(V[:, 0] + 60) - 52, lambda V, N: np.abs(V[:, 1]) - 40, lambda V, N: 55 - V[:, 2]], GLASS)])]
         + [(screws, ALU)] + [(sh, BODY) for sh in shoulders],
-        material="composite", process="printed", bom={"mass_kg": laminate.skin_mass_kg(SKIN_AREA.setdefault("body", hull.area), LAYUP)}, tol=0.04, ang=0.1)
+        material="composite", process="printed", bom={"mass_kg": laminate.skin_mass_kg(hull.area * k2, LAYUP)}, tol=0.04, ang=0.1)
+    SKIN_AREA["body"] = hull.area * k2
     eye = Sphere(25.5)
     lens = Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(13, 26, align=C)) + Pos(14, 0, 0) * (Rot(0, 90, 0) * Cylinder(4.5, 28, align=C))
     add(m, "eye", [(eye, ANOD), (lens, GLASS)], material="steel", role="bought",
         bom=bom("Wide-angle depth camera + IMU module", "Intel RealSense / OAK-D class", 350.0, mass_kg=0.12))
     m.revolute("eye_pan", "body", "eye", origin=T(284, 0, 4), axis=(0, 0, 1), limits=(-60.0, 60.0))
-    m.add("battery", shape=Pos(p["batt_x"], 0, -4) * Box(190, 150, 62, align=C), material="steel", role="bought",
+    m.add("battery", shape=Pos(p["batt_x"], 0, -4) * Box(*BAY, align=C), material="steel", role="bought",
           bom=bom("12S 10 Ah Li-ion pack", "Molicel P42A build class", 640.0, mass_kg=p["batt_kg"]))
     m.fixed("battery_mount", "body", "battery")
     m.add("avionics", shape=Pos(178, 0, 8) * Box(110, 90, 36, align=C), material="aluminium", role="bought",
-          bom=bom("Flight and motion controller, ESCs, radio", "Cube Orange+ / ODrive class", 900.0, mass_kg=0.55))
+          bom=bom("Flight and motion controller, ESCs, radio", "Cube Orange+ / ODrive class", 900.0,
+                  mass_kg=round(0.275 + 0.275 * k2, 3)))            # half is computer and radio, half the speed controllers, which go with fan power
     m.fixed("avionics_mount", "body", "avionics")
     for a in ("battery", "avionics"):
         m.allow("body", a, why="internal mount", max_mm3=6e6, min_clear=0.0)
@@ -124,13 +163,13 @@ def build(p=None):
             link = limb(THIGH, 28, 18, 23, 14.5)
             hip = ycyl(27, 44, 0, 0, 0)
             knee = ycyl(25, 44, 0, sy * KNEE_OUT / 2, -THIGH) + Pos(0, sy * KNEE_OUT / 2, -THIGH) * (Rot(90, 0, 0) * Cylinder(14, KNEE_OUT, align=C))
-            add(m, f"thigh{k}", [(link, BODY), (hip, ANOD), (knee, ANOD), (cap(21, sy * 21.0), ALU)], material="aluminium", process="printed", bom={"mass_kg": 0.32})
+            add(m, f"thigh{k}", [(link, BODY), (hip, ANOD), (knee, ANOD), (cap(21, sy * 21.0), ALU)], material="aluminium", process="printed", bom={"mass_kg": round(0.32 * k2, 3)})
             m.revolute(f"hip{k}", "body", f"thigh{k}", origin=T(sx * HIP_X, sy * HIP_Y, 0), axis=(0, 1, 0), limits=(-100.0, 100.0))
             slink = limb(SHANK, 23, 14, 19, 12)
             shub = ycyl(24, 38, 0, 0, 0)
             sbar = Pos(0, sy * BAR_Y / 2, -SHANK) * (Rot(90, 0, 0) * Cylinder(12, BAR_Y, align=C))
             add(m, f"shank{k}", [(slink, BODY, [(band(2, -SHANK * 0.5, 14.0), SIGNAL)]), (shub, ANOD), (sbar, ANOD), (cap(18, sy * 18.0), ALU)],
-                material="aluminium", process="printed", bom={"mass_kg": 0.26})
+                material="aluminium", process="printed", bom={"mass_kg": round(0.26 * k2, 3)})
             m.revolute(f"knee{k}", f"thigh{k}", f"shank{k}", origin=T(0, sy * KNEE_OUT, -THIGH), axis=(0, 1, 0), limits=(-155.0, 155.0))
             # yoke: torque tube, two prongs reaching round the wheel, pins into the duct wall; its wrist keeps the pod level
             L = POD_OUT + PIVOT - BAR_Y
@@ -140,7 +179,7 @@ def build(p=None):
             for sxp in (-1, 1):
                 prongs.append(Pos(sxp * (R_TIRE + 14), sy * L / 2, 0) * (Rot(90, 0, 0) * (Rot(0, 0, 37) * Cylinder(10, L + 22, align=C))))
                 pins.append(Pos(sxp * (R_TIRE + 14 - 25), sy * L, 0) * (Rot(0, 90, 0) * (Rot(0, 0, 87) * Cylinder(8, 50, align=C))))
-            add(m, f"yoke{k}", [(tube, ANOD), (prongs, ANOD), (pins, ALU), (Rot(90, 0, 0) * (Rot(0, 0, 57) * Cylinder(20, 30, align=C)), STRUT)], material="aluminium", process="printed", bom={"mass_kg": 0.22})
+            add(m, f"yoke{k}", [(tube, ANOD), (prongs, ANOD), (pins, ALU), (Rot(90, 0, 0) * (Rot(0, 0, 57) * Cylinder(20, 30, align=C)), STRUT)], material="aluminium", process="printed", bom={"mass_kg": round(0.22 * k2, 3)})
             m.revolute(f"wrist{k}", f"shank{k}", f"yoke{k}", origin=T(0, sy * BAR_Y, -SHANK), axis=(0, 1, 0), limits=(-165.0, 165.0))
             place = lambda sh: Rot(-90 * sy, 0, 0) * (Pos(0, 0, -PIVOT) * sh)
             # paint masks are written in the duct's own frame (Z = fan axis) and mapped into the pod's frame
@@ -150,16 +189,16 @@ def build(p=None):
             pod_paint = [([lambda V, N, f=radial, g=dz: f(V, N) + 0.35, lambda V, N, g=dz: g(V) - (zlip - 26)], UNDER), ([lambda V, N, g=dz: (zlip - 8.0) - g(V)], ALU),
                          ([lambda V, N, g=dz: g(V) - (zexit + 20.0)], ("anod", (0.16, 0.15, 0.14)))]
             add(m, f"pod{k}", [(place(fu["shroud"]), BODY, pod_paint), (place(fu["pod"]), ANOD), ([place(v) for v in fu["vanes"]], ANOD), (place(race), ALU)],
-                material="aluminium", process="printed", bom={"mass_kg": 0.55}, tol=0.04, ang=0.09)
+                material="aluminium", process="printed", bom={"mass_kg": round(0.55 * k2, 3)}, tol=0.04, ang=0.09)
             m.revolute(f"tilt{k}", f"yoke{k}", f"pod{k}", origin=T(0, sy * L, 0), axis=(sy, 0, 0), limits=(0.0, 90.0))
             m.add(f"motor{k}", shape=Pos(0, -PIVOT * sy, 0) * (Rot(-90 * sy, 0, 0) * (Pos(0, 0, -14) * Cylinder(26, 44, align=C))), material="steel", role="bought",
-                  bom=bom("Outrunner for 210 mm EDF, 12S, 5 kW", "T-Motor / HET class", 480.0, mass_kg=0.6))
+                  bom=bom(f"Outrunner for {2 * R_IN * sc:.0f} mm EDF, 12S, {motor_w(p) / 1000:.1f} kW", "T-Motor / HET class", 480.0, mass_kg=round(0.6 * k2, 3)))
             m.fixed(f"motor{k}_mount", f"pod{k}", f"motor{k}")
             turn = lambda sh: Rot(-90 * sy, 0, 0) * sh
             add(m, f"fan{k}", [(turn(rot["spinner"]), ALU), ([turn(b_) for b_ in rot["blades"]], BLADE)], material="composite", role="bought",
-                bom=bom("200 mm 9-blade EDF rotor", "Schuebeler class", 190.0, mass_kg=0.17), tol=0.08, ang=0.2)
+                bom=bom(f"{2 * (R_IN - 4) * sc:.0f} mm 9-blade EDF rotor", "Schuebeler class", 190.0, mass_kg=round(0.17 * k2, 3)), tol=0.08, ang=0.2)
             m.revolute(f"spin{k}", f"pod{k}", f"fan{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
-            add(m, f"tire{k}", [(tire_ring(sy), TYRE)], material="rubber", process="printed", bom={"mass_kg": 0.38}, tol=0.05, ang=0.1)
+            add(m, f"tire{k}", [(tire_ring(sy), TYRE)], material="rubber", process="printed", bom={"mass_kg": round(0.38 * sc ** 3, 3)}, tol=0.05, ang=0.1)   # solid rubber: its mass goes with volume
             m.revolute(f"roll{k}", f"pod{k}", f"tire{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
             for a, b, why, vol in ((f"body", f"thigh{k}", "hip actuator seats in the shoulder fairing", 1e5), (f"thigh{k}", f"shank{k}", "knee knuckle", 1.2e5),
                                    (f"yoke{k}", f"pod{k}", "pins in the duct wall", 6e4), (f"shank{k}", f"yoke{k}", "wrist hub", 1.2e5), (f"pod{k}", f"motor{k}", "motor in the hub", 3e5),
@@ -178,6 +217,7 @@ def build(p=None):
             q[f"wrist{k}"] = sx * (alpha - beta)
         return q
     MODES = {"roll": q_mode(70, 140, 0), "stand": q_mode(12, 24, 0), "fly": q_mode(92, 152, 90)}
+    rescale(m, sc)
     for j, v in MODES["roll"].items():
         m.joints[j].home = v
     m._modes = MODES
@@ -248,15 +288,15 @@ def build(p=None):
         up = [float((W[f"pod{k}"][:3, :3] @ np.array([0, sy, 0]))[2]) for k, (sx, sy) in legs.items()]
         tw = 4 * p["fan_kgf"] / tot
         arm = float(np.linalg.norm(cg[:2] - cen[:2]))
-        ok = tw >= 1.6 and arm <= 25.0 and min(up) > 0.99
-        return ok, {"thrust_to_weight": round(tw, 2), "need": 1.6, "cg_offset_from_thrust_centroid_mm": round(arm, 1), "limit_mm": 25.0,
+        ok = tw >= 1.6 and arm <= 25.0 * sc and min(up) > 0.99
+        return ok, {"thrust_to_weight": round(tw, 2), "need": 1.6, "cg_offset_from_thrust_centroid_mm": round(arm, 1), "limit_mm": round(25.0 * sc, 1),
                     "fan_axes_up_min_cos": round(min(up), 3)}
     m.expect("fly_hover_balance", fly)
 
     def fans(mm):
         from phlasma.cad import propulsion
         tot, _ = mass_cg(mm, MODES["fly"])
-        return propulsion.fan_check(p["fan_kgf"], MOTOR_W, R_IN - 4.0, 30.0, R_IN + 5.0, tot, 4, p["batt_kg"])
+        return propulsion.fan_check(p["fan_kgf"], motor_w(p), (R_IN - 4.0) * sc, 30.0 * sc, (R_IN + 5.0) * sc, tot, 4, p["batt_kg"])
     m.expect("fans_deliver_hover_thrust", fans)
 
     def landing(mm):
@@ -264,8 +304,8 @@ def build(p=None):
         tot, _ = mass_cg(mm)
         f = tot * 9.80665 * LANDING_G / 2.0                 # a hard landing taken on two wheels
         # worst case for bending: the leg stretched out level, so the wheel load acts at the full leg length from the hip
-        out = {"thigh": structures.cantilever_tube(f, THIGH + SHANK, 28.0, 18.0, LEG_WALL, load_factor=1.0),
-               "shank": structures.cantilever_tube(f, SHANK, 23.0, 14.0, LEG_WALL, load_factor=1.0)}
+        out = {"thigh": structures.cantilever_tube(f, (THIGH + SHANK) * sc, 28.0 * sc, 18.0 * sc, LEG_WALL, load_factor=1.0),
+               "shank": structures.cantilever_tube(f, SHANK * sc, 23.0 * sc, 14.0 * sc, LEG_WALL, load_factor=1.0)}
         worst = min(out.values(), key=lambda r: r["margin"])
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "wheel_force_n": round(f, 1), **out}
     m.expect("legs_carry_hard_landing", landing)
@@ -276,6 +316,12 @@ def build(p=None):
         return r["conservative"]["hover_minutes"] >= need, {"hover_minutes": r["conservative"]["hover_minutes"], "nominal_minutes": r["nominal"]["hover_minutes"],
                                                              "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
     m.expect("hover_endurance", endurance)
+
+    def pack_fits(mm):
+        litres = BAY[0] * BAY[1] * BAY[2] * sc ** 3 * 1e-6
+        room = litres * PACK_KG_PER_L
+        return p["batt_kg"] <= room, {"pack_kg": p["batt_kg"], "bay_litres": round(litres, 2), "bay_holds_kg": round(room, 2), "assumed_pack_kg_per_litre": PACK_KG_PER_L}
+    m.expect("pack_fits_its_bay", pack_fits)
 
     def roll(mm):
         q = MODES["roll"]
@@ -368,12 +414,15 @@ def from_sentence(sentence, log=print):
     """the push-button entry (phlasma cad vehicle): sentence -> requirements -> the assembly."""
     req = read_sentence(sentence)
     from phlasma.cad import propulsion
-    p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"]}
+    # goal-backwards: the machine is sized so its fans, at the 14 kg machine's disc loading, lift the mass limit
+    k = round(min(1.3, max(0.7, math.sqrt(req["mtow_kg"] / PARAMS["mtow"]))), 3)
+    p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"], "scale": k, "fan_kgf": round(PARAMS["fan_kgf"] * k * k, 2),
+         "batt_kg": round(PARAMS["batt_kg"] * k * k, 2)}
     m = build(p)
     tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
-    # goal-backwards: the pack is sized from the hover time, then the design is rebuilt around it
-    kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, R_IN - 4.0, 30.0)
-    log("pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
+    # the pack is sized from the hover time, then the design is rebuilt around it
+    kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, (R_IN - 4.0) * k, 30.0 * k)
+    log("scale", k, "pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
     if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
         p["batt_kg"] = kg
         m = build(p)
@@ -415,6 +464,7 @@ def evidence_requirements(req, p, rep):
         imp(f"Changes between roll, stand and fly without any part passing through another ({mo['poses']} poses)", "sentence", len(mo["clashes"]), 0.0, "<=", "clashes"),
         imp("Still under the mass limit if the shell comes out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)", "PHLASMA mass rule",
             f["mass_holds_with_heavy_layup"]["total_kg_heavy_layup"], f["mass_holds_with_heavy_layup"]["limit_kg"], "<=", "kg"),
+        imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Leg links carry a 3 g landing on two wheels with a 1.5 ultimate factor (beam theory, printed aluminium, leg stretched out level)", "PHLASMA structure rule",
             f["legs_carry_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
         none("Structure matches a detailed analysis or a drop test", "leg links are a hand calculation with a data-sheet allowable; joints, housings and the shell are not analysed and nothing has been dropped"),

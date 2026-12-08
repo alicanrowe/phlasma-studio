@@ -307,3 +307,19 @@ ratio of the weight. A mass limit above 20 kg keeps the 20 kg hull and the fan r
 the layout cannot meet
 still ends `check_failed` with a `failed` record, and the mass check then says what limit the layout would meet
 (`closes_at_kg`, the mass with resin-heavy skins, given only while the fans still lift 1.8 times that weight).
+
+
+WAYFARER follows its sentence by scale. The whole machine is drawn once and resized by k = sqrt(mass limit / 14 kg), kept
+between 0.7 and 1.3: lengths go with k, so disc area, skin area, thrust at the same disc loading, motor power and
+thin-wall structure mass all go with k squared (the solid rubber tyres with k cubed; the camera and half the electronics
+do not scale). The pack is then sized from the hover time, and a new check, `pack_fits_its_bay`, compares it with what
+the scaled bay holds at 2.3 kg per litre.
+
+| Sentence | Scale | Mass | Pack | Hover | Result |
+|---|---|---|---|---|---|
+| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.74 kg | 1.85 kg | 6.2 min | passes the full run, no clash, NX check clean |
+| under 14 kg (`wayfarer.vehicle.job.json`) | 1.0 | 13.78 kg | 2.65 kg | 6.2 min | passes the full run, unchanged |
+| under 18 kg | 1.134 | 17.92 kg | 3.45 kg | 6.2 min | fails `knee_drives_hold_weight`: the knee drive class is fixed |
+| under 18 kg, 8 min | 1.134 | 19.77 kg | 5.30 kg | 8.3 min | fails mass, thrust-to-weight and the knee drives |
+
+The 18 kg rows are function checks only (no motion sweep). The knee drives, wall thicknesses and screw sizes do not scale.
