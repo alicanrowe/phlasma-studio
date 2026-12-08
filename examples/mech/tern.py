@@ -639,6 +639,21 @@ def from_sentence(sentence, log=print):
     return m, req, p
 
 
+# where each question points on the picture: start of the requirement text -> part name
+CALLOUTS = {"Hover thrust is at least": "ductFR", "Statically stable": "tailR", "Wing carries": "wingR", "Stands on its legs": "legN", "Legs fold": "legMR",
+            "Fans tilt": "armFR", "At rated motor power": "motorFL", "Fork prongs": "armAR", "Wing root": "wingL", "The pack fits": "battery",
+            "Landing gear": "legML", "The fan power model": "fanAL", "Pack carries": "avionics"}
+
+
+def callout_scene(p):
+    """the built aircraft standing in hover trim, and how to look at it for the evidence page"""
+    m = build(p)
+    place(m, p)
+    F4, L3 = ("FR", "FL", "AR", "AL"), ("MR", "ML", "N")
+    q = {f"tilt{k}": 0.0 for k in F4} | {f"leg{n}_fold": 0.0 for n in L3} | {"sensor_pan": 0.0} | {f"spin{k}": 11.0 * (i + 1) for i, k in enumerate(F4)}
+    return m, m.pose(q), {"azimuth": 32.0, "elevation": 14.0, "inside": ("motor*", "battery", "avionics")}
+
+
 # each requirement as an everyday question, how the judge works it out, and what that leans on: start of the requirement text -> (question, method, assumes)
 HOW = {
     'Take-off mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),

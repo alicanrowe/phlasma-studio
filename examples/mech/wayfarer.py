@@ -451,6 +451,19 @@ def run_checks(m, out, n=36, log=print):
     return rep
 
 
+# where each question points on the picture: start of the requirement text -> part name
+CALLOUTS = {"Flies: hover thrust": "fanFR", "Rolls: stable": "tireFL", "Knee drives hold the weight while rolling": "thighFR",
+            "Knee drives hold the weight while standing": "thighRL", "The pack fits": "battery", "Leg links": "shankFL", "At rated motor power": "motorRR",
+            "The fan power model": "fanRL", "Holds a hover": "avionics"}
+
+
+def callout_scene(p):
+    """the built robot standing tall, and how to look at it for the evidence page"""
+    m = build(p)
+    q = {**m._modes["stand"], **{f"spin{leg}": 13.0 * (i + 1) for i, leg in enumerate(("FL", "FR", "RL", "RR"))}}
+    return m, m.pose(q), {"azimuth": 35.0, "elevation": 12.0, "inside": ("motor*", "battery", "avionics")}
+
+
 # each requirement as an everyday question, how the judge works it out, and what that leans on: start of the requirement text -> (question, method, assumes)
 HOW = {
     'All-up mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),

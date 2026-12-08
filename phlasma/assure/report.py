@@ -18,6 +18,9 @@ CSS2 = """.page{break-after:page;margin-bottom:48px}.ask{font-size:18px;border-l
 @media(max-width:640px){.qs{grid-template-columns:1fr}}.q{border-top:1px solid var(--line);padding-top:8px;break-inside:avoid}
 .qt{display:flex;justify-content:space-between;gap:12px}.qt b{white-space:nowrap}
 .bar{position:relative;height:6px;background:var(--line);margin:6px 0 2px}.bar i{position:absolute;left:0;top:0;bottom:0;background:currentColor}
+.fig{position:relative;margin:14px 0 6px}.fig .hero{margin:0}.fig i,.n{font:600 11px/18px system-ui,sans-serif;font-style:normal;width:18px;height:18px;border-radius:50%;text-align:center;display:inline-block}
+.fig i{position:absolute;transform:translate(-50%,-50%);background:#000;border:1px solid currentColor;box-shadow:0 0 0 2px #000}
+.n{color:var(--dim);border:1px solid var(--line);margin-right:8px}.n.on{color:var(--fg);border-color:var(--fg)}
 .bar b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg)}.not div{margin:8px 0}tr{break-inside:avoid}"""
 
 
@@ -62,7 +65,7 @@ def _bar(res, ok):
     return (f"<div class='bar'><i class='{'ok' if ok else 'bad'}' style='width:{100 * fill:.1f}%'></i><b style='left:{100 * mark:.1f}%'></b></div>")
 
 
-def _summary(rec, image):
+def _summary(rec, image, callouts=None):
     """the first page, for a reader who is not an engineer: what was asked, what came out, each question with yes or no and
     the real number, and what software alone cannot show"""
     d = rec.get("design", {})
@@ -70,17 +73,22 @@ def _summary(rec, image):
     judged = [r for r in reqs if r["status"] in ("verified_simulated", "verified_imported", "failed")]
     open_ = [r for r in reqs if r["status"] == "unverified"]
     bad = [r for r in judged if r["status"] == "failed"]
-    cards = []
-    for r in judged:
+    cards, marks = [], []
+    callouts = callouts or {}
+    for k, r in enumerate(judged, 1):
         ok, res = r["status"] != "failed", r.get("result") or {}
         has = "value" in res and "limit" in res
-        cards.append(f"<div class='q'><div class='qt'><span>{_e(r.get('plain') or r['text'])}</span><b class='{'ok' if ok else 'bad'}'>{'Yes' if ok else 'No'}</b></div>"
+        at = callouts.get(r["id"])
+        if at and image:          # the same number sits on the picture where that part is
+            marks.append(f"<i class='{'ok' if ok else 'bad'}' style='left:{100 * at[0]:.2f}%;top:{100 * at[1]:.2f}%'>{k}</i>")
+        cards.append(f"<div class='q'><div class='qt'><span><em class='n{' on' if at and image else ''}'>{k}</em>{_e(r.get('plain') or r['text'])}</span><b class='{'ok' if ok else 'bad'}'>{'Yes' if ok else 'No'}</b></div>"
                      f"<div class='sub'>{_e(_plain_result(res)) if has else ('chance of passing ' + _g((r.get('safety') or {}).get('p_pass')))}</div>{_bar(res, ok) if has and res.get('unit') != 'pass' else ''}</div>")
     verdict = (f"It passes all {len(judged)} of the checks software can run." if not bad else
                f"It passes {len(judged) - len(bad)} of the {len(judged)} checks software can run and fails {len(bad)}.")
     return f"""<section class="page"><h1>{_e(d.get('name'))} {_e(d.get('revision'))}</h1>
 {('<h2>What was asked for</h2><div class="ask">' + _e(d['sentence']) + '</div>') if d.get('sentence') else ''}
-{('<img class="hero" alt="" src="' + image + '">') if image else ''}
+{('<div class="fig"><img class="hero" alt="" src="' + image + '">' + ''.join(marks) + '</div>') if image else ''}
+{'<div class="sub">The numbers on the picture match the numbered checks below. Parts drawn in orange sit inside the body and are shown through it.</div>' if marks else ''}
 <h2>In short</h2><p>PHLASMA turned that request into a complete 3D design and then checked it by calculation. {verdict}
 {len(open_)} more question{'s' if len(open_) != 1 else ''} cannot be answered by software alone and {'are' if len(open_) != 1 else 'is'} listed below as open.
 Nothing has been built, tested or ordered: every number here is calculated, not measured.</p>
@@ -90,7 +98,7 @@ Nothing has been built, tested or ordered: every number here is calculated, not 
 </section>"""
 
 
-def to_html(rec, findings=None, image=None):
+def to_html(rec, findings=None, image=None, callouts=None):
     d = rec.get("design", {})
     s = rec.get("seal") or {}
     rows = []
@@ -116,7 +124,7 @@ def to_html(rec, findings=None, image=None):
             f"<div class='{'ok' if f['ok'] else 'bad'}'>{'PASS' if f['ok'] else 'FAIL'} · {_e(f['text'])}</div>" for f in findings) + "</div>"
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Evidence record: {_e(d.get('name'))} {_e(d.get('revision'))}</title><style>{CSS}{CSS2}</style></head><body><main>
-{_summary(rec, image)}
+{_summary(rec, image, callouts)}
 <h1>Appendix: the full evidence record</h1>
 <div class="sub">Design status: <b class="{ 'ok' if rec.get('status') == 'verified' else ('bad' if rec.get('status') == 'failed' else 'gap') }">{_e(rec.get('status'))}</b>
  · {cnt.get('verified_simulated', 0)} simulated · {here} calculated in this run · {cnt.get('verified_imported', 0) - here} imported ·
