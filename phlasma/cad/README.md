@@ -269,6 +269,16 @@ a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_car
 the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
 "matches a detailed analysis or a static test" as unverified.
 
+### Finite-element runs
+
+`phlasma/cad/fea.py` runs the same members as 3D solids (scikit-fem, 20-node hexahedra, scipy sparse solve; no other solver). TERN carries
+`fea_forks`, `fea_wing_spar` (carbon caps and web, Schrenk lift, fan weight hung at the fork station, no skins counted) and `fea_gear`;
+WAYFARER carries `fea_legs_hard_landing` (tapered thigh and shank, the thigh also taking the shank's moment). Each result in the sealed record
+holds the peak stress, the allowable, the margin, the tip deflection, the beam-theory twin and the ratio between them, and a mesh-refinement
+change (the check fails if the finer mesh moves the peak by 10 % or more). Allowables are the structures.py data-sheet figures; the web
+(quasi-isotropic carbon, 250 MPa design) is an assumption of this module. The meshes are idealised sections built from the CAD constants, not
+the finished B-rep; joints, bolts, fillets, skins, housings and the WAYFARER body shell are not modelled, and nothing has been load tested.
+
 ## What a different sentence does today
 
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing

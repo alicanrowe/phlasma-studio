@@ -310,6 +310,18 @@ def build(p=None):
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "wheel_force_n": round(f, 1), **out}
     m.expect("legs_carry_hard_landing", landing)
 
+    def fea_legs(mm):
+        # finite-element runs of the two leg links (phlasma/cad/fea.py), tapered as the links are built, loaded as the hand calculation loads them:
+        # the wheel force at the end of the stretched-out leg, so the thigh also takes the shank's moment at its knee end
+        from phlasma.cad import fea
+        tot, _ = mass_cg(mm)
+        f = tot * 9.80665 * LANDING_G / 2.0
+        out = {"thigh": fea.tube_cantilever(f, THIGH * sc, 28.0 * sc, 18.0 * sc, LEG_WALL, a1=23.0 * sc, b1=14.5 * sc, moment_nmm=f * SHANK * sc),
+               "shank": fea.tube_cantilever(f, SHANK * sc, 23.0 * sc, 14.0 * sc, LEG_WALL, a1=19.0 * sc, b1=12.0 * sc)}
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0 and all(r["converged"] for r in out.values()), {"margin": worst["margin"], "landing_g": LANDING_G, "wheel_force_n": round(f, 1), **out}
+    m.expect("fea_legs_hard_landing", fea_legs)
+
     def endurance(mm):
         r = fans(mm)[1]
         need = p.get("hover_min", 6.0)
@@ -476,7 +488,9 @@ def evidence_requirements(req, p, rep):
         imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Leg links carry a 3 g landing on two wheels with a 1.5 ultimate factor (beam theory, printed aluminium, leg stretched out level)", "PHLASMA structure rule",
             f["legs_carry_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a drop test", "leg links are a hand calculation with a data-sheet allowable; joints, housings and the shell are not analysed and nothing has been dropped"),
+        imp("Leg links hold a 3 g landing at ultimate load in a finite-element run (3D solid, tapered links, printed aluminium, von Mises against yield)", "PHLASMA structure rule",
+            f["fea_legs_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a drop test", "leg links are finite-element runs of idealised tapered tubes with a data-sheet allowable; knee and hip housings, pins, the body shell and its frames are not modelled and nothing has been dropped"),
         none("Knee actuator torque matches a bench measurement", "the actuator is an assumed class (" + str(kd.get("actuator")) + "); no bench hold test is linked"),
         imp("At rated motor power each fan makes the thrust the hover counts on (momentum theory, conservative figure of merit 0.60)", "PHLASMA propulsion rule",
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
