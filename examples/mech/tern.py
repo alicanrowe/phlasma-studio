@@ -71,7 +71,7 @@ def size(req):
             "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0),
             # the hull section follows the load it encloses: payload, pack and electronics go with the take-off mass, and a
             # section that keeps its length holds a volume that goes with its width times its height
-            "body_k": round(min(1.12, max(0.82, math.sqrt(mtow / 20.0))), 3)}
+            "body_k": round(min(1.06, max(0.82, math.sqrt(mtow / 20.0))), 3)}
 
 
 # ------------------------------------------------------------------------------------------------ geometry
