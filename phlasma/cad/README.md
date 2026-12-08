@@ -317,9 +317,13 @@ the scaled bay holds at 2.3 kg per litre.
 
 | Sentence | Scale | Mass | Pack | Hover | Result |
 |---|---|---|---|---|---|
-| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.74 kg | 1.85 kg | 6.2 min | passes the full run, no clash, NX check clean |
+| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.65 kg | 1.85 kg | 6.2 min | passes the full run, no clash, NX check clean |
 | under 14 kg (`wayfarer.vehicle.job.json`) | 1.0 | 13.78 kg | 2.65 kg | 6.2 min | passes the full run, unchanged |
-| under 18 kg | 1.134 | 17.92 kg | 3.45 kg | 6.2 min | fails `knee_drives_hold_weight`: the knee drive class is fixed |
-| under 18 kg, 8 min | 1.134 | 19.77 kg | 5.30 kg | 8.3 min | fails mass, thrust-to-weight and the knee drives |
+| under 18 kg (`wayfarer.large.vehicle.job.json`) | 1.1 | 16.92 kg | 3.25 kg | 6.2 min | passes the full run, no clash, NX check clean |
 
-The 18 kg rows are function checks only (no motion sweep). The knee drives, wall thicknesses and screw sizes do not scale.
+The knee drives are resized with the machine: a motor's torque goes with its rotor volume, so rated and peak torque go with
+k cubed, and so does the drive's share of the thigh mass. Because drives and tyres grow with k cubed and thrust with k
+squared, a large machine can come out too heavy for its own fans. "Under N kg" is a ceiling, so the model then steps the
+scale down 3 % at a time until mass and thrust-to-weight hold: the 18 kg sentence first tried 1.134 (18.1 kg, thrust 1.59
+times weight) and settled at 1.1 with thrust exactly 1.6 times weight (thin). An 8 minute hover at 18 kg has not been
+re-tried since. Wall thicknesses and screw sizes do not scale.

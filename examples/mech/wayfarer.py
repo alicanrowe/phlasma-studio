@@ -163,7 +163,7 @@ def build(p=None):
             link = limb(THIGH, 28, 18, 23, 14.5)
             hip = ycyl(27, 44, 0, 0, 0)
             knee = ycyl(25, 44, 0, sy * KNEE_OUT / 2, -THIGH) + Pos(0, sy * KNEE_OUT / 2, -THIGH) * (Rot(90, 0, 0) * Cylinder(14, KNEE_OUT, align=C))
-            add(m, f"thigh{k}", [(link, BODY), (hip, ANOD), (knee, ANOD), (cap(21, sy * 21.0), ALU)], material="aluminium", process="printed", bom={"mass_kg": round(0.32 * k2, 3)})
+            add(m, f"thigh{k}", [(link, BODY), (hip, ANOD), (knee, ANOD), (cap(21, sy * 21.0), ALU)], material="aluminium", process="printed", bom={"mass_kg": round(0.12 * k2 + 0.20 * sc ** 3, 3)})   # link shell, plus the knee drive, whose mass goes with its volume
             m.revolute(f"hip{k}", "body", f"thigh{k}", origin=T(sx * HIP_X, sy * HIP_Y, 0), axis=(0, 1, 0), limits=(-100.0, 100.0))
             slink = limb(SHANK, 23, 14, 19, 12)
             shub = ycyl(24, 38, 0, 0, 0)
@@ -357,12 +357,13 @@ def build(p=None):
                 knee = W[f"shank{k}"][:3, 3]
                 lever = abs(float(pts[k][0] - knee[0])) * 1e-3              # m, horizontal from knee to contact
                 worst = max(worst, tot / 4 * G * lever * 1.25)             # 25 % for a dynamic step
-            r = drive_judge({"name": f"knee ({mode})", "holding_nm": 9.0, "rated_a": 15.0, "run_a": 15.0, "peak_nm": 24.0, "hold_s": 30.0,
+            # the drive is resized with the machine: a motor's torque goes with its rotor volume, so with the scale cubed
+            r = drive_judge({"name": f"knee ({mode})", "holding_nm": 9.0 * sc ** 3, "rated_a": 15.0, "run_a": 15.0, "peak_nm": 24.0 * sc ** 3, "hold_s": 30.0,
                              "need_nm": worst})
             out[mode] = r
             ok &= r["pass_"]
         return ok, {"modes": {k: {"need_nm": v["peak_torque_nm"], "p_pass": v["p_pass"], "margin_p1": v["margin_p1"]} for k, v in out.items()},
-                    "actuator": "9 N m rated / 24 N m peak quasi-direct drive (assumed class, unverified)"}
+                    "actuator": f"{9.0 * sc ** 3:.1f} N m rated / {24.0 * sc ** 3:.1f} N m peak quasi-direct drive (assumed class, unverified; torque scaled with drive volume)"}
     m.expect("knee_drives_hold_weight", drives)
 
     m._cg = mass_cg
@@ -416,16 +417,24 @@ def from_sentence(sentence, log=print):
     from phlasma.cad import propulsion
     # goal-backwards: the machine is sized so its fans, at the 14 kg machine's disc loading, lift the mass limit
     k = round(min(1.3, max(0.7, math.sqrt(req["mtow_kg"] / PARAMS["mtow"]))), 3)
-    p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"], "scale": k, "fan_kgf": round(PARAMS["fan_kgf"] * k * k, 2),
-         "batt_kg": round(PARAMS["batt_kg"] * k * k, 2)}
-    m = build(p)
-    tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
-    # the pack is sized from the hover time, then the design is rebuilt around it
-    kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, (R_IN - 4.0) * k, 30.0 * k)
-    log("scale", k, "pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
-    if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
-        p["batt_kg"] = kg
+    for _try in range(5):
+        p = {**PARAMS, "mtow": req["mtow_kg"], "hover_min": req["hover_min"], "scale": k, "fan_kgf": round(PARAMS["fan_kgf"] * k * k, 2),
+             "batt_kg": round(PARAMS["batt_kg"] * k * k, 2)}
         m = build(p)
+        tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
+        # the pack is sized from the hover time, then the design is rebuilt around it
+        kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, (R_IN - 4.0) * k, 30.0 * k)
+        log("scale", k, "pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
+        if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
+            p["batt_kg"] = kg
+            m = build(p)
+        f = m.check_functions()["checks"]
+        # "under N kg" is a ceiling, not a target. Drives and tyres grow with the scale cubed while thrust grows with it
+        # squared, so a large machine can come out too heavy for its own fans: then a smaller one is tried
+        if k <= 0.7 or all(f[c]["pass"] for c in ("under_mtow", "mass_holds_with_heavy_layup", "fly_hover_balance")):
+            break
+        k = round(max(0.7, k * 0.97), 3)
+        log("too heavy for its fans at that size, trying scale", k)
     return m, req, p
 
 
