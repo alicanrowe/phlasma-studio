@@ -36,7 +36,7 @@ class THand(H.Hand):
             da = self.m.jnt_dofadr[n(O.mjOBJ_JOINT, f's{i}')]; self.m.dof_solref[da] = [0.004, 1.0]; self.m.dof_solimp[da] = [0.999, 0.9999, 0.001, 0.5, 2.0]     # stiff brake
         self.sq = [self.m.jnt_qposadr[n(O.mjOBJ_JOINT, f"s{i}")] for i in range(3)]
         self.act_sp = [n(O.mjOBJ_ACTUATOR, f"sp{i}") for i in range(3)]; self.act_lift = n(O.mjOBJ_ACTUATOR, "lift_pos")
-def rollout(h, mode, F_N, rng, mass=None, warp=1.0, retension_s=None, nominal=False, T_CLOSE=1.2, T_LIFT=0.8, T_HOLD=1.0):
+def rollout(h, mode, F_N, rng, mass=None, warp=1.0, retension_s=None, nominal=False, trigger_frac=None, sense_sd=0.0, T_CLOSE=1.2, T_LIFT=0.8, T_HOLD=1.0):
     """F_N: tension cap per finger (N). Same object, friction, placement randomisation and success rule as hand_env.rollout."""
     m, d = h.m, h.d; mujoco.mj_resetData(m, d); DT, SUB = H.DT, H.SUB
     r = 0.03 if nominal else rng.uniform(0.022, 0.036); mass = (rng.uniform(0.05, 0.6) if mass is None else mass); mu = 1.0 if nominal else rng.uniform(0.4, 1.2)
@@ -56,6 +56,10 @@ def rollout(h, mode, F_N, rng, mass=None, warp=1.0, retension_s=None, nominal=Fa
                 creep[i] = max(creep[i], new); m.tendon_lengthspring[i, 0] = -creep[i]
         for i in range(3):
             a = h.act_sp[i]
+            if mode == "locked" and trigger_frac and k >= lift_t0 and i == 0:   # closed loop: retension when the sensed tension (load cell or motor current, noise sense_sd as a fraction) falls below trigger_frac x the tension at lift-off
+                Ts = [K_T * max(0.0, m.tendon_lengthspring[j, 0] - d.ten_length[j]) for j in range(3)]
+                if k == lift_t0: T_ref = min(Ts)
+                if k > lift_t0 and ret_left == 0 and min(Ts) * (1 + sense_sd * rng.normal()) < trigger_frac * T_ref: ret_left = 3; n_ret += 1
             if mode == "locked" and retension_s and k >= lift_t0:
                 t_now = lift_t0 * t_ctrl + warp * (k - lift_t0) * t_ctrl
                 if i == 0 and ret_left == 0 and t_now - last_ret >= retension_s: ret_left = 3; last_ret = t_now; n_ret += 1
