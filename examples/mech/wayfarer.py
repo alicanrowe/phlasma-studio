@@ -473,7 +473,12 @@ def evidence_requirements(req, p, rep):
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
         imp(f"Holds a hover for at least {req['hover_min']:g} minutes on its pack (conservative fan efficiency, 80 % of the pack used)", "sentence, or the stated default of 6 minutes when it names no time",
             f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
-        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
+        imp("The fan power model asks for more power than three production ducted fans publish for the same thrust (vendor static data, 128 to 195 mm)", "PHLASMA propulsion rule",
+            f["fans_deliver_hover_thrust"]["published"]["conservative_power_over_published_min"], 1.0, ">=", "x published power"),
+        none("Fan static thrust is measured on this fan", "the power model is bounded by published data for three production fans, but they run at "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][0] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} to "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][1] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} times this fan's disc loading; "
+             "this fan is not a catalogue unit and has no vendor curve or bench run"),
         none("Every bought part is confirmed at its vendor", "part numbers are candidates; a person has not checked size, price and stock"),
     ]
     for i, r in enumerate(rows):

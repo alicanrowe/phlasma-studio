@@ -679,7 +679,12 @@ def evidence_requirements(req, p, rep):
         imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
             f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
         none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
-        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
+        imp("The fan power model asks for more power than three production ducted fans publish for the same thrust (vendor static data, 128 to 195 mm)", "PHLASMA propulsion rule",
+            f["fans_deliver_hover_thrust"]["published"]["conservative_power_over_published_min"], 1.0, ">=", "x published power"),
+        none("Fan static thrust is measured on this fan", "the power model is bounded by published data for three production fans, but they run at "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][0] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} to "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][1] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} times this fan's disc loading; "
+             "this fan is not a catalogue unit and has no vendor curve or bench run"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
             + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else
                f". This layout would meet a limit of {f['mass_holds_with_heavy_layup']['closes_at_kg']:g} kg"), "PHLASMA mass rule",
