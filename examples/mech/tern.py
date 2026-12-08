@@ -509,6 +509,36 @@ def build(p=None, hi=True):
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "main_wheel_force_n": round(fm, 1), "nose_wheel_force_n": round(fn, 1), **out}
     m.expect("gear_carries_hard_landing", landing)
 
+    # ---- finite-element runs of the same members (phlasma/cad/fea.py): solid hexahedral meshes of the member's own section and
+    #      length with the loads the hand calculations use. They sit beside the hand calculations, so a reader can see both numbers.
+    def fea_forks(mm):
+        from phlasma.cad import fea
+        out = {}
+        for nm, arm, hh in (("front", reach_f + 20.0, 15.0), ("aft", reach_a + 20.0, 14.0)):
+            out[nm] = fea.tube_cantilever(p["fan_kgf"] * G / 2.0, arm, 11.0, hh, FORK_WALL, load_factor=1.5)
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0 and all(r["converged"] for r in out.values()), {"margin": worst["margin"], **out}
+    m.expect("fea_forks", fea_forks)
+
+    def fea_spar(mm):
+        from phlasma.cad import fea
+        tot, _ = mass_cg(mm)
+        hung, _ = mass_cg(mm, names=[n for n in mm.parts if n[-2:] in ("FR", "AR")])
+        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1])
+        return r["margin"] >= 1.0 and r["converged"], {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
+    m.expect("fea_wing_spar", fea_spar)
+
+    def fea_gear(mm):
+        from phlasma.cad import fea
+        tot, _ = mass_cg(mm)
+        fm, fn = tot * G * LANDING_G / 2.0, tot * G * LANDING_G * 0.3
+        out = {"main_leaf_vertical": fea.tube_cantilever(fm, 114.0, 23.0, 0.40 * 46.0 / 2.0, GEAR_WALL),
+               "main_leaf_drag": fea.tube_cantilever(0.4 * fm, Lm + rw, 0.40 * 46.0 / 2.0, 23.0, GEAR_WALL),
+               "nose_piston_drag": fea.tube_cantilever(0.4 * fn, Ln, 7.0, 7.0, GEAR_WALL)}
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0 and all(r["converged"] for r in out.values()), {"margin": worst["margin"], "landing_g": LANDING_G, **out}
+    m.expect("fea_gear", fea_gear)
+
     def pack_fits(mm):
         litres = BAY[0] * BAY[1] * BAY[2] * ks * ks * 1e-6
         room = litres * PACK_KG_PER_L
@@ -678,7 +708,13 @@ def evidence_requirements(req, p, rep):
         imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
             f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
+        imp("Fork prongs hold at ultimate load in a finite-element run (3D solid, printed aluminium, von Mises against yield)", "PHLASMA structure rule",
+            f["fea_forks"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Wing spar holds a 3.8 g pull-up at ultimate load in a finite-element run (3D solid, carbon caps and web, Schrenk lift, no skins counted)", "PHLASMA structure rule",
+            f["fea_wing_spar"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Landing gear holds a 3 g landing at ultimate load in a finite-element run (3D solid, printed aluminium, von Mises against yield)", "PHLASMA structure rule",
+            f["fea_gear"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a load test", "fork, spar and gear are finite-element runs of idealised sections with data-sheet allowables; joints, bolts, fillets, skins and fittings are not modelled and nothing has been load tested"),
         none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
             + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else

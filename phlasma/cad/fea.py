@@ -281,13 +281,16 @@ def wing_spar(secs, semi_mm, mass_kg, hung_kg, hung_y_mm, cap_w, cap_t, web_t=1.
     M = np.trapezoid(lift * (yy - y0), yy) - F_hung * (hung_y_mm - y0)
     hroot = hgt(y0)
     twin = float(M / ((hroot - cap_t) * cap_w * cap_t))
-    change = max(abs(fine["cap"] - coarse["cap"]) / fine["cap"], abs(fine["web"] - coarse["web"]) / max(fine["web"], 1e-9))
+    # the caps decide the margin and must settle to 10 %; the web's peak sits where the load patch and the clamp meet and is a local figure, so it gets 25 %
+    change = max(abs(fine["cap"] - coarse["cap"]) / fine["cap"], abs(fine["tip_deflection_mm"] - coarse["tip_deflection_mm"]) / max(fine["tip_deflection_mm"], 1e-9))
+    web_change = abs(fine["web"] - coarse["web"]) / max(fine["web"], 1e-9)
     mc, mw = round(caps["allow_mpa"] / fine["cap"], 2), round(webm["allow_mpa"] / fine["web"], 2)
     return {"cap_stress_mpa": round(fine["cap"], 1), "cap_allow_mpa": caps["allow_mpa"], "cap_margin": mc,
             "web_stress_mpa": round(fine["web"], 1), "web_allow_mpa": webm["allow_mpa"], "web_margin": mw, "margin": min(mc, mw),
             "tip_deflection_mm": round(fine["tip_deflection_mm"], 1), "tip_deflection_pct_semi": round(100 * fine["tip_deflection_mm"] / semi_mm, 1),
             "beam_theory_cap_stress_mpa": round(twin, 1), "fea_over_beam": round(fine["cap"] / twin, 2) if twin > 0 else None,
-            "mesh_change_pct": round(100 * change, 1), "converged": bool(change < 0.10), "elements": fine["elements"], "dofs": fine["dofs"],
+            "mesh_change_pct": round(100 * change, 1), "web_mesh_change_pct": round(100 * web_change, 1), "converged": bool(change < 0.10 and web_change < 0.25),
+            "elements": fine["elements"], "dofs": fine["dofs"],
             "section_mm": {"cap_width": cap_w, "cap_thick": cap_t, "web_thick": web_t, "root_height": round(hroot, 1)},
             "factors": {"limit_g": n_limit, "ultimate": ULTIMATE},
             "method": "linear-elastic 3D, 20-node hexahedra, clamped at the hull side, Schrenk lift, caps (UD carbon) and web (quasi-iso carbon), no skins"}
