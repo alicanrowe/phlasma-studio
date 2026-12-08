@@ -40,3 +40,11 @@ def test_cruise_drag_build_up_is_sane_and_induced_drag_falls_with_speed():
 def test_mission_energy_adds_up():
     r = P.mission(4.0, 6000.0, 20.0, 600.0, 4.0)
     assert r["need_wh"] == 600 and r["usable_wh"] == 640 and r["cruise_minutes_available"] == 24.0
+
+
+def test_the_model_never_asks_for_less_power_than_published_fans_need():
+    r = P.published_fans()
+    assert r["conservative_power_over_published_min"] > r["nominal_power_over_published_min"] > 1.0, r
+    for row in r["fans"]:        # momentum theory reproduces the efficiency the data sheet states, within 3 points
+        assert abs(row["implied_overall_efficiency"] - row["stated_overall_efficiency"]) < 0.03, row
+
