@@ -298,6 +298,9 @@ the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-
 point so hover balance and cruise stability hold together at any size: the thrust centroid ends 8 to 18 mm from the
 centre of mass (limit 40) with a static margin of 0.09 at 15 and 20 kg and 0.064 at 25 kg (limit 0.05, thin).
 
+`pack_fits_its_bay` compares the pack with what its bay holds at 2.3 kg per litre (the bay's width and height follow the
+hull section): 3.15 of 4.63 kg at 15 kg, 4.37 of 6.17 kg at 20 kg, 6.08 of 6.17 kg at 25 kg (thin).
+
 The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
 beam theory, 1.5 ultimate; margin 2.8 at 15 kg, 2.15 at 20 kg, 1.71 at 25 kg, the nose strut piston governs), though its mass is still a
 ratio of the weight. A mass limit above 20 kg keeps the 20 kg hull and the fan radius stops at 115 mm. A sentence
