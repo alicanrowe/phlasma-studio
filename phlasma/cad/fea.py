@@ -232,7 +232,7 @@ def _schrenk(ys, chords, semi):
     return q / np.trapezoid(q, ys)
 
 
-def wing_spar(secs, semi_mm, mass_kg, hung_kg, hung_y_mm, cap_w, cap_t, web_t=1.0, n_limit=3.8, n_y=28, ref=(1.6, 2.4)):
+def wing_spar(secs, semi_mm, mass_kg, hung_kg, hung_y_mm, cap_w, cap_t, web_t=1.0, n_limit=3.8, n_y=28, ref=(2.0, 3.0)):
     """wing main spar of one half wing, clamped at the hull side (first section) and loaded by a 3.8 g pull-up: Schrenk lift
     over the span, minus the weight of the fans and forks hung at hung_y_mm. Two carbon caps and one web, no skins (the
     skins are left out so the figure is conservative). Section height follows the wing's thickness. The run is repeated on a
