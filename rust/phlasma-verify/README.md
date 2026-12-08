@@ -21,8 +21,7 @@ Records holding NaN or Infinity are refused, not guessed at.
 
 ## Parity
 `tests/test_rust_verify_parity.py` compares it with the Python verifier on every sealed record in the repo, on tampered copies,
-on signed and chained records, and the canonical-JSON writer on 300 random documents byte for byte. Python 3 and Rust may disagree
-in one corner: the Ed25519 check is standard (RFC 8032) verification in both, not "strict".
+on signed and chained records, and the canonical-JSON writer on 300 random documents byte for byte. Both verifiers use standard (RFC 8032, not "strict") Ed25519 verification.
 
 ## Supply chain
 Dependencies: serde_json, sha2, ed25519-dalek, hex (MIT or Apache-2.0 or BSD-3-Clause, all permissive). `Cargo.lock` is committed, `sbom.json` is
