@@ -63,7 +63,8 @@
     "friction_mu": 0.2,
     "max_axial_n": 350,
     "mass_kg_m": 0.4,
-    "root_d_mm": 6.2
+    "root_d_mm": 6.2,
+    "pitch_mm": 1.5
    }
   },
   {
@@ -81,7 +82,8 @@
     "friction_mu": 0.2,
     "max_axial_n": 350,
     "mass_kg_m": 0.4,
-    "root_d_mm": 6.2
+    "root_d_mm": 6.2,
+    "pitch_mm": 2.0
    }
   },
   {
@@ -99,7 +101,8 @@
     "friction_mu": 0.2,
     "max_axial_n": 1500,
     "mass_kg_m": 0.9,
-    "root_d_mm": 9.2
+    "root_d_mm": 9.2,
+    "pitch_mm": 2.0
    }
   },
   {

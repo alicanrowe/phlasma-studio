@@ -189,7 +189,7 @@ def belt_axis(d, axis, m_move, f_proc, motor, belt, teeth, n_motors, lib):
 def screw_axis(d, m_move, f_down, motor, screw):
     ps = screw["perf"]
     lead, dia, mu = ps["lead_mm"] * 1e-3, ps["diameter_mm"] * 1e-3, ps["friction_mu"]
-    dm = dia - 0.5 * 1.5e-3                                              # mean thread diameter, 8 mm screw with 1.5 mm pitch class
+    dm = dia - 0.5 * ps.get("pitch_mm", ps["lead_mm"]) * 1e-3                 # mean thread diameter d - p/2 (Shigley eq. 8-1 context); lead = pitch x starts
     tan_lam = lead / (math.pi * dm)
     tan_rho = mu / math.cos(math.radians(15.0))
     eta = tan_lam / math.tan(math.atan(tan_lam) + math.atan(tan_rho))

@@ -33,6 +33,9 @@ A part is data: `{id, kind, mass_kg, price_usd, source, confidence, perf: {...}}
 
 Add data with `"parts": ["folder or file"]` in a job or `PHLASMA_PARTS`. `rejudge` then answers two things for an old run: do the same parts still pass under the new figures, and what would be picked now (example: `examples/robot/parts/new_battery_demo.json` cuts the battery of the raised-bed example from 1.86 kg to 0.43 kg; the demo numbers are made up).
 
+## Algorithms
+Every step is a named, deterministic method with a reference and a benchmark; see [../ALGORITHMS.md](../ALGORITHMS.md). A language model may only read the words in front of `interview`; it never chooses parts or judges.
+
 ## Limits, stated
 - The seed data (`library/`) is class-typical, not vendor-checked. Prices are estimates; plate cutting is priced from area. Treat the totals as ranges.
 - First family is a gantry over a bed. Wheeled base and arm families register the same way (`FAMILIES` in `verbs.py`) and are not built.

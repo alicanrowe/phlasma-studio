@@ -8,7 +8,7 @@ import shutil
 import time
 
 from ..core.jobs import BadJob
-from . import bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, sim as Sim
+from . import benchmarks as Bm, bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, sim as Sim
 
 FAMILIES = {"gantry": Gt}
 
@@ -103,6 +103,8 @@ def make(job, out, log, **opts):
         design["energy"] = energy
         bom = Bom.build(design, spec, lib, model, info, energy)
         rows = Jd.judge(design, spec, model, info, sim, energy, bom)
+        bench = Bm.run()
+        rows += [dict(Gt._row(f"benchmark:{b['name']}", b['error'], b['tol'], "<=", "rel error", b['source']), group="solvers", source=b['source']) for b in bench]
         bad = [r for r in rows if not r["pass"]]
         log("judge", msg=f"{len(rows)} checks, {len(bad)} failed", failed=[r["name"] for r in bad])
         motion = [r["name"] for r in bad if r["name"].startswith("sim_") or r["name"].startswith("motor_margin")]
@@ -146,6 +148,7 @@ def make(job, out, log, **opts):
                "parts_data_sha256": hashlib.sha256(json.dumps(_plain(parts_used), sort_keys=True).encode()).hexdigest()}
     json.dump(summary, open(os.path.join(work, "design.json"), "w"), indent=1, default=float)
     json.dump({"rows": rows, "summary": {"passed": sum(r["pass"] for r in rows), "failed": len(bad), "total": len(rows)}}, open(os.path.join(work, "judge.json"), "w"), indent=1)
+    json.dump(bench, open(os.path.join(work, "benchmarks.json"), "w"), indent=1)
     json.dump({k: v for k, v in sim.items() if k != "trace"}, open(os.path.join(work, "sim.json"), "w"), indent=1)
     json.dump(sim["trace"], open(os.path.join(work, "sim_trace.json"), "w"))
     json.dump(bom, open(os.path.join(out, "bom.json"), "w"), indent=1)

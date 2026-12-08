@@ -111,3 +111,27 @@ def test_end_to_end_small_bed_is_judged_sealed_and_the_controller_agrees(tmp_pat
     from phlasma.robot.verbs import rejudge
     rj = run_verb("robot", "rejudge", rejudge, {"run": str(tmp_path), "parts": [str(nb)]}, str(tmp_path / "rj"), echo=False)
     assert rj["status"] == "ok"
+
+
+def test_solver_benchmarks_pass_and_pin_numbers():
+    from phlasma.robot import benchmarks as B
+    cases = {c["name"]: c for c in B.run()}
+    assert all(c["pass"] for c in cases.values())
+    assert abs(cases["column_buckling_FE_vs_Euler"]["got"] - 967.22) < 0.01          # pi^2 E I / L^2 for E 200 GPa, I 4.9e-10 m4, L 1 m
+    assert abs(cases["beam_point_load_FE_vs_exact"]["expected"] - 0.0207126) < 1e-6
+
+
+def test_design_is_deterministic_and_pins_the_raised_bed_numbers():
+    sp = spec_for("water a 8 ft by 4 ft bed")
+    a, b = Gt.design(sp, LIB), Gt.design(sp, LIB)
+    key = lambda d: json.dumps({k: d["structure"][k] for k in ("m_total", "beam_defl_mm", "leg_sway_mm", "wheel_load_n")}, sort_keys=True) + json.dumps({k: v["id"] for k, v in d["pick"].items() if "id" in v})
+    assert key(a) == key(b)
+    assert a["pick"]["beam"]["id"] == "tube-25x25x2" and a["pick"]["wheel"]["id"] == "wheel-v24"      # cheapest passing set, exhaustive search
+    assert abs(a["structure"]["beam_defl_mm"] - 1.67) < 0.05 and a["drives"]["Z"]["self_locking"]
+
+
+def test_sim_is_deterministic():
+    sp = spec_for("water a 1 m by 0.5 m bed, outlet and tap nearby")
+    d = Gt.design(sp, LIB)
+    r1, r2 = Sim.run(d, sp), Sim.run(d, sp)
+    assert r1["duration_s"] == r2["duration_s"] and r1["work_tracking_error_mm"] == r2["work_tracking_error_mm"] and r1["trace"] == r2["trace"]
