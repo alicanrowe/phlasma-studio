@@ -107,7 +107,7 @@ def to_html(rec, findings=None, image=None, callouts=None):
     for r in rec.get("requirements", []):
         sf, res = r.get("safety") or {}, r.get("result") or {}
         label = "calculated in this run" if r["status"] == "verified_imported" and res.get("this_run") else LABEL[r["status"]]
-        num = (f"{_g(res['value'])} {_e(res.get('unit', ''))} {'≤' if res['op'] == '<=' else '≥'} {_g(res['limit'])}" if "value" in res and "limit" in res else "")
+        num = (f"{_g(res['value'])} {_e(res.get('unit', ''))} {'&le;' if res['op'] == '<=' else '&ge;'} {_g(res['limit'])}" if "value" in res and "limit" in res else "")
         rows.append(f"<tr><td>{_e(r['id'])}</td><td>{_e(r['text'])}<br><code>{_e(r.get('source') or '')}</code></td>"
                     f"<td><span class='pill {CLS[r['status']]}'>{label}</span></td>"
                     f"<td>{_e(r.get('method') or 'none')}{'<br><span class=sub>Assumes: ' + _e(res['assumes']) + '</span>' if res.get('assumes') else ''}</td>"
