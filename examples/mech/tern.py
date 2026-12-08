@@ -332,10 +332,10 @@ def build(p=None, hi=True):
                 material="aluminium", process="printed", bom={"mass_kg": f["shroud"].area * 1.2 * SKIN})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14 * fk) * Cylinder(27 * fk, 44 * fk, align=C), material="steel", role="bought",
-              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "T-Motor / HET class", 520.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3)))
+              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "Schuebeler HST class, fan and motor sold as one unit", 1559.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3), note="price of a production carbon ducted fan sold with its motor in this power class (Schuebeler DS-98-DIA HST with DSM6036-600, 4.7 to 7 kW), reseller price read 8 Dec 2026; this fan is a different diameter and is not a catalogue unit", source="https://www.turbines-rc.com/en/schubeler/1281-schubeler-ds-98-hst-128mm-carbon-edf-ducted-fan-dsm-6036-600kv-motor.html"))
         m.fixed(f"motor{k}_mount", f"duct{k}", f"motor{k}")
         add(m, f"fan{k}", [(rot["spinner"], ALU), (rot["blades"], BLADE)], tol=0.08, ang=0.2, material="composite", role="bought",
-            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=round(0.2 * fk ** 2, 3)))
+            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler HST class", 0.0, mass_kg=round(0.2 * fk ** 2, 3), note="priced with its motor"))
         m.revolute(f"spin{k}", f"duct{k}", f"fan{k}", origin=T(0, 0, 0), axis=(0, 0, 1))
         pods[k] = (x, y, z)
     for k, (x, y, z) in pods.items():

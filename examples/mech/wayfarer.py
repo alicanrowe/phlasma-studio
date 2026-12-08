@@ -194,11 +194,11 @@ def build(p=None):
                 material="aluminium", process="printed", bom={"mass_kg": round(0.55 * k2, 3)}, tol=0.04, ang=0.09)
             m.revolute(f"tilt{k}", f"yoke{k}", f"pod{k}", origin=T(0, sy * L, 0), axis=(sy, 0, 0), limits=(0.0, 90.0))
             m.add(f"motor{k}", shape=Pos(0, -PIVOT * sy, 0) * (Rot(-90 * sy, 0, 0) * (Pos(0, 0, -14) * Cylinder(26, 44, align=C))), material="steel", role="bought",
-                  bom=bom(f"Outrunner for {2 * R_IN * sc:.0f} mm EDF, 12S, {motor_w(p) / 1000:.1f} kW", "T-Motor / HET class", 480.0, mass_kg=round(0.6 * k2, 3)))
+                  bom=bom(f"Outrunner for {2 * R_IN * sc:.0f} mm EDF, 12S, {motor_w(p) / 1000:.1f} kW", "Schuebeler HST class, fan and motor sold as one unit", 1559.0, mass_kg=round(0.6 * k2, 3), note="price of a production carbon ducted fan sold with its motor in this power class (Schuebeler DS-98-DIA HST with DSM6036-600, 4.7 to 7 kW), reseller price read 8 Dec 2026; this fan is a different diameter and is not a catalogue unit", source="https://www.turbines-rc.com/en/schubeler/1281-schubeler-ds-98-hst-128mm-carbon-edf-ducted-fan-dsm-6036-600kv-motor.html"))
             m.fixed(f"motor{k}_mount", f"pod{k}", f"motor{k}")
             turn = lambda sh: Rot(-90 * sy, 0, 0) * sh
             add(m, f"fan{k}", [(turn(rot["spinner"]), ALU), ([turn(b_) for b_ in rot["blades"]], BLADE)], material="composite", role="bought",
-                bom=bom(f"{2 * (R_IN - 4) * sc:.0f} mm 9-blade EDF rotor", "Schuebeler class", 190.0, mass_kg=round(0.17 * k2, 3)), tol=0.08, ang=0.2)
+                bom=bom(f"{2 * (R_IN - 4) * sc:.0f} mm 9-blade EDF rotor", "Schuebeler HST class", 0.0, mass_kg=round(0.17 * k2, 3), note="priced with its motor"), tol=0.08, ang=0.2)
             m.revolute(f"spin{k}", f"pod{k}", f"fan{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
             add(m, f"tire{k}", [(tire_ring(sy), TYRE)], material="rubber", process="printed", bom={"mass_kg": round(0.38 * sc ** 3, 3)}, tol=0.05, ang=0.1)   # solid rubber: its mass goes with volume
             m.revolute(f"roll{k}", f"pod{k}", f"tire{k}", origin=T(0, -PIVOT * sy, 0), axis=(0, 1, 0))
