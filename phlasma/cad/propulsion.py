@@ -48,6 +48,30 @@ def published_fans(eta=0.85):
             "note": "published points are production fans at higher disc loading than a hover fan; they bound the model, they are not a curve for this fan"}
 
 
+# A real cell the pack can be built from, as resellers list it (read 8 Dec 2026; the maker's own sheet was not reached).
+CELLS = {"Molicel INR-21700-P45B": {"wh": 16.2, "kg": 0.070, "usd": 9.95, "volts": 3.6,
+                                    "source": "https://www.batteryspace.com/Molicel-21700-Lithium-Rechargeable-Cell-3.6V-4500mAh-INR-21700-P45B.aspx"}}
+PACK_OVERHEAD = 0.12     # share of pack mass that is not cells: holders, bus bars, wiring, monitor board, case (assumed, not measured)
+
+
+def pack_from_cells(need_wh, series=(10, 12, 14), cell="Molicel INR-21700-P45B", overhead=PACK_OVERHEAD):
+    """the lightest pack of whole cells that holds this energy. A pack is `series` cells in a string and whole strings in
+    parallel, so it comes in steps; the string length is picked from the common ones so the step stays small. Returns the
+    layout, its energy and mass (cells plus the overhead share), and what the cells cost."""
+    c = CELLS[cell]
+    best = None
+    for s_ in series:
+        par = max(1, math.ceil(need_wh / (s_ * c["wh"]) - 1e-9))
+        n = s_ * par
+        if best is None or n < best[0]:
+            best = (n, s_, par)
+    n, s_, par = best
+    mass = n * c["kg"] / (1.0 - overhead)
+    return {"cell": cell, "series": s_, "parallel": par, "cells": n, "energy_wh": round(n * c["wh"], 1), "mass_kg": round(mass, 2),
+            "wh_per_kg": round(n * c["wh"] / mass, 1), "nominal_volts": round(s_ * c["volts"], 1), "cells_usd": round(n * c["usd"], 2),
+            "assumed": {"overhead_share_of_pack_mass": overhead}, "source": c["source"]}
+
+
 def disc_area_m2(r_tip_mm, r_hub_mm=0.0):
     return math.pi * (r_tip_mm ** 2 - r_hub_mm ** 2) * 1e-6
 

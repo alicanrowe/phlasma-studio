@@ -48,3 +48,12 @@ def test_the_model_never_asks_for_less_power_than_published_fans_need():
     for row in r["fans"]:        # momentum theory reproduces the efficiency the data sheet states, within 3 points
         assert abs(row["implied_overall_efficiency"] - row["stated_overall_efficiency"]) < 0.03, row
 
+
+def test_a_pack_is_whole_cells_and_holds_the_energy():
+    r = P.pack_from_cells(630.0)
+    assert r["cells"] == r["series"] * r["parallel"] and r["energy_wh"] >= 630.0
+    assert r["cells"] == 40 and r["series"] == 10                      # 39 cells would do; the nearest whole pack is 10 in a string, 4 strings
+    assert abs(r["mass_kg"] - 40 * 0.070 / 0.88) < 0.01
+    assert P.pack_from_cells(r["energy_wh"] + 1.0)["cells"] > r["cells"]
+    assert r["wh_per_kg"] > 200.0                                      # the 200 Wh/kg the energy checks count on is on the safe side of this cell
+

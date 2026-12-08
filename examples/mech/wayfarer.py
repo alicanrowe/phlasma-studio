@@ -139,7 +139,9 @@ def build(p=None):
         bom=bom("Wide-angle depth camera + IMU module", "Intel RealSense / OAK-D class", 350.0, mass_kg=0.12))
     m.revolute("eye_pan", "body", "eye", origin=T(284, 0, 4), axis=(0, 0, 1), limits=(-60.0, 60.0))
     m.add("battery", shape=Pos(p["batt_x"], 0, -4) * Box(*BAY, align=C), material="steel", role="bought",
-          bom=bom("12S 10 Ah Li-ion pack", "Molicel P42A build class", 640.0, mass_kg=p["batt_kg"]))
+          bom=(bom(f"{p['pack']['series']}S{p['pack']['parallel']}P pack, {p['pack']['cells']} x {p['pack']['cell']}", "Molicel cells, pack built to order", p["pack"]["cells_usd"],
+                   mass_kg=p["batt_kg"], note="price is the cells alone at a reseller's single-unit price; pack assembly is extra", source=p["pack"]["source"])
+               if p.get("pack") else bom("Li-ion pack, 21700 cells", "Molicel P45B build class", 640.0, mass_kg=p["batt_kg"])))
     m.fixed("battery_mount", "body", "battery")
     m.add("avionics", shape=Pos(178, 0, 8) * Box(110, 90, 36, align=C), material="aluminium", role="bought",
           bom=bom("Flight and motion controller, ESCs, radio", "Cube Orange+ / ODrive class", 900.0,
@@ -425,9 +427,17 @@ def from_sentence(sentence, log=print):
         # the pack is sized from the hover time, then the design is rebuilt around it
         kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, (R_IN - 4.0) * k, 30.0 * k)
         log("scale", k, "pack for", req["hover_min"], "min hover:", kg, "kg (was", p["batt_kg"], ")")
-        if kg is not None and abs(kg - p["batt_kg"]) > 0.01:
-            p["batt_kg"] = kg
+        for _pk in range(3):                     # the pack is whole cells; a heavier pack needs a little more, so check once more
+            if kg is None:
+                break
+            pk = propulsion.pack_from_cells(kg * 200.0)
+            if p.get("pack") and pk["cells"] <= p["pack"]["cells"]:
+                break
+            p["pack"], p["batt_kg"] = pk, pk["mass_kg"]
+            log("pack:", pk["cells"], "cells,", pk["series"], "in a string,", pk["mass_kg"], "kg")
             m = build(p)
+            tot = m.check_functions()["checks"]["under_mtow"]["total_kg"]
+            kg = propulsion.battery_for_hover(req["hover_min"], tot - p["batt_kg"], 4, (R_IN - 4.0) * k, 30.0 * k)
         f = m.check_functions()["checks"]
         # "under N kg" is a ceiling, not a target. Drives and tyres grow with the scale cubed while thrust grows with it
         # squared, so a large machine can come out too heavy for its own fans: then a smaller one is tried
@@ -476,7 +486,7 @@ HOW = {
     'Knee drives hold the weight while standing': ('Can the knees hold it up while standing?', "Knee torque from the weight in that pose against the drive's holding torque, 4000 random trials; the worst 1 in 100 is shown", 'the drive is an assumed class; friction and tolerance are assumed, not measured'),
     'Changes between': ('Can it change between rolling, standing and flying without parts colliding?', 'Collision test of every pair of solids at every step of each change', 'rigid parts'),
     'Still under the mass': ('Is it still light enough if the build comes out heavy?', 'The mass sum repeated with every skin at 48 % fibre instead of 55 %', 'same allowances as the mass sum'),
-    'The pack fits': ('Will the battery fit?', 'Bay volume in the model times the weight per litre of a built Li-ion pack', '2.3 kg per litre'),
+    'The pack fits': ('Will the battery fit?', 'The pack is laid out from whole cells (a real cell, strings of 10, 12 or 14, whole strings in parallel); its mass is checked against the bay volume in the model times the weight per litre of a built pack', '2.3 kg per litre; 12 % of pack mass for holders, bus bars, wiring and case'),
     'Leg links': ('Does it survive a hard landing?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
     'At rated motor power': ('Are the motors strong enough for the fans?', "Ducted-fan momentum theory at the motor's rated power", 'fan efficiency (figure of merit) 0.60, straight duct, motor and controller 85 %; rated power is a class figure'),
     'Holds a hover': ('Is there enough battery to hover?', "Hover power from fan momentum theory against the pack's usable energy", '200 Wh per kg pack, 80 % usable'),
