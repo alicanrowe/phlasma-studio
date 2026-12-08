@@ -451,15 +451,47 @@ def run_checks(m, out, n=36, log=print):
     return rep
 
 
+# each requirement as an everyday question, how the judge works it out, and what that leans on: start of the requirement text -> (question, method, assumes)
+HOW = {
+    'All-up mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),
+    'Flies: hover thrust': ('Can it lift itself?', "The four fans' design thrust divided by the total weight", "each fan's thrust is checked against its motor separately"),
+    'Flies: the centre': ('Does it hover level?', 'Distance between the centre of mass and the middle of the four fans', 'part masses as in the mass sum'),
+    'Rolls: stable': ('Is it stable on its wheels?', 'Angle from the centre of mass to the nearest edge of the wheel rectangle', 'rigid legs on level ground'),
+    'Rolls: the body': ('Does the body clear the ground when rolling?', 'Lowest point of the body in the 3D model in the rolling pose', ''),
+    'Stands: stable': ('Is it stable standing tall?', 'Angle from the centre of mass to the nearest edge of the footprint', 'rigid legs on level ground'),
+    'Knee drives hold the weight while rolling': ('Can the knees hold it up while rolling?', "Knee torque from the weight in that pose against the drive's holding torque, 4000 random trials; the worst 1 in 100 is shown", 'the drive is an assumed class; friction and tolerance are assumed, not measured'),
+    'Knee drives hold the weight while standing': ('Can the knees hold it up while standing?', "Knee torque from the weight in that pose against the drive's holding torque, 4000 random trials; the worst 1 in 100 is shown", 'the drive is an assumed class; friction and tolerance are assumed, not measured'),
+    'Changes between': ('Can it change between rolling, standing and flying without parts colliding?', 'Collision test of every pair of solids at every step of each change', 'rigid parts'),
+    'Still under the mass': ('Is it still light enough if the build comes out heavy?', 'The mass sum repeated with every skin at 48 % fibre instead of 55 %', 'same allowances as the mass sum'),
+    'The pack fits': ('Will the battery fit?', 'Bay volume in the model times the weight per litre of a built Li-ion pack', '2.3 kg per litre'),
+    'Leg links': ('Does it survive a hard landing?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'At rated motor power': ('Are the motors strong enough for the fans?', "Ducted-fan momentum theory at the motor's rated power", 'fan efficiency (figure of merit) 0.60, straight duct, motor and controller 85 %; rated power is a class figure'),
+    'Holds a hover': ('Is there enough battery to hover?', "Hover power from fan momentum theory against the pack's usable energy", '200 Wh per kg pack, 80 % usable'),
+    'The fan power model': ('Is the fan maths cautious next to real fans?', "The model's power for each published thrust point, divided by the power the data sheet gives; the lowest of the three is shown", 'data sheet numbers as copied by a reseller; those fans push far more air per unit area than this one'),
+}
+STILL_OPEN = {
+    'Cruise drag': 'Is the drag estimate right?',
+    'Structure matches': 'Has the structure been analysed in detail or load tested?',
+    'Fan static thrust': 'Has this exact fan been measured?',
+    'Skin and structure mass': 'Has a built one been weighed?',
+    'Every bought part': 'Has every bought part been confirmed at its seller?',
+    'Knee actuator': 'Has the knee drive been measured on a bench?',
+}
+
+
 def evidence_requirements(req, p, rep):
     f, mo = rep["checks"]["function"]["checks"], rep["checks"]["motion"]
     src = "design/mech_report.json (mechanism judge, this run)"
 
     def imp(text, source, value, limit, op, unit):
-        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+        q, how, assumes = next((v for k, v in HOW.items() if text.startswith(k)), ("", "", ""))
+        return {"text": text, "source": source, **({"plain": q} if q else {}),
+                "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src, "this_run": True,
+                           **({"method": how} if how else {}), **({"assumes": assumes} if assumes else {})}}
 
     def none(text, why):
-        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+        q = next((v for k, v in STILL_OPEN.items() if text.startswith(k)), "")
+        return {"text": text, "source": "PHLASMA evidence rule", **({"plain": q} if q else {}), "verify": {"kind": "none", "why": why}}
     hb, kd = f["fly_hover_balance"], f["knee_drives_hold_weight"]
     rows = [
         imp(f"All-up mass stays under {req['mtow_kg']:g} kg", "sentence", f["under_mtow"]["total_kg"], f["under_mtow"]["limit_kg"], "<=", "kg"),

@@ -48,12 +48,17 @@ def verify(job, out, log, **opts):
 
 
 def report(job, out, log, **opts):
-    """job: {"record": ..., "base": ..., "verify": true}: one HTML page (offline, black) and a Markdown twin"""
+    """job: {"record": ..., "base": ..., "verify": true, "image": optional picture}: one HTML page (offline, black) and a Markdown twin"""
     rec = Ver.load(_path(job, "record"))
     base = _path(job, "base") if job.get("base") else os.path.dirname(_path(job, "record"))
     f = Ver.verify(rec, base, require_sealed=False) if job.get("verify", True) else None
     h, m = os.path.join(out, "report.html"), os.path.join(out, "report.md")
-    open(h, "w").write(Rep.to_html(rec, f))
+    img = None
+    if job.get("image") and os.path.exists(_path(job, "image")):          # a picture of the design for the summary page, embedded so the page stays one file
+        import base64
+        ip = _path(job, "image")
+        img = "data:image/" + ("jpeg" if ip.lower().endswith((".jpg", ".jpeg")) else "png") + ";base64," + base64.b64encode(open(ip, "rb").read()).decode()
+    open(h, "w").write(Rep.to_html(rec, f, img))
     open(m, "w").write(Rep.to_markdown(rec, f))
     return {"outputs": {"html": h, "markdown": m}}
 

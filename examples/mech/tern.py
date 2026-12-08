@@ -639,6 +639,39 @@ def from_sentence(sentence, log=print):
     return m, req, p
 
 
+# each requirement as an everyday question, how the judge works it out, and what that leans on: start of the requirement text -> (question, method, assumes)
+HOW = {
+    'Take-off mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),
+    'Hover thrust is at least': ('Can it lift itself?', "The four fans' design thrust divided by the total weight", "each fan's thrust is checked against its motor separately"),
+    'In hover the centre': ('Does it hover level?', 'Distance between the centre of mass and the middle of the four fans', 'part masses as in the mass sum'),
+    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas) against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
+    'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
+    'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
+    'Fits a': ('Does it fit in its case?', 'Span of the 3D model against the case length', ''),
+    'Legs fold': ('Do the legs fold away cleanly?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
+    'Fans tilt': ('Do the fans tilt without hitting anything?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
+    'No part passes': ('Do any parts collide?', 'Collision test of every pair of solids in every checked pose', 'rigid parts'),
+    'At rated motor power': ('Are the motors strong enough for the fans?', "Ducted-fan momentum theory at the motor's rated power", 'fan efficiency (figure of merit) 0.60, straight duct, motor and controller 85 %; rated power is a class figure'),
+    'Pack holds': ('Is there enough battery to take off and land?', "Hover power from fan momentum theory against the pack's usable energy", '200 Wh per kg pack, 80 % usable'),
+    'Pack carries': ('Is there enough battery for the whole flight?', "Hover energy plus cruise energy from a part-by-part drag estimate, against the pack's usable energy", '200 Wh per kg pack, 80 % usable; interference drag factors assumed; nothing has flown'),
+    'Fork prongs': ('Are the fan mounts strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'Wing root': ('Is the wing strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'The pack fits': ('Will the battery fit?', 'Bay volume in the model times the weight per litre of a built Li-ion pack', '2.3 kg per litre'),
+    'Landing gear': ('Does it survive a hard landing?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'The fan power model': ('Is the fan maths cautious next to real fans?', "The model's power for each published thrust point, divided by the power the data sheet gives; the lowest of the three is shown", 'data sheet numbers as copied by a reseller; those fans push far more air per unit area than this one'),
+    'Still under the mass': ('Is it still light enough if the build comes out heavy?', 'The mass sum repeated with every skin at 48 % fibre instead of 55 %', 'same allowances as the mass sum'),
+}
+STILL_OPEN = {
+    'Cruise drag': 'Is the drag estimate right?',
+    'Structure matches': 'Has the structure been analysed in detail or load tested?',
+    'Fan static thrust': 'Has this exact fan been measured?',
+    'Skin and structure mass': 'Has a built one been weighed?',
+    'Every bought part': 'Has every bought part been confirmed at its seller?',
+    'Knee actuator': 'Has the knee drive been measured on a bench?',
+}
+
+
 def evidence_requirements(req, p, rep):
     """each requirement the sentence set (and each stated default), tied to the judge number that answers it."""
     f = rep["checks"]["function"]["checks"]
@@ -646,10 +679,14 @@ def evidence_requirements(req, p, rep):
     src = "design/mech_report.json (mechanism judge, this run)"
 
     def imp(text, source, value, limit, op, unit):
-        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+        q, how, assumes = next((v for k, v in HOW.items() if text.startswith(k)), ("", "", ""))
+        return {"text": text, "source": source, **({"plain": q} if q else {}),
+                "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src, "this_run": True,
+                           **({"method": how} if how else {}), **({"assumes": assumes} if assumes else {})}}
 
     def none(text, why):
-        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+        q = next((v for k, v in STILL_OPEN.items() if text.startswith(k)), "")
+        return {"text": text, "source": "PHLASMA evidence rule", **({"plain": q} if q else {}), "verify": {"kind": "none", "why": why}}
     folds = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("leg"))
     tilts = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("tilt"))
     rows = [
