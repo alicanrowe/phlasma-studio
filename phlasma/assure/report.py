@@ -50,6 +50,8 @@ def _plain_result(res):
     u = UNITS.get(res.get("unit", ""), res.get("unit", ""))
     if res.get("unit") == "pass":
         return "passed" if res["value"] >= res["limit"] else "did not pass"
+    if res.get("unit") == "free fraction of travel":
+        return f"{100 * res['value']:.0f} % of the travel is clear; it needs {100 * res['limit']:.0f} %"
     side = "the most allowed is" if res["op"] == "<=" else "it needs at least"
     return f"{_g(res['value'])} {u}; {side} {_g(res['limit'])}{' ' + u if u and ' ' not in u else ''}".replace("  ", " ")
 
