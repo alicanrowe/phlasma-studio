@@ -36,8 +36,11 @@ def holes_by_diameter(model):
 
 
 def plate_cost_range(p):
-    a = p.poly.area / 100.0                              # cm2
-    return (15 + a * 0.10, 30 + a * 0.25)
+    """one-off cut plate: setup + material by mass + cutting by path length (all estimates; get a quote). Ranges, because services differ."""
+    g = p.poly
+    cut_cm = sum(pg.exterior.length + sum(r.length for r in pg.interiors) for pg in getattr(g, "geoms", [g])) / 10.0
+    kg = g.area * p.thick * 2.7e-6
+    return (10 + kg * 5 + cut_cm * 0.15, 20 + kg * 9 + cut_cm * 0.35)
 
 
 def build(design, spec, lib, model, info, energy):

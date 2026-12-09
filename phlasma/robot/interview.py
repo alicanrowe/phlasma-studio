@@ -8,6 +8,11 @@ The first supported problem family is a gantry over a bed (watering, weeding, lo
 import re
 
 FT = 0.3048
+ROVER_SPEC = {
+    "family": "rover", "task": "haul | scout", "payload_kg": "load carried", "slope_pct": "steepest grade it must climb and hold, percent", "side_slope_pct": "steepest side slope, percent",
+    "soil": "firm | tilled | soft", "speed_ms": "cruise speed", "row_width_m": "width of the path between rows", "distance_per_day_m": "metres driven a day",
+    "power": {"source": "mains | solar (a rover always has a battery; solar tops it up)", "autonomy_days": "days of work per charge", "sun_hours": "full-sun hours a day"}, "budget_usd": "ceiling or null", "fab": "as for the gantry",
+}
 SPEC = {
     "family": "gantry",
     "task": "water | weed | water_and_weed | monitor",
@@ -52,6 +57,9 @@ def parse(text, overrides=None):
     if d:
         spec["bed"]["length_m"], spec["bed"]["width_m"] = round(d[0], 3), round(d[1], 3)
         say.append(f"bed {d[0]:.2f} m by {d[1]:.2f} m" + ("" if d[2] else " (no unit given, read as feet)"))
+    rover_words = any(k in t for k in ("rover", "carry", "haul", "cart", "crates", "transport", "wheeled", "trolley", "wheelbarrow", "bring the harvest", "move the harvest"))
+    if rover_words and not any(k in t for k in ("raised bed", "gantry", "over the bed")):
+        return _parse_rover(t, text, overrides)
     w, wd = "water" in t or "irrigat" in t or "sprinkl" in t or "thirst" in t, "weed" in t
     if w and wd:
         spec["task"] = "water_and_weed"
@@ -98,6 +106,68 @@ def parse(text, overrides=None):
     return {"spec": spec, "understood": say, "assumptions": assume, "questions": []}
 
 
+def _parse_rover(t, text, overrides):
+    spec = {"family": "rover", "task": None, "power": {}, "fab": {}}
+    say = []
+    m = re.search(_NUM + r"\s*(kg|kilo|kilos|lb|lbs|pounds)", t)
+    if m:
+        spec["payload_kg"] = round(_f(m.group(1)) * (0.45359 if m.group(2).startswith(("lb", "pound")) else 1.0), 1)
+        say.append(f"payload {spec['payload_kg']:g} kg")
+    m = re.search(_NUM + r"\s*(%|percent|degrees|degree|°)", t)
+    if m:
+        v = _f(m.group(1))
+        spec["slope_pct"] = round(math_tan_pct(v) if m.group(2) in ("degrees", "degree", "°") else v, 1)
+        say.append(f"slope up to {spec['slope_pct']:g} %")
+    for soil, keys in (("soft", ("mud", "sand", "soft", "wet")), ("tilled", ("tilled", "plowed", "ploughed", "loose", "field")), ("firm", ("gravel", "path", "paved", "firm", "grass"))):
+        if any(k in t for k in keys):
+            spec["soil"] = soil
+            say.append(f"soil {soil}")
+            break
+    m = re.search(r"rows?[^.]*?" + _NUM + r"\s*(m|meters?|metres?|ft|feet|cm)\b", t)
+    if m:
+        spec["row_width_m"] = round(_f(m.group(1)) * _TO_M.get(m.group(2).lower(), 1.0), 2)
+        say.append(f"rows {spec['row_width_m']:g} m wide")
+    m = re.search(_NUM + r"\s*(km|kilometers?|kilometres?|miles?|m|meters?|metres?)\s*(?:a|per|each|/)\s*day", t)
+    if m:
+        k = {"km": 1000, "kilometer": 1000, "kilometers": 1000, "kilometre": 1000, "kilometres": 1000, "mile": 1609.3, "miles": 1609.3}.get(m.group(2).lower(), 1.0)
+        spec["distance_per_day_m"] = _f(m.group(1)) * k
+        say.append(f"{spec['distance_per_day_m']:.0f} m a day")
+    if any(k in t for k in ("solar", "off-grid", "off grid", "no mains", "no power", "no outlet")):
+        spec["power"]["source"] = "solar"
+    m = re.search(r"(?:under|below|less than|budget(?: of)?)\s*\$?\s*(\d[\d,]*)", t)
+    if m and ("$" in t or "dollar" in t or "usd" in t or "budget" in t):
+        spec["budget_usd"] = float(m.group(1).replace(",", ""))
+    spec["task"] = "scout" if any(k in t for k in ("scout", "inspect", "camera", "survey")) and "carry" not in t else "haul"
+    say.append(f"task: {spec['task']}")
+    if "3d printer" in t:
+        spec["fab"]["printer_bed_mm"] = [220, 220, 250]
+    if overrides:
+        for k, v in overrides.items():
+            if isinstance(v, dict) and isinstance(spec.get(k), dict):
+                spec[k].update(v)
+            else:
+                spec[k] = v
+    return {"spec": spec, "understood": say, "assumptions": [], "questions": []}
+
+
+def math_tan_pct(deg):
+    import math
+    return math.tan(math.radians(deg)) * 100.0
+
+
+ROVER_DEFAULTS = {
+    "task": ("haul", "task not given: carry loads"),
+    "payload_kg": (40.0, "load not given: 40 kg, about two full harvest crates"),
+    "slope_pct": (15.0, "steepest slope not given: 15 % (about 8.5 degrees)"),
+    "side_slope_pct": (8.0, "side slope not given: 8 %"),
+    "soil": ("tilled", "ground not given: tilled field soil"),
+    "speed_ms": (1.0, "speed not given: 1 m/s, a brisk walk"),
+    "row_width_m": (1.2, "path width not given: 1.2 m between rows"),
+    "distance_per_day_m": (2000.0, "distance not given: 2 km a day"),
+    "power": {"source": ("mains", "power not given: charged from the mains between shifts"), "autonomy_days": (1.0, "one working day per charge"), "sun_hours": (4.0, "if solar: 4 equivalent full-sun hours a day")},
+    "budget_usd": (None, "no budget given: the cheapest design that passes is chosen"),
+}
+
 DEFAULTS = {
     "task": ("water", "you did not say what it should do, so: water the bed"),
     "bed": {"length_m": (2.4, "bed length not given: 2.4 m (8 ft), the common raised-bed size"),
@@ -119,6 +189,7 @@ def complete(parsed):
     """fill every gap with a stated default; return the finished spec plus what was assumed and the questions worth asking."""
     spec, assume = parsed["spec"], list(parsed["assumptions"])
     ask = []
+    rover = spec.get("family") == "rover"
 
     def fill(d, defs, path=""):
         for k, v in defs.items():
@@ -127,7 +198,18 @@ def complete(parsed):
             elif d.get(k) is None:
                 d[k] = v[0]
                 assume.append(f"{path}{k} = {v[0]}: {v[1]}")
-    fill(spec, DEFAULTS)
+    fill(spec, ROVER_DEFAULTS if rover else DEFAULTS)
+    if rover:
+        spec.setdefault("time_budget_min", None)
+        spec["fab"].setdefault("processes", ["waterjet", "laser", "saw"])
+        spec["fab"].setdefault("printer_bed_mm", None)
+        if not any("payload" in x for x in parsed["understood"]):
+            ask.append("How heavy is the load (kg)? The default is 40 kg.")
+        if not any("slope" in x for x in parsed["understood"]):
+            ask.append("What is the steepest slope it must climb, in percent or degrees? The default is 15 %.")
+        if not any("rows" in x for x in parsed["understood"]):
+            ask.append("How wide is the path between rows? The width of the rover follows it.")
+        return {**parsed, "spec": spec, "assumptions": assume, "questions": ask}
     spec["fab"].setdefault("processes", ["waterjet", "laser", "saw"])
     spec["fab"].setdefault("printer_bed_mm", None)
     if not any("bed" in s for s in parsed["understood"]):

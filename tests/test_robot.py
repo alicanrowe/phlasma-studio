@@ -51,7 +51,7 @@ def test_design_picks_a_feasible_cheap_robot_and_weeding_makes_it_stronger():
 
 
 def test_nothing_in_the_set_is_not_silently_dropped():
-    weak = {k: v for k, v in LIB.items() if not (v["kind"] == "motor" and v["perf"]["frame_mm"] > 50)}
+    weak = {k: v for k, v in LIB.items() if not (v["kind"] == "motor" and v["perf"].get("frame_mm", 0) > 50)}
     big = spec_for("weed a 6 m by 3 m bed")
     big["tool_override"] = True
     d = Gt.design(spec_for("water a 6 m by 3 m bed"), {k: v for k, v in weak.items() if v["kind"] != "profile" or v["perf"]["w_mm"] < 30})
@@ -135,3 +135,45 @@ def test_sim_is_deterministic():
     d = Gt.design(sp, LIB)
     r1, r2 = Sim.run(d, sp), Sim.run(d, sp)
     assert r1["duration_s"] == r2["duration_s"] and r1["work_tracking_error_mm"] == r2["work_tracking_error_mm"] and r1["trace"] == r2["trace"]
+
+
+ROVER_TEXT = "I need a cart to carry 60 kg of harvest crates along rows 1.0 m wide, hills up to 15 percent, tilled field, about 3 km a day"
+
+
+def test_rover_interview_reads_load_slope_soil_rows_distance():
+    r = Iv.interview(ROVER_TEXT + ", no mains power")
+    s = r["spec"]
+    assert s["family"] == "rover" and s["payload_kg"] == 60 and s["slope_pct"] == 15 and s["soil"] == "tilled" and s["row_width_m"] == 1.0 and s["distance_per_day_m"] == 3000 and s["power"]["source"] == "solar"
+    assert Iv.interview("water a 8 ft x 4 ft bed")["spec"]["family"] == "gantry"
+
+
+def test_rover_force_on_slope_matches_hand_calculation_and_is_deterministic():
+    from phlasma.robot import rover as Rv
+    sp = spec_for(ROVER_TEXT)
+    a, b = Rv.design(sp, LIB), Rv.design(sp, LIB)
+    assert a["feasible"] and {k: v["id"] for k, v in a["pick"].items()} == {k: v["id"] for k, v in b["pick"].items()} and a["structure"]["F_n"] == b["structure"]["F_n"]
+    s = a["structure"]
+    import math
+    th = math.atan(0.15)
+    crr = 0.12 * (0.4 / (a["pick"]["wheel"]["perf"]["diameter_mm"] / 1000)) ** 0.4
+    assert abs(s["crr"] - crr) < 1e-12
+    assert abs(s["F_n"] - (s["m_total"] * 9.80665 * (math.sin(th) + crr * math.cos(th)) + s["m_total"] * 0.3)) < 1e-6
+    assert a["pick"]["motor"]["id"] == "gearmotor-24v-250w" and a["pick"]["wheel"]["id"] == "wheel-pneu-200"
+
+
+def test_rover_says_no_when_soil_cannot_give_the_traction():
+    from phlasma.robot import rover as Rv
+    d = Rv.design(spec_for("carry 60 kg, hills up to 20 percent, muddy field"), LIB)
+    assert not d["feasible"] and any("traction" in w for w in d["why"])           # four wheels in mud on 20 %: physics says no
+
+
+def test_rover_end_to_end(tmp_path):
+    from phlasma.core.jobs import run_verb
+    from phlasma.robot.verbs import make
+    run = run_verb("robot", "make", make, {"problem": "carry 30 kg of crates along rows 1.0 m wide, hills up to 10 percent, firm path, about 1 km a day"}, str(tmp_path), echo=False)
+    assert run["status"] == "ok", run
+    assert run["checks"]["control_matches_sim"]["pass"] and run["checks"]["sealed_and_accepted"]["pass"]
+    for f in ("cad/rover_haul.step", "cad/dxf/deck.dxf", "control/route.json", "assembly_guide.html"):
+        assert os.path.exists(tmp_path / f), f
+    out = subprocess.run([sys.executable, "-I", str(tmp_path / "control" / "controller.py"), "--dry-run"], capture_output=True, text=True, cwd=tmp_path / "control")
+    assert out.returncode == 0 and not json.loads(out.stdout)["errors"]
