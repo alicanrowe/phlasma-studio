@@ -1,0 +1,172 @@
+{
+ "parts": [
+  {
+   "id": "tube-25x25x2",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 25x25x2 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 5.5,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 25,
+     "h": 25,
+     "t": 2
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-40x40x2",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 40x40x2 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 8,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 40,
+     "h": 40,
+     "t": 2
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-40x40x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 40x40x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 11,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 40,
+     "h": 40,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-50x50x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 50x50x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 14,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 50,
+     "h": 50,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-40x60x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 40x60x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 15,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 40,
+     "h": 60,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-40x80x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 40x80x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 19,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 40,
+     "h": 80,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-80x80x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 80x80x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 30,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 80,
+     "h": 80,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  },
+  {
+   "id": "tube-50x100x3",
+   "kind": "profile",
+   "name": "aluminium 6063-T6 rectangular tube 50x100x3 mm (h = bending height)",
+   "vendor": null,
+   "price_usd": 26,
+   "price_unit": "per metre",
+   "source": "exact section properties from geometry; E 69 GPa, 6063-T6 yield taken at 170 MPa (conservative); price est per metre",
+   "confidence": "class-typical",
+   "perf": {
+    "geometry": {
+     "type": "rect_tube",
+     "w": 50,
+     "h": 100,
+     "t": 3
+    },
+    "yield_mpa": 170,
+    "e_gpa": 69,
+    "stock_length_m": 6.0
+   }
+  }
+ ]
+}

@@ -269,12 +269,22 @@ a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_car
 the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
 "matches a detailed analysis or a static test" as unverified.
 
+### Finite-element runs
+
+`phlasma/cad/fea.py` runs the same members as 3D solids (scikit-fem, 20-node hexahedra, scipy sparse solve; no other solver). TERN carries
+`fea_forks`, `fea_wing_spar` (carbon caps and web, Schrenk lift, fan weight hung at the fork station, no skins counted) and `fea_gear`;
+WAYFARER carries `fea_legs_hard_landing` (tapered thigh and shank, the thigh also taking the shank's moment). Each result in the sealed record
+holds the peak stress, the allowable, the margin, the tip deflection, the beam-theory twin and the ratio between them, and a mesh-refinement
+change (the check fails if the finer mesh moves the peak by 10 % or more). Allowables are the structures.py data-sheet figures; the web
+(quasi-isotropic carbon, 250 MPa design) is an assumption of this module. The meshes are idealised sections built from the CAD constants, not
+the finished B-rep; joints, bolts, fillets, skins, housings and the WAYFARER body shell are not modelled, and nothing has been load tested.
+
 ## What a different sentence does today
 
 The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
 span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
 with the thrust the mass limit needs, at the same disc loading. The body follows too: the hull section (width and depth, at
-the same length) goes with the square root of the mass limit, down to 0.82 of the 20 kg section, and everything mounted on
+the same length) goes with the square root of the mass limit, from 0.82 to 1.06 of the 20 kg section, and everything mounted on
 it moves with it; the V tail keeps the 20 kg aircraft's tail volume (area times arm over wing area times mean chord); gear
 mass goes with the weight and the speed controllers' share of the electronics with fan power.
 
@@ -282,9 +292,9 @@ Three sentences pass every check through the full run (judge, motion sweep, NX h
 
 | Sentence | Job | Mass | Resin-heavy skins | Pack | L/D | Stall |
 |---|---|---|---|---|---|---|
-| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.31 kg | 14.57 kg | 3.15 kg | 10.0 | 19.4 m/s |
-| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.20 kg | 19.53 kg | 4.37 kg | 10.9 | 19.4 m/s |
-| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.15 kg | 24.54 kg | 6.08 kg | 11.7 | 19.5 m/s |
+| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.34 kg | 14.60 kg | 3.18 kg (40 cells, 10 in a string) | 10.1 | 19.5 m/s |
+| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.28 kg | 19.61 kg | 4.45 kg (56 cells, 14 in a string) | 10.9 | 19.6 m/s |
+| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.55 kg | 24.95 kg (thin) | 6.36 kg (80 cells, 10 in a string) | 11.6 | 19.8 m/s |
 
 The wing is sized at 31 kg/m^2 (it was 28): stall sits 1.5 m/s under the 21 m/s transition speed instead of 2.3, and the
 area that bought is spent on mass margin (about 0.5 kg on each aircraft, of which about 0.15 kg goes back into longer
@@ -296,10 +306,28 @@ the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-
 0.02 per degree), so a tail that is too small now fails the check. On these aircraft the tail moves the neutral point
 0.09 to 0.11 chords aft and the fuselage 0.11 to 0.13 chords forward. The front fork reach is solved from that neutral
 point so hover balance and cruise stability hold together at any size: the thrust centroid ends 8 to 18 mm from the
-centre of mass (limit 40) with a static margin of 0.09 at 15 and 20 kg and 0.064 at 25 kg (limit 0.05, thin).
+centre of mass (limit 40) with a static margin of 0.09 at all three sizes (limit 0.05). The 25 kg aircraft gets there with a
+hull section 6 % larger than the 20 kg one: that costs 0.2 kg and buys the stability margin (it was 0.064) and a bay with
+0.76 kg of room for the pack (it had 0.09 kg).
+
+The fan power model is checked against the static data three production ducted fans publish (`propulsion.PUBLISHED`): it
+reproduces each data sheet's overall efficiency within 3 points and its conservative band asks for 1.42 to 1.53 times their
+power. The method, reference and validation case behind every check are in `docs/ALGORITHMS.md`.
+
+The run's report opens with a page for a reader who is not an engineer: each requirement as a question with yes or no, the
+number against its limit, and what the run does not prove. `examples/mech/vehicle_view.py <model> <run_dir>` adds the picture
+with the inside parts shown through the skin and a numbered mark for each question.
 
 `pack_fits_its_bay` compares the pack with what its bay holds at 2.3 kg per litre (the bay's width and height follow the
-hull section): 3.15 of 4.63 kg at 15 kg, 4.37 of 6.17 kg at 20 kg, 6.08 of 6.17 kg at 25 kg (thin).
+hull section): 3.18 of 4.63 kg at 15 kg, 4.45 of 6.17 kg at 20 kg, 6.36 of 6.93 kg at 25 kg.
+
+The pack is built from whole cells that can be bought (`propulsion.pack_from_cells`, cell data in `propulsion.CELLS`: Molicel
+INR-21700-P45B, 16.2 Wh and 70 g a cell from its data sheet). A pack is strings of 10, 12 or 14 cells in parallel, so it
+comes in steps of one string; the sizing takes the lightest whole pack that holds the energy the mission needs, adds 12 %
+for holders, bus bars and case (an assumption, not a measurement), and the design is judged again with that mass. The
+energy checks still count 200 Wh per kg of pack, just under the 204 the cells and overhead give. The bill of materials
+prices the pack at the cell price times the cell count, and each fan with its motor at a published unit price for a
+production ducted fan of that class.
 
 The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
 beam theory, 1.5 ultimate; margin 2.8 at 15 kg, 2.15 at 20 kg, 1.71 at 25 kg, the nose strut piston governs), though its mass is still a
@@ -317,9 +345,9 @@ the scaled bay holds at 2.3 kg per litre.
 
 | Sentence | Scale | Mass | Pack | Hover | Result |
 |---|---|---|---|---|---|
-| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.65 kg | 1.85 kg | 6.2 min | passes the full run, no clash, NX check clean |
-| under 14 kg (`wayfarer.vehicle.job.json`) | 1.0 | 13.78 kg | 2.65 kg | 6.2 min | passes the full run, unchanged |
-| under 18 kg (`wayfarer.large.vehicle.job.json`) | 1.1 | 16.92 kg | 3.25 kg | 6.2 min | passes the full run, no clash, NX check clean |
+| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.71 kg | 1.91 kg (24 cells) | 6.4 min | passes the full run, no clash, NX check clean |
+| under 14 kg (`wayfarer.vehicle.job.json`) | 0.941 | 12.17 kg | 2.39 kg (30 cells) | 6.4 min | passes the full run; the whole-cell pack at scale 1.0 (36 cells) left too little thrust, so it steps down |
+| under 18 kg (`wayfarer.large.vehicle.job.json`) | 1.035 | 14.85 kg | 2.86 kg (36 cells) | 6.2 min | passes the full run, no clash, NX check clean; steps down from 1.1 for the same reason |
 
 The knee drives are resized with the machine: a motor's torque goes with its rotor volume, so rated and peak torque go with
 k cubed, and so does the drive's share of the thigh mass. Because drives and tyres grow with k cubed and thrust with k

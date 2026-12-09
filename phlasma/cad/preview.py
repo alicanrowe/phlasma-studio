@@ -67,7 +67,7 @@ def _gather(model):
     return np.vstack(Ps), np.vstack(Fs).astype(np.int64), np.vstack(Ns), np.concatenate(ids), np.array(cols), roles
 
 
-def view_image(model, elev, azim, px=700, ss=2):
+def view_image(model, elev, azim, px=700, ss=2, bg=1.0):
     P, F, N, pid, cols, roles = _gather(model)
     e, a = np.radians(elev), np.radians(azim)
     to_cam = np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)])
@@ -116,17 +116,20 @@ def view_image(model, elev, azim, px=700, ss=2):
     crease[0, :] = crease[-1, :] = False
     edge = (dz > span * 0.03) | idc | crease
     img[edge] *= 0.4
-    img[~mask & ~edge] = 1.0
+    img[~mask & ~edge] = bg
     return img.reshape(px, ss, px, ss, 3).mean((1, 3))
 
 
-def render(model, path, views=((24, -58), (0, -90), (90, -90)), px=700, tag=None):
+def render(model, path, views=((24, -58), (0, -90), (90, -90)), px=700, tag=None, bg=1.0, label=True):
     from PIL import Image, ImageDraw, ImageFont
-    tiles = [view_image(model, el, az, px) for el, az in views]
+    tiles = [view_image(model, el, az, px, bg=bg) for el, az in views]
     img = Image.fromarray((np.hstack(tiles) * 255).astype(np.uint8))
     V = np.vstack([p.mesh().vertices for p in model.parts])
     ext = (V.max(0) - V.min(0)) * model.mm
     txt = (tag or f"{model.name}  ·  {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm  ·  {len(model.parts)} parts").lower()
+    if not label:                      # text goes in HTML, never baked into the image
+        img.save(path)
+        return path
     d = ImageDraw.Draw(img)
     f = os.path.join(BRAND, "fonts", "IBMPlexMono-Regular.ttf")
     font = ImageFont.truetype(f, 17) if os.path.exists(f) else ImageFont.load_default(size=17)

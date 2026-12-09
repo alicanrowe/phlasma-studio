@@ -18,7 +18,7 @@ import time
 import numpy as np
 from build123d import Box, Cylinder, Align, Pos, Rot, Sphere, Solid
 
-from phlasma.cad import laminate, surface as S
+from phlasma.cad import laminate, propulsion, surface as S
 from phlasma.cad.mech import Mech, T
 from phlasma.cad.finish import (add, band, seg, BODY, UNDER, RADOME, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, CARBON, BLADE)
 
@@ -33,6 +33,15 @@ def bom(mpn, vendor, price, **kw):
 
 
 # ------------------------------------------------------------------------------------------------ requirements and sizing
+def pack_bom(p):
+    """the pack as a bought part: its cell count and layout when the design was sized from whole cells"""
+    pk = p.get("pack")
+    if not pk:
+        return bom("Li-ion pack, 21700 cells", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"])
+    return bom(f"{pk['series']}S{pk['parallel']}P pack, {pk['cells']} x {pk['cell']}", "Molicel cells, pack built to order", pk["cells_usd"], mass_kg=p["batt_kg"],
+               note="price is the cells alone at a reseller's single-unit price; pack assembly is extra", source=pk["source"])
+
+
 def read_sentence(text):
     """one sentence -> numbers. Only what it says; everything else is a stated default, never a silent guess."""
     t = text.lower()
@@ -71,7 +80,7 @@ def size(req):
             "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0),
             # the hull section follows the load it encloses: payload, pack and electronics go with the take-off mass, and a
             # section that keeps its length holds a volume that goes with its width times its height
-            "body_k": round(min(1.0, max(0.82, math.sqrt(mtow / 20.0))), 3)}
+            "body_k": round(min(1.06, max(0.82, math.sqrt(mtow / 20.0))), 3)}
 
 
 # ------------------------------------------------------------------------------------------------ geometry
@@ -332,10 +341,10 @@ def build(p=None, hi=True):
                 material="aluminium", process="printed", bom={"mass_kg": f["shroud"].area * 1.2 * SKIN})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14 * fk) * Cylinder(27 * fk, 44 * fk, align=C), material="steel", role="bought",
-              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "T-Motor / HET class", 520.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3)))
+              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "Schuebeler HST class, fan and motor sold as one unit", 1559.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3), note="price of a production carbon ducted fan sold with its motor in this power class (Schuebeler DS-98-DIA HST with DSM6036-600, 4.7 to 7 kW), reseller price read 8 Dec 2026; this fan is a different diameter and is not a catalogue unit", source="https://www.turbines-rc.com/en/schubeler/1281-schubeler-ds-98-hst-128mm-carbon-edf-ducted-fan-dsm-6036-600kv-motor.html"))
         m.fixed(f"motor{k}_mount", f"duct{k}", f"motor{k}")
         add(m, f"fan{k}", [(rot["spinner"], ALU), (rot["blades"], BLADE)], tol=0.08, ang=0.2, material="composite", role="bought",
-            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=round(0.2 * fk ** 2, 3)))
+            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler HST class", 0.0, mass_kg=round(0.2 * fk ** 2, 3), note="priced with its motor"))
         m.revolute(f"spin{k}", f"duct{k}", f"fan{k}", origin=T(0, 0, 0), axis=(0, 0, 1))
         pods[k] = (x, y, z)
     for k, (x, y, z) in pods.items():
@@ -423,7 +432,7 @@ def build(p=None, hi=True):
         bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
     m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, Zb(-57) - 62.0), axis=(0, 0, 1))
     m.add("battery", shape=Pos(-10.0, 0, Zb(-4)) * Box(BAY[0], BAY[1] * ks, BAY[2] * ks, align=C), material="steel", role="bought",
-          bom=bom("12S 20 Ah Li-ion pack", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"]))
+          bom=pack_bom(p))
     m.fixed("battery_mount", "fuselage", "battery")
     m.add("avionics", shape=Pos(270, 0, Zb(30)) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
           bom=bom("Flight controller, GNSS, radio, ESCs", "Cube Orange+ / Holybro class", 1100.0,
@@ -521,6 +530,36 @@ def build(p=None, hi=True):
         worst = min(out.values(), key=lambda r: r["margin"])
         return worst["margin"] >= 1.0, {"margin": worst["margin"], "landing_g": LANDING_G, "main_wheel_force_n": round(fm, 1), "nose_wheel_force_n": round(fn, 1), **out}
     m.expect("gear_carries_hard_landing", landing)
+
+    # ---- finite-element runs of the same members (phlasma/cad/fea.py): solid hexahedral meshes of the member's own section and
+    #      length with the loads the hand calculations use. They sit beside the hand calculations, so a reader can see both numbers.
+    def fea_forks(mm):
+        from phlasma.cad import fea
+        out = {}
+        for nm, arm, hh in (("front", reach_f + 20.0, 15.0), ("aft", reach_a + 20.0, 14.0)):
+            out[nm] = fea.tube_cantilever(p["fan_kgf"] * G / 2.0, arm, 11.0, hh, FORK_WALL, load_factor=1.5)
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0 and all(r["converged"] for r in out.values()), {"margin": worst["margin"], **out}
+    m.expect("fea_forks", fea_forks)
+
+    def fea_spar(mm):
+        from phlasma.cad import fea
+        tot, _ = mass_cg(mm)
+        hung, _ = mass_cg(mm, names=[n for n in mm.parts if n[-2:] in ("FR", "AR")])
+        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1])
+        return r["margin"] >= 1.0 and r["converged"], {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
+    m.expect("fea_wing_spar", fea_spar)
+
+    def fea_gear(mm):
+        from phlasma.cad import fea
+        tot, _ = mass_cg(mm)
+        fm, fn = tot * G * LANDING_G / 2.0, tot * G * LANDING_G * 0.3
+        out = {"main_leaf_vertical": fea.tube_cantilever(fm, 114.0, 23.0, 0.40 * 46.0 / 2.0, GEAR_WALL),
+               "main_leaf_drag": fea.tube_cantilever(0.4 * fm, Lm + rw, 0.40 * 46.0 / 2.0, 23.0, GEAR_WALL),
+               "nose_piston_drag": fea.tube_cantilever(0.4 * fn, Ln, 7.0, 7.0, GEAR_WALL)}
+        worst = min(out.values(), key=lambda r: r["margin"])
+        return worst["margin"] >= 1.0 and all(r["converged"] for r in out.values()), {"margin": worst["margin"], "landing_g": LANDING_G, **out}
+    m.expect("fea_gear", fea_gear)
 
     def pack_fits(mm):
         litres = BAY[0] * BAY[1] * BAY[2] * ks * ks * 1e-6
@@ -673,11 +712,62 @@ def from_sentence(sentence, log=print):
     for _i in range(3):
         need = m.check_functions()["checks"]["mission_energy"]["pack_kg_needed"] * 1.04
         log("pack for the mission:", round(need, 2), "kg (has", p["batt_kg"], ")")
-        if abs(need - p["batt_kg"]) < 0.06:
+        # the pack is whole cells: the lightest layout that holds the energy the mission needs at 200 Wh/kg
+        pk = propulsion.pack_from_cells(need * 200.0)
+        if p.get("pack") and pk["cells"] <= p["pack"]["cells"]:
             break
-        p["batt_kg"] = round(need, 2)
+        p["pack"], p["batt_kg"] = pk, pk["mass_kg"]
+        log("pack:", pk["cells"], "cells,", pk["series"], "in a string,", pk["mass_kg"], "kg")
         p, m, _ = trim(p, log=log)
     return m, req, p
+
+
+# where each question points on the picture: start of the requirement text -> part name
+CALLOUTS = {"Hover thrust is at least": "ductFR", "Statically stable": "tailR", "Wing carries": "wingR", "Stands on its legs": "legN", "Legs fold": "legMR",
+            "Fans tilt": "armFR", "At rated motor power": "motorFL", "Fork prongs": "armAR", "Wing root": "wingL", "The pack fits": "battery",
+            "Landing gear": "legML", "The fan power model": "fanAL", "Pack carries": "avionics"}
+
+
+def callout_scene(p):
+    """the built aircraft standing in hover trim, and how to look at it for the evidence page"""
+    m = build(p)
+    place(m, p)
+    F4, L3 = ("FR", "FL", "AR", "AL"), ("MR", "ML", "N")
+    q = {f"tilt{k}": 0.0 for k in F4} | {f"leg{n}_fold": 0.0 for n in L3} | {"sensor_pan": 0.0} | {f"spin{k}": 11.0 * (i + 1) for i, k in enumerate(F4)}
+    return m, m.pose(q), {"azimuth": 32.0, "elevation": 14.0, "inside": ("motor*", "battery", "avionics")}
+
+
+# each requirement as an everyday question, how the judge works it out, and what that leans on: start of the requirement text -> (question, method, assumes)
+HOW = {
+    'Take-off mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),
+    'Hover thrust is at least': ('Can it lift itself?', "The four fans' design thrust divided by the total weight", "each fan's thrust is checked against its motor separately"),
+    'In hover the centre': ('Does it hover level?', 'Distance between the centre of mass and the middle of the four fans', 'part masses as in the mass sum'),
+    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas) against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
+    'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
+    'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
+    'Fits a': ('Does it fit in its case?', 'Span of the 3D model against the case length', ''),
+    'Legs fold': ('Do the legs fold away cleanly?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
+    'Fans tilt': ('Do the fans tilt without hitting anything?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
+    'No part passes': ('Do any parts collide?', 'Collision test of every pair of solids in every checked pose', 'rigid parts'),
+    'At rated motor power': ('Are the motors strong enough for the fans?', "Ducted-fan momentum theory at the motor's rated power", 'fan efficiency (figure of merit) 0.60, straight duct, motor and controller 85 %; rated power is a class figure'),
+    'Pack holds': ('Is there enough battery to take off and land?', "Hover power from fan momentum theory against the pack's usable energy", '200 Wh per kg pack, 80 % usable'),
+    'Pack carries': ('Is there enough battery for the whole flight?', "Hover energy plus cruise energy from a part-by-part drag estimate, against the pack's usable energy", '200 Wh per kg pack, 80 % usable; interference drag factors assumed; nothing has flown'),
+    'Fork prongs': ('Are the fan mounts strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'Wing root': ('Is the wing strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'The pack fits': ('Will the battery fit?', 'The pack is laid out from whole cells (a real cell, strings of 10, 12 or 14, whole strings in parallel); its mass is checked against the bay volume in the model times the weight per litre of a built pack', '2.3 kg per litre; 12 % of pack mass for holders, bus bars, wiring and case'),
+    'Landing gear': ('Does it survive a hard landing?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
+    'The fan power model': ('Is the fan maths cautious next to real fans?', "The model's power for each published thrust point, divided by the power the data sheet gives; the lowest of the three is shown", 'data sheet numbers as copied by a reseller; those fans push far more air per unit area than this one'),
+    'Still under the mass': ('Is it still light enough if the build comes out heavy?', 'The mass sum repeated with every skin at 48 % fibre instead of 55 %', 'same allowances as the mass sum'),
+}
+STILL_OPEN = {
+    'Cruise drag': 'Is the drag estimate right?',
+    'Structure matches': 'Has the structure been analysed in detail or load tested?',
+    'Fan static thrust': 'Has this exact fan been measured?',
+    'Skin and structure mass': 'Has a built one been weighed?',
+    'Every bought part': 'Has every bought part been confirmed at its seller?',
+    'Knee actuator': 'Has the knee drive been measured on a bench?',
+}
 
 
 def evidence_requirements(req, p, rep):
@@ -687,10 +777,14 @@ def evidence_requirements(req, p, rep):
     src = "design/mech_report.json (mechanism judge, this run)"
 
     def imp(text, source, value, limit, op, unit):
-        return {"text": text, "source": source, "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src}}
+        q, how, assumes = next((v for k, v in HOW.items() if text.startswith(k)), ("", "", ""))
+        return {"text": text, "source": source, **({"plain": q} if q else {}),
+                "verify": {"kind": "imported", "value": float(value), "limit": float(limit), "op": op, "unit": unit, "from": src, "this_run": True,
+                           **({"method": how} if how else {}), **({"assumes": assumes} if assumes else {})}}
 
     def none(text, why):
-        return {"text": text, "source": "PHLASMA evidence rule", "verify": {"kind": "none", "why": why}}
+        q = next((v for k, v in STILL_OPEN.items() if text.startswith(k)), "")
+        return {"text": text, "source": "PHLASMA evidence rule", **({"plain": q} if q else {}), "verify": {"kind": "none", "why": why}}
     folds = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("leg"))
     tilts = min(v["free_fraction"] for k, v in li["joints"].items() if k.startswith("tilt"))
     rows = [
@@ -733,8 +827,19 @@ def evidence_requirements(req, p, rep):
         imp("The pack fits its bay at the weight of a built Li-ion pack per litre", "PHLASMA packaging rule", f["pack_fits_its_bay"]["pack_kg"], f["pack_fits_its_bay"]["bay_holds_kg"], "<=", "kg"),
         imp("Landing gear carries a 3 g landing with wheel spin-up drag and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
             f["gear_carries_hard_landing"]["margin"], 1.0, ">=", "x allowable"),
-        none("Structure matches a detailed analysis or a static test", "fork, spar and gear are hand calculations with data-sheet allowables; no finite-element run of the airframe and no load test"),
-        none("Fan static thrust matches the vendor's measured curve", "thrust per fan is a momentum-theory estimate with an assumed figure of merit; no vendor curve or bench run is linked"),
+        imp("Fork prongs hold at ultimate load in a finite-element run (3D solid, printed aluminium, von Mises against yield)", "PHLASMA structure rule",
+            f["fea_forks"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Wing spar holds a 3.8 g pull-up at ultimate load in a finite-element run (3D solid, carbon caps and web, Schrenk lift, no skins counted)", "PHLASMA structure rule",
+            f["fea_wing_spar"]["margin"], 1.0, ">=", "x allowable"),
+        imp("Landing gear holds a 3 g landing at ultimate load in a finite-element run (3D solid, printed aluminium, von Mises against yield)", "PHLASMA structure rule",
+            f["fea_gear"]["margin"], 1.0, ">=", "x allowable"),
+        none("Structure matches a load test", "fork, spar and gear are finite-element runs of idealised sections with data-sheet allowables; joints, bolts, fillets, skins and fittings are not modelled and nothing has been load tested"),
+        imp("The fan power model asks for more power than three production ducted fans publish for the same thrust (vendor static data, 128 to 195 mm)", "PHLASMA propulsion rule",
+            f["fans_deliver_hover_thrust"]["published"]["conservative_power_over_published_min"], 1.0, ">=", "x published power"),
+        none("Fan static thrust is measured on this fan", "the power model is bounded by published data for three production fans, but they run at "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][0] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} to "
+             f"{f['fans_deliver_hover_thrust']['published']['disc_loading_n_m2_range'][1] / f['fans_deliver_hover_thrust']['disc_loading_n_m2']:.1f} times this fan's disc loading; "
+             "this fan is not a catalogue unit and has no vendor curve or bench run"),
         imp("Still under the mass limit if the skins come out resin-heavy (fibre at 48 % of laminate weight instead of 55 %)"
             + ("" if f["mass_holds_with_heavy_layup"]["pass"] or not f["mass_holds_with_heavy_layup"].get("closes_at_kg") else
                f". This layout would meet a limit of {f['mass_holds_with_heavy_layup']['closes_at_kg']:g} kg"), "PHLASMA mass rule",
