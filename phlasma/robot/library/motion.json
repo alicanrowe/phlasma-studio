@@ -1,0 +1,147 @@
+{
+ "parts": [
+  {
+   "id": "belt-gt2-6",
+   "kind": "belt",
+   "name": "GT2 belt 6 mm (class)",
+   "vendor": null,
+   "price_usd": 1.2,
+   "price_unit": "per metre",
+   "source": "class-typical, working load set well under breaking load",
+   "confidence": "class-typical",
+   "perf": {
+    "pitch_mm": 2,
+    "width_mm": 6,
+    "working_load_n": 40,
+    "stiffness_n_per_m": 30000.0
+   }
+  },
+  {
+   "id": "belt-gt2-9",
+   "kind": "belt",
+   "name": "GT2 belt 9 mm (class)",
+   "vendor": null,
+   "price_usd": 2.0,
+   "price_unit": "per metre",
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "pitch_mm": 2,
+    "width_mm": 9,
+    "working_load_n": 90,
+    "stiffness_n_per_m": 45000.0
+   }
+  },
+  {
+   "id": "belt-htd5m-15",
+   "kind": "belt",
+   "name": "HTD 5M belt 15 mm (class)",
+   "vendor": null,
+   "price_usd": 6.0,
+   "price_unit": "per metre",
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "pitch_mm": 5,
+    "width_mm": 15,
+    "working_load_n": 400,
+    "stiffness_n_per_m": 160000.0
+   }
+  },
+  {
+   "id": "screw-tr8x8",
+   "kind": "leadscrew",
+   "name": "TR8x8 trapezoidal leadscrew + bronze nut",
+   "vendor": null,
+   "price_usd": 14,
+   "mass_kg_m": 0.4,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "lead_mm": 8,
+    "diameter_mm": 8,
+    "friction_mu": 0.2,
+    "max_axial_n": 350,
+    "mass_kg_m": 0.4,
+    "root_d_mm": 6.2,
+    "pitch_mm": 1.5
+   }
+  },
+  {
+   "id": "screw-tr8x2",
+   "kind": "leadscrew",
+   "name": "TR8x2 trapezoidal leadscrew + bronze nut",
+   "vendor": null,
+   "price_usd": 14,
+   "mass_kg_m": 0.4,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "lead_mm": 2,
+    "diameter_mm": 8,
+    "friction_mu": 0.2,
+    "max_axial_n": 350,
+    "mass_kg_m": 0.4,
+    "root_d_mm": 6.2,
+    "pitch_mm": 2.0
+   }
+  },
+  {
+   "id": "screw-tr12x4",
+   "kind": "leadscrew",
+   "name": "TR12x4 trapezoidal leadscrew + bronze nut",
+   "vendor": null,
+   "price_usd": 26,
+   "mass_kg_m": 0.9,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "lead_mm": 4,
+    "diameter_mm": 12,
+    "friction_mu": 0.2,
+    "max_axial_n": 1500,
+    "mass_kg_m": 0.9,
+    "root_d_mm": 9.2,
+    "pitch_mm": 2.0
+   }
+  },
+  {
+   "id": "wheel-v24",
+   "kind": "wheel",
+   "name": "flanged polyurethane wheel 24 mm + bearing",
+   "vendor": null,
+   "price_usd": 4.5,
+   "mass_kg": 0.03,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "load_n": 250,
+    "diameter_mm": 24,
+    "friction_roll": 0.03,
+    "bore_mm": 5,
+    "width_mm": 11,
+    "flange_mm": 7,
+    "tread_mm": 11
+   }
+  },
+  {
+   "id": "wheel-v40",
+   "kind": "wheel",
+   "name": "flanged polyurethane wheel 40 mm + bearing",
+   "vendor": null,
+   "price_usd": 9,
+   "mass_kg": 0.08,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "load_n": 600,
+    "diameter_mm": 40,
+    "friction_roll": 0.03,
+    "bore_mm": 8,
+    "width_mm": 14,
+    "flange_mm": 7,
+    "tread_mm": 14
+   }
+  }
+ ]
+}

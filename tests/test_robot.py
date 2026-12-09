@@ -1,0 +1,137 @@
+"""phlasma.robot: plain words in, buildable robot out. Planted mistakes must be caught, new parts data must change the choice."""
+import copy
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from phlasma.robot import gantry as Gt, interview as Iv, parts as P, sim as Sim
+
+LIB = P.library()
+
+
+def spec_for(text):
+    return Iv.interview(text)["spec"]
+
+
+def test_interview_reads_feet_and_says_what_it_assumed():
+    r = Iv.interview("I have a 8 ft by 4 ft raised bed, no power, water from a rain barrel, water it every morning, under $900")
+    s = r["spec"]
+    assert abs(s["bed"]["length_m"] - 2.438) < 0.01 and s["power"]["source"] == "solar" and s["water"]["source"] == "tank" and s["budget_usd"] == 900
+    assert any("row_pitch_m" in a for a in r["assumptions"]) and r["questions"]
+
+
+def test_parts_are_described_by_performance_not_name():
+    m = LIB["stepper-n17-0.45"]
+    assert P.torque_at(m, 0) == 0.45 and P.torque_at(m, 1000) == 0.20 and P.torque_at(m, 5000) == 0.0
+    t = LIB["tube-40x40x2"]["perf"]
+    assert abs(t["ix_mm4"] - (40 ** 4 - 36 ** 4) / 12) < 1          # exact section property from geometry, not typed in
+
+
+def test_datasheet_text_parse_is_marked_unchecked():
+    p = P.parse_datasheet_text("NEMA 23 stepper. Holding torque: 12 kg.cm. Rated current 4.2 A. Voltage 3.0 V. Weight 1.1 kg. Body length 76 mm", "motor", "x")
+    assert p["confidence"] == "parsed-unchecked" and abs(p["mass_kg"] - 1.1) < 1e-9 and p["perf"]["curve_assumed"]
+    assert abs(p["perf"]["torque_curve_nm_rpm"][0][1] - 12 * 0.0980665) < 1e-3 and "frame_mm" in p["missing"]
+
+
+def test_beam_formula_matches_finite_element():
+    E, I = 69e9, 4e-8
+    assert abs(Gt.beam_fe(E, I, 1.4, 50.0, 3.0) - Gt.beam_mid_load(E, I, 1.4, 50.0, 3.0)[0]) / Gt.beam_fe(E, I, 1.4, 50.0, 3.0) < 0.01
+
+
+def test_design_picks_a_feasible_cheap_robot_and_weeding_makes_it_stronger():
+    a = Gt.design(spec_for("water a 8 ft by 4 ft bed"), LIB)
+    b = Gt.design(spec_for("weed a 6 m by 3 m bed, outlet nearby"), LIB)
+    assert a["feasible"] and b["feasible"]
+    assert b["structure"]["m_total"] > a["structure"]["m_total"]
+    assert b["structure"]["wheelbase_m"] > a["structure"]["wheelbase_m"]       # weeding drag would tip a short-wheelbase gantry
+    assert all(r["pass"] for r in a["structure_checks"])
+
+
+def test_nothing_in_the_set_is_not_silently_dropped():
+    weak = {k: v for k, v in LIB.items() if not (v["kind"] == "motor" and v["perf"]["frame_mm"] > 50)}
+    big = spec_for("weed a 6 m by 3 m bed")
+    big["tool_override"] = True
+    d = Gt.design(spec_for("water a 6 m by 3 m bed"), {k: v for k, v in weak.items() if v["kind"] != "profile" or v["perf"]["w_mm"] < 30})
+    assert not d["feasible"] and d["why"]                                     # says why, with the nearest miss
+    no_pump = {k: v for k, v in LIB.items() if v["kind"] not in ("pump", "valve")}
+    d = Gt.design(spec_for("water a 2 m by 1 m bed"), no_pump)
+    assert d["feasible"] and d["water"]["part"]["custom"]                     # a sourcing spec, not a silent gap
+
+
+def test_new_battery_data_changes_the_pick_and_nothing_else():
+    loads = {"e_day_wh": 47.0, "p_peak_w": 84.0}
+    sp = spec_for("water a 8 ft by 4 ft bed, no mains power")
+    old = Gt.pick_energy(sp, loads, LIB)
+    lib2 = dict(LIB)
+    lib2["battery-new"] = {"id": "battery-new", "kind": "battery", "name": "future", "price_usd": None, "mass_kg": None, "vendor": None, "source": "test", "confidence": "hypothetical",
+                           "perf": {"specific_energy_wh_kg": 400, "voltage_v": 12.8, "c_cont": 3, "usable_fraction": 0.9, "cycles": 4000, "price_usd_per_kwh": 100, "cold_derate": 0.9}}
+    new = Gt.pick_energy(sp, loads, lib2)
+    assert new["battery"]["battery"] == "battery-new" and new["battery"]["mass_kg"] < old["battery"]["mass_kg"] / 3
+
+
+def test_power_is_sized_by_c_rate_when_the_cell_cannot_deliver():
+    sp = spec_for("water a 8 ft by 4 ft bed, no mains power")
+    e = Gt.pick_energy(sp, {"e_day_wh": 1.0, "p_peak_w": 5000.0}, LIB)
+    assert e["battery"]["sized_by"].startswith("power")
+
+
+def test_trapezoid_reaches_target_and_stops():
+    t = Sim.Trap(0.0, [(2.0, 0.5)], 1.0)
+    x, v, a = t.at(t.T)
+    assert abs(x - 2.0) < 1e-9 and v == 0.0
+    assert abs(t.at(t.T / 2)[1] - 0.5) < 1e-6 and t.T > 4.0
+
+
+def test_end_to_end_small_bed_is_judged_sealed_and_the_controller_agrees(tmp_path):
+    from phlasma.core.jobs import run_verb
+    from phlasma.robot.verbs import make
+    run = run_verb("robot", "make", make, {"problem": "water a 1 m by 0.5 m bed, outlet and tap nearby, no printer"}, str(tmp_path), echo=False)
+    assert run["status"] == "ok", run
+    for f in ("cad/gantry_water.step", "bom.csv", "assembly_guide.html", "control/controller.py", "control/coverage.gcode", "seal/sealed_record.json", "cad/dxf/end_plate_L.dxf"):
+        assert os.path.exists(tmp_path / f), f
+    assert run["checks"]["control_matches_sim"]["pass"] and run["checks"]["sealed_and_accepted"]["pass"]
+    # nothing is claimed as built or tested
+    rec = json.load(open(tmp_path / "design" / "evidence_record.json"))
+    unv = [r for r in rec["requirements"] if r["status"] == "unverified"]
+    assert len(unv) == 2 and any("works in the field" in r["text"] for r in unv)
+    # the generated controller runs on its own with the standard library only
+    out = subprocess.run([sys.executable, "-I", str(tmp_path / "control" / "controller.py"), "--dry-run"], capture_output=True, text=True, cwd=tmp_path / "control")
+    est = json.loads(out.stdout)
+    assert out.returncode == 0 and not est["errors"] and est["water_l"] > 0
+    # guide and bom are read off the design, not generic
+    g = (tmp_path / "assembly_guide.md").read_text()
+    assert "end_plate_L" in g and "no printer" in g.lower() or "clamp plate" in g
+    # re-judging with a better battery changes the pick (future proofing)
+    nb = tmp_path / "newparts"
+    nb.mkdir()
+    (nb / "b.json").write_text(json.dumps({"parts": [{"id": "b-next", "kind": "battery", "name": "x", "source": "test", "confidence": "hypothetical", "perf": {"specific_energy_wh_kg": 500, "voltage_v": 12, "c_cont": 3, "usable_fraction": 0.9, "cycles": 5000, "price_usd_per_kwh": 90}}]}))
+    from phlasma.robot.verbs import rejudge
+    rj = run_verb("robot", "rejudge", rejudge, {"run": str(tmp_path), "parts": [str(nb)]}, str(tmp_path / "rj"), echo=False)
+    assert rj["status"] == "ok"
+
+
+def test_solver_benchmarks_pass_and_pin_numbers():
+    from phlasma.robot import benchmarks as B
+    cases = {c["name"]: c for c in B.run()}
+    assert all(c["pass"] for c in cases.values())
+    assert abs(cases["column_buckling_FE_vs_Euler"]["got"] - 967.22) < 0.01          # pi^2 E I / L^2 for E 200 GPa, I 4.9e-10 m4, L 1 m
+    assert abs(cases["beam_point_load_FE_vs_exact"]["expected"] - 0.0207126) < 1e-6
+
+
+def test_design_is_deterministic_and_pins_the_raised_bed_numbers():
+    sp = spec_for("water a 8 ft by 4 ft bed")
+    a, b = Gt.design(sp, LIB), Gt.design(sp, LIB)
+    key = lambda d: json.dumps({k: d["structure"][k] for k in ("m_total", "beam_defl_mm", "leg_sway_mm", "wheel_load_n")}, sort_keys=True) + json.dumps({k: v["id"] for k, v in d["pick"].items() if "id" in v})
+    assert key(a) == key(b)
+    assert a["pick"]["beam"]["id"] == "tube-25x25x2" and a["pick"]["wheel"]["id"] == "wheel-v24"      # cheapest passing set, exhaustive search
+    assert abs(a["structure"]["beam_defl_mm"] - 1.67) < 0.05 and a["drives"]["Z"]["self_locking"]
+
+
+def test_sim_is_deterministic():
+    sp = spec_for("water a 1 m by 0.5 m bed, outlet and tap nearby")
+    d = Gt.design(sp, LIB)
+    r1, r2 = Sim.run(d, sp), Sim.run(d, sp)
+    assert r1["duration_s"] == r2["duration_s"] and r1["work_tracking_error_mm"] == r2["work_tracking_error_mm"] and r1["trace"] == r2["trace"]
