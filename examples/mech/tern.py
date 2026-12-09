@@ -18,7 +18,7 @@ import time
 import numpy as np
 from build123d import Box, Cylinder, Align, Pos, Rot, Sphere, Solid
 
-from phlasma.cad import laminate, surface as S
+from phlasma.cad import laminate, propulsion, surface as S
 from phlasma.cad.mech import Mech, T
 from phlasma.cad.finish import (add, band, seg, BODY, UNDER, RADOME, GLASS, SIGNAL, LINE, ALU, ANOD, STRUT, TYRE, CARBON, BLADE)
 
@@ -33,6 +33,15 @@ def bom(mpn, vendor, price, **kw):
 
 
 # ------------------------------------------------------------------------------------------------ requirements and sizing
+def pack_bom(p):
+    """the pack as a bought part: its cell count and layout when the design was sized from whole cells"""
+    pk = p.get("pack")
+    if not pk:
+        return bom("Li-ion pack, 21700 cells", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"])
+    return bom(f"{pk['series']}S{pk['parallel']}P pack, {pk['cells']} x {pk['cell']}", "Molicel cells, pack built to order", pk["cells_usd"], mass_kg=p["batt_kg"],
+               note="price is the cells alone at a reseller's single-unit price; pack assembly is extra", source=pk["source"])
+
+
 def read_sentence(text):
     """one sentence -> numbers. Only what it says; everything else is a stated default, never a silent guess."""
     t = text.lower()
@@ -323,10 +332,10 @@ def build(p=None, hi=True):
                 material="aluminium", process="printed", bom={"mass_kg": f["shroud"].area * 1.2 * SKIN})
         m.revolute(f"tilt{k}", "wingR" if side > 0 else "wingL", f"duct{k}", origin=T(x, y, z), axis=(0, 1, 0), limits=(0.0, 95.0))
         m.add(f"motor{k}", shape=Pos(0, 0, -14 * fk) * Cylinder(27 * fk, 44 * fk, align=C), material="steel", role="bought",
-              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "T-Motor / HET class", 520.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3)))
+              bom=bom(f"Outrunner for {2 * r_in:.0f} mm EDF, 12S, ~{motor_w(p) / 1000:.1f} kW", "Schuebeler HST class, fan and motor sold as one unit", 1559.0, mass_kg=round(0.62 * motor_w(p) / MOTOR_W, 3), note="price of a production carbon ducted fan sold with its motor in this power class (Schuebeler DS-98-DIA HST with DSM6036-600, 4.7 to 7 kW), reseller price read 8 Dec 2026; this fan is a different diameter and is not a catalogue unit", source="https://www.turbines-rc.com/en/schubeler/1281-schubeler-ds-98-hst-128mm-carbon-edf-ducted-fan-dsm-6036-600kv-motor.html"))
         m.fixed(f"motor{k}_mount", f"duct{k}", f"motor{k}")
         add(m, f"fan{k}", [(rot["spinner"], ALU), (rot["blades"], BLADE)], tol=0.08, ang=0.2, material="composite", role="bought",
-            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler class", 210.0, mass_kg=round(0.2 * fk ** 2, 3)))
+            bom=bom(f"{2 * (r_in - 4):.0f} mm 9-blade EDF rotor", "Schuebeler HST class", 0.0, mass_kg=round(0.2 * fk ** 2, 3), note="priced with its motor"))
         m.revolute(f"spin{k}", f"duct{k}", f"fan{k}", origin=T(0, 0, 0), axis=(0, 0, 1))
         pods[k] = (x, y, z)
     for k, (x, y, z) in pods.items():
@@ -410,7 +419,7 @@ def build(p=None, hi=True):
         bom=bom("2-axis EO/IR gimbal ball, 110 mm", "Trillium / NextVision class", 7800.0, mass_kg=p["payload_kg"]))
     m.revolute("sensor_pan", "fuselage", "sensor", origin=T(560, 0, Zb(-57) - 62.0), axis=(0, 0, 1))
     m.add("battery", shape=Pos(-10.0, 0, Zb(-4)) * Box(BAY[0], BAY[1] * ks, BAY[2] * ks, align=C), material="steel", role="bought",
-          bom=bom("12S 20 Ah Li-ion pack", "Molicel P45B build class", 1150.0, mass_kg=p["batt_kg"]))
+          bom=pack_bom(p))
     m.fixed("battery_mount", "fuselage", "battery")
     m.add("avionics", shape=Pos(270, 0, Zb(30)) * Box(110, 80, 44, align=C), material="aluminium", role="bought",
           bom=bom("Flight controller, GNSS, radio, ESCs", "Cube Orange+ / Holybro class", 1100.0,
@@ -662,9 +671,12 @@ def from_sentence(sentence, log=print):
     for _i in range(3):
         need = m.check_functions()["checks"]["mission_energy"]["pack_kg_needed"] * 1.04
         log("pack for the mission:", round(need, 2), "kg (has", p["batt_kg"], ")")
-        if abs(need - p["batt_kg"]) < 0.06:
+        # the pack is whole cells: the lightest layout that holds the energy the mission needs at 200 Wh/kg
+        pk = propulsion.pack_from_cells(need * 200.0)
+        if p.get("pack") and pk["cells"] <= p["pack"]["cells"]:
             break
-        p["batt_kg"] = round(need, 2)
+        p["pack"], p["batt_kg"] = pk, pk["mass_kg"]
+        log("pack:", pk["cells"], "cells,", pk["series"], "in a string,", pk["mass_kg"], "kg")
         p, m, _ = trim(p, log=log)
     return m, req, p
 
@@ -702,7 +714,7 @@ HOW = {
     'Pack carries': ('Is there enough battery for the whole flight?', "Hover energy plus cruise energy from a part-by-part drag estimate, against the pack's usable energy", '200 Wh per kg pack, 80 % usable; interference drag factors assumed; nothing has flown'),
     'Fork prongs': ('Are the fan mounts strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
     'Wing root': ('Is the wing strong enough?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
-    'The pack fits': ('Will the battery fit?', 'Bay volume in the model times the weight per litre of a built Li-ion pack', '2.3 kg per litre'),
+    'The pack fits': ('Will the battery fit?', 'The pack is laid out from whole cells (a real cell, strings of 10, 12 or 14, whole strings in parallel); its mass is checked against the bay volume in the model times the weight per litre of a built pack', '2.3 kg per litre; 12 % of pack mass for holders, bus bars, wiring and case'),
     'Landing gear': ('Does it survive a hard landing?', 'Beam-theory hand calculation on the section drawn in the model', 'data-sheet strength for the material; no finite-element run'),
     'The fan power model': ('Is the fan maths cautious next to real fans?', "The model's power for each published thrust point, divided by the power the data sheet gives; the lowest of the three is shown", 'data sheet numbers as copied by a reseller; those fans push far more air per unit area than this one'),
     'Still under the mass': ('Is it still light enough if the build comes out heavy?', 'The mass sum repeated with every skin at 48 % fibre instead of 55 %', 'same allowances as the mass sum'),

@@ -502,7 +502,7 @@ class Mech:
         for n, p in self.parts.items():
             if p.role != "bought":
                 continue
-            miss = [k for k in ("mpn", "vendor", "price_usd") if not p.bom.get(k)]
+            miss = [k for k in ("mpn", "vendor", "price_usd") if p.bom.get(k) in (None, "")]      # a zero price is a price (sold with another part)
             res = {"missing": miss, "bom": p.bom}
             if miss:
                 ok = False
