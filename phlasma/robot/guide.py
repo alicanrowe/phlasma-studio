@@ -103,6 +103,15 @@ def to_html(name, S, spec, stats, images=()):
     return "\n".join(h)
 
 
+def write_with(S, name, spec, stats, folder, images=()):
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "assembly_guide.md"), "w") as f:
+        f.write(to_markdown(name, S, spec, stats))
+    with open(os.path.join(folder, "assembly_guide.html"), "w") as f:
+        f.write(to_html(name, S, spec, stats, images))
+    return S
+
+
 def write(design, spec, info, bom, cfg, sim, folder, images=()):
     os.makedirs(folder, exist_ok=True)
     S = steps(design, spec, info, bom, cfg, sim)

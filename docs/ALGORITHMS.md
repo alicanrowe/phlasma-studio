@@ -73,6 +73,17 @@ Code: `phlasma/robot/`. Tests: `tests/test_robot.py`. Every `make` re-runs the s
 | Evidence | every check becomes a requirement with value, limit and margin, sealed and re-verified; two requirements stay open on purpose (vendor check, field use) | `phlasma/assure` | `test_end_to_end_small_bed_is_judged_sealed_and_the_controller_agrees` |
 | Re-judging | same selection under new figures, and best selection now, over an updated parts set | `verbs.rejudge` | tested with a new battery |
 
+### Rover family (`phlasma/robot/rover.py`)
+| Step | Method | Reference | Checked against |
+|---|---|---|---|
+| Rolling resistance | Crr by soil class, scaled by (D / 0.4 m)^-0.4 so larger wheels sink less | Wong, Theory of Ground Vehicles, ch. 1; Bekker 1969 (class-typical soil data, to be replaced by measured values for a site) | hand calculation pinned in `test_rover_force_on_slope_matches_hand_calculation_and_is_deterministic` |
+| Force on a slope | F = m g (sin theta + Crr cos theta) + m a, torque per wheel F r / (4 eta) against each gearmotor's own output-shaft curve at the wheel speed, margin 1.5 | mechanics; motor datasheet curves | pinned to 1e-6 |
+| Traction | Coulomb: 1.25 F <= mu m g cos theta on the four driven wheels | Wong, soil friction classes | tested: 60 kg on a 20 % slope in mud is reported infeasible, with the nearest miss |
+| Pivot turn | skid steering turning moment against scrub resistance mu_t m g L / 4 | Wong ch. 7 | closed form |
+| Stability | static tip angles atan(B / 2h) and atan(L / 2h) against slope with safety 1.5 | statics | closed form |
+| Frame | side rails simply supported at the axles, UDL from the sprung mass, dynamic factor 2.5 | Gere and Goodno | same beam solver as the gantry, benchmarked above |
+| Drive cycle | MuJoCo 1-DOF model along a 200 m loop (flat, climb, flat, descent), force clipped to the motor curves and soil traction, battery energy from positive work over drive efficiency | MuJoCo | free-mass benchmark above; the written controller's dry run matches the loop time within 5 % |
+
 What these benchmarks do and do not show: they show the solvers are right on cases with known answers. They are not measurements of hardware.
 The seed parts data is class-typical and not checked at any vendor; a record counts it as such. Nothing has been built.
 

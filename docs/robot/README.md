@@ -38,7 +38,8 @@ Every step is a named, deterministic method with a reference and a benchmark; se
 
 ## Limits, stated
 - The seed data (`library/`) is class-typical, not vendor-checked. Prices are estimates; plate cutting is priced from area. Treat the totals as ranges.
-- First family is a gantry over a bed. Wheeled base and arm families register the same way (`FAMILIES` in `verbs.py`) and are not built.
+- Two families so far: a gantry over a bed, and a four-wheel skid-steer rover (carry a load along rows, over slopes, on a day's battery; `examples/robot/harvest_rover.job.json`). Families register in `FAMILIES` in `verbs.py`; an arm is not built.
+- The rover judge says no when physics says no (for example 60 kg up a 20 % slope in mud on four wheels), and names the nearest miss; add a stronger part or a different drive to the parts set and it re-runs.
 - CAD draws bought parts as envelopes and leaves belts and small hardware out; the guide and BOM carry them.
 - The sim has no belt stretch, backlash, step loss (a force past the curve is clipped and shows as tracking error), wind or wheel wear.
 - Open-source reuse: build123d (Apache-2.0), MuJoCo (Apache-2.0), shapely (BSD), ezdxf (MIT), trimesh (MIT), scikit-fem (BSD). Reference designs such as FarmBot were studied for the layout idea only; no code or CAD from them is in the product. GPL or NC tools (gmsh, bpy, Triangle) are not used.
