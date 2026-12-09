@@ -8,6 +8,10 @@ The first supported problem family is a gantry over a bed (watering, weeding, lo
 import re
 
 FT = 0.3048
+ARM_SPEC = {
+    "family": "arm", "task": "pick_place", "payload_kg": "heaviest object it lifts", "reach_m": "farthest pick point from the base axis", "cycle_s": "seconds for one pick, place and return",
+    "positioning_mm": "how closely the tip must hit its target", "duty_hours_per_day": "hours a day it runs", "power": {"source": "mains"}, "budget_usd": "ceiling or null", "fab": "as for the gantry",
+}
 ROVER_SPEC = {
     "family": "rover", "task": "haul | scout", "payload_kg": "load carried", "slope_pct": "steepest grade it must climb and hold, percent", "side_slope_pct": "steepest side slope, percent",
     "soil": "firm | tilled | soft", "speed_ms": "cruise speed", "row_width_m": "width of the path between rows", "distance_per_day_m": "metres driven a day",
@@ -57,6 +61,8 @@ def parse(text, overrides=None):
     if d:
         spec["bed"]["length_m"], spec["bed"]["width_m"] = round(d[0], 3), round(d[1], 3)
         say.append(f"bed {d[0]:.2f} m by {d[1]:.2f} m" + ("" if d[2] else " (no unit given, read as feet)"))
+    if re.search(r"\b(robot(ic)? arms?|pick[- ]and[- ]place|palleti[sz]|pick(s|ing)? up|gripper|sorting arm|arm that)\b", t) and not any(k in t for k in ("gantry", "raised bed", "rover")):
+        return _parse_arm(t, text, overrides)
     rover_words = any(k in t for k in ("rover", "carry", "haul", "cart", "crates", "transport", "wheeled", "trolley", "wheelbarrow", "bring the harvest", "move the harvest"))
     if rover_words and not any(k in t for k in ("raised bed", "gantry", "over the bed")):
         return _parse_rover(t, text, overrides)
@@ -150,6 +156,47 @@ def _parse_rover(t, text, overrides):
     return {"spec": spec, "understood": say, "assumptions": [], "questions": []}
 
 
+def _parse_arm(t, text, overrides):
+    spec = {"family": "arm", "task": "pick_place", "power": {}, "fab": {}}
+    say = []
+    m = re.search(_NUM + r"\s*(kg|kilo|kilos|lb|lbs|pounds|g|grams)\b", t)
+    if m:
+        v = _f(m.group(1))
+        u = m.group(2)
+        spec["payload_kg"] = round(v * (0.45359 if u.startswith(("lb", "pound")) else 0.001 if u in ("g", "grams") else 1.0), 3)
+        say.append(f"payload {spec['payload_kg']:g} kg")
+    m = re.search(r"(?:reach(?:es|ing)?|radius|within|out to|up to)\s*(?:of|about|to)?\s*" + _NUM + r"\s*(m|meters?|metres?|cm|mm|ft|feet|in|inch|inches)\b", t) or re.search(_NUM + r"\s*(m|meters?|metres?|cm|mm|ft|feet|in|inch|inches)\s*(?:of\s*)?reach", t)
+    if m:
+        spec["reach_m"] = round(_f(m.group(1)) * _TO_M[m.group(2)], 3)
+        say.append(f"reach {spec['reach_m']:g} m")
+    m = re.search(r"every\s*" + _NUM + r"\s*(s|sec|seconds?)\b", t)
+    if m:
+        spec["cycle_s"] = _f(m.group(1))
+    else:
+        m = re.search(_NUM + r"\s*(?:per|a|each|/)\s*(minute|min|hour|hr)\b", t)
+        if m and _f(m.group(1)) > 0:
+            spec["cycle_s"] = round((60.0 if m.group(2).startswith("m") else 3600.0) / _f(m.group(1)), 2)
+    if "cycle_s" in spec:
+        say.append(f"one cycle every {spec['cycle_s']:g} s")
+    m = re.search(r"(?:within|to|accuracy of|precision of|±|\+/-)\s*" + _NUM + r"\s*mm\b", t)
+    if m:
+        spec["positioning_mm"] = _f(m.group(1))
+        say.append(f"positioning {spec['positioning_mm']:g} mm")
+    return {"spec": spec, "understood": say, "assumptions": [], "questions": []}
+
+
+ARM_DEFAULTS = {
+    "task": ("pick_place", "task: pick an object, place it, return"),
+    "payload_kg": (2.0, "load not given: 2 kg"),
+    "reach_m": (0.6, "reach not given: 0.6 m from the base axis"),
+    "cycle_s": (4.0, "cycle time not given: 4 s for one pick, place and return"),
+    "positioning_mm": (3.0, "accuracy not given: 3 mm, enough to put parts in a tray"),
+    "duty_hours_per_day": (8.0, "running time not given: 8 hours a day"),
+    "power": {"source": ("mains", "arms run from a mains supply"), "autonomy_days": (1.0, "not used"), "sun_hours": (4.0, "not used")},
+    "budget_usd": (None, "no budget given: the cheapest design that passes is chosen"),
+}
+
+
 def math_tan_pct(deg):
     import math
     return math.tan(math.radians(deg)) * 100.0
@@ -190,6 +237,7 @@ def complete(parsed):
     spec, assume = parsed["spec"], list(parsed["assumptions"])
     ask = []
     rover = spec.get("family") == "rover"
+    arm = spec.get("family") == "arm"
 
     def fill(d, defs, path=""):
         for k, v in defs.items():
@@ -198,7 +246,16 @@ def complete(parsed):
             elif d.get(k) is None:
                 d[k] = v[0]
                 assume.append(f"{path}{k} = {v[0]}: {v[1]}")
-    fill(spec, ROVER_DEFAULTS if rover else DEFAULTS)
+    fill(spec, ARM_DEFAULTS if arm else ROVER_DEFAULTS if rover else DEFAULTS)
+    if arm:
+        spec.setdefault("time_budget_min", None)
+        spec["fab"].setdefault("processes", ["waterjet", "laser", "saw"])
+        spec["fab"].setdefault("printer_bed_mm", None)
+        for key, q in (("payload", "How heavy is the heaviest object (kg)? The default is 2 kg."), ("reach", "How far from the base must it reach (cm or m)? The default is 0.6 m."),
+                       ("one cycle", "How fast: seconds for one pick, place and return? The default is 4 s."), ("positioning", "How precisely must it place things (mm)? The default is 3 mm.")):
+            if not any(key in x for x in parsed["understood"]):
+                ask.append(q)
+        return {**parsed, "spec": spec, "assumptions": assume, "questions": ask}
     if rover:
         spec.setdefault("time_budget_min", None)
         spec["fab"].setdefault("processes", ["waterjet", "laser", "saw"])

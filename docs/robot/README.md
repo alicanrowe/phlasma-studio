@@ -38,7 +38,8 @@ Every step is a named, deterministic method with a reference and a benchmark; se
 
 ## Limits, stated
 - The seed data (`library/`) is class-typical, not vendor-checked. Prices are estimates; plate cutting is priced from area. Treat the totals as ranges.
-- Two families so far: a gantry over a bed, and a four-wheel skid-steer rover (carry a load along rows, over slopes, on a day's battery; `examples/robot/harvest_rover.job.json`). Families register in `FAMILIES` in `verbs.py`; an arm is not built.
+- Three families so far: a gantry over a bed, a four-wheel skid-steer rover (carry a load along rows, over slopes, on a day's battery; `examples/robot/harvest_rover.job.json`), and a three-joint pick-and-place arm (`examples/robot/tray_arm.job.json`: payload, reach, cycle time, accuracy; joint actuators and tube are chosen from the parts set). Families register in `FAMILIES` in `verbs.py`.
+- The arm's joint actuators in `library/arm_actuators.json` are class-typical, not vendor-checked; torsional stiffness and backlash drive the accuracy check, so measured vendor figures matter most there.
 - The rover judge says no when physics says no (for example 60 kg up a 20 % slope in mud on four wheels), and names the nearest miss; add a stronger part or a different drive to the parts set and it re-runs.
 - CAD draws bought parts as envelopes and leaves belts and small hardware out; the guide and BOM carry them.
 - The sim has no belt stretch, backlash, step loss (a force past the curve is clipped and shows as tracking error), wind or wheel wear.
