@@ -86,6 +86,19 @@ Code: `phlasma/robot/`. Tests: `tests/test_robot.py`. Every `make` re-runs the s
 | Frame | side rails simply supported at the axles, UDL from the sprung mass, dynamic factor 2.5 | Gere and Goodno | same beam solver as the gantry, benchmarked above |
 | Drive cycle | MuJoCo 1-DOF model along a 200 m loop (flat, climb, flat, descent), force clipped to the motor curves and soil traction, battery energy from positive work over drive efficiency | MuJoCo | free-mass benchmark above; the written controller's dry run matches the loop time within 5 % |
 
+### Arm family (`phlasma/robot/arm.py`)
+| Step | Method | Reference | Checked against |
+|---|---|---|---|
+| Statics | worst pose is the arm stretched out horizontal; joint torque = sum of weight x lever arm of everything beyond the joint | statics | hand calculation pinned in `test_arm_static_torque_matches_hand_calculation_and_ik_roundtrips` |
+| Moves | rest-to-rest trapezoid (1/3 accelerate, 1/3 cruise, 1/3 brake): w_pk = 1.5 D / t, a = 4.5 D / t^2; inertia of the stretched arm about each joint added to the static torque | Craig, Introduction to Robotics, ch. 7 | trapezoid benchmark above |
+| Actuator sizing | peak torque with margin 1.3 over static + dynamic; rated torque against the RMS torque of the cycle with margin 1.1; peak joint speed against the actuator maximum | actuator datasheets (class-typical data) | tested: 40 kg at 1.5 m is reported infeasible with the nearest miss |
+| Kinematics | two-link planar inverse kinematics (elbow up) plus base yaw; the controller and the CAD use the same function | Craig ch. 3 | round trip pinned to 1e-9; the simulated tip agrees with the forward kinematics at the start pose within 0.1 mm |
+| Deflection | each link a cantilever under end load, end moment and own weight, plus reducer stiffness T / k at each joint | Roark, cases 1 and 3 | same beam family as the gantry, benchmarked above |
+| Backlash | tip error = backlash x distance to the tip per joint, root-sum-square over three independent joints | standard error budgeting | closed form |
+| Link stress | bending at the link roots, dynamic factor 2.0, against yield / 3 | Gere and Goodno | closed form |
+| Base | overturning moment carried by the two far-side table bolts | statics | closed form |
+| Cycle | MuJoCo three-joint model, computed-torque control (inverse dynamics plus PD), torques clipped to the actuator peak, copper loss (T / kt)^2 R plus mechanical power over efficiency; the controller dry run matches the cycle time | MuJoCo | tip path error, settle error, torque-to-peak and RMS-to-rated per joint are judge rows |
+
 What these benchmarks do and do not show: they show the solvers are right on cases with known answers. They are not measurements of hardware.
 The seed parts data is class-typical and not checked at any vendor; a record counts it as such. Nothing has been built.
 

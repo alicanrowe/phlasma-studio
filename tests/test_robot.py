@@ -177,3 +177,42 @@ def test_rover_end_to_end(tmp_path):
         assert os.path.exists(tmp_path / f), f
     out = subprocess.run([sys.executable, "-I", str(tmp_path / "control" / "controller.py"), "--dry-run"], capture_output=True, text=True, cwd=tmp_path / "control")
     assert out.returncode == 0 and not json.loads(out.stdout)["errors"]
+
+
+ARM_TEXT = "robot arm that picks up 2 kg parts, reaches 60 cm, one every 4 seconds, within 3 mm"
+
+
+def test_arm_interview_reads_payload_reach_cycle_and_accuracy():
+    sp = spec_for(ARM_TEXT)
+    assert sp["family"] == "arm" and sp["payload_kg"] == 2.0 and sp["reach_m"] == 0.6 and sp["cycle_s"] == 4.0 and sp["positioning_mm"] == 3.0
+    assert spec_for("a gripper that moves 500 g bolts, 12 per minute")["payload_kg"] == 0.5 and spec_for("a gripper that moves 500 g bolts, 12 per minute")["cycle_s"] == 5.0
+
+
+def test_arm_static_torque_matches_hand_calculation_and_ik_roundtrips():
+    import math
+    from phlasma.robot import arm as Am
+    sp = spec_for(ARM_TEXT)
+    a, b = Am.design(sp, LIB), Am.design(sp, LIB)
+    assert a["feasible"] and {k: v["id"] for k, v in a["pick"].items()} == {k: v["id"] for k, v in b["pick"].items()}
+    d, s = a["derived"], a["structure"]
+    T_e = 9.80665 * (d["m_pl"] * d["L2e"] + s["m2"] * d["L2"] / 2)
+    assert abs(s["T_e"] - T_e) < 1e-9
+    for pose in (d["pick"], d["place"]):
+        x, y, z = Am.fk(d, Am.ik(d, *pose))
+        assert abs(math.hypot(x, y) - pose[0]) < 1e-9 and abs(z - d["h_sh"] - pose[2]) < 1e-9
+
+
+def test_arm_says_no_when_nothing_in_the_set_can_carry_the_load():
+    from phlasma.robot import arm as Am
+    d = Am.design(spec_for("robot arm that picks up 40 kg, reaches 1.5 m, one every 2 seconds, within 0.5 mm"), LIB)
+    assert not d["feasible"] and any("nearest miss" in w for w in d["why"])
+
+
+def test_arm_end_to_end(tmp_path):
+    from phlasma.core.jobs import run_verb
+    from phlasma.robot.verbs import make
+    run = run_verb("robot", "make", make, {"problem": ARM_TEXT}, str(tmp_path), echo=False)
+    assert run["status"] == "ok", run
+    assert run["checks"]["judge"]["pass"] and run["checks"]["control_matches_sim"]["pass"] and run["checks"]["sealed_and_accepted"]["pass"]
+    for f in ("cad/arm_pick_place.step", "cad/dxf/link1_hub.dxf", "control/route.json", "assembly_guide.html"):
+        assert os.path.exists(tmp_path / f), f

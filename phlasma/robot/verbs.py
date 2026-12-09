@@ -8,7 +8,7 @@ import shutil
 import time
 
 from ..core.jobs import BadJob
-from . import benchmarks as Bm, bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, rover as Rv, sim as Sim
+from . import arm as Am, benchmarks as Bm, bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, rover as Rv, sim as Sim
 
 
 class Gantry:
@@ -80,7 +80,37 @@ class Rover:
         return {k: v["id"] for k, v in design["pick"].items()}
 
 
-FAMILIES = {"gantry": Gantry, "rover": Rover}
+class Arm:
+    name = "arm"
+    design = staticmethod(Am.design)
+    cad = staticmethod(Am.build_cad)
+    sim = staticmethod(Am.run_sim)
+    bom = staticmethod(Am.bom_build)
+    judge = staticmethod(Am.judge_rows)
+    energy = staticmethod(Am.energy_for)
+    control = staticmethod(Am.control_write)
+    loads = staticmethod(Am.loads_from)
+    motion_fail = ("sim_", "shoulder_peak", "elbow_peak", "yaw_peak")
+
+    @staticmethod
+    def guide(design, spec, info, bom, cfg, sim, out, imgs):
+        d = design["derived"]
+        stats = f"Picks and places {d['payload']:g} kg within {d['R']:g} m of its base, one cycle in {sim['duration_s']:.1f} s, positioning to {d['positioning_mm']:g} mm, estimated parts cost ${bom['total_usd_range'][0]} to ${bom['total_usd_range'][1]}."
+        return Gd.write_with(Am.guide_steps(design, spec, info, bom, cfg, sim), f"pick-and-place arm, {d['payload']:g} kg at {d['R']:g} m", spec, stats, out, imgs)
+
+    @staticmethod
+    def parts_used(design, lib, energy):
+        used = {v["id"]: v for v in design["pick"].values()}
+        if energy.get("psu"):
+            used[energy["psu"]["id"]] = energy["psu"]
+        return used
+
+    @staticmethod
+    def ids(design):
+        return {k: v["id"] for k, v in design["pick"].items()}
+
+
+FAMILIES = {"gantry": Gantry, "rover": Rover, "arm": Arm}
 
 
 def _lib(job):
@@ -181,6 +211,10 @@ def make(job, out, log, **opts):
         motion = [r["name"] for r in bad if r["name"].startswith(fam.motion_fail)]
         if not motion or attempt == int(job.get("n_revise", 3)):
             break
+        if fam.name == "arm":
+            revisions.append({"attempt": attempt + 1, "failed": [r["name"] for r in bad], "change": "cycle time x1.3"})
+            knobs = {"cycle_scale": knobs.get("cycle_scale", 1.0) * 1.3}
+            continue
         revisions.append({"attempt": attempt + 1, "failed": [r["name"] for r in bad], "change": "accel x0.7, rapid speed x0.8"})
         knobs = {"a_xy": knobs["a_xy"] * 0.7, "v_rapid": knobs["v_rapid"] * 0.8}
     # ---- write everything
