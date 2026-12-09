@@ -10,6 +10,9 @@ phlasma cad check  job.json --out run/     # checks only, the fast loop while de
 phlasma cad check_mesh job.json --out run/ # check existing STL/GLB files
 phlasma cad schema x.json --out run/       # what the module takes (for an agent discovering it)
 phlasma cad assemble job.json --out run/   # take-apart / assembly animation of real parts, collision-proved, GLB + MP4
+phlasma cad nx_export job.json --out run/  # mechanism -> STEP AP242 assembly for Siemens NX, then checked (see NX below)
+phlasma cad nx_check  job.json --out run/  # any STEP file: is it ready for NX? (job: {"step": "file.step"})
+phlasma cad nx_import job.json --out run/  # STEP assembly from NX/others -> part tree, colours, placements, mass props, GLB
   --set p.Li=12   override a model parameter     exit 0 ok, 2 bad job, 3 check failed, 4 error
 ```
 
@@ -132,3 +135,215 @@ check found that the v3 front flange's guide-screw holes break into the chamber 
 ## buildable: run before any file goes to a shop
 
 `phlasma cad buildable job.json` checks the exported DXF and STEP files: wall thickness against the sheet, stocked sizes, counterbores in laser parts, model thickness against stock, small parts a vendor may read as inches, and materials no known vendor machines. Rules: `buildable_rules.json`. Why each exists: `LESSONS.md`. In assemblies, `Mech.mate(a, b)` fails parts that should be joined and are not.
+
+## NX (Siemens Designcenter NX) hand-off: `nx_export`, `nx_check`, `nx_import`
+NX reads STEP AP242 natively, so PHLASMA hands over a STEP file and never needs NX, a licence or its GUI. `nx_export` takes
+a mechanism (`build(p) -> Mech`, e.g. examples/mech/stinger_geneva.nx.job.json) and writes `<name>.step` plus `<name>.nx.json`.
+- In the STEP: schema AP242, millimetres, a real assembly tree (one product per part in its own frame, one placed
+  instance per use), unique ASCII names, surface colours, material name and density, and user properties (role, process,
+  bought-part BOM lines) as STEP properties.
+- In the sidecar only: joints (kind, axis, limits, parent/child, home, mimic), one mate connector pair per joint (`connectors`: frame on the parent, frame on the child, axis, allowed motion, limits), mates, fits, and per-part volume, centroid and bbox
+  to compare with what NX reports after import. OpenCascade cannot write kinematics into STEP. It can write AP242 *semantic* size dimensions, so every full hole or boss (cylinder, up to 24 per part, largest first; `"pmi": false` on a part turns it off) is written as a diameter dimension (`DIMENSIONAL_SIZE`) with the nominal value from the CAD and the note "NOMINAL FROM CAD. TOLERANCE TBD. ENGINEER REVIEW REQUIRED". It reads them back (`read_assembly()["pmi"]`) and `nx_check` item `pmi` fails if the count changed or a note is missing. Each dimension carries the ISO 2768-m general tolerance for its size (e.g. +-0.2 mm for 6 to 30 mm) as a plus/minus, labelled a default and not engineer-set; the sidecar lists `needs_engineer` (datums, GD&T zones, fits, surface finish), none of which is written. No GD&T zones or datums, no presentation (the dimensions have no drawn position); whether NX shows them on import is unverified.
+- `nx_import` reads an assembly from NX or any CAD tool back in (units converted to mm, tree, names, colours, placements).
+  User properties round-trip only for files PHLASMA wrote.
+- `nx_check` is what can be proved without NX: independent ISO 10303-21 parse (framing, no dangling references), AP242 schema
+  string, length unit, names, every solid valid and with positive volume, placements rigid, colours present, and (for
+  `nx_export`) re-read volume and centroid against the source. Edge tolerance vs NX's sewing tolerance is advisory.
+- Not verified: a real NX open. No NX in the build environment, so import into NX, mass-property agreement and the
+  assembly tree display are untested. Known limits: OpenCascade's STEP write+read moves lofted B-spline solids by up
+  to about 0.3 % in volume (same with plain build123d), and no Parasolid (.x_t) output exists in open tools.
+- Findings on the shipped vehicles, all fixed: TERN ducts and WAYFARER pods were invalid solids because the duct profile crossed itself
+  (volume a sixth of real), and TERN's V-tail was a zero-volume loft. After the fixes WAYFARER passes every `nx_check` and the judge
+  (only `purchasable` stays open on TERN, bought parts unverified by design). TERN's wing still shifts 0.23 % in volume through OpenCascade's STEP.
+
+- Constraints are part of every assembly: `Mech.check` and `nx_check` run a `constraints` check that fails an assembly of more than one
+  part with an empty joint list, or with more than one root (a part nothing constrains floats), or a STEP with no `.nx.json` beside it.
+  Stinger drive (39 parts, 38 joints), WAYFARER (32, 31) and TERN (27, 26) each have one root and pass.
+- TERN's wing moves 0.23 % in volume and 0.6 mm in centroid through OpenCascade's STEP round trip (two end-cap faces re-trim on read;
+  writer precision, read modes, sewing and curve rebuilds were tried and change nothing). The round-trip tolerance is 0.5 % and 1 mm, and the measured worst case is reported, not hidden.
+
+## Drawings and sheet metal flats: `drawing`, `sheetmetal`
+- `phlasma cad drawing job.json --out run/` (job: `{"step": "x.step"}` or `{"model": "x.py"}`) writes `drawings/assembly.svg|dxf` and one sheet per
+  part: front, top, right (third angle) and an isometric, visible edges solid and hidden edges dashed, overall dimensions, a hole and boss
+  table (diameter, length, position from the B-rep), a title block and a scale. SVG on black, DXF with VISIBLE/HIDDEN layers.
+  Dimensions show the ISO 2768-m general tolerance as a labelled default (`+-0.30`), not an engineer-set one. **Every dimension says TBD and every sheet says tolerances, fits and finish are not set and need an engineer's review.** Nothing is a released drawing.
+  Hidden-line removal on large lofted bodies is slow (about 12 s for the WAYFARER body, about 50 s for its whole assembly).
+- `phlasma cad sheetmetal job.json --out run/` (examples/cad/sheetmetal_bracket.job.json) builds a sheet metal part from one description: flat
+  segments joined by straight bends (angle, inside radius, up/down), one width and thickness, circular and rectangular cutouts. It writes the folded STEP,
+  the flat pattern DXF (CUT_OUTER, CUT_INNER and a BEND layer with the bend lines, plus an SVG preview) and a drawing of the folded part. Flat length =
+  sum of segments + sum of bend allowances (r + k t) * angle; folded volume matches the maths exactly (tests/test_nx.py). Advisory checks: minimum flange
+  (4 t), bend radius >= t, hole to bend (2.5 t + r) and hole to edge (1.5 t). K-factor and radii are the job's numbers, not a maker's, and the sheets say so.
+  Also: `"widths": [...]` gives each segment its own width; where neighbours differ the wider one gets a relief notch (depth `relief`, default t + r)
+  and the check `bend_reliefs` fails a short one. A bend can be a hem, `{"hem": "closed"}` (180 degrees, radius 0, K 0.5) or `{"hem": "open", "gap": 3}`;
+  check `hems` wants a return length of 4 t. One chain of parallel bends only; no lofted flanges, cones or jogs.
+- `phlasma cad sheetmetal job.json` with `{"step": "part.step", "k": 0.4}` unfolds an existing sheet metal STEP (phlasma/cad/unfold.py): the biggest planar face is
+  the root, each bend (a cylindrical face with its axis in the sheet) is unbent and slid by (r_inner + k t) * angle, faces are unioned in 2D and written as
+  DXF (CUT_OUTER, CUT_INNER, BEND) with a report of thickness, bends and holes. It trusts nothing: flat area times thickness must come within 3 % of the
+  solid's volume or the check `unfold` fails and says so. Tested on folded L, Z (up and down bends), U and open-hem parts, where the flat length comes back to
+  within 0.1 mm of the description. Not supported (reported, not guessed): closed hems, cones, jogs, lances, parts that are not one constant thickness.
+  Not verified against a real sheet metal package or a fabricator.
+  `sheetmetal` also writes `<name>_history.json`: the part as an ordered feature list (base flange, bend, flange, hem, relief, hole, slot). `SM.replay(SM.history(spec))` rebuilds the same part (tested), so it is a parametric record, not a log. It is PHLASMA's own; NX cannot read it.
+
+## Vehicle finish: `surface.py` production kit, `finish.py`, painted renders
+- Shapes: `hull` (chined loft, the chine is a real edge), `pod`, `blade` / `foil_wire` (airfoil sections anywhere in space),
+  `revolved`, `shroud` and `fan_unit` (airfoil ring, stators, motor pod, trunnion bosses), `rotor`, `wheel`.
+- `finish.add(m, name, [(solid or [solids], finish, paint), ...])` makes one part from several solids, each with its own
+  finish. The judge gets one watertight union (exact mesh booleans), the STEP gets the kernel fuse, the renderer gets the
+  constituents. A finish is (material, linear RGB); materials: paint, gloss, anod, metal, rubber, matte.
+- Paint masks (`band`, `seg`, or any `phi(V, N)`) cut the render mesh cleanly along a line or a side of the skin. Paint
+  changes pixels only: it is not in the judged geometry or the STEP. On TERN and WAYFARER the control-surface outlines,
+  louvres and most panel breaks are paint; only two hull stations are cut grooves.
+- `examples/mech/tern.py` and `wayfarer.py` use the kit. Both pass every judge check except `purchasable` (bought parts
+  unverified by design) and pass `nx_check`. Fan thrust and skin mass are still estimates, nothing here has been built.
+- Lessons that cost time: mesh coarse for the judge before fine for the render (the kernel keeps its finest mesh); loft
+  each mirrored half in place (a mirrored loft drifts through STEP); keep cylinder seams off intersections.
+
+## One sentence to a sealed record
+
+`phlasma cad vehicle job.json --out run/` takes a sentence and returns a judged assembly with a sealed evidence record.
+
+```json
+{"model": "tern.py", "sentence": "Design an original quad tilt-duct VTOL survey aircraft that carries a 2 kg camera ball, under 20 kg, cruises faster than 22 m/s, and folds its legs for flight.", "revision": "r2", "signer": "phlasma"}
+```
+
+What happens, in order: the model reads the numbers out of the sentence (anything it does not say is a stated default), sizes
+and trims the design, builds the assembly, and the mechanism judge checks it. The STEP AP242 assembly is written and re-read
+for the NX hand-off check. Each requirement is then tied to the judge number that answers it, and the record is sealed,
+verified and written up.
+
+| In the run folder | What |
+|---|---|
+| `design/design.json` | sentence, requirements, final parameters |
+| `design/mech_report.json` | every judge check with its numbers |
+| `design/<name>.step`, `<name>.nx.json`, `nx_check.json` | the assembly, its joints, and the hand-off check |
+| `seal/sealed_record.json` | the evidence record, hash-sealed over every input file |
+| `verify/verification.json` | the seal and inputs re-checked |
+| `report/report.html` | the record as one offline page |
+
+The run fails if the judge fails (bought parts not yet confirmed at a vendor do not count), if the hand-off check fails, if
+any requirement misses its limit, or if the sealed record is not accepted. A record stays `not_fully_verified` while
+anything rests on an estimate: fan thrust, skin mass and bought parts are listed as unverified, never hidden.
+
+A model takes part by providing `from_sentence(sentence, log) -> (mech, requirements, params)` and
+`evidence_requirements(requirements, params, report)`. A model with staged motion can add `run_checks(mech, out, n, log)`.
+Examples: `examples/mech/tern.vehicle.job.json` (about 14 minutes on a cloud CPU, no GPU) and
+`examples/mech/wayfarer.vehicle.job.json` (about 5 minutes; it builds twice, because the pack is sized from the hover time and the design is rebuilt around it).
+
+## Fan thrust from first principles
+
+`phlasma/cad/propulsion.py` works out what a ducted fan can deliver from its motor power and its duct, with actuator-disc
+momentum theory. `fan_check` gives a conservative and a nominal thrust at rated power, the hover power, and the hover time
+the pack allows. TERN and WAYFARER both carry the check `fans_deliver_hover_thrust`: the conservative thrust at rated motor
+power must cover the thrust the hover balance counts on. It is physics with a stated band, not a measurement, so the
+records still list "matches the vendor's measured curve" as unverified.
+Hover time is a requirement too: `hover_endurance` checks the conservative hover time against the need, and
+`propulsion.battery_for_hover` sizes the pack backwards from it (WAYFARER reads "N min" from the sentence, 6 minutes when it
+names none).
+
+## Skin mass from the layup
+
+`phlasma/cad/laminate.py` counts a composite skin layer by layer: fibre, the resin it carries, core, bond lines, paint, and
+an allowance for ribs, spars and joints. Every layup gives a light, nominal and heavy figure from the fibre weight fraction
+(0.60, 0.55, 0.48). TERN and WAYFARER use the nominal figure for their mass and carry the check
+`mass_holds_with_heavy_layup`: the design must stay under its mass limit if the skins come out resin-heavy.
+
+## Cruise drag and mission energy
+
+`propulsion.cruise` builds level-flight drag from the parts (skin friction and form factor for each wing, tail, body and
+duct ring, plus induced drag) and `propulsion.mission` adds a hover allowance to a cruise leg and compares the energy with
+what the pack can give. TERN carries the check `mission_energy`, and its pack is sized backwards from the mission before the
+design is re-trimmed: the sentence's cruise speed, 4 minutes of hover, and the cruise time the sentence names (20 minutes
+when it names none). The drag is a build-up, not a measurement, so the record lists "matches a wind-tunnel or flight
+measurement" as unverified. The TERN run now takes about 27 minutes on a cloud CPU because it re-trims as the pack grows.
+
+TERN's wing came out of that check. With the aft fans on tip pods the wing could only use part of the case width, the
+aspect ratio was 4.8 and the lift-to-drag at 22 m/s was 8.2. All four fans now sit inboard on forks (front pair ahead of the
+leading edge, aft pair behind the trailing edge, staggered in span), the wing takes the full width, the aspect ratio is 7.9
+and the lift-to-drag is 10.7, so the pack the mission needs fell from 4.98 kg to 4.31 kg.
+
+## First structural checks
+
+`phlasma/cad/structures.py` holds the hand calculations a stress engineer does first: a cantilevered tube (the fan fork
+prongs, at full thrust with a 1.5 gust factor) and wing-root bending carried by two spar caps (a 3.8 g pull-up), both with
+a 1.5 ultimate factor and data-sheet allowables. TERN carries them as `forks_carry_fan_thrust` and `wing_root_bending`, and
+the fork mass now follows its wall thickness. WAYFARER carries `legs_carry_hard_landing` (a 3 g landing on two wheels with the leg stretched out level). They catch a member that is plainly too small; the record still lists
+"matches a detailed analysis or a static test" as unverified.
+
+### Finite-element runs
+
+`phlasma/cad/fea.py` runs the same members as 3D solids (scikit-fem, 20-node hexahedra, scipy sparse solve; no other solver). TERN carries
+`fea_forks`, `fea_wing_spar` (carbon caps and web, Schrenk lift, fan weight hung at the fork station, no skins counted) and `fea_gear`;
+WAYFARER carries `fea_legs_hard_landing` (tapered thigh and shank, the thigh also taking the shank's moment). Each result in the sealed record
+holds the peak stress, the allowable, the margin, the tip deflection, the beam-theory twin and the ratio between them, and a mesh-refinement
+change (the check fails if the finer mesh moves the peak by 10 % or more). Allowables are the structures.py data-sheet figures; the web
+(quasi-isotropic carbon, 250 MPa design) is an assumption of this module. The meshes are idealised sections built from the CAD constants, not
+the finished B-rep; joints, bolts, fillets, skins, housings and the WAYFARER body shell are not modelled, and nothing has been load tested.
+
+## What a different sentence does today
+
+The sentence moves the numbers the model is built from: mass limit, payload, cruise speed and time, case width. TERN's wing
+span, chords, pack and trim follow them, and so do the fans: radius, duct, motor power and mass, rotor and fork reach scale
+with the thrust the mass limit needs, at the same disc loading. The body follows too: the hull section (width and depth, at
+the same length) goes with the square root of the mass limit, from 0.82 to 1.06 of the 20 kg section, and everything mounted on
+it moves with it; the V tail keeps the 20 kg aircraft's tail volume (area times arm over wing area times mean chord); gear
+mass goes with the weight and the speed controllers' share of the electronics with fan power.
+
+Three sentences pass every check through the full run (judge, motion sweep, NX hand-off, seal):
+
+| Sentence | Job | Mass | Resin-heavy skins | Pack | L/D | Stall |
+|---|---|---|---|---|---|---|
+| 1 kg camera, under 15 kg, 25 m/s for 15 min, 2 m case | `tern.small.vehicle.job.json` | 14.31 kg | 14.57 kg | 3.15 kg | 10.0 | 19.4 m/s |
+| 2 kg camera ball, under 20 kg, 22 m/s | `tern.vehicle.job.json` | 19.20 kg | 19.53 kg | 4.37 kg | 10.9 | 19.4 m/s |
+| 3 kg camera, under 25 kg, 24 m/s for 25 min, 2.8 m case | `tern.large.vehicle.job.json` | 24.36 kg | 24.76 kg | 6.17 kg | 11.6 | 19.7 m/s |
+
+The wing is sized at 31 kg/m^2 (it was 28): stall sits 1.5 m/s under the 21 m/s transition speed instead of 2.3, and the
+area that bought is spent on mass margin (about 0.5 kg on each aircraft, of which about 0.15 kg goes back into longer
+front forks that centre the hover thrust). The 15 kg sentence was 17.12 kg before the fans
+scaled and 15.51 kg before the body did; the 25 kg one missed the resin-heavy case by 0.18 kg at the old wing loading.
+
+Cruise stability is judged from a neutral point built from the wing, the V tail and the fuselage (Helmbold lift slopes,
+the tail's plan-view area and arm, downwash 2a/(pi AR), tail in 0.9 of the free-stream pressure, Raymer's fuselage term at
+0.02 per degree), so a tail that is too small now fails the check. On these aircraft the tail moves the neutral point
+0.09 to 0.11 chords aft and the fuselage 0.11 to 0.13 chords forward. The front fork reach is solved from that neutral
+point so hover balance and cruise stability hold together at any size: the thrust centroid ends 8 to 18 mm from the
+centre of mass (limit 40) with a static margin of 0.09 at all three sizes (limit 0.05). The 25 kg aircraft gets there with a
+hull section 6 % larger than the 20 kg one: that costs 0.2 kg and buys the stability margin (it was 0.064) and a bay with
+0.76 kg of room for the pack (it had 0.09 kg).
+
+The fan power model is checked against the static data three production ducted fans publish (`propulsion.PUBLISHED`): it
+reproduces each data sheet's overall efficiency within 3 points and its conservative band asks for 1.42 to 1.53 times their
+power. The method, reference and validation case behind every check are in `docs/ALGORITHMS.md`.
+
+The run's report opens with a page for a reader who is not an engineer: each requirement as a question with yes or no, the
+number against its limit, and what the run does not prove. `examples/mech/vehicle_view.py <model> <run_dir>` adds the picture
+with the inside parts shown through the skin and a numbered mark for each question.
+
+`pack_fits_its_bay` compares the pack with what its bay holds at 2.3 kg per litre (the bay's width and height follow the
+hull section): 3.15 of 4.63 kg at 15 kg, 4.37 of 6.17 kg at 20 kg, 6.08 of 6.17 kg at 25 kg (thin).
+
+The gear is judged for strength (`gear_carries_hard_landing`: a 3 g landing on the two main wheels with wheel spin-up drag,
+beam theory, 1.5 ultimate; margin 2.8 at 15 kg, 2.15 at 20 kg, 1.71 at 25 kg, the nose strut piston governs), though its mass is still a
+ratio of the weight. A mass limit above 20 kg keeps the 20 kg hull and the fan radius stops at 115 mm. A sentence
+the layout cannot meet
+still ends `check_failed` with a `failed` record, and the mass check then says what limit the layout would meet
+(`closes_at_kg`, the mass with resin-heavy skins, given only while the fans still lift 1.8 times that weight).
+
+
+WAYFARER follows its sentence by scale. The whole machine is drawn once and resized by k = sqrt(mass limit / 14 kg), kept
+between 0.7 and 1.3: lengths go with k, so disc area, skin area, thrust at the same disc loading, motor power and
+thin-wall structure mass all go with k squared (the solid rubber tyres with k cubed; the camera and half the electronics
+do not scale). The pack is then sized from the hover time, and a new check, `pack_fits_its_bay`, compares it with what
+the scaled bay holds at 2.3 kg per litre.
+
+| Sentence | Scale | Mass | Pack | Hover | Result |
+|---|---|---|---|---|---|
+| under 10 kg (`wayfarer.small.vehicle.job.json`) | 0.845 | 9.65 kg | 1.85 kg | 6.2 min | passes the full run, no clash, NX check clean |
+| under 14 kg (`wayfarer.vehicle.job.json`) | 1.0 | 13.78 kg | 2.65 kg | 6.2 min | passes the full run, unchanged |
+| under 18 kg (`wayfarer.large.vehicle.job.json`) | 1.1 | 16.92 kg | 3.25 kg | 6.2 min | passes the full run, no clash, NX check clean |
+
+The knee drives are resized with the machine: a motor's torque goes with its rotor volume, so rated and peak torque go with
+k cubed, and so does the drive's share of the thigh mass. Because drives and tyres grow with k cubed and thrust with k
+squared, a large machine can come out too heavy for its own fans. "Under N kg" is a ceiling, so the model then steps the
+scale down 3 % at a time until mass and thrust-to-weight hold: the 18 kg sentence first tried 1.134 (18.1 kg, thrust 1.59
+times weight) and settled at 1.1 with thrust exactly 1.6 times weight (thin). An 8 minute hover at 18 kg has not been
+re-tried since. Wall thicknesses and screw sizes do not scale.

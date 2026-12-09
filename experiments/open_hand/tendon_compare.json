@@ -1,0 +1,93 @@
+{
+ "design": {
+  "r1": 0.008650593862644294,
+  "r2": 0.008643278189026585,
+  "L1": 0.05965731510034721,
+  "L2": 0.05168121248281613,
+  "W": 0.019209307763995397,
+  "rp": 0.00514759811377787
+ },
+ "weight_N": 10.0,
+ "confidence": 0.95,
+ "episodes": 24,
+ "ea_N": 28000.0,
+ "path_m": 0.25,
+ "t_break_N": 1150.0,
+ "t0_s": 1.0,
+ "travel_budget_mm": 30.0,
+ "rows": [
+  {
+   "case": "rigid ideal tendon",
+   "kind": "rigid",
+   "mode": "rigid",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 237.8,
+   "spool_travel_mm": 0.0
+  },
+  {
+   "case": "stretch only, servo",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 237.8,
+   "spool_travel_mm": 4.4
+  },
+  {
+   "case": "stretch + creep, servo, 1 h hold",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 3600,
+   "C_creep": 0.02,
+   "need_tension_N": 219.2,
+   "spool_travel_mm": 12.4
+  },
+  {
+   "case": "stretch + creep(C/4), servo, 1 h hold",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 3600,
+   "C_creep": 0.005,
+   "need_tension_N": 240.5,
+   "spool_travel_mm": 7.0
+  },
+  {
+   "case": "stretch only, spool locked",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 251.1,
+   "spool_travel_mm": 4.3
+  },
+  {
+   "case": "locked, creep C, 1 min hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 60,
+   "C_creep": 0.02,
+   "need_tension_N": 431.7,
+   "spool_travel_mm": 7.6
+  },
+  {
+   "case": "locked, creep C/4, 1 h hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 3600,
+   "C_creep": 0.005,
+   "need_tension_N": 405.2,
+   "spool_travel_mm": 6.2
+  },
+  {
+   "case": "locked, creep C, 1 h hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 3600,
+   "C_creep": 0.02,
+   "need_tension_N": null,
+   "spool_travel_mm": 7.8
+  }
+ ],
+ "honesty": "simulation only; cable EA, break load, creep constant and brake are assumptions; no vendor figure is used; episodes few (24) so needs are +/- one bisection step and sampling noise"
+}

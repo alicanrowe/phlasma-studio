@@ -1,0 +1,73 @@
+{
+ "tuning": {
+  "R=4mm,T=80": 0.42,
+  "R=4mm,T=160": 0.435,
+  "R=4mm,T=320": 0.391,
+  "R=6mm,T=80": 0.478,
+  "R=6mm,T=160": 0.522,
+  "R=6mm,T=320": 0.341,
+  "R=8mm,T=80": 0.507,
+  "R=8mm,T=160": 0.457,
+  "R=8mm,T=320": 0.355,
+  "R=10mm,T=80": 0.442,
+  "R=10mm,T=160": 0.514,
+  "R=10mm,T=320": 0.37
+ },
+ "chosen": "R=6mm,T=160",
+ "held_out": {
+  "clear=0.3mm|chamfer=0mm|kp=12": {
+   "spiral": 0.67,
+   "n": 91,
+   "servo": 0.121,
+   "learned": 0.451
+  },
+  "clear=0.3mm|chamfer=2mm|kp=12": {
+   "spiral": 0.527,
+   "n": 91,
+   "servo": 0.22,
+   "learned": 0.769
+  },
+  "clear=1mm|chamfer=0mm|kp=12": {
+   "spiral": 0.571,
+   "n": 91,
+   "servo": 0.198,
+   "learned": 0.758
+  },
+  "clear=1mm|chamfer=2mm|kp=12": {
+   "spiral": 0.648,
+   "n": 91,
+   "servo": 0.429,
+   "learned": 0.879
+  },
+  "clear=2mm|chamfer=0mm|kp=12": {
+   "spiral": 0.527,
+   "n": 91,
+   "servo": 0.385,
+   "learned": 0.857
+  },
+  "clear=2mm|chamfer=2mm|kp=12": {
+   "spiral": 0.703,
+   "n": 91,
+   "servo": 0.593,
+   "learned": 0.945
+  },
+  "clear=0.3mm|chamfer=4mm|kp=12": {
+   "spiral": 0.473,
+   "n": 91,
+   "servo": 0.341,
+   "learned": 0.857
+  },
+  "clear=1mm|chamfer=4mm|kp=12": {
+   "spiral": 0.582,
+   "n": 91,
+   "servo": 0.527,
+   "learned": 0.923
+  },
+  "clear=2mm|chamfer=4mm|kp=12": {
+   "spiral": 0.703,
+   "n": 91,
+   "servo": 0.703,
+   "learned": 0.978
+  }
+ }
+}

@@ -276,9 +276,264 @@ def evidence(job, out, log, **opts):
             "metrics": {"requirements": len(rec["requirements"]), "still_assumed": rec["calibration"]["still_assumed"]}}
 
 
+def vehicle(job, out, log, **opts):
+    """one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the
+    design, builds the full assembly, and the mechanism judge checks it; the numbers land in an evidence record that is sealed,
+    verified and written up, next to the STEP assembly and its NX hand-off check.
+    job: {"model": "tern.py", "sentence": "...", "n": 36 (sweep poses), "revision": "r1", "signer": "name", "data_class": "public-unclassified"}
+    The model file provides from_sentence(sentence, log) -> (mech, requirements, params) and
+    evidence_requirements(requirements, params, report) -> the record's requirement rows; optionally run_checks(mech, out, n, log)
+    -> a report shaped like Mech.check's, for a model with staged motion."""
+    import importlib.util
+    import time as _t
+    from . import evidence as Ev, judge as Jg, nx
+    from ..assure import verbs as Av
+    from ..core.jobs import run_verb
+    path = job.get("model")
+    if not path or not job.get("sentence"):
+        raise BadJob("job needs 'model' (a vehicle model file) and 'sentence'")
+    path = path if os.path.isabs(path) else os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"model not found: {path}")
+    spec = importlib.util.spec_from_file_location("vehicle_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, "from_sentence") or not hasattr(mod, "evidence_requirements"):
+        raise BadJob("model must provide from_sentence(sentence, log) and evidence_requirements(requirements, params, report)")
+    work = os.path.join(out, "design")
+    os.makedirs(work, exist_ok=True)
+    m, req, p = mod.from_sentence(job["sentence"], lambda *a, **k: log("design", msg=" ".join(str(x) for x in a)))
+    with open(os.path.join(work, "design.json"), "w") as f:
+        json.dump({"sentence": job["sentence"], "requirements": req, "params": p}, f, indent=1, default=float)
+    mlog = lambda *a, **k: log(a[0] if a else "mech", **k)
+    # a model whose motion is staged (it changes mode in a set order) brings its own run_checks; same report shape
+    rep = mod.run_checks(m, work, int(job.get("n", 36)), mlog) if hasattr(mod, "run_checks") else m.check(out=work, n=int(job.get("n", 36)), log=mlog)
+    parts, joints, extra = nx.from_mech(m, None)
+    step = os.path.join(work, f"{m.name}.step")
+    nx.write_assembly(parts, step, m.name, joints, extra)
+    chk = nx.check_step(step, parts, joints, extra.get("mates", []))
+    with open(os.path.join(work, "nx_check.json"), "w") as f:
+        json.dump(chk, f, indent=1, default=str)
+    nx_ok = bool(chk.get("pass"))
+    rows = mod.evidence_requirements(req, p, rep)
+    rows.append({"id": f"R{len(rows) + 1}", "text": "The STEP AP242 assembly re-reads cleanly for hand-off to NX (syntax, units, names, solids, placements, constraints, round trip)",
+                 "source": "PHLASMA hand-off rule", "plain": "Does the CAD file open cleanly in other CAD software?",
+                 "verify": {"kind": "imported", "value": 1.0 if nx_ok else 0.0, "limit": 1.0, "op": ">=", "unit": "pass", "from": "design/nx_check.json (this run)", "this_run": True,
+                            "method": "The STEP file is written, read back and compared part by part: syntax, units, names, solids, placements, constraints",
+                            "assumes": "checked with the open CAD kernel, not opened in NX itself"}})
+    files = [f for f in ("design.json", "mech_report.json", f"{m.name}.step", f"{m.name}.nx.json", "nx_check.json") if os.path.exists(os.path.join(work, f))]
+    ej = {"design": {"name": m.name, "revision": job.get("revision", "r1"), "date": _t.strftime("%Y-%m-%d"),
+                     "note": "generated from one sentence; nothing built or bench tested; nothing ordered", "sentence": job["sentence"]},
+          "data_class": job.get("data_class", "public-unclassified"), "requirements": rows, "inputs": files}
+    with open(os.path.join(work, "evidence.job.json"), "w") as f:
+        json.dump(ej, f, indent=1, default=float)
+    rec = Ev.build(ej, work, Jg.Calibration())
+    rp = os.path.join(work, "evidence_record.json")
+    with open(rp, "w") as f:
+        json.dump(rec, f, indent=1, default=float)
+    s1 = run_verb("assure", "seal", Av.seal, {"record": rp, "signer": job.get("signer", "phlasma"), "_dir": out}, os.path.join(out, "seal"), echo=False)
+    sealed = os.path.join(out, "seal", "sealed_record.json")
+    v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
+    r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out, **({"image": job["image"]} if job.get("image") else {})},
+                  os.path.join(out, "report"), echo=False)
+    return {"outputs": {"step": step, "sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "design": os.path.join(work, "design.json")},
+            "checks": {"judge": {"pass": not [k for k in rep["failed"] if k != "purchasable"], "failed": rep["failed"],
+                                 "note": "purchasable stays open until a person checks each bought part at its vendor"},
+                       "nx_handoff": {"pass": nx_ok},
+                       "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"},
+                       "no_requirement_failed": {"pass": rec["counts"]["failed"] == 0, "counts": rec["counts"]}},
+            "metrics": {"parts": rep["parts"], "joints": rep["joints"], "record_status": rec["status"], "requirements": len(rows),
+                        "unverified": [r["id"] for r in rec["requirements"] if r["status"] == "unverified"], "judge_seconds": rep["seconds"]}}
+
+
 try:
     from .assemble import assemble, render_assembly  # noqa: E402
 except ImportError:
     assemble = render_assembly = None
 
-VERBS = {"evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+def nx_export(job, out, log, **opts):
+    """STEP AP242 assembly for Siemens NX (and any AP242 reader), written and then checked without NX.
+    job: {"model": "x.py" (build(p) -> Mech), "set": {...}, "q": {joint: value}}  or  {"cad_model": "x.py"} for an exact-part cad model.
+    Writes <name>.step + <name>.nx.json (joints, mates, fits, validation values) + nx_check.json."""
+    from . import nx
+    if job.get("cad_model"):
+        m = _load({**job, "model": job["cad_model"]}, opts, log)
+        parts, joints, extra = nx.from_model(m)
+        name = m.name
+    else:
+        mm = _load_mech(job, opts.get("set"))
+        parts, joints, extra = nx.from_mech(mm, job.get("q"))
+        name = mm.name
+    f = os.path.join(out, f"{name}.step")
+    rep = nx.write_assembly(parts, f, name, joints, extra)
+    chk = nx.check_step(f, parts, joints, extra.get("mates", []))
+    cf = os.path.join(out, "nx_check.json")
+    with open(cf, "w") as fh:
+        json.dump(chk, fh, indent=1, default=str)
+    for k, v in chk.items():
+        if isinstance(v, dict):
+            log("nx_check", "info" if v.get("pass", True) else "warn", name=k, ok=v.get("pass", True))
+    return {"outputs": {"step": f, "sidecar": rep["sidecar"], "check": cf},
+            "checks": {k: v for k, v in chk.items() if isinstance(v, dict)},
+            "metrics": {"parts": len(parts), "joints": len(joints), "schema": "AP242", "nx_opened": "not verified (no NX here)"}}
+
+
+def nx_check(job, out, log, **opts):
+    """check any STEP file for NX hand-off without NX: Part 21 syntax and references, AP242, units, names, solids, tolerance, colours.
+    job: {"step": "file.step"}"""
+    from . import nx
+    path = job.get("step")
+    if not path:
+        raise BadJob("job needs 'step': a STEP file path")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    if not os.path.exists(path):
+        raise BadJob(f"step not found: {path}")
+    chk = nx.check_step(path)
+    cf = os.path.join(out, "nx_check.json")
+    with open(cf, "w") as fh:
+        json.dump(chk, fh, indent=1, default=str)
+    return {"outputs": {"check": cf}, "checks": {k: v for k, v in chk.items() if isinstance(v, dict)}, "metrics": {}}
+
+
+def nx_import(job, out, log, **opts):
+    """read a STEP assembly from NX (or SolidWorks, Fusion, anything): part tree, names, colours, placements, mass properties.
+    Writes the tree to nx_import.json and one GLB for a quick look. job: {"step": "file.step", "glb": true}"""
+    from . import nx
+    path = job.get("step")
+    if not path or not os.path.exists(path if os.path.isabs(path) else os.path.join(job.get("_dir", "."), path)):
+        raise BadJob("job needs 'step': an existing STEP file")
+    if not os.path.isabs(path):
+        path = os.path.join(job.get("_dir", "."), path)
+    a = nx.read_assembly(path)
+    rows = []
+    for p in a["parts"]:
+        pr = nx._shape_props(p["shape"].moved(nx._loc_from(p["M"])))
+        rows.append({"name": p["name"], "path": p["path"], "color": p["color"], "material": p["material"], "props": p["props"],
+                     "volume_mm3": round(pr["volume_mm3"], 3), "centroid_mm": [round(x, 3) for x in pr["centroid_mm"]],
+                     "bbox_mm": [[round(x, 3) for x in b] for b in pr["bbox_mm"]]})
+    f = os.path.join(out, "nx_import.json")
+    with open(f, "w") as fh:
+        json.dump({"unit": a["unit"], "tree": a["tree"], "parts": rows}, fh, indent=1, default=str)
+    outs = {"tree": f}
+    if job.get("glb", True):
+        import trimesh
+        sc = trimesh.Scene()
+        for p in a["parts"]:
+            V, F = p["shape"].moved(nx._loc_from(p["M"])).tessellate(0.05, 0.2)
+            if not F:
+                continue
+            msh = trimesh.Trimesh(np.array([(v.X, v.Y, v.Z) for v in V]) / 1000.0, np.array(F), process=False)
+            msh.apply_transform(np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]]))
+            sc.add_geometry(msh, node_name=p["name"])
+        outs["glb"] = os.path.join(out, "nx_import.glb")
+        sc.export(outs["glb"])
+    return {"outputs": outs, "checks": {}, "metrics": {"parts": len(rows), "assembly_nodes": len(a["tree"])}}
+
+
+
+def drawing(job, out, log, **opts):
+    """dimensioned multi-view drawings (SVG + DXF) from any STEP assembly or a mechanism: one sheet per part and one for the whole
+    assembly. Dimensions are nominal from the B-rep; tolerances are marked TBD and the sheet says an engineer must review them.
+    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": 40, "sheet": "A3"|"A4"."""
+    from . import drawing as DR, nx
+    from build123d import Compound
+    if job.get("step"):
+        path = job["step"] if os.path.isabs(job["step"]) else os.path.join(job.get("_dir", "."), job["step"])
+        if not os.path.exists(path):
+            raise BadJob(f"step not found: {path}")
+        a = nx.read_assembly(path)
+        items = [(p["name"], p["shape"].moved(nx._loc_from(p["M"]))) for p in a["parts"]]
+        title = os.path.splitext(os.path.basename(path))[0]
+    else:
+        m = _load_mech(job, opts.get("set"))
+        W = m.pose()
+        items = [(n, p.shape.moved(nx._loc_from(W[n]))) for n, p in m.parts.items() if p.shape is not None]
+        title = m.name
+    if not items:
+        raise BadJob("no solid geometry to draw")
+    size = job.get("sheet", "A3")
+    folder = os.path.join(out, "drawings")
+    os.makedirs(folder, exist_ok=True)
+    index = {"title": title, "sheets": [], "note": DR.NOTE}
+    r = DR.sheet(Compound([s for _, s in items]), f"{title} ASSEMBLY", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
+                 size, info=f"{len(items)} parts (mesh hidden-line removal)", fast=True)
+    index["sheets"].append({"name": "assembly", "svg": "drawings/assembly.svg", "dxf": "drawings/assembly.dxf", **r})
+    log("drawing", name="assembly", parts=len(items))
+    if job.get("per_part", True):
+        for n, s in items[: int(job.get("max_parts", 40))]:
+            fn = nx.part_name(n)
+            r = DR.sheet(s, f"{title} / {n}", os.path.join(folder, fn + ".svg"), os.path.join(folder, fn + ".dxf"), size)
+            index["sheets"].append({"name": n, "svg": f"drawings/{fn}.svg", "dxf": f"drawings/{fn}.dxf", **r})
+        log("drawing", name="parts", count=len(index["sheets"]) - 1)
+    f = os.path.join(out, "drawings.json")
+    with open(f, "w") as fh:
+        json.dump(index, fh, indent=1)
+    return {"outputs": {"index": f, "folder": folder}, "checks": {"tolerances": {"pass": True, "advisory": True, "note": "TBD on every dimension: engineer review required"}},
+            "metrics": {"sheets": len(index["sheets"]), "tolerances": "TBD, needs engineer review"}}
+
+
+
+def _unfold_step(job, out, log):
+    """job {"step": path, "k": 0.4, "thickness": optional}: unfold a sheet metal STEP to a flat DXF (see unfold.py for what it can and cannot do)"""
+    from . import unfold as UF
+    from build123d import import_step
+    path = job["step"]
+    if not os.path.exists(path):
+        raise BadJob(f"step not found: {path}")
+    name = job.get("name") or os.path.splitext(os.path.basename(path))[0]
+    shape = import_step(path)
+    res = UF.unfold(shape, k=float(job.get("k", 0.4)), thickness=job.get("thickness"))
+    log("unfold", "info" if res["ok"] else "warn", name=name, ok=res["ok"], reason=res["reason"])
+    if res.get("polygon") is None:
+        raise BadJob(f"{name}: {res['reason']}")
+    dxf, svg = os.path.join(out, f"{name}_flat.dxf"), os.path.join(out, f"{name}_flat.svg")
+    UF.write_flat(res, dxf, svg, name)
+    rep = {k: v for k, v in res.items() if k != "polygon"}
+    f = os.path.join(out, f"{name}_unfold.json")
+    with open(f, "w") as fh:
+        json.dump(rep, fh, indent=1)
+    return {"outputs": {"report": f, "flat_dxf": dxf, "flat_svg": svg},
+            "checks": {"unfold": {"pass": res["ok"], "reason": res["reason"], "volume_ratio": res["volume_check"]["ratio"]},
+                       "k_factor": {"pass": True, "advisory": True, "note": "K-factor is an assumed number; the maker's value and radii need an engineer's review"}},
+            "metrics": {"thickness_mm": res["thickness"], "bends": len(res["bends"]), "flat_bounds_mm": res["bounds"], "holes": len(res["holes"])}}
+
+
+def sheetmetal(job, out, log, **opts):
+    """sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part,
+    from one description so they cannot disagree. See sheetmetal.py for the job. job: the spec itself, or {"parts": [spec, ...]}.
+    K-factor and radii are the job's numbers, not a maker's: the checks are advisory and the sheets say an engineer must review."""
+    from . import sheetmetal as SM, drawing as DR
+    from build123d import export_step
+    if job.get("step"):
+        return _unfold_step(job, out, log)
+    specs = job.get("parts") or [job]
+    outs, checks, rows = {}, {}, []
+    for sp in specs:
+        name = sp.get("name", "part")
+        try:
+            folded = SM.folded(sp)
+            rep = SM.flat_pattern(sp, os.path.join(out, f"{name}_flat.dxf"), os.path.join(out, f"{name}_flat.svg"))
+        except (KeyError, ValueError, TypeError) as e:
+            raise BadJob(f"{name}: {e}")
+        step = os.path.join(out, f"{name}.step")
+        export_step(folded, step)
+        DR.sheet(folded, f"{name} (folded)", os.path.join(out, f"{name}_drawing.svg"), None,
+                 info=f"sheet metal t {sp['t']} mm, flat length {rep['flat_length_mm']} mm")
+        ck = SM.checks(sp)
+        for k, v in ck.items():
+            checks[f"{name}.{k}"] = v
+            log("sheetmetal_check", "info" if v["pass"] else "warn", name=f"{name}.{k}", ok=v["pass"])
+        hist = SM.history(sp)
+        with open(os.path.join(out, f"{name}_history.json"), "w") as fh:
+            json.dump(hist, fh, indent=1)
+        rows.append({"name": name, "features": len(hist["features"]), **rep, "volume_mm3": round(folded.volume, 1), "solids": len(folded.solids())})
+        outs[name] = {"flat_dxf": f"{name}_flat.dxf", "flat_svg": f"{name}_flat.svg", "step": f"{name}.step", "drawing": f"{name}_drawing.svg", "history": f"{name}_history.json"}
+    f = os.path.join(out, "sheetmetal.json")
+    with open(f, "w") as fh:
+        json.dump({"parts": rows, "files": outs}, fh, indent=1)
+    return {"outputs": {"report": f, **{f"{k}_flat_dxf": os.path.join(out, v["flat_dxf"]) for k, v in outs.items()}}, "checks": checks,
+            "metrics": {"parts": len(rows), "flat_lengths_mm": {r["name"]: r["flat_length_mm"] for r in rows}}}
+
+
+VERBS = {"vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

@@ -1,0 +1,162 @@
+{
+ "servo|clear=0.3mm|chamfer=0mm|kp=12": {
+  "success": 0.121,
+  "n": 91
+ },
+ "servo|clear=0.3mm|chamfer=2mm|kp=12": {
+  "success": 0.22,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=0mm|kp=12": {
+  "success": 0.198,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=12": {
+  "success": 0.429,
+  "n": 91
+ },
+ "servo|clear=2mm|chamfer=0mm|kp=12": {
+  "success": 0.385,
+  "n": 91
+ },
+ "servo|clear=2mm|chamfer=2mm|kp=12": {
+  "success": 0.593,
+  "n": 91
+ },
+ "integral|clear=0.3mm|chamfer=0mm|kp=12": {
+  "success": 0.011,
+  "n": 91
+ },
+ "integral|clear=0.3mm|chamfer=2mm|kp=12": {
+  "success": 0.088,
+  "n": 91
+ },
+ "integral|clear=1mm|chamfer=0mm|kp=12": {
+  "success": 0.077,
+  "n": 91
+ },
+ "integral|clear=1mm|chamfer=2mm|kp=12": {
+  "success": 0.154,
+  "n": 91
+ },
+ "integral|clear=2mm|chamfer=0mm|kp=12": {
+  "success": 0.209,
+  "n": 91
+ },
+ "integral|clear=2mm|chamfer=2mm|kp=12": {
+  "success": 0.44,
+  "n": 91
+ },
+ "learned|clear=0.3mm|chamfer=0mm|kp=12": {
+  "success": 0.451,
+  "n": 91
+ },
+ "learned|clear=0.3mm|chamfer=2mm|kp=12": {
+  "success": 0.769,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=0mm|kp=12": {
+  "success": 0.758,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=2mm|kp=12": {
+  "success": 0.879,
+  "n": 91
+ },
+ "learned|clear=2mm|chamfer=0mm|kp=12": {
+  "success": 0.857,
+  "n": 91
+ },
+ "learned|clear=2mm|chamfer=2mm|kp=12": {
+  "success": 0.945,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=0mm|kp=4": {
+  "success": 0.473,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=0mm|kp=8": {
+  "success": 0.319,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=0mm|kp=24": {
+  "success": 0.066,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=0mm|kp=48": {
+  "success": 0.044,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=4": {
+  "success": 0.857,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=8": {
+  "success": 0.571,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=24": {
+  "success": 0.198,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=48": {
+  "success": 0.088,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=0mm|kp=4": {
+  "success": 0.67,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=0mm|kp=8": {
+  "success": 0.648,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=0mm|kp=24": {
+  "success": 0.451,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=0mm|kp=48": {
+  "success": 0.571,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=2mm|kp=4": {
+  "success": 0.912,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=2mm|kp=8": {
+  "success": 0.857,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=2mm|kp=24": {
+  "success": 0.747,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=2mm|kp=48": {
+  "success": 0.725,
+  "n": 91
+ },
+ "servo|clear=0.3mm|chamfer=4mm|kp=12": {
+  "success": 0.341,
+  "n": 91
+ },
+ "servo|clear=1mm|chamfer=4mm|kp=12": {
+  "success": 0.527,
+  "n": 91
+ },
+ "servo|clear=2mm|chamfer=4mm|kp=12": {
+  "success": 0.703,
+  "n": 91
+ },
+ "learned|clear=0.3mm|chamfer=4mm|kp=12": {
+  "success": 0.857,
+  "n": 91
+ },
+ "learned|clear=1mm|chamfer=4mm|kp=12": {
+  "success": 0.923,
+  "n": 91
+ },
+ "learned|clear=2mm|chamfer=4mm|kp=12": {
+  "success": 0.978,
+  "n": 91
+ }
+}

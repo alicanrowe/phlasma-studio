@@ -1,0 +1,11 @@
+{
+ "distal arm 3 mm | spring 0.01 N.m/rad": 0.17,
+ "distal arm 3 mm | spring 0.03 N.m/rad": 0.17,
+ "distal arm 3 mm | spring 0.06 N.m/rad": 0.17,
+ "distal arm 6 mm | spring 0.01 N.m/rad": 0.3,
+ "distal arm 6 mm | spring 0.03 N.m/rad": 0.33,
+ "distal arm 6 mm | spring 0.06 N.m/rad": 0.3,
+ "distal arm 8 mm | spring 0.01 N.m/rad": 0.47,
+ "distal arm 8 mm | spring 0.03 N.m/rad": 0.47,
+ "distal arm 8 mm | spring 0.06 N.m/rad": 0.47
+}

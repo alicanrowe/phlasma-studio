@@ -3,7 +3,7 @@
  "packages": {
   "triangle": {
    "verdict": "block",
-   "note": "The PyPI wrapper is LGPL-3.0 but bundles J. R. Shewchuk's Triangle, whose licence forbids sale or inclusion in a commercial product without his written permission. Not used by the evidence, judge or CAD path (replaced by phlasma.cad.mesh2d). Only the garment module still uses it; do not ship that module commercially until it is replaced or licensed."
+   "note": "The PyPI wrapper is LGPL-3.0 but bundles J. R. Shewchuk's Triangle, whose licence forbids sale or inclusion in a commercial product without his written permission. No longer used anywhere in PHLASMA (judge and garment mesh with phlasma.cad.mesh2d). Do not add it back."
   },
   "bpy": {
    "verdict": "block",

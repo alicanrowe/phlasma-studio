@@ -1,0 +1,67 @@
+{
+ "kind": "phlasma.experiment.tendon_retension",
+ "title": "Retension schedule for a locked-spool braided drive (original model, simulation only)",
+ "model_from": "tendon_hand.py",
+ "tension_cap_N": 300.0,
+ "hold_real_s": 3600,
+ "results": [
+  {
+   "retension_every_s": "servo",
+   "success": 1.0,
+   "retensions_in_hour": 0.0,
+   "spool_travel_mm": 15.8
+  },
+  {
+   "retension_every_s": null,
+   "success": 0.0,
+   "retensions_in_hour": 0.0,
+   "spool_travel_mm": 5.8
+  },
+  {
+   "retension_every_s": 3600,
+   "success": 0.0,
+   "retensions_in_hour": 1.0,
+   "spool_travel_mm": 16.7
+  },
+  {
+   "retension_every_s": 1800,
+   "success": 0.0,
+   "retensions_in_hour": 3.0,
+   "spool_travel_mm": 16.7
+  },
+  {
+   "retension_every_s": 900,
+   "success": 0.08,
+   "retensions_in_hour": 6.0,
+   "spool_travel_mm": 16.6
+  },
+  {
+   "retension_every_s": 300,
+   "success": 1.0,
+   "retensions_in_hour": 17.0,
+   "spool_travel_mm": 16.0
+  },
+  {
+   "retension_every_s": 60,
+   "success": 1.0,
+   "retensions_in_hour": 30.0,
+   "spool_travel_mm": 15.5
+  }
+ ],
+ "findings": [
+  "A current-limited (always servo) spool holds 10 N for an hour at 300 N per finger, using 16 mm of spool travel.",
+  "A locked spool with no retension fails every episode; retension every hour or half hour does not help; every 15 min holds 8% of episodes; every 5 min or more often holds all 24.",
+  "So a locked drive needs a retension about every 5 minutes at the assumed creep constant: a small timer-driven spool pull, not continuous current."
+ ],
+ "honesty": "simulation only; creep constant, stiffness, retension duration and brake are assumptions; 24 episodes",
+ "seal": {
+  "algo": "sha256",
+  "digest": "bc33dc4c055a316affd322d2f4ba3be3f1886d5922fe52c951c45f996023a0db",
+  "prev_digest": null,
+  "sealed_at": "2026-12-06T02:39:20+0000",
+  "signer": "unsigned experiment record (phlasma-studio, simulation only)",
+  "tool": "phlasma 0.2.0",
+  "signature": null,
+  "public_key": null
+ }
+}

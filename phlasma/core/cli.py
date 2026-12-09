@@ -3,7 +3,8 @@ import argparse, importlib, json, sys
 
 from .jobs import EXIT, run_verb
 
-MODULES = ("garment", "vfx", "cad", "render", "elec", "design", "assure", "optimize")
+MODULES = ("garment", "vfx", "cad", "render", "elec", "design", "assure", "robot")
+MODULES += ("optimize",)  # own line so new modules landing on main do not conflict
 
 
 def verbs(module):

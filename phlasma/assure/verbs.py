@@ -9,7 +9,7 @@ import shutil
 import sys
 
 from .. import __version__
-from . import licenses as Lic, markings, report as Rep, seal as Sl, verify as Ver
+from . import licenses as Lic, markings, report as Rep, seal as Sl, tools as Tl, verify as Ver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -48,12 +48,17 @@ def verify(job, out, log, **opts):
 
 
 def report(job, out, log, **opts):
-    """job: {"record": ..., "base": ..., "verify": true}: one HTML page (offline, black) and a Markdown twin"""
+    """job: {"record": ..., "base": ..., "verify": true, "image": optional picture, "callouts": optional {requirement id: [u, v]} marks on it}: one HTML page (offline, black) and a Markdown twin"""
     rec = Ver.load(_path(job, "record"))
     base = _path(job, "base") if job.get("base") else os.path.dirname(_path(job, "record"))
     f = Ver.verify(rec, base, require_sealed=False) if job.get("verify", True) else None
     h, m = os.path.join(out, "report.html"), os.path.join(out, "report.md")
-    open(h, "w").write(Rep.to_html(rec, f))
+    img = None
+    if job.get("image") and os.path.exists(_path(job, "image")):          # a picture of the design for the summary page, embedded so the page stays one file
+        import base64
+        ip = _path(job, "image")
+        img = "data:image/" + ("jpeg" if ip.lower().endswith((".jpg", ".jpeg")) else "png") + ";base64," + base64.b64encode(open(ip, "rb").read()).decode()
+    open(h, "w").write(Rep.to_html(rec, f, img, job.get("callouts")))
     open(m, "w").write(Rep.to_markdown(rec, f))
     return {"outputs": {"html": h, "markdown": m}}
 
@@ -92,7 +97,7 @@ def licenses(job, out, log, **opts):
             "checks": {"no_blocked_licence": {"pass": not blocked, "blocked": blocked}}}
 
 
-GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree"],
+GROUPS = {"core": ["numpy", "scipy", "shapely", "trimesh", "skfem", "pyamg", "ezdxf", "jsonschema", "PIL", "rtree", "networkx", "mapbox_earcut", "defusedxml"],
           "cad": ["build123d", "manifold3d", "numba", "fast_simplification"], "garment": ["warp", "triangle", "skimage"],
           "render": ["bpy"], "vfx": ["wgpu", "imageio_ffmpeg"], "sign": ["cryptography"]}
 
@@ -163,4 +168,59 @@ def demo(job, out, log, **opts):
             "metrics": {"steps": steps, "design_status": json.load(open(rec))["status"]}}
 
 
-VERBS = {"seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}
+def import_requirements(job, out, log, **opts):
+    """job: {"csv": requirements.csv | "reqif": requirements.reqif, "design": {"name","revision","date","note"}, "data_class": "public-unclassified"}
+    -> evidence job JSON (every row UNVERIFIED unless a CSV row carries an imported number); link drive / plate checks by editing the job afterwards"""
+    job = {**job, **opts}
+    reqs = Tl.requirements_from_reqif(_path(job, "reqif")) if job.get("reqif") else Tl.requirements_from_csv(_path(job, "csv"))
+    ej = {"design": job["design"], "data_class": job.get("data_class", "undeclared"), "requirements": reqs, "inputs": []}
+    return {"outputs": {"evidence_job": _write(out, "evidence.job.json", ej)}, "metrics": {"requirements": len(reqs), "unverified": sum(r["verify"]["kind"] == "none" for r in reqs)}}
+
+
+def diff(job, out, log, **opts):
+    """job: {"a": earlier sealed record, "b": later sealed record}: what changed (statuses, margins, inputs, calibration). Fails if b is not chained to a."""
+    job = {**job, **opts}
+    a, b = Ver.load(_path(job, "a")), Ver.load(_path(job, "b"))
+    d = Tl.diff(a, b)
+    open(os.path.join(out, "diff.md"), "w").write(Tl.diff_markdown(d))
+    return {"outputs": {"diff": _write(out, "diff.json", d), "markdown": os.path.join(out, "diff.md")}, "checks": {"chained": {"pass": d["chained"]}},
+            "metrics": {"changed": len(d["requirements"]), "status": d["status"]}}
+
+
+def verify_bundle(job, out, log, **opts):
+    """job: {"dir": offline bundle folder, "public_key": optional hex}: wheel hashes against the manifest and the manifest signature"""
+    job = {**job, **opts}
+    r = Tl.verify_bundle(job["dir"], job.get("public_key"))
+    return {"outputs": {"bundle_check": _write(out, "bundle_check.json", [dict(ok=o, text=t) for o, t in r])}, "checks": {"bundle_ok": {"pass": all(o for o, _ in r), "failed": [t for o, t in r if not o]}}}
+
+
+def user_add(job, out, log, **opts):
+    """job: {"dir": registry folder, "name": "ana", "role": "viewer|engineer|admin"} -> token (shown once, only its hash is stored)"""
+    from .service import Store
+    job = {**job, **opts}
+    tok = Store(job["dir"]).add_user(job["name"], job.get("role", "viewer"), int(job.get("days", 90)))
+    return {"outputs": {}, "metrics": {"name": job["name"], "role": job.get("role", "viewer"), "token": tok}}
+
+
+def user_revoke(job, out, log, **opts):
+    """job: {"dir": registry folder, "name": "ana"}: removes the user; their token stops working at once"""
+    from .service import Store
+    job = {**job, **opts}
+    Store(job["dir"]).revoke_user(job["name"])
+    return {"outputs": {}, "metrics": {"revoked": job["name"]}}
+
+
+def serve(job, out, log, **opts):
+    """job: {"dir": registry folder, "host": "127.0.0.1", "port": 8443, "cert": pem, "key": pem}. Blocks until stopped."""
+    from .service import make_server
+    job = {**job, **opts}
+    srv, _ = make_server(job["dir"], job.get("host", "127.0.0.1"), int(job.get("port", 8443)), job.get("cert"), job.get("key"), job.get("auth_hook"), job.get("proxy_secret"))
+    log("serving", host=job.get("host", "127.0.0.1"), port=srv.server_address[1], tls=bool(job.get("cert")))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return {"outputs": {}, "metrics": {}}
+
+
+VERBS = {"user_revoke": user_revoke, "import_requirements": import_requirements, "diff": diff, "verify_bundle": verify_bundle, "user_add": user_add, "serve": serve, "seal": seal, "verify": verify, "report": report, "licenses": licenses, "doctor": doctor, "keygen": keygen, "demo": demo}

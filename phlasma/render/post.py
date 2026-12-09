@@ -19,7 +19,7 @@ def hex_rgb(h):
     return np.array([int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)])
 
 
-def atrous(rgb, albedo, normal, depth, alpha, iters=5, s_c=0.6, s_n=0.25, s_z=0.02):
+def atrous(rgb, albedo, normal, depth, alpha, iters=5, s_c=0.6, s_n=0.25, s_z=0.02, s_a=None):
     """Edge-avoiding a-trous wavelet on demodulated radiance (radiance / albedo), guided by albedo, normal, depth."""
     from scipy.ndimage import convolve
     eps = 0.02
@@ -43,6 +43,8 @@ def atrous(rgb, albedo, normal, depth, alpha, iters=5, s_c=0.6, s_n=0.25, s_z=0.
                 dn = np.maximum(0.0, 1.0 - np.sum(sh(nrm) * nrm, axis=2)) / s_n ** 2 * 0.05
                 dz = np.abs(sh(zs) - zs) / s_z
                 wt = w * np.exp(-(dl ** 2 + dn * 4.0 + dz ** 2))
+                if s_a:        # stop at paint edges: a saturated colour next to a grey one must not trade highlights with it
+                    wt = wt * np.exp(-np.sum((sh(albedo) - albedo) ** 2, axis=2) / s_a ** 2)
                 wt = wt[..., None]
                 num += sh(cur) * wt; den += wt
         cur = num / np.maximum(den, 1e-8)
@@ -59,10 +61,10 @@ def tonemap(x, exposure=1.0, contrast=1.0):
     return y
 
 
-def finish(res, exposure=1.0, denoise=True, ground=GROUND_HEX, contrast=1.0, iters=5):
+def finish(res, exposure=1.0, denoise=True, ground=GROUND_HEX, contrast=1.0, iters=5, albedo_edge=None):
     rgb = res["rgb"]
     if denoise:
-        rgb = atrous(rgb, res["albedo"], res["normal"], res["depth"], res["alpha"], iters=iters)
+        rgb = atrous(rgb, res["albedo"], res["normal"], res["depth"], res["alpha"], iters=iters, s_a=albedo_edge)
     disp = tonemap(rgb, exposure, contrast)
     a = np.clip(res["alpha"], 0, 1)[..., None]
     g = hex_rgb(ground)

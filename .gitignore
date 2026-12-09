@@ -10,3 +10,4 @@ results/
 *.egg-info/
 build/
 __pycache__/
+rust/phlasma-verify/target/

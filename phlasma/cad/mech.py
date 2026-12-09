@@ -147,7 +147,7 @@ class Joint:
         return translate_along(self.axis, q)
 
 
-def _tess(shape, tol=0.02, ang=0.1):
+def _tess(shape, tol=0.02, ang=0.1):  # tol/ang per part: thin or huge skins can ask for coarser meshes via add(..., tol=, ang=)
     import trimesh
     V, F = shape.tessellate(tol, ang)
     V = np.array([(v.X, v.Y, v.Z) for v in V], float)
@@ -171,7 +171,7 @@ class Mech:
         }
 
     # ------------------------------------------------------------ building
-    def add(self, name, shape=None, mesh=None, step=None, stl=None, **kw):
+    def add(self, name, shape=None, mesh=None, step=None, stl=None, tol=None, ang=None, **kw):
         import trimesh
         if name in self.parts:
             raise ValueError(f"part {name} exists")
@@ -179,7 +179,7 @@ class Mech:
             from build123d import import_step
             shape = import_step(step)
         if shape is not None:
-            mesh = _tess(shape)
+            mesh = _tess(shape, tol or 0.02, ang or 0.1)
         elif stl:
             mesh = trimesh.load(stl, force="mesh")
         if mesh is None:
@@ -306,10 +306,18 @@ class Mech:
     def _meas(self, a, b, W, search):
         """(overlap volume mm3, smallest gap mm) of two parts at the pose W. gap is 0 when they overlap."""
         import manifold3d as mf
+        # overlap volume and gap depend only on how b sits relative to a, so a sweep that comes back to a pose it has
+        # already measured (every run starts at home, mirrored legs repeat) reuses the answer: over half of all pair
+        # measurements in the WAYFARER judge, and the sweep was three quarters of the TERN judge's time
+        cache = self.__dict__.setdefault("_meas_cache", {})
+        key = (a, b, search, np.round(np.linalg.inv(W[a]) @ W[b], 9).tobytes())
+        if key in cache:
+            return cache[key]
         ma = self.parts[a].manifold().transform(W[a][:3, :4])
         mb = self.parts[b].manifold().transform(W[b][:3, :4])
         vol = float((ma ^ mb).volume())
         gap = 0.0 if vol > 0 else float(ma.min_gap(mb, search))
+        cache[key] = (vol, gap)
         return vol, gap
 
     def interference(self, q=None, pairs=None, search=5.0, moving_only=False):
@@ -504,6 +512,12 @@ class Mech:
         return {"pass": bool(ok and not unver), "parts": out, "unverified": unver,
                 "note": "verified means a person checked the part number, size and price at the vendor"}
 
+    def check_constraints(self):
+        """joints are part of every assembly: more than one part and no joints (or a part nothing constrains) fails"""
+        from . import nx
+        js = [{"name": j.name, "kind": j.kind, "parent": j.parent, "child": j.child} for j in self.joints.values()]
+        return nx.check_constraints(list(self.parts), js, getattr(self, "mates", []))
+
     def check_functions(self):
         out, ok = {}, True
         for name, fn in self.functions:
@@ -519,6 +533,8 @@ class Mech:
         """run everything. report['ready'] is True only if every check passes."""
         t0 = time.time()
         rep = {"name": self.name, "parts": len(self.parts), "joints": len(self.joints), "checks": {}}
+        rep["checks"]["constraints"] = self.check_constraints()
+        log("constraints", ok=rep["checks"]["constraints"]["pass"])
         rep["checks"]["mobility"] = self.check_mobility()
         log("mobility", ok=rep["checks"]["mobility"]["pass"])
         sw = self.sweep(n=n, log=lambda *a, **k: log(*a, **k))
