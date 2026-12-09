@@ -145,3 +145,20 @@ def test_mate_catches_an_unconnected_drive():
     m.joints.clear()
     m.fixed("j", "a", "b", origin=T(10, 0, 0))
     assert m.check_mates()["pass"]
+
+
+class _NoStore(dict):
+    def __setitem__(self, k, v):
+        pass
+
+
+def test_pair_measurement_cache_gives_the_same_numbers():
+    """a repeated relative pose is answered from the cache; the sweep result must not change because of it"""
+    quiet = lambda *a, **k: None
+    cached = arm_machine(wall_at=(0, 30, 8))
+    r1 = cached.sweep(n=48, log=quiet)
+    uncached = arm_machine(wall_at=(0, 30, 8))
+    uncached._meas_cache = _NoStore()
+    r2 = uncached.sweep(n=48, log=quiet)
+    assert r1 == r2
+    assert 0 < len(cached._meas_cache)

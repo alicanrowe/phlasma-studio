@@ -16,6 +16,8 @@ job: {"design": {"name", "revision", "date"}, "requirements": [{"id", "text", "s
 verify kinds: {"kind": "drive", "drive": {...as judge.drive_judge}}                       -> verified_simulated
               {"kind": "plate", "plate": {...as judge.judge plates}}                      -> verified_simulated
               {"kind": "imported", "value": x, "limit": y, "op": "<=" | ">=", "unit": "", "from": "file or solver"}  -> verified_imported / failed
+                  optional: "this_run": true (worked out by the judge in the run that made this record), "method", "assumes"
+a requirement may also carry "plain": the same thing as an everyday question, used by the report's summary page
               {"kind": "none", "why": "..."}                                              -> unverified
 """
 import hashlib
@@ -62,6 +64,8 @@ def build(job, base=".", calib=None):
     for r in job["requirements"]:
         v = r.get("verify", {"kind": "none", "why": "no check linked"})
         rec = dict(id=r["id"], text=r["text"], source=r.get("source"), check=v["kind"])
+        if r.get("plain"):
+            rec["plain"] = r["plain"]            # the same requirement as an everyday question, for the summary page
         if v["kind"] == "drive":
             j = J.drive_judge(v["drive"], c, extra_uncertainty=v["drive"].get("extra_uncertainty", 0.0))
             rec.update(status="verified_simulated" if j["pass_"] else "failed", method=f"drive_judge ({j['mode']})", result=j,
@@ -78,8 +82,10 @@ def build(job, base=".", calib=None):
                        safety=dict(p_pass=j["p_pass"], margin_median=j["margin_median"]))
         elif v["kind"] == "imported":
             ok = v["value"] <= v["limit"] if v["op"] == "<=" else v["value"] >= v["limit"]
-            rec.update(status="verified_imported" if ok else "failed", method="imported number, not re-run here",
-                       result=dict(value=v["value"], limit=v["limit"], op=v["op"], unit=v.get("unit", ""), **{"from": v["from"]}),
+            # a number the mechanism judge worked out in this same run carries its own method and assumptions in plain words
+            rec.update(status="verified_imported" if ok else "failed", method=v.get("method") or "imported number, not re-run here",
+                       result=dict(value=v["value"], limit=v["limit"], op=v["op"], unit=v.get("unit", ""), **{"from": v["from"]},
+                                   **({"this_run": True} if v.get("this_run") else {}), **({"assumes": v["assumes"]} if v.get("assumes") else {})),
                        safety=dict(margin=(round(v["limit"] / v["value"] if v["op"] == "<=" else v["value"] / v["limit"], 3) if v["value"] and v["limit"] else None)))
         else:
             rec.update(status="unverified", method=None, result=dict(why=v.get("why", "no check linked")))

@@ -317,7 +317,10 @@ def vehicle(job, out, log, **opts):
     nx_ok = bool(chk.get("pass"))
     rows = mod.evidence_requirements(req, p, rep)
     rows.append({"id": f"R{len(rows) + 1}", "text": "The STEP AP242 assembly re-reads cleanly for hand-off to NX (syntax, units, names, solids, placements, constraints, round trip)",
-                 "source": "PHLASMA hand-off rule", "verify": {"kind": "imported", "value": 1.0 if nx_ok else 0.0, "limit": 1.0, "op": ">=", "unit": "pass", "from": "design/nx_check.json (this run)"}})
+                 "source": "PHLASMA hand-off rule", "plain": "Does the CAD file open cleanly in other CAD software?",
+                 "verify": {"kind": "imported", "value": 1.0 if nx_ok else 0.0, "limit": 1.0, "op": ">=", "unit": "pass", "from": "design/nx_check.json (this run)", "this_run": True,
+                            "method": "The STEP file is written, read back and compared part by part: syntax, units, names, solids, placements, constraints",
+                            "assumes": "checked with the open CAD kernel, not opened in NX itself"}})
     files = [f for f in ("design.json", "mech_report.json", f"{m.name}.step", f"{m.name}.nx.json", "nx_check.json") if os.path.exists(os.path.join(work, f))]
     ej = {"design": {"name": m.name, "revision": job.get("revision", "r1"), "date": _t.strftime("%Y-%m-%d"),
                      "note": "generated from one sentence; nothing built or bench tested; nothing ordered", "sentence": job["sentence"]},
@@ -331,7 +334,8 @@ def vehicle(job, out, log, **opts):
     s1 = run_verb("assure", "seal", Av.seal, {"record": rp, "signer": job.get("signer", "phlasma"), "_dir": out}, os.path.join(out, "seal"), echo=False)
     sealed = os.path.join(out, "seal", "sealed_record.json")
     v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
-    r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
+    r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out, **({"image": job["image"]} if job.get("image") else {})},
+                  os.path.join(out, "report"), echo=False)
     return {"outputs": {"step": step, "sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "design": os.path.join(work, "design.json")},
             "checks": {"judge": {"pass": not [k for k in rep["failed"] if k != "purchasable"], "failed": rep["failed"],
                                  "note": "purchasable stays open until a person checks each bought part at its vendor"},

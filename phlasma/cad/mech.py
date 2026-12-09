@@ -306,10 +306,18 @@ class Mech:
     def _meas(self, a, b, W, search):
         """(overlap volume mm3, smallest gap mm) of two parts at the pose W. gap is 0 when they overlap."""
         import manifold3d as mf
+        # overlap volume and gap depend only on how b sits relative to a, so a sweep that comes back to a pose it has
+        # already measured (every run starts at home, mirrored legs repeat) reuses the answer: over half of all pair
+        # measurements in the WAYFARER judge, and the sweep was three quarters of the TERN judge's time
+        cache = self.__dict__.setdefault("_meas_cache", {})
+        key = (a, b, search, np.round(np.linalg.inv(W[a]) @ W[b], 9).tobytes())
+        if key in cache:
+            return cache[key]
         ma = self.parts[a].manifold().transform(W[a][:3, :4])
         mb = self.parts[b].manifold().transform(W[b][:3, :4])
         vol = float((ma ^ mb).volume())
         gap = 0.0 if vol > 0 else float(ma.min_gap(mb, search))
+        cache[key] = (vol, gap)
         return vol, gap
 
     def interference(self, q=None, pairs=None, search=5.0, moving_only=False):
@@ -494,7 +502,7 @@ class Mech:
         for n, p in self.parts.items():
             if p.role != "bought":
                 continue
-            miss = [k for k in ("mpn", "vendor", "price_usd") if not p.bom.get(k)]
+            miss = [k for k in ("mpn", "vendor", "price_usd") if p.bom.get(k) in (None, "")]      # a zero price is a price (sold with another part)
             res = {"missing": miss, "bom": p.bom}
             if miss:
                 ok = False

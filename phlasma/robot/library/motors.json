@@ -1,0 +1,319 @@
+{
+ "parts": [
+  {
+   "id": "stepper-n17-0.45",
+   "kind": "motor",
+   "name": "stepper, frame 42.3 mm, 0.45 N m class",
+   "mass_kg": 0.28,
+   "price_usd": 14,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      0.45
+     ],
+     [
+      200,
+      0.42
+     ],
+     [
+      600,
+      0.3
+     ],
+     [
+      1000,
+      0.2
+     ],
+     [
+      1500,
+      0.12
+     ]
+    ],
+    "frame_mm": 42.3,
+    "bolt_pitch_mm": 31,
+    "pilot_d_mm": 22,
+    "shaft_d_mm": 5,
+    "length_mm": 40,
+    "rated_current_a": 1.5,
+    "voltage_v": 24,
+    "rotor_inertia_kgcm2": 0.057,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n17-0.65",
+   "kind": "motor",
+   "name": "stepper, frame 42.3 mm, 0.65 N m class",
+   "mass_kg": 0.36,
+   "price_usd": 17,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      0.65
+     ],
+     [
+      200,
+      0.6
+     ],
+     [
+      600,
+      0.44
+     ],
+     [
+      1000,
+      0.3
+     ],
+     [
+      1500,
+      0.18
+     ]
+    ],
+    "frame_mm": 42.3,
+    "bolt_pitch_mm": 31,
+    "pilot_d_mm": 22,
+    "shaft_d_mm": 5,
+    "length_mm": 48,
+    "rated_current_a": 1.7,
+    "voltage_v": 24,
+    "rotor_inertia_kgcm2": 0.082,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n23-1.2",
+   "kind": "motor",
+   "name": "stepper, frame 56.4 mm, 1.2 N m class",
+   "mass_kg": 0.7,
+   "price_usd": 26,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      1.2
+     ],
+     [
+      300,
+      1.1
+     ],
+     [
+      600,
+      0.85
+     ],
+     [
+      1000,
+      0.58
+     ],
+     [
+      1500,
+      0.35
+     ]
+    ],
+    "frame_mm": 56.4,
+    "bolt_pitch_mm": 47.14,
+    "pilot_d_mm": 38.1,
+    "shaft_d_mm": 6.35,
+    "length_mm": 56,
+    "rated_current_a": 3.0,
+    "voltage_v": 36,
+    "rotor_inertia_kgcm2": 0.3,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n23-2.0",
+   "kind": "motor",
+   "name": "stepper, frame 56.4 mm, 2.0 N m class",
+   "mass_kg": 1.1,
+   "price_usd": 36,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      2.0
+     ],
+     [
+      300,
+      1.85
+     ],
+     [
+      600,
+      1.45
+     ],
+     [
+      1000,
+      0.95
+     ],
+     [
+      1500,
+      0.55
+     ]
+    ],
+    "frame_mm": 56.4,
+    "bolt_pitch_mm": 47.14,
+    "pilot_d_mm": 38.1,
+    "shaft_d_mm": 8,
+    "length_mm": 76,
+    "rated_current_a": 4.2,
+    "voltage_v": 36,
+    "rotor_inertia_kgcm2": 0.48,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n23-3.0",
+   "kind": "motor",
+   "name": "stepper, frame 56.4 mm, 3.0 N m class",
+   "mass_kg": 1.75,
+   "price_usd": 52,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      3.0
+     ],
+     [
+      300,
+      2.8
+     ],
+     [
+      600,
+      2.3
+     ],
+     [
+      1000,
+      1.5
+     ],
+     [
+      1500,
+      0.9
+     ]
+    ],
+    "frame_mm": 56.4,
+    "bolt_pitch_mm": 47.14,
+    "pilot_d_mm": 38.1,
+    "shaft_d_mm": 8,
+    "length_mm": 112,
+    "rated_current_a": 4.2,
+    "voltage_v": 48,
+    "rotor_inertia_kgcm2": 0.8,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n23-2.0-closedloop",
+   "kind": "motor",
+   "name": "closed-loop stepper, frame 56.4 mm, 2.0 N m class",
+   "mass_kg": 1.25,
+   "price_usd": 95,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": true,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      2.0
+     ],
+     [
+      300,
+      1.95
+     ],
+     [
+      600,
+      1.7
+     ],
+     [
+      1000,
+      1.3
+     ],
+     [
+      1500,
+      0.9
+     ]
+    ],
+    "frame_mm": 56.4,
+    "bolt_pitch_mm": 47.14,
+    "pilot_d_mm": 38.1,
+    "shaft_d_mm": 8,
+    "length_mm": 82,
+    "rated_current_a": 4.2,
+    "voltage_v": 48,
+    "rotor_inertia_kgcm2": 0.52,
+    "efficiency": 0.55
+   }
+  },
+  {
+   "id": "stepper-n34-6.0",
+   "kind": "motor",
+   "name": "stepper, frame 86 mm, 6.0 N m class",
+   "mass_kg": 3.4,
+   "price_usd": 95,
+   "vendor": null,
+   "source": "class-typical figures from published datasheets of common stepper frames; not tied to one vendor SKU, confirm at the vendor before ordering",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "stepper",
+    "closed_loop": false,
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      6.0
+     ],
+     [
+      300,
+      5.6
+     ],
+     [
+      600,
+      4.6
+     ],
+     [
+      1000,
+      3.2
+     ],
+     [
+      1500,
+      1.9
+     ]
+    ],
+    "frame_mm": 86,
+    "bolt_pitch_mm": 69.6,
+    "pilot_d_mm": 73,
+    "shaft_d_mm": 14,
+    "length_mm": 98,
+    "rated_current_a": 6.0,
+    "voltage_v": 60,
+    "rotor_inertia_kgcm2": 2.9,
+    "efficiency": 0.55
+   }
+  }
+ ]
+}
