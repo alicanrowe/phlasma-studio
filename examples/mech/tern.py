@@ -546,7 +546,8 @@ def build(p=None, hi=True):
         from phlasma.cad import fea
         tot, _ = mass_cg(mm)
         hung, _ = mass_cg(mm, names=[n for n in mm.parts if n[-2:] in ("FR", "AR")])
-        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1])
+        # spanwise elements follow the span (about 32 mm each), so a longer wing is not meshed more coarsely than a short one
+        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1], n_y=max(28, math.ceil(p["semi"] / 32.0)))
         return r["margin"] >= 1.0 and r["converged"], {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
     m.expect("fea_wing_spar", fea_spar)
 
@@ -633,10 +634,20 @@ def build(p=None, hi=True):
         r["trim"]["ruddervator_deg"] = (r["trim"]["tail_incidence_deg"] - TAIL_INC) / r["trim"]["flap_effectiveness_assumed"]
         sm, stall_v, rv = r["lattice"]["static_margin_with_hull_mac"], r["buildup"]["stall_ms"], r["trim"]["ruddervator_deg"]
         rules = {"lattice_static_margin_at_least": AERO_SM_MIN, "stall_below_ms": p.get("stall_ms", 21.0), "trim_ruddervator_within_deg": AERO_RV_MAX}
-        # stable and stalling below transition gate the check; trim authority is reported beside them (advisory): the hand rules
-        # leave the centre of mass where the hand margin is wanted, and an independent solver can say that is too far forward
-        ok = sm >= AERO_SM_MIN and stall_v <= rules["stall_below_ms"]
-        r["trim"]["within_authority"] = bool(r["trim"]["found"] and abs(rv) <= AERO_RV_MAX)
+        # the four ducts stand in the cruise flow ahead of and behind the centre of mass. Their normal force is bracketed, not
+        # solved (flat panels pull the neutral point furthest forward, cylinders least); the design must stay stable at the
+        # forward end of the bracket
+        ducts = [(x + p["wing_dx"], y, z, r_out, duct_len) for x, y, z in spots.values()]
+        de = aero.duct_effect(secs, st, fus_rows(ks), ducts, cg, p["wing_dx"], (20.0 * ks, Zb(36.0)), AERO_CRUISE_MS)
+        sm_ducts = de["with_ducts_panel_model"]["static_margin_mac"]
+        r["ducts"] = de
+        rules["static_margin_with_ducts_at_least"] = AERO_SM_MIN
+        # the lattice's trim counts as found when its lift is within 2 % and its pitching moment is nil to 0.01
+        tr = r["trim"]
+        solved = abs(tr["CL"] - tr["CL_target"]) <= 0.02 * tr["CL_target"] and abs(tr["residual_pitching_moment"]) <= 0.01
+        tr["within_authority"] = bool(solved and abs(rv) <= AERO_RV_MAX)
+        # stable (with and without the ducts counted), stalling below transition, and trimmed inside the ruddervator limit
+        ok = sm >= AERO_SM_MIN and sm_ducts >= AERO_SM_MIN and stall_v <= rules["stall_below_ms"] and tr["within_authority"]
         return ok, {**r, "rules": rules, "validation": aero.validation_record()}
     m.expect("aero_cross_check", aero_cross)
 
@@ -742,7 +753,11 @@ HOW = {
     'Take-off mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),
     'Hover thrust is at least': ('Can it lift itself?', "The four fans' design thrust divided by the total weight", "each fan's thrust is checked against its motor separately"),
     'In hover the centre': ('Does it hover level?', 'Distance between the centre of mass and the middle of the four fans', 'part masses as in the mass sum'),
-    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas) against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas), moved aft by 0.10 chords to match the independent solver, against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'An independent vortex-lattice': ('Does a second, independent method agree it is stable?', 'A vortex-lattice solve of the wing and V tail (AeroSandbox), with the hull effect from a build-up method', 'no ducts, forks or gear in this number; the solver is checked on textbook cases, not on this aircraft'),
+    'An independent build-up': ('Does a second method agree the wing can carry it?', 'Stall speed from a build-up with section data for the wing profile', 'clean airframe; no wind-tunnel data'),
+    'It stays stable when the four ducts': ('Is it still stable with the fan ducts in the airflow?', 'The same lattice with each duct added as a flat lifting panel, the least favourable way to count them', 'a real duct is a ring, not a panel; no thrust or inflow effects'),
+    'It trims in level flight': ('Can it fly level without holding the tail surfaces hard over?', 'The lattice solves the tail angle for level flight; the tail is built near that angle and the surfaces make up the rest', 'the surface effectiveness is a thin-airfoil estimate; trim is solved without the hull or ducts'),
     'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
     'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
@@ -802,9 +817,10 @@ def evidence_requirements(req, p, rep):
                 "independent solver, not the hand rules", ac["lattice"]["static_margin_with_hull_mac"], ac["rules"]["lattice_static_margin_at_least"], ">=", "MAC"),
             imp("An independent build-up with section polars puts the stall below the transition speed (CL max from the viscous sweep, not an assumed 1.25)",
                 "independent solver, not the hand rules", ac["buildup"]["stall_ms"], ac["rules"]["stall_below_ms"], "<=", "m/s"),
-            none(f"It trims in level flight at {ac['speed_ms']:g} m/s with the ruddervators inside {ac['rules']['trim_ruddervator_within_deg']:g} degrees (advisory)",
-                 f"the lattice needs {ac['trim']['ruddervator_deg']:+.1f} degrees of ruddervator at this centre of mass ({'inside' if ac['trim']['within_authority'] else 'outside'} the advisory limit); "
-                 f"its margin is {ac['lattice']['static_margin_with_hull_mac']:.2f} of the mean chord against the hand rules' {ac['against_hand_rules']['static_margin_mac']['hand']:.2f}, so the hand rules may leave the centre of mass further forward than needed"),
+            imp("It stays stable when the four ducts are counted at the most unfavourable end of their bracket (each duct as a flat lifting panel)",
+                "independent solver, not the hand rules", ac["ducts"]["with_ducts_panel_model"]["static_margin_mac"], ac["rules"]["static_margin_with_ducts_at_least"], ">=", "MAC"),
+            imp(f"It trims in level flight at {ac['speed_ms']:g} m/s with the ruddervators inside {ac['rules']['trim_ruddervator_within_deg']:g} degrees (the tail is set at {ac['trim']['tail_set_at_deg']:g} degrees)",
+                "independent solver, not the hand rules", abs(ac["trim"]["ruddervator_deg"]), ac["rules"]["trim_ruddervator_within_deg"], "<=", "deg"),
             none("The solver's lift and drag match a wind-tunnel or flight measurement", "the solver is validated on published textbook and section-data cases (" + str(len(ac["validation"].get("cases", []))) + " cases), not on this aircraft; the ducts, forks and gear are not in its geometry"),
         ]
     rows += [

@@ -151,6 +151,14 @@ def trim(make, v, mass_kg, flap_chord_fraction=0.34, viscous_factor=0.8):
     sol = least_squares(resid, x0, bounds=([-5.0, -30.0], [14.0, 30.0]), xtol=1e-6, ftol=1e-8, diff_step=1e-2, max_nfev=40)
     alpha, inc = sol.x
     rt = run(float(alpha), float(inc))
+    # the lattice is close to linear in both unknowns: if the bounded search stopped short, finish with Newton steps on the
+    # gradients already in hand
+    for _ in range(6):
+        e = np.array([float(rt["CL"]) - cl_t, float(rt["Cm"])])
+        if abs(e[0]) < 0.002 and abs(e[1]) < 0.002:
+            break
+        alpha, inc = np.clip(np.array([alpha, inc]) - np.linalg.solve(A, e), [-5.0, -30.0], [14.0, 30.0])
+        rt = run(float(alpha), float(inc))
     found = abs(float(rt["CL"]) - cl_t) < 0.005 and abs(float(rt["Cm"])) < 0.005
     th = math.acos(2 * (1 - flap_chord_fraction) - 1)
     tau = viscous_factor * (1 - (th - math.sin(th)) / math.pi)
