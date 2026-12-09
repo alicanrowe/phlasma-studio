@@ -52,7 +52,7 @@ def _naca4_airfoil(asb, camber, pos, thick, n=40):
 
 # ------------------------------------------------------------------------------------------------ the airplane
 def build_airplane(wing_secs, tail_panels, fus_rows=None, wing_dx=0.0, cg_mm=(0.0, 0.0, 0.0), tail_root=(0.0, 0.0), tail_dihedral_deg=38.0,
-                   tail_incidence_deg=0.0, carryover=False, name="aircraft"):
+                   tail_incidence_deg=0.0, carryover=False, ducts=None, duct_model="panel", name="aircraft"):
     """wing_secs: [dict(y, x_le, chord, z, thick, camber, twist)] root to tip, one half, vehicle axes, mm.
     tail_panels: [(along the panel mm, x of the leading edge mm, chord mm, thickness ratio)] one V-tail half.
     tail_root: (y, z) of the panel's origin. fus_rows: [(x, half width, height above chine, depth below chine, z of chine)].
@@ -80,8 +80,21 @@ def build_airplane(wing_secs, tail_panels, fus_rows=None, wing_dx=0.0, cg_mm=(0.
         xs_ = [asb.FuselageXSec(xyz_c=[-x / 1e3, 0.0, zc / 1e3], radius=max(math.sqrt(max(hw, 0.5) * (up + dn + 1.0) / 2.0), 1.0) / 1e3)
                for x, hw, up, dn, zc in sorted(fus_rows, key=lambda r: -r[0])]
         fus = [asb.Fuselage(name="hull", xsecs=xs_)]
+    # tilt ducts at cruise (axis along the flow): ducts = [(x, y, z, outer radius, length)] mm. A duct is a short ring wing. "panel": its
+    # horizontal projection as a flat panel of span 2 r and chord = length in the lattice (a lower estimate of a ring wing's normal force);
+    # "body": a cylinder of that radius and length in the build-up (slender-body normal force, a lower estimate still for a short ring).
+    extra_w, extra_f = [], []
+    for k_, (dx_, dy_, dz_, r_, l_) in enumerate(ducts or []):
+        if duct_model == "panel":
+            fl = _naca4_airfoil(asb, 0.0, 0.0, 0.08)
+            extra_w.append(asb.Wing(name=f"duct{k_}", symmetric=False, xsecs=[
+                asb.WingXSec(xyz_le=[-(dx_ + l_ / 2) / 1e3, (dy_ - r_) / 1e3, dz_ / 1e3], chord=l_ / 1e3, airfoil=fl),
+                asb.WingXSec(xyz_le=[-(dx_ + l_ / 2) / 1e3, (dy_ + r_) / 1e3, dz_ / 1e3], chord=l_ / 1e3, airfoil=fl)]))
+        else:
+            extra_f.append(asb.Fuselage(name=f"duct{k_}", xsecs=[asb.FuselageXSec(xyz_c=[-(dx_ + l_ / 2) / 1e3, dy_ / 1e3, dz_ / 1e3], radius=r_ / 1e3),
+                                                                 asb.FuselageXSec(xyz_c=[-(dx_ - l_ / 2) / 1e3, dy_ / 1e3, dz_ / 1e3], radius=r_ / 1e3)]))
     ref = wing.area()
-    return asb.Airplane(name=name, wings=[wing, tail], fuselages=fus, xyz_ref=[-cg_mm[0] / 1e3, 0.0, cg_mm[2] / 1e3],
+    return asb.Airplane(name=name, wings=[wing, tail] + extra_w, fuselages=fus + extra_f, xyz_ref=[-cg_mm[0] / 1e3, 0.0, cg_mm[2] / 1e3],
                         s_ref=ref, c_ref=wing.mean_aerodynamic_chord(), b_ref=wing.span())
 
 
@@ -319,3 +332,39 @@ if __name__ == "__main__":
     json.dump(r, open(os.path.join(os.path.dirname(__file__), "aero_validation.json"), "w"), indent=1)
     for c in r["cases"]:
         print(("PASS " if c["pass"] else "FAIL "), c["name"], "published", c["published"], "solver", c["solver"], f"({c['error_pct']:+.1f} %, limit {c['limit_pct']} %)")
+
+
+def duct_effect(wing_secs, tail_panels, fus_rows, ducts, cg_mm, wing_dx=0.0, tail_root=(0.0, 0.0), v_ms=24.0):
+    """neutral point of the aircraft without and with the tilt ducts standing in the cruise flow, as a band: the lattice with each duct
+    as a flat panel of its span and length (panel), and the build-up with each duct as a cylinder (body). Hull effect included in all.
+    Vehicle axes, mm. Positive margin = neutral point aft of the centre of mass."""
+    asb, _ = _asb()
+    import numpy as np
+
+    def margin_lattice(ducts_, model):
+        ap = build_airplane(wing_secs, tail_panels, None, wing_dx, cg_mm, tail_root, ducts=ducts_, duct_model=model)
+        return neutral_point(ap, v_ms)
+
+    def cma_cla(ap):
+        r = [asb.AeroBuildup(airplane=ap, op_point=asb.OperatingPoint(velocity=v_ms, alpha=al_, atmosphere=asb.Atmosphere(altitude=0))).run() for al_ in (1.5, 2.5)]
+        dr = math.radians(1.0)
+        return float(np.ravel((r[1]["Cm"] - r[0]["Cm"]) / dr)[0]), float(np.ravel((r[1]["CL"] - r[0]["CL"]) / dr)[0])
+    base = margin_lattice(None, "panel")
+    hull_a = build_airplane(wing_secs, tail_panels, fus_rows, wing_dx, cg_mm, tail_root)
+    hull_s = build_airplane(wing_secs, tail_panels, None, wing_dx, cg_mm, tail_root)
+    mac = base["mac_mm"] / 1e3
+    cf, lf = cma_cla(hull_a)
+    cs, ls = cma_cla(hull_s)
+    hull = (-cf / lf) - (-cs / ls)
+    pan = margin_lattice(ducts, "panel")
+    body = build_airplane(wing_secs, tail_panels, fus_rows, wing_dx, cg_mm, tail_root, ducts=ducts, duct_model="body")
+    cb, lb = cma_cla(body)
+    body_shift = (-cb / lb) - (-cf / lf)                                    # what the cylinders add on top of wing, tail and hull
+    x_np = lambda h: round(-(-cg_mm[0] / 1e3 + h * mac) * 1e3, 1)
+    h0 = base["static_margin"] + hull
+    h_pan = pan["static_margin"] + hull
+    h_body = h0 + body_shift
+    return {"without_ducts": {"static_margin_mac": round(h0, 3), "neutral_point_x_mm": x_np(h0)},
+            "with_ducts_panel_model": {"static_margin_mac": round(h_pan, 3), "neutral_point_x_mm": x_np(h_pan)},
+            "with_ducts_cylinder_model": {"static_margin_mac": round(h_body, 3), "neutral_point_x_mm": x_np(h_body)},
+            "mac_mm": round(mac * 1e3, 1), "assumed": "ring-wing normal force of a short duct is bracketed, not solved; no inflow or thrust effects"}
