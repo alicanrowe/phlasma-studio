@@ -93,6 +93,14 @@ R_IN, DUCT_LEN = 105.0, 135.0
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
 PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
 BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
+NP_AFT_MAC = 0.10                                       # the handbook neutral point sits at least this far (in mean chords) ahead of the most
+                                                        # forward independent estimate (lattice with hull, ducts as flat panels) at 15, 20
+                                                        # and 25 kg, so the design rule moves it aft by that much; pinned by tests/test_aero.py
+TAIL_INC = -6.0                                         # deg, the V tail is set leading edge down by this much, so the ruddervators sit near
+                                                        # neutral in slow cruise instead of holding the nose up (the lattice trim asks for it)
+AERO_CRUISE_MS = 24.0                                  # speed the independent solvers trim the aircraft at
+AERO_SM_MIN = 0.03                                      # the lattice's own static margin (with the hull's effect) must stay at least this positive
+AERO_RV_MAX = 15.0                                      # ruddervator deflection to trim in cruise, deg: well inside a 25 deg travel
 LANDING_G = 3.0                                         # a hard vertical landing, taken on the two main wheels
 GEAR_WALL = 2.0                                         # mm, wall of the main leaf and of the nose strut piston
 SPAR_CAP = (25.0, 1.2)                                  # mm, width and thickness of each carbon spar cap at the wing root
@@ -256,7 +264,8 @@ def build(p=None, hi=True):
         # the fuselage pulls the neutral point forward (Raymer's fit to Gilruth: 0.02 per degree for a wing near mid length)
         wf, lf = 2 * max(r[1] for r in fus_rows(ks)), FUS[0][0] - FUS[-1][0]
         d_fus = 0.02 * 57.3 * wf ** 2 * lf / (mac * area) / a_w
-        return {"np_x": ac_w - (d_tail - d_fus) * mac, "mac": mac, "ac_w": ac_w, "vol": vol, "d_tail": d_tail, "d_fus": d_fus, "downwash": downwash}
+        hand = ac_w - (d_tail - d_fus) * mac
+        return {"np_x": hand - NP_AFT_MAC * mac, "np_hand_x": hand, "mac": mac, "ac_w": ac_w, "vol": vol, "d_tail": d_tail, "d_fus": d_fus, "downwash": downwash}
     # each half is lofted in place (a mirrored copy of a lofted solid drifts in volume through STEP)
     wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
     wR = wings[1]
@@ -367,7 +376,11 @@ def build(p=None, hi=True):
         sd = V3(0, side * math.sin(a), math.cos(a))
         td = V3(0, side * math.cos(a), -math.sin(a))
         base = V3(0, side * 20 * ks, Zb(36))
-        panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(-1, 0, 0), thick_dir=td, chord=ch, thick=th) for s, xl, ch, th in st])
+        ti = math.radians(TAIL_INC)
+        cdir = V3(-math.cos(ti), 0, -math.sin(ti))        # leading edge down for a negative incidence, each section turned about its own leading edge
+        tdn = V3(math.sin(a) * math.sin(ti), side * math.cos(a) * math.cos(ti), -math.sin(a) * math.cos(ti))   # across the section, square to the chord and the panel
+        tdn = tdn * (1.0 / math.sqrt(tdn.X ** 2 + tdn.Y ** 2 + tdn.Z ** 2))
+        panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(cdir.X, cdir.Y, cdir.Z), thick_dir=tdn, chord=ch, thick=th) for s, xl, ch, th in st])
         b0, sdn = np.array([0, side * 20 * ks, Zb(36.0)]), np.array([0, side * math.sin(a), math.cos(a)])
         along = lambda V, N, b0=b0, sdn=sdn: (V - b0) @ sdn
         hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [st[1][0], st[2][0]], [st[1][1] - 0.66 * st[1][2], st[2][1] - 0.66 * st[2][2]])
@@ -533,7 +546,8 @@ def build(p=None, hi=True):
         from phlasma.cad import fea
         tot, _ = mass_cg(mm)
         hung, _ = mass_cg(mm, names=[n for n in mm.parts if n[-2:] in ("FR", "AR")])
-        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1])
+        # spanwise elements follow the span (about 32 mm each), so a longer wing is not meshed more coarsely than a short one
+        r = fea.wing_spar(secs, p["semi"], tot, hung, 0.56 * p["semi"], SPAR_CAP[0], SPAR_CAP[1], n_y=max(28, math.ceil(p["semi"] / 32.0)))
         return r["margin"] >= 1.0 and r["converged"], {**r, "mass_hung_on_half_wing_kg": round(hung, 2)}
     m.expect("fea_wing_spar", fea_spar)
 
@@ -561,6 +575,8 @@ def build(p=None, hi=True):
                                                              "need_minutes": need, "pack_kg": p["batt_kg"], "assumed": r["assumed"]}
     m.expect("hover_endurance", endurance)
 
+    hand_cruise = {}
+
     def mission(mm):
         from phlasma.cad import propulsion
         tot, _ = mass_cg(mm)
@@ -573,6 +589,7 @@ def build(p=None, hi=True):
         rings = [(float(pt.mesh.area) * 1e-6, duct_len * 1e-3) for n, pt in mm.parts.items() if n.startswith("duct")]
         v = p.get("cruise_ms", 22.0)
         cr = propulsion.cruise(tot, v, area, 2 * p["semi"] * 1e-3, surf, body, rings)
+        hand_cruise.update(cr)
         hp = fans(mm)[1]["conservative"]["hover_power_w"]
         ms = propulsion.mission(4.0, hp, p.get("cruise_min", 20.0), cr["power_w"], p["batt_kg"])
         return ms["margin"] >= 1.0, {"cruise": cr, "hover_allowance_min": 4.0, "cruise_minutes_needed": p.get("cruise_min", 20.0), **ms,
@@ -586,6 +603,7 @@ def build(p=None, hi=True):
         sm = (cg[0] - n["np_x"]) / n["mac"]
         return 0.05 <= sm <= 0.22, {"cg_x_mm": round(float(cg[0]), 1), "ac_x_mm": round(n["np_x"], 1), "mac_mm": round(n["mac"], 1),
                                     "static_margin": round(float(sm), 3), "want": [0.05, 0.22], "wing_ac_x_mm": round(n["ac_w"], 1),
+                                    "handbook_neutral_point_x_mm": round(n["np_hand_x"], 1), "moved_aft_mac": NP_AFT_MAC,
                                     "tail_volume": round(n["vol"], 3), "tail_shift_mac": round(n["d_tail"], 3), "fuselage_shift_mac": round(-n["d_fus"], 3),
                                     "assumed": {"tail_dynamic_pressure_ratio": 0.9, "downwash_gradient": round(n["downwash"], 3), "fuselage_factor_per_deg": 0.02}}
     m.expect("stable_in_cruise", stable)
@@ -598,6 +616,40 @@ def build(p=None, hi=True):
         v = math.sqrt(2 * tot * G / (1.225 * area * cl))
         return v <= p.get("stall_ms", 21.0), {"stall_ms": round(v, 1), "need_below": p.get("stall_ms", 21.0), "wing_area_m2": round(area, 3)}
     m.expect("stall_below_transition", stall)
+
+    def aero_cross(mm):
+        """the same questions the hand rules answer, put to an independent vortex-lattice solve and a build-up with section polars"""
+        from phlasma.cad import aero
+        if not aero.available():
+            return True, {"skipped": "AeroSandbox is not installed (pip install aerosandbox); the hand rules above stand alone"}
+        tot, cg = mass_cg(mm)
+        n = neutral_point(p["wing_dx"])
+        hand = {"np_x_mm": n["np_x"], "static_margin": (cg[0] - n["np_x"]) / n["mac"], "cd_induced": hand_cruise.get("cd_induced"), "lift_to_drag": hand_cruise.get("lift_to_drag")}
+        pts = [(s["y"], s["chord"]) for s in secs]
+        area = 2 * sum((c0 + c1) / 2 * (y1 - y0) for (y0, c0), (y1, c1) in zip(pts, pts[1:])) * 1e-6
+        hand["stall_ms"] = math.sqrt(2 * tot * G / (1.225 * area * 1.25))
+        r = aero.cross_check(secs, st, fus_rows(ks), cg, tot, AERO_CRUISE_MS, p["wing_dx"], (20.0 * ks, Zb(36.0)), hand=hand)
+        # the tail is built at TAIL_INC, so the ruddervators only make up the difference to the incidence the lattice trims at
+        r["trim"]["tail_set_at_deg"] = TAIL_INC
+        r["trim"]["ruddervator_deg"] = (r["trim"]["tail_incidence_deg"] - TAIL_INC) / r["trim"]["flap_effectiveness_assumed"]
+        sm, stall_v, rv = r["lattice"]["static_margin_with_hull_mac"], r["buildup"]["stall_ms"], r["trim"]["ruddervator_deg"]
+        rules = {"lattice_static_margin_at_least": AERO_SM_MIN, "stall_below_ms": p.get("stall_ms", 21.0), "trim_ruddervator_within_deg": AERO_RV_MAX}
+        # the four ducts stand in the cruise flow ahead of and behind the centre of mass. Their normal force is bracketed, not
+        # solved (flat panels pull the neutral point furthest forward, cylinders least); the design must stay stable at the
+        # forward end of the bracket
+        ducts = [(x + p["wing_dx"], y, z, r_out, duct_len) for x, y, z in spots.values()]
+        de = aero.duct_effect(secs, st, fus_rows(ks), ducts, cg, p["wing_dx"], (20.0 * ks, Zb(36.0)), AERO_CRUISE_MS)
+        sm_ducts = de["with_ducts_panel_model"]["static_margin_mac"]
+        r["ducts"] = de
+        rules["static_margin_with_ducts_at_least"] = AERO_SM_MIN
+        # the lattice's trim counts as found when its lift is within 2 % and its pitching moment is nil to 0.01
+        tr = r["trim"]
+        solved = abs(tr["CL"] - tr["CL_target"]) <= 0.02 * tr["CL_target"] and abs(tr["residual_pitching_moment"]) <= 0.01
+        tr["within_authority"] = bool(solved and abs(rv) <= AERO_RV_MAX)
+        # stable (with and without the ducts counted), stalling below transition, and trimmed inside the ruddervator limit
+        ok = sm >= AERO_SM_MIN and sm_ducts >= AERO_SM_MIN and stall_v <= rules["stall_below_ms"] and tr["within_authority"]
+        return ok, {**r, "rules": rules, "validation": aero.validation_record()}
+    m.expect("aero_cross_check", aero_cross)
 
     def tip(mm):
         # legs down: tip-over angle about the line between feet, from the CG height above the ground
@@ -701,7 +753,11 @@ HOW = {
     'Take-off mass': ('Is it light enough?', "Every part's mass in the 3D model added up: skins counted ply by ply from their area, bought parts at the mass of their class", 'skins at 55 % fibre by weight; an allowance for ribs, spars and joints; bought-part masses are class figures, not weighed'),
     'Hover thrust is at least': ('Can it lift itself?', "The four fans' design thrust divided by the total weight", "each fan's thrust is checked against its motor separately"),
     'In hover the centre': ('Does it hover level?', 'Distance between the centre of mass and the middle of the four fans', 'part masses as in the mass sum'),
-    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas) against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'Statically stable': ('Is it stable in forward flight?', 'Neutral point from the wing, V tail and fuselage (Helmbold and Raymer formulas), moved aft by 0.10 chords to match the independent solver, against the centre of mass', 'tail downwash and tail airspeed loss are textbook values; no wind-tunnel data'),
+    'An independent vortex-lattice': ('Does a second, independent method agree it is stable?', 'A vortex-lattice solve of the wing and V tail (AeroSandbox), with the hull effect from a build-up method', 'no ducts, forks or gear in this number; the solver is checked on textbook cases, not on this aircraft'),
+    'An independent build-up': ('Does a second method agree the wing can carry it?', 'Stall speed from a build-up with section data for the wing profile', 'clean airframe; no wind-tunnel data'),
+    'It stays stable when the four ducts': ('Is it still stable with the fan ducts in the airflow?', 'The same lattice with each duct added as a flat lifting panel, the least favourable way to count them', 'a real duct is a ring, not a panel; no thrust or inflow effects'),
+    'It trims in level flight': ('Can it fly level without holding the tail surfaces hard over?', 'The lattice solves the tail angle for level flight; the tail is built near that angle and the surfaces make up the rest', 'the surface effectiveness is a thin-airfoil estimate; trim is solved without the hull or ducts'),
     'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
     'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
@@ -753,6 +809,21 @@ def evidence_requirements(req, p, rep):
         imp("Statically stable in cruise (static margin at least 0.05 of the mean chord)", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][0], ">=", "MAC"),
         imp("Static margin no more than 0.22 of the mean chord, so the tail can still trim it", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][1], "<=", "MAC"),
         imp(f"Wing carries the aircraft below the {req['min_cruise_ms']:g} m/s cruise speed (stall below transition speed)", "sentence", f["stall_below_transition"]["stall_ms"], f["stall_below_transition"]["need_below"], "<=", "m/s"),
+    ]
+    ac = f.get("aero_cross_check", {})
+    if ac and "skipped" not in ac:
+        rows += [
+            imp("An independent vortex-lattice solve (AeroSandbox, validated on published cases) also finds it statically stable in cruise, with the hull's effect counted",
+                "independent solver, not the hand rules", ac["lattice"]["static_margin_with_hull_mac"], ac["rules"]["lattice_static_margin_at_least"], ">=", "MAC"),
+            imp("An independent build-up with section polars puts the stall below the transition speed (CL max from the viscous sweep, not an assumed 1.25)",
+                "independent solver, not the hand rules", ac["buildup"]["stall_ms"], ac["rules"]["stall_below_ms"], "<=", "m/s"),
+            imp("It stays stable when the four ducts are counted at the most unfavourable end of their bracket (each duct as a flat lifting panel)",
+                "independent solver, not the hand rules", ac["ducts"]["with_ducts_panel_model"]["static_margin_mac"], ac["rules"]["static_margin_with_ducts_at_least"], ">=", "MAC"),
+            imp(f"It trims in level flight at {ac['speed_ms']:g} m/s with the ruddervators inside {ac['rules']['trim_ruddervator_within_deg']:g} degrees (the tail is set at {ac['trim']['tail_set_at_deg']:g} degrees)",
+                "independent solver, not the hand rules", abs(ac["trim"]["ruddervator_deg"]), ac["rules"]["trim_ruddervator_within_deg"], "<=", "deg"),
+            none("The solver's lift and drag match a wind-tunnel or flight measurement", "the solver is validated on published textbook and section-data cases (" + str(len(ac["validation"].get("cases", []))) + " cases), not on this aircraft; the ducts, forks and gear are not in its geometry"),
+        ]
+    rows += [
         imp("Stands on its legs without tipping", "PHLASMA ground rule", f["stands_on_legs"]["tip_over_deg"], f["stands_on_legs"]["need_deg"], ">=", "deg"),
         imp(f"Fits a {req['case_m']:g} m transport case", "sentence, or the stated default of 2.4 m when it names no case", f["fits_transport_case"]["span_mm"], f["fits_transport_case"]["case_mm"], "<=", "mm"),
         imp("Legs fold for flight through their whole travel without hitting anything", "sentence", folds, 1.0, ">=", "free fraction of travel"),

@@ -34,6 +34,7 @@ exists yet, the cell says "none yet" and the evidence record lists the matching 
 |---|---|---|---|---|
 | Stall speed | V_s = sqrt(2 W / (rho S C_Lmax)) with C_Lmax = 1.25 (assumed, clean wing) | Anderson, *Introduction to Flight* | none yet | none yet |
 | Static margin in cruise | Neutral point from wing, V tail (plan-view area and span) and fuselage. Lift-curve slopes from the Helmbold equation; tail downwash 2 a_w / (pi AR), capped at 0.6; tail dynamic-pressure ratio 0.9; fuselage destabilising term from Raymer's empirical factor | Helmbold 1942 as given in Raymer ch. 12; Raymer ch. 16 | none yet; a vortex-lattice cross-check is planned | none yet |
+| Centre of mass against the independent solve | The handbook neutral point is moved aft by 0.10 mean chords in the design rule. The judge then asks the lattice for: static margin with the hull, static margin with each duct added as a flat panel (least favourable end of a panel-to-cylinder bracket), and the V-tail incidence for level flight at 24 m/s; ruddervator = (that incidence minus the built incidence of -6 deg) / flap effectiveness (thin-airfoil theory, 34 % chord, times 0.8). Trim is a bounded least-squares solve finished with Newton steps | Katz and Plotkin, *Low-Speed Aerodynamics*; Glauert flap effectiveness | Lattice validated on the cases in the aero section below; the duct bracket and the trim deflection have no published case yet | `tests/test_aero.py` (trim closes) |
 | Hover trim | Distance between the centre of mass and the centroid of the fan axes | statics | arithmetic | none yet |
 
 ## Structure
@@ -125,3 +126,26 @@ check with numbers: peak stress, allowable, margin, tip deflection, the beam-the
 **Known limits.** Linear and static only: no buckling, no fatigue, no composite failure criteria beyond a stress allowable, no skins carried in the wing (conservative), no joints, bolts, fillets, fittings or housings, rigid clamps (slightly conservative at the root). Nothing has been load tested; the record lists that as unverified.
 
 **References.** Hughes, *The Finite Element Method* (Dover 2000). Zienkiewicz and Taylor, *The Finite Element Method*, 6th ed. Irons, "Engineering applications of numerical integration in stiffness methods", AIAA J. 4 (1966). Cowper, "The shear coefficient in Timoshenko's beam theory", J. Appl. Mech. 33 (1966). Timoshenko and Goodier, *Theory of Elasticity*. Schrenk, "A simple approximation method for obtaining the spanwise lift distribution", NACA TM 948 (1940). Gustafsson and McBain, scikit-fem, J. Open Source Software 5 (2020).
+
+## Aerodynamic cross-check (`phlasma/cad/aero.py`)
+
+**What it computes.** For a fixed-wing layout (TERN): lift-curve slope, neutral point, static margin, trim (angle of attack and V-tail incidence for CL = W/qS and Cm = 0 about the centre of mass) at 24 m/s, induced drag, CL max and stall speed. The judge check `aero_cross_check` writes these into the sealed evidence record next to the hand-rule numbers.
+
+**Methods (all open source, MIT).**
+- Vortex-lattice method (AeroSandbox `VortexLatticeMethod`, after Katz and Plotkin, *Low-Speed Aerodynamics*, 2nd ed., ch. 12; horseshoe vortices, flat-wake). Gives the wing-plus-tail neutral point including the wing's downwash on the tail, and the trim.
+- AeroBuildup (AeroSandbox) with NeuralFoil section polars (Sharpe, NeuralFoil, MIT): the fuselage's slender-body effect on the neutral point (with-hull minus without-hull, added to the lattice result), and CL max from the viscous sweep.
+- The lattice has no hinged surfaces, so trim turns the whole V-tail. The equivalent ruddervator deflection is that incidence over a flap effectiveness from thin-airfoil theory (flap 34 % of chord) times 0.8 (DATCOM-style viscous reduction).
+
+**Validation (`python3 -m phlasma.cad.aero`, stored in `aero_validation.json`, pinned by `tests/test_aero.py`).**
+
+| Case | Published reference | Result |
+|---|---|---|
+| Elliptic wing AR 8, lift-curve slope | Prandtl lifting line, 2πAR/(AR+2) | solver 5.0 % low |
+| Elliptic wing AR 8, induced drag | Prandtl, CL²/(πAR) | +0.4 % |
+| Rectangular wing AR 6, lift-curve slope | Helmbold (Raymer, *Aircraft Design*) | solver 7.0 % low |
+| Swept tapered wing AR 6, 30 deg | Raymer eq. 12.6 (DATCOM) | 0.8 % low |
+| NACA 2412 section CL max, Re 3e6 | Abbott and von Doenhoff 1959 | 1.8 % low |
+
+Limits: 8 % on slopes, 5 % on induced drag, 10 % on CL max. I set the 8 % slope limit after seeing the 5 to 7 % gap; the direction is the known one (lifting-surface solutions sit below lifting-line and Helmbold values at moderate aspect ratio), so the solver errs conservative on lift but not necessarily on margin.
+
+**Not validated.** No wind-tunnel dataset of a whole wing-plus-tail configuration is in the repo yet; the cases above are analytic theory and section data. The geometry leaves out the fan ducts, forks, gear and antennas, so the build-up L/D is a ceiling and the lattice NP does not include duct normal-force or inflow effects (the tilt ducts at cruise are the largest unmodelled item). Nothing has flown. Treat the output as a second opinion on the hand rules, never as a measurement.
