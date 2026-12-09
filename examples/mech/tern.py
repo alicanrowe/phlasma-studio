@@ -84,6 +84,11 @@ R_IN, DUCT_LEN = 105.0, 135.0
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
 PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
 BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
+NP_AFT_MAC = 0.10                                       # the handbook neutral point sits at least this far (in mean chords) ahead of the most
+                                                        # forward independent estimate (lattice with hull, ducts as flat panels) at 15, 20
+                                                        # and 25 kg, so the design rule moves it aft by that much; pinned by tests/test_aero.py
+TAIL_INC = -6.0                                         # deg, the V tail is set leading edge down by this much, so the ruddervators sit near
+                                                        # neutral in slow cruise instead of holding the nose up (the lattice trim asks for it)
 AERO_CRUISE_MS = 24.0                                  # speed the independent solvers trim the aircraft at
 AERO_SM_MIN = 0.03                                      # the lattice's own static margin (with the hull's effect) must stay at least this positive
 AERO_RV_MAX = 15.0                                      # ruddervator deflection to trim in cruise, deg: well inside a 25 deg travel
@@ -250,7 +255,8 @@ def build(p=None, hi=True):
         # the fuselage pulls the neutral point forward (Raymer's fit to Gilruth: 0.02 per degree for a wing near mid length)
         wf, lf = 2 * max(r[1] for r in fus_rows(ks)), FUS[0][0] - FUS[-1][0]
         d_fus = 0.02 * 57.3 * wf ** 2 * lf / (mac * area) / a_w
-        return {"np_x": ac_w - (d_tail - d_fus) * mac, "mac": mac, "ac_w": ac_w, "vol": vol, "d_tail": d_tail, "d_fus": d_fus, "downwash": downwash}
+        hand = ac_w - (d_tail - d_fus) * mac
+        return {"np_x": hand - NP_AFT_MAC * mac, "np_hand_x": hand, "mac": mac, "ac_w": ac_w, "vol": vol, "d_tail": d_tail, "d_fus": d_fus, "downwash": downwash}
     # each half is lofted in place (a mirrored copy of a lofted solid drifts in volume through STEP)
     wings = {sd: S.wing([dict(s, y=sd * s["y"]) for s in secs]) for sd in (1, -1)}
     wR = wings[1]
@@ -361,7 +367,11 @@ def build(p=None, hi=True):
         sd = V3(0, side * math.sin(a), math.cos(a))
         td = V3(0, side * math.cos(a), -math.sin(a))
         base = V3(0, side * 20 * ks, Zb(36))
-        panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(-1, 0, 0), thick_dir=td, chord=ch, thick=th) for s, xl, ch, th in st])
+        ti = math.radians(TAIL_INC)
+        cdir = V3(-math.cos(ti), 0, -math.sin(ti))        # leading edge down for a negative incidence, each section turned about its own leading edge
+        tdn = V3(math.sin(a) * math.sin(ti), side * math.cos(a) * math.cos(ti), -math.sin(a) * math.cos(ti))   # across the section, square to the chord and the panel
+        tdn = tdn * (1.0 / math.sqrt(tdn.X ** 2 + tdn.Y ** 2 + tdn.Z ** 2))
+        panel = S.blade([dict(origin=base + sd * s + V3(xl, 0, 0), chord_dir=(cdir.X, cdir.Y, cdir.Z), thick_dir=tdn, chord=ch, thick=th) for s, xl, ch, th in st])
         b0, sdn = np.array([0, side * 20 * ks, Zb(36.0)]), np.array([0, side * math.sin(a), math.cos(a)])
         along = lambda V, N, b0=b0, sdn=sdn: (V - b0) @ sdn
         hl = lambda V, N, b0=b0, sdn=sdn: V[:, 0] - np.interp((V - b0) @ sdn, [st[1][0], st[2][0]], [st[1][1] - 0.66 * st[1][2], st[2][1] - 0.66 * st[2][2]])
@@ -553,6 +563,7 @@ def build(p=None, hi=True):
         sm = (cg[0] - n["np_x"]) / n["mac"]
         return 0.05 <= sm <= 0.22, {"cg_x_mm": round(float(cg[0]), 1), "ac_x_mm": round(n["np_x"], 1), "mac_mm": round(n["mac"], 1),
                                     "static_margin": round(float(sm), 3), "want": [0.05, 0.22], "wing_ac_x_mm": round(n["ac_w"], 1),
+                                    "handbook_neutral_point_x_mm": round(n["np_hand_x"], 1), "moved_aft_mac": NP_AFT_MAC,
                                     "tail_volume": round(n["vol"], 3), "tail_shift_mac": round(n["d_tail"], 3), "fuselage_shift_mac": round(-n["d_fus"], 3),
                                     "assumed": {"tail_dynamic_pressure_ratio": 0.9, "downwash_gradient": round(n["downwash"], 3), "fuselage_factor_per_deg": 0.02}}
     m.expect("stable_in_cruise", stable)
@@ -578,6 +589,9 @@ def build(p=None, hi=True):
         area = 2 * sum((c0 + c1) / 2 * (y1 - y0) for (y0, c0), (y1, c1) in zip(pts, pts[1:])) * 1e-6
         hand["stall_ms"] = math.sqrt(2 * tot * G / (1.225 * area * 1.25))
         r = aero.cross_check(secs, st, fus_rows(ks), cg, tot, AERO_CRUISE_MS, p["wing_dx"], (20.0 * ks, Zb(36.0)), hand=hand)
+        # the tail is built at TAIL_INC, so the ruddervators only make up the difference to the incidence the lattice trims at
+        r["trim"]["tail_set_at_deg"] = TAIL_INC
+        r["trim"]["ruddervator_deg"] = (r["trim"]["tail_incidence_deg"] - TAIL_INC) / r["trim"]["flap_effectiveness_assumed"]
         sm, stall_v, rv = r["lattice"]["static_margin_with_hull_mac"], r["buildup"]["stall_ms"], r["trim"]["ruddervator_deg"]
         rules = {"lattice_static_margin_at_least": AERO_SM_MIN, "stall_below_ms": p.get("stall_ms", 21.0), "trim_ruddervator_within_deg": AERO_RV_MAX}
         # stable and stalling below transition gate the check; trim authority is reported beside them (advisory): the hand rules
