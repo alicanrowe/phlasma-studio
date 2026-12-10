@@ -70,7 +70,9 @@ def size(req):
     mtow = req["mtow_kg"]
     fan_kgf = round(mtow * 2.0 / 4 * 1.0, 2)             # hover at 2x thrust-to-weight on four fans
     fan_r = round(min(115.0, max(80.0, R_IN * math.sqrt(fan_kgf / 10.0))), 1)   # same disc loading as the 20 kg aircraft: radius follows thrust
-    wing_loading = 31.0                                  # kg/m^2: stall near 19.7 m/s at CL 1.25, under the 21 m/s transition speed
+    # kg/m^2. 31 puts the stall near 19.7 m/s at CL 1.25, under the 21 m/s transition speed. A sentence that asks for a slow
+    # cruise gets a larger wing, so the cruise stays CRUISE_OVER_STALL times above the stall
+    wing_loading = min(31.0, 0.5 * 1.225 * (req["min_cruise_ms"] / CRUISE_OVER_STALL) ** 2 * 1.25 / G)
     area = mtow / wing_loading
     semi = req["case_m"] * 1000 / 2 - 15.0                # the wing takes the whole case width: all four fans sit inboard on forks
     cr = 460.0
@@ -90,15 +92,15 @@ FUS = [(760, 3, 3, 3, -14), (715, 30, 20, 16, -15), (600, 82, 50, 36, -17), (400
 _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
+CRUISE_OVER_STALL = 1.2                                 # the cruise speed the sentence names must be at least this many times the stall speed
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
 PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
 BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
 NP_AFT_MAC = 0.10                                       # the handbook neutral point sits at least this far (in mean chords) ahead of the most
                                                         # forward independent estimate (lattice with hull, ducts as flat panels) at 15, 20
-                                                        # and 25 kg, so the design rule moves it aft by that much; pinned by tests/test_aero.py
+                                                        # and 25 kg, so the design rule moves it aft by that much; aero_cross_check re-judges every design
 TAIL_INC = -6.0                                         # deg, the V tail is set leading edge down by this much, so the ruddervators sit near
                                                         # neutral in slow cruise instead of holding the nose up (the lattice trim asks for it)
-AERO_CRUISE_MS = 24.0                                  # speed the independent solvers trim the aircraft at
 AERO_SM_MIN = 0.03                                      # the lattice's own static margin (with the hull's effect) must stay at least this positive
 AERO_RV_MAX = 15.0                                      # ruddervator deflection to trim in cruise, deg: well inside a 25 deg travel
 LANDING_G = 3.0                                         # a hard vertical landing, taken on the two main wheels
@@ -617,6 +619,16 @@ def build(p=None, hi=True):
         return v <= p.get("stall_ms", 21.0), {"stall_ms": round(v, 1), "need_below": p.get("stall_ms", 21.0), "wing_area_m2": round(area, 3)}
     m.expect("stall_below_transition", stall)
 
+    def cruise_margin(mm):
+        # the cruise speed the sentence names against the stall speed: flying wing-borne closer than 1.2 times the stall leaves
+        # no room for a gust or a turn (the margin airworthiness practice keeps above the stall)
+        ok, st_ = stall(mm)
+        v = p.get("cruise_ms", 22.0)
+        ratio = v / st_["stall_ms"]
+        return ratio >= CRUISE_OVER_STALL, {"cruise_ms": v, "stall_ms": st_["stall_ms"], "cruise_over_stall": round(ratio, 2), "need_at_least": CRUISE_OVER_STALL,
+                                            "cruise_lift_coefficient": round(1.25 / ratio ** 2, 2)}
+    m.expect("cruise_clear_of_stall", cruise_margin)
+
     def aero_cross(mm):
         """the same questions the hand rules answer, put to an independent vortex-lattice solve and a build-up with section polars"""
         from phlasma.cad import aero
@@ -628,7 +640,7 @@ def build(p=None, hi=True):
         pts = [(s["y"], s["chord"]) for s in secs]
         area = 2 * sum((c0 + c1) / 2 * (y1 - y0) for (y0, c0), (y1, c1) in zip(pts, pts[1:])) * 1e-6
         hand["stall_ms"] = math.sqrt(2 * tot * G / (1.225 * area * 1.25))
-        r = aero.cross_check(secs, st, fus_rows(ks), cg, tot, AERO_CRUISE_MS, p["wing_dx"], (20.0 * ks, Zb(36.0)), hand=hand)
+        r = aero.cross_check(secs, st, fus_rows(ks), cg, tot, p.get("cruise_ms", 22.0), p["wing_dx"], (20.0 * ks, Zb(36.0)), hand=hand)
         # the tail is built at TAIL_INC, so the ruddervators only make up the difference to the incidence the lattice trims at
         r["trim"]["tail_set_at_deg"] = TAIL_INC
         r["trim"]["ruddervator_deg"] = (r["trim"]["tail_incidence_deg"] - TAIL_INC) / r["trim"]["flap_effectiveness_assumed"]
@@ -638,7 +650,7 @@ def build(p=None, hi=True):
         # solved (flat panels pull the neutral point furthest forward, cylinders least); the design must stay stable at the
         # forward end of the bracket
         ducts = [(x + p["wing_dx"], y, z, r_out, duct_len) for x, y, z in spots.values()]
-        de = aero.duct_effect(secs, st, fus_rows(ks), ducts, cg, p["wing_dx"], (20.0 * ks, Zb(36.0)), AERO_CRUISE_MS)
+        de = aero.duct_effect(secs, st, fus_rows(ks), ducts, cg, p["wing_dx"], (20.0 * ks, Zb(36.0)), p.get("cruise_ms", 22.0))
         sm_ducts = de["with_ducts_panel_model"]["static_margin_mac"]
         r["ducts"] = de
         rules["static_margin_with_ducts_at_least"] = AERO_SM_MIN
@@ -759,12 +771,13 @@ HOW = {
     'It stays stable when the four ducts': ('Is it still stable with the fan ducts in the airflow?', 'The same lattice with each duct added as a flat lifting panel, the least favourable way to count them', 'a real duct is a ring, not a panel; no thrust or inflow effects'),
     'It trims in level flight': ('Can it fly level without holding the tail surfaces hard over?', 'The lattice solves the tail angle for level flight; the tail is built near that angle and the surfaces make up the rest', 'the surface effectiveness is a thin-airfoil estimate; trim is solved without the hull or ducts'),
     'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
+    'The cruise speed is at least': ('Does it cruise safely above the speed where the wing stops lifting?', 'The cruise speed in the request divided by the stall speed', 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
     'Fits a': ('Does it fit in its case?', 'Span of the 3D model against the case length', ''),
     'Legs fold': ('Do the legs fold away cleanly?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
     'Fans tilt': ('Do the fans tilt without hitting anything?', 'Each joint moved through its whole travel in the 3D model with a collision test at every step', 'rigid parts'),
-    'No part passes': ('Do any parts collide?', 'Collision test of every pair of solids in every checked pose', 'rigid parts'),
+    'No part passes': ('Are all the parts clear of each other?', 'Collision test of every pair of solids in every checked pose', 'rigid parts'),
     'At rated motor power': ('Are the motors strong enough for the fans?', "Ducted-fan momentum theory at the motor's rated power", 'fan efficiency (figure of merit) 0.60, straight duct, motor and controller 85 %; rated power is a class figure'),
     'Pack holds': ('Is there enough battery to take off and land?', "Hover power from fan momentum theory against the pack's usable energy", '200 Wh per kg pack, 80 % usable'),
     'Pack carries': ('Is there enough battery for the whole flight?', "Hover energy plus cruise energy from a part-by-part drag estimate, against the pack's usable energy", '200 Wh per kg pack, 80 % usable; interference drag factors assumed; nothing has flown'),
@@ -809,6 +822,7 @@ def evidence_requirements(req, p, rep):
         imp("Statically stable in cruise (static margin at least 0.05 of the mean chord)", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][0], ">=", "MAC"),
         imp("Static margin no more than 0.22 of the mean chord, so the tail can still trim it", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][1], "<=", "MAC"),
         imp(f"Wing carries the aircraft below the {req['min_cruise_ms']:g} m/s cruise speed (stall below transition speed)", "sentence", f["stall_below_transition"]["stall_ms"], f["stall_below_transition"]["need_below"], "<=", "m/s"),
+        imp("The cruise speed is at least 1.2 times the stall speed", "PHLASMA sizing rule for fixed wings", f["cruise_clear_of_stall"]["cruise_over_stall"], f["cruise_clear_of_stall"]["need_at_least"], ">=", "x stall speed"),
     ]
     ac = f.get("aero_cross_check", {})
     if ac and "skipped" not in ac:
