@@ -216,3 +216,12 @@ def test_arm_end_to_end(tmp_path):
     assert run["checks"]["judge"]["pass"] and run["checks"]["control_matches_sim"]["pass"] and run["checks"]["sealed_and_accepted"]["pass"]
     for f in ("cad/arm_pick_place.step", "cad/dxf/link1_hub.dxf", "control/route.json", "assembly_guide.html"):
         assert os.path.exists(tmp_path / f), f
+
+
+def test_vendor_actuators_carry_published_figures_and_win_when_accuracy_is_relaxed():
+    from phlasma.robot import arm as Am
+    a = LIB["cubemars-ak80-64"]
+    assert a["confidence"] == "datasheet" and a["price_usd"] == 889.90 and a["perf"]["rated_torque_nm"] == 48 and a["perf"]["peak_torque_nm"] == 120
+    assert abs(a["perf"]["kt_nm_per_a"] - 0.136 * 64) < 1e-12 and abs(a["perf"]["backlash_arcmin"] - 10.8) < 1e-9 and "torsional_stiffness_nm_rad" in a["perf"]["unchecked"]
+    d = Am.design(spec_for("robot arm that picks up 2 kg parts, reaches 60 cm, one every 4 seconds, within 8 mm"), LIB)
+    assert d["feasible"] and any(v["id"].startswith("cubemars") for v in d["pick"].values() if v["kind"] == "actuator")
