@@ -1,0 +1,23 @@
+{
+ "note": "R=0 is the wide-trained policy alone; others add the spiral offset. 1 mm and 0.3 mm clearance, 2 mm chamfer pooled, about 120 episodes per cell (+-5 points)",
+ "results": {
+  "baseline": {
+   "R=0mm": 0.81,
+   "R=10mm": 0.9,
+   "R=13mm": 0.93,
+   "R=16mm": 0.9
+  },
+  "hole offset 5 mm": {
+   "R=0mm": 0.6,
+   "R=10mm": 0.84,
+   "R=13mm": 0.84,
+   "R=16mm": 0.75
+  },
+  "all together": {
+   "R=0mm": 0.62,
+   "R=10mm": 0.86,
+   "R=13mm": 0.84,
+   "R=16mm": 0.79
+  }
+ }
+}

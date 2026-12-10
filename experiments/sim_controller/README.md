@@ -102,3 +102,15 @@ The trained policy stays ahead of the spiral in every single-factor case, but it
 Warm-start ES from `policy_peg3d.npy` with hole offset sd 3 to 6 mm, wrist calibration 0.015 to 0.035 rad, sensor noise x1 to x3 and motor torque x0.6 to x1 randomised per episode; the checkpoint with the best score on 48 fixed validation episodes is kept (it was found at generation 10 of 60; later generations drifted lower, 0.44 down to 0.33 against 0.39 for the starting policy: this ES is not improving robustly). A first attempt (80 generations, 8 episodes per candidate, no validation) made the policy worse everywhere (baseline 0.84 to 0.68) and was discarded.
 
 Stress table, same episodes as before (+/-0.05): baseline 0.87 (was 0.84), wrist calibration 0.86 (0.78), sensor noise 0.87 (0.77), motor torque 0.87 (0.84), hole offset 5 mm 0.63 (0.65), all together 0.57 (0.59). So the gains are on the single-factor shifts (up to +0.1) and there is **no gain where it matters most** (large hole offset, everything together), where it still only matches the spiral (0.58). Honest reading: CPU-scale ES with 24 episodes per candidate is too noisy to fix this; that is a job for the Spark with thousands of episodes, evaluated on this table.
+
+## Hybrid: trained policy plus spiral (10 Dec)
+
+`peg_hybrid.py` adds the hand-designed spiral offset (peg_spiral.py, 160-step period) on top of the wide-trained policy's action. No new training. The spiral radius was picked on the stress-test episodes (seeds 50,000+) and then checked on fresh episodes (seeds 90,000+) that were not used to pick it. About 120 episodes per cell, so plus or minus 5 points. Simulation only, 3D round peg, 1 mm and 0.3 mm clearance with 2 mm chamfer pooled.
+
+| Condition | Policy alone (fresh) | Policy + spiral 10 mm (fresh) | Spiral alone (stress test) |
+|---|---|---|---|
+| baseline | 0.81 | 0.90 | 0.62 |
+| hole offset 5 mm | 0.60 | 0.84 | 0.51 |
+| all shifts together | 0.62 | 0.86 | 0.58 |
+
+13 mm is as good at baseline and 16 mm is worse everywhere, so 10 mm is near the peak. The spiral rescues the policy exactly where the trained policy alone had no answer, and neither part alone gets there. Result files: peg_hybrid_seed50000.json (tuning) and peg_hybrid_seed90000.json (fresh).
