@@ -413,7 +413,8 @@ def bom_build(design, spec, lib, model, info, energy):
     for k, j in (("link1", "link 1"), ("link2", "link 2")):
         lines.append(Bom._line(f"{j} tube {pk[k]['id']}", L[k] / 1000 * 1.05, "m", pk[k], "cut to length, deburr"))
     for k, j in (("shoulder", "shoulder"), ("elbow", "elbow"), ("yaw", "base yaw")):
-        lines.append(Bom._line(f"{j} joint actuator {pk[k]['id']}", 1, "pcs", pk[k], "motor, reducer, encoder and driver in one housing"))
+        un = pk[k]["perf"].get("unchecked")
+        lines.append(Bom._line(f"{j} joint actuator {pk[k]['id']}", 1, "pcs", pk[k], "motor, reducer, encoder and driver in one housing" + (f"; NOT on the vendor page, estimated: {', '.join(un)}; confirm before ordering" if un else "")))
     for j, nm in (("shoulder", st["brake_nm"]["shoulder"]), ("elbow", st["brake_nm"]["elbow"]), ("yaw", st["brake_nm"]["yaw"])):
         lines.append(Bom._line(f"{j} holding brake, at least {nm:.0f} N m", 1, "pcs", None, "holds the arm when power is off or the emergency stop is pressed", 30.0 + 5.0 * nm, "hardware"))
     lines.append(Bom._line(f"gripper for {d['payload']:g} kg", 1, "pcs", None, f"about {d['gripper']:.1f} kg including fingers; sized to your object", 120.0 + 40.0 * d["payload"], "hardware"))
