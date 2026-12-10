@@ -67,3 +67,37 @@ def test_crashed_trials_are_failures(tmp_path):
 
 def boom(params, d):
     raise RuntimeError("solver died")
+
+
+def test_shaft_sizing_hand_check():
+    from phlasma.optimize import sizing
+    # 10 mm 1045 shaft, 5 N m, 100 N at 30 mm, shock 1.5: sigma=32*(150*.03)/(pi*1e-6)=45.8 MPa... check against the formula
+    r = sizing.shaft_checks(10, 5.0, 100.0, 30.0)
+    import math
+    M, T = 150 * 0.03, 7.5
+    s, t = 32 * M / (math.pi * 1e-6) / 1e6, 16 * T / (math.pi * 1e-6) / 1e6
+    assert abs(r["stress_mpa"] - math.sqrt(s * s + 3 * t * t)) < 0.05
+    assert abs(r["safety_factor"] - 530 / r["stress_mpa"]) < 0.01
+
+
+def test_size_joint_picks_passing_cheapest_and_flags_unverified():
+    from phlasma.optimize import sizing
+    r = sizing.size_joint({"torque_nm": 1.0, "peak_torque_nm": 3.0, "speed_rpm": 60, "force_n": 40, "overhang_mm": 25})
+    assert r["pass"] and r["gates"]["pass"] and r["measured"]["motor_torque_margin"] >= 1.3
+    assert r["notes"], "class-typical library parts must carry the confirm-at-vendor note"
+    big = sizing.size_joint({"torque_nm": 5000.0, "speed_rpm": 60})
+    assert not big["pass"] and "custom_part_spec" in big
+
+
+def test_size_joint_study_finds_shorter_overhang(tmp_path):
+    from phlasma.optimize import sizing
+    sd = {"name": "sz", "spec": {"family": "shaft"}, "trials": 12, "seed": 2,
+          "params": {"overhang_mm": {"low": 10, "high": 80, "step": 5}},
+          "cost": {"overhang_mm": -0.001}, "evaluator": {"python": "tests.test_optimize:joint_eval"}}
+    rep = run_study(sd, str(tmp_path), log=lambda m: None)
+    assert rep["status"] == "found_passing_design" and rep["best"]["gates"]["pass"]
+
+
+def joint_eval(params, d):
+    from phlasma.optimize import sizing
+    return sizing.gates_for_study({"torque_nm": 1.0, "peak_torque_nm": 3.0, "speed_rpm": 60, "force_n": 80})(params, d)
