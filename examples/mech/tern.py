@@ -70,16 +70,17 @@ def size(req):
     mtow = req["mtow_kg"]
     fan_kgf = round(mtow * 2.0 / 4 * 1.0, 2)             # hover at 2x thrust-to-weight on four fans
     fan_r = round(min(115.0, max(80.0, R_IN * math.sqrt(fan_kgf / 10.0))), 1)   # same disc loading as the 20 kg aircraft: radius follows thrust
-    # kg/m^2. 31 puts the stall near 19.7 m/s at CL 1.25, under the 21 m/s transition speed. A sentence that asks for a slow
-    # cruise gets a larger wing, so the cruise stays CRUISE_OVER_STALL times above the stall
-    wing_loading = min(31.0, 0.5 * 1.225 * (req["min_cruise_ms"] / CRUISE_OVER_STALL) ** 2 * 1.25 / G)
+    wing_loading = 31.0                                  # kg/m^2: stall near 19.9 m/s at CL 1.25 and full mass, under the 21 m/s transition speed
+    # the sentence gives the slowest cruise it accepts. The aircraft cruises at that speed or at CRUISE_OVER_STALL times its
+    # stall speed, whichever is faster, and the mission energy is sized at the speed it flies
+    cruise = max(req["min_cruise_ms"], math.ceil(10 * CRUISE_OVER_STALL * math.sqrt(2 * wing_loading * G / (1.225 * 1.25))) / 10)
     area = mtow / wing_loading
     semi = req["case_m"] * 1000 / 2 - 15.0                # the wing takes the whole case width: all four fans sit inboard on forks
     cr = 460.0
     wing_scale = round(max(0.7, area / wing_area_m2(wing_secs({"semi": semi, "wing_scale": 1.0}))), 3)   # chords follow the area the stall speed needs
     return {"fan_kgf": fan_kgf, "fan_r": fan_r, "wing_area_m2": area, "semi": semi, "c_root": cr, "payload_kg": req["payload_kg"], "mtow": mtow,
             "batt_x": -10.0, "wing_dx": 0.0, "batt_kg": round(mtow * 0.2, 2), "skin_mm": 0.9, "wing_scale": wing_scale, "case_m": req["case_m"],
-            "cruise_ms": req["min_cruise_ms"], "cruise_min": req.get("cruise_min", 20.0),
+            "cruise_ms": cruise, "cruise_min": req.get("cruise_min", 20.0),
             # the hull section follows the load it encloses: payload, pack and electronics go with the take-off mass, and a
             # section that keeps its length holds a volume that goes with its width times its height
             "body_k": round(min(1.06, max(0.82, math.sqrt(mtow / 20.0))), 3)}
@@ -92,7 +93,7 @@ FUS = [(760, 3, 3, 3, -14), (715, 30, 20, 16, -15), (600, 82, 50, 36, -17), (400
 _FX = np.array([f[0] for f in FUS][::-1], float)
 _FZ = np.array([f[4] for f in FUS][::-1], float)
 R_IN, DUCT_LEN = 105.0, 135.0
-CRUISE_OVER_STALL = 1.2                                 # the cruise speed the sentence names must be at least this many times the stall speed
+CRUISE_OVER_STALL = 1.2                                 # the aircraft cruises at least this many times above its stall speed
 FORK_WALL = 1.0                                         # mm, wall of the printed aluminium fork prongs
 PACK_KG_PER_L = 2.3                                     # what a built Li-ion pack weighs per litre of bay (cells near 2.9, less packing and case)
 BAY = (260.0, 120.0, 86.0)                              # battery bay in the 20 kg hull, mm; its width and height follow the hull section
@@ -620,7 +621,7 @@ def build(p=None, hi=True):
     m.expect("stall_below_transition", stall)
 
     def cruise_margin(mm):
-        # the cruise speed the sentence names against the stall speed: flying wing-borne closer than 1.2 times the stall leaves
+        # the speed it cruises at (never below the one the sentence names) against the stall speed: flying wing-borne closer than 1.2 times the stall leaves
         # no room for a gust or a turn (the margin airworthiness practice keeps above the stall)
         ok, st_ = stall(mm)
         v = p.get("cruise_ms", 22.0)
@@ -771,7 +772,7 @@ HOW = {
     'It stays stable when the four ducts': ('Is it still stable with the fan ducts in the airflow?', 'The same lattice with each duct added as a flat lifting panel, the least favourable way to count them', 'a real duct is a ring, not a panel; no thrust or inflow effects'),
     'It trims in level flight': ('Can it fly level without holding the tail surfaces hard over?', 'The lattice solves the tail angle for level flight; the tail is built near that angle and the surfaces make up the rest', 'the surface effectiveness is a thin-airfoil estimate; trim is solved without the hull or ducts'),
     'Static margin no more': ('Can the tail still steer it?', 'The same neutral-point calculation, checked against the upper limit', 'as above'),
-    'The cruise speed is at least': ('Does it cruise safely above the speed where the wing stops lifting?', 'The cruise speed in the request divided by the stall speed', 'maximum lift coefficient is a typical value for this wing section, not measured'),
+    'It cruises at': ('Does it cruise safely above the speed where the wing stops lifting?', 'The speed it cruises at divided by the stall speed', 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Wing carries': ('Can the wing carry it before the fans tilt forward?', "Stall speed from wing area, weight and the wing's maximum lift", 'maximum lift coefficient is a typical value for this wing section, not measured'),
     'Stands on its legs': ('Does it stand without tipping over?', 'Angle from the centre of mass to the nearest edge of the wheel triangle', 'rigid gear on level ground'),
     'Fits a': ('Does it fit in its case?', 'Span of the 3D model against the case length', ''),
@@ -822,7 +823,7 @@ def evidence_requirements(req, p, rep):
         imp("Statically stable in cruise (static margin at least 0.05 of the mean chord)", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][0], ">=", "MAC"),
         imp("Static margin no more than 0.22 of the mean chord, so the tail can still trim it", "PHLASMA sizing rule for fixed wings", f["stable_in_cruise"]["static_margin"], f["stable_in_cruise"]["want"][1], "<=", "MAC"),
         imp(f"Wing carries the aircraft below the {req['min_cruise_ms']:g} m/s cruise speed (stall below transition speed)", "sentence", f["stall_below_transition"]["stall_ms"], f["stall_below_transition"]["need_below"], "<=", "m/s"),
-        imp("The cruise speed is at least 1.2 times the stall speed", "PHLASMA sizing rule for fixed wings", f["cruise_clear_of_stall"]["cruise_over_stall"], f["cruise_clear_of_stall"]["need_at_least"], ">=", "x stall speed"),
+        imp(f"It cruises at {f['cruise_clear_of_stall']['cruise_ms']:g} m/s, at least 1.2 times the stall speed", "PHLASMA sizing rule for fixed wings", f["cruise_clear_of_stall"]["cruise_over_stall"], f["cruise_clear_of_stall"]["need_at_least"], ">=", "x stall speed"),
     ]
     ac = f.get("aero_cross_check", {})
     if ac and "skipped" not in ac:
@@ -847,7 +848,7 @@ def evidence_requirements(req, p, rep):
             f["fans_deliver_hover_thrust"]["conservative"]["thrust_kgf"], f["fans_deliver_hover_thrust"]["need_kgf"], ">=", "kgf"),
         imp("Pack holds 4 minutes of hover for take-off, transitions and landing (conservative fan efficiency, 80 % of the pack used)", "stated default",
             f["hover_endurance"]["hover_minutes"], f["hover_endurance"]["need_minutes"], ">=", "min"),
-        imp(f"Pack carries the hover allowance plus {req['cruise_min']:g} minutes of cruise at {req['min_cruise_ms']:g} m/s (drag build-up, 80 % of the pack used)",
+        imp(f"Pack carries the hover allowance plus {req['cruise_min']:g} minutes of cruise at {p.get('cruise_ms', req['min_cruise_ms']):g} m/s (drag build-up, 80 % of the pack used)",
             "sentence for the speed; the cruise time is the sentence's, or the stated default of 20 minutes", f["mission_energy"]["usable_wh"], f["mission_energy"]["need_wh"], ">=", "Wh"),
         none("Cruise drag matches a wind-tunnel or flight measurement", "drag is a component build-up with assumed interference and fan efficiency in cruise; nothing has flown"),
         imp("Fork prongs carry a fan at full thrust with a 1.5 gust factor and a 1.5 ultimate factor (beam theory, printed aluminium)", "PHLASMA structure rule",
