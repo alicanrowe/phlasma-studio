@@ -318,11 +318,16 @@ forks follow (the forks are 55 to 65 mm shorter and the aircraft about 0.2 kg li
 leading edge down (`TAIL_INC`); and the check now fails a design that is unstable with the four ducts counted at the least
 favourable end of their bracket, or that needs more than 15 degrees of ruddervator in slow cruise.
 
-| Size | Lattice margin with hull | With ducts, least favourable | Ruddervator to trim at 24 m/s |
+| Size | Lattice margin with hull | With ducts, least favourable | Ruddervator to trim in cruise |
 |---|---|---|---|
-| 15 kg | 0.20 | 0.09 | 9.9 deg |
-| 20 kg | 0.17 | 0.11 | 7.4 deg |
-| 25 kg | 0.17 | 0.10 | 3.3 deg |
+| 15 kg | 0.20 | 0.09 | 9.5 deg at 25 m/s |
+| 20 kg | 0.17 | 0.11 | 7.4 deg at 24 m/s |
+| 25 kg | 0.17 | 0.10 | 3.3 deg at 24 m/s |
+
+The aircraft cruises at the speed its sentence names or at 1.2 times its stall speed, whichever is faster
+(`cruise_clear_of_stall`): the 20 kg sentence accepts 22 m/s, which is only 1.13 times the stall, so it flies at 24 m/s
+and its pack is sized for that (its 20 minutes of cruise cover 28.8 km instead of 26.4 km, on the same 56 cells). The ratios are 1.29, 1.23 and 1.22, so the cruise lift
+coefficient is 0.75 to 0.84 against a maximum of 1.25: still a slow, high-lift cruise. Trim is solved at that speed.
 
 The duct effect is a bracket (flat panels to cylinders), not a solved ring wing, and trim is solved without the hull or
 ducts. The wing spar's finite-element mesh now follows the span (the 25 kg wing did not converge on the fixed mesh).
