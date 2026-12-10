@@ -1,0 +1,66 @@
+gen 0 score 0.357 best 0.490 t=23s
+gen 1 score 0.429 best 0.519 t=42s
+gen 2 score 0.547 best 0.656 t=66s
+gen 3 score 0.398 best 0.533 t=86s
+gen 4 score 0.552 best 0.684 t=108s
+gen 5 score 0.481 best 0.568 t=127s
+gen 6 score 0.742 best 0.786 t=149s
+gen 7 score 0.429 best 0.518 t=168s
+gen 8 score 0.473 best 0.518 t=186s
+  validation 0.436 (best 0.436) start-policy validation 0.394
+gen 9 score 0.483 best 0.528 t=209s
+gen 10 score 0.471 best 0.521 t=232s
+gen 11 score 0.293 best 0.340 t=253s
+gen 12 score 0.390 best 0.479 t=273s
+gen 13 score 0.461 best 0.638 t=299s
+gen 14 score 0.658 best 0.662 t=323s
+gen 15 score 0.465 best 0.511 t=344s
+gen 16 score 0.470 best 0.558 t=367s
+gen 17 score 0.511 best 0.600 t=388s
+gen 18 score 0.454 best 0.612 t=412s
+  validation 0.357 (best 0.436) start-policy validation 0.394
+gen 19 score 0.607 best 0.698 t=436s
+gen 20 score 0.353 best 0.442 t=451s
+gen 21 score 0.556 best 0.567 t=474s
+gen 22 score 0.485 best 0.574 t=495s
+gen 23 score 0.439 best 0.528 t=514s
+gen 24 score 0.452 best 0.541 t=531s
+gen 25 score 0.532 best 0.557 t=554s
+gen 26 score 0.550 best 0.608 t=575s
+gen 27 score 0.374 best 0.507 t=598s
+gen 28 score 0.505 best 0.550 t=621s
+  validation 0.348 (best 0.436) start-policy validation 0.394
+gen 29 score 0.424 best 0.470 t=642s
+gen 30 score 0.565 best 0.566 t=664s
+gen 31 score 0.332 best 0.466 t=684s
+gen 32 score 0.430 best 0.475 t=702s
+gen 33 score 0.528 best 0.618 t=722s
+gen 34 score 0.641 best 0.686 t=745s
+gen 35 score 0.512 best 0.600 t=766s
+gen 36 score 0.420 best 0.510 t=786s
+gen 37 score 0.380 best 0.470 t=806s
+gen 38 score 0.600 best 0.689 t=828s
+  validation 0.350 (best 0.436) start-policy validation 0.394
+gen 39 score 0.507 best 0.552 t=850s
+gen 40 score 0.368 best 0.434 t=867s
+gen 41 score 0.603 best 0.603 t=888s
+gen 42 score 0.556 best 0.645 t=912s
+gen 43 score 0.511 best 0.556 t=934s
+gen 44 score 0.555 best 0.555 t=955s
+gen 45 score 0.735 best 0.759 t=975s
+gen 46 score 0.547 best 0.634 t=998s
+gen 47 score 0.481 best 0.481 t=1014s
+gen 48 score 0.423 best 0.508 t=1036s
+  validation 0.346 (best 0.436) start-policy validation 0.394
+gen 49 score 0.291 best 0.337 t=1056s
+gen 50 score 0.645 best 0.734 t=1078s
+gen 51 score 0.638 best 0.684 t=1102s
+gen 52 score 0.422 best 0.643 t=1126s
+gen 53 score 0.619 best 0.660 t=1148s
+gen 54 score 0.381 best 0.426 t=1168s
+gen 55 score 0.484 best 0.639 t=1188s
+gen 56 score 0.329 best 0.418 t=1213s
+gen 57 score 0.249 best 0.427 t=1234s
+gen 58 score 0.602 best 0.647 t=1255s
+  validation 0.327 (best 0.436) start-policy validation 0.394
+gen 59 score 0.556 best 0.689 t=1278s
