@@ -8,9 +8,109 @@ import shutil
 import time
 
 from ..core.jobs import BadJob
-from . import benchmarks as Bm, bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, sim as Sim
+from . import arm as Am, benchmarks as Bm, bom as Bom, cad as Cad, control as Ctl, gantry as Gt, guide as Gd, interview as Iv, judge as Jd, parts as P, rover as Rv, sim as Sim
 
-FAMILIES = {"gantry": Gt}
+
+class Gantry:
+    """the gantry family: each step is a function the make pipeline calls; a new family supplies the same set."""
+    name = "gantry"
+    design = staticmethod(Gt.design)
+    cad = staticmethod(Cad.build)
+    sim = staticmethod(Sim.run)
+    bom = staticmethod(Bom.build)
+    judge = staticmethod(Jd.judge)
+    energy = staticmethod(Gt.pick_energy)
+    control = staticmethod(Ctl.write)
+    motion_fail = ("sim_", "motor_margin")
+
+    @staticmethod
+    def loads(design, sim, spec, lib):
+        return loads_from(design, sim, spec, lib)
+
+    @staticmethod
+    def guide(design, spec, info, bom, cfg, sim, out, imgs):
+        return Gd.write(design, spec, info, bom, cfg, sim, out, imgs)
+
+    @staticmethod
+    def parts_used(design, lib, energy):
+        used = {}
+        for k, v in design["pick"].items():
+            if k == "motors":
+                used.update({m["id"]: m for m in v.values()})
+            else:
+                used[v["id"]] = v
+        for k in ("board", "psu"):
+            used[design["electronics"][k]["id"]] = design["electronics"][k]
+        if design.get("water"):
+            used[design["water"]["part"]["id"]] = design["water"]["part"]
+        return used
+
+    @staticmethod
+    def ids(design):
+        pk = design["pick"]
+        return {**{k: pk[k]["id"] for k in ("beam", "leg", "wheel", "rail", "belt_x", "belt_y", "screw")}, **{f"motor_{a}": m["id"] for a, m in pk["motors"].items()}}
+
+
+class Rover:
+    name = "rover"
+    design = staticmethod(Rv.design)
+    cad = staticmethod(Rv.build_cad)
+    sim = staticmethod(Rv.run_sim)
+    bom = staticmethod(Rv.bom_build)
+    judge = staticmethod(Rv.judge_rows)
+    energy = staticmethod(Rv.energy_for)
+    control = staticmethod(Rv.control_write)
+    loads = staticmethod(Rv.loads_from)
+    motion_fail = ("sim_",)
+
+    @staticmethod
+    def guide(design, spec, info, bom, cfg, sim, out, imgs):
+        stats = f"Carries {spec['payload_kg']:g} kg up {spec['slope_pct']:g} % slopes on {spec['soil']} soil at {spec['speed_ms']:g} m/s, estimated parts cost ${bom['total_usd_range'][0]} to ${bom['total_usd_range'][1]}."
+        return Gd.write_with(Rv.guide_steps(design, spec, info, bom, cfg, sim), f"{spec['task']} rover, {spec['payload_kg']:g} kg", spec, stats, out, imgs)
+
+    @staticmethod
+    def parts_used(design, lib, energy):
+        pk = design["pick"]
+        used = {v["id"]: v for v in pk.values()}
+        used[design["electronics"]["board"]["id"]] = design["electronics"]["board"]
+        return used
+
+    @staticmethod
+    def ids(design):
+        return {k: v["id"] for k, v in design["pick"].items()}
+
+
+class Arm:
+    name = "arm"
+    design = staticmethod(Am.design)
+    cad = staticmethod(Am.build_cad)
+    sim = staticmethod(Am.run_sim)
+    bom = staticmethod(Am.bom_build)
+    judge = staticmethod(Am.judge_rows)
+    energy = staticmethod(Am.energy_for)
+    control = staticmethod(Am.control_write)
+    loads = staticmethod(Am.loads_from)
+    motion_fail = ("sim_", "shoulder_peak", "elbow_peak", "yaw_peak")
+
+    @staticmethod
+    def guide(design, spec, info, bom, cfg, sim, out, imgs):
+        d = design["derived"]
+        stats = f"Picks and places {d['payload']:g} kg within {d['R']:g} m of its base, one cycle in {sim['duration_s']:.1f} s, positioning to {d['positioning_mm']:g} mm, estimated parts cost ${bom['total_usd_range'][0]} to ${bom['total_usd_range'][1]}."
+        return Gd.write_with(Am.guide_steps(design, spec, info, bom, cfg, sim), f"pick-and-place arm, {d['payload']:g} kg at {d['R']:g} m", spec, stats, out, imgs)
+
+    @staticmethod
+    def parts_used(design, lib, energy):
+        used = {v["id"]: v for v in design["pick"].values()}
+        if energy.get("psu"):
+            used[energy["psu"]["id"]] = energy["psu"]
+        return used
+
+    @staticmethod
+    def ids(design):
+        return {k: v["id"] for k, v in design["pick"].items()}
+
+
+FAMILIES = {"gantry": Gantry, "rover": Rover, "arm": Arm}
 
 
 def _lib(job):
@@ -77,13 +177,14 @@ def make(job, out, log, **opts):
     spec = iv["spec"]
     if spec.get("family", "gantry") not in FAMILIES:
         raise BadJob(f"family {spec.get('family')} not built yet; known: {sorted(FAMILIES)}")
+    fam = FAMILIES[spec.get("family", "gantry")]
     work = os.path.join(out, "design")
     os.makedirs(work, exist_ok=True)
     json.dump(iv, open(os.path.join(out, "spec.json"), "w"), indent=1)
     knobs = {"a_xy": 0.8, "v_rapid": 0.4}
     revisions = []
     for attempt in range(int(job.get("n_revise", 3)) + 1):
-        design = Gt.design(spec, lib) if attempt == 0 else Gt.design(spec, lib, knobs=knobs)
+        design = fam.design(spec, lib) if attempt == 0 else fam.design(spec, lib, knobs=knobs)
         if not design["feasible"]:
             rep = {"feasible": False, "why": design["why"], "revisions": revisions}
             json.dump(rep, open(os.path.join(out, "infeasible.json"), "w"), indent=1)
@@ -91,25 +192,29 @@ def make(job, out, log, **opts):
             return {"outputs": {"report": os.path.join(out, "infeasible.json")},
                     "checks": {"design_exists": {"pass": False, "why": design["why"], "hint": "add a stronger part to the parts set (--parts), relax the spec, or split the bed"}}}
         design["_lib"] = lib
-        model, info = Cad.build(design, spec)
+        model, info = fam.cad(design, spec)
         log("sim", msg=f"attempt {attempt + 1}: running the whole pass in MuJoCo")
-        sim = Sim.run(design, spec)
-        loads = loads_from(design, sim, spec, lib)
-        energy = Gt.pick_energy(spec, loads, lib)
-        if energy.get("source") == "solar":
+        sim = fam.sim(design, spec)
+        loads = fam.loads(design, sim, spec, lib)
+        energy = fam.energy(spec, loads, lib) if fam.name == "gantry" else fam.energy(design, spec, loads, lib)
+        if energy.get("battery"):
             b = energy["battery"]
             pb = lib[b["battery"]]["perf"]
             energy["autonomy_days_achieved"] = b["capacity_wh"] * pb["usable_fraction"] * pb.get("cold_derate", 0.8) * 0.9 / loads["e_day_wh"]
         design["energy"] = energy
-        bom = Bom.build(design, spec, lib, model, info, energy)
-        rows = Jd.judge(design, spec, model, info, sim, energy, bom)
+        bom = fam.bom(design, spec, lib, model, info, energy)
+        rows = fam.judge(design, spec, model, info, sim, energy, bom)
         bench = Bm.run()
         rows += [dict(Gt._row(f"benchmark:{b['name']}", b['error'], b['tol'], "<=", "rel error", b['source']), group="solvers", source=b['source']) for b in bench]
         bad = [r for r in rows if not r["pass"]]
         log("judge", msg=f"{len(rows)} checks, {len(bad)} failed", failed=[r["name"] for r in bad])
-        motion = [r["name"] for r in bad if r["name"].startswith("sim_") or r["name"].startswith("motor_margin")]
+        motion = [r["name"] for r in bad if r["name"].startswith(fam.motion_fail)]
         if not motion or attempt == int(job.get("n_revise", 3)):
             break
+        if fam.name == "arm":
+            revisions.append({"attempt": attempt + 1, "failed": [r["name"] for r in bad], "change": "cycle time x1.3"})
+            knobs = {"cycle_scale": knobs.get("cycle_scale", 1.0) * 1.3}
+            continue
         revisions.append({"attempt": attempt + 1, "failed": [r["name"] for r in bad], "change": "accel x0.7, rapid speed x0.8"})
         knobs = {"a_xy": knobs["a_xy"] * 0.7, "v_rapid": knobs["v_rapid"] * 0.8}
     # ---- write everything
@@ -126,24 +231,15 @@ def make(job, out, log, **opts):
         imgs.append("views.png")
     except Exception as e:                                   # a preview failing never loses the design
         log("preview", "warn", msg=repr(e))
-    cfg, cfiles = Ctl.write(design, spec, sim, os.path.join(out, "control"))
-    Gd.write(design, spec, info, bom, cfg, sim, out, imgs)
-    parts_used = {}
-    for k, v in design["pick"].items():
-        if k == "motors":
-            for a, m in v.items():
-                parts_used[m["id"]] = m
-        else:
-            parts_used[v["id"]] = v
-    for k in ("board", "psu"):
-        parts_used[design["electronics"][k]["id"]] = design["electronics"][k]
-    if design.get("water"):
-        parts_used[design["water"]["part"]["id"]] = design["water"]["part"]
-    if energy.get("source") == "solar":
+    cfg, cfiles = fam.control(design, spec, sim, os.path.join(out, "control"))
+    fam.guide(design, spec, info, bom, cfg, sim, out, imgs)
+    parts_used = fam.parts_used(design, lib, energy)
+    if energy.get("battery"):
         parts_used[energy["battery"]["battery"]] = lib[energy["battery"]["battery"]]
+    if energy.get("panel"):
         parts_used[energy["panel"]["panel"]] = lib[energy["panel"]["panel"]]
     summary = {"spec": spec, "derived": _plain(design["derived"]), "structure": _plain(design["structure"]), "drives": _plain(design["drives"]),
-               "water": _plain({k: v for k, v in (design.get("water") or {}).items() if k != "part"}), "loads": loads, "energy": _plain(energy), "revisions": revisions,
+               "water": _plain({k: v for k, v in (design.get("water") or {}).items() if k != "part"}), "family": fam.name, "loads": loads, "energy": _plain(energy), "revisions": revisions,
                "parts_used": {k: _plain(v) for k, v in parts_used.items()}, "knobs": knobs,
                "parts_data_sha256": hashlib.sha256(json.dumps(_plain(parts_used), sort_keys=True).encode()).hexdigest()}
     json.dump(summary, open(os.path.join(work, "design.json"), "w"), indent=1, default=float)
@@ -182,7 +278,7 @@ def make(job, out, log, **opts):
                        "control_matches_sim": {"pass": bool(agree), "dry_run_s": round(est["time_s"], 1), "sim_s": round(sim["duration_s"], 1)},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"},
                        "no_requirement_failed": {"pass": rec["counts"]["failed"] == 0, "counts": rec["counts"]}},
-            "metrics": {"parts_cost_usd_range": bom["total_usd_range"], "mass_kg": round(design["structure"]["m_total"] + 8.0, 1), "pass_minutes": round(sim["duration_s"] / 60, 1), "record_status": rec["status"],
+            "metrics": {"parts_cost_usd_range": bom["total_usd_range"], "mass_kg": round(design["structure"]["m_total"] + (8.0 if fam.name == "gantry" else 0.0), 1), "pass_minutes": round(sim["duration_s"] / 60, 1), "record_status": rec["status"],
                         "unverified": [r["id"] for r in rec["requirements"] if r["status"] == "unverified"], "revisions": len(revisions), "custom_parts": info["custom"], "seconds": round(time.time() - t0, 1),
                         "assumptions": iv["assumptions"], "questions": iv["questions"]}}
 
@@ -199,6 +295,7 @@ def rejudge(job, out, log, **opts):
         raise BadJob(f"no design/design.json in {run}")
     old = json.load(open(dj))
     spec = old["spec"]
+    fam = FAMILIES[spec.get("family", "gantry")]
     lib = _lib(job)
     used = old["parts_used"]
     changed = []
@@ -209,17 +306,15 @@ def rejudge(job, out, log, **opts):
         elif _plain(np_["perf"]) != op["perf"] or np_.get("price_usd") != op.get("price_usd") or np_.get("mass_kg") != op.get("mass_kg"):
             diff = {k: [op["perf"].get(k), np_["perf"].get(k)] for k in set(op["perf"]) | set(np_["perf"]) if op["perf"].get(k) != np_["perf"].get(k)}
             changed.append({"id": pid, "what": "figures changed", "perf": diff, "price": [op.get("price_usd"), np_.get("price_usd")]})
-    same = Gt.design(spec, {k: v for k, v in lib.items() if k in used and not v.get("custom")} if used else lib)
-    best = Gt.design(spec, lib)
+    same = fam.design(spec, {k: v for k, v in lib.items() if k in used and not v.get("custom")} if used else lib)
+    best = fam.design(spec, lib)
     loads = old["loads"]
-    e_old, e_new = old["energy"], Gt.pick_energy(spec, loads, lib)
-    def ids(d):
-        pk = d["pick"]
-        return {**{k: pk[k]["id"] for k in ("beam", "leg", "wheel", "rail", "belt_x", "belt_y", "screw")}, **{f"motor_{a}": m["id"] for a, m in pk["motors"].items()}}
+    e_old, e_new = old["energy"], Gt.pick_energy(dict(spec, power=dict(spec["power"], source="solar")), loads, lib)
+    ids = fam.ids
     rep = {"previous_run": run, "changed_parts": changed, "same_parts_still_pass": bool(same["feasible"]),
            "same_parts_why": same.get("why"), "best_now": ids(best) if best["feasible"] else None, "previous": {k: v["id"] if "id" in v else None for k, v in old["parts_used"].items()} and sorted(old["parts_used"]),
-           "energy_before": {k: e_old.get(k) for k in ("battery", "panel") if e_old.get("source") == "solar"}, "energy_now": {k: e_new.get(k) for k in ("battery", "panel") if e_new.get("source") == "solar"}}
-    if e_old.get("source") == "solar" and e_new.get("source") == "solar":
+           "energy_before": {k: e_old.get(k) for k in ("battery", "panel") if e_old.get(k)}, "energy_now": {k: e_new.get(k) for k in ("battery", "panel") if e_new.get(k)}}
+    if e_old.get("battery") and e_new.get("battery"):
         rep["battery_mass_kg"] = [round(e_old["battery"]["mass_kg"], 2), round(e_new["battery"]["mass_kg"], 2)]
         rep["battery_cost_usd"] = [round(e_old["battery"]["price_usd"]), round(e_new["battery"]["price_usd"])]
         rep["battery_change"] = [e_old["battery"]["battery"], e_new["battery"]["battery"]]

@@ -25,6 +25,7 @@ exists yet, the cell says "none yet" and the evidence record lists the matching 
 | Fan static thrust at rated power; hover power | Actuator-disc momentum theory for a ducted fan with exit-to-disc area ratio sigma: P_ideal = T^1.5 / sqrt(4 sigma rho A); shaft power = P_ideal / FM; electrical = shaft / eta. Conservative band FM 0.60, sigma 1.0; nominal FM 0.70 | Pereira, *Hover and Wind-Tunnel Testing of Shrouded Rotors*, Univ. of Maryland, 2008; Leishman, *Principles of Helicopter Aerodynamics*, ch. 2 and 6 | Textbook case: open-rotor limit T^1.5 / sqrt(2 rho A). Published data: three production ducted fans (Schuebeler HST 128, 152, 195 mm). Momentum theory reproduces each data sheet's stated overall efficiency within 3 points (0.72, 0.76, 0.78 against 0.72, 0.75, 0.78), and the conservative band asks for 1.42 to 1.53 times the published power, so it is never optimistic | `tests/test_propulsion.py` |
 | Pack sized for hover | Fixed-point search: the pack mass at which usable energy equals hover power times the required time, with the pack's own weight in the loop | same as above | Textbook case: the sized pack returns the requested minutes | `tests/test_propulsion.py` |
 | Cruise drag and power | Component drag build-up: flat-plate turbulent skin friction (Prandtl-Schlichting) times form factors for wings, bodies and duct rings, plus induced drag C_L^2 / (pi e AR) | Raymer, ch. 12; Schlichting, *Boundary-Layer Theory* | none yet (no wind-tunnel or flight data linked); the record lists cruise drag as open | `tests/test_propulsion.py` |
+| Pack built from whole cells | Enumeration: for strings of 10, 12 and 14 cells, the smallest whole number of parallel strings that holds the needed energy; the lightest result wins; mass = cells x cell mass x 1.12 | Cell energy and mass from the Molicel INR-21700-P45B data sheet; the 12 % overhead is an assumption | none yet (no published pack weighed against it) | `tests/test_propulsion.py` |
 | Mission energy | Hover allowance plus cruise leg against 80 % of pack energy at 200 Wh/kg | stated defaults | arithmetic | `tests/test_propulsion.py` |
 
 ## Flight mechanics
@@ -33,6 +34,7 @@ exists yet, the cell says "none yet" and the evidence record lists the matching 
 |---|---|---|---|---|
 | Stall speed | V_s = sqrt(2 W / (rho S C_Lmax)) with C_Lmax = 1.25 (assumed, clean wing) | Anderson, *Introduction to Flight* | none yet | none yet |
 | Static margin in cruise | Neutral point from wing, V tail (plan-view area and span) and fuselage. Lift-curve slopes from the Helmbold equation; tail downwash 2 a_w / (pi AR), capped at 0.6; tail dynamic-pressure ratio 0.9; fuselage destabilising term from Raymer's empirical factor | Helmbold 1942 as given in Raymer ch. 12; Raymer ch. 16 | none yet; a vortex-lattice cross-check is planned | none yet |
+| Centre of mass against the independent solve | The handbook neutral point is moved aft by 0.10 mean chords in the design rule. The judge then asks the lattice for: static margin with the hull, static margin with each duct added as a flat panel (least favourable end of a panel-to-cylinder bracket), and the V-tail incidence for level flight at 24 m/s; ruddervator = (that incidence minus the built incidence of -6 deg) / flap effectiveness (thin-airfoil theory, 34 % chord, times 0.8). Trim is a bounded least-squares solve finished with Newton steps | Katz and Plotkin, *Low-Speed Aerodynamics*; Glauert flap effectiveness | Lattice validated on the cases in the aero section below; the duct bracket and the trim deflection have no published case yet | `tests/test_aero.py` (trim closes) |
 | Hover trim | Distance between the centre of mass and the centroid of the fan axes | statics | arithmetic | none yet |
 
 ## Structure
@@ -72,6 +74,30 @@ Code: `phlasma/robot/`. Tests: `tests/test_robot.py`. Every `make` re-runs the s
 | Manufacturing | minimum hole diameter, hole to edge, web between holes against plate thickness for the cutting process; stock thickness; fits the sheet; exact solid clash check (OpenCascade and manifold booleans); printed parts: bed fit and overhang area | `judge.PROCESS`, `phlasma/cad/buildable_rules.json` | tests plant mistakes in `tests/test_cad.py` and `tests/test_buildable.py` |
 | Evidence | every check becomes a requirement with value, limit and margin, sealed and re-verified; two requirements stay open on purpose (vendor check, field use) | `phlasma/assure` | `test_end_to_end_small_bed_is_judged_sealed_and_the_controller_agrees` |
 | Re-judging | same selection under new figures, and best selection now, over an updated parts set | `verbs.rejudge` | tested with a new battery |
+
+### Rover family (`phlasma/robot/rover.py`)
+| Step | Method | Reference | Checked against |
+|---|---|---|---|
+| Rolling resistance | Crr by soil class, scaled by (D / 0.4 m)^-0.4 so larger wheels sink less | Wong, Theory of Ground Vehicles, ch. 1; Bekker 1969 (class-typical soil data, to be replaced by measured values for a site) | hand calculation pinned in `test_rover_force_on_slope_matches_hand_calculation_and_is_deterministic` |
+| Force on a slope | F = m g (sin theta + Crr cos theta) + m a, torque per wheel F r / (4 eta) against each gearmotor's own output-shaft curve at the wheel speed, margin 1.5 | mechanics; motor datasheet curves | pinned to 1e-6 |
+| Traction | Coulomb: 1.25 F <= mu m g cos theta on the four driven wheels | Wong, soil friction classes | tested: 60 kg on a 20 % slope in mud is reported infeasible, with the nearest miss |
+| Pivot turn | skid steering turning moment against scrub resistance mu_t m g L / 4 | Wong ch. 7 | closed form |
+| Stability | static tip angles atan(B / 2h) and atan(L / 2h) against slope with safety 1.5 | statics | closed form |
+| Frame | side rails simply supported at the axles, UDL from the sprung mass, dynamic factor 2.5 | Gere and Goodno | same beam solver as the gantry, benchmarked above |
+| Drive cycle | MuJoCo 1-DOF model along a 200 m loop (flat, climb, flat, descent), force clipped to the motor curves and soil traction, battery energy from positive work over drive efficiency | MuJoCo | free-mass benchmark above; the written controller's dry run matches the loop time within 5 % |
+
+### Arm family (`phlasma/robot/arm.py`)
+| Step | Method | Reference | Checked against |
+|---|---|---|---|
+| Statics | worst pose is the arm stretched out horizontal; joint torque = sum of weight x lever arm of everything beyond the joint | statics | hand calculation pinned in `test_arm_static_torque_matches_hand_calculation_and_ik_roundtrips` |
+| Moves | rest-to-rest trapezoid (1/3 accelerate, 1/3 cruise, 1/3 brake): w_pk = 1.5 D / t, a = 4.5 D / t^2; inertia of the stretched arm about each joint added to the static torque | Craig, Introduction to Robotics, ch. 7 | trapezoid benchmark above |
+| Actuator sizing | peak torque with margin 1.3 over static + dynamic; rated torque against the RMS torque of the cycle with margin 1.1; peak joint speed against the actuator maximum | actuator datasheets (class-typical data) | tested: 40 kg at 1.5 m is reported infeasible with the nearest miss |
+| Kinematics | two-link planar inverse kinematics (elbow up) plus base yaw; the controller and the CAD use the same function | Craig ch. 3 | round trip pinned to 1e-9; the simulated tip agrees with the forward kinematics at the start pose within 0.1 mm |
+| Deflection | each link a cantilever under end load, end moment and own weight, plus reducer stiffness T / k at each joint | Roark, cases 1 and 3 | same beam family as the gantry, benchmarked above |
+| Backlash | tip error = backlash x distance to the tip per joint, root-sum-square over three independent joints | standard error budgeting | closed form |
+| Link stress | bending at the link roots, dynamic factor 2.0, against yield / 3 | Gere and Goodno | closed form |
+| Base | overturning moment carried by the two far-side table bolts | statics | closed form |
+| Cycle | MuJoCo three-joint model, computed-torque control (inverse dynamics plus PD), torques clipped to the actuator peak, copper loss (T / kt)^2 R plus mechanical power over efficiency; the controller dry run matches the cycle time | MuJoCo | tip path error, settle error, torque-to-peak and RMS-to-rated per joint are judge rows |
 
 What these benchmarks do and do not show: they show the solvers are right on cases with known answers. They are not measurements of hardware.
 The seed parts data is class-typical and not checked at any vendor; a record counts it as such. Nothing has been built.
@@ -113,3 +139,26 @@ check with numbers: peak stress, allowable, margin, tip deflection, the beam-the
 **Known limits.** Linear and static only: no buckling, no fatigue, no composite failure criteria beyond a stress allowable, no skins carried in the wing (conservative), no joints, bolts, fillets, fittings or housings, rigid clamps (slightly conservative at the root). Nothing has been load tested; the record lists that as unverified.
 
 **References.** Hughes, *The Finite Element Method* (Dover 2000). Zienkiewicz and Taylor, *The Finite Element Method*, 6th ed. Irons, "Engineering applications of numerical integration in stiffness methods", AIAA J. 4 (1966). Cowper, "The shear coefficient in Timoshenko's beam theory", J. Appl. Mech. 33 (1966). Timoshenko and Goodier, *Theory of Elasticity*. Schrenk, "A simple approximation method for obtaining the spanwise lift distribution", NACA TM 948 (1940). Gustafsson and McBain, scikit-fem, J. Open Source Software 5 (2020).
+
+## Aerodynamic cross-check (`phlasma/cad/aero.py`)
+
+**What it computes.** For a fixed-wing layout (TERN): lift-curve slope, neutral point, static margin, trim (angle of attack and V-tail incidence for CL = W/qS and Cm = 0 about the centre of mass) at 24 m/s, induced drag, CL max and stall speed. The judge check `aero_cross_check` writes these into the sealed evidence record next to the hand-rule numbers.
+
+**Methods (all open source, MIT).**
+- Vortex-lattice method (AeroSandbox `VortexLatticeMethod`, after Katz and Plotkin, *Low-Speed Aerodynamics*, 2nd ed., ch. 12; horseshoe vortices, flat-wake). Gives the wing-plus-tail neutral point including the wing's downwash on the tail, and the trim.
+- AeroBuildup (AeroSandbox) with NeuralFoil section polars (Sharpe, NeuralFoil, MIT): the fuselage's slender-body effect on the neutral point (with-hull minus without-hull, added to the lattice result), and CL max from the viscous sweep.
+- The lattice has no hinged surfaces, so trim turns the whole V-tail. The equivalent ruddervator deflection is that incidence over a flap effectiveness from thin-airfoil theory (flap 34 % of chord) times 0.8 (DATCOM-style viscous reduction).
+
+**Validation (`python3 -m phlasma.cad.aero`, stored in `aero_validation.json`, pinned by `tests/test_aero.py`).**
+
+| Case | Published reference | Result |
+|---|---|---|
+| Elliptic wing AR 8, lift-curve slope | Prandtl lifting line, 2πAR/(AR+2) | solver 5.0 % low |
+| Elliptic wing AR 8, induced drag | Prandtl, CL²/(πAR) | +0.4 % |
+| Rectangular wing AR 6, lift-curve slope | Helmbold (Raymer, *Aircraft Design*) | solver 7.0 % low |
+| Swept tapered wing AR 6, 30 deg | Raymer eq. 12.6 (DATCOM) | 0.8 % low |
+| NACA 2412 section CL max, Re 3e6 | Abbott and von Doenhoff 1959 | 1.8 % low |
+
+Limits: 8 % on slopes, 5 % on induced drag, 10 % on CL max. I set the 8 % slope limit after seeing the 5 to 7 % gap; the direction is the known one (lifting-surface solutions sit below lifting-line and Helmbold values at moderate aspect ratio), so the solver errs conservative on lift but not necessarily on margin.
+
+**Not validated.** No wind-tunnel dataset of a whole wing-plus-tail configuration is in the repo yet; the cases above are analytic theory and section data. The geometry leaves out the fan ducts, forks, gear and antennas, so the build-up L/D is a ceiling and the lattice NP does not include duct normal-force or inflow effects (the tilt ducts at cruise are the largest unmodelled item). Nothing has flown. Treat the output as a second opinion on the hand rules, never as a measurement.

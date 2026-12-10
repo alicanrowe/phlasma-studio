@@ -35,6 +35,7 @@ KINDS = {
     "valve": ["flow_lpm", "voltage_v", "power_w", "max_kpa"],
     "board": ["axes", "current_a_per_axis", "voltage_min_v", "voltage_max_v", "idle_w"],
     "psu": ["power_w", "voltage_v"],
+    "actuator": ["rated_torque_nm", "peak_torque_nm", "max_speed_rpm", "kt_nm_per_a", "phase_resistance_ohm", "backlash_arcmin", "torsional_stiffness_nm_rad", "voltage_v", "diameter_mm", "length_mm", "bolt_circle_mm", "pilot_d_mm"],
 }
 
 

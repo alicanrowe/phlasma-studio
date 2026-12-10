@@ -1,0 +1,168 @@
+{
+ "parts": [
+  {
+   "id": "gearmotor-24v-120w",
+   "kind": "motor",
+   "name": "24 V 120 W gearmotor, 60 rpm output",
+   "mass_kg": 2.2,
+   "price_usd": 85,
+   "vendor": null,
+   "source": "class-typical figures for common worm or planetary DC gearmotors; output-shaft continuous torque curve; confirm at the vendor",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "gearmotor",
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      15
+     ],
+     [
+      60,
+      12
+     ],
+     [
+      90,
+      6
+     ],
+     [
+      110,
+      0
+     ]
+    ],
+    "voltage_v": 24,
+    "rated_current_a": 6,
+    "diameter_mm": 90,
+    "length_mm": 160,
+    "bolt_circle_mm": 75,
+    "pilot_d_mm": 46.5,
+    "shaft_d_mm": 16,
+    "holding_torque_nm": 40,
+    "efficiency": 0.7,
+    "rated_w": 120
+   }
+  },
+  {
+   "id": "gearmotor-24v-250w",
+   "kind": "motor",
+   "name": "24 V 250 W gearmotor, 80 rpm output",
+   "mass_kg": 3.8,
+   "price_usd": 140,
+   "vendor": null,
+   "source": "class-typical figures for common worm or planetary DC gearmotors; output-shaft continuous torque curve; confirm at the vendor",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "gearmotor",
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      30
+     ],
+     [
+      80,
+      24
+     ],
+     [
+      120,
+      12
+     ],
+     [
+      150,
+      0
+     ]
+    ],
+    "voltage_v": 24,
+    "rated_current_a": 12,
+    "diameter_mm": 100,
+    "length_mm": 200,
+    "bolt_circle_mm": 85,
+    "pilot_d_mm": 52.7,
+    "shaft_d_mm": 19,
+    "holding_torque_nm": 60,
+    "efficiency": 0.7,
+    "rated_w": 250
+   }
+  },
+  {
+   "id": "gearmotor-48v-500w",
+   "kind": "motor",
+   "name": "48 V 500 W gearmotor, 120 rpm output",
+   "mass_kg": 6.0,
+   "price_usd": 260,
+   "vendor": null,
+   "source": "class-typical figures for common worm or planetary DC gearmotors; output-shaft continuous torque curve; confirm at the vendor",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "gearmotor",
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      45
+     ],
+     [
+      120,
+      36
+     ],
+     [
+      170,
+      18
+     ],
+     [
+      200,
+      0
+     ]
+    ],
+    "voltage_v": 48,
+    "rated_current_a": 12,
+    "diameter_mm": 120,
+    "length_mm": 240,
+    "bolt_circle_mm": 100,
+    "pilot_d_mm": 62.0,
+    "shaft_d_mm": 22,
+    "holding_torque_nm": 90,
+    "efficiency": 0.7,
+    "rated_w": 500
+   }
+  },
+  {
+   "id": "gearmotor-48v-1000w",
+   "kind": "motor",
+   "name": "48 V 1000 W gearmotor, 150 rpm output",
+   "mass_kg": 9.0,
+   "price_usd": 420,
+   "vendor": null,
+   "source": "class-typical figures for common worm or planetary DC gearmotors; output-shaft continuous torque curve; confirm at the vendor",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "gearmotor",
+    "torque_curve_nm_rpm": [
+     [
+      0,
+      70
+     ],
+     [
+      150,
+      55
+     ],
+     [
+      210,
+      28
+     ],
+     [
+      250,
+      0
+     ]
+    ],
+    "voltage_v": 48,
+    "rated_current_a": 24,
+    "diameter_mm": 130,
+    "length_mm": 280,
+    "bolt_circle_mm": 110,
+    "pilot_d_mm": 68.2,
+    "shaft_d_mm": 25,
+    "holding_torque_nm": 140,
+    "efficiency": 0.7,
+    "rated_w": 1000
+   }
+  }
+ ]
+}

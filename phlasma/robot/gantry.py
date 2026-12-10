@@ -316,7 +316,7 @@ def design(spec, lib, loads=None, exclude=(), knobs=None):
     wat = pick_water(d, spec, lib)
     d["_water_w"] = wat["water_w"] if wat else 0.0
     profs = P.candidates(lib, "profile", lambda p: P.usable(p, ["ix_mm4", "iy_mm4", "mass_kg_m", "w_mm", "h_mm"]), key=lambda p: (p["price_usd"] or 0, p["perf"]["mass_kg_m"]))
-    wheels = P.candidates(lib, "wheel", lambda p: P.usable(p, ["load_n", "bore_mm", "diameter_mm"]))
+    wheels = P.candidates(lib, "wheel", lambda p: P.usable(p, ["load_n", "bore_mm", "diameter_mm"]) and p["perf"].get("type") != "rover")
     if not profs or not wheels:
         return {"feasible": False, "why": ["parts set has no structural profile or no wheel"], "derived": d}
     combos = []
