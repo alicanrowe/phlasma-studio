@@ -9,3 +9,5 @@
 7. **Controller box** is the plain printed box from r13 (`print/controller_box.stl`); no redesign.
 8. **Electronics desk check** (phlasma elec) was not re-run on r13.
 9. **Hand drilling accuracy.** The acrylic jigs spot the holes to roughly 0.2 mm; the Geneva parts (4130 steel) and the M5 taps in 0.5 in aluminium need a drill press.
+
+10. **(11 Dec) Camera and splash,** see `CAMERA_AND_SPLASH.md`: the r13 camera resolves only about 90 um (cannot judge an edge); HQ camera + 16 mm gives about 27 um. Housing remake, camera cover, X-motor and pump hoods, IP65 supply placement are NOT yet in the CAD. The controller box remake is done and clash-checked in the hone pose only (the other 37 poses not re-run).

@@ -100,10 +100,16 @@ def press_to(force, dry, step=0.02, z_floor=250):
 
 
 def grab_gray():
-    """one grey frame. CAMERA=usb (default, 2 m cable reaches the bridge) uses OpenCV on /dev/video0; CAMERA=csi uses the Pi camera
-    on a ribbon, which only works within about 0.5 m (the bridge camera is about 1.5 m away on r13, so csi needs a different Pi position)."""
+    """one grey frame. CAMERA=http (default): a Pi Zero 2 W on the bridge runs camera_node.py next to the camera, so no ribbon has to
+    cross the machine. CAMERA=usb: OpenCV on /dev/video0. CAMERA=csi: camera on the main Pi (ribbon only reaches about 0.5 m)."""
     import os, numpy as np
-    if os.environ.get("CAMERA", "usb") == "csi":
+    mode = os.environ.get("CAMERA", "http")
+    if mode == "http":                              # camera node on the bridge (camera_node.py), over the network
+        import io, urllib.request
+        from PIL import Image
+        raw = urllib.request.urlopen(os.environ.get("CAMERA_URL", "http://stinger-cam.local:8080/still.jpg"), timeout=10).read()
+        return np.asarray(Image.open(io.BytesIO(raw)).convert("L"), float)
+    if mode == "csi":
         from picamera2 import Picamera2
         cam = Picamera2(); cam.configure(cam.create_still_configuration()); cam.start(); time.sleep(0.8)
         img = cam.capture_array()[..., :3].mean(axis=2); cam.stop(); cam.close()
