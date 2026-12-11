@@ -12,5 +12,10 @@ jobs:
       - run: pyinstaller --onefile --name phlasma --collect-submodules phlasma --collect-data phlasma phlasma/__main__.py
       - run: .\dist\phlasma.exe version
       - run: .\dist\phlasma.exe install --target print
+      - name: MCP smoke test (the exe must serve tools over stdio)
+        shell: bash
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | ./dist/phlasma.exe mcp | tee mcp.out
+          grep -q '"phlasma_help"' mcp.out
       - uses: actions/upload-artifact@v4
         with: { name: phlasma-exe, path: dist/phlasma.exe }

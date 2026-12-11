@@ -55,3 +55,15 @@ def test_panel_fix_meets_both_limits():
     f = M.panel_fix(4.57, 212, 272, 11.8)                     # K core piece KC6 from the K mold
     s, d = M._plate(f["t_needed_mm"], 212, 272, 0.0118, 1500.0)
     assert s <= 10.0 + 1e-6 and d <= 1.9 + 1e-6 and f["ribs_needed"] == 1
+
+
+def test_one_verb_runs_structure_and_physics(tmp_path):
+    from phlasma.core.jobs import run_verb
+    from tests.test_moldcheck import _box_mold
+    d = str(tmp_path / "m"); _box_mold(d)
+    job = {"mold": d, "wall": 20, "res": 2.0, "pour": [0, 0, 100], "fill_level": 60, "rim": 60, "groups": {}, "skin_parts": r"^A\d$"}
+    run = run_verb("cad", "mold", M.mold, job, str(tmp_path / "out"), echo=False)
+    assert run["status"] in ("ok", "check_failed"), run.get("error")
+    assert "panel" in run["checks"] and "fibre" in run["checks"] and "reach" not in run["checks"]
+    assert "mold_ok" in run["checks"]      # moldcheck's verdict is merged in
+    assert "geometry_report" in run["outputs"] and "physics_report" in run["outputs"]
