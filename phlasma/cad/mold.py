@@ -54,6 +54,37 @@ def pressure_kpa(job, zmin):
     return job.get("density", 2100.0) * G * head / 1000.0
 
 
+def _plate(t, b, a, p_mpa, E):
+    """Roark case 8 stress (MPa) and deflection (mm) for a t-thick plate, short side b, long side a, load p (MPa)"""
+    beta, alpha = _roark(max(a, b) / min(a, b))
+    b = min(a, b)
+    return beta * p_mpa * b * b / (t * t), alpha * p_mpa * b ** 4 / (E * t ** 3)
+
+
+def panel_fix(t, b, a, p_kpa, E=1500.0, allow=10.0, sdef=1.9):
+    """smallest change that meets BOTH limits for one panel: the skin thickness alone (stress ~ 1/t^2, deflection ~ 1/t^3,
+    found by bisection on the same plate formula), or 0, 1, 2 ribs across the long side (each rib splits the long side, the
+    plate keeps its edges fixed, skin unchanged). Returns {'t_needed_mm', 'ribs_needed'}; ribs_needed is None if 2 is not enough."""
+    p = p_kpa / 1000.0
+
+    def ok(tt, bb, aa):
+        s_, d_ = _plate(tt, bb, aa, p, E)
+        return s_ <= allow and d_ <= sdef
+    lo, hi = t, t
+    while not ok(hi, b, a) and hi < 60.0:
+        hi *= 1.1
+    if hi >= 60.0:
+        t_need = None
+    else:
+        lo = hi / 1.1 if hi > t else hi
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if ok(mid, b, a) else (mid, hi)
+        t_need = math.ceil((hi if hi > t else t) * 100) / 100   # round up: never below the limit
+    ribs = next((n for n in (0, 1, 2) if ok(t, b, a / (n + 1))), None)
+    return {"t_needed_mm": t_need, "ribs_needed": ribs}
+
+
 def check_panels(job, parts, log):
     pet = job.get("pet", {})
     E = pet.get("E_MPa", 1500.0); allow = pet.get("allow_MPa", 10.0); sdef = job.get("max_deflection_mm", 1.9)
@@ -75,9 +106,18 @@ def check_panels(job, parts, log):
         rows[name] = {"t_mm": round(t, 2), "panel_mm": [round(b), round(a)], "p_kPa": round(p * 1000, 1), "stress_MPa": round(sig, 2), "defl_mm": round(defl, 2)}
     worst_s = max(rows.values(), key=lambda r: r["stress_MPa"]); worst_d = max(rows.values(), key=lambda r: r["defl_mm"])
     bad = [k for k, r in rows.items() if r["stress_MPa"] > allow]
-    watch = [k for k, r in rows.items() if r["defl_mm"] > sdef]     # flat-plate deflection is an upper bound: watch it in the water test
-    return {"pass": not bad, "watch_deflection": watch, "limit_stress_MPa": allow, "limit_defl_mm": sdef, "worst_stress_MPa": worst_s["stress_MPa"],
-            "worst_defl_mm": worst_d["defl_mm"], "failing": bad, "parts": rows, "ref": "ACI 347R-14 5.2 liquid head; Roark 8th ed. table 11.4 case 8"}
+    badd = [k for k, r in rows.items() if r["defl_mm"] > sdef]
+    # deflection is gated like stress: the limit is the surface tolerance on the cast face, and a flat fixed-edge plate is the
+    # stated model. (It is conservative, since a curved skin stiffens and large-deflection membrane action helps, so a real
+    # water-fill test can show margin; that is a calibration, not a reason to waive the limit.) `watch` = within 20% of a limit.
+    watch = [k for k, r in rows.items() if k not in bad and k not in badd and (r["stress_MPa"] > 0.8 * allow or r["defl_mm"] > 0.8 * sdef)]
+    for k in set(bad) | set(badd):
+        r = rows[k]
+        r["fix"] = panel_fix(r["t_mm"], *r["panel_mm"], r["p_kPa"], E, allow, sdef)
+        r["w_over_t"] = round(r["defl_mm"] / r["t_mm"], 2)   # above 0.5 small-deflection plate theory overstates deflection
+    return {"pass": not bad and not badd, "failing": sorted(set(bad) | set(badd)), "failing_stress": bad, "failing_deflection": badd,
+            "watch": watch, "limit_stress_MPa": allow, "limit_defl_mm": sdef, "worst_stress_MPa": worst_s["stress_MPa"],
+            "worst_defl_mm": worst_d["defl_mm"], "parts": rows, "ref": "ACI 347R-14 5.2 liquid head; Roark 8th ed. table 11.4 case 8"}
 
 
 def hydration_peak(Tamb=20.0, cement=750.0, wall_mm=19.0, t_pet_mm=6.35, h=8.0, blanket_R=0.0, hrs=30.0,
