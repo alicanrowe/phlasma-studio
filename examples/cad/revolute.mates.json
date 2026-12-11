@@ -1,0 +1,2 @@
+{"bodies":{"g":{},"arm":{"t":[0.1,0,0]}},"features":[{"body":"g","name":"ax","kind":"axis","p":[0,0,0],"d":[0,0,1]},{"body":"arm","name":"ax","kind":"axis","p":[0,0,0],"d":[0,0,1]}],
+"ground":"g","mates":[{"type":"revolute","b1":"arm","a1":"ax","b2":"g","a2":"ax"}],"expect_mobility":1}

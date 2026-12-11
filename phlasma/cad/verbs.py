@@ -586,6 +586,41 @@ def linkage(job, out, log, **opts):
     return {"outputs": {"linkage": path}, "checks": checks, "metrics": {k: v for k, v in res.items() if k in ("poses", "reachable", "min_transmission_deg")}}
 
 
+def assembly_mates(job, out, log, **opts):
+    """solve 3D assembly mates (mates.py): bodies with features, joints (revolute, prismatic, cylindrical, spherical, planar, rigid) and
+    drivers in; solved poses, measured mobility next to the Grubler count, redundant or conflicting mates out. Fails if a mate conflicts,
+    or if mobility differs from job["expect_mobility"] when given.
+    job: {bodies:{n:{t,rotvec}}, features:[{body,name,kind:point|axis|plane,p,d|n}], ground, mates:[{type, args..}]}"""
+    from . import mates as MT
+    a = MT.Assembly()
+    try:
+        for n, b in job["bodies"].items():
+            a.body(n, b.get("t", (0, 0, 0)), b.get("rotvec", (0, 0, 0)))
+        for f in job.get("features", []):
+            if f["kind"] == "point":
+                a.point(f["body"], f["name"], f["p"])
+            elif f["kind"] == "axis":
+                a.axis(f["body"], f["name"], f["p"], f["d"])
+            else:
+                a.plane(f["body"], f["name"], f["p"], f["n"])
+        a.fix(job["ground"])
+        for m in job.get("mates", []):
+            m = dict(m)
+            fnm = getattr(a, m.pop("type"))
+            fnm(**m)
+    except (KeyError, AttributeError, TypeError, ValueError) as e:
+        raise BadJob(f"assembly_mates: {e!r}")
+    rep = a.solve()
+    log("mates", status=rep["status"], mobility=rep.get("mobility"))
+    path = os.path.join(out, "assembly.json")
+    with open(path, "w") as f:
+        json.dump({"report": rep, "poses": {b: a.pose(b) for b in a.bodies}}, f, default=float)
+    ok = rep["status"] != "no_solution" and ("expect_mobility" not in job or rep.get("mobility") == job["expect_mobility"])
+    return {"outputs": {"assembly": path}, "checks": {"mates": {"pass": bool(ok), "status": rep["status"], "mobility": rep.get("mobility"), "grubler": rep.get("grubler"),
+            "over_constrained_by_geometry": rep.get("over_constrained_by_geometry"), "culprit": rep.get("culprit"), "redundant": rep.get("redundant")}},
+            "metrics": {"bodies": rep["bodies"], "mobility": rep.get("mobility")}}
+
+
 sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
@@ -594,4 +629,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"}}}
-VERBS = {"linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
