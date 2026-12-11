@@ -99,16 +99,34 @@ def press_to(force, dry, step=0.02, z_floor=250):
     return z
 
 
+def grab_gray():
+    """one grey frame. CAMERA=usb (default, 2 m cable reaches the bridge) uses OpenCV on /dev/video0; CAMERA=csi uses the Pi camera
+    on a ribbon, which only works within about 0.5 m (the bridge camera is about 1.5 m away on r13, so csi needs a different Pi position)."""
+    import os, numpy as np
+    if os.environ.get("CAMERA", "usb") == "csi":
+        from picamera2 import Picamera2
+        cam = Picamera2(); cam.configure(cam.create_still_configuration()); cam.start(); time.sleep(0.8)
+        img = cam.capture_array()[..., :3].mean(axis=2); cam.stop(); cam.close()
+        return img
+    import cv2
+    cap = cv2.VideoCapture(int(os.environ.get("CAMERA_INDEX", "0")))
+    time.sleep(0.8)
+    for _ in range(5):
+        cap.read()                                  # let exposure settle
+    ok, frame = cap.read(); cap.release()
+    if not ok:
+        raise RuntimeError("no frame from the USB camera")
+    return np.asarray(frame, float).mean(axis=2)
+
+
 def edge_check(dry):
     """ring light on, picture of the edge from 155 mm at 35 deg. A sharp edge returns no light at this angle;
     flats and rounding glint. Returns bright pixels per mm along the edge line."""
     if dry:
         return 0
     import numpy as np
-    from picamera2 import Picamera2
     gcode("RING ON=1")
-    cam = Picamera2(); cam.configure(cam.create_still_configuration()); cam.start(); time.sleep(0.8)
-    img = cam.capture_array()[..., :3].mean(axis=2); cam.stop(); cam.close()
+    img = grab_gray()
     gcode("RING ON=0")
     h, w = img.shape
     band = img[int(h * 0.45):int(h * 0.55), int(w * 0.2):int(w * 0.8)]       # edge sits on this band after CALIBRATION step 7
