@@ -40,3 +40,18 @@ def test_short_bolt_is_caught(tmp_path):
     assert r == [] or r[0][2] > 5.0                           # seam faces only touch when meshes meet; contract: thickness measured, not guessed
     assert M.check_fibre({"wall": 19.0, "mix": {"fibre_mm": 13.0, "sand_mm": 1.2, "gap_per_fibre": 1.5, "gap_per_aggregate": 3.0}}, None)["advisory_short_fibre"]
     assert not M.check_fibre({"wall": 12.0}, None)["pass"]
+
+
+def test_deflection_is_gated_not_just_watched(tmp_path):
+    # 5 mm skin, 100 mm panel under 900 mm head: stress passes but deflection exceeds a tight limit => the gate fails and says how to fix it
+    job = {"mold": _write(tmp_path / "m", t=5.0), "fill_level": 900.0, "skin_parts": r"^A\d$", "max_deflection_mm": 0.001}
+    r = M.check_panels(job, M.load_parts(job), lambda *a, **k: None)
+    assert not r["pass"] and r["failing_deflection"] and not r["failing_stress"]
+    fix = r["parts"][r["failing"][0]]["fix"]
+    assert fix["t_needed_mm"] > 5.0 and fix["ribs_needed"] in (1, 2, None)
+
+
+def test_panel_fix_meets_both_limits():
+    f = M.panel_fix(4.57, 212, 272, 11.8)                     # K core piece KC6 from the K mold
+    s, d = M._plate(f["t_needed_mm"], 212, 272, 0.0118, 1500.0)
+    assert s <= 10.0 + 1e-6 and d <= 1.9 + 1e-6 and f["ribs_needed"] == 1
