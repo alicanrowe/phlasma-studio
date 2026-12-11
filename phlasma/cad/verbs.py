@@ -556,4 +556,12 @@ def sketch(job, out, log, **opts):
 
 
 from .mold import mold as _mold_verb
+sketch.SCHEMA = {"type": "object", "properties": {
+    "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
+    "lines": {"type": "object", "description": "name -> [point, point]"},
+    "circles": {"type": "object", "description": "name -> [centre point, radius]"},
+    "constraints": {"type": "array", "items": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string", "enum": [
+        "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
+        "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
+    "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"}}}
 VERBS = {"mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

@@ -31,6 +31,9 @@ def main(argv=None):
         from .mcp import serve
         serve()
         return 0
+    if argv[0] == "install":
+        from .install import main as imain
+        return imain(argv[1:])
     if argv[0] == "batch":
         from .queue import main as qmain
         return qmain(argv[1:])
