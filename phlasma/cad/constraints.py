@@ -346,3 +346,33 @@ def from_job(job):
         except TypeError as e:
             raise SketchError(f"constraint {t}: {e}")
     return s
+
+
+def profile(sk, outer, holes=(), hole_loops=(), n_arc=96):
+    """a solved sketch as a cut profile: `outer` a closed chain of line names, `holes` circle names, `hole_loops` more closed chains.
+    Returns a shapely Polygon with holes (circles as n_arc-gons, which err inside the true circle by at most r(1 - cos(pi/n_arc)))."""
+    from shapely.geometry import Polygon, Point
+    shell = Polygon(sk.loop(list(outer)))
+    if not shell.is_valid or shell.area <= 0:
+        raise SketchError("outer profile is not a simple closed polygon")
+    rings = [Point(sk.get(sk.circles[c][0])).buffer(sk.r(c), quad_segs=n_arc // 4) for c in holes]
+    rings += [Polygon(sk.loop(list(h))) for h in hole_loops]
+    g = shell
+    for r in rings:
+        if not shell.contains(r):
+            raise SketchError("a hole leaves the outer profile")
+        g = g.difference(r)
+    return g
+
+
+def web_report(g, thickness=None):
+    """thinnest web between any two cut edges (holes to holes, holes to the outline): shapely distance between rings"""
+    rings = [g.exterior] + list(g.interiors)
+    webs = [rings[i].distance(rings[j]) for i in range(len(rings)) for j in range(i + 1, len(rings))]
+    holes = [(2 * math.sqrt(Polygon_area(r) / math.pi)) for r in g.interiors]
+    return {"min_web_mm": round(min(webs), 4) if webs else None, "min_hole_dia_mm": round(min(holes), 4) if holes else None}
+
+
+def Polygon_area(ring):
+    from shapely.geometry import Polygon
+    return Polygon(ring).area
