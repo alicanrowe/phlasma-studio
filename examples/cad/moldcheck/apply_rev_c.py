@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K mold rev c = rev b + the hold-down fixes `phlasma cad mold` found (usage: apply_rev_c.py REVB_DIR OUT_DIR).
+"""K mold rev c = rev b + the hold-down fixes `phlasma cad moldcheck` found (usage: apply_rev_c.py REVB_DIR OUT_DIR).
 HD1 bridge 820 -> 940 mm so each rod hole is 90 mm from the end (NDS 7 d = 67 mm); HD5 two 38 x 76 x 6 steel bearing plates under the top
 nuts (SPF crushes at 5.1 MPa under a 1/4 in washer, allowable 2.9); HD6 two 76 x 76 x 6 steel plates under the bench board nuts."""
 import os, shutil, sys, trimesh

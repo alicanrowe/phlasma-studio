@@ -378,9 +378,9 @@ scale down 3 % at a time until mass and thrust-to-weight hold: the 18 kg sentenc
 times weight) and settled at 1.1 with thrust exactly 1.6 times weight (thin). An 8 minute hover at 18 kg has not been
 re-tried since. Wall thicknesses and screw sizes do not scale.
 
-## cad mold (concrete / GFRC mold check)
-`phlasma cad mold job.json` takes a folder of closed STL mold parts (named `..._pull_<deg>_deg`) and reports pour path, leaks, air traps,
+## cad moldcheck (concrete / GFRC mold check)
+`phlasma cad moldcheck job.json` takes a folder of closed STL mold parts (named `..._pull_<deg>_deg`) and reports pour path, leaks, air traps,
 draft and undercuts, wall thickness, form pressure and push-off per part, mold plate stress/deflection, bolt pull-out, hold-down hardware
 (bridge, rods, bearing) and a restrained-shrinkage grip model for the core. Methods and references are in the module docstring; the
 printed-thread pull-out, shrinkage restraint and release friction are inputs (`physics`) to calibrate with one pull test each.
-Example: `examples/cad/mold/k_mold_revb.job.json` and `apply_rev_c.py` (the K vessel mold).
+Example: `examples/cad/moldcheck/k_mold_revb.job.json` and `apply_rev_c.py` (the K vessel mold).

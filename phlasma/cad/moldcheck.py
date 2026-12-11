@@ -1,0 +1,355 @@
+"""phlasma cad moldcheck: will a multi-part concrete (GFRC) mold pour, hold, and let the casting out? Deterministic checks, each with a
+named method. No model in the loop. Run it on the mold files (one closed STL per part, assembled, named `..._pull_<deg>_deg`).
+
+Geometry (voxel method, after the parity ray fill of Nooruddin & Turk 2003, "Simplification and repair of polygonal models
+using volumetric techniques"; distance-transform wall thickness after Hildebrand & Rueegsegger 1997):
+  hygiene, interference, pour_path, leak, floods, unfilled, air_trap, undercut / low_draft (draft angle against the pull
+  direction, the usual injection-mold definition), thin_wall.
+Physics (closed form, each cited):
+  form_pressure     fluid pressure p = rho g h for flowable premix (ACI 347R-14 s.5, fluid limit; GFRC premix is poured and
+                    vibrated, so the fluid assumption is the safe one). Sums to the push-off along every part's pull and the core uplift.
+  shell_plate       a mold wall between bolts, as a rectangular plate with fixed edges under uniform pressure (Roark's Formulas
+                    for Stress and Strain 8th ed., Table 11.4 case 8a, long-side coefficients), max deflection and stress.
+  bolt_pullout      the pieces' push-off against the 1/4-20 joints (printed-thread pull-out strength is an input, to be
+                    calibrated by one pull test).
+  holddown          2x bridge bending (simple beam, centre load), rod tension on the tensile stress area (ASME B1.1), washer bearing
+                    perpendicular to grain (NDS 2018 table 4A, SPF No.2 Fc_perp = 425 psi), end distance of the rod hole (NDS 12.5.1).
+  shrink_grip       drying/autogenous shrinkage restrained by the core: hoop stress sigma = phi E_eff eps (PCI MNL-128 GFRC
+                    shrinkage 0.05 to 0.10 %, ACI 209R creep reduction), thin ring interface pressure p = sigma t / r, demold force
+                    F = mu p A. A model for ranking the pieces and setting the demold window, not a prediction: calibrate it with
+                    one pull test on a cast sample.
+  release           demold force needed along the pull = mu_release * (grip pressure) * area; mu from the release agent (input).
+
+job: {"mold": "folder of STL" , "units": "mm", "up": "z", "wall": 19.0, "pour": [x, y, z], "fill_level": z, "rim": z,
+      "density": 2100, "min_draft": 1.0, "groups": {"core": "^K[A-D]\\\\d"}, "parts": {regex: {"role", "pull"}},
+      "physics": {see DEFAULTS}, "res": 3.0}
+"""
+import math
+import os
+import re
+
+import numpy as np
+
+G = 9.81
+
+DEFAULTS = {
+    "print_E_mpa": 2000.0,          # PETG, XY, solid walls (datasheet 2.0 to 2.1 GPa); a PLA mold would be 3.5
+    "print_flex_mpa": 50.0,         # PETG flexural strength
+    "shell_span_mm": 120.0,         # unsupported span between bolts / ribs, long side
+    "shell_span_short_mm": 60.0,
+    "thread_pullout_n": 450.0,      # one 1/4-20 bolt in a printed boss, to calibrate with one pull test
+    "bolts_per_piece": {"shell": 3, "core": 2, "base": 6},
+    "safety": 2.0,
+    "gfrc_E_mpa": 10000.0,          # young concrete, 1 day
+    "shrink_strain": 0.0005,        # 0.05 % in the first days (PCI MNL-128 lower end)
+    "restraint": 0.3,               # fraction of the free shrinkage the mold prevents
+    "gfrc_tensile_early_mpa": 1.5,  # early-age flexural/tensile crack limit
+    "mu_release": 0.35,             # printed PETG sealed with XTC-3D and wax / Formcoat
+    "rods": {"count": 2, "d_mm": 9.525, "area_mm2": 50.0, "fy_mpa": 250.0, "x_mm": 380.0},
+    "bridge": {"b_mm": 38.0, "h_mm": 140.0, "length_mm": 820.0, "span_mm": 760.0, "E_mpa": 9000.0, "fb_mpa": 9.0},
+    "washer": {"od_mm": 25.4, "id_mm": 9.9, "fc_perp_mpa": 2.93},
+}
+
+
+def _deep(d, u):
+    out = dict(d)
+    for k, v in (u or {}).items():
+        out[k] = _deep(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+# ------------------------------------------------------------------ closed-form physics
+def form_pressure(rho, depth_m):
+    return rho * G * np.clip(depth_m, 0, None)               # Pa
+
+
+def plate_fixed_uniform(p_mpa, a_mm, b_mm, t_mm, E_mpa):
+    """Roark Table 11.4 case 8a (rectangle, all edges fixed, uniform pressure). a long side, b short side, t thick.
+    sigma_max = beta q b^2 / t^2 at the middle of the long edge, y_max = alpha q b^4 / (E t^3). Coefficients at a/b 1, 1.5, 2, inf."""
+    r = a_mm / b_mm
+    ab = [(1.0, 0.3078, 0.0138), (1.5, 0.4543, 0.0188), (2.0, 0.4975, 0.0226), (1e9, 0.5000, 0.0284)]
+    xs = [x[0] for x in ab]
+    beta = float(np.interp(min(r, 5.0), xs[:3] + [5.0], [x[1] for x in ab[:3]] + [0.5]))
+    alpha = float(np.interp(min(r, 5.0), xs[:3] + [5.0], [x[2] for x in ab[:3]] + [0.0284]))
+    return {"stress_mpa": beta * p_mpa * b_mm ** 2 / t_mm ** 2, "deflection_mm": alpha * p_mpa * b_mm ** 4 / (E_mpa * t_mm ** 3)}
+
+
+def beam_centre(P, L, E, b, h):
+    I = b * h ** 3 / 12.0
+    return {"moment_nmm": P * L / 4.0, "stress_mpa": (P * L / 4.0) / (b * h * h / 6.0), "deflection_mm": P * L ** 3 / (48 * E * I)}
+
+
+def thickness_of(mesh, wet_area_mm2):
+    """a printed piece's mean wall: volume over (wet face + the same area on the back). Reports if the part is solid."""
+    return abs(mesh.volume) / max(wet_area_mm2, 1.0)
+
+
+def shrink_grip(E, eps, phi, t_mm, r_mm, mu, area_mm2):
+    sigma = phi * E * eps                                    # MPa hoop stress held by the mold
+    p = sigma * t_mm / r_mm                                  # thin ring interface pressure, MPa
+    return {"hoop_mpa": sigma, "interface_mpa": p, "demold_n": mu * p * area_mm2}
+
+
+# ------------------------------------------------------------------ geometry
+def _largest_enclosed(thin, outside):
+    from scipy import ndimage
+    lab, n = ndimage.label(thin & ~outside)
+    if not n:
+        return np.zeros_like(thin)
+    sz = np.bincount(lab.ravel()); sz[0] = 0
+    return lab == sz.argmax()
+
+
+def analyse(job, log=lambda *a, **k: None):
+    from scipy import ndimage
+    from .assemble import _voxel as vx
+    P = _deep(DEFAULTS, job.get("physics"))
+    units, up = job.get("units", "mm"), job.get("up", "z")
+    sp = job.get("parts", {})
+    wall = float(job.get("wall", 19.0))
+    res = float(job.get("res", 3.0))
+    min_draft = float(job.get("min_draft", 1.0))
+    rho = float(job.get("density", 2100))
+    h, rim = job.get("fill_level"), job.get("rim")
+    parts = vx.load_parts(job["mold"], units)
+    vx.to_z_up(parts, up)
+    names = [n for n in parts if vx.role_of(n, sp) != "ignore"]
+    flags, rep = [], {"parts": {}, "res_mm": res, "physics_inputs": P}
+
+    def flag(kind, where, msg, **kw):
+        flags.append({"kind": kind, "where": where, "msg": msg, **kw})
+
+    # voxel solid from the printed mold parts only (hold-down hardware is not mold)
+    mold_names = [n for n in names if vx.role_of(n, sp) not in ("hardware",)]
+    lo = np.min([parts[n].bounds[0] for n in mold_names], 0)
+    hi = np.max([parts[n].bounds[1] for n in mold_names], 0)
+    grid = vx.Grid(lo, hi, res, pad=max(3 * res, 2 * wall))
+    nz, ny, nx = grid.n[2], grid.n[1], grid.n[0]
+    solid = np.zeros((nz, ny, nx), bool)
+    for n in mold_names:
+        m = parts[n]
+        ok = m.is_watertight and m.is_winding_consistent and m.volume > 0
+        rep["parts"][n] = {"closed_solid": bool(ok), "volume_cm3": round(float(abs(m.volume)) / 1000, 1)}
+        if not ok:
+            flag("hygiene", n, "not a closed, outward-wound solid")
+            continue
+        occ, _ = vx.rasterize(m, grid)
+        solid |= occ
+    empty = ~solid
+    r_big = 0.75 * wall
+    de = ndimage.distance_transform_edt(empty, sampling=res)
+    big = (ndimage.distance_transform_edt(~(de > r_big), sampling=res) <= r_big + 0.5 * res) & empty
+    thin = empty & ~big
+    lab, _ = ndimage.label(big)
+    border = np.unique(np.concatenate([lab[0].ravel(), lab[-1].ravel(), lab[:, 0].ravel(), lab[:, -1].ravel(), lab[:, :, 0].ravel(), lab[:, :, -1].ravel()]))
+    outside = np.isin(lab, border[border > 0]); del lab, de
+    cavity = _largest_enclosed(thin, outside)
+    # gravity fill from the pour point (leaks and the pour path)
+    pour = job.get("pour")
+    fill = None
+    izh = int(np.floor((h - grid.lo[2]) / res - 0.5))
+    ix, iy = int((pour[0] - grid.lo[0]) / res), int((pour[1] - grid.lo[1]) / res)
+    iz = min(int((pour[2] - grid.lo[2]) / res), nz - 1)
+    while iz > 0 and empty[iz - 1, iy, ix]:
+        iz -= 1
+    if iz > izh:
+        flag("no_pour_path", "pour", f"the pour lands at z {grid.z_of(iz):.0f}, above the fill level {h}: nothing reaches the cavity")
+    else:
+        low = big.copy(); low[izh + 1:] = False
+        lab, _ = ndimage.label(low)
+        sides = np.concatenate([lab[0].ravel(), lab[:, 0].ravel(), lab[:, -1].ravel(), lab[:, :, 0].ravel(), lab[:, :, -1].ravel()])
+        out_low = np.isin(lab, np.unique(sides[sides > 0])); del lab, low
+        below = empty & ~out_low; below[izh + 1:] = False
+        if out_low[iz, iy, ix] or not below[iz, iy, ix]:
+            flag("no_pour_path", "pour", "the pour lands on a surface open to the outside and spills off")
+        else:
+            lab, _ = ndimage.label(below)
+            fill = lab == lab[iz, iy, ix]; del lab
+            if not (fill & cavity).any():
+                flag("no_pour_path", "pour", "the pour never reaches the wall cavity"); fill = None
+            else:
+                edge = ndimage.binary_dilation(fill) & out_low
+                if edge.any():
+                    flag("leak", "cavity", f"the pour runs out below the fill level ({int(edge.sum())} voxels)")
+                bigfill = fill & big
+                if bigfill.sum() > 0.05 * max(1, (fill & thin).sum()):
+                    flag("floods", "cavity", f"the pour also fills {bigfill.sum() * res ** 3 / 1000:.0f} cm3 of non-wall space")
+                un = ndimage.binary_opening(cavity & ~fill & (np.arange(nz)[:, None, None] <= izh))
+                if un.sum() * res ** 3 > 2000:
+                    flag("unfilled", "cavity", f"{un.sum() * res ** 3 / 1000:.0f} cm3 of wall cavity the pour does not reach")
+    cast = fill if fill is not None else cavity
+    izr = int(np.floor((rim - grid.lo[2]) / res - 0.5)) if rim is not None else nz
+    rep["cast_l_below_rim"] = round(float(cast[:izr + 1].sum()) * res ** 3 / 1e6, 2)
+    rep["cast_kg"] = round(rep["cast_l_below_rim"] * rho / 1000, 1)
+    # air: a voxel vents if it can move sideways in its layer to a voxel whose upper neighbour vents
+    if fill is not None:
+        vent = np.zeros_like(fill); vent[izh] = fill[izh]
+        for k in range(izh - 1, -1, -1):
+            layer = fill[k]
+            if not layer.any():
+                continue
+            seeds = layer & vent[k + 1]
+            if seeds.any():
+                lab2, _ = ndimage.label(layer)
+                ids = np.unique(lab2[seeds]); vent[k] = np.isin(lab2, ids[ids > 0])
+        trap = ndimage.binary_opening(fill & ~vent)
+        if trap.sum() * res ** 3 > 200:
+            lab3, n3 = ndimage.label(trap)
+            sizes = ndimage.sum(trap, lab3, range(1, n3 + 1)) * res ** 3 / 1000
+            coms = ndimage.center_of_mass(trap, lab3, range(1, n3 + 1))
+            for k in np.argsort(sizes)[::-1][:5]:
+                zz, yy, xx = coms[k]
+                p = grid.lo + (np.array([xx, yy, zz]) + 0.5) * res
+                flag("air_trap", "cavity", f"{sizes[k]:.1f} cm3 of air cannot rise to the free surface", at_mm=[round(float(v), 1) for v in p])
+    # wall thickness: where it is thinner than the design limit in two-sided places, and where the minimum is
+    d = ndimage.distance_transform_edt(cast, sampling=res)
+    ridge = cast & (d >= ndimage.maximum_filter(d, size=3) - 1e-6) & (d >= res - 1e-6)
+    t = 2 * d[ridge]
+    rep["wall_mm"] = {q: round(float(np.percentile(t, q)), 1) for q in (1, 5, 50, 95)}
+    rep["wall_floor_mm"] = round(float(t.min()), 1)
+    # thin spots: ridge voxels under 0.6 x wall, grouped; the floor relief (logo, feet, below z_floor) is intended and listed apart
+    thin_r = ridge & (2 * d < 0.6 * wall)
+    lab4, n4 = ndimage.label(ndimage.binary_dilation(thin_r) & cast)
+    spots = []
+    for k, (sz, com) in enumerate(zip(ndimage.sum(thin_r, lab4, range(1, n4 + 1)), ndimage.center_of_mass(thin_r, lab4, range(1, n4 + 1)))):
+        if sz < 3:
+            continue
+        zz, yy, xx = com
+        p_ = grid.lo + (np.array([xx, yy, zz]) + 0.5) * res
+        loc = lab4 == k + 1
+        spots.append({"voxels": int(sz), "at_mm": [round(float(v), 1) for v in p_], "angle_deg": round(math.degrees(math.atan2(p_[1], p_[0])) % 360, 1),
+                      "r_mm": round(float(math.hypot(p_[0], p_[1])), 1), "min_wall_mm": round(float(2 * d[loc & ridge].min()), 1)})
+    rep["thin_spots"] = sorted(spots, key=lambda x: -x["voxels"])[:12]
+    for sp_ in rep["thin_spots"]:
+        if sp_["at_mm"][2] > float(job.get("floor_relief_z", -415)):
+            flag("thin_wall", "cast", f"cast is {sp_['min_wall_mm']} mm thick near {sp_['at_mm']} ({sp_['angle_deg']} deg, r {sp_['r_mm']}); design wall {wall}", **sp_)
+
+    # per part: wet face, form pressure force, draft/undercut, piece thickness
+    groups = job.get("groups", {})
+    gforce = {g: np.zeros(3) for g in groups}
+    for n in mold_names:
+        m = parts[n]
+        if not rep["parts"][n]["closed_solid"]:
+            continue
+        ms = m if m.edges_unique_length.max() <= 6 * res else m.subdivide_to_size(max_edge=6 * res, max_iter=8)   # long thin triangles would sample the wrong side
+        c, nrm, A = ms.triangles_center, ms.face_normals, ms.area_faces
+        idx = np.floor((c + nrm * 0.75 * res - grid.lo) / res).astype(int)
+        ok = np.all((idx >= 0) & (idx < grid.n), 1)
+        wet = np.zeros(len(c), bool)
+        wet[ok] = cast[idx[ok, 2], idx[ok, 1], idx[ok, 0]]
+        info = rep["parts"][n]
+        info["wet_cm2"] = round(float(A[wet].sum()) / 100, 1)
+        if not wet.any():
+            continue
+        pres = form_pressure(rho, (h - c[wet, 2]) / 1000.0)
+        F = -(nrm[wet] * (pres * A[wet] / 1e6)[:, None]).sum(0)
+        info["pressure_kpa_max"] = round(float(pres.max()) / 1000, 1)
+        info["force_n"] = [round(float(v), 1) for v in F]
+        for g, pat in groups.items():
+            if re.search(pat, n):
+                gforce[g] += F
+        info["mean_wall_mm"] = round(thickness_of(m, float(A[wet].sum())), 1)
+        dpull = vx.pull_of(n, sp)
+        if dpull is None:
+            continue
+        info["pull"] = [round(float(v), 3) for v in dpull]
+        info["push_off_n"] = round(max(0.0, float(np.dot(F, dpull))), 1)
+        w2 = wet & (c[:, 2] <= (rim if rim is not None else 1e9) + 0.5 * res)
+        if not w2.any():
+            continue
+        s = nrm[w2] @ dpull
+        ang = np.degrees(np.arcsin(np.clip(-s, -1, 1)))
+        aw = A[w2]
+        und, lowd = ang < -0.5, (ang >= -0.5) & (ang < min_draft)
+        info["draft_pct"] = {"undercut": round(100 * float(aw[und].sum() / aw.sum()), 1), "low": round(100 * float(aw[lowd].sum() / aw.sum()), 1)}
+        if aw[und].sum() > 50:
+            flag("undercut", n, f"{aw[und].sum() / 100:.1f} cm2 locks against the pull (worst {ang[und].min():.0f} deg)")
+        if aw[lowd].sum() > 0.02 * aw.sum() and aw[lowd].sum() > 100:
+            flag("low_draft", n, f"{aw[lowd].sum() / 100:.1f} cm2 ({100 * aw[lowd].sum() / aw.sum():.0f} %) under {min_draft} deg draft; use release and pull it straight")
+    rep["group_force_n"] = {g: [round(float(v), 1) for v in f] for g, f in gforce.items()}
+
+    # ---- physics on the geometry
+    E, safety = P["print_E_mpa"], P["safety"]
+    # 1. shell plate between bolts, and bolt pull-out per piece
+    pmax = max((v.get("pressure_kpa_max", 0) for v in rep["parts"].values()), default=0) / 1000.0
+    rep["pressure_max_kpa"] = round(pmax * 1000, 1)
+    plate_rows = {}
+    for n, v in rep["parts"].items():
+        if "mean_wall_mm" not in v:
+            continue
+        role = vx.role_of(n, sp)
+        pl = plate_fixed_uniform(v["pressure_kpa_max"] / 1000.0, P["shell_span_mm"], P["shell_span_short_mm"], v["mean_wall_mm"], E)
+        v["plate"] = {k: round(x, 3) for k, x in pl.items()}
+        kind = "base" if role == "base" else ("core" if re.search(groups.get("core", "^$"), n) else "shell")
+        nb = P["bolts_per_piece"].get(kind, 3)
+        cap = nb * P["thread_pullout_n"]
+        v["bolt_capacity_n"] = cap
+        v["bolt_margin"] = round(cap / max(v.get("push_off_n", 0), 1e-6), 2)
+        plate_rows[n] = pl
+        if pl["stress_mpa"] * safety > P["print_flex_mpa"]:
+            flag("shell_stress", n, f"mold wall {v['mean_wall_mm']} mm: plate stress {pl['stress_mpa']:.1f} MPa x{safety} over {P['print_flex_mpa']} MPa")
+        if pl["deflection_mm"] > 0.5:
+            flag("shell_deflection", n, f"mold wall bows {pl['deflection_mm']:.2f} mm under pour: the wall of the pot goes out of thickness")
+        if v.get("push_off_n", 0) * safety > cap:
+            need = math.ceil(v["push_off_n"] * safety / P["thread_pullout_n"])
+            flag("bolt_pullout", n, f"push-off {v['push_off_n']:.0f} N x{safety} over {nb} bolts ({cap:.0f} N); needs {need} bolts or clamps + clay", need_bolts=need)
+    # 2. hold-down
+    up = rep["group_force_n"].get("core", [0, 0, 0])[2]
+    R = P["rods"]
+    rep["holddown"] = {"core_uplift_n": up, "design_load_n": 2 * up}
+    if up > 0:
+        per_rod = 2 * up / R["count"]
+        sigma_rod = per_rod / R["area_mm2"]
+        W = P["washer"]
+        a_w = math.pi / 4 * (W["od_mm"] ** 2 - W["id_mm"] ** 2)
+        Bm = P["bridge"]
+        bm = beam_centre(2 * up, Bm["span_mm"], Bm["E_mpa"], Bm["b_mm"], Bm["h_mm"])
+        end = (Bm["length_mm"] - 2 * R["x_mm"]) / 2.0
+        rep["holddown"].update({"rod_stress_mpa": round(sigma_rod, 1), "rod_yield_margin": round(R["fy_mpa"] / sigma_rod, 1),
+                                "washer_bearing_mpa": round(per_rod / a_w, 2), "washer_allow_mpa": W["fc_perp_mpa"],
+                                "bridge_bending": {k: round(x, 3) for k, x in bm.items()}, "bridge_end_distance_mm": end,
+                                "end_distance_needed_mm": round(7 * R["d_mm"], 1)})
+        if per_rod / a_w > W["fc_perp_mpa"]:
+            flag("holddown_bearing", "HD1", f"washer crushes the bridge: {per_rod / a_w:.1f} MPa at 2x uplift over {W['fc_perp_mpa']} MPa (SPF Fc_perp); use a steel plate")
+        if end < 7 * R["d_mm"]:
+            flag("holddown_end_distance", "HD1", f"rod hole is {end:.0f} mm from the bridge end; {7 * R['d_mm']:.0f} mm needed (7 d, NDS) before it splits")
+        if bm["stress_mpa"] > Bm["fb_mpa"]:
+            flag("holddown_bridge", "HD1", f"bridge bending {bm['stress_mpa']:.1f} MPa over {Bm['fb_mpa']} MPa")
+    # 3. shrink grip on the core, per piece (demold force along the pull)
+    core_pat = groups.get("core")
+    grip = {}
+    if core_pat:
+        for n, v in rep["parts"].items():
+            if not re.search(core_pat, n) or "wet_cm2" not in v:
+                continue
+            r_mm = 0.5 * float(np.mean(parts[n].extents[:2])) * 2 if False else float(np.hypot(*parts[n].centroid[:2])) + 1.0
+            g = shrink_grip(P["gfrc_E_mpa"], P["shrink_strain"], P["restraint"], wall, max(r_mm, 80.0), P["mu_release"], v["wet_cm2"] * 100.0)
+            v["grip"] = {k: round(x, 2) for k, x in g.items()}
+            grip[n] = g
+        if grip:
+            hoop = next(iter(grip.values()))["hoop_mpa"]
+            rep["shrink"] = {"hoop_mpa": round(hoop, 2), "early_tensile_mpa": P["gfrc_tensile_early_mpa"],
+                             "total_core_demold_n": round(sum(g["demold_n"] for g in grip.values()), 0)}
+            if hoop > P["gfrc_tensile_early_mpa"]:
+                flag("shrink_crack", "pot", f"restrained shrinkage puts {hoop:.1f} MPa of hoop stress in the wall against {P['gfrc_tensile_early_mpa']} MPa early tensile strength: take the core out inside the demold window")
+    rep["flags"] = flags
+    return rep
+
+
+def run(job, out, log, **opts):
+    import json
+    base = job.get("_dir", ".")
+    j = dict(job)
+    if not os.path.isabs(j["mold"]):
+        j["mold"] = os.path.join(base, j["mold"])
+    rep = analyse(j, log)
+    path = os.path.join(out, "mold_report.json")
+    with open(path, "w") as f:
+        json.dump(rep, f, indent=1, default=float)
+    blocking = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout",
+                "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack"}
+    bad = [f for f in rep["flags"] if f["kind"] in blocking]
+    return {"outputs": {"report": path},
+            "checks": {"mold_ok": {"pass": not bad, "blocking": [f"{f['kind']}:{f['where']}" for f in bad][:40],
+                                   "warnings": sorted({f['kind'] for f in rep['flags']} - blocking)}},
+            "metrics": {"cast_l": rep["cast_l_below_rim"], "cast_kg": rep["cast_kg"], "wall_floor_mm": rep["wall_floor_mm"], "flags": len(rep["flags"])}}

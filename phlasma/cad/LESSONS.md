@@ -19,7 +19,7 @@ Add a line (and a check) every time a person or a vendor finds something the che
 | M3 x 10 listed to pass a 12.7 mm plate; the screw was never drawn, so no check saw it | `drive.screw_ok`; draw every screw |
 | Closed-loop angle correction forgot itself on a retry, and wrapped a negative angle into a 360 deg move | test every control loop against a fake plant: offset, gain error, reversed sensor, negative targets; cap the correction |
 | Error budget kept the old part after the guide changed to printed, and left out the sensor datasheet error | by hand: re-run the budget after any part change; read each sensor accuracy off its datasheet |
-| K concrete mold rev b: wooden bridge hole 30 mm from its end and a 1/4 in washer loading SPF at 5.1 MPa (allowable 2.9) at 2x uplift; found only by a hold-down check, not by the geometry check | `cad mold`: holddown_end_distance and holddown_bearing (NDS 7 d end distance, Fc_perp) |
+| K concrete mold rev b: wooden bridge hole 30 mm from its end and a 1/4 in washer loading SPF at 5.1 MPa (allowable 2.9) at 2x uplift; found only by a hold-down check, not by the geometry check | `cad moldcheck`: holddown_end_distance and holddown_bearing (NDS 7 d end distance, Fc_perp) |
 
 ## Rules versus physics (3 Dec 2026)
 Every row above started as a rule. Rules had exceptions (a decorative flange with a 0.75 mm wall is fine, a motor at 1.9 x

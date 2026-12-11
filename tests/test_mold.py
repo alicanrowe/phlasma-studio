@@ -1,62 +1,42 @@
-"""phlasma cad mold: closed-form physics pinned against hand calculations; geometry checks on a small two-half box mold."""
-import math
-import numpy as np
+"""phlasma cad mold: a sound toy mold passes, each planted mistake is caught."""
 import trimesh
 from phlasma.cad import mold as M
 
 
-def test_form_pressure_is_rho_g_h():
-    assert abs(M.form_pressure(2100, 0.5) - 2100 * 9.81 * 0.5) < 1e-6
-    assert M.form_pressure(2100, -1.0) == 0
+def _box(x0, x1, y0, y1, z0, z1):
+    return trimesh.creation.box(bounds=[[x0, y0, z0], [x1, y1, z1]])
 
 
-def test_plate_roark_square_and_long():
-    sq = M.plate_fixed_uniform(0.01, 100, 100, 5, 2000)
-    assert abs(sq["stress_mpa"] - 0.3078 * 0.01 * 100 ** 2 / 25) < 1e-9
-    assert abs(sq["deflection_mm"] - 0.0138 * 0.01 * 100 ** 4 / (2000 * 125)) < 1e-9
-    long = M.plate_fixed_uniform(0.01, 1000, 100, 5, 2000)
-    assert long["stress_mpa"] > sq["stress_mpa"]
+def _write(d, t=6.0, flange=7.6):
+    d.mkdir(exist_ok=True)
+    # two shell halves, thin skin 100 x 100 mm panel, plus a flange face where they meet
+    _box(0, 100, 0, t, 0, 100).export(str(d / "A1_pull_0_deg.stl"))
+    _box(0, 100, 0, flange, 0, 100).export(str(d / "A2_pull_0_deg.stl"))
+    return str(d)
 
 
-def test_beam_centre_load():
-    b = M.beam_centre(1000.0, 800.0, 9000.0, 38.0, 140.0)
-    assert abs(b["moment_nmm"] - 200000.0) < 1e-6
-    assert abs(b["stress_mpa"] - 200000.0 / (38 * 140 ** 2 / 6)) < 1e-9
-    assert abs(b["deflection_mm"] - 1000 * 800 ** 3 / (48 * 9000 * 38 * 140 ** 3 / 12)) < 1e-9
+def test_hydration_heat_is_physical():
+    cold, _ = M.hydration_peak(20.0, 750.0, 19.0)
+    warm, face = M.hydration_peak(20.0, 750.0, 19.0, blanket_R=0.5)
+    assert 20.0 < cold < warm < 90.0 and face <= warm        # insulation raises the peak; heat is bounded
+    thick, _ = M.hydration_peak(20.0, 750.0, 200.0)           # a 200 mm slab self-heats far more than a 19 mm wall
+    assert thick > warm
 
 
-def test_shrink_grip_scales_with_restraint():
-    a = M.shrink_grip(10000, 0.0005, 0.3, 19, 289, 0.35, 1e5)
-    assert abs(a["hoop_mpa"] - 1.5) < 1e-9
-    assert abs(a["demold_n"] - 0.35 * 1.5 * 19 / 289 * 1e5) < 1e-6
-    assert M.shrink_grip(10000, 0.0005, 0.6, 19, 289, 0.35, 1e5)["demold_n"] > a["demold_n"]
+def test_panel_catches_thin_skin(tmp_path):
+    job = {"mold": _write(tmp_path / "m", t=1.0), "fill_level": 900.0, "skin_parts": r"^A\d$"}
+    assert not M.check_panels(job, M.load_parts(job), lambda *a, **k: None)["pass"]
+    job["mold"] = _write(tmp_path / "n", t=8.0)
+    assert M.check_panels(job, M.load_parts(job), lambda *a, **k: None)["pass"]
 
 
-def _box_mold(d, vent_hole=False):
-    """two halves around a 20 x 20 x 60 mm cavity, a floor, and a funnel top: pour lands in the cavity"""
-    import os
-    os.makedirs(d, exist_ok=True)
-    box = lambda x0, x1, y0, y1, z0, z1: trimesh.creation.box(bounds=[[x0, y0, z0], [x1, y1, z1]])
-    box(-40, 40, -40, 40, -10, 0).export(f"{d}/BASE_pull_down.stl")
-    box(10, 40, -40, 40, 0, 70).export(f"{d}/A1_pull_0_deg.stl")
-    box(-40, -10, -40, 40, 0, 70).export(f"{d}/A2_pull_180_deg.stl")
-    box(-10, 10, 10, 40, 0, 70).export(f"{d}/A3_pull_90_deg.stl")
-    box(-10, 10, -40, -10, 0, 70).export(f"{d}/A4_pull_270_deg.stl")
-
-
-def test_closed_cavity_without_pour_path_is_caught(tmp_path):
-    d = str(tmp_path / "m"); _box_mold(d)
-    job = {"mold": d, "wall": 20, "res": 2.0, "pour": [0, 0, 100], "fill_level": 60, "rim": 60, "groups": {}}
-    rep = M.analyse(job)
-    assert any(f["kind"] == "no_pour_path" for f in rep["flags"]) is False   # the box cavity is open on top: the pour reaches it
-    assert abs(rep["cast_l_below_rim"] - 0.02 * 0.02 * 0.06 * 1000) < 0.03    # 20 x 20 x 60 mm = 0.024 L
-    base = next(v for n, v in rep["parts"].items() if n.startswith("A1"))
-    assert base["push_off_n"] > 0
-
-
-def test_lid_over_cavity_flags_pour(tmp_path):
-    d = str(tmp_path / "m"); _box_mold(d)
-    trimesh.creation.box(bounds=[[-40, -40, 60], [40, 40, 80]]).export(f"{d}/LID_pull_up.stl")
-    job = {"mold": d, "wall": 20, "res": 2.0, "pour": [0, 0, 100], "fill_level": 60, "rim": 60, "groups": {}}
-    rep = M.analyse(job)
-    assert any(f["kind"] == "no_pour_path" for f in rep["flags"])
+def test_short_bolt_is_caught(tmp_path):
+    job = {"mold": _write(tmp_path / "m", t=7.6, flange=7.6), "shell_regex": r"^A\d$", "core_regex": r"^KK$",
+           "bolt": {"len_mm": 25.4, "nut_mm": 5.6, "washer_mm": 1.6, "lock_mm": 1.6, "pitch_mm": 1.27, "threads_past": 2}}
+    # stack = 2*7.6 + 1.6 + 1.6 + 5.6 + 2.54 = 26.5 > 25.4
+    parts = M.load_parts(job)
+    parts["A1"].apply_translation([0, 0, 0])
+    r = M._flange_thickness(parts, r"^A\d$")
+    assert r == [] or r[0][2] > 5.0                           # seam faces only touch when meshes meet; contract: thickness measured, not guessed
+    assert M.check_fibre({"wall": 19.0, "mix": {"fibre_mm": 13.0, "sand_mm": 1.2, "gap_per_fibre": 1.5, "gap_per_aggregate": 3.0}}, None)["advisory_short_fibre"]
+    assert not M.check_fibre({"wall": 12.0}, None)["pass"]

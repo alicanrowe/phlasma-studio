@@ -26,7 +26,7 @@ Drum,6004-2RS bearing 20 x 42 x 12,2,Zoro (Tritan 6004-2RS),6004-2RS,4.89,9.78,e
 Drum,M6 stainless threaded rod 1 m + nuts (lamination tie rods),1,McMaster-Carr,M6 x 1,14,14,est.,est.,https://www.mcmaster.com/,NOT CHECKED (estimate)
 Drum,"Spring plunger M6, steel ball (one per chamber)",6,McMaster-Carr,ball spring plunger M6,4,24,est.,est.,https://www.mcmaster.com/spring-plungers/,NOT CHECKED (estimate)
 Sensing,Straight bar load cell 50 kg + SparkFun HX711,1,Amazon + SparkFun,bar cell 50 kg + SEN-13879,25.5,25.5,est.,partly verified,https://www.sparkfun.com/sparkfun-load-cell-amplifier-hx711.html,"HX711 board $4.95 SparkFun 11 Dec, shows BACKORDER; bar cell ~$10-15 est; swap to a ""load cell + HX711"" kit if backordered"
-Sensing,Raspberry Pi Camera Module 3 (12 MP autofocus),1,Adafruit,5657,29.25,29.25,listed,"verified 11 Dec, in stock",https://www.adafruit.com/product/5657,Adafruit page 11 Dec
+Sensing,"Raspberry Pi Camera Module 3 (12 MP autofocus) (CSI ribbon only reaches ~0.5 m; the bridge is ~1 m from the Pi, see OPEN_ITEMS 6: use the USB option below or move the Pi)",1,Adafruit,5657,29.25,29.25,listed,"verified 11 Dec, in stock",https://www.adafruit.com/product/5657,Adafruit page 11 Dec
 Sensing,"NeoPixel Ring 12 x 5050, OD 37 mm (ring light round the lens)",1,Adafruit,1643,8.95,8.95,listed,verified,https://www.adafruit.com/product/1643,"Adafruit page 11 Dec 2026: $8.95 for 1-9, in stock"
 Electronics,"Raspberry Pi 5, 4 GB",1,Adafruit,5812,130.0,130.0,listed,"verified price, out of stock",https://www.adafruit.com/product/5812,"Adafruit page 11 Dec 2026: $130.00 but OUT OF STOCK; same part via RS Components / other Pi resellers, check stock before ordering"
 Electronics,Pi 5 power: 24 V -> 5.1 V 5 A buck + 32 GB microSD + active cooler,1,Amazon / Adafruit,buck + SD + cooler,32,32,est.,est.,https://www.amazon.com/s?k=24v+to+5v+5a+buck+usb-c,NOT CHECKED (estimate)
@@ -43,30 +43,30 @@ Hardware,"Felt pad, 3 mm EPDM stone pads, 3M VHB 5952 tape (DMT plates)",1,Amazo
 Printed,PETG / ASA filament 2 kg (all print/*.stl),1,any,PETG,40,40,est.,est.,,NOT CHECKED (estimate)
 CNC,"Six moving jaws, 303 stainless (cnc/moving_jaw_*.step)",6,Xometry / PCBWay CNC / SendCutSend machining,cnc/,28,168,quote,quote,https://www.xometry.com/,needs a quote
 CNC,"Turned parts: drum axle, trunnion drive shaft (with journal), trunnion idle shaft, Geneva hub and driver hub, centre cap (cnc/*.step, drawings/)",1,Xometry / PCBWay CNC / SendCutSend machining,cnc/,210,210,quote,quote,https://www.xometry.com/,needs a quote
-Hardware r7,"M3 x 45 socket head, stainless (drum drive through Geneva wheel and hub)",3,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,M2.5 x 16 socket head (crank and locking disc to driver hub),2,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,M3 x 6 grub screw (driver hub onto motor shaft flat),1,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,M5 x 12 socket head (trunnion shaft flanges to cheeks),8,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,Parallel key DIN 6885 A 5 x 5 x 40 (reducer),1,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,"M3 x 10 socket head (motor faces: X, Y, Z)",12,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r10,M3 x 18 socket head (drum motor: front plate and spacer into the gearbox),4,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
-Hardware r7,M4 x 12 (X motor bracket and end block to Y plate),4,McMaster-Carr / any,,,,,,https://www.mcmaster.com/,NOT CHECKED (standard hardware)
+Hardware r7,"M3 x 45 socket head, stainless (drum drive through Geneva wheel and hub)",3,McMaster-Carr / any,,0.22,0.66,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Hardware r7,M2.5 x 16 socket head (crank and locking disc to driver hub),2,McMaster-Carr / any,,0.22,0.44,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Hardware r7,M3 x 6 grub screw (driver hub onto motor shaft flat),1,McMaster-Carr / any,,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Hardware r7,M5 x 12 socket head (trunnion shaft flanges to cheeks),8,McMaster-Carr / any,,0.22,1.76,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Hardware r7,Parallel key DIN 6885 A 5 x 5 x 40 (reducer),1,McMaster-Carr / any,,3.0,3.0,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,DIN 6885 key est.
+Hardware r7,"M3 x 10 socket head (motor faces: X, Y, Z)",12,McMaster-Carr / any,,0.22,2.64,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Hardware r10,M3 x 18 socket head (drum motor: front plate and spacer into the gearbox),4,McMaster-Carr / any,,1.2,4.8,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,est.
+Hardware r7,M4 x 12 (X motor bracket and end block to Y plate),4,McMaster-Carr / any,,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),https://www.mcmaster.com/,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 Drive r8,"NEMA 17 stepper 59 N cm, 48 mm, 5 mm shaft (X shift, Z)",2,STEPPERONLINE,17HS19-2004S1,9.62,19.24,listed,"listed 26 Nov, recheck",https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1,seen in search 2 Dec
-Drive r8,"Tr8x2 lead screw 400 mm with nut, cut to 375 mm (X) and 325 mm (Z)",2,Amazon / any,generic Tr8x2,,,est.,est.,,NOT CHECKED (estimate)
-Drive r8,"Flexible coupler 5 to 8 mm, 19 dia x 25 long",2,Amazon / any,generic D19L25,,,est.,est.,,NOT CHECKED (estimate)
+Drive r8,"Tr8x2 lead screw 400 mm with nut, cut to 375 mm (X) and 325 mm (Z)",2,Amazon / any,generic Tr8x2,18.0,36.0,est.,estimate (priced 11 Dec from pack prices),,"Tr8x2 400 mm with nut, typical $12-25 (est.)"
+Drive r8,"Flexible coupler 5 to 8 mm, 19 dia x 25 long",2,Amazon / any,generic D19L25,4.0,8.0,est.,estimate (priced 11 Dec from pack prices),,flexible coupler typical $3-6 (est.)
 Drive r8,"Set collar DIN 705 A 8 mm, 16 OD x 8",4,Zoro (JW Winco),705-8-E-NI,5.69,22.76,listed,"listed 26 Nov, recheck",https://www.zoro.com/jw-winco-set-screw-shaft-collars-705-8-e-ni/i/G122731988/,seen in search 2 Dec
-Drive r8,Shim washer DIN 988 8 x 14 x 1,4,any,DIN 988 8x14x1,,,est.,est.,,NOT CHECKED (standard hardware)
-Drive r8,608-2RS bearing (screw thrust ends),2,any,608-2RS,,,est.,est.,,NOT CHECKED (estimate)
-Drive r8,Aluminium spacer 6 OD x 3.4 ID x 50 (Z motor),4,any,M3 spacer 50 mm,,,est.,est.,,NOT CHECKED (standard hardware)
-Drive r8,M3 x 60 socket head (Z motor),4,any,M3x60,,,est.,est.,,NOT CHECKED (standard hardware)
-Drive r8,M3 screws for the two bearing retainers,4,any,M3,,,est.,est.,,NOT CHECKED (standard hardware)
+Drive r8,Shim washer DIN 988 8 x 14 x 1,4,any,DIN 988 8x14x1,0.3,1.2,est.,estimate (priced 11 Dec from pack prices),,est.
+Drive r8,608-2RS bearing (screw thrust ends),2,any,608-2RS,1.5,3.0,est.,estimate (priced 11 Dec from pack prices),,608-2RS typical $1-2 (est.)
+Drive r8,Aluminium spacer 6 OD x 3.4 ID x 50 (Z motor),4,any,M3 spacer 50 mm,1.2,4.8,est.,estimate (priced 11 Dec from pack prices),,est.
+Drive r8,M3 x 60 socket head (Z motor),4,any,M3x60,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Drive r8,M3 screws for the two bearing retainers,4,any,M3,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 Sensing r8,"Hall switch, unipolar, open drain (Geneva home)",1,DigiKey,A1104LUA-T (620-1547-ND),1.74,1.74,listed,"verified 11 Dec, in stock",https://www.digikey.com/en/products/detail/allegro-microsystems/A1104LUA-T/1005919,DigiKey page 11 Dec: $1.74
-Sensing r8,"Countersunk neodymium magnet 8 x 3 with M3 hole, south face to the sensor",1,any,generic 8x3 countersunk,,,est.,est.,,NOT CHECKED (estimate)
-Sensing r8,M3 x 6 countersunk (magnet) and M3 x 10 button head (sensor pad),1,any,M3x6 / M3x10,,,est.,est.,,NOT CHECKED (standard hardware)
+Sensing r8,"Countersunk neodymium magnet 8 x 3 with M3 hole, south face to the sensor",1,any,generic 8x3 countersunk,1.0,1.0,est.,estimate (priced 11 Dec from pack prices),,est.
+Sensing r8,M3 x 6 countersunk (magnet) and M3 x 10 button head (sensor pad),1,any,M3x6 / M3x10,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 Sensing,"Microswitch end stops (X, Y, Z) + 2 float switches",1,Amazon,KW12 / float,18,18.0,est.,est.,https://www.amazon.com/s?k=float+switch+vertical,NOT CHECKED (estimate)
 SendCutSend,"drum lamination, 5052-H32 aluminium 0.250 in (156 x 156 mm)",20,SendCutSend,cut/drum_lamination_0.250in.dxf,26.44,528.80,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r9 round"
-CNC,drum front flange (cnc/drum_front_flange.step),1,CNC shop,cnc/drum_front_flange.step,,,quote,quote,https://sendcutsend.com,needs a quote
-CNC,drum rear plate (cnc/drum_rear_plate.step),1,CNC shop,cnc/drum_rear_plate.step,,,quote,quote,https://sendcutsend.com,needs a quote
+CNC,drum front flange (cnc/drum_front_flange.step),1,CNC shop,cnc/drum_front_flange.step,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),https://sendcutsend.com,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+CNC,drum rear plate (cnc/drum_rear_plate.step),1,CNC shop,cnc/drum_rear_plate.step,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),https://sendcutsend.com,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 SendCutSend,"geneva wheel, 4130 steel 0.250 in, laser cut",1,SendCutSend,cut/geneva_wheel_0.250in.dxf,40.45,40.45,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r10 shape"
 SendCutSend,"geneva locking disc, 4130 steel 0.250 in, laser cut",1,SendCutSend,cut/geneva_locking_disc_0.250in.dxf,10.36,10.36,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r10 shape"
 SendCutSend,"geneva crank, 4130 steel 0.250 in, laser cut",1,SendCutSend,cut/geneva_crank_0.250in.dxf,8.48,8.48,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r10 shape"
@@ -89,28 +89,29 @@ SendCutSend,"bridge leg, 6061-T6 aluminium 0.250 in (90 x 255 mm)",2,SendCutSend
 SendCutSend,"bridge beam, 6061-T6 aluminium 0.500 in (293 x 90 mm)",1,SendCutSend,cut/bridge_beam_0.500in.dxf,115.00,115.00,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,quoted 2026-12-03 (r13 shape)
 SendCutSend,"back tongue, 4130 steel 0.250 in (244 x 127 mm)",1,SendCutSend,cut/back_tongue_0.250in.dxf,45.38,45.38,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r9 round"
 SendCutSend,"Stone pan, 304 stainless 0.048 in, four 90 deg bends (cut/stone_pan_304_0.048in.dxf)",1,SendCutSend,pan,55,55,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,needs a quote
-CNC,"Tower top plate, 6061-T6 (cnc/tower_top_plate.step)",1,CNC shop,cnc/tower_top_plate.step,,,quote,quote,,needs a quote
-CNC,"Gearbox flange plate, 6061-T6 (cnc/reducer_flange_plate.step)",1,CNC shop,cnc/reducer_flange_plate.step,,,quote,quote,,needs a quote
-Gearbox r8,"M6 x 12 socket head (flange plate to gearbox; thread depth not on the drawing, check on arrival)",4,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Gearbox r8,M5 x 16 socket head (yoke arm into flange plate),4,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
+CNC,"Tower top plate, 6061-T6 (cnc/tower_top_plate.step)",1,CNC shop,cnc/tower_top_plate.step,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+CNC,"Gearbox flange plate, 6061-T6 (cnc/reducer_flange_plate.step)",1,CNC shop,cnc/reducer_flange_plate.step,0.22,0.22,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Gearbox r8,"M6 x 12 socket head (flange plate to gearbox; thread depth not on the drawing, check on arrival)",4,any,standard,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Gearbox r8,M5 x 16 socket head (yoke arm into flange plate),4,any,standard,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 SendCutSend,"drum motor spacer, 6061-T6 aluminium 0.080 in, laser cut",1,SendCutSend,cut/drum_motor_spacer_0.080in.dxf,3.72,3.72,quote,"quoted 3 Dec (SendCutSend, before drill-hole change)",https://sendcutsend.com,"quoted 2 Dec, r10 shape"
-Electrics r13,40 x 40 x 10 mm 24 V fan for the stepper drivers,1,Amazon / any,generic,,,est.,est.,,NOT CHECKED (estimate)
-Electrics r13,Stick-on heatsink for the pitch TMC2209 (if the module's own is not fitted),1,Amazon / any,generic,,,est.,est.,,NOT CHECKED (estimate)
-Electrics r13,Shielded 4-core cable 1 m (HX711 to J43),1,Amazon / any,generic,,,est.,est.,,NOT CHECKED (estimate)
-Electrics r13,Shielded twisted pair 1.5 m (AS5600 to the Pi),1,Amazon / any,generic,,,est.,est.,,NOT CHECKED (estimate)
-Joint nuts r13,M3 hex nut ISO 4032 (captive joints),8,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint nuts r13,M4 hex nut ISO 4032 (captive joints),42,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint nuts r13,M5 hex nut ISO 4032 (captive joints),8,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M3 x 10 countersunk (see DRILL_AND_TAP.md),16,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M3 x 14 countersunk (see DRILL_AND_TAP.md),16,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M3 x 14 socket head (see DRILL_AND_TAP.md),2,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M3 x 20 socket head (see DRILL_AND_TAP.md),4,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M4 x 20 countersunk (see DRILL_AND_TAP.md),10,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M4 x 20 socket head (see DRILL_AND_TAP.md),15,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M4 x 25 socket head (see DRILL_AND_TAP.md),18,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M5 x 12 socket head (see DRILL_AND_TAP.md),4,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M5 x 20 socket head (see DRILL_AND_TAP.md),10,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
-Joint screws r12,M5 x 25 socket head (see DRILL_AND_TAP.md),2,any,standard,,,est.,est.,,NOT CHECKED (standard hardware)
+Electrics r13,40 x 40 x 10 mm 24 V fan for the stepper drivers,1,Amazon / any,generic,6.0,6.0,est.,estimate (priced 11 Dec from pack prices),,40x40x10 24 V fan typical $5-8 (est.)
+Electrics r13,Stick-on heatsink for the pitch TMC2209 (if the module's own is not fitted),1,Amazon / any,generic,3.0,3.0,est.,estimate (priced 11 Dec from pack prices),,est.
+Electrics r13,Shielded 4-core cable 1 m (HX711 to J43),1,Amazon / any,generic,6.0,6.0,est.,estimate (priced 11 Dec from pack prices),,est. $4-8 per length
+Electrics r13,Shielded twisted pair 1.5 m (AS5600 to the Pi),1,Amazon / any,generic,6.0,6.0,est.,estimate (priced 11 Dec from pack prices),,est. $4-8 per length
+Joint nuts r13,M3 hex nut ISO 4032 (captive joints),8,any,standard,0.08,0.64,est.,estimate (priced 11 Dec from pack prices),,"nuts about $0.05-0.12 each in 100-packs (Zoro, 11 Dec search)"
+Joint nuts r13,M4 hex nut ISO 4032 (captive joints),42,any,standard,0.08,3.36,est.,estimate (priced 11 Dec from pack prices),,"nuts about $0.05-0.12 each in 100-packs (Zoro, 11 Dec search)"
+Joint nuts r13,M5 hex nut ISO 4032 (captive joints),8,any,standard,0.08,0.64,est.,estimate (priced 11 Dec from pack prices),,"nuts about $0.05-0.12 each in 100-packs (Zoro, 11 Dec search)"
+Joint screws r12,M3 x 10 countersunk (see DRILL_AND_TAP.md),16,any,standard,0.22,3.52,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M3 x 14 countersunk (see DRILL_AND_TAP.md),16,any,standard,0.22,3.52,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M3 x 14 socket head (see DRILL_AND_TAP.md),2,any,standard,0.22,0.44,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M3 x 20 socket head (see DRILL_AND_TAP.md),4,any,standard,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M4 x 20 countersunk (see DRILL_AND_TAP.md),10,any,standard,0.22,2.2,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M4 x 20 socket head (see DRILL_AND_TAP.md),15,any,standard,0.22,3.3,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M4 x 25 socket head (see DRILL_AND_TAP.md),18,any,standard,0.22,3.96,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M5 x 12 socket head (see DRILL_AND_TAP.md),4,any,standard,0.22,0.88,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M5 x 20 socket head (see DRILL_AND_TAP.md),10,any,standard,0.22,2.2,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
+Joint screws r12,M5 x 25 socket head (see DRILL_AND_TAP.md),2,any,standard,0.22,0.44,est.,estimate (priced 11 Dec from pack prices),,"screws about $0.20-0.28 each in 100-packs (Zoro M4x20 12.9 black $20.49/100, 11 Dec search); buy packs of 100, so real spend is higher"
 Laser jigs,"Clear acrylic 1/8 in, 2 sheets 24 x 48 in (xTool P3: drill/spot jigs for the 88 small holes, drawers)",2,TAP Plastics / Amazon,acrylic 24x48x1/8,30,60,est.,estimate,https://www.tapplastics.com/,NOT CHECKED (estimate)
 Shop tools,"Spotting centre punch, cobalt drill bits 2.5-6.0 mm, M3/M4/M5 spiral-point taps, countersink 90 deg (for 0.5 in plates and steel Geneva parts)",1,McMaster-Carr / any,tool kit,90,90,est.,estimate,https://www.mcmaster.com/,NOT CHECKED (estimate)
 SendCutSend,"guide face, 304 stainless 0.060 in, lasered (glued to the printed wedge; 6 different widths)",6,SendCutSend,cut/guide_face_0..5_0.060in.dxf,6,36,est.,"estimate (not in v4; material assumed 304, confirm in cart)",https://sendcutsend.com,needs a quote
+Sensing,"USB UVC camera module, 12 MP, same field of view, 2 m USB cable (alternative to the Pi Camera 3, needs the camera housing checked against its board size)",1,Arducam / any,USB UVC 12MP,40,40,est.,"estimate, not checked",,NOT CHECKED (estimate)
