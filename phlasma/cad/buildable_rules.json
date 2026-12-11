@@ -3,6 +3,8 @@
   "sheet": {
     "web_floor_mm": 1.0,
     "web_frac_of_thickness": 0.5,
+    "min_hole_frac_of_thickness": 1.0,
+    "_min_hole": "SendCutSend material pages (checked 11 Dec 2026): minimum laser hole size equals the material thickness for 5052, same table by thickness. The r13 Stinger files had 88 holes below it.",
     "thickness_tol_mm": 0.25,
     "section_area_tol_mm2": 15,
     "small_part_unit_guess_mm": 60,

@@ -1,0 +1,311 @@
+{
+ "_doc": "Chisel geometry table for Stinger. Replace each value with the caliper number and set source to 'measured <date>'. stinger.py chisel_dims(i) and prep_hs.py should read this file; until then they use the guesses below.",
+ "chisels": [
+  {
+   "nominal_in": 0.25,
+   "width_mm": {
+    "value": 6.35,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 3.6,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 260.3,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 85.7,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  },
+  {
+   "nominal_in": 0.375,
+   "width_mm": {
+    "value": 9.52,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 3.8,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 262.9,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 88.3,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  },
+  {
+   "nominal_in": 0.5,
+   "width_mm": {
+    "value": 12.7,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 4.0,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 265.4,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 90.8,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  },
+  {
+   "nominal_in": 0.625,
+   "width_mm": {
+    "value": 15.88,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 4.2,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 268.0,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 93.3,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  },
+  {
+   "nominal_in": 0.75,
+   "width_mm": {
+    "value": 19.05,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 4.4,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 270.5,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 95.9,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  },
+  {
+   "nominal_in": 1.0,
+   "width_mm": {
+    "value": 25.4,
+    "source": "nominal x 25.4 (assumed, measure)"
+   },
+   "thickness_edge_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "thickness_shoulder_mm": {
+    "value": 4.6,
+    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+   },
+   "blade_length_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "overall_length_mm": {
+    "value": 273.1,
+    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+   },
+   "handle_length_mm": {
+    "value": 98.4,
+    "source": "listing range, interpolated (assumed)"
+   },
+   "handle_max_dia_mm": {
+    "value": 28.6,
+    "source": "listing 1-1/8 in (assumed)"
+   },
+   "bevel_primary_deg": {
+    "value": 23,
+    "source": "photo estimate (assumed)"
+   },
+   "bevel_secondary_deg": {
+    "value": 33,
+    "source": "photo estimate (assumed)"
+   },
+   "secondary_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "side_bevel_land_mm": {
+    "value": null,
+    "source": "not measured"
+   },
+   "back_flatness_mm": {
+    "value": null,
+    "source": "not measured"
+   }
+  }
+ ]
+}
