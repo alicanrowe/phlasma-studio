@@ -1,0 +1,17 @@
+device,cable,route_mm (Manhattan x1.15 from the Octopus),moving travel,"cut_length_mm (route + travel + 150 service loop, rounded up to 50)",note
+"X stepper (NEMA17, on Y plate)","4-core 22 AWG shielded, 4-pin JST-XH or ferrules",710,Y stroke 165,1050,drag chain with the Y plate
+Y stepper (under base),4-core 22 AWG shielded,1015,0,1200,
+Z stepper (tower top),4-core 22 AWG shielded,857,0,1050,
+"Pitch stepper NEMA23 (on yoke, rides Z)",4-core 20 AWG shielded (1.5 A),782,Z 115,1050,"drag chain; tilts with cradle? no: motor is on the yoke, it only rides Z"
+Geneva stepper (rotates with cradle pitch),4-core 22 AWG shielded,868,Z 115 + pitch swing 130,1300,"strain relief at the trunnion, allow a loop of 150 mm"
+Geneva hall sensor,"3-core 26 AWG (5 V, signal, GND)",781,Z 115 + pitch swing 130,1200,with the Geneva motor cable
+AS5600 encoder (I2C to the Pi),"4-core shielded twisted pair, 3.3 V I2C, keep under 1 m if possible",1009,Z 115,1300,bus speed 100 kHz
+Load cell (HX711 on J43),"4-core shielded, shield grounded at the board",572,0,750,keep away from motor cables
+Camera Pi Cam 3 (FPC to the Pi),"Pi 5 CSI ribbon, 200 mm standard, or 500 mm extension",1447,X 222 + Y 165,2000,long FPC: check that the camera works over the extension
+NeoPixel ring,"3-core 24 AWG (5 V, data, GND)",1388,X 222 + Y 165,1950,drag chain
+Mist pump,2-core 22 AWG,1025,0,1200,
+Rinse pump,2-core 22 AWG,938,0,1100,
+Air pump,2-core 22 AWG,819,0,1000,
+Water float switch,2-core 24 AWG,551,0,750,
+Sump float switch,2-core 24 AWG,1068,0,1250,
+Mains inlet to 24 V supply,"IEC lead, fuse 3 A",397,0,550,switch + e-stop contactor in series with the 24 V
