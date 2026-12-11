@@ -170,7 +170,9 @@ def analyse(job, log=lambda *a, **k: None):
             else:
                 edge = ndimage.binary_dilation(fill) & out_low
                 if edge.any():
-                    flag("leak", "cavity", f"the pour runs out below the fill level ({int(edge.sum())} voxels)")
+                    ev = np.argwhere(edge)
+                    at = [[round(float(grid.lo[0] + (i[2] + 0.5) * res), 1), round(float(grid.lo[1] + (i[1] + 0.5) * res), 1), round(float(grid.lo[2] + (i[0] + 0.5) * res), 1)] for i in ev[:: max(1, len(ev) // 5)][:5]]
+                    flag("leak", "cavity", f"the pour runs out below the fill level ({int(edge.sum())} voxels), first at {at[0]} mm", at_mm=at)
                 bigfill = fill & big
                 if bigfill.sum() > 0.05 * max(1, (fill & thin).sum()):
                     flag("floods", "cavity", f"the pour also fills {bigfill.sum() * res ** 3 / 1000:.0f} cm3 of non-wall space")
