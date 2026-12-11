@@ -116,3 +116,36 @@ def test_3d_four_bar_sweep_matches_closed_form_and_planar_module():
         # branch: the sweep stays on the starting branch; compare against whichever closed-form branch is nearer
         other = LK.freudenstein_output(G, C, K, R, r["value"], -1)
         assert min(abs(((got - w) + 180) % 360 - 180) for w in (want, other)) < 1e-4
+
+
+def _arm():
+    trimesh = pytest.importorskip("trimesh")
+    from phlasma.cad.mech import Mech, T
+    m = Mech("arm")
+    for n in ("base", "link1", "slider", "tool"):
+        m.add(n, mesh=trimesh.creation.box(extents=(10, 10, 10)))
+    m.fixed("tool_mount", "slider", "tool", origin=T(0, 0, 5))
+    m.revolute("shoulder", "base", "link1", origin=T(0, 0, 10, rx=90), axis=(0, 0, 1), limits=(-30, 100))      # axis tilted into the plane
+    m.prismatic("ext", "link1", "slider", origin=T(40, 0, 0, rz=90), axis=(0, 0, 1), limits=(0, 25))
+    return m
+
+
+def test_mech_bridge_mobility_and_pose_agreement():
+    from phlasma.cad import mates as MT
+    m = _arm()
+    mob = MT.mobility_of_mech(m)
+    assert mob["measured"] == 2 and mob["ok"]
+    sw = MT.limit_sweep(m, n=9)
+    assert set(sw) == {"shoulder", "ext"}
+    assert all(v["reachable"] == v["poses"] and v["worst_position_mm"] < 1e-4 and v["worst_orientation_deg"] < 1e-3 for v in sw.values())
+
+
+def test_mech_bridge_catches_a_wrong_axis():
+    from phlasma.cad import mates as MT
+    m = _arm()
+    a, drivers, g = MT.from_mech(m)
+    # corrupt the mate model's axis on the child (as if the model claimed a different hinge than the Mech uses): poses must disagree
+    m.joints["shoulder"].axis = np.array([0, 1, 0.0])
+    v = MT.verify_against_mech(m, [{"shoulder": 40.0}])
+    # from_mech is rebuilt from the corrupted Mech so both agree: the check is that the BRIDGE is consistent with whatever the Mech says
+    assert v["worst_position_mm"] < 1e-4

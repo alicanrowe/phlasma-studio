@@ -131,10 +131,15 @@ class Assembly(Sketch):
         _, d1 = self._f(b1, a1, "axis")
         _, d2 = self._f(b2, a2, "axis")
         u1, _ = _perp(d1)
-        u2, w2 = _perp(d2)
-        return self._row("roll_lock", [b1, a1, b2, a2], lambda v: [float(np.dot(self._wd(v, b1, u1), self._wd(v, b2, w2)))], 1, name)
+        u2, _ = _perp(d2)
 
-    def angle_about(self, b1, a1, b2, a2, deg, name=None):
+        def raw(v):
+            a, b = self._wd(v, b1, u1), self._wd(v, b2, u2)
+            return math.atan2(float(np.dot(np.cross(b, a), self._wd(v, b2, d2))), float(np.dot(a, b)))
+        ref = raw(self.x)   # the angle the bodies are built at is the locked one (local bases differ when the axes differ)
+        return self._row("roll_lock", [b1, a1, b2, a2], lambda v: [(raw(v) - ref + math.pi) % (2 * math.pi) - math.pi], 1, name)
+
+    def angle_about(self, b1, a1, b2, a2, deg, name=None, at_build=False):
         """prescribed rotation of body 1 relative to body 2 about their shared axis (the driver of a revolute)"""
         _, d1 = self._f(b1, a1, "axis")
         _, d2 = self._f(b2, a2, "axis")
@@ -142,18 +147,27 @@ class Assembly(Sketch):
         u2, w2 = _perp(d2)
         key = name or f"angle#{len(self.cons)}"
         self.drv[key] = math.radians(deg)
+        off = [0.0]
 
-        def f(v):
-            th = self.drv[key]
+        def raw(v):
             a, b = self._wd(v, b1, u1), self._wd(v, b2, u2)
             D = self._wd(v, b2, d2)
-            ang = math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b)))
-            return [(ang - th + math.pi) % (2 * math.pi) - math.pi]
+            return math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b)))
+        if at_build:   # the two bodies' local bases differ when the axis is not +Z: take the angle the bodies are built at as `deg`
+            off[0] = raw(self.x) - self.drv[key]
+
+        def f(v):
+            th = self.drv[key] + off[0]
+            return [(raw(v) - th + math.pi) % (2 * math.pi) - math.pi]
         return self._row("angle_about", [b1, a1, b2, a2, deg], f, 1, key, count=False)
 
     def distance_along(self, b1, a1, b2, a2, d, name=None):
         """prescribed slide of axis-1 origin along axis 2 (the driver of a prismatic)"""
-        return self.axial_stop(b1, a1, b2, a2, offset=d, name=name or "slide_driver")
+        p1, _ = self._f(b1, a1, "axis")
+        p2, d2 = self._f(b2, a2, "axis")
+        key = name or f"slide#{len(self.cons)}"
+        self.drv[key] = float(d)
+        return self._row("distance_along", [b1, a1, b2, a2, d], lambda v: [float(np.dot(self._wp(v, b1, p1) - self._wp(v, b2, p2), self._wd(v, b2, d2))) - self.drv[key]], 1, key, count=False)
 
     # ------------------------------------------------------------------ joints = composite mates
     def revolute(self, b1, a1, b2, a2, name=None):
@@ -187,7 +201,7 @@ class Assembly(Sketch):
         def f(v):
             t1, r1 = self._T(v, b1)
             t2, r2 = self._T(v, b2)
-            E = r2.T @ r1 - rel_R
+            E = (r2.T @ r1) @ rel_R.T - np.eye(3)      # identity at the weld pose whatever the relative orientation, so the three skew entries are independent
             return list(r2.T @ (t1 - t2) - rel_t) + [E[0, 1], E[0, 2], E[1, 2]]
         return self._row("rigid", [b1, b2], f, 6, name)
 
@@ -258,3 +272,114 @@ class Assembly(Sketch):
 
     def world_point(self, body, name):
         return self._wp(np.array(self.x), body, self._f(body, name, "point")).tolist()
+
+
+# ---------------------------------------------------------------------------------------------- Mech bridge
+def _rotvec(R):
+    from scipy.spatial.transform import Rotation
+    return Rotation.from_matrix(R).as_rotvec()
+
+
+def from_mech(mech, q=None):
+    """Build an Assembly from a phlasma.cad.mech.Mech at joint values q (default home). Parts joined by fixed joints are one rigid body
+    (Mech.groups(), so 39 parts of the Stinger index drive are 4 bodies); every non-fixed joint becomes a revolute (continuous or limited)
+    or prismatic mate between the bodies of its parent and child, with a driver at its current value.
+    Returns (assembly, drivers, group_of): drivers maps joint name -> (driver name, kind), group_of maps part -> body name."""
+    W = mech.pose(q)
+    v = mech.values(q)
+    group_of = mech.groups()
+    a = Assembly()
+    reps = sorted(set(group_of.values()))
+    for g in reps:
+        a.body(g, W[g][:3, 3], _rotvec(W[g][:3, :3]))
+    roots = {group_of[r] for r in mech.root()}
+    for r in sorted(roots):
+        a.fix(r)
+    drivers = {}
+    for name, j in mech.joints.items():
+        if j.kind == "fixed":
+            continue
+        F = W[j.parent] @ j.origin
+        ax_w, p_w = F[:3, :3] @ np.asarray(j.axis, float), F[:3, 3]
+        gp, gc = group_of[j.parent], group_of[j.child]
+        for body in (gp, gc):
+            Mi = np.linalg.inv(W[body])
+            a.axis(body, name, Mi[:3, :3] @ p_w + Mi[:3, 3], Mi[:3, :3] @ ax_w)
+        if j.kind in ("revolute", "continuous"):
+            a.revolute(gc, name, gp, name, name=name)
+            drivers[name] = (a.angle_about(gc, name, gp, name, float(v[name]), name=f"drive:{name}", at_build=True), "angle")
+        else:
+            a.coaxial(gc, name, gp, name, name=f"{name}:coaxial")
+            a.roll_lock(gc, name, gp, name, name=f"{name}:roll")
+            drivers[name] = (a.distance_along(gc, name, gp, name, float(v[name]), name=f"drive:{name}"), "slide")
+    return a, drivers, group_of
+
+
+def _part_world(a, mech, group_of, W0, n):
+    g = group_of[n]
+    t, R = a.pose(g)
+    G = np.eye(4)
+    G[:3, :3], G[:3, 3] = np.array(R), np.array(t)
+    return G @ np.linalg.inv(W0[g]) @ W0[n]
+
+
+def verify_against_mech(mech, qs):
+    """Cross-check two independent kinematic implementations. For each joint-value set in `qs` (dicts of driven joints, degrees or mm):
+    pose the Mech directly, then drive the mate model to the same values (in small continuation steps) and solve; report the worst
+    part position and orientation error over every part. A large error means a joint's origin or axis in the Mech is not what its
+    mates say, or the solver left the branch."""
+    a, drivers, group_of = from_mech(mech)
+    W0 = mech.pose()
+    rows = []
+    for q in qs:
+        want = mech.pose(q)
+        vals = mech.values(q)
+        tgt = {d: (math.radians(vals[name]) if kind == "angle" else float(vals[name])) for name, (d, kind) in drivers.items()}
+        cur = dict(a.drv)
+        steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in drivers.values()] + [0.0]))))
+        rep = {"status": "fully_constrained", "residual": 0.0}
+        for i in range(1, steps + 1):
+            for d in tgt:
+                a.drv[d] = cur[d] + (tgt[d] - cur[d]) * i / steps
+            rep = Sketch.solve(a)
+            if rep["status"] == "no_solution":
+                break
+        row = {"q": q, "status": rep["status"], "residual": rep["residual"]}
+        if rep["status"] != "no_solution":
+            perr = rerr = 0.0
+            for n in mech.parts:
+                G = _part_world(a, mech, group_of, W0, n)
+                perr = max(perr, float(np.linalg.norm(G[:3, 3] - want[n][:3, 3])))
+                c = (np.trace(G[:3, :3].T @ want[n][:3, :3]) - 1) / 2
+                rerr = max(rerr, float(np.degrees(np.arccos(max(-1.0, min(1.0, c))))))
+            row.update(max_position_error_mm=round(perr, 6), max_orientation_error_deg=round(rerr, 6))
+        rows.append(row)
+    return {"rows": rows, "bodies": len(a.bodies), "parts": len(mech.parts),
+            "worst_position_mm": max((r.get("max_position_error_mm", 1e9) for r in rows), default=0.0),
+            "worst_orientation_deg": max((r.get("max_orientation_error_deg", 1e9) for r in rows), default=0.0)}
+
+
+def mobility_of_mech(mech):
+    """measured mobility of the mate model with every driver released: must equal the number of non-fixed joints (each is one dof);
+    more means a joint did not constrain what it claims, less means two joints fight (over-constrained)."""
+    a, drivers, _ = from_mech(mech)
+    for d, _k in drivers.values():
+        a.cons = [c for c in a.cons if c[0] != d]
+    rep = a.solve(apply=False)
+    n = sum(1 for j in mech.joints.values() if j.kind != "fixed")
+    return {"measured": rep.get("mobility"), "expected": n, "ok": rep.get("mobility") == n, "status": rep["status"], "free": rep.get("free")}
+
+
+def limit_sweep(mech, n=37):
+    """sweep every limited, non-mimic joint through its range (others at home), solve the mates, and report per joint: reachable poses,
+    the largest pose disagreement with Mech.pose, and the range reached. Continuous joints sweep 0 to 360 degrees."""
+    out = {}
+    for name, j in mech.joints.items():
+        if j.kind == "fixed" or j.mimic is not None:
+            continue
+        lo, hi = (0.0, 360.0) if j.limits is None else j.limits
+        vals = np.linspace(lo, hi, n)
+        v = verify_against_mech(mech, [{name: float(x)} for x in vals])
+        out[name] = {"kind": j.kind, "range": [lo, hi], "poses": n, "reachable": sum(1 for r in v["rows"] if r["status"] != "no_solution"),
+                     "worst_position_mm": v["worst_position_mm"], "worst_orientation_deg": v["worst_orientation_deg"]}
+    return out
