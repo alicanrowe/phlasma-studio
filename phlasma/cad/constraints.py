@@ -326,17 +326,32 @@ class Sketch:
         return [self.get(n) for n in order[:-1]]
 
 
-def from_job(job):
-    """JSON form: {points:{n:[x,y]}, lines:{n:[p,q]}, circles:{n:[c,r]}, constraints:[{type, ...args}]}"""
+def _subst(v, params):
+    """"$name" -> params[name] anywhere in a constraint argument (numbers only; unknown names are an error, never a silent 0)"""
+    if isinstance(v, str) and v.startswith("$"):
+        if v[1:] not in params:
+            raise SketchError(f"unknown parameter {v}")
+        return params[v[1:]]
+    if isinstance(v, str) and v.startswith("-$"):
+        return -_subst(v[1:], params)
+    if isinstance(v, list):
+        return [_subst(x, params) for x in v]
+    return v
+
+
+def from_job(job, params=None):
+    """JSON form: {params:{n:value}, points:{n:[x,y]}, lines:{n:[p,q]}, circles:{n:[c,r]}, constraints:[{type, ...args}]}.
+    Any argument "$name" (or "-$name") is a named dimension from job["params"], overridden by `params`: change one number, re-solve."""
+    P = {**job.get("params", {}), **(params or {})}
     s = Sketch()
     for n, (x, y) in job.get("points", {}).items():
-        s.point(n, x, y)
+        s.point(n, _subst(x, P), _subst(y, P))
     for n, (p, q) in job.get("lines", {}).items():
         s.line(n, p, q)
     for n, (c, r) in job.get("circles", {}).items():
-        s.circle(n, c, r)
+        s.circle(n, c, _subst(r, P))
     for c in job.get("constraints", []):
-        c = dict(c)
+        c = {k: _subst(v, P) for k, v in dict(c).items()}
         t = c.pop("type")
         fn = getattr(s, t, None)
         if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "r") or fn is None:
@@ -376,3 +391,4 @@ def web_report(g, thickness=None):
 def Polygon_area(ring):
     from shapely.geometry import Polygon
     return Polygon(ring).area
+

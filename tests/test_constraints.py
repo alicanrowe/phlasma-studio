@@ -123,3 +123,19 @@ def test_part_from_sketch_volume_closed_form_and_underconstrained_fails(tmp_path
     job["constraints"] = [c for c in job["constraints"] if c["type"] != "length" or c.get("line") != "bc"]
     run = run_verb("cad", "part_from_sketch", verb, job, str(tmp_path / "p"), echo=False)
     assert run["status"] == "check_failed" and "sketch" in run["failed_checks"]
+
+
+def test_named_parameters_and_design_table(tmp_path):
+    import json, os
+    pytest.importorskip("shapely")
+    from phlasma.core.jobs import run_verb
+    from phlasma.cad.verbs import sketch_table as verb
+    job = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", "bracket.table.json")))
+    s = from_job(job, {"W": 100})
+    assert s.solve()["dof"] == 0 and s.get("b")[0] == pytest.approx(100, abs=1e-6)
+    with pytest.raises(SketchError):
+        from_job({**job, "params": {}}, None)            # "$W" with no value must fail, not become 0
+    run = run_verb("cad", "sketch_table", verb, job, str(tmp_path / "o"), echo=False)
+    assert run["status"] == "check_failed" and run["checks"]["table"]["bad_rows"] == [2, 3]   # holes at x=68 fall outside a 40 or 20 mm plate
+    rows = json.load(open(run["outputs"]["table"]))
+    assert rows[1]["area_mm2"] == pytest.approx(100 * 50 - 2 * math.pi * 9, rel=2e-3)

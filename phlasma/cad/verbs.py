@@ -541,7 +541,7 @@ def sketch(job, out, log, **opts):
     Fails (exit 3) unless the sketch is fully constrained, or job["allow_free"] is true."""
     from . import constraints as K
     try:
-        s = K.from_job(job)
+        s = K.from_job(job, opts.get("params"))
     except (K.SketchError, KeyError) as e:
         raise BadJob(str(e))
     rep = s.solve()
@@ -671,7 +671,7 @@ def part_from_sketch(job, out, log, **opts):
     "fillet_mm": r (optional), "name": "x"}}"""
     from . import constraints as K
     try:
-        s = K.from_job(job)
+        s = K.from_job(job, opts.get("params"))
         pt = job["part"]
         outer, holes, depth = pt["outer"], pt.get("holes", []), float(pt["depth"])
     except (K.SketchError, KeyError) as e:
@@ -703,6 +703,36 @@ def part_from_sketch(job, out, log, **opts):
     return {"outputs": {"step": step, "stl": stl}, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
 
 
+def sketch_table(job, out, log, **opts):
+    """design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row,
+    whether it solves, its dof, and, from job["profile"], the part area, thinnest web and any geometry error (a hole outside the outline, a self-crossing outline). Fails on any infeasible or under-constrained
+    row, so a dimension set that cannot exist is caught before CAD. job: the sketch job plus {"table": [{"w": 80, "h": 40}, ...]}"""
+    from . import constraints as K
+    rows = []
+    try:
+        for r in job["table"]:
+            s = K.from_job(job, r)
+            rep = s.solve()
+            row = {"params": r, "status": rep["status"], "dof": rep.get("dof"), "culprit": rep.get("culprit")}
+            outer = (job.get("profile") or {}).get("outer")
+            if outer and rep["status"] != "no_solution":
+                try:     # the dimensions must also make a real part: simple outline, every hole inside it
+                    g = K.profile(s, outer, job["profile"].get("holes", ()), job["profile"].get("hole_loops", ()))
+                    row["area_mm2"] = round(g.area, 4)
+                    wr = K.web_report(g)
+                    row["min_web_mm"] = wr["min_web_mm"]
+                except K.SketchError as e:
+                    row["geometry_error"] = str(e)
+            rows.append(row)
+    except (K.SketchError, KeyError) as e:
+        raise BadJob(f"sketch_table: {e!r}")
+    path = os.path.join(out, "table.json")
+    with open(path, "w") as f:
+        json.dump(rows, f, indent=1, default=float)
+    bad = [i for i, r in enumerate(rows) if r["status"] != "fully_constrained" or r.get("geometry_error")]
+    return {"outputs": {"table": path}, "checks": {"table": {"pass": not bad, "bad_rows": bad, "rows": len(rows)}}, "metrics": {"rows": len(rows)}}
+
+
 sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
@@ -712,4 +742,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
-VERBS = {"part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
