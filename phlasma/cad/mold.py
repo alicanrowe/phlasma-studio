@@ -148,7 +148,8 @@ def hydration_peak(Tamb=20.0, cement=750.0, wall_mm=19.0, t_pet_mm=6.35, h=8.0, 
 
 
 def check_heat(job, log):
-    h = job.get("pour", {})
+    # "pour" is a point [x, y, z] for the geometry check and a dict of pour conditions for this one; "pour_heat" wins and is unambiguous
+    h = job.get("pour_heat") or (job["pour"] if isinstance(job.get("pour"), dict) else {})
     lim = job.get("pet", {}).get("hdt_C", 70.0)
     cases = {}
     for label, Ta, R in (("bare, shop at ambient", h.get("ambient_C", 20.0), 0.0),
@@ -234,14 +235,31 @@ def check_fibre(job, log):
 
 
 def mold(job, out, log, **opts):
-    """job: {"mold": dir of STLs, "fill_level": mm, "wall": mm, "apertures": [[x,y,z],..], ...}"""
+    """ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts,
+    hold-down, shrink grip) plus the physics sheet here (panel stress and deflection with the fix per failing panel, hydration
+    heat, bolt stack and clamp fit, arm reach if the job lists apertures, fibre vs gap). Same job, one run folder, one report.
+    job: {"mold": dir of STLs, "fill_level": mm, "wall": mm, "apertures": [[x,y,z],..] (optional), ...}; "geometry": false skips moldcheck.
+    `phlasma cad moldcheck` is kept as an alias for the geometry half."""
+    import json
     parts = load_parts(job)
-    checks = {"panel": check_panels(job, parts, log), "heat": check_heat(job, log),
-              "fasteners": check_fasteners(job, parts, log), "reach": check_reach(job, parts, log), "fibre": check_fibre(job, log)}
+    checks = {"panel": check_panels(job, parts, log), "heat": check_heat(job, log), "fasteners": check_fasteners(job, parts, log)}
+    if job.get("apertures"):
+        checks["reach"] = check_reach(job, parts, log)
+    checks["fibre"] = check_fibre(job, log)
     for k, v in checks.items():
         log(k, "info" if v["pass"] else "warn", ok=v["pass"])
-    import json
-    p = os.path.join(out, "mold_report.json")
+    outputs, metrics = {}, {"parts": len(parts)}
+    if job.get("geometry", True):
+        from . import moldcheck as G
+        g = G.run(job, out, log, **opts)
+        clash = sorted(set(g.get("checks", {})) & set(checks))
+        if clash:
+            raise ValueError(f"moldcheck and mold both produce checks named {clash}")
+        checks.update(g.get("checks", {}))
+        outputs.update({f"geometry_{k}": v for k, v in (g.get("outputs") or {}).items()})
+        metrics["geometry"] = g.get("metrics", {})
+    p = os.path.join(out, "mold_physics.json")      # moldcheck keeps mold_report.json (geometry, flags, per-part forces)
     with open(p, "w") as f:
-        json.dump(checks, f, indent=1)
-    return {"outputs": {"report": p}, "checks": checks, "metrics": {"parts": len(parts)}}
+        json.dump({k: v for k, v in checks.items() if k != "mold_ok"}, f, indent=1, default=float)
+    outputs["physics_report"] = p
+    return {"outputs": outputs, "checks": checks, "metrics": metrics}
