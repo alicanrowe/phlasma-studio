@@ -4,6 +4,7 @@ import sys, math, re, json, numpy as np
 sys.path.insert(0, "kit"); sys.path.insert(0, ".")
 import stinger as S
 rng = np.random.default_rng(1)
+COVER_OPEN_SIM = False   # the cover is closed for every wet move; set True to see what an open window would collect
 g = 9810.0  # mm/s^2
 def boxes(sx, state="hone"):
     ps = S.build(state, 0, sx, None, 0)
@@ -12,7 +13,7 @@ def boxes(sx, state="hone"):
         b = p.shape.bounding_box()
         B.append((p.name, np.array([b.min.X, b.min.Y, b.min.Z]), np.array([b.max.X, b.max.Y, b.max.Z])))
     return B
-ELEC = [("camera + ring", r"^camera\||camera mount"), ("X stepper", r"^X stepper"), ("Y stepper", r"^Y stepper"), ("Z stepper", r"^Z stepper"),
+ELEC = [("camera splash cover", r"^camera\|splash cover"), ("camera window + bezel", r"^camera\|(splash window|bezel)"), ("camera lens, ring, board", r"^camera\|(16 mm|lens glass|NeoPixel|LED|C-mount|camera board|FPC)"), ("camera housing + servo", r"^camera\||camera mount"), ("camera node (Pi Zero)", r"^camera node"), ("X stepper", r"^X stepper"), ("Y stepper", r"^Y stepper"), ("Z stepper", r"^Z stepper"),
         ("pitch motor", r"^pitch worm drive\|NEMA 23"), ("Geneva stepper", r"^geneva stepper"), ("Geneva hall sensor", r"geneva hall"),
         ("AS5600 encoder", r"AS5600|encoder magnet|encoder bracket"), ("load cell", r"^Z load cell"), ("controller box (Pi, Octopus)", r"^controller box|^Octopus|^Raspberry"),
         ("24 V supply", r"^24 V\|"), ("pumps", r"pump (head|motor|terminals)"), ("float switches", r"float switch")]
@@ -32,11 +33,20 @@ def run(sx, N=700, state="hone"):
     srcs = []
     for k in range(3):
         c = tip(rf"^mist {k}\|nozzle$"); srcs.append(("mist", c, np.array([0, -0.9, -0.44]), 4000, 33, 1.0))
-    c = tip(r"^rinse nozzle\|nozzle$"); srcs.append(("rinse", c, np.array([0, -0.57, -0.82]), 5000, 8, 1.0))
-    c = tip(r"^air jet\|nozzle$"); srcs.append(("air", c, np.array([0, -0.57, -0.82]), 9000, 8, 0.5))
+    ax = np.array([0, -math.cos(math.radians(35)), -math.sin(math.radians(35))])      # camera axis, 35 deg down
+    wi = pick(r"^camera\|splash window$")
+    lens = (lo[wi[0]] + hi[wi[0]]) / 2 if wi else None
+    def toward(c):                                                                     # jets are toed in at the edge, 155 mm out
+        if lens is None: return ax
+        v = lens + 155 * ax - c; return v / np.linalg.norm(v)
+    c = tip(r"^rinse nozzle\|nozzle$"); srcs.append(("rinse", c, toward(c), 5000, 8, 1.0))
+    c = tip(r"^air jet\|nozzle$"); srcs.append(("air", c, toward(c), 9000, 8, 0.5))
     solid = np.ones(len(names), bool)
     for i, n in enumerate(names):
-        if re.search(r"nozzle|barb|\bline\b|tube|ribbon|FPC", n): solid[i] = False
+        if re.search(r"nozzle|barb|\bline\b|tube|ribbon|FPC|^camera\|(splash window|splash cover|bezel)", n): solid[i] = False
+    # the window, bezel and cover are tested exactly in the camera's own frame (a bounding box of a thin tilted disc is far too big)
+    CAMW = dict(win=0, cover=0, bezel=0)
+    O = (lens - 2.5 * ax) if lens is not None else None
     L, H = lo[solid], hi[solid]; idx = np.where(solid)[0]
     hit_count = {}
     wet_first = {}
@@ -45,6 +55,22 @@ def run(sx, N=700, state="hone"):
         for step in range(200):
             dt = 0.004
             Pn = P + V * dt; Pn[:, 2] -= 0.5 * g * dt * dt; V[:, 2] -= g * dt
+            if O is not None:
+                lyP = -((P - O) @ ax); lyN = -((Pn - O) @ ax)
+                def rad_at(t):
+                    Q = P + (Pn - P) * t[:, None] - O; return np.linalg.norm(Q - (Q @ ax)[:, None] * ax, axis=1)
+                for plane, rmax, key in ((-6.5, 37.0, "cover"), (-4.6, 37.0, "bezel"), (-3.0, 33.4, "win")):
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        t = (plane - lyP) / (lyN - lyP)
+                    c_ = alive & (lyP < plane) & (lyN >= plane) & (t >= 0) & (t <= 1)
+                    if c_.any():
+                        r_ = rad_at(np.where(c_, t, 0.0))
+                        if key == "cover" and not COVER_OPEN_SIM:
+                            m_ = c_ & (r_ < rmax); CAMW["cover"] += int(m_.sum()); alive[m_] = False
+                        elif key == "bezel":
+                            m_ = c_ & (r_ < rmax) & (r_ > 33.4); CAMW["bezel"] += int(m_.sum()); alive[m_] = False
+                        elif key == "win":
+                            m_ = c_ & (r_ < rmax); CAMW["win"] += int(m_.sum()); alive[m_] = False
             # swept test: segment P->Pn against all boxes (slab)
             d = Pn - P
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -79,6 +105,7 @@ def run(sx, N=700, state="hone"):
             k = classify(names[j])
             if k: hit_count[(s_name, k, "splash")] = hit_count.get((s_name, k, "splash"), 0) + 1
         out[s_name] = dict(direct_hits=int(m.sum()), n=n)
+    out['camera_exact'] = dict(CAMW)
     return out, hit_count, names, lo, hi
 if __name__ == "__main__":
     allr = {}
