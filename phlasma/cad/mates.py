@@ -46,6 +46,7 @@ class Assembly(Sketch):
         self.removed = 0        # rows the mates intend to remove, for the Grubler count
         self.ground = None
         self.limits = []
+        self.drv = {}            # driver name -> current value (radians), swept by sweep()
 
     # ------------------------------------------------------------------ bodies and features
     def body(self, name, t=(0, 0, 0), rotvec=(0, 0, 0)):
@@ -139,14 +140,16 @@ class Assembly(Sketch):
         _, d2 = self._f(b2, a2, "axis")
         u1, w1 = _perp(d1)
         u2, w2 = _perp(d2)
-        th = math.radians(deg)
+        key = name or f"angle#{len(self.cons)}"
+        self.drv[key] = math.radians(deg)
 
         def f(v):
+            th = self.drv[key]
             a, b = self._wd(v, b1, u1), self._wd(v, b2, u2)
             D = self._wd(v, b2, d2)
             ang = math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b)))
             return [(ang - th + math.pi) % (2 * math.pi) - math.pi]
-        return self._row("angle_about", [b1, a1, b2, a2, deg], f, 1, name, count=False)
+        return self._row("angle_about", [b1, a1, b2, a2, deg], f, 1, key, count=False)
 
     def distance_along(self, b1, a1, b2, a2, d, name=None):
         """prescribed slide of axis-1 origin along axis 2 (the driver of a prismatic)"""
@@ -187,6 +190,46 @@ class Assembly(Sketch):
             E = r2.T @ r1 - rel_R
             return list(r2.T @ (t1 - t2) - rel_t) + [E[0, 1], E[0, 2], E[1, 2]]
         return self._row("rigid", [b1, b2], f, 6, name)
+
+    # ------------------------------------------------------------------ measures, limits, sweeps
+    def rel_angle(self, b1, a1, b2, a2):
+        """measure: signed rotation (deg) of body 1 relative to body 2 about their shared axis"""
+        _, d1 = self._f(b1, a1, "axis")
+        _, d2 = self._f(b2, a2, "axis")
+        u1, _ = _perp(d1)
+        u2, _ = _perp(d2)
+
+        def m(v):
+            a, b, D = self._wd(v, b1, u1), self._wd(v, b2, u2), self._wd(v, b2, d2)
+            return math.degrees(math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b))))
+        return m
+
+    def rel_slide(self, b1, a1, b2, a2):
+        """measure: distance of axis-1 origin along axis 2 from axis-2 origin"""
+        p1, _ = self._f(b1, a1, "axis")
+        p2, d2 = self._f(b2, a2, "axis")
+        return lambda v: float(np.dot(self._wp(v, b1, p1) - self._wp(v, b2, p2), self._wd(v, b2, d2)))
+
+    def limit(self, name, measure, lo, hi):
+        """a joint range: reported as a violation wherever the measure leaves [lo, hi] (not enforced)"""
+        self.limits.append((name, measure, lo, hi))
+
+    def sweep(self, driver, values_deg, measures=None):
+        """drive `driver` (an angle_about name) through values by continuation from the current pose. Rows: value, ok, measures, violations.
+        A pose the solver cannot reach is ok=False (the mechanism cannot get there on this branch)."""
+        rows = []
+        x0 = list(self.x)
+        for val in values_deg:
+            self.drv[driver] = math.radians(val)
+            rep = Sketch.solve(self)
+            ok = rep["status"] != "no_solution"
+            row = {"value": float(val), "ok": ok}
+            if ok:
+                v = np.array(self.x)
+                row["measures"] = {k: float(f(v)) for k, f in (measures or {}).items()}
+                row["violations"] = [n for n, f, lo, hi in self.limits if not (lo - 1e-9 <= f(v) <= hi + 1e-9)]
+            rows.append(row)
+        return rows
 
     # ------------------------------------------------------------------ analysis
     def _free_vars(self, J):
