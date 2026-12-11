@@ -1,5 +1,5 @@
 """phlasma cad verbs. Signature fn(job, out, log, **opts) -> {"outputs", "checks", "metrics"} (core/jobs.py)."""
-import json, os, time
+import json, math, os, time
 import numpy as np
 
 from phlasma.core.jobs import BadJob
@@ -664,6 +664,45 @@ def assembly_mates(job, out, log, **opts):
             "metrics": {"bodies": rep["bodies"], "mobility": rep.get("mobility")}}
 
 
+def part_from_sketch(job, out, log, **opts):
+    """constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact
+    cylinders, optionally fillet the vertical edges, write STEP + STL. Checks: valid solid; volume = outline area x depth - hole area x depth
+    (closed form, 0.1 %); fully constrained. job: the sketch job plus {"part": {"outer": [lines], "holes": [circles], "depth": mm,
+    "fillet_mm": r (optional), "name": "x"}}"""
+    from . import constraints as K
+    try:
+        s = K.from_job(job)
+        pt = job["part"]
+        outer, holes, depth = pt["outer"], pt.get("holes", []), float(pt["depth"])
+    except (K.SketchError, KeyError) as e:
+        raise BadJob(f"part_from_sketch: {e!r}")
+    rep = s.solve()
+    name = pt.get("name", "part")
+    checks = {"sketch": {"pass": rep["status"] == "fully_constrained", "status": rep["status"], "dof": rep.get("dof"), "culprit": rep.get("culprit"), "free": rep.get("free")}}
+    if rep["status"] == "no_solution":
+        return {"outputs": {}, "checks": checks, "metrics": {}}
+    from build123d import Plane, Pos, Cylinder, Polygon as BPoly, extrude, fillet, Axis, export_step, export_stl
+    from shapely.geometry import Polygon as SPoly
+    pts = s.loop(outer)
+    solid = extrude(BPoly(*pts, align=None), amount=depth)
+    area = SPoly(pts).area
+    for c in holes:
+        (cx, cy), r = s.get(s.circles[c][0]), s.r(c)
+        solid = solid - Pos(cx, cy, depth / 2) * Cylinder(r, depth * 2 + 2)
+        area -= math.pi * r * r
+    if pt.get("fillet_mm"):
+        solid = fillet(solid.edges().filter_by(Axis.Z), float(pt["fillet_mm"]))
+    want = area * depth
+    vol = solid.volume
+    tol = 1e-3 if not pt.get("fillet_mm") else 0.05     # a fillet removes a little material, so the closed form is only a bound there
+    checks["volume"] = {"pass": abs(vol - want) <= tol * want and (vol <= want * (1 + 1e-6)), "volume_mm3": round(vol, 3), "expected_mm3": round(want, 3)}
+    checks["valid"] = {"pass": bool(solid.is_valid)}
+    step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
+    export_step(solid, step)
+    export_stl(solid, stl)
+    return {"outputs": {"step": step, "stl": stl}, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
+
+
 sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
@@ -673,4 +712,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
-VERBS = {"assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
