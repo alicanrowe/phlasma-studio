@@ -92,3 +92,19 @@ def test_job_json_roundtrip_and_bad_type():
     assert s.solve()["dof"] == 0 and s.get("b") == pytest.approx((4, 0), abs=1e-7)
     with pytest.raises(SketchError):
         from_job({"constraints": [{"type": "nonsense"}]})
+
+
+def test_sketch_to_cut_profile_and_web_check(tmp_path):
+    import json, os
+    pytest.importorskip("shapely"); pytest.importorskip("ezdxf")
+    from phlasma.core.jobs import run_verb
+    from phlasma.cad.verbs import sketch as verb
+    job = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", "bracket.sketch.json")))
+    run = run_verb("cad", "sketch", verb, job, str(tmp_path / "o"), echo=False)
+    assert run["status"] == "ok", run
+    assert os.path.exists(run["outputs"]["profile_dxf"]) and run["metrics"]["holes"] == 2
+    assert run["metrics"]["area_mm2"] == pytest.approx(80 * 40 - 2 * math.pi * 9, rel=2e-3)
+    # a 6 mm hole in 8 mm sheet (hole narrower than the sheet) is refused
+    job["profile"]["thickness_mm"] = 8.0
+    run = run_verb("cad", "sketch", verb, job, str(tmp_path / "p"), echo=False)
+    assert run["status"] == "check_failed" and "cuttable" in run["failed_checks"]

@@ -551,8 +551,43 @@ def sketch(job, out, log, **opts):
         json.dump({"points": {n: s.get(n) for n in s.pts}, "circles": {n: [s.get(c), s.r(n)] for n, (c, _) in s.circles.items()},
                    "report": rep}, f, indent=1, default=float)
     ok = rep["status"] == "fully_constrained" or (job.get("allow_free") and rep["status"] == "under_constrained")
-    return {"outputs": {"solved": path}, "checks": {"sketch": {"pass": bool(ok), **{k: rep.get(k) for k in ("status", "dof", "redundant", "culprit", "free")}}},
-            "metrics": {"dof": rep.get("dof"), "iterations": rep["iterations"], "residual": rep["residual"]}}
+    outs, checks, metrics = {"solved": path}, {"sketch": {"pass": bool(ok), **{k: rep.get(k) for k in ("status", "dof", "redundant", "culprit", "free")}}}, {"dof": rep.get("dof"), "iterations": rep["iterations"], "residual": rep["residual"]}
+    pf = job.get("profile")      # {"outer": [line names], "holes": [circle names], "thickness_mm": t, "min_web_mm": w}: a cut file from the solved sketch
+    if pf and rep["status"] != "no_solution":
+        import ezdxf
+        from ezdxf import units as dxu
+        try:
+            g = K.profile(s, pf["outer"], pf.get("holes", ()), pf.get("hole_loops", ()))
+        except (K.SketchError, KeyError) as e:
+            raise BadJob(f"profile: {e}")
+        wr = K.web_report(g)
+        t = pf.get("thickness_mm")
+        wmin = pf.get("min_web_mm", t)     # a web or hole narrower than the sheet is not cuttable reliably (laser and waterjet shop rule of thumb)
+        bad = []
+        if wmin is not None and wr["min_web_mm"] is not None and wr["min_web_mm"] < wmin:
+            bad.append(f"web {wr['min_web_mm']} mm < {wmin}")
+        if t is not None and wr["min_hole_dia_mm"] is not None and wr["min_hole_dia_mm"] < t:
+            bad.append(f"hole {wr['min_hole_dia_mm']} mm < sheet {t}")
+        doc = ezdxf.new("R2010")
+        doc.units = dxu.MM
+        doc.layers.add("CUT_INNER", color=5), doc.layers.add("CUT_OUTER", color=1)
+        msp = doc.modelspace()
+        svg = []
+        minx, miny, maxx, maxy = g.bounds
+        for ring in g.interiors:
+            msp.add_lwpolyline(list(ring.coords), close=True, dxfattribs={"layer": "CUT_INNER"})
+            svg.append("M" + " L".join(f"{x - minx:.3f},{maxy - y:.3f}" for x, y in ring.coords) + "Z")
+        msp.add_lwpolyline(list(g.exterior.coords), close=True, dxfattribs={"layer": "CUT_OUTER"})
+        svg.append("M" + " L".join(f"{x - minx:.3f},{maxy - y:.3f}" for x, y in g.exterior.coords) + "Z")
+        dxf = os.path.join(out, "profile.dxf")
+        doc.saveas(dxf)
+        sv = os.path.join(out, "profile.svg")
+        with open(sv, "w") as fh:
+            fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{maxx - minx:.3f}mm" height="{maxy - miny:.3f}mm" viewBox="0 0 {maxx - minx:.3f} {maxy - miny:.3f}"><path fill="none" stroke="#f00" stroke-width="0.1" d="{" ".join(svg)}"/></svg>\n')
+        outs.update(profile_dxf=dxf, profile_svg=sv)
+        checks["cuttable"] = {"pass": not bad, "why": bad, **wr}
+        metrics.update(area_mm2=round(g.area, 3), perimeter_mm=round(g.length, 3), holes=len(list(g.interiors)))
+    return {"outputs": outs, "checks": checks, "metrics": metrics}
 
 
 from .mold import mold as _mold_verb
@@ -636,5 +671,6 @@ sketch.SCHEMA = {"type": "object", "properties": {
     "constraints": {"type": "array", "items": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string", "enum": [
         "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
-    "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"}}}
+    "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
+    "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
 VERBS = {"assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
