@@ -16,6 +16,8 @@ MOON = "http://127.0.0.1:7125"
 POSES = json.load(open(Path(__file__).with_name("poses.json")))      # {mode: [pitch, trunnion z, drop, rise, table y]}
 PLAN = [  # (stone, mode, strokes, force N, x scrub mm)
     (0, "hone", 40, 30, 20), (1, "hone", 30, 30, 20), (2, "micro", 12, 15, 15), ("back", "back", 10, 20, 50), (2, "micro", 4, 10, 15)]
+WIDTH_IN = [1.0, 0.75, 0.625, 0.5, 0.375, 0.25]   # chamber k -> chisel width in inches (chamber 0 holds the 1 in chisel; stinger.py chambers())
+MIN_FORCE = 5.0                                  # N, load cell resolution floor
 DISH_LIMIT = 0.05                        # mm: flatten above this
 EDGE_LIMIT = 6                           # bright pixels per mm of edge allowed before a re-hone
 
@@ -161,6 +163,7 @@ def trimmed(pitch, mode, k, cal):
 def chamber(k, cal, dry):
     log = dict(chamber=k, t0=time.time(), steps=[])
     for stone, mode, n, f, xs in PLAN:
+        f = round(max(MIN_FORCE, f * WIDTH_IN[k]), 1)       # PLAN forces are for the 1 in chisel; scale with width so pressure stays level (Preston)
         p, tz, drop, rise, ty = POSES[mode]
         p = trimmed(p, mode, k, cal)
         gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); trim_pitch(p, cal, dry)
