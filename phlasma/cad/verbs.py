@@ -562,6 +562,30 @@ def moldcheck(job, out, log, **opts):
     return M.run(job, out, log, **opts)
 
 
+def linkage(job, out, log, **opts):
+    """planar linkage kinematics from the constraint solver: sweep the driven angle, solve every pose, report reach, singular poses,
+    transmission angle (fails below min_transmission_deg, default 40, Norton) and tracked-point ranges; optional job["fourbar"]=[ground,
+    crank, coupler, rocker] adds the Grashof class. job: see linkage.py (points, ground, links, driver, sweep, track, transmission)."""
+    from . import linkage as LK
+    for k in ("points", "ground", "links", "driver"):
+        if k not in job:
+            raise BadJob(f"linkage job needs '{k}'")
+    res, rows = LK.analyse(job, n=int(job.get("poses", 73)), log=log)
+    checks = {"reach": {"pass": res["reachable"] == res["poses"] or not job.get("full_turn", True), "reachable": res["reachable"], "poses": res["poses"],
+                        "unreachable_deg": res["unreachable_deg"]},
+              "singular": {"pass": not res["singular_deg"], "at_deg": res["singular_deg"]}}
+    if "min_transmission_deg" in res:
+        lim = float(job.get("min_transmission_deg", 40.0))
+        checks["transmission"] = {"pass": res["min_transmission_deg"] >= lim, "min_deg": res["min_transmission_deg"], "limit_deg": lim,
+                                  "at_crank_deg": res["min_transmission_at_deg"]}
+    if job.get("fourbar"):
+        res["grashof"] = LK.classify_fourbar(*job["fourbar"])
+    path = os.path.join(out, "linkage.json")
+    with open(path, "w") as f:
+        json.dump({"summary": res, "poses": rows}, f, default=float)
+    return {"outputs": {"linkage": path}, "checks": checks, "metrics": {k: v for k, v in res.items() if k in ("poses", "reachable", "min_transmission_deg")}}
+
+
 sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
@@ -570,4 +594,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"}}}
-VERBS = {"moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
