@@ -1,0 +1,94 @@
+"""sketch constraint solver: closed-form answers, dof counts, planted conflicts and redundancy."""
+import math
+import pytest
+from phlasma.cad.constraints import Sketch, from_job, SketchError
+
+
+def _tri():
+    s = Sketch()
+    s.point("a", 0, 0), s.point("b", 3.4, 0.3), s.point("c", 0.2, 3.7)
+    s.line("ab", "a", "b"), s.line("bc", "b", "c"), s.line("ca", "c", "a")
+    s.fix("a", 0, 0), s.horizontal("ab"), s.length("ab", 3), s.length("ca", 4), s.perpendicular("ab", "ca")
+    return s
+
+
+def test_345_triangle_fully_constrained():
+    s = _tri()
+    rep = s.solve()
+    assert rep["status"] == "fully_constrained" and rep["dof"] == 0
+    assert math.isclose(math.dist(s.get("b"), s.get("c")), 5.0, abs_tol=1e-7)
+
+
+def test_missing_constraint_reports_free_vars():
+    s = _tri()
+    s.cons.pop()  # drop perpendicular
+    rep = s.solve()
+    assert rep["status"] == "under_constrained" and rep["dof"] == 1
+    assert {"c.x", "c.y"} & set(rep["free"])
+
+
+def test_square_from_constraints_has_equal_sides_and_right_angles():
+    s = Sketch()
+    for n, xy in zip("abcd", [(0, 0), (9, 1), (10, 9), (-1, 8)]):
+        s.point(n, *xy)
+    for n, (p, q) in {"ab": "ab", "bc": "bc", "cd": "cd", "da": "da"}.items():
+        s.line(n, p, q)
+    s.fix("a", 0, 0), s.horizontal("ab"), s.length("ab", 10)
+    s.perpendicular("ab", "bc"), s.perpendicular("bc", "cd"), s.perpendicular("cd", "da")
+    s.equal_length("ab", "bc"), s.equal_length("bc", "cd")
+    rep = s.solve()
+    assert rep["dof"] == 0 and not rep["redundant"] or rep["status"] == "over_constrained"
+    for n, xy in zip("abcd", [(0, 0), (10, 0), (10, 10), (0, 10)]):
+        assert s.get(n) == pytest.approx(xy, abs=1e-6)
+    assert s.loop(["ab", "bc", "cd", "da"])[2] == pytest.approx((10, 10), abs=1e-6)
+
+
+def test_conflict_names_the_offending_constraint():
+    s = _tri()
+    s.length("bc", 9, name="bad")
+    rep = s.solve(apply=False)
+    assert rep["status"] == "no_solution" and rep["culprit"] == "bad"
+
+
+def test_redundant_constraint_is_found():
+    s = _tri()
+    s.parallel("ab", "ab", name="dup")  # always true, adds no rank
+    s.horizontal("ab", name="again")
+    rep = s.solve()
+    assert rep["status"] == "over_constrained" and "again" in rep["redundant"]
+
+
+def test_tangent_circles_and_line():
+    s = Sketch()
+    s.point("c1", 0, 0), s.point("c2", 7, 1), s.circle("A", "c1", 2), s.circle("B", "c2", 3)
+    s.fix("c1", 0, 0), s.radius("A", 2), s.radius("B", 3), s.horizontal("c1", "c2"), s.tangent_circles("A", "B")
+    rep = s.solve()
+    assert rep["dof"] == 0 and s.get("c2") == pytest.approx((5, 0), abs=1e-7)
+
+
+def test_four_bar_crank_rocker_closed_form():
+    # ground 4, crank 1.5, coupler 4.5, rocker 3.5; crank at 60 deg => coupler point from circle intersection
+    s = Sketch()
+    s.point("o", 0, 0), s.point("p", 4, 0), s.point("a", 0.7, 1.3), s.point("b", 3, 3)
+    s.line("crank", "o", "a"), s.line("cpl", "a", "b"), s.line("rock", "p", "b"), s.line("gnd", "o", "p")
+    s.fix("o", 0, 0), s.fix("p", 4, 0), s.length("crank", 1.5), s.length("cpl", 4.5), s.length("rock", 3.5)
+    s.angle("gnd", "crank", 60)
+    rep = s.solve()
+    assert rep["dof"] == 0
+    a = (1.5 * math.cos(math.radians(60)), 1.5 * math.sin(math.radians(60)))
+    d = math.dist(a, (4, 0))
+    # B on circle(a, 4.5) and circle(p, 3.5): upper intersection
+    x = (4.5**2 - 3.5**2 + d**2) / (2 * d)
+    h = math.sqrt(4.5**2 - x**2)
+    ux, uy = ((4 - a[0]) / d, (0 - a[1]) / d)
+    cand = [(a[0] + x * ux - sy * h * uy, a[1] + x * uy + sy * h * ux) for sy in (1, -1)]
+    got = s.get("b")
+    assert min(math.dist(got, c) for c in cand) < 1e-6
+
+
+def test_job_json_roundtrip_and_bad_type():
+    s = from_job({"points": {"a": [0, 0], "b": [4, 1]}, "lines": {"l": ["a", "b"]},
+                  "constraints": [{"type": "fix", "p": "a"}, {"type": "horizontal", "a": "l"}, {"type": "length", "line": "l", "d": 4}]})
+    assert s.solve()["dof"] == 0 and s.get("b") == pytest.approx((4, 0), abs=1e-7)
+    with pytest.raises(SketchError):
+        from_job({"constraints": [{"type": "nonsense"}]})

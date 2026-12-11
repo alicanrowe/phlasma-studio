@@ -1,0 +1,348 @@
+"""2D parametric sketch constraint solver.
+
+A sketch is points, lines (two points), and circles (centre point + radius). Constraints are residual equations over the
+point coordinates and radii; the solver finds the nearest sketch (smallest change from what you drew) that satisfies all
+of them, then analyses the result so a design is never silently half-constrained.
+
+Algorithm (named, deterministic, no randomness):
+  * Levenberg-Marquardt damped Gauss-Newton on the stacked residual vector, central-difference Jacobian.
+    Marquardt, "An algorithm for least-squares estimation of nonlinear parameters", J. SIAM 11(2), 1963.
+    Damping keeps each step small, so the solution stays close to the drawn sketch and picks the intended branch of
+    a multi-solution problem (same idea as the sketcher in Bettig & Shah, "Solving geometric constraint systems",
+    Computer-Aided Design 35(11), 2003, which also reports degrees of freedom this way).
+  * Degrees of freedom = unknowns - rank(J) at the solution (SVD, Golub & Van Loan, Matrix Computations, 4th ed. 2013,
+    sec. 2.5). Free variables are read from the null space of J. Rigid motion counts as 3 dof until you fix something.
+  * Redundant constraints (rank-deficient but consistent) and conflicting constraints (no zero-residual solution) are
+    found by adding constraints in order and watching the rank / residual; the first offender is named.
+Limits (stated, not hidden): local solver, so a sketch drawn far from the intended shape can land on another branch or
+report "no solution found"; that message is not a proof the constraints conflict. Arcs and splines are not here yet.
+"""
+import math
+import numpy as np
+
+TOL = 1e-9          # max |residual| (model units) counted as satisfied
+RANK_TOL = 1e-7     # singular values below RANK_TOL * largest are zero
+
+
+class SketchError(ValueError):
+    pass
+
+
+def _wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+class Sketch:
+    def __init__(self):
+        self.x = []                 # flat variable vector
+        self.pts = {}               # name -> index of x (y at +1)
+        self.lines = {}             # name -> (p, q) point names
+        self.circles = {}           # name -> (centre point name, index of radius)
+        self.cons = []              # (name, kind, args, fn)
+
+    # ------------------------------------------------------------------ entities
+    def point(self, name, x, y):
+        if name in self.pts:
+            raise SketchError(f"point {name} exists")
+        self.pts[name] = len(self.x)
+        self.x += [float(x), float(y)]
+        return name
+
+    def line(self, name, p, q):
+        self._p(p), self._p(q)
+        self.lines[name] = (p, q)
+        return name
+
+    def circle(self, name, c, r):
+        self._p(c)
+        self.circles[name] = (c, len(self.x))
+        self.x.append(float(r))
+        return name
+
+    def _p(self, n):
+        if n not in self.pts:
+            raise SketchError(f"unknown point {n}")
+        return self.pts[n]
+
+    def _xy(self, x, n):
+        i = self._p(n)
+        return x[i], x[i + 1]
+
+    def _l(self, x, n):
+        if n not in self.lines:
+            raise SketchError(f"unknown line {n}")
+        p, q = self.lines[n]
+        return self._xy(x, p), self._xy(x, q)
+
+    def _c(self, x, n):
+        if n not in self.circles:
+            raise SketchError(f"unknown circle {n}")
+        c, ri = self.circles[n]
+        return self._xy(x, c), x[ri]
+
+    # ------------------------------------------------------------------ constraints (each returns residual list)
+    def _add(self, kind, args, fn, name=None):
+        self.cons.append((name or f"{kind}#{len(self.cons)}", kind, args, fn))
+        return self.cons[-1][0]
+
+    def fix(self, p, x=None, y=None, name=None):
+        """pin point p at (x, y); default = where it is now"""
+        i = self._p(p)
+        x0, y0 = (self.x[i] if x is None else x), (self.x[i + 1] if y is None else y)
+        return self._add("fix", [p, x0, y0], lambda v: [v[i] - x0, v[i + 1] - y0], name)
+
+    def coincident(self, p, q, name=None):
+        return self._add("coincident", [p, q], lambda v: [a - b for a, b in zip(self._xy(v, p), self._xy(v, q))], name)
+
+    def horizontal(self, a, b=None, name=None):
+        """a line, or two points, share y"""
+        pa, pb = self.lines[a] if b is None else (a, b)
+        return self._add("horizontal", [a, b], lambda v: [self._xy(v, pa)[1] - self._xy(v, pb)[1]], name)
+
+    def vertical(self, a, b=None, name=None):
+        pa, pb = self.lines[a] if b is None else (a, b)
+        return self._add("vertical", [a, b], lambda v: [self._xy(v, pa)[0] - self._xy(v, pb)[0]], name)
+
+    def distance(self, p, q, d, name=None):
+        return self._add("distance", [p, q, d], lambda v: [math.dist(self._xy(v, p), self._xy(v, q)) - d], name)
+
+    def length(self, line, d, name=None):
+        p, q = self.lines[line]
+        return self._add("length", [line, d], lambda v: [math.dist(self._xy(v, p), self._xy(v, q)) - d], name)
+
+    def equal_length(self, l1, l2, name=None):
+        def f(v):
+            (a, b), (c, d) = self._l(v, l1), self._l(v, l2)
+            return [math.dist(a, b) - math.dist(c, d)]
+        return self._add("equal_length", [l1, l2], f, name)
+
+    @staticmethod
+    def _dir(seg):
+        (a, b) = seg
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy) or 1e-12
+        return dx / n, dy / n
+
+    def parallel(self, l1, l2, name=None):
+        def f(v):
+            u, w = self._dir(self._l(v, l1)), self._dir(self._l(v, l2))
+            return [u[0] * w[1] - u[1] * w[0]]
+        return self._add("parallel", [l1, l2], f, name)
+
+    def perpendicular(self, l1, l2, name=None):
+        def f(v):
+            u, w = self._dir(self._l(v, l1)), self._dir(self._l(v, l2))
+            return [u[0] * w[0] + u[1] * w[1]]
+        return self._add("perpendicular", [l1, l2], f, name)
+
+    def angle(self, l1, l2, deg, name=None):
+        """counter-clockwise angle from l1 to l2 (their directions), degrees"""
+        th = math.radians(deg)
+
+        def f(v):
+            u, w = self._dir(self._l(v, l1)), self._dir(self._l(v, l2))
+            return [_wrap(math.atan2(u[0] * w[1] - u[1] * w[0], u[0] * w[0] + u[1] * w[1]) - th)]
+        return self._add("angle", [l1, l2, deg], f, name)
+
+    def point_on_line(self, p, line, name=None):
+        """p on the infinite line through `line` (use twice or with coincident for collinear segments)"""
+        def f(v):
+            (a, b), q = self._l(v, line), self._xy(v, p)
+            u = self._dir((a, b))
+            return [u[0] * (q[1] - a[1]) - u[1] * (q[0] - a[0])]
+        return self._add("point_on_line", [p, line], f, name)
+
+    def midpoint(self, p, a, b, name=None):
+        return self._add("midpoint", [p, a, b], lambda v: [self._xy(v, p)[0] - (self._xy(v, a)[0] + self._xy(v, b)[0]) / 2,
+                                                         self._xy(v, p)[1] - (self._xy(v, a)[1] + self._xy(v, b)[1]) / 2], name)
+
+    def radius(self, circle, r, name=None):
+        ri = self.circles[circle][1]
+        return self._add("radius", [circle, r], lambda v: [v[ri] - r], name)
+
+    def equal_radius(self, c1, c2, name=None):
+        i, j = self.circles[c1][1], self.circles[c2][1]
+        return self._add("equal_radius", [c1, c2], lambda v: [v[i] - v[j]], name)
+
+    def concentric(self, c1, c2, name=None):
+        a, b = self.circles[c1][0], self.circles[c2][0]
+        return self._add("concentric", [c1, c2], lambda v: [p - q for p, q in zip(self._xy(v, a), self._xy(v, b))], name)
+
+    def point_on_circle(self, p, circle, name=None):
+        def f(v):
+            c, r = self._c(v, circle)
+            return [math.dist(self._xy(v, p), c) - r]
+        return self._add("point_on_circle", [p, circle], f, name)
+
+    def tangent_line_circle(self, line, circle, name=None):
+        def f(v):
+            (a, b), (c, r) = self._l(v, line), self._c(v, circle)
+            u = self._dir((a, b))
+            s = u[0] * (c[1] - a[1]) - u[1] * (c[0] - a[0])
+            return [abs(s) - r]
+        return self._add("tangent_line_circle", [line, circle], f, name)
+
+    def tangent_circles(self, c1, c2, internal=False, name=None):
+        def f(v):
+            (a, r1), (b, r2) = self._c(v, c1), self._c(v, c2)
+            return [math.dist(a, b) - (abs(r1 - r2) if internal else r1 + r2)]
+        return self._add("tangent_circles", [c1, c2, internal], f, name)
+
+    def symmetric(self, p, q, line, name=None):
+        """p and q mirror images across `line`"""
+        def f(v):
+            (a, b), P, Q = self._l(v, line), self._xy(v, p), self._xy(v, q)
+            u = self._dir((a, b))
+            mx, my = (P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2
+            return [u[0] * (my - a[1]) - u[1] * (mx - a[0]), u[0] * (Q[0] - P[0]) + u[1] * (Q[1] - P[1])]
+        return self._add("symmetric", [p, q, line], f, name)
+
+    # ------------------------------------------------------------------ solve
+    def _res(self, v, k=None):
+        out, owner = [], []
+        for ci, (_, _, _, fn) in enumerate(self.cons if k is None else self.cons[:k]):
+            r = fn(v)
+            out += r
+            owner += [ci] * len(r)
+        return np.array(out, float), owner
+
+    def _jac(self, v, k=None):
+        n = len(v)
+        h = 1e-6 * max(1.0, float(np.max(np.abs(v))) if n else 1.0)
+        cols = []
+        for i in range(n):
+            vp, vm = v.copy(), v.copy()
+            vp[i] += h
+            vm[i] -= h
+            cols.append((self._res(vp, k)[0] - self._res(vm, k)[0]) / (2 * h))
+        return np.array(cols).T if cols else np.zeros((0, 0))
+
+    def _lm(self, v, k=None, iters=300):
+        lam = 1e-3
+        r = self._res(v, k)[0]
+        for it in range(iters):
+            if r.size == 0 or np.max(np.abs(r)) < TOL:
+                return v, r, it
+            J = self._jac(v, k)
+            A, g = J.T @ J, J.T @ r
+            for _ in range(30):
+                try:
+                    step = np.linalg.solve(A + lam * np.eye(len(v)), -g)
+                except np.linalg.LinAlgError:
+                    lam *= 10
+                    continue
+                r2 = self._res(v + step, k)[0]
+                if r2 @ r2 < r @ r:
+                    v, r, lam = v + step, r2, max(lam / 5, 1e-12)
+                    break
+                lam *= 5
+            else:
+                break
+        return v, r, iters
+
+    def solve(self, apply=True):
+        """Solve. Returns a report; with apply=True the sketch is updated to the solution (not when it fails).
+        status: fully_constrained | under_constrained | over_constrained (redundant but consistent) | no_solution"""
+        v0 = np.array(self.x, float)
+        v, r, it = self._lm(v0.copy())
+        ok = r.size == 0 or float(np.max(np.abs(r))) < TOL
+        rep = {"iterations": it, "residual": float(np.max(np.abs(r))) if r.size else 0.0, "unknowns": len(v0),
+               "equations": int(r.size), "constraints": len(self.cons)}
+        if not ok:
+            rep.update(status="no_solution", culprit=self._first_offender(v0),
+                       why="no zero-residual sketch found from the drawn start; the constraints conflict, or the drawing "
+                           "is too far from the intended shape (this solver is local)")
+            return rep
+        J = self._jac(v)
+        sv = np.linalg.svd(J, compute_uv=False) if J.size else np.array([])
+        rank = int((sv > RANK_TOL * (sv[0] if sv.size else 1)).sum()) if sv.size else 0
+        dof = len(v) - rank
+        rep.update(rank=rank, dof=dof, redundant=self._redundant(v))
+        if rep["redundant"]:
+            status = "over_constrained"
+        else:
+            status = "fully_constrained" if dof == 0 else "under_constrained"
+        rep["status"] = status
+        rep["free"] = self._free_vars(J) if dof else []
+        rep["moved"] = float(np.max(np.abs(v - v0))) if len(v) else 0.0
+        if apply:
+            self.x = [float(a) for a in v]
+        return rep
+
+    def _redundant(self, v):
+        """constraints that add no rank when taken in order (consistent but unnecessary)"""
+        out, prev = [], 0
+        for k in range(1, len(self.cons) + 1):
+            J = self._jac(v, k)
+            sv = np.linalg.svd(J, compute_uv=False)
+            rk = int((sv > RANK_TOL * sv[0]).sum()) if sv.size and sv[0] > 0 else 0
+            rows = len(self._res(v, k)[0])
+            prev_rows = len(self._res(v, k - 1)[0]) if k > 1 else 0
+            if rk - prev < rows - prev_rows:
+                out.append(self.cons[k - 1][0])
+            prev = rk
+        return out
+
+    def _first_offender(self, v0):
+        v = v0.copy()
+        for k in range(1, len(self.cons) + 1):
+            v, r, _ = self._lm(v, k)
+            if r.size and np.max(np.abs(r)) >= TOL:
+                return self.cons[k - 1][0]
+        return None
+
+    def _free_vars(self, J):
+        """names of variables that can still move (non-zero component in the null space of J)"""
+        _, s, Vt = np.linalg.svd(J) if J.size else (None, np.array([]), np.eye(len(self.x)))
+        rank = int((s > RANK_TOL * s[0]).sum()) if s.size and s[0] > 0 else 0
+        N = Vt[rank:]
+        names = {}
+        for n, i in self.pts.items():
+            names[i], names[i + 1] = f"{n}.x", f"{n}.y"
+        for n, (_, ri) in self.circles.items():
+            names[ri] = f"{n}.r"
+        return [names[i] for i in range(len(self.x)) if N.size and np.max(np.abs(N[:, i])) > 1e-6]
+
+    # ------------------------------------------------------------------ read back
+    def get(self, p):
+        return self._xy(self.x, p)
+
+    def r(self, circle):
+        return self._c(self.x, circle)[1]
+
+    def loop(self, line_names):
+        """ordered vertex list of a closed chain of lines (for a plate outline); raises if the chain does not close"""
+        segs = [self.lines[n] for n in line_names]
+        order = [segs[0][0], segs[0][1]]
+        for p, q in segs[1:]:
+            if order[-1] == p:
+                order.append(q)
+            elif order[-1] == q:
+                order.append(p)
+            else:
+                raise SketchError("lines do not form a chain")
+        if order[0] != order[-1]:
+            raise SketchError("chain is open")
+        return [self.get(n) for n in order[:-1]]
+
+
+def from_job(job):
+    """JSON form: {points:{n:[x,y]}, lines:{n:[p,q]}, circles:{n:[c,r]}, constraints:[{type, ...args}]}"""
+    s = Sketch()
+    for n, (x, y) in job.get("points", {}).items():
+        s.point(n, x, y)
+    for n, (p, q) in job.get("lines", {}).items():
+        s.line(n, p, q)
+    for n, (c, r) in job.get("circles", {}).items():
+        s.circle(n, c, r)
+    for c in job.get("constraints", []):
+        c = dict(c)
+        t = c.pop("type")
+        fn = getattr(s, t, None)
+        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "r") or fn is None:
+            raise SketchError(f"unknown constraint type {t}")
+        try:
+            fn(**c)
+        except TypeError as e:
+            raise SketchError(f"constraint {t}: {e}")
+    return s

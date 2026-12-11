@@ -536,4 +536,23 @@ def sheetmetal(job, out, log, **opts):
             "metrics": {"parts": len(rows), "flat_lengths_mm": {r["name"]: r["flat_length_mm"] for r in rows}}}
 
 
-VERBS = {"vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+def sketch(job, out, log, **opts):
+    """solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out.
+    Fails (exit 3) unless the sketch is fully constrained, or job["allow_free"] is true."""
+    from . import constraints as K
+    try:
+        s = K.from_job(job)
+    except (K.SketchError, KeyError) as e:
+        raise BadJob(str(e))
+    rep = s.solve()
+    log("sketch", status=rep["status"], dof=rep.get("dof"))
+    path = os.path.join(out, "solved.json")
+    with open(path, "w") as f:
+        json.dump({"points": {n: s.get(n) for n in s.pts}, "circles": {n: [s.get(c), s.r(n)] for n, (c, _) in s.circles.items()},
+                   "report": rep}, f, indent=1, default=float)
+    ok = rep["status"] == "fully_constrained" or (job.get("allow_free") and rep["status"] == "under_constrained")
+    return {"outputs": {"solved": path}, "checks": {"sketch": {"pass": bool(ok), **{k: rep.get(k) for k in ("status", "dof", "redundant", "culprit", "free")}}},
+            "metrics": {"dof": rep.get("dof"), "iterations": rep["iterations"], "residual": rep["residual"]}}
+
+
+VERBS = {"sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
