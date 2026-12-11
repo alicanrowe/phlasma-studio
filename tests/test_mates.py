@@ -80,3 +80,39 @@ def test_revolute_driver_sweeps_and_returns_pose():
     assert rep["mobility"] == 0
     R = np.array(a.pose("b")[1])
     assert math.isclose(math.degrees(math.atan2(R[1, 0], R[0, 0])), 30.0, abs_tol=1e-5)
+
+
+def test_sweep_reports_limit_violations():
+    a = _two(("revolute", ("b", "ax", "g", "ax")))
+    name = a.angle_about("b", "ax", "g", "ax", 0.0)
+    m = a.rel_angle("b", "ax", "g", "ax")
+    a.limit("hinge", m, 0.0, 90.0)
+    rows = a.sweep(name, [0, 45, 90, 120], {"angle": m})
+    assert [r["violations"] for r in rows] == [[], [], [], ["hinge"]]
+    assert [round(r["measures"]["angle"]) for r in rows] == [0, 45, 90, 120]
+
+
+def test_3d_four_bar_sweep_matches_closed_form_and_planar_module():
+    from phlasma.cad import linkage as LK
+    G, C, K, R = 4.0, 1.5, 4.5, 3.5
+    a = Assembly()
+    th0 = math.radians(20)
+    A = np.array([C * math.cos(th0), C * math.sin(th0)]); P = np.array([G, 0.0])
+    d = np.linalg.norm(A - P); x = (K ** 2 - R ** 2 + d ** 2) / (2 * d); h = math.sqrt(K ** 2 - x ** 2)
+    u = (P - A) / d; B = A + x * u + h * np.array([-u[1], u[0]])
+    a.body("g"); a.body("crank", rotvec=(0, 0, th0)); a.body("cpl", t=(*A, 0), rotvec=(0, 0, math.atan2(*(B - A)[::-1])))
+    a.body("rock", t=(G, 0, 0), rotvec=(0, 0, math.atan2(*(B - P)[::-1])))
+    for b, n, p in (("g", "O", (0, 0, 0)), ("g", "P", (G, 0, 0)), ("crank", "o", (0, 0, 0)), ("crank", "tip", (C, 0, 0)), ("cpl", "tail", (0, 0, 0)),
+                    ("cpl", "head", (K, 0, 0)), ("rock", "pivot", (0, 0, 0)), ("rock", "tip", (R, 0, 0))):
+        a.axis(b, n, p, Z)
+    a.fix("g")
+    a.revolute("crank", "o", "g", "O"); a.revolute("cpl", "tail", "crank", "tip"); a.revolute("cpl", "head", "rock", "tip"); a.revolute("rock", "pivot", "g", "P")
+    drv = a.angle_about("crank", "o", "g", "O", 20.0)
+    rows = a.sweep(drv, [20, 40, 60, 80, 100, 120], {"rocker": a.rel_angle("rock", "pivot", "g", "P")})
+    assert all(r["ok"] for r in rows)
+    for r in rows:
+        want = LK.freudenstein_output(G, C, K, R, r["value"], 1)
+        got = r["measures"]["rocker"]
+        # branch: the sweep stays on the starting branch; compare against whichever closed-form branch is nearer
+        other = LK.freudenstein_output(G, C, K, R, r["value"], -1)
+        assert min(abs(((got - w) + 180) % 360 - 180) for w in (want, other)) < 1e-4

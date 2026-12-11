@@ -612,11 +612,19 @@ def assembly_mates(job, out, log, **opts):
         raise BadJob(f"assembly_mates: {e!r}")
     rep = a.solve()
     log("mates", status=rep["status"], mobility=rep.get("mobility"))
+    sweep_rows, sw = None, job.get("sweep")
+    if sw:   # {driver (an angle_about mate name), values [deg], measures:[{name,kind:angle|slide,b1,a1,b2,a2}], limits:[{measure,lo,hi}]}
+        ms = {m["name"]: (a.rel_angle if m["kind"] == "angle" else a.rel_slide)(m["b1"], m["a1"], m["b2"], m["a2"]) for m in sw.get("measures", [])}
+        for lm in sw.get("limits", []):
+            a.limit(lm["measure"], ms[lm["measure"]], lm["lo"], lm["hi"])
+        sweep_rows = a.sweep(sw["driver"], sw["values"], ms)
     path = os.path.join(out, "assembly.json")
     with open(path, "w") as f:
-        json.dump({"report": rep, "poses": {b: a.pose(b) for b in a.bodies}}, f, default=float)
+        json.dump({"report": rep, "poses": {b: a.pose(b) for b in a.bodies}, "sweep": sweep_rows}, f, default=float)
     ok = rep["status"] != "no_solution" and ("expect_mobility" not in job or rep.get("mobility") == job["expect_mobility"])
-    return {"outputs": {"assembly": path}, "checks": {"mates": {"pass": bool(ok), "status": rep["status"], "mobility": rep.get("mobility"), "grubler": rep.get("grubler"),
+    sweep_ok = sweep_rows is None or all(r["ok"] and not r.get("violations") for r in sweep_rows)
+    return {"outputs": {"assembly": path}, "checks": {"sweep": {"pass": sweep_ok, "poses": len(sweep_rows or []), "violations": sorted({v for r in sweep_rows or [] for v in r.get("violations", [])}),
+            "unreachable": [r["value"] for r in sweep_rows or [] if not r["ok"]]}, "mates": {"pass": bool(ok), "status": rep["status"], "mobility": rep.get("mobility"), "grubler": rep.get("grubler"),
             "over_constrained_by_geometry": rep.get("over_constrained_by_geometry"), "culprit": rep.get("culprit"), "redundant": rep.get("redundant")}},
             "metrics": {"bodies": rep["bodies"], "mobility": rep.get("mobility")}}
 
