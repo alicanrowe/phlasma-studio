@@ -1,0 +1,16 @@
+name: exe
+# builds a single-file phlasma.exe (PyInstaller) on demand; not part of PR checks
+on: workflow_dispatch
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -e ".[sign]" pyinstaller
+      - run: pyinstaller --onefile --name phlasma --collect-submodules phlasma --collect-data phlasma phlasma/__main__.py
+      - run: .\dist\phlasma.exe version
+      - run: .\dist\phlasma.exe install --target print
+      - uses: actions/upload-artifact@v4
+        with: { name: phlasma-exe, path: dist/phlasma.exe }
