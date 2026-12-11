@@ -384,3 +384,21 @@ draft and undercuts, wall thickness, form pressure and push-off per part, mold p
 (bridge, rods, bearing) and a restrained-shrinkage grip model for the core. Methods and references are in the module docstring; the
 printed-thread pull-out, shrinkage restraint and release friction are inputs (`physics`) to calibrate with one pull test each.
 Example: `examples/cad/moldcheck/k_mold_revb.job.json` and `apply_rev_c.py` (the K vessel mold).
+
+## Constraint core (sketch, linkage, mates) and handing PHLASMA to an LLM
+```
+phlasma cad sketch          job.json --out run/   # 2D constrained sketch -> solved points, dof, free coordinates; optional "profile" -> profile.dxf/svg + cuttable check
+phlasma cad part_from_sketch job.json --out run/  # fully constrained sketch -> extruded solid, exact hole cylinders, STEP + STL, volume vs closed form
+phlasma cad sketch_table    job.json --out run/   # design table: one solve per row of named dimensions ("$W"), catches rows that cannot exist
+phlasma cad linkage         job.json --out run/   # closed-loop planar mechanism: sweep, Grashof, transmission angle, singular poses
+phlasma cad assembly_mates  job.json --out run/   # 3D rigid-body mates (revolute, prismatic, cylindrical, spherical, planar, rigid): measured mobility vs Grubler, driver sweeps, joint-limit violations
+phlasma cad mold            job.json --out run/   # concrete mold: structure + physics in one verb (cad moldcheck = the geometry half)
+phlasma install                                   # register the MCP server with Claude Desktop, Claude Code, Cursor (--dry-run, --uninstall)
+```
+All of it rides one Levenberg-Marquardt solver (`constraints.py`; Marquardt 1963), with degrees of freedom read from the Jacobian rank (SVD), redundant
+and conflicting constraints named, and a local-solver caveat: a drawing far from the intended shape can land on another branch or report no solution.
+Examples: `examples/cad/bracket.sketch.json`, `bracket.part.json`, `bracket.table.json`, `crank_rocker.linkage.json`, `revolute_limits.mates.json`
+(the last fails on purpose: 120 deg against a 90 deg limit). Tests: `tests/test_constraints.py`, `test_linkage.py`, `test_mates.py`, `test_mcp_install.py`.
+Handing it to an LLM: `phlasma install` then tell the client to call `phlasma_help`; every verb is an MCP tool (`phlasma mcp`) with its job schema where the verb
+ships one, and every run returns status, failed checks, metrics, output files and an evidence-record path where there is one. The Windows exe builds on demand
+(`.github/workflows/exe.yml`, tested on a CI runner only).
