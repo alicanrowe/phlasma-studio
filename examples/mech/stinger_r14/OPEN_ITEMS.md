@@ -11,3 +11,5 @@
 9. **Hand drilling accuracy.** The acrylic jigs spot the holes to roughly 0.2 mm; the Geneva parts (4130 steel) and the M5 taps in 0.5 in aluminium need a drill press.
 
 10. **(11 Dec) Camera and splash,** see `CAMERA_AND_SPLASH.md`. DONE in the CAD: Pi HQ camera + 16 mm lens housing, 24-LED ring, acrylic window in a bezel, SG90 servo cover (open only during a picture, `/cover` on the camera node, `cover()` in `stinger_run.py`), Pi Zero node on the mount plate, rinse and air jets moved 50 mm outboard and toed in at the edge, pump drip hood, X-motor splash guard, IP65 HLG-150H-24A supply placed. Full 38-pose `check_clip` sweep: 0 clashes; `audit_conn` passes. NOT verified: the 16 mm lens size (39.5 x 40 mm is assumed), the cover servo angles (set at calibration), real water on paper. The cover and window are the only real fix for lens splash; the jets still spray the edge from 155 mm.
+
+11. **(11 Dec) Honing time on HSS is unmeasured,** see `CYCLE_TIME.md`: 2 to 180 min per chisel depending on a removal rate nobody publishes. One weigh-in test fixes it. The plan should also scale force with chisel width.
