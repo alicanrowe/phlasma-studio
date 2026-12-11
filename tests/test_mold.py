@@ -1,6 +1,7 @@
 """phlasma cad mold: a sound toy mold passes, each planted mistake is caught."""
 import trimesh
 from phlasma.cad import mold as M
+import numpy as np
 
 
 def _box(x0, x1, y0, y1, z0, z1):
@@ -86,3 +87,35 @@ def test_bolts_per_part_override(tmp_path):
     from phlasma.cad import moldcheck as G
     P = G._deep(G.DEFAULTS, {"bolts_per_part": {"^KB2_": 3}})
     assert P["bolts_per_part"] == {"^KB2_": 3} and P["bolts_per_piece"]["core"] == 2
+
+
+def _skin_with_strip(strip_t):
+    """a 300 x 300 mm vertical skin 8 mm thick (+x faces, radial about z at y = 0) with a 40 x 40 mm strip of thickness strip_t
+    (about 1 % of the panel: far under the 10th percentile)"""
+    import trimesh
+    big = _box(100, 108, -150, 150, 0, 300)
+    # a thin strip: the back of the skin is raised 8 - strip_t mm into the wall over the strip, by subtracting a block from the back
+    out = big.difference(trimesh.creation.box(extents=(8 - strip_t, 40, 40), transform=trimesh.transformations.translation_matrix((108 - (8 - strip_t) / 2, 0, 150))))
+    return out
+
+
+def test_thin_strip_governs_the_panel_not_the_percentile():
+    pts, t, area = M.skin_samples(_skin_with_strip(5.0), n=6000, axis=[0, 0, 1])
+    assert float(np.percentile(t[t < 12], 10)) > 7.5                    # the 10th percentile misses it (this was the old gate)
+    p = M.thin_patches(pts, t, area, 8.0, min_area=300.0)
+    assert p and 4.6 < p[0]["t_mm"] < 5.4                               # the patch report sees it
+    assert M.thin_patches(*M.skin_samples(_box(100, 108, -150, 150, 0, 300), n=6000, axis=[0, 0, 1])[:3], 8.0, min_area=300.0) == []   # an even skin has none
+    assert M.thin_patches(pts, t, area, 8.0, min_area=5000.0) == []     # patches under the area floor are ignored
+
+
+def test_find_ribs_counts_real_ribs_only():
+    import trimesh
+    skin = _box(100, 106, -150, 150, 0, 300)
+    rib = _box(106, 118, -5, 5, 0, 300)                                 # a 12 mm tall, 10 mm wide rib the full height of the panel
+    part = skin.union(rib)
+    pts, t, area = M.skin_samples(part, n=6000, axis=[0, 0, 1])
+    assert M.find_ribs(part, pts, t, 6.0)[0] == 1
+    wedge = skin.union(_box(106, 142, -5, 5, 0, 300))   # 36 mm tall: a seam flange wedge, not a rib
+    pts, t, area = M.skin_samples(wedge, n=6000, axis=[0, 0, 1])
+    assert M.find_ribs(wedge, pts, t, 6.0) == (0, 0)
+    assert M.find_ribs(skin, *M.skin_samples(skin, n=3000, axis=[0, 0, 1])[:2], 6.0) == (0, 0)
