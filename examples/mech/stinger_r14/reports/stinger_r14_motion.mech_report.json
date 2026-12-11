@@ -1,0 +1,319 @@
+{
+ "name": "stinger-r14-motion",
+ "parts": 14,
+ "joints": 13,
+ "checks": {
+  "constraints": {
+   "pass": true,
+   "parts": 14,
+   "joints": 13,
+   "mates": 0,
+   "roots": [
+    "base"
+   ],
+   "kinds": {
+    "continuous": 3,
+    "fixed": 5,
+    "prismatic": 4,
+    "revolute": 1
+   }
+  },
+  "mobility": {
+   "pass": true,
+   "roots": [
+    "base"
+   ],
+   "unreached": [],
+   "joints": {
+    "ystage": 1,
+    "xstage": 1,
+    "bed": 1,
+    "stone1000_mount": 0,
+    "stone3000_mount": 0,
+    "stone10000_mount": 0,
+    "zcar": 1,
+    "yoke_mount": 0,
+    "reducer_mount": 0,
+    "worm": "mimics pitch (gear)",
+    "pitch": 1,
+    "drum": "mimics crank (geneva)",
+    "crank": 1
+   },
+   "free_dof": 6,
+   "geneva_ratio_wrong": []
+  },
+  "motion": {
+   "pass": true,
+   "poses": 127,
+   "clashes": [],
+   "too_tight": [],
+   "pairs_that_move": 18,
+   "closest": [
+    {
+     "pair": [
+      "cradle",
+      "drum"
+     ],
+     "max_overlap_mm3": 7976.337,
+     "min_gap_mm": 0.0
+    },
+    {
+     "pair": [
+      "cradle",
+      "yoke"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.0
+    },
+    {
+     "pair": [
+      "crank",
+      "drum"
+     ],
+     "max_overlap_mm3": 319.053,
+     "min_gap_mm": 0.0
+    },
+    {
+     "pair": [
+      "cradle",
+      "crank"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 0.5
+    },
+    {
+     "pair": [
+      "base",
+      "bed"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "cradle"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "crank"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "drum"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "reducer"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "stone1000"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "stone10000"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    },
+    {
+     "pair": [
+      "base",
+      "stone3000"
+     ],
+     "max_overlap_mm3": 0.0,
+     "min_gap_mm": 2.6
+    }
+   ]
+  },
+  "limits": {
+   "pass": true,
+   "joints": {
+    "ystage": {
+     "range": [
+      -190.0,
+      125.0
+     ],
+     "free_fraction": 1.0
+    },
+    "xstage": {
+     "range": [
+      -111.0,
+      111.0
+     ],
+     "free_fraction": 1.0
+    },
+    "bed": {
+     "range": [
+      0.0,
+      8.0
+     ],
+     "free_fraction": 1.0
+    },
+    "zcar": {
+     "range": [
+      -39.15,
+      110.85
+     ],
+     "free_fraction": 1.0
+    },
+    "pitch": {
+     "range": [
+      -90.0,
+      30.0
+     ],
+     "free_fraction": 1.0
+    },
+    "crank": {
+     "range": [
+      0.0,
+      360.0
+     ],
+     "free_fraction": 1.0
+    }
+   }
+  },
+  "function": {
+   "pass": true,
+   "checks": {
+    "pitch_poses_reachable": {
+     "pass": true,
+     "worm_deg_for_each_pose": {
+      "flatten": -3600.0,
+      "back": 0.0,
+      "hone": 1000.0,
+      "micro": 1200.0,
+      "swing-45": -1800.0,
+      "swing-75": -3000.0,
+      "swing15": 600.0
+     },
+     "pitch_limits_deg": [
+      -90.0,
+      30.0
+     ]
+    },
+    "bed_spring_force_and_solid_margin": {
+     "pass": true,
+     "force_at_4mm_N": 30.1,
+     "force_at_travel_limit_N": 55.0,
+     "travel_limit_mm": 8.0,
+     "spring_solid_margin_mm": 2.0
+    }
+   }
+  },
+  "fits": {
+   "pass": true,
+   "fits": {}
+  },
+  "walls": {
+   "pass": true,
+   "parts": {
+    "yplate": {
+     "process": "plate_cut",
+     "thickness_mm": 6.35,
+     "web_mm": 1000000000.0,
+     "need_mm": 3.175,
+     "pass": true
+    },
+    "xplate": {
+     "process": "plate_cut",
+     "thickness_mm": 6.35,
+     "web_mm": 1000000000.0,
+     "need_mm": 3.175,
+     "pass": true
+    },
+    "bed": {
+     "process": "plate_cut",
+     "thickness_mm": 6.35,
+     "web_mm": 1000000000.0,
+     "need_mm": 3.175,
+     "pass": true
+    }
+   }
+  },
+  "purchasable": {
+   "pass": false,
+   "parts": {
+    "stone1000": {
+     "missing": [],
+     "bom": {
+      "mpn": "Lie-Nielsen Ohishi 1000",
+      "vendor": "Lie-Nielsen",
+      "price_usd": 65.0,
+      "verified": false
+     }
+    },
+    "stone3000": {
+     "missing": [],
+     "bom": {
+      "mpn": "Lie-Nielsen Ohishi 3000",
+      "vendor": "Lie-Nielsen",
+      "price_usd": 65.0,
+      "verified": false
+     }
+    },
+    "stone10000": {
+     "missing": [],
+     "bom": {
+      "mpn": "Lie-Nielsen Ohishi 10000",
+      "vendor": "Lie-Nielsen",
+      "price_usd": 65.0,
+      "verified": false
+     }
+    },
+    "reducer": {
+     "missing": [],
+     "bom": {
+      "mpn": "NMRVS30-G40-D11 (40:1, 17 N m, 14 mm bore)",
+      "vendor": "StepperOnline",
+      "price_usd": 80.0,
+      "verified": false
+     }
+    },
+    "worm": {
+     "missing": [],
+     "bom": {
+      "mpn": "NEMA 23 motor shaft + worm input (part of the reducer / motor)",
+      "vendor": "StepperOnline",
+      "price_usd": 0.0,
+      "verified": false
+     }
+    }
+   },
+   "unverified": [
+    "stone1000",
+    "stone3000",
+    "stone10000",
+    "reducer",
+    "worm"
+   ],
+   "note": "verified means a person checked the part number, size and price at the vendor"
+  }
+ },
+ "ready": false,
+ "failed": [
+  "purchasable"
+ ],
+ "seconds": 3.9
+}
