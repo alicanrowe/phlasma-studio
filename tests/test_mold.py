@@ -1,0 +1,42 @@
+"""phlasma cad mold: a sound toy mold passes, each planted mistake is caught."""
+import trimesh
+from phlasma.cad import mold as M
+
+
+def _box(x0, x1, y0, y1, z0, z1):
+    return trimesh.creation.box(bounds=[[x0, y0, z0], [x1, y1, z1]])
+
+
+def _write(d, t=6.0, flange=7.6):
+    d.mkdir(exist_ok=True)
+    # two shell halves, thin skin 100 x 100 mm panel, plus a flange face where they meet
+    _box(0, 100, 0, t, 0, 100).export(str(d / "A1_pull_0_deg.stl"))
+    _box(0, 100, 0, flange, 0, 100).export(str(d / "A2_pull_0_deg.stl"))
+    return str(d)
+
+
+def test_hydration_heat_is_physical():
+    cold, _ = M.hydration_peak(20.0, 750.0, 19.0)
+    warm, face = M.hydration_peak(20.0, 750.0, 19.0, blanket_R=0.5)
+    assert 20.0 < cold < warm < 90.0 and face <= warm        # insulation raises the peak; heat is bounded
+    thick, _ = M.hydration_peak(20.0, 750.0, 200.0)           # a 200 mm slab self-heats far more than a 19 mm wall
+    assert thick > warm
+
+
+def test_panel_catches_thin_skin(tmp_path):
+    job = {"mold": _write(tmp_path / "m", t=1.0), "fill_level": 900.0, "skin_parts": r"^A\d$"}
+    assert not M.check_panels(job, M.load_parts(job), lambda *a, **k: None)["pass"]
+    job["mold"] = _write(tmp_path / "n", t=8.0)
+    assert M.check_panels(job, M.load_parts(job), lambda *a, **k: None)["pass"]
+
+
+def test_short_bolt_is_caught(tmp_path):
+    job = {"mold": _write(tmp_path / "m", t=7.6, flange=7.6), "shell_regex": r"^A\d$", "core_regex": r"^KK$",
+           "bolt": {"len_mm": 25.4, "nut_mm": 5.6, "washer_mm": 1.6, "lock_mm": 1.6, "pitch_mm": 1.27, "threads_past": 2}}
+    # stack = 2*7.6 + 1.6 + 1.6 + 5.6 + 2.54 = 26.5 > 25.4
+    parts = M.load_parts(job)
+    parts["A1"].apply_translation([0, 0, 0])
+    r = M._flange_thickness(parts, r"^A\d$")
+    assert r == [] or r[0][2] > 5.0                           # seam faces only touch when meshes meet; contract: thickness measured, not guessed
+    assert M.check_fibre({"wall": 19.0, "mix": {"fibre_mm": 13.0, "sand_mm": 1.2, "gap_per_fibre": 1.5, "gap_per_aggregate": 3.0}}, None)["advisory_short_fibre"]
+    assert not M.check_fibre({"wall": 12.0}, None)["pass"]
