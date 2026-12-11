@@ -38,13 +38,11 @@ def load_parts(job):
     return parts
 
 
-def skin_thickness(mesh, n=2500, seed=1, axis=None, radial_min=0.5, z_max=None):
-    """thickness of the sheet at sample points: ray from the surface inward along the normal to the far side.
-    axis: optional axis [x, y, z] of a vessel of revolution. With it only the skin is sampled: faces whose normal has a radial
-    component above radial_min about that axis. Flange plates, seam faces and floors (normals along the axis or tangential) are not
-    the pressure panel (z_max also leaves out a riser collar above the rim), and without this their 6 mm plate thickness sets the 10th percentile of a part whose skin is thicker."""
+def skin_samples(mesh, n=2500, seed=1, axis=None, radial_min=0.5, z_max=None):
+    """(points, thickness, area_per_sample): the same samples skin_thickness uses, with where they are."""
     import trimesh
     pts, fi = trimesh.sample.sample_surface(mesh, n * (3 if axis is not None else 1), seed=seed)
+    area = float(mesh.area) / len(pts)
     if z_max is not None:         # a riser collar above the rim carries a few cm of head, not the pour: not part of the panel
         k0 = pts[:, 2] < z_max
         pts, fi = pts[k0], fi[k0]
@@ -58,7 +56,102 @@ def skin_thickness(mesh, n=2500, seed=1, axis=None, radial_min=0.5, z_max=None):
     nr = mesh.face_normals[fi]
     o = pts - nr * 0.05
     hit, ri, _ = mesh.ray.intersects_location(o, -nr, multiple_hits=False)
-    return np.linalg.norm(hit - o[ri], axis=1)
+    return pts[ri], np.linalg.norm(hit - o[ri], axis=1), area
+
+
+def skin_thickness(mesh, n=2500, seed=1, axis=None, radial_min=0.5, z_max=None):
+    """thickness of the sheet at sample points: ray from the surface inward along the normal to the far side.
+    axis: optional axis [x, y, z] of a vessel of revolution. With it only the skin is sampled: faces whose normal has a radial
+    component above radial_min about that axis. Flange plates, seam faces and floors (normals along the axis or tangential) are not
+    the pressure panel (z_max also leaves out a riser collar above the rim), and without this their 6 mm plate thickness sets the 10th percentile of a part whose skin is thicker."""
+    return skin_samples(mesh, n, seed, axis, radial_min, z_max)[1]
+
+
+def _clusters(pts, radius):
+    """connected components of points closer than radius (single linkage); returns a label per point"""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    pr = cKDTree(pts).query_pairs(radius, output_type="ndarray")
+    n = len(pts)
+    g = coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(n, n))
+    return connected_components(g, directed=False)[1]
+
+
+def thin_patches(pts, t, area, t_skin, frac=0.9, min_area=400.0, link=None, sliver_frac=0.5):
+    """Patches of skin thinner than frac * the typical skin that cover at least min_area mm2. A 10th percentile hides a thin strip
+    that is under a tenth of the panel (an oblique collar, a chamfer run-out) however long and real it is; this reports it.
+    Samples under sliver_frac of the skin are knife-edge at a seam, not a panel, and are ignored. Returns [{area_mm2, t_mm (median of the patch), at}], thinnest first."""
+    sel = (t < frac * t_skin) & (t > sliver_frac * t_skin)
+    if sel.sum() < 3:
+        return []
+    P, T = pts[sel], t[sel]
+    link = link or 2.5 * math.sqrt(area)
+    lab = _clusters(P, link)
+    out = []
+    for k in np.unique(lab):
+        i = lab == k
+        if i.sum() * area >= min_area:
+            out.append({"area_mm2": round(float(i.sum() * area)), "t_mm": round(float(np.median(T[i])), 2),
+                        "at": [round(float(v)) for v in P[i].mean(0)]})
+    return sorted(out, key=lambda r: r["t_mm"])
+
+
+def _flanked_by_skin(pts, t, Q, kind, t_skin, r, c0, near=8.0, far=35.0):
+    """A rib is a ridge: on BOTH sides of it, within a few cm, the sheet drops back to skin thickness. A seam flange, a collar or an
+    edge taper has skin on one side only (the other side is the part's edge), so it is never credited as a rib."""
+    arc = lambda P: ((np.arctan2(P[:, 1], P[:, 0]) - c0 + np.pi) % (2 * np.pi) - np.pi) * r
+    aq, zq = arc(Q), Q[:, 2]
+    ap, zp = arc(pts), pts[:, 2]
+    skin = t < 1.3 * t_skin
+    if kind == "v":
+        span = (zp > zq.min()) & (zp < zq.max())
+        d = ap - np.median(aq)
+        half = np.ptp(aq) / 2
+    else:
+        span = (ap > aq.min()) & (ap < aq.max())
+        d = zp - np.median(zq)
+        half = np.ptp(zq) / 2
+    ok = []
+    for sgn in (-1, 1):
+        band = span & (sgn * d > half + near) & (sgn * d < half + far)
+        ok.append(band.sum() >= 3 and float(np.mean(skin[band])) > 0.7)
+    return all(ok)
+
+
+def find_ribs(mesh, pts, t, t_skin, bounds_margin=15.0, max_width=25.0, max_height=25.0):
+    """Ribs seen in the geometry: runs of samples where the sheet is much thicker than the skin (1.6x the skin, at most max_height of rib above it; a 36 mm run is a seam flange wedge, not a rib) that are narrow
+    (under max_width) and run most of the panel's height (vertical rib) or width (horizontal rib). Returns (n_vertical, n_horizontal).
+    A rib is only counted if it is part of the mesh, so a declared-but-absent rib never helps."""
+    hi = (t > 1.6 * t_skin) & (t < t_skin + max_height)
+    if hi.sum() < 5:
+        return 0, 0
+    # edge exclusion: the seam flanges and edge tapers are not ribs. Only z and the arc coordinate are trimmed, never radius
+    allp = mesh.vertices
+    za, zb = allp[:, 2].min() + bounds_margin, allp[:, 2].max() - bounds_margin
+    ang_all = np.arctan2(allp[:, 1], allp[:, 0])
+    r_all = float(np.hypot(allp[:, 0], allp[:, 1]).mean())
+    c0 = float(np.arctan2(np.sin(ang_all).mean(), np.cos(ang_all).mean()))          # circular mean = the part's centre angle
+    rel = lambda a: (a - c0 + np.pi) % (2 * np.pi) - np.pi
+    half = float(np.abs(rel(ang_all)).max())
+    ang_p = rel(np.arctan2(pts[:, 1], pts[:, 0]))
+    inside = (pts[:, 2] > za) & (pts[:, 2] < zb) & (np.abs(ang_p) < half - bounds_margin / r_all)
+    P = pts[hi & inside]
+    if len(P) < 5:
+        return 0, 0
+    lab = _clusters(P, 12.0)
+    ext = mesh.extents
+    found = []          # (kind, z centre, arc centre): both faces of a rib read thick, so one rib shows up twice and is merged
+    for k in np.unique(lab):
+        Q = P[lab == k]
+        dz = np.ptp(Q[:, 2]); ang = np.arctan2(Q[:, 1], Q[:, 0]); r = np.hypot(Q[:, 0], Q[:, 1]).mean()
+        da = float(np.ptp(np.unwrap(ang))) * r
+        kind = "v" if (dz >= 0.7 * ext[2] and da <= max_width) else "h" if (da >= 0.63 * max(ext[0], ext[1]) and dz <= max_width) else None
+        if kind and _flanked_by_skin(pts, t, Q, kind, t_skin, r, c0):
+            zc, ac = float(Q[:, 2].mean()), float(np.unwrap(ang).mean()) * r
+            if not any(kd == kind and abs(zc - z0) < 15.0 and abs(ac - a0) < 15.0 for kd, z0, a0 in found):
+                found.append((kind, zc, ac))
+    return sum(1 for f in found if f[0] == "v"), sum(1 for f in found if f[0] == "h")
 
 
 def pressure_kpa(job, zmin):
@@ -104,18 +197,26 @@ def check_panels(job, parts, log):
     for name, m in parts.items():
         if not re.match(job.get("skin_parts", r"^K?[A-D]\d$"), name):
             continue
-        t = skin_thickness(m, axis=job.get("skin_axis"), radial_min=job.get("skin_radial_min", 0.5), z_max=job.get("skin_z_max"))
-        t = float(np.percentile(t[t < 12.0], 10)) if (t < 12.0).any() else float(np.percentile(t, 10))   # skin, not flange depth
+        pts, tt, area = skin_samples(m, axis=job.get("skin_axis"), radial_min=job.get("skin_radial_min", 0.5), z_max=job.get("skin_z_max"))
+        t = float(np.percentile(tt[tt < 12.0], 10)) if (tt < 12.0).any() else float(np.percentile(tt, 10))   # skin, not flange depth
+        t_skin = t
+        patches = thin_patches(pts, tt, area, job.get("skin_nominal_mm") or (float(np.median(tt[tt < 12.0])) if (tt < 12.0).any() else t),
+                               frac=job.get("thin_patch_frac", 0.9), min_area=job.get("thin_patch_area_mm2", 400.0))
+        if patches:
+            t = min(t, patches[0]["t_mm"])     # a real thin strip governs even when it is under a tenth of the panel
+        nv, nh = find_ribs(m, pts, tt, t_skin) if job.get("ribs_seen", True) else (0, 0)
         ext = sorted(m.extents.tolist())
         zext = m.extents[2]
         # panel = the two largest extents excluding the through-thickness one; height is z, width the larger horizontal
         horiz = sorted(m.extents[:2].tolist(), reverse=True)
         b = min(zext, horiz[0]); a = max(zext, horiz[0])
+        zs, hs = zext / (nh + 1), horiz[0] / (nv + 1)      # ribs split the panel they cross; the edges stay fixed
+        b, a = min(zs, hs), max(zs, hs)
         p = pressure_kpa(job, float(m.bounds[0][2])) / 1000.0          # MPa
         beta, alpha = _roark(a / b)
         sig = beta * p * b * b / (t * t)
         defl = alpha * p * b ** 4 / (E * t ** 3)
-        rows[name] = {"t_mm": round(t, 2), "panel_mm": [round(b), round(a)], "p_kPa": round(p * 1000, 1), "stress_MPa": round(sig, 2), "defl_mm": round(defl, 2)}
+        rows[name] = {"t_mm": round(t, 2), "panel_mm": [round(b), round(a)], "ribs_seen": [nv, nh], "thin_patches": patches[:3], "p_kPa": round(p * 1000, 1), "stress_MPa": round(sig, 2), "defl_mm": round(defl, 2)}
     worst_s = max(rows.values(), key=lambda r: r["stress_MPa"]); worst_d = max(rows.values(), key=lambda r: r["defl_mm"])
     bad = [k for k, r in rows.items() if r["stress_MPa"] > allow]
     badd = [k for k, r in rows.items() if r["defl_mm"] > sdef]
