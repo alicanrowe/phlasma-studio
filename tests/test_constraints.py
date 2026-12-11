@@ -108,3 +108,18 @@ def test_sketch_to_cut_profile_and_web_check(tmp_path):
     job["profile"]["thickness_mm"] = 8.0
     run = run_verb("cad", "sketch", verb, job, str(tmp_path / "p"), echo=False)
     assert run["status"] == "check_failed" and "cuttable" in run["failed_checks"]
+
+
+def test_part_from_sketch_volume_closed_form_and_underconstrained_fails(tmp_path):
+    import json, os
+    pytest.importorskip("build123d")
+    from phlasma.core.jobs import run_verb
+    from phlasma.cad.verbs import part_from_sketch as verb
+    job = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", "bracket.part.json")))
+    run = run_verb("cad", "part_from_sketch", verb, job, str(tmp_path / "o"), echo=False)
+    assert run["status"] == "ok", run.get("error")
+    assert run["metrics"]["volume_mm3"] == pytest.approx((80 * 40 - 2 * math.pi * 9) * 3, rel=1e-3)
+    assert run["metrics"]["bbox_mm"] == pytest.approx([80, 40, 3], abs=1e-3) and os.path.exists(run["outputs"]["step"])
+    job["constraints"] = [c for c in job["constraints"] if c["type"] != "length" or c.get("line") != "bc"]
+    run = run_verb("cad", "part_from_sketch", verb, job, str(tmp_path / "p"), echo=False)
+    assert run["status"] == "check_failed" and "sketch" in run["failed_checks"]
