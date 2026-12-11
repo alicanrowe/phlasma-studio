@@ -1,0 +1,83 @@
+{
+ "_note": "phlasma cad mech_mates cross-check, run per joint in parallel (the combined verb is serial and slow: 20+ min). Mech model stinger_r14_motion.py, home = swing pose. pitch and crank were swept on the model built with worm_follower False (the 40:1 worm follower makes the solver step 4,800 degrees in 5 degree pieces, over an hour). Values: reachable poses, worst part position (mm) and orientation (deg) disagreement between Mech.pose and the mate solver.",
+ "joints": {
+  "bed": {
+   "joint": "bed",
+   "kind": "prismatic",
+   "range": [
+    0.0,
+    8.0
+   ],
+   "poses": 9,
+   "reachable": 9,
+   "worst_position_mm": 0.0,
+   "worst_orientation_deg": 0.0,
+   "seconds": 27
+  },
+  "crank": {
+   "joint": "crank",
+   "kind": "continuous",
+   "range": [
+    0.0,
+    360.0
+   ],
+   "poses": 37,
+   "reachable": 37,
+   "worst_position_mm": 1e-06,
+   "worst_orientation_deg": 2e-06,
+   "seconds": 189
+  },
+  "pitch": {
+   "joint": "pitch",
+   "kind": "revolute",
+   "range": [
+    -90.0,
+    30.0
+   ],
+   "poses": 25,
+   "reachable": 25,
+   "worst_position_mm": 0.0,
+   "worst_orientation_deg": 0.0,
+   "seconds": 133
+  },
+  "xstage": {
+   "joint": "xstage",
+   "kind": "prismatic",
+   "range": [
+    -111.0,
+    111.0
+   ],
+   "poses": 13,
+   "reachable": 13,
+   "worst_position_mm": 0.0,
+   "worst_orientation_deg": 0.0,
+   "seconds": 589
+  },
+  "ystage": {
+   "joint": "ystage",
+   "kind": "prismatic",
+   "range": [
+    -310.0,
+    5.0
+   ],
+   "poses": 13,
+   "reachable": 13,
+   "worst_position_mm": 1e-06,
+   "worst_orientation_deg": 0.0,
+   "seconds": 962
+  },
+  "zcar": {
+   "joint": "zcar",
+   "kind": "prismatic",
+   "range": [
+    -120.0,
+    30.0
+   ],
+   "poses": 13,
+   "reachable": 13,
+   "worst_position_mm": 1e-06,
+   "worst_orientation_deg": 0.0,
+   "seconds": 470
+  }
+ }
+}

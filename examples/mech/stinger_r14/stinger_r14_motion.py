@@ -1,10 +1,10 @@
 """Stinger r14 motion model: the joints that decide whether the machine can reach its poses, as a Mech with limits.
 
-  ystage   prismatic y   -190..125 mm   home 120 = the swing pose (flatten reaches -188.7, hone +104, swing 120)
+  ystage   prismatic y   table y = 120 + q, so q -310..5 (table y -190..125: flatten reaches -188.7, hone +104, swing 120 = home)
   xstage   prismatic x   +-111 mm       (hone sx +-111)
   bed      prismatic -z  0..8 mm        the spring-floated stone bed; 4 springs, 16 mm installed length, solid at about 6 mm, so 8 mm is the
                                         most that leaves 2 mm of margin (sim/v2_report.json 4_bed_springs); hone uses 4 mm
-  zcar     prismatic z   -39..+111 mm   trunnion height 290..440; home = swing height 410 (hone 329.15, back 427.3, flatten 354.2)
+  zcar     prismatic z   trunnion height = 410 + q, so q -120..+30 (290..440); home = swing height 410 (hone 329.15, back 427.3, flatten 354.2)
   pitch    revolute      -90..+30 deg   nose down positive (flatten -90, back 0, hone 25, micro 30); the driver here, because the
                                         mate solver steps joints 5 degrees at a time and the worm turns 4,800 degrees over that range
   worm     continuous    mimic of pitch x 40: the NMRVS30 40:1 input, so one pitch degree is 40 degrees of the worm (limits are the pitch's)
@@ -12,7 +12,8 @@
   drum     continuous                   mimic of crank through a 6-slot Geneva (C = 63.5, a = 31.75)
 
 HOME IS THE SWING POSE (trunnion at 410, table at y +120): the machine only changes pitch there, so the limit sweep of each joint starts from a
-pose the real machine can be in. The shapes are modelled at the hone pose (trunnion 329.15) and the joint homes carry them to the swing pose.
+pose the real machine can be in. The shapes are modelled at the hone pose (trunnion 329.15, table y 0) and the Y and Z joint origins carry them to the swing pose, so every joint value
+is zero at home. (The mate solver's linear driver is wrong for a non-zero home: position error equal to the home value; kept home 0 to avoid it.)
 Part shapes are PROXIES (boxes and cylinders at the real positions and sizes taken from stinger.py r13/r14); the full r14 CAD lives in render-farm
 tower-results/stinger_r13/r13 and is clash-checked there in 38 poses. This model is for the joint structure: origins, axes, limits, couplings.
 Coordinates: world x along the stones, y toward the front (bridge side), z up. Everything under 'pitch' is expressed relative to the trunnion centre.
@@ -21,7 +22,7 @@ import math
 
 from phlasma.cad.mech import Mech, T, gear, geneva
 
-PARAMS = {}
+PARAMS = {"worm_follower": True}      # False drops the worm joint: the mate-solver sweep steps every joint 5 degrees at a time and the 40:1 worm turns 40x as far as the pitch
 T_Y, TZ_HOME = -153.685, 329.15       # trunnion axis world y, and its height at the hone pose (stinger.py T_Y, pose('hone'))
 Z_BASE, Z_BED0, Z_S = 61.35, 151.05, 186.3
 ST_L, ST_W, ST_H, STONE_PITCH = 203.2, 76.2, 25.4, 86.0
@@ -52,13 +53,14 @@ def _cyl(r, p0, p1):
 
 
 def build(p=None):
+    p = {**PARAMS, **(p or {})}
     m = Mech("stinger-r14-motion")
     # ---- ground: base plate and the tower the Z carriage rides on
     m.add("base", shape=_box(-260, 260, -580, 268, 55.0, Z_BASE) + _box(-74, -66, -530, -376, Z_BASE, 566) + _box(66, 74, -530, -376, Z_BASE, 566),
           material="aluminium")
     # ---- table: Y plate, X plate, floating bed with three stones
     m.add("yplate", shape=_box(-200, 200, -80, 80, 74.35, 80.7), material="aluminium", process="plate_cut")
-    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, 0, 0), axis=(0, 1, 0), limits=(-190.0, 125.0), home=SY_SWING)
+    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, SY_SWING, 0), axis=(0, 1, 0), limits=(-190.0 - SY_SWING, 125.0 - SY_SWING), home=0.0)
     m.add("xplate", shape=_box(-160, 160, -85, 85, 128.7, 135.05), material="aluminium", process="plate_cut")
     m.joint("xstage", "prismatic", "yplate", "xplate", origin=T(0, 0, 0), axis=(1, 0, 0), limits=(-111.0, 111.0), home=0.0)
     m.add("bed", shape=_box(-150, 150, -105, 105, Z_BED0, Z_BED0 + 6.35), material="aluminium", process="plate_cut")
@@ -71,7 +73,7 @@ def build(p=None):
         m.allow("base", nm, why="stages ride on rails above the base (proxy: no rails modelled)")
     # ---- Z carriage and yoke
     m.add("zcar", shape=_box(-150, 150, -345.0, -330.0, TZ_HOME - 100, TZ_HOME + 100), material="aluminium")
-    m.joint("zcar", "prismatic", "base", "zcar", origin=T(0, 0, 0), axis=(0, 0, 1), limits=(-39.15, 110.85), home=Z_SWING - TZ_HOME)
+    m.joint("zcar", "prismatic", "base", "zcar", origin=T(0, 0, Z_SWING - TZ_HOME), axis=(0, 0, 1), limits=(290.0 - Z_SWING, 440.0 - Z_SWING), home=0.0)
     m.add("yoke", shape=_box(134.0, 146.7, -330.0, T_Y + 30, TZ_HOME - 50, TZ_HOME + 50) + _box(-146.7, -134.0, -330.0, T_Y + 30, TZ_HOME - 50, TZ_HOME + 50),
           material="aluminium")      # two arms from the carriage plate forward to the trunnion bearings; nothing below the trunnion, the drum swings through
     m.fixed("yoke_mount", "zcar", "yoke")
@@ -83,7 +85,10 @@ def build(p=None):
     m.allow("yoke", "reducer", why="flange bolted to the yoke arm")
     m.add("worm", shape=_cyl(8.0, (168.0, T_Y, TZ_HOME + 40.0), (168.0, T_Y, TZ_HOME + 120.0)), material="steel", role="bought",
           bom={"mpn": "NEMA 23 motor shaft + worm input (part of the reducer / motor)", "vendor": "StepperOnline", "price_usd": 0.0, "verified": False})
-    m.joint("worm", "continuous", "reducer", "worm", origin=T(168.0, T_Y, TZ_HOME + 80.0), axis=(0, 0, 1), mimic=gear("pitch", 40.0))
+    if p.get("worm_follower", True):
+        m.joint("worm", "continuous", "reducer", "worm", origin=T(168.0, T_Y, TZ_HOME + 80.0), axis=(0, 0, 1), mimic=gear("pitch", 40.0))
+    else:
+        m.fixed("worm", "reducer", "worm")
     m.allow("reducer", "worm", why="input shaft in the reducer housing")
     # ---- cradle on the trunnions, drum on its axle, Geneva crank (all relative to the trunnion centre)
     u2y = lambda u: u - U_T
@@ -108,6 +113,8 @@ def build(p=None):
     def poses_reachable(mm):
         want = {"flatten": -90.0, "back": 0.0, "hone": 25.0, "micro": 30.0, "swing-45": -45.0, "swing-75": -75.0, "swing15": 15.0}
         bad = {k: v for k, v in want.items() if not (-90.0 <= v <= 30.0)}
+        if "worm" not in mm.values():
+            return True, {"note": "built without the worm follower"}
         worm = {k: round(mm.values({"pitch": v})["worm"], 6) for k, v in want.items()}
         ok = all(abs(worm[k] - 40.0 * want[k]) < 1e-6 for k in want)
         return (not bad and ok, {"worm_deg_for_each_pose": worm, "pitch_limits_deg": list(mm.joints["pitch"].limits)})
