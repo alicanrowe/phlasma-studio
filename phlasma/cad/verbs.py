@@ -733,6 +733,26 @@ def sketch_table(job, out, log, **opts):
     return {"outputs": {"table": path}, "checks": {"table": {"pass": not bad, "bad_rows": bad, "rows": len(rows)}}, "metrics": {"rows": len(rows)}}
 
 
+def mech_mates(job, out, log, **opts):
+    """cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed
+    joints, and sweeping every driven joint through its range puts every part where Mech.pose says (position and orientation).
+    Catches a joint whose origin or axis is not what the model claims. Does not check mimic couplings (a Geneva, a gear): both models
+    take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01}"""
+    from . import mates as MT
+    m = _load_mech(job, opts.get("set"))
+    mob = MT.mobility_of_mech(m)
+    sw = MT.limit_sweep(m, n=int(job.get("n", 37)))
+    tol_mm, tol_deg = float(job.get("tolerance_mm", 0.01)), float(job.get("tolerance_deg", 0.01))
+    bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
+    path = os.path.join(out, "mech_mates.json")
+    with open(path, "w") as f:
+        json.dump({"mobility": mob, "sweep": sw}, f, indent=1, default=float)
+    return {"outputs": {"report": path}, "checks": {"mobility": {"pass": bool(mob["ok"]), **{k: mob[k] for k in ("measured", "expected", "status")}},
+            "pose_agreement": {"pass": not bad, "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg}},
+            "metrics": {"joints_swept": len(sw), "worst_position_mm": max((v["worst_position_mm"] for v in sw.values()), default=0.0),
+                        "worst_orientation_deg": max((v["worst_orientation_deg"] for v in sw.values()), default=0.0)}}
+
+
 sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
@@ -742,4 +762,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
-VERBS = {"sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
