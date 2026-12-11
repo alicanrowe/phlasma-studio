@@ -125,6 +125,15 @@ def grab_gray():
     return np.asarray(frame, float).mean(axis=2)
 
 
+def cover(state):
+    """SG90 splash cover on the camera node: open only while a picture is taken, closed for every wet move."""
+    import os, urllib.request
+    if os.environ.get("CAMERA", "http") != "http":
+        return
+    base = os.environ.get("CAMERA_URL", "http://stinger-cam.local:8080/still.jpg").rsplit("/", 1)[0]
+    urllib.request.urlopen(f"{base}/cover?state={state}", timeout=10).read()
+
+
 def edge_check(dry):
     """ring light on, picture of the edge from 155 mm at 35 deg. A sharp edge returns no light at this angle;
     flats and rounding glint. Returns bright pixels per mm along the edge line."""
@@ -132,8 +141,12 @@ def edge_check(dry):
         return 0
     import numpy as np
     gcode("RING ON=1")
-    img = grab_gray()
-    gcode("RING ON=0")
+    cover("open")
+    try:
+        img = grab_gray()
+    finally:
+        cover("closed")                              # never leave the window open to the next spray
+        gcode("RING ON=0")
     h, w = img.shape
     band = img[int(h * 0.45):int(h * 0.55), int(w * 0.2):int(w * 0.8)]       # edge sits on this band after CALIBRATION step 7
     bright = (band > band.mean() + 4 * band.std()).sum(axis=0)

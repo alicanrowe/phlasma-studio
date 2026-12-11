@@ -41,3 +41,15 @@ Fixes:
 - **Camera:** needs a cover that closes during mist, rinse and air. Design: micro servo on the camera node (GPIO 12 PWM), a printed flap hinged above the lens, 34 mm wide so it fits between the two nozzle blocks, opening forward and up for inspection only. **Not modelled or clash-checked; not in the firmware yet.** An air-purge snoot is the alternative.
 - **X stepper and pumps:** IP20 parts with about 1 to 2 % exposure from stray mist. Add a printed drip hood over each; not modelled (a hood over the X motor must be checked against the stone table at full shift).
 - **Real test:** run the machine with a sheet of water-sensitive paper (or dry paper towels) at each electronic part for one full chisel set before trusting any of this.
+
+## Update 11 Dec (later): the fixes are in the CAD
+
+What changed: Pi HQ camera + 16 mm lens in a printed housing (`camera|housing`), 24-LED ring (OD 66, ID 52), 2 mm acrylic window in a printed bezel, SG90 servo splash cover (closed for every wet move, swung aside only while a picture is taken: `/cover?state=open|closed` on `camera_node.py`, `cover()` in `stinger_run.py`), Pi Zero 2 W node box on the bridge mount plate, rinse and air jets moved 50 mm outboard and toed in at the edge 155 mm away, pump drip hood (wall + roof), X-motor splash guard, Mean Well HLG-150H-24A (IP65) placed at x -215, y -440. Printed parts: `print/camera_*.stl`, `pump_drip_hood.stl`, `x_motor_splash_guard.stl`.
+
+Checks: full 38-pose `check_clip` sweep 0 clashes (cover open in the inspect pose, closed elsewhere); `audit_conn` passes (screw nuts engaged 16 of 16 mm at all three X positions).
+
+Splash re-run (`tools/splash.py`, 1,750 primary droplets per stage position, one bounce; relative estimate, not fluid dynamics). The window, bezel and cover are tested exactly in the camera's own frame, because a bounding box of a thin tilted disc is far too big:
+- **Splash window: 0 hits** at both stage positions (x = 0 and +111). The closed cover stopped 144 and 128 droplets, the bezel rim 17 and 19.
+- The lens, ring and board sit behind the window and bezel, so they get wet only through the window. (The tool also prints a "lens, ring, board" count of about 650; that is the bounding box of the tilted lens barrel and is an artifact, not water.)
+- Pumps: 8 hits (was 33, before the hood). X stepper: 27 (was 35, the guard helps only a little; bounding boxes overstate it). Controller box: 20 at x = 0 and 17 at +111 (about the same as before: about 1 % of droplets). The 24 V supply is IP65, so its 52 hits do not matter.
+- Not tested: real water on paper, and what the open cover collects during the one-second picture (the jets are off then).
