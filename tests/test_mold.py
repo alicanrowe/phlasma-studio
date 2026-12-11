@@ -67,3 +67,22 @@ def test_one_verb_runs_structure_and_physics(tmp_path):
     assert "panel" in run["checks"] and "fibre" in run["checks"] and "reach" not in run["checks"]
     assert "mold_ok" in run["checks"]      # moldcheck's verdict is merged in
     assert "geometry_report" in run["outputs"] and "physics_report" in run["outputs"]
+
+
+def test_skin_axis_ignores_flange_plates():
+    """a 3 mm flange plate (normals along the vessel axis) must not set the skin thickness of a part whose radial skin is 8 mm"""
+    skin = _box(100, 108, -50, 50, 0, 100)                  # normals +-x: radial about the z axis at y = 0
+    flange = _box(100, 160, -50, 50, 200, 203)              # normals +-z: not radial
+    part = trimesh.util.concatenate([skin, flange])
+    t_all = M.skin_thickness(part)
+    t_skin = M.skin_thickness(part, axis=[0, 0, 1])
+    assert float(t_all.min()) < 4.0 < 7.5 < float(t_skin.min())
+    t_cut = M.skin_thickness(part, axis=[0, 0, 1], z_max=150.0)      # z_max drops everything above 150 mm (the riser collar)
+    assert float(t_cut.max()) < 8.5
+
+
+def test_bolts_per_part_override(tmp_path):
+    import re
+    from phlasma.cad import moldcheck as G
+    P = G._deep(G.DEFAULTS, {"bolts_per_part": {"^KB2_": 3}})
+    assert P["bolts_per_part"] == {"^KB2_": 3} and P["bolts_per_piece"]["core"] == 2

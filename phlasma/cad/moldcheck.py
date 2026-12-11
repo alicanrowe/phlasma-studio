@@ -282,6 +282,9 @@ def analyse(job, log=lambda *a, **k: None):
         v["plate"] = {k: round(x, 3) for k, x in pl.items()}
         kind = "base" if role == "base" else ("core" if re.search(groups.get("core", "^$"), n) else "shell")
         nb = P["bolts_per_piece"].get(kind, 3)
+        for pat, cnt in (P.get("bolts_per_part") or {}).items():       # per-part override, e.g. {"^K[BC][23]$": 3}: the bolts really drilled
+            if re.search(pat, n):
+                nb = int(cnt)
         cap = nb * P["thread_pullout_n"]
         v["bolt_capacity_n"] = cap
         v["bolt_margin"] = round(cap / max(v.get("push_off_n", 0), 1e-6), 2)
