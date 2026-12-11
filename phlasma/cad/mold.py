@@ -38,11 +38,23 @@ def load_parts(job):
     return parts
 
 
-def skin_thickness(mesh, n=2500, seed=1):
-    """thickness of the sheet at sample points: ray from the surface inward along the normal to the far side."""
+def skin_thickness(mesh, n=2500, seed=1, axis=None, radial_min=0.5, z_max=None):
+    """thickness of the sheet at sample points: ray from the surface inward along the normal to the far side.
+    axis: optional axis [x, y, z] of a vessel of revolution. With it only the skin is sampled: faces whose normal has a radial
+    component above radial_min about that axis. Flange plates, seam faces and floors (normals along the axis or tangential) are not
+    the pressure panel (z_max also leaves out a riser collar above the rim), and without this their 6 mm plate thickness sets the 10th percentile of a part whose skin is thicker."""
     import trimesh
-    rng = np.random.default_rng(seed)
-    pts, fi = trimesh.sample.sample_surface(mesh, n, seed=seed)
+    pts, fi = trimesh.sample.sample_surface(mesh, n * (3 if axis is not None else 1), seed=seed)
+    if z_max is not None:         # a riser collar above the rim carries a few cm of head, not the pour: not part of the panel
+        k0 = pts[:, 2] < z_max
+        pts, fi = pts[k0], fi[k0]
+    if axis is not None:
+        a = np.asarray(axis, float); a /= np.linalg.norm(a)
+        c = pts - np.outer(pts @ a, a)
+        rad = c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-9)
+        keep = np.abs((mesh.face_normals[fi] * rad).sum(1)) > radial_min
+        if keep.mean() >= 0.2:        # a floor piece has no radial skin: it is measured on all its faces
+            pts, fi = pts[keep], fi[keep]
     nr = mesh.face_normals[fi]
     o = pts - nr * 0.05
     hit, ri, _ = mesh.ray.intersects_location(o, -nr, multiple_hits=False)
@@ -92,7 +104,7 @@ def check_panels(job, parts, log):
     for name, m in parts.items():
         if not re.match(job.get("skin_parts", r"^K?[A-D]\d$"), name):
             continue
-        t = skin_thickness(m)
+        t = skin_thickness(m, axis=job.get("skin_axis"), radial_min=job.get("skin_radial_min", 0.5), z_max=job.get("skin_z_max"))
         t = float(np.percentile(t[t < 12.0], 10)) if (t < 12.0).any() else float(np.percentile(t, 10))   # skin, not flange depth
         ext = sorted(m.extents.tolist())
         zext = m.extents[2]
