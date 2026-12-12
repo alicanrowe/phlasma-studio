@@ -398,3 +398,19 @@ def test_verify_bearing_and_bolted_stages(tmp_path):
     man["stages"]["bearing"][0]["required_h"] = 1e9
     r2 = V.verify(man, str(tmp_path / "o2"), lambda *a, **k: None)
     assert not r2["checks"]["no_requirement_failed"]["pass"]
+
+
+def test_name_hints_and_motion_hints():
+    from phlasma.cad import step_mates as SM
+    assert SM.name_class("NAUO1 SG-ZIJI_15^STS3215_Servo") == "actuator"
+    assert SM.name_class("NAUO2 SO102.02.060 Bottom servo holder") is None      # a holder is not the servo
+    assert SM.name_class("socket head cap screw_din_DIN 912 M2 x 8") == "fastener"
+    assert SM.name_class("P13A_Shoulder_Pin") == "pivot"
+    mates = [{"a": "s", "b": "h", "kind": "fixed", "basis": "planar contact (x)", "axis": [0, 0, 1]},
+             {"a": "s", "b": "k", "kind": "fixed", "basis": "planar contact (x)", "axis": [0, 0, 1]},
+             {"a": "p", "b": "q", "kind": "fixed", "basis": "planar contact (x)", "axis": [1, 0, 0]}]
+    labels = {"s": "s Servo", "h": "h Horn", "k": "k M3 screw", "p": "p Plate", "q": "q Link"}
+    SM.apply_hints(mates, [{"a": "Plate", "b": "Link", "kind": "prismatic", "axis": [0, 1, 0]}], labels)
+    assert mates[0].get("candidate_revolute") and mates[0]["kind"] == "fixed"         # a candidate, not an assertion
+    assert not mates[1].get("candidate_revolute")                                      # a screw is never an output
+    assert mates[2]["kind"] == "prismatic" and mates[2]["axis"] == [0, 1, 0] and mates[2]["hint"].startswith("stated")
