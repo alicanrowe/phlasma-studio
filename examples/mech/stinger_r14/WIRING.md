@@ -11,6 +11,6 @@
 | PB7 / PB6 on BL_Touch header J43 (not PROBE J40) | HX711 load cell (SCK / DOUT), shielded 4-core, shield to ground at the board end | | | | |
 | FAN0 (PA8), fan voltage jumper on 24 V | stepper driver fan, 24 V 40 mm; heatsink on the pitch driver | PA8 | | | controller_fan driver_fan |
 | PG13 / PG14 / PG15 | water low, sump full, e-stop loop | | | | |
-Power: LRS-150-24 to Octopus motor and logic inputs; Raspberry Pi 5 from a 24 V to 5.1 V 5 A buck.
+Power: LRS-150-24 to Octopus motor and logic inputs; Raspberry Pi 4 from a 24 V to 5.1 V buck (5 A part kept, Pi 4 needs 3 A).
 Check on the bench before power: motor coil pairs (each driver socket), pump polarity, e-stop cuts the 24 V contactor.
 Pins have NOT been tested on a real board.

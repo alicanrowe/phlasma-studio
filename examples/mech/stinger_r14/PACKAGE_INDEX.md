@@ -10,7 +10,7 @@ Nothing here has been ordered, built or bench tested. Order of reading: `OPEN_IT
 | Printed parts (32 + r14 camera, hoods, controller) | `print/*.stl` | your printer |
 | Bill of materials with confidence | `bom_v5.csv`, `bom_v5_total.json` | vendors |
 | Cables | `cable_schedule.csv`, `WIRING.md` | wiring |
-| Firmware | `firmware/` (Klipper, `stinger_run.py`, `camera_node.py`) | Pi 5 and Pi Zero 2 W |
+| Firmware | `firmware/` (Klipper, `stinger_run.py`, `camera_node.py`) | Pi 4 (or Pi 5) and Pi Zero 2 W |
 | Power | `POWER_BUDGET.md` | wiring |
 | Camera and splash | `CAMERA_AND_SPLASH.md` | design record |
 | Honing time | `CYCLE_TIME.md`, `tools/cycle_time.py` | first-run test |
