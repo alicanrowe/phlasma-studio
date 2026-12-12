@@ -19,3 +19,10 @@ ROLLING_MU = 0.004
 def mu_range(screw="steel", nut="bronze", state="oiled"):
     """(low, high) published coefficient for the pair; the drive checks run both ends"""
     return SCREW_NUT_MU[(screw, nut, state)]
+
+
+# Synchronous (toothed) belt drive efficiency "96 to 98 % when properly designed and applied": Autodesk Inventor help, Synchronous Belt Calculation Basics
+# (help.autodesk.com GUID-1D74259A-BCF9-4650-95D3-D8049075390C). A general figure, not GT2-specific. The stroke force of a honing move is NOT here:
+# no published coefficient for a steel chisel on a waterstone was found (searched 12 Dec 2026), so that stays an assumed 0.2 to 0.5 until it is measured with the load cell.
+BELT_EFFICIENCY = (0.96, 0.98)
+# HIWIN linear guideway catalogue: friction coefficient "about 0.004 depending on the series"; at 10 % or less of the dynamic rating wipers and grease dominate. Not confirmed for MGN12 itself.

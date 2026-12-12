@@ -27,7 +27,8 @@ def run_stinger(tmp):
     r = V.verify(man, os.path.join(tmp, "st"), NOP)
     drives = {x["name"]: round(x["margin"], 2) for x in json.load(open(os.path.join(tmp, "st", "work", "drives.json")))}
     rec = json.load(open(r["outputs"]["sealed_record"]))
-    return {"all_rows_verified": bool(r["checks"]["no_requirement_failed"]["pass"] and r["checks"]["sealed_and_accepted"]["pass"]), "drive_margins": drives}
+    return {"all_rows_verified": bool(r["checks"]["no_requirement_failed"]["pass"] and r["checks"]["sealed_and_accepted"]["pass"]), "drive_margins": drives,
+            "maintenance_items": sorted(m["item"].split(":")[0] for m in json.load(open(os.path.join(tmp, "st", "maintenance.json"))))}
 
 
 def run_clamp(tmp):

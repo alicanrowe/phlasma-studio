@@ -208,7 +208,12 @@
       0.1,
       0.16
      ],
-     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled."
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_dry": [
+      0.15,
+      0.23
+     ],
+     "lubricant": "machine oil on the steel screw and bronze nut"
     }
    },
    {
@@ -248,7 +253,12 @@
      ],
      "rolling_mu": 0.005,
      "moving_mass_kg": 9.6,
-     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled."
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_dry": [
+      0.15,
+      0.23
+     ],
+     "lubricant": "machine oil on the steel screw and bronze nut"
     }
    },
    {
@@ -275,7 +285,9 @@
       15.0
      ],
      "rolling_mu": 0.005,
-     "moving_mass_kg": 11.4
+     "moving_mass_kg": 11.4,
+     "efficiency": 0.96,
+     "efficiency_source": "synchronous belt drive 96 to 98 % (Autodesk Inventor help, Synchronous Belt Calculation Basics); worst end used. extra_force_n (stone friction 0.2 to 0.5 x 30 N) has NO published source and stays assumed."
     },
     "lumped": [
      {
