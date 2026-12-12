@@ -826,7 +826,8 @@ def mech_mates(job, out, log, **opts):
     """cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed
     joints, and sweeping every driven joint through its range puts every part where Mech.pose says (position and orientation).
     Catches a joint whose origin or axis is not what the model claims. Does not check mimic couplings (a Geneva, a gear): both models
-    take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01}"""
+    take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01,
+    "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver)}"""
     from . import mates as MT
     m = _load_mech(job, opts.get("set"))
     mob = MT.mobility_of_mech(m)
@@ -834,10 +835,14 @@ def mech_mates(job, out, log, **opts):
     tol_mm, tol_deg = float(job.get("tolerance_mm", 0.01)), float(job.get("tolerance_deg", 0.01))
     bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
     path = os.path.join(out, "mech_mates.json")
+    steps = []
+    if job.get("step_at"):       # STEP assemblies with every part placed by the mate solver at these joint values
+        steps = MT.export_step_at(m, job["step_at"], out)
     with open(path, "w") as f:
-        json.dump({"mobility": mob, "sweep": sw}, f, indent=1, default=float)
-    return {"outputs": {"report": path}, "checks": {"mobility": {"pass": bool(mob["ok"]), **{k: mob[k] for k in ("measured", "expected", "status")}},
-            "pose_agreement": {"pass": not bad, "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg}},
+        json.dump({"mobility": mob, "sweep": sw, "step_at": steps}, f, indent=1, default=float)
+    return {"outputs": {"report": path, **{f"step_{i}": r["path"] for i, r in enumerate(steps) if r["path"]}}, "checks": {"mobility": {"pass": bool(mob["ok"]), **{k: mob[k] for k in ("measured", "expected", "status")}},
+            "pose_agreement": {"pass": not bad, "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg},
+            **({"step_poses": {"pass": all(r["path"] for r in steps), "poses": len(steps)}} if steps else {})},
             "metrics": {"joints_swept": len(sw), "worst_position_mm": max((v["worst_position_mm"] for v in sw.values()), default=0.0),
                         "worst_orientation_deg": max((v["worst_orientation_deg"] for v in sw.values()), default=0.0)}}
 
