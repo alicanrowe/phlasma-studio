@@ -133,6 +133,16 @@ def stage(job, out, log, **opts):
     Wb = (m_x + m_y + payload) * 9.81 + Fp
     formulas.append({"name": "base plate sag under carriages, payload and process force", "expr": f"{Wb} * {span} ** 3 / (48 * {E_mpa} * ({width} * {bt} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
                      "source": f"simply supported beam, centre load {Wb:.1f} N (weights of both carriages and the payload plus the process force), 6061-T6, span {span:g} mm, width {width:g} mm, thickness {bt:g} mm; the base is assumed supported only at its long edges (a table or frame under it would stiffen it)"})
+    # linear guide blocks: two rails with two blocks each on both axes (the rails are not drawn); smallest HIWIN MG block whose static rating covers the load times the chosen factor.
+    # Load per block = (weight carried + process force) / 4, no moment (the force's height above the rail is not known here), so this is a screen, not a guide selection.
+    fs = float(req.get("rail_static_factor", 2.0))
+    rails = {}
+    for ax, carried in (("x", (m_x + payload) * 9.81 + Fp), ("y", (m_x + m_y + payload) * 9.81 + Fp)):
+        P_blk = carried / 4.0
+        pick = next((k for k in ("MGN9C", "MGN9H", "MGN12C", "MGN12H", "MGN15C", "MGN15H") if P_blk * fs <= V.RAIL_BLOCKS[k]["C0_kN"] * 1000.0), "MGN15H")
+        rails[ax] = pick
+        formulas.append({"name": f"{ax} guide block static utilisation ({pick})", "expr": f"{P_blk} * {fs} / {V.RAIL_BLOCKS[pick]['C0_kN'] * 1000.0}", "limit": 1.0, "op": "<=", "unit": "",
+                         "source": f"HIWIN {pick} basic static load rating C0 {V.RAIL_BLOCKS[pick]['C0_kN']} kN (catalogue G99TE24-2410) against {P_blk:.1f} N per block (4 blocks) times a chosen static factor {fs:g}; the factor is not from the catalogue, moments and life are not checked"})
     man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
            "stages": {"clash": {"n": 9, "allow": [{"a": "base", "b": "ycar", "max_mm3": 0.0, "why": "the Y carriage rides on the base plate (no rails modelled)"}, {"a": "ycar", "b": "xcar", "max_mm3": 0.0, "why": "the X carriage rides on the Y carriage"}]},
                       "drives": [chosen[a]["spec"] for a in ("x", "y")],
@@ -157,7 +167,7 @@ def stage(job, out, log, **opts):
         r = VB.sketch(sk, os.path.join(out, "cut", pn), log)
         files[f"{pn}_cut_dxf"] = r["outputs"].get("profile_dxf")
     ok = bool(ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"])
-    summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload},
+    summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "rail_blocks": rails, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload},
                "verified": ok, "files": files, "verify_outputs": ver["outputs"], "candidates": len(table)}
     json.dump(summary, open(os.path.join(out, "stage.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "stage.json"), "candidates": os.path.join(out, "stage_candidates.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
