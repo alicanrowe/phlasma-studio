@@ -1,0 +1,89 @@
+"""Is each driven joint's motor strong enough, at the speed it is commanded, with the load, inertia and friction of the real move?
+
+check_drive(mech, spec) runs mates.drive_effort for the joint, converts the effort at the joint to torque at the motor through the transmission,
+and compares it with the vendor's pull-out chart (vendor.py) at the motor speed of each sample. The margin is the smallest available / required over
+the move and over the friction variants. A move whose motor speed lies past the end of the vendor's chart is reported as outside the chart
+(margin 0): the vendor has not published torque there.
+
+spec: {"name", "joint", "profile": {"from","to","accel","vmax"}, "loads": [...mates loads...], "self_weight": [parts], "parts": [proxy parts that count for inertia],
+       "lumped": [...], "at": {joints}, "motor": {"name": vendor.PULLOUT key, "current_a": run current},
+       "rotor_inertia_gcm2": optional (added as J alpha at the motor),
+       "transmission": one of
+         {"kind": "direct"}                                                    motor chart is at the joint (a geared motor): joint speed deg/s -> rpm
+         {"kind": "worm", "ratio": 40, "efficiency": {"dynamic": 0.6, "static": 0.35}}      two variants: every sample at each efficiency
+         {"kind": "screw", "lead_mm": 2, "pitch_dia_mm": 7, "mu": [0.08, 0.15], "thread_angle_deg": 30, "rolling_mu": 0.01, "moving_parts": [...]}    force at the joint -> torque
+         {"kind": "belt", "travel_per_rev_mm": 40, "extra_force_n": [..variants..], "rolling_mu": 0.01, "moving_parts": [...]}  force at the joint -> torque
+       "margin": required margin, default 1.5}
+"""
+import math
+
+from . import friction as F, mates as MT, vendor as V
+
+
+def _speeds(rows, scale):
+    out = []
+    for i, r in enumerate(rows):
+        a, b = rows[max(0, i - 1)], rows[min(len(rows) - 1, i + 1)]
+        dt = (b["t"] - a["t"]) or 1e-9
+        out.append(abs((b["value"] - a["value"]) / dt) * scale)
+    return out
+
+
+def check_drive(mech, spec, shared_loads=None, n=6):
+    j = spec["joint"]
+    loads = list(spec.get("loads", shared_loads or [])) + [{"part": p, "self_weight": True} for p in spec.get("self_weight", [])]
+    fr = {}
+    if spec.get("bearings"):
+        fr = F.friction_from_model({"bearings": spec["bearings"]})
+    res = MT.drive_effort(mech, j, spec["profile"], loads, fr, spec.get("at"), n=int(spec.get("n", n)), parts=spec.get("parts"), lumped=spec.get("lumped"))
+    rows = [r for r in res["rows"] if "tau" in r]
+    if not rows:
+        return {"name": spec.get("name", j), "pass": False, "error": "the mate model could not follow the move", "margin": 0.0}
+    tr = spec["transmission"]
+    kind = tr["kind"]
+    motor = spec["motor"]["name"]
+    cur = float(spec["motor"]["current_a"])
+    j_rot = float(spec.get("rotor_inertia_gcm2", V.PULLOUT[motor].get("rotor_inertia_gcm2", 0.0))) * 1e-7
+    need = {}
+    if kind == "direct":
+        rpm = _speeds(rows, 1.0 / 6.0)
+        need["direct"] = [abs(r["tau"]) for r in rows]
+    elif kind == "worm":
+        rpm = _speeds(rows, tr["ratio"] / 6.0)
+        for k, e in tr["efficiency"].items():
+            need[f"efficiency_{k}_{e}"] = [abs(r["tau"]) / (tr["ratio"] * e) for r in rows]
+    elif kind == "screw":
+        lead, d2 = float(tr["lead_mm"]), float(tr["pitch_dia_mm"])
+        rpm = _speeds(rows, 60.0 / lead)
+        alpha = float(spec["profile"]["accel"]) * 2 * math.pi / lead
+        roll = float(tr.get("rolling_mu", 0.0)) * sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", [])) * 9.80665
+        for mu in tr["mu"]:
+            need[f"nut_mu_{mu}"] = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, mu, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
+    elif kind == "belt":
+        pr = float(tr["travel_per_rev_mm"])
+        r_m = pr / (2 * math.pi) / 1000.0
+        rpm = _speeds(rows, 60.0 / pr)
+        mass = sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))
+        roll = float(tr.get("rolling_mu", 0.0)) * mass * 9.80665
+        alpha = float(spec["profile"]["accel"]) / 1000.0 / r_m
+        for extra in tr.get("extra_force_n", [0.0]):
+            need[f"extra_{extra}N"] = [(abs(r["inertial"]) + roll + float(extra)) * r_m + j_rot * alpha for r in rows]
+    else:
+        raise ValueError(f"unknown transmission {kind!r}")
+    chart_end = V.PULLOUT[motor]["points_rpm_ncm"][-1][0]
+    top = max(rpm)
+    avail = [V.pullout_nm(motor, s, cur) for s in rpm]
+    inside = top <= chart_end
+    margins = {}
+    for k, req in need.items():
+        m = [(a / r if r > 1e-12 else float("inf")) for r, a in zip(req, avail)]
+        margins[k] = round(min(m), 2) if inside else 0.0
+    worst = min(margins.values())
+    need_m = float(spec.get("margin", 1.5))
+    out = {"name": spec.get("name", j), "joint": j, "motor": motor, "run_current_a": cur, "motor_rpm_max": round(top, 1), "chart_ends_at_rpm": chart_end,
+           "within_chart": inside, "joint_peak": res["peak_tau"], "required_nm_max": {k: round(max(v), 4) for k, v in need.items()},
+           "margins": margins, "margin": worst, "required_margin": need_m, "pass": bool(inside and worst >= need_m)}
+    if not inside:
+        out["note"] = (f"commanded motor speed {top:.0f} rpm is past the end of the vendor's chart ({chart_end} rpm): the vendor has not published torque there, "
+                       f"so this does not verify")
+    return out
