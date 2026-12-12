@@ -54,4 +54,4 @@ Plus `scs/stone_pan_304_0.048in.dxf` (304 stainless 0.048 in, four 90 degree ben
 `firmware/` is Klipper for a Pi 5 and a BTT Octopus V1.1: `printer.cfg` (r13), `macros.cfg`, `stinger_run.py` job runner, `poses.json`, `calibration.json`, plus `WIRING.md`. Checked here: the config parses, no pin is used twice, and `stinger_run.py --dry` runs the chamber and flatten sequences. Not checked: any real board (pins untested), the Klipper `[load_cell]` HX711 section needs a Klipper build from 2025 or later.
 
 ## Build guide
-Use `/mnt/project-files/stinger_r13_BUILD.md` with these changes: (1) before assembly, spot and drill the plates with the jigs and `drill_table.csv`; (2) guide wedges are printed, with the lasered sheet face bonded on; (3) the drawers are the acrylic ones in `laser/`.
+Use `BUILD_R14.md` (with `BUILD_r13_base.md`). Summary of the changes: (1) before assembly, spot and drill the plates with the jigs and `drill_table.csv`; (2) guide wedges are printed, with the lasered sheet face bonded on; (3) the drawers are the acrylic ones in `laser/`.
