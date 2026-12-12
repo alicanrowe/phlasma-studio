@@ -402,3 +402,7 @@ Examples: `examples/cad/bracket.sketch.json`, `bracket.part.json`, `bracket.tabl
 Handing it to an LLM: `phlasma install` then tell the client to call `phlasma_help`; every verb is an MCP tool (`phlasma mcp`) with its job schema where the verb
 ships one, and every run returns status, failed checks, metrics, output files and an evidence-record path where there is one. The Windows exe builds on demand
 (`.github/workflows/exe.yml`, tested on a CI runner only).
+
+### Feature history (`cad feature_tree`)
+
+A part as an ordered history, rebuilt from named parameters: `sketch` (solved by the constraint solver, must be fully constrained, on XY, XZ or YZ at an offset), `extrude` (add or cut), `hole`, `fillet` (named selections, `vertical` or `all`), `pattern_linear`. Every reference is by feature, sketch or entity name, never by a face or edge index, so editing a dimension upstream cannot silently re-point a later feature; a missing name stops the history at that feature and says which. After each feature the volume and bounding box are recorded; an add must add material, a cut must remove some, an extrude never adds more than area x depth, and the end result must be one valid solid. `job["table"]` rebuilds the whole history for each parameter row and fails on any row that cannot exist. Example: `examples/cad/plate_history.features.json`. Tests: `tests/test_features.py`.
