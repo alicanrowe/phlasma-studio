@@ -1,0 +1,13 @@
+{"manifest": "stinger_r14.verify.json", "title": "Stinger with a 1.5 in chisel instead of the largest (1 in) chamber",
+ "changes": [
+  {"path": "loads[1].force[2]", "op": "set", "value": 45.0, "why": "hone normal force 30 N for the 1 in chisel, scaled with blade width (STAGE_LOADS.md gives 30 N for 1 in only)"},
+  {"path": "stages.statics.loads[1].force[2]", "op": "set", "value": 45.0, "why": "same load in the statics stage"},
+  {"path": "stages.drives[3].transmission.extra_force_n", "op": "mul", "value": 1.5, "why": "stone friction force is mu x normal force, so it scales with the same 1.5"}],
+ "generators": [
+  {"verb": "flat_guide", "why": "guide wedge for the new blade", "job": {"blade_width_mm": 25.4, "blade_thickness_mm": 4.6}, "override": {"blade_width_mm": 38.1, "blade_thickness_mm": 4.8}}],
+ "assumptions": [
+  "hone force scales with blade width; stone friction mu 0.2 to 0.5 is itself assumed (no published value)",
+  "blade thickness 4.8 mm is the Harold and Saxon trend (3.6 + 1.0 x size/5) extrapolated one size past 1 in; it is not a measured chisel",
+  "the 34 mm chamber bore and the 28.6 mm handle are NOT re-checked: a 1.5 in chisel's handle size is unknown",
+  "chisel mass, centre of mass and tip position are unchanged, so the pitch drive moves only through the hone force",
+  "the drum sector, cradle, jaw and stage CAD are not regenerated (the flat_guide wedge is the only part rebuilt)"]}

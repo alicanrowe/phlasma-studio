@@ -446,3 +446,20 @@ def test_verify_cache_replays_unchanged_stages_and_misses_on_a_change(tmp_path):
     assert json.load(open(tmp_path / "o3" / "verify_timing.json"))["from_cache"] == []
     V.verify(dict(man, no_cache=True), str(tmp_path / "o4"), nop)
     assert json.load(open(tmp_path / "o4" / "verify_timing.json"))["from_cache"] == []
+
+
+def test_what_if_reports_rows_that_move_and_newly_failing(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import what_if as WI
+    man = {"name": "t", "revision": "r1", "cache_dir": str(tmp_path / "c"), "stages": {"tolerance": [{"name": "stack", "limit": 0.5, "links": [
+        {"name": "a", "type": "size", "nominal": 10.0, "tol": 0.1}, {"name": "b", "type": "size", "nominal": 5.0, "tol": 0.1}]}]}}
+    (tmp_path / "m.verify.json").write_text(json.dumps(man))
+    job = {"manifest": "m.verify.json", "_dir": str(tmp_path), "title": "t", "changes": [{"path": "stages.tolerance[0].links[0].tol", "op": "mul", "value": 4.0, "why": "looser part a"}],
+           "generators": [{"verb": "flat_guide", "job": {"blade_width_mm": 25.4, "blade_thickness_mm": 4.6}, "override": {"blade_width_mm": 45.0}, "why": "wider"}]}
+    r = WI.what_if(job, str(tmp_path / "o"), lambda *a, **k: None)
+    d = json.load(open(tmp_path / "o" / "what_if.json"))
+    assert d["rows_changed"] and r["metrics"]["rows_moved"] >= 1
+    assert d["generators"][0]["changed"]["checks"]["jaw_side_wall_at_least_1p5_mm"] is False      # 45 mm blade leaves no wall beside the jaw
+    assert d["generators"][0]["base"]["checks"]["jaw_side_wall_at_least_1p5_mm"] is True
