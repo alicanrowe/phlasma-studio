@@ -66,3 +66,17 @@ def test_thread_fundamental_deviation_matches_iso965_table():
     assert thread(10, 1.5, "e")["es_mm"] == pytest.approx(-0.067)
     assert thread(8, 1.25, "g")["es_mm"] == pytest.approx(-0.028)
     assert thread(6, 1.0, "h")["es_mm"] == 0.0
+
+
+def test_clamp_handle_rows_follow_hand_force_and_bar_bending():
+    import math
+    from phlasma.cad.clamp import _handle_rows
+    from phlasma.cad.materials import MATERIALS
+    assert _handle_rows({"hand_torque_nm": 5}) == []
+    rows = _handle_rows({"hand_force_n": 50.0, "max_handle_mm": 120.0})
+    assert [r["name"] for r in rows] == ["handle bar length for the hand force", "handle bar bending at the screw"]
+    # 5 N m at 50 N is a 100 mm arm; the row's expression is Th / 50 with Th in N mm
+    assert eval(rows[0]["expr"], {"Th": 5000.0}) == pytest.approx(100.0)
+    # M6 bar: section modulus pi 6^3 / 32 = 21.2 mm3; yield 1018 cold drawn over the 5 N m bending stress 5000/21.2 = 236 MPa
+    sy = MATERIALS["1018_cold_drawn"]["sy"]
+    assert eval(rows[1]["expr"], {"pi": math.pi, "d": 6.0, "Th": 5000.0}) == pytest.approx(sy / (5000.0 / (math.pi * 6 ** 3 / 32)), rel=1e-9)
