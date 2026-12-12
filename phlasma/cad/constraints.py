@@ -291,16 +291,43 @@ class Sketch:
             owner += [ci] * len(r)
         return np.array(out, float), owner
 
+    def _pattern(self, v, k):
+        """which variables each constraint depends on, found once by nudging every variable by a random amount and seeing which constraint
+        outputs move (cached while the constraint list and variable count stay the same). A column of the Jacobian then re-evaluates only the
+        constraints that can change."""
+        cons = self.cons if k is None else self.cons[:k]
+        key = (len(cons), len(v), id(cons[-1][3]) if cons else 0)
+        if getattr(self, "_pat_key", None) == key:
+            return self._pat
+        rng = np.random.default_rng(7)
+        v = v + 0.3 * rng.standard_normal(len(v))        # a generic point: at a special pose (a rotation about a mate's own axis) a real dependence can vanish
+        base = [list(c[3](v)) for c in cons]
+        users = [[] for _ in range(len(v))]
+        for i in range(len(v)):
+            vp = v.copy()
+            vp[i] += 0.37 + 0.1 * rng.random()
+            for ci, c in enumerate(cons):
+                if not np.allclose(c[3](vp), base[ci], rtol=0, atol=1e-12):
+                    users[i].append(ci)
+        self._pat_key, self._pat = key, users
+        return users
+
     def _jac(self, v, k=None):
         n = len(v)
         h = 1e-6 * max(1.0, float(np.max(np.abs(v))) if n else 1.0)
-        cols = []
+        cons = self.cons if k is None else self.cons[:k]
+        sizes = [len(c[3](v)) for c in cons]
+        offs = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
+        users = self._pattern(v, k) if n > 12 else [list(range(len(cons)))] * n       # small sketches: not worth the probing
+        J = np.zeros((int(offs[-1]), n))
         for i in range(n):
             vp, vm = v.copy(), v.copy()
             vp[i] += h
             vm[i] -= h
-            cols.append((self._res(vp, k)[0] - self._res(vm, k)[0]) / (2 * h))
-        return np.array(cols).T if cols else np.zeros((0, 0))
+            for ci in users[i]:
+                fn = cons[ci][3]
+                J[offs[ci]:offs[ci + 1], i] = (np.asarray(fn(vp), float) - np.asarray(fn(vm), float)) / (2 * h)
+        return J if n else np.zeros((0, 0))
 
     def _lm(self, v, k=None, iters=300):
         lam = 1e-3

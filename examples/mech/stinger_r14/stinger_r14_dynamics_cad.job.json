@@ -1,0 +1,105 @@
+{
+ "model": "stinger_r14_motion.py",
+ "_doc": "Pitch move 15 to 30 degrees at the firmware limits (velocity 15, accel 30 deg/s^2) with the Stinger thread's CAD-solid loads (15.91 kg at the CoM, 30 N hone force at the real tip) as one lumped mass (radius of gyration 80 mm is ASSUMED), plus the worm's input shaft. Friction from phlasma/cad/friction.py: 2 x 6201-2RS at mu 0.0015 (Koyo range 0.0010-0.0015; seal drag not included), worm lead angle 3.5 deg and mu 0.05 ASSUMED (no catalog value found). Simulation only.",
+ "loads": [
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    -159.209,
+    337.987
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    -156.043
+   ]
+  },
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    24.0,
+    182.29
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    30.0
+   ]
+  }
+ ],
+ "ratings": {
+  "pitch": 17.0
+ },
+ "margin": 1.5,
+ "sweep": false,
+ "mobility": true,
+ "dynamics": {
+  "joint": "pitch",
+  "profile": {
+   "from": 15.0,
+   "to": 30.0,
+   "accel": 30.0,
+   "vmax": 15.0
+  },
+  "at": {
+   "zcar": -80.85
+  },
+  "ratio": 40,
+  "parts": [
+   "worm"
+  ],
+  "lumped": [
+   {
+    "part": "cradle",
+    "mass_kg": 15.91,
+    "world_point": [
+     0.0,
+     -159.209,
+     337.987
+    ],
+    "at": {
+     "pitch": 25.0,
+     "zcar": -80.85
+    },
+    "rg_mm": 80.0
+   }
+  ],
+  "friction_model": {
+   "bearings": [
+    {
+     "load_n": 93.0,
+     "bore_mm": 12.0,
+     "mu": 0.0015
+    },
+    {
+     "load_n": 93.0,
+     "bore_mm": 12.0,
+     "mu": 0.0015
+    }
+   ],
+   "worm": {
+    "lead_deg": 3.5,
+    "mu": 0.05
+   }
+  }
+ },
+ "load_sweep": {
+  "joint": "pitch",
+  "from": 15.0,
+  "to": 30.0,
+  "n": 7,
+  "at": {
+   "zcar": -80.85
+  }
+ }
+}

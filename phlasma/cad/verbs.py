@@ -830,7 +830,7 @@ def mech_mates(job, out, log, **opts):
     "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver),
     "sweep": false (skip the pose sweep: loads only), "mobility": false (skip the slow measured-mobility check),
     "loads": [{"part", "point": [x,y,z in part frame, mm] | "world_point" (+ "at": q), "force": [N] | "gravity_kg" | "self_weight": true}], "at": {joints}, "load_sweep": {"joint", "from", "to", "n", "at"},
-    "dynamics": {"joint", "profile": {"from","to","accel","vmax"}, "friction": {"coulomb","viscous"}, "at": {joints}, "ratio": 40, "efficiency": 0.6}: the effort that joint needs to
+    "dynamics": {"joint", "profile": {"from","to","accel","vmax"}, "friction": {"coulomb","viscous"}, "friction_model": {"bearings": [{"load_n","bore_mm","mu"}], "worm": {"lead_deg","mu"}} (phlasma/cad/friction.py, sources named there), "at": {joints}, "ratio": 40, "efficiency": 0.6, "parts": [names whose proxy mass counts; [] none], "lumped": [{"part","mass_kg","world_point","at","rg_mm"}]}: the effort that joint needs to
     follow a trapezoid move with part inertia (mesh x density), the loads and friction (check `drive_dynamics`: peak vs ratings x margin; motor_side_nm = peak / (ratio x efficiency)),
     "ratings": {"joint": N*m or N}, "margin": 1.5 (the holding torque or force each driven joint needs, by virtual work; fails where rating < margin x peak)}"""
     from . import mates as MT
@@ -863,13 +863,20 @@ def mech_mates(job, out, log, **opts):
     dyn_rows, dyn_check = None, None
     if job.get("dynamics"):
         dy = job["dynamics"]
-        dyn_rows = MT.drive_effort(m, dy["joint"], dy["profile"], job.get("loads", []), dy.get("friction"), dy.get("at"))
+        fr, fsrc = dy.get("friction"), []
+        if dy.get("friction_model"):
+            from .friction import friction_from_model
+            fm = friction_from_model(dy["friction_model"], fr)
+            fr, fsrc = {"coulomb": fm["coulomb"], "viscous": fm["viscous"]}, fm["sources"]
+            if fm["efficiency"]:
+                dy = {**dy, "efficiency": fm["efficiency"]}
+        dyn_rows = MT.drive_effort(m, dy["joint"], dy["profile"], job.get("loads", []), fr, dy.get("at"), parts=dy.get("parts"), lumped=dy.get("lumped"))
         pk = dyn_rows["peak_tau"]
         rt = job.get("ratings", {}).get(dy["joint"])
         mg = float(job.get("margin", 1.5))
         dyn_check = {"pass": bool(pk is not None and (rt is None or pk * mg <= rt)), "joint": dy["joint"], "peak": round(pk, 4) if pk is not None else None,
                      "peak_phase": dyn_rows["peak_phase"], "rating": rt, "required_margin": mg, "duration_s": round(dyn_rows["duration_s"], 3),
-                     "margin": round(rt / pk, 2) if rt and pk else None}
+                     "margin": round(rt / pk, 2) if rt and pk else None, "friction_sources": fsrc}
         if pk is not None and dy.get("ratio"):
             dyn_check["motor_side_nm"] = round(pk / (float(dy["ratio"]) * float(dy.get("efficiency", 1.0))), 4)
     steps = []
