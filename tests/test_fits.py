@@ -57,3 +57,12 @@ def test_fatigue_with_a_published_corrected_endurance_strength():
     sa = sm = 2000.0 / 20.1 / 2
     assert r["Se_mpa"] == 129.0 and r["Kf"] == 1.0                      # no Marin factors or notch factor on top of a corrected value
     assert r["min_safety_factor"] == pytest.approx(1.0 / (sa / 129.0 + sm / 800.0), rel=1e-9)     # Goodman by hand: 2.23
+
+def test_thread_fundamental_deviation_matches_iso965_table():
+    from phlasma.cad.fits import thread
+    # ISO 965-1:1998 table 1 values (um): P 1.5 g -32, f -45, e -67; P 1 g -26; P 1.25 g -28
+    assert thread(10, 1.5, "g")["es_mm"] == pytest.approx(-0.032)
+    assert thread(10, 1.5, "f")["es_mm"] == pytest.approx(-0.045)
+    assert thread(10, 1.5, "e")["es_mm"] == pytest.approx(-0.067)
+    assert thread(8, 1.25, "g")["es_mm"] == pytest.approx(-0.028)
+    assert thread(6, 1.0, "h")["es_mm"] == 0.0
