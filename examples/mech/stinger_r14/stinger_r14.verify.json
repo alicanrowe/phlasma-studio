@@ -1,5 +1,5 @@
 {
- "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py). Fatigue and thermal inputs are assumptions (material strength, cycle count, loss power, convection coefficient), flagged in each row.",
+ "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py). Fatigue and thermal inputs: material strengths and expansion from materials.py (each with its source), motor winding resistance and insulation class from the StepperOnline pages; still assumed: the screw's material (304 annealed is the lower-strength choice), 1e6 cycles, 35 C ambient, h = 10 W/m2K natural convection, both phases at full current.",
  "name": "stinger_r14",
  "revision": "r14",
  "model": "stinger_r14_motion.py",
@@ -355,8 +355,8 @@
   },
   "fatigue": [
    {
-    "name": "Z lead screw core (Tr8x2, assumed 520 MPa steel, ground)",
-    "sut_mpa": 520,
+    "name": "Z lead screw core (Tr8x2, 304 annealed assumed, ground)",
+    "material": "304_annealed",
     "finish": "ground",
     "diameter_mm": 5.5,
     "kt": 3.0,
@@ -364,7 +364,7 @@
     "required_n": 1.5,
     "loads": [
      {
-      "name": "lift and lower, 119.8 N holding peak, assumed 1e6 moves",
+      "name": "lift and lower at the 119.8 N holding peak; 1e6 moves is an assumption",
       "max_n": 119.8,
       "min_n": -119.8,
       "cycles": 1000000.0
@@ -374,22 +374,34 @@
   ],
   "thermal": [
    {
-    "name": "Z screw against the aluminium frame over 250 mm at +20 K",
+    "name": "Z screw (304) against the aluminium (6061) frame over 250 mm at +20 K",
     "kind": "differential",
-    "alpha_a": 2.36e-05,
-    "alpha_b": 1.17e-05,
+    "alpha_a": "6061_T6",
+    "alpha_b": "304_annealed",
     "length_mm": 250,
     "dT_k": 20,
     "limit_mm": 0.1
    },
    {
-    "name": "worm reducer housing temperature, 10 W lost at 10 W/m2K over 0.05 m2",
-    "kind": "steady_rise",
-    "power_w": 10,
-    "h_w_m2k": 10,
-    "area_m2": 0.05,
-    "ambient_c": 30,
-    "limit_c": 80
+    "name": "pitch motor 23HS30 winding at 1.5 A",
+    "kind": "motor_winding",
+    "motor": "23HS30-2804S",
+    "current_a": 1.5,
+    "ambient_c": 35
+   },
+   {
+    "name": "Z and X motor 17HS19 winding at 1.4 A",
+    "kind": "motor_winding",
+    "motor": "17HS19-2004S1",
+    "current_a": 1.4,
+    "ambient_c": 35
+   },
+   {
+    "name": "Geneva motor 17HS15 winding at 1.2 A",
+    "kind": "motor_winding",
+    "motor": "17HS15-1684S-PG5",
+    "current_a": 1.2,
+    "ambient_c": 35
    }
   ]
  }

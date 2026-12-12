@@ -464,7 +464,9 @@ def nx_import(job, out, log, **opts):
 def drawing(job, out, log, **opts):
     """dimensioned multi-view drawings (SVG + DXF) from any STEP assembly or a mechanism: one sheet per part and one for the whole
     assembly. Dimensions are nominal from the B-rep; tolerances are marked TBD and the sheet says an engineer must review them.
-    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": 40, "sheet": "A3"|"A4"."""
+    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": 40, "sheet": "A3"|"A4".
+    "gdt": {"<part name>": {datums, holes, faces}} adds datum symbols and feature control frames to that part's sheet (see drawing._gdt_annotate); the stated tolerances
+    are the design intent in the job, not engineer-reviewed."""
     from . import drawing as DR, nx
     from build123d import Compound
     if job.get("step"):
@@ -492,7 +494,7 @@ def drawing(job, out, log, **opts):
     if job.get("per_part", True):
         for n, s in items[: int(job.get("max_parts", 40))]:
             fn = nx.part_name(n)
-            r = DR.sheet(s, f"{title} / {n}", os.path.join(folder, fn + ".svg"), os.path.join(folder, fn + ".dxf"), size)
+            r = DR.sheet(s, f"{title} / {n}", os.path.join(folder, fn + ".svg"), os.path.join(folder, fn + ".dxf"), size, gdt=(job.get("gdt") or {}).get(n))
             index["sheets"].append({"name": n, "svg": f"drawings/{fn}.svg", "dxf": f"drawings/{fn}.dxf", **r})
         log("drawing", name="parts", count=len(index["sheets"]) - 1)
     f = os.path.join(out, "drawings.json")
@@ -950,6 +952,7 @@ def design(job, out, log, **opts):
 
 from .verify import verify as _verify
 from .explain import explain as _explain
+from .optimize import optimize as _optimize
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
 
-VERBS = {"verify": _verify, "explain": _explain, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

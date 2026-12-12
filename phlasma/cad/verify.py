@@ -50,7 +50,7 @@ def verify(job, out, log, **opts):
     if job.get("step") and not job.get("model"):           # an assembly from outside CAD: mates are inferred from the geometry (step_mates.py)
         from . import step_mates as SMt
         sp = job["step"] if os.path.isabs(job["step"]) else os.path.join(base, job["step"])
-        mech, inferred = SMt.mech_from_step(sp, ground=job.get("ground"), **job.get("infer", {}))
+        mech, inferred = SMt.mech_from_step(sp, ground=job.get("ground"), overrides=job.get("mate_overrides"), **job.get("infer", {}))
         for mt in inferred["mates"]:       # parts that were mated to each other are meant to touch
             mech.allow(mt["a"], mt["b"], max_mm3=float(job.get("press_overlap_mm3", 50.0)) if mt["basis"].startswith("press") else 0.0, why="mate inferred from the STEP geometry: " + mt["basis"])
         _dump(os.path.join(work, "inferred_mates.json"), inferred)
@@ -58,7 +58,7 @@ def verify(job, out, log, **opts):
         files.append("inferred_mates.json")
         _row(rows, f"Every part of the imported assembly has a mate ({len(mech.parts)} parts, {len(inferred['mates'])} mates inferred)",
              "Could every part be placed in the assembly by a mate read from the geometry?", not inferred["unmated"], "work/inferred_mates.json (this run)",
-             "pin-in-hole and planar-contact rules on the STEP geometry (step_mates.py)", "planar contacts are assumed bolted; travel limits are not in STEP; unmated parts: " + (", ".join(inferred["unmated"]) or "none"))
+             "pin-in-hole and planar-contact rules on the STEP geometry (step_mates.py)", "planar contacts are assumed bolted; travel limits are not in STEP; unmated parts: " + (", ".join(inferred["unmated"]) or "none") + f"; ambiguous revolutes (may be clamped fasteners): {sum(bool(m.get('ambiguous')) for m in inferred['mates'])}")
     else:
         mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
     clk("load_model", t0)

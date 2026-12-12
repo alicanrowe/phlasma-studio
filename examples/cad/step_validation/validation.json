@@ -1,0 +1,77 @@
+{
+ "hinge_assembly.step": {
+  "parts": 4,
+  "touching_pairs": 4,
+  "inferred": 4,
+  "true_pos": 4,
+  "false_pos": 0,
+  "missed": 0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "kinds": {
+   "fixed": 4
+  },
+  "unmated": 0,
+  "loops": 1,
+  "seconds": 0.02
+ },
+ "P5_Door_Hinge_Assembly.STEP": {
+  "parts": 3,
+  "touching_pairs": 2,
+  "inferred": 0,
+  "true_pos": 0,
+  "false_pos": 0,
+  "missed": 2,
+  "precision": null,
+  "recall": 0.0,
+  "kinds": {},
+  "unmated": 2,
+  "loops": 0,
+  "seconds": 0.01
+ },
+ "Simplish-Hinge-v0.1_v7.step": {
+  "parts": 2,
+  "touching_pairs": 0,
+  "inferred": 0,
+  "true_pos": 0,
+  "false_pos": 0,
+  "missed": 0,
+  "precision": null,
+  "recall": null,
+  "kinds": {},
+  "unmated": 1,
+  "loops": 0,
+  "seconds": 0.04
+ },
+ "pillow.step": {
+  "parts": 2,
+  "touching_pairs": 0,
+  "inferred": 0,
+  "true_pos": 0,
+  "false_pos": 0,
+  "missed": 0,
+  "precision": null,
+  "recall": null,
+  "kinds": {},
+  "unmated": 1,
+  "loops": 0,
+  "seconds": 0.01
+ },
+ "gripper_body.step": {
+  "parts": 17,
+  "touching_pairs": 24,
+  "inferred": 24,
+  "true_pos": 24,
+  "false_pos": 0,
+  "missed": 0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "kinds": {
+   "revolute": 7,
+   "fixed": 17
+  },
+  "unmated": 0,
+  "loops": 8,
+  "seconds": 0.12
+ }
+}
