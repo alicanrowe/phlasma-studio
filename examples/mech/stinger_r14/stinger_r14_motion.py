@@ -83,7 +83,7 @@ def build(p=None):
           bom={"mpn": "NMRVS30-G40-D11 (40:1, 17 N m, 14 mm bore)", "vendor": "StepperOnline", "price_usd": 80.0, "verified": False})
     m.fixed("reducer_mount", "yoke", "reducer")
     m.allow("yoke", "reducer", why="flange bolted to the yoke arm")
-    m.add("worm", shape=_cyl(8.0, (168.0, T_Y, TZ_HOME + 40.0), (168.0, T_Y, TZ_HOME + 120.0)), material="steel", role="bought",
+    m.add("worm", shape=_cyl(8.0, (0.0, 0.0, -40.0), (0.0, 0.0, 40.0)), material="steel", role="bought",
           bom={"mpn": "NEMA 23 motor shaft + worm input (part of the reducer / motor)", "vendor": "StepperOnline", "price_usd": 0.0, "verified": False})
     if p.get("worm_follower", True):
         m.joint("worm", "continuous", "reducer", "worm", origin=T(168.0, T_Y, TZ_HOME + 80.0), axis=(0, 0, 1), mimic=gear("pitch", 40.0))

@@ -236,3 +236,44 @@ def test_holding_force_on_a_slider_and_a_gear_ratio():
     t = MT.driver_loads(g, {"motor": 10.0}, [{"part": "out", "point": [100, 0, 0], "gravity_kg": 1.0}])
     out_hold = 9.80665 * 0.1 * abs(math.cos(math.radians(10.0 / 3.0)))
     assert abs(t["motor"]) == pytest.approx(out_hold / 3.0, rel=2e-3)
+
+
+def _rod(material="steel"):
+    trimesh = pytest.importorskip("trimesh")
+    from phlasma.cad.mech import Mech, T
+    m = Mech("rod")
+    m.add("base", mesh=trimesh.creation.box(extents=(10, 10, 10)), material=material)
+    arm = trimesh.creation.box(extents=(100, 10, 10))
+    arm.apply_translation((50, 0, 0))                                   # one end on the hinge
+    m.add("arm", mesh=arm, material=material)
+    m.revolute("hinge", "base", "arm", origin=T(0, 0, 0, rx=90), axis=(0, 0, 1), limits=(-90, 90))
+    return m
+
+
+def test_generalized_inertia_is_the_parallel_axis_value():
+    from phlasma.cad import mates as MT
+    m = _rod()
+    mass = MT.part_mass_kg(m, "arm")
+    exact = mass * (0.1 ** 2 + 0.01 ** 2) / 12 + mass * 0.05 ** 2        # box about a hinge on its end face
+    for th in (0.0, 40.0):
+        assert MT.generalized_inertia(m, {"hinge": th}, "hinge", parts=["arm"]) == pytest.approx(exact, rel=1e-4)
+
+
+def test_drive_effort_is_inertia_load_and_friction():
+    from phlasma.cad import mates as MT
+    m = _rod()
+    mass = MT.part_mass_kg(m, "arm")
+    J = mass * (0.1 ** 2 + 0.01 ** 2) / 12 + mass * 0.05 ** 2
+    load = [{"part": "arm", "self_weight": True}]
+    r = MT.drive_effort(m, "hinge", {"from": -30, "to": 30, "accel": 400.0}, load, friction={"coulomb": 0.02, "viscous": 0.003}, n=4)
+    first = r["rows"][0]                                                # start of the accel phase: qd = 0, so no viscous, no Coulomb sign
+    alpha = math.radians(400.0)
+    grav = 9.80665 * mass * 0.05 * math.cos(math.radians(-30.0))
+    assert first["inertial"] == pytest.approx(J * alpha, rel=1e-3)
+    assert first["load"] == pytest.approx(grav, rel=1e-3)
+    assert r["peak_tau"] >= abs(first["tau"]) - 1e-9
+    # a pure friction slide: no gravity, no accel in cruise
+    free = MT.drive_effort(m, "hinge", {"from": 0, "to": 60, "accel": 100.0, "vmax": 20.0}, [], friction={"coulomb": 0.05, "viscous": 0.01}, n=6)
+    cr = [x for x in free["rows"] if x.get("phase") == "cruise"]
+    assert cr and all(x["friction"] == pytest.approx(0.05 + 0.01 * math.radians(20.0), rel=1e-6) for x in cr)
+    assert all(abs(x["inertial"]) < 1e-9 + 1e-6 for x in cr)
