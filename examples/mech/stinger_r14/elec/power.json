@@ -1,0 +1,146 @@
+{
+ "budget": {
+  "loads": [
+   {
+    "net": "V24_ESTOP",
+    "load": "K1.A1",
+    "typ_a": 0.1,
+    "peak_a": 0.15
+   },
+   {
+    "net": "V24_SW",
+    "load": "U1 board",
+    "typ_a": 0.3,
+    "peak_a": 0.3
+   },
+   {
+    "net": "V24_SW",
+    "load": "P_MIST pump",
+    "typ_a": 0.5,
+    "peak_a": 0.7
+   },
+   {
+    "net": "V24_SW",
+    "load": "P_RINSE pump",
+    "typ_a": 0.5,
+    "peak_a": 0.7
+   },
+   {
+    "net": "V24_SW",
+    "load": "P_AIR pump",
+    "typ_a": 0.5,
+    "peak_a": 0.7
+   },
+   {
+    "net": "V24_SW",
+    "load": "FAN1 pump",
+    "typ_a": 0.5,
+    "peak_a": 0.7
+   },
+   {
+    "net": "V24_SW",
+    "load": "HALL.VCC",
+    "typ_a": 0.001,
+    "peak_a": 0.002
+   },
+   {
+    "net": "V24",
+    "load": "PI.5V_IN",
+    "typ_a": 0.378,
+    "peak_a": 0.708
+   },
+   {
+    "net": "ENC_3V3",
+    "load": "ENC.VIN",
+    "typ_a": 0.006,
+    "peak_a": 0.01
+   },
+   {
+    "net": "V24_SW",
+    "load": "LC.VCC",
+    "typ_a": 0.0,
+    "peak_a": 0.0
+   },
+   {
+    "net": "V24",
+    "load": "ZERO.5V_IN",
+    "typ_a": 0.081,
+    "peak_a": 0.139
+   },
+   {
+    "net": "V24",
+    "load": "RING.5V",
+    "typ_a": 0.083,
+    "peak_a": 0.333
+   },
+   {
+    "net": "V24",
+    "load": "SERVO.5V",
+    "typ_a": 0.023,
+    "peak_a": 0.116
+   },
+   {
+    "net": "V24",
+    "load": "LS.VCC",
+    "typ_a": 0.0,
+    "peak_a": 0.0
+   },
+   {
+    "net": "V24_SW",
+    "load": "M_X on U1.M0",
+    "typ_a": 0.192,
+    "peak_a": 0.48
+   },
+   {
+    "net": "V24_SW",
+    "load": "M_Y on U1.M1",
+    "typ_a": 0.261,
+    "peak_a": 0.653
+   },
+   {
+    "net": "V24_SW",
+    "load": "M_Z on U1.M2",
+    "typ_a": 0.261,
+    "peak_a": 0.653
+   },
+   {
+    "net": "V24_SW",
+    "load": "M_P on U1.M3",
+    "typ_a": 0.212,
+    "peak_a": 0.53
+   },
+   {
+    "net": "V24_SW",
+    "load": "M_G on U1.M4",
+    "typ_a": 0.198,
+    "peak_a": 0.495
+   }
+  ],
+  "nets": {
+   "V24": {
+    "typ_a": 4.092,
+    "peak_a": 7.36
+   },
+   "V24_ESTOP": {
+    "typ_a": 0.1,
+    "peak_a": 0.15
+   },
+   "V24_SW": {
+    "typ_a": 3.426,
+    "peak_a": 5.914
+   }
+  },
+  "psu": {
+   "ref": "PSU",
+   "max_a": 6.5,
+   "typ_a": 4.09,
+   "peak_sum_a": 7.36,
+   "typ_pct": 63,
+   "peak_pct": 113,
+   "margin_rule": 0.8,
+   "watts_typ": 98.2,
+   "ac_a_115": 0.96
+  }
+ },
+ "lengths": {}
+}

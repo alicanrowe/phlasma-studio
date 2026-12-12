@@ -1,0 +1,402 @@
+{
+ "name": "stinger_r14",
+ "_note": "STINGER r14 desk model (12 Dec 2026). Pi 5 library part stands in for the Pi 4 (same 5.1 V, 3 A peak). HX711 and the Pi USB link are not wired in the netlist (Pi talks to the Octopus over USB). Cable lengths are in examples/mech/stinger_r14/cable_schedule.csv.",
+ "settings": {
+  "i2c_hz": 100000
+ },
+ "parts": [
+  {
+   "ref": "INL",
+   "type": "iec_inlet",
+   "fuse_a": 3.15,
+   "slow_blow": true
+  },
+  {
+   "ref": "PSU",
+   "type": "mean_well_lrs_150_24"
+  },
+  {
+   "ref": "ES1",
+   "type": "estop_nc"
+  },
+  {
+   "ref": "K1",
+   "type": "contactor_24vdc"
+  },
+  {
+   "ref": "U1",
+   "type": "btt_octopus_v1_1"
+  },
+  {
+   "ref": "M_X",
+   "type": "stepper",
+   "model": "17HS19-2004S1"
+  },
+  {
+   "ref": "M_Y",
+   "type": "stepper",
+   "model": "17HS19-2004S1"
+  },
+  {
+   "ref": "M_Z",
+   "type": "stepper",
+   "model": "17HS19-2004S1"
+  },
+  {
+   "ref": "M_P",
+   "type": "stepper",
+   "model": "23HS30-2804S"
+  },
+  {
+   "ref": "M_G",
+   "type": "stepper",
+   "model": "17HS15-1684S-PG5"
+  },
+  {
+   "ref": "P_MIST",
+   "type": "pump_24v"
+  },
+  {
+   "ref": "P_RINSE",
+   "type": "pump_24v"
+  },
+  {
+   "ref": "P_AIR",
+   "type": "pump_24v"
+  },
+  {
+   "ref": "FAN1",
+   "type": "fan_24v_40mm"
+  },
+  {
+   "ref": "SW_X",
+   "type": "switch_no"
+  },
+  {
+   "ref": "SW_Y",
+   "type": "switch_no"
+  },
+  {
+   "ref": "SW_Z",
+   "type": "switch_no"
+  },
+  {
+   "ref": "HALL",
+   "type": "hall_a1104"
+  },
+  {
+   "ref": "FL1",
+   "type": "switch_no"
+  },
+  {
+   "ref": "FL2",
+   "type": "switch_no"
+  },
+  {
+   "ref": "BK_PI",
+   "type": "buck_24_5v"
+  },
+  {
+   "ref": "PI",
+   "type": "raspberry_pi_5"
+  },
+  {
+   "ref": "ENC",
+   "type": "as5600_adafruit_6357"
+  },
+  {
+   "ref": "LC",
+   "type": "hx711_sparkfun_13879"
+  },
+  {
+   "ref": "BK_CAM",
+   "type": "buck_24_5v_3a"
+  },
+  {
+   "ref": "ZERO",
+   "type": "raspberry_pi_zero_2w"
+  },
+  {
+   "ref": "RING",
+   "type": "neopixel_ring_24"
+  },
+  {
+   "ref": "SERVO",
+   "type": "servo_sg90"
+  },
+  {
+   "ref": "LS",
+   "type": "level_shifter_74ahct125"
+  }
+ ],
+ "nets": {
+  "AC_L": [
+   "INL.L_OUT",
+   "PSU.L"
+  ],
+  "AC_N": [
+   "INL.N_OUT",
+   "PSU.N"
+  ],
+  "PE": [
+   "INL.PE",
+   "PSU.PE"
+  ],
+  "V24": [
+   "PSU.V+",
+   "ES1.1",
+   "K1.L1",
+   "BK_PI.VIN+",
+   "BK_CAM.VIN+"
+  ],
+  "V24_ESTOP": [
+   "ES1.2",
+   "K1.A1"
+  ],
+  "V24_SW": [
+   "K1.T1",
+   "U1.MOTOR_PWR+",
+   "U1.LOGIC_PWR+"
+  ],
+  "GND": [
+   "PSU.V-",
+   "K1.A2",
+   "U1.PWR-",
+   "U1.GND",
+   "BK_PI.VIN-",
+   "BK_PI.VOUT-",
+   "BK_CAM.VIN-",
+   "BK_CAM.VOUT-",
+   "PI.GND",
+   "ENC.GND",
+   "LC.GND",
+   "ZERO.GND",
+   "RING.GND",
+   "SERVO.GND",
+   "HALL.GND",
+   "SW_X.2",
+   "SW_Y.2",
+   "SW_Z.2",
+   "FL1.2",
+   "FL2.2",
+   "LS.GND"
+  ],
+  "V5_PI": [
+   "BK_PI.VOUT+",
+   "PI.5V_IN"
+  ],
+  "V5_CAM": [
+   "BK_CAM.VOUT+",
+   "ZERO.5V_IN",
+   "RING.5V",
+   "SERVO.5V",
+   "LS.VCC"
+  ],
+  "P1V": [
+   "U1.HE+",
+   "P_MIST.+",
+   "P_RINSE.+",
+   "P_AIR.+"
+  ],
+  "P1N": [
+   "U1.HE0-",
+   "P_MIST.-"
+  ],
+  "P2N": [
+   "U1.HE1-",
+   "P_RINSE.-"
+  ],
+  "P3N": [
+   "U1.HE2-",
+   "P_AIR.-"
+  ],
+  "FAN_N": [
+   "FAN1.-",
+   "U1.FAN0-"
+  ],
+  "LIM_X": [
+   "U1.DIAG0",
+   "SW_X.1"
+  ],
+  "LIM_Y": [
+   "U1.DIAG1",
+   "SW_Y.1"
+  ],
+  "LIM_Z": [
+   "U1.DIAG2",
+   "SW_Z.1"
+  ],
+  "GEN_HALL": [
+   "U1.DIAG3",
+   "HALL.OUT"
+  ],
+  "FLOAT1": [
+   "U1.DIAG4",
+   "FL1.1"
+  ],
+  "FLOAT2": [
+   "U1.DIAG5",
+   "FL2.1"
+  ],
+  "HALL_5V": [
+   "U1.5V",
+   "HALL.VCC",
+   "LC.VCC"
+  ],
+  "I2C_SDA": [
+   "PI.SDA",
+   "ENC.SDA"
+  ],
+  "I2C_SCL": [
+   "PI.SCL",
+   "ENC.SCL"
+  ],
+  "ENC_3V3": [
+   "PI.3V3",
+   "ENC.VIN"
+  ],
+  "RING_D": [
+   "ZERO.GPIO18",
+   "LS.A"
+  ],
+  "SERVO_S": [
+   "ZERO.GPIO13",
+   "SERVO.SIG"
+  ],
+  "M_X_A1": [
+   "M_X.A1",
+   "U1.M0_A1"
+  ],
+  "M_X_A2": [
+   "M_X.A2",
+   "U1.M0_A2"
+  ],
+  "M_X_B1": [
+   "M_X.B1",
+   "U1.M0_B1"
+  ],
+  "M_X_B2": [
+   "M_X.B2",
+   "U1.M0_B2"
+  ],
+  "M_Y_A1": [
+   "M_Y.A1",
+   "U1.M1_A1"
+  ],
+  "M_Y_A2": [
+   "M_Y.A2",
+   "U1.M1_A2"
+  ],
+  "M_Y_B1": [
+   "M_Y.B1",
+   "U1.M1_B1"
+  ],
+  "M_Y_B2": [
+   "M_Y.B2",
+   "U1.M1_B2"
+  ],
+  "M_Z_A1": [
+   "M_Z.A1",
+   "U1.M2_A1"
+  ],
+  "M_Z_A2": [
+   "M_Z.A2",
+   "U1.M2_A2"
+  ],
+  "M_Z_B1": [
+   "M_Z.B1",
+   "U1.M2_B1"
+  ],
+  "M_Z_B2": [
+   "M_Z.B2",
+   "U1.M2_B2"
+  ],
+  "M_P_A1": [
+   "M_P.A1",
+   "U1.M3_A1"
+  ],
+  "M_P_A2": [
+   "M_P.A2",
+   "U1.M3_A2"
+  ],
+  "M_P_B1": [
+   "M_P.B1",
+   "U1.M3_B1"
+  ],
+  "M_P_B2": [
+   "M_P.B2",
+   "U1.M3_B2"
+  ],
+  "M_G_A1": [
+   "M_G.A1",
+   "U1.M4_A1"
+  ],
+  "M_G_A2": [
+   "M_G.A2",
+   "U1.M4_A2"
+  ],
+  "M_G_B1": [
+   "M_G.B1",
+   "U1.M4_B1"
+  ],
+  "M_G_B2": [
+   "M_G.B2",
+   "U1.M4_B2"
+  ],
+  "FAN_P": [
+   "FAN1.+",
+   "U1.FAN0+"
+  ],
+  "RING_D5": [
+   "LS.Y",
+   "RING.DIN"
+  ],
+  "LC_DT": [
+   "LC.DT",
+   "U1.PB7"
+  ],
+  "LC_SCK": [
+   "LC.SCK",
+   "U1.PB6"
+  ]
+ },
+ "drivers": [
+  {
+   "motor": "M_X",
+   "board": "U1",
+   "socket": "M0",
+   "type": "tmc2209_v1_3",
+   "run_current_a": 1.2
+  },
+  {
+   "motor": "M_Y",
+   "board": "U1",
+   "socket": "M1",
+   "type": "tmc2209_v1_3",
+   "run_current_a": 1.4
+  },
+  {
+   "motor": "M_Z",
+   "board": "U1",
+   "socket": "M2",
+   "type": "tmc2209_v1_3",
+   "run_current_a": 1.4
+  },
+  {
+   "motor": "M_P",
+   "board": "U1",
+   "socket": "M3",
+   "type": "tmc2209_v1_3",
+   "run_current_a": 1.5
+  },
+  {
+   "motor": "M_G",
+   "board": "U1",
+   "socket": "M4",
+   "type": "tmc2209_v1_3",
+   "run_current_a": 1.2
+  }
+ ],
+ "cables": [],
+ "placements": {}
+}

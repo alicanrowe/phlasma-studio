@@ -169,3 +169,20 @@ def test_driver_fan_must_be_wired_and_run_by_config():
     assert not warn(run(job, klipper_text=cfg))                    # wired and run by controller_fan
     assert warn(run(job, klipper_text=cfg.replace("PA8", "PA9")))  # config runs a different pin
     assert not fails(run(job, klipper_text=cfg), "flyback")
+
+
+STINGER = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "elec", "stinger_r14.json")))
+
+
+def test_stinger_r14_netlist_passes():
+    res = run(copy.deepcopy(STINGER))
+    assert [k for k, v in res.items() if not v["pass"]] == []
+
+
+def test_stinger_ring_data_needs_level_shifter():
+    """The 3.3 V Pi GPIO cannot drive a 5 V WS2812 ring (high level 0.7 x Vdd = 3.5 V): the first draft of the r14 wiring did exactly that."""
+    job = copy.deepcopy(STINGER)
+    job["nets"]["RING_D"] = ["ZERO.GPIO18", "RING.DIN"]
+    del job["nets"]["RING_D5"]
+    res = run(job)
+    assert fails(res, "levels")

@@ -910,6 +910,176 @@
     }
    },
    "source": "24 V 40 mm DC fan, est 0.1 A typical"
+  },
+  "neopixel_ring_24": {
+   "kind": "load",
+   "pins": [
+    "5V",
+    "GND",
+    "DIN"
+   ],
+   "draw": [
+    {
+     "pin": "5V",
+     "typ": 0.36,
+     "peak": 1.44,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "5V": {
+     "role": "pwr_in",
+     "v_min": 3.5,
+     "v_max": 5.3
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "DIN": {
+     "role": "in",
+     "max_in_v": 5.3,
+     "min_high_v": 3.5
+    }
+   },
+   "source": "24 x WS2812B 5050 at 60 mA full white; typ is 25 % duty (est)"
+  },
+  "buck_24_5v_3a": {
+   "kind": "dcdc",
+   "pins": [
+    "VIN+",
+    "VIN-",
+    "VOUT+",
+    "VOUT-"
+   ],
+   "v_out": 5.1,
+   "max_a": 3,
+   "eff": 0.9,
+   "logic_supply": true,
+   "pin_info": {
+    "VIN+": {
+     "role": "pwr_in",
+     "v_min": 9,
+     "v_max": 36
+    },
+    "VIN-": {
+     "role": "gnd"
+    },
+    "VOUT+": {
+     "role": "pwr_out",
+     "v": 5.1,
+     "max_a": 3
+    },
+    "VOUT-": {
+     "role": "gnd"
+    }
+   },
+   "source": "generic 24 to 5 V 3 A module (est)"
+  },
+  "raspberry_pi_zero_2w": {
+   "kind": "computer",
+   "pins": [
+    "5V_IN",
+    "GND",
+    "GPIO13",
+    "GPIO18"
+   ],
+   "logic_v": 3.3,
+   "draw": [
+    {
+     "pin": "5V_IN",
+     "typ": 0.35,
+     "peak": 0.6,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "5V_IN": {
+     "role": "pwr_in",
+     "v_min": 4.75,
+     "v_max": 5.25
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "GPIO13": {
+     "role": "out",
+     "level_v": 3.3
+    },
+    "GPIO18": {
+     "role": "out",
+     "level_v": 3.3
+    }
+   },
+   "source": "Raspberry Pi Zero 2 W product brief: 5 V, typ 0.35 A, 0.6 A peak under load (est)"
+  },
+  "servo_sg90": {
+   "kind": "load",
+   "pins": [
+    "5V",
+    "GND",
+    "SIG"
+   ],
+   "draw": [
+    {
+     "pin": "5V",
+     "typ": 0.1,
+     "peak": 0.5,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "5V": {
+     "role": "pwr_in",
+     "v_min": 4.0,
+     "v_max": 6.0
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "SIG": {
+     "role": "in",
+     "max_in_v": 5.5,
+     "min_high_v": 2.0
+    }
+   },
+   "source": "SG90 class micro servo, 0.5 A stall (est)"
+  },
+  "level_shifter_74ahct125": {
+   "kind": "load",
+   "pins": [
+    "VCC",
+    "GND",
+    "A",
+    "Y"
+   ],
+   "draw": [
+    {
+     "pin": "VCC",
+     "typ": 0.001,
+     "peak": 0.002,
+     "v": 5.0
+    }
+   ],
+   "pin_info": {
+    "VCC": {
+     "role": "pwr_in",
+     "v_min": 4.5,
+     "v_max": 5.5
+    },
+    "GND": {
+     "role": "gnd"
+    },
+    "A": {
+     "role": "in",
+     "max_in_v": 5.5,
+     "min_high_v": 2.0
+    },
+    "Y": {
+     "role": "out",
+     "level_v": 5.0
+    }
+   },
+   "source": "74AHCT125: VIH 2.0 V at 5 V supply, 5 V CMOS output (TI datasheet)"
   }
  },
  "motors": {
