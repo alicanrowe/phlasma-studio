@@ -101,6 +101,17 @@ def stage(job, out, log, **opts):
     for axis, c in chosen.items():
         ppr = V.PULLOUT[c["motor"]]["ppr"]
         formulas.append({"name": f"{axis} step resolution", "expr": f"{c['lead_mm']} / {ppr}", "limit": res if res else 1.0, "op": "<=", "unit": "mm", "source": f"lead / driver pulses per rev ({ppr}, vendor.py); no backlash or lead error included"})
+    # frame stiffness: each carriage plate is treated as a simply supported beam between its two guide blocks, centre load (Euler-Bernoulli: d = F L^3 / (48 E I), I = b t^3 / 12).
+    # The guide blocks sit at the plate edges (rails are not modelled), so this is an upper bound on the plate's own sag, not the rail or block deflection.
+    from . import materials as MAT
+    E_mpa = MAT.MATERIALS["6061_T6"]["E"] * 1000.0
+    Fp = float(req.get("process_force_n", 0.0))
+    dmax = float(req.get("max_plate_deflection_mm", res if res else 0.01))
+    P = design["params"]
+    plates = (("x", float(P["xd"]), float(P["xw"]), float(P["xt"])), ("y", float(P["yd"]), 120.0 + float(req["x_travel_mm"]) + 20.0, float(P["yt"])))
+    for nm, span, width, thick in plates:
+        formulas.append({"name": f"{nm} carriage plate sag under the process force", "expr": f"{Fp} * {span} ** 3 / (48 * {E_mpa} * ({width} * {thick} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
+                         "source": f"simply supported beam, centre load, 6061-T6 E {E_mpa / 1000:g} GPa, span {span:g} mm, width {width:g} mm, thickness {thick:g} mm; plate only, guides and blocks not modelled"})
     man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
            "stages": {"clash": {"n": 9, "allow": [{"a": "base", "b": "ycar", "max_mm3": 0.0, "why": "the Y carriage rides on the base plate (no rails modelled)"}, {"a": "ycar", "b": "xcar", "max_mm3": 0.0, "why": "the X carriage rides on the Y carriage"}]},
                       "drives": [chosen[a]["spec"] for a in ("x", "y")],
