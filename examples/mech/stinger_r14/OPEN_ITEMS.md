@@ -17,3 +17,5 @@
 12. **(11 Dec) Motion Mech** `stinger_r14_motion.py` (+ `reports/`): pitch, 40:1 worm, bed travel, X/Y/Z stages, Geneva drum with limits; home is the swing pose. All six driven joints agree with the mate solver to 0.000001 mm over their full ranges. Shapes are proxies; the real CAD clash sweep is in render-farm.
 
 13. **(12 Dec) Power budget** in `POWER_BUDGET.md`: about 88 W of 150 W; two actions: ring brightness 50 % in `camera_node.py`, and the Pi buck ahead of the e-stop contactor in the wiring.
+
+14. **(12 Dec) Pitch holding torque on real CAD values,** see `HOLDING_TORQUE.md`: 6.2 N m at hone, 7.1 worst, 2.4 x margin on the 17 N m reducer. Worm efficiency still not found in a catalog.
