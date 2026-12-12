@@ -294,3 +294,12 @@ def test_friction_closed_forms():
     e = F.worm_efficiency(4.0, 0.05)
     assert 0.4 < e < 0.65 and F.worm_efficiency(4.0, 0.03) > e
     assert F.worm_self_locks(2.0, 0.05) and not F.worm_self_locks(10.0, 0.03)
+
+
+def test_power_screw_closed_forms():
+    from phlasma.cad import friction as F
+    # frictionless: T = F l / (2 pi)
+    assert F.power_screw_torque(100.0, 2.0, 7.0, 0.0) == pytest.approx(100.0 * 0.002 / (2 * math.pi), rel=1e-9)
+    assert F.power_screw_torque(100.0, 2.0, 7.0, 0.1) > F.power_screw_torque(100.0, 2.0, 7.0, 0.0)
+    assert F.power_screw_self_locks(2.0, 7.0, 0.15) and not F.power_screw_self_locks(8.0, 7.0, 0.05)
+    assert F.power_screw_torque(100.0, 2.0, 7.0, 0.15, raising=False) > 0          # self-locking: still needs torque to lower

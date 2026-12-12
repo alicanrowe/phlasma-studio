@@ -41,3 +41,20 @@ def friction_from_model(model, base=None):
         eff = worm_efficiency(w["lead_deg"], w["mu"], w.get("pressure_angle_deg", 20.0))
         src.append(f"worm lead {w['lead_deg']} deg, mu {w['mu']}: efficiency {eff:.3f}, self-locking {worm_self_locks(w['lead_deg'], w['mu'], w.get('pressure_angle_deg', 20.0))}")
     return {"coulomb": c, "viscous": float((base or {}).get("viscous", 0.0)), "efficiency": eff, "sources": src}
+
+
+def power_screw_torque(force_n, lead_mm, pitch_dia_mm, mu, thread_angle_deg=30.0, raising=True):
+    """input torque (N m) to move axial load force_n along a power screw (Shigley's Mechanical Engineering Design, power screws; the thread-angle
+    form with mu / cos(alpha) for a trapezoidal thread, collar friction not included): raising T = F dm/2 (l + pi mu' dm)/(pi dm - mu' l), lowering
+    T = F dm/2 (pi mu' dm - l)/(pi dm + mu' l) (negative: the load drives it). mu is nut on screw (steel on bronze 0.08 to 0.15 lubricated, in Shigley's table)."""
+    mu_t = float(mu) / math.cos(math.radians(thread_angle_deg / 2.0))
+    l, dm, F = float(lead_mm), float(pitch_dia_mm), float(force_n)
+    if raising:
+        t = F * dm / 2.0 * (l + math.pi * mu_t * dm) / (math.pi * dm - mu_t * l)
+    else:
+        t = F * dm / 2.0 * (math.pi * mu_t * dm - l) / (math.pi * dm + mu_t * l)
+    return t / 1000.0
+
+
+def power_screw_self_locks(lead_mm, pitch_dia_mm, mu, thread_angle_deg=30.0):
+    return math.pi * float(mu) / math.cos(math.radians(thread_angle_deg / 2.0)) * float(pitch_dia_mm) >= float(lead_mm)
