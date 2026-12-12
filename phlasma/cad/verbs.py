@@ -828,12 +828,14 @@ def mech_mates(job, out, log, **opts):
     Catches a joint whose origin or axis is not what the model claims. Does not check mimic couplings (a Geneva, a gear): both models
     take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01,
     "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver),
-    "sweep": false (skip the pose sweep: loads only),
+    "sweep": false (skip the pose sweep: loads only), "mobility": false (skip the slow measured-mobility check),
     "loads": [{"part", "point": [x,y,z in part frame, mm] | "world_point" (+ "at": q), "force": [N] | "gravity_kg" | "self_weight": true}], "at": {joints}, "load_sweep": {"joint", "from", "to", "n", "at"},
+    "dynamics": {"joint", "profile": {"from","to","accel","vmax"}, "friction": {"coulomb","viscous"}, "at": {joints}, "ratio": 40, "efficiency": 0.6}: the effort that joint needs to
+    follow a trapezoid move with part inertia (mesh x density), the loads and friction (check `drive_dynamics`: peak vs ratings x margin; motor_side_nm = peak / (ratio x efficiency)),
     "ratings": {"joint": N*m or N}, "margin": 1.5 (the holding torque or force each driven joint needs, by virtual work; fails where rating < margin x peak)}"""
     from . import mates as MT
     m = _load_mech(job, opts.get("set"))
-    mob = MT.mobility_of_mech(m)
+    mob = MT.mobility_of_mech(m) if job.get("mobility", True) else {"ok": True, "measured": None, "expected": None, "status": "skipped"}
     sw = MT.limit_sweep(m, n=int(job.get("n", 37))) if job.get("sweep", True) else {}
     tol_mm, tol_deg = float(job.get("tolerance_mm", 0.01)), float(job.get("tolerance_deg", 0.01))
     bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
@@ -858,15 +860,28 @@ def mech_mates(job, out, log, **opts):
         unreached = [r["value"] for r in load_rows if r["loads"] is None]
         load_check = {"pass": not short and not unreached, "peak": {k: round(x, 4) for k, x in peak.items()}, "required_margin": margin,
                       "short": short, "unreachable_poses": unreached}
+    dyn_rows, dyn_check = None, None
+    if job.get("dynamics"):
+        dy = job["dynamics"]
+        dyn_rows = MT.drive_effort(m, dy["joint"], dy["profile"], job.get("loads", []), dy.get("friction"), dy.get("at"))
+        pk = dyn_rows["peak_tau"]
+        rt = job.get("ratings", {}).get(dy["joint"])
+        mg = float(job.get("margin", 1.5))
+        dyn_check = {"pass": bool(pk is not None and (rt is None or pk * mg <= rt)), "joint": dy["joint"], "peak": round(pk, 4) if pk is not None else None,
+                     "peak_phase": dyn_rows["peak_phase"], "rating": rt, "required_margin": mg, "duration_s": round(dyn_rows["duration_s"], 3),
+                     "margin": round(rt / pk, 2) if rt and pk else None}
+        if pk is not None and dy.get("ratio"):
+            dyn_check["motor_side_nm"] = round(pk / (float(dy["ratio"]) * float(dy.get("efficiency", 1.0))), 4)
     steps = []
     if job.get("step_at"):       # STEP assemblies with every part placed by the mate solver at these joint values
         steps = MT.export_step_at(m, job["step_at"], out)
     with open(path, "w") as f:
-        json.dump({"mobility": mob, "sweep": sw, "step_at": steps, "loads": load_rows}, f, indent=1, default=float)
+        json.dump({"mobility": mob, "sweep": sw, "step_at": steps, "loads": load_rows, "dynamics": dyn_rows}, f, indent=1, default=float)
     return {"outputs": {"report": path, **{f"step_{i}": r["path"] for i, r in enumerate(steps) if r["path"]}}, "checks": {"mobility": {"pass": bool(mob["ok"]), **{k: mob[k] for k in ("measured", "expected", "status")}},
             "pose_agreement": {"pass": not bad, "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg},
             **({"step_poses": {"pass": all(r["path"] for r in steps), "poses": len(steps)}} if steps else {}),
-            **({"holding_load": load_check} if load_check else {})},
+            **({"holding_load": load_check} if load_check else {}),
+            **({"drive_dynamics": dyn_check} if dyn_check else {})},
             "metrics": {"joints_swept": len(sw), "worst_position_mm": max((v["worst_position_mm"] for v in sw.values()), default=0.0),
                         "worst_orientation_deg": max((v["worst_orientation_deg"] for v in sw.values()), default=0.0)}}
 
