@@ -169,3 +169,10 @@ def test_prismatic_with_a_home_offset_and_a_fast_follower():
     m.revolute("crank", "base", "wheel", origin=T(0, 30, 0), axis=(0, 0, 1))
     v = MT.verify_against_mech(m, [{"ext": 12.0}, {"ext": 30.0}, {"ext": 0.0}, {"crank": 200.0}])
     assert v["worst_position_mm"] < 1e-6 and v["worst_orientation_deg"] < 1e-6     # was off by the home value
+
+
+def test_mate_checks_join_the_mech_report():
+    from phlasma.cad.verbs import _mech_mate_checks
+    c = _mech_mate_checks(_arm(), {"n": 5})
+    assert c["mate_mobility"]["pass"] and c["mate_pose_agreement"]["pass"] and c["mate_pose_agreement"]["joints_swept"] == 2
+    assert "geneva_pin_geometry" not in c      # no Geneva in this model

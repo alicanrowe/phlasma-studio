@@ -175,12 +175,39 @@ def _load_mech(job, set_):
     return mod.build(p)
 
 
+def _mech_mate_checks(m, opt):
+    """the 3D mate model, the measured mobility and each Geneva's pin geometry as ordinary mech checks, so they land in the report and the
+    evidence record next to interference and function. opt: true or {"n": poses per joint (default 5), "tolerance_mm", "tolerance_deg"}"""
+    from . import mates as MT, geneva_check as GC
+    o = opt if isinstance(opt, dict) else {}
+    tol_mm, tol_deg = float(o.get("tolerance_mm", 0.01)), float(o.get("tolerance_deg", 0.01))
+    mob = MT.mobility_of_mech(m)
+    sw = MT.limit_sweep(m, n=int(o.get("n", 5)))
+    bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
+    checks = {"mate_mobility": {"pass": bool(mob["ok"]), "measured": mob["measured"], "expected": mob["expected"]},
+              "mate_pose_agreement": {"pass": not bad, "joints_swept": len(sw), "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg,
+                                      "worst_position_mm": max((v["worst_position_mm"] for v in sw.values()), default=0.0),
+                                      "worst_orientation_deg": max((v["worst_orientation_deg"] for v in sw.values()), default=0.0)}}
+    gen = {j.name: GC.check(j.mimic) for j in m.joints.values() if j.mimic is not None and j.mimic.name == "geneva"}
+    if gen:
+        checks["geneva_pin_geometry"] = {"pass": all(g["ok"] for g in gen.values()), "joints": {k: {"worst_deg": g["worst_deg"], "index_per_turn_deg": g["index_per_turn_deg"]} for k, g in gen.items()}}
+    return checks
+
+
 def mech(job, out, log, **opts):
     """assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable.
-    job: {"model": "x.py" (build(p) -> Mech), "set": {param: value}, "n": 72 (sweep poses), "step": true, "poses": true}"""
+    job: {"model": "x.py" (build(p) -> Mech), "set": {param: value}, "n": 72 (sweep poses), "step": true, "poses": true,
+    "mates": true | {"n": 5} (also check the 3D mate model: measured mobility, pose agreement over every joint's range, Geneva pin geometry)}"""
     m = _load_mech(job, opts.get("set"))
     rep = m.check(out=out, n=int(job.get("n", 72)), log=lambda *a, **k: log(a[0] if a else "mech", **k))
+    extra = _mech_mate_checks(m, job.get("mates")) if job.get("mates") else {}
+    rep["checks"] = {**rep["checks"], **extra}
+    rep["failed"] = sorted(set(rep.get("failed", [])) | {k for k, v in extra.items() if not v["pass"]})
+    rep["ready"] = not rep["failed"] if "ready" in rep and isinstance(rep["ready"], bool) else rep.get("ready")
     outs = {"report": os.path.join(out, "mech_report.json")}
+    if extra:
+        with open(outs["report"], "w") as f:
+            json.dump(rep, f, indent=1, default=float)
     if job.get("poses", True):
         outs["poses"] = os.path.join(out, "poses.json")
         m.export_poses(outs["poses"], m.frames(n=int(job.get("frames", 120))))
