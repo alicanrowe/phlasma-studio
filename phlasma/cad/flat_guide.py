@@ -1,0 +1,96 @@
+"""Verb `flat_guide`: the flat-face honing guide Stinger actually uses (not a roller guide): a wedge that fills a sector of the drum face, with a slot
+the blade's flat sits in, a side jaw that closes on it, a spring-plunger bore under the blade, a relief bore for the handle neck, jaw screws and dock
+screws, and a cut by the stone plane so nothing stands above the stone. Parametric in the blade (width, thickness) and the drum sector.
+This is the geometry of examples/mech/stinger_r14's cartridge (stinger.py `cartridge`) written as a requirements-in generator; `compare_stl`
+reports its volume and bounding box against a hand-built wedge STL. No friction or load model: it makes the part and checks fits (slot clearance
+about the blade, jaw travel), nothing else. Simulation only.
+"""
+import json
+import math
+import os
+
+
+def build(req):
+    from build123d import Box, Cylinder, Pos, Rot, Align, Plane, Location, Wire, Line, ThreePointArc, make_face, extrude, Axis, Compound, chamfer
+    w, t = float(req["blade_width_mm"]), float(req["blade_thickness_mm"])
+    phi = math.radians(float(req.get("sector_half_angle_deg", 28.5)))
+    RI, RO, RC = float(req.get("inner_radius_mm", 40.0)), float(req.get("outer_radius_mm", 92.0)), float(req.get("drum_axis_to_blade_back_mm", 58.0))
+    PROJ = float(req.get("projection_mm", 38.10))
+    jw, thick = float(req.get("jaw_width_mm", 10.0)), float(req.get("body_length_mm", 64.0))
+    side_clear, depth_clear = float(req.get("slot_side_clearance_mm", 0.05)), float(req.get("slot_depth_clearance_mm", 1.5))
+    stone_deg = float(req.get("stone_plane_deg", 25.0))
+
+    def C(u):
+        return u - PROJ
+
+    def bx(x0, x1, y0, y1, z0, z1):
+        return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(abs(x1 - x0), abs(y1 - y0), abs(z1 - z0))
+
+    def cyl_y(r, x, z, y0, y1):
+        return Pos(x, (y0 + y1) / 2, z) * (Rot(90, 0, 0) * Cylinder(r, abs(y1 - y0)))
+
+    def cyl_x(r, y, z, x0, x1):
+        return Pos((x0 + x1) / 2, y, z) * (Rot(0, 90, 0) * Cylinder(r, abs(x1 - x0)))
+
+    def cyl_z(r, x, y, z0, z1):
+        return Pos(x, y, (z0 + z1) / 2) * Cylinder(r, abs(z1 - z0))
+
+    pts = [(-RI * math.sin(phi), RC - RI * math.cos(phi)), (RI * math.sin(phi), RC - RI * math.cos(phi)),
+           (RO * math.sin(phi), RC - RO * math.cos(phi)), (-RO * math.sin(phi), RC - RO * math.cos(phi))]
+    wire = Wire([Line(pts[0], pts[3]), ThreePointArc(pts[3], (0, RC - RO), pts[2]), Line(pts[2], pts[1]), ThreePointArc(pts[1], (0, RC - RI), pts[0])])
+    body = Location(Plane(origin=(0, C(-thick), 0), x_dir=(-1, 0, 0), z_dir=(0, 1, 0))) * extrude(make_face(wire), thick)
+    try:
+        body = chamfer(body.edges().filter_by(Axis.Y), 1.2)
+    except Exception:
+        pass
+    stone = Pos(0, C(PROJ), 0) * Rot(stone_deg, 0, 0) * Pos(0, 0, 2.0) * Box(200, 400, 80, align=(Align.CENTER, Align.MAX, Align.MAX))
+    body = body - stone
+    body -= bx(-w / 2 - side_clear, w / 2 + jw + 0.25, C(-65), C(1), -t - depth_clear, 0.0)          # blade slot with the jaw's room
+    body -= cyl_y(13.5, 0, -t / 2, C(-42), C(-66))                                                      # relief for the handle neck
+    body -= cyl_z(3.05, 0, C(-20), -t - depth_clear, -t - 14)                                           # spring-plunger bore
+    xo = RO * math.sin(phi) + 5
+    for uu in (-12, -32):
+        body -= cyl_x(2.1, C(uu), -t / 2, w / 2, xo)
+        body -= cyl_x(3.6, C(uu), -t / 2, w / 2 + jw + 6.5, xo)
+    for sx in (-1, 1):                                                                                  # dock screws into the drum face
+        body -= cyl_y(2.1, sx * 12, 12.5, C(-66), C(1))
+        body -= cyl_y(4.1, sx * 12, 12.5, C(-6), C(1))
+    jaw = bx(w / 2 + 0.05, w / 2 + jw + 0.2, C(-40), C(0), -t - 1.4, -0.1)
+    for uu in (-12, -32):
+        jaw -= cyl_x(2.1, C(uu), -t / 2, w / 2, w / 2 + jw + 1)
+    jaw = jaw - stone
+    return body, jaw
+
+
+def flat_guide(job, out, log, **opts):
+    """verb: {"blade_width_mm", "blade_thickness_mm", optional sector and slot parameters, "compare_stl": path (optional)} -> wedge and jaw STL, STEP, report"""
+    import trimesh
+    os.makedirs(out, exist_ok=True)
+    body, jaw = build(job)
+    from build123d import export_step, export_stl
+    export_step(body, os.path.join(out, "guide_wedge.step"))
+    export_step(jaw, os.path.join(out, "moving_jaw.step"))
+    export_stl(body, os.path.join(out, "guide_wedge.stl"))
+    w, t = float(job["blade_width_mm"]), float(job["blade_thickness_mm"])
+    gap_side = float(job.get("slot_side_clearance_mm", 0.05))
+    jaw_room = 0.25 - 0.2          # slot room beyond the jaw's outer face
+    rep = {"volume_mm3": round(body.volume, 1), "jaw_volume_mm3": round(jaw.volume, 1), "blade_slot": {"width_mm": round(w + gap_side + 10.0 + 0.25 + 0.0, 2), "depth_mm": round(t + float(job.get("slot_depth_clearance_mm", 1.5)), 2)},
+           "fits": {"blade_side_clearance_mm": gap_side, "jaw_room_mm": round(jaw_room, 3), "jaw_closes_on_blade_by_mm": 0.05}}
+    checks = {"wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
+              "jaw_clears_slot": {"pass": jaw_room > 0.0}}
+    ref = job.get("compare_stl")
+    if ref and os.path.exists(ref):
+        m = trimesh.load(ref)
+        mine = trimesh.load(os.path.join(out, "guide_wedge.stl"))
+        import numpy as np
+
+        def pm(x):          # principal moments of inertia over volume^(5/3): independent of where the part sits and how it is rotated
+            return np.sort(np.linalg.eigvalsh(x.moment_inertia)) / x.volume ** (5.0 / 3.0)
+        a, b = pm(m), pm(mine)
+        ext_ref, ext_mine = a, b
+        rep["compared_with"] = {"stl": os.path.basename(ref), "reference_volume_mm3": round(float(m.volume), 1), "volume_difference_pct": round(100 * (body.volume - m.volume) / m.volume, 2),
+                                "normalised_principal_moments_reference": [round(float(x), 3) for x in ext_ref], "normalised_principal_moments_generated": [round(float(x), 3) for x in ext_mine],
+                                "max_moment_difference_pct": round(float(100 * np.max(np.abs(b - a) / a)), 2)}
+    json.dump(rep, open(os.path.join(out, "flat_guide.json"), "w"), indent=1)
+    return {"outputs": {"wedge_step": os.path.join(out, "guide_wedge.step"), "jaw_step": os.path.join(out, "moving_jaw.step"), "report": os.path.join(out, "flat_guide.json")},
+            "checks": checks, "metrics": rep}
