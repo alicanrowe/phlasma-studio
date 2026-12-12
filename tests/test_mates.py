@@ -303,3 +303,17 @@ def test_power_screw_closed_forms():
     assert F.power_screw_torque(100.0, 2.0, 7.0, 0.1) > F.power_screw_torque(100.0, 2.0, 7.0, 0.0)
     assert F.power_screw_self_locks(2.0, 7.0, 0.15) and not F.power_screw_self_locks(8.0, 7.0, 0.05)
     assert F.power_screw_torque(100.0, 2.0, 7.0, 0.15, raising=False) > 0          # self-locking: still needs torque to lower
+
+
+def test_vendor_data_is_self_consistent():
+    from phlasma.cad import vendor as V, friction as F
+    w = V.NMRV030_40
+    # the worm's pitch diameter derived from the catalogue's lead angle and module gives the frame's 30 mm centre distance
+    assert (V.worm_pitch_diameter_mm() + 40 * w["axial_module_mm"]) / 2 == pytest.approx(w["centre_distance_mm"], abs=0.3)
+    # the catalogue's dynamic efficiency implies a believable bronze-on-steel friction coefficient through the textbook formula
+    lo = F.worm_efficiency(w["lead_angle_deg"], 0.04)
+    assert lo == pytest.approx(w["dynamic_efficiency_1400rpm"], abs=0.02)
+    assert V.trapezoidal_pitch_diameter_mm(8.0, 2.0) == 7.0
+    assert V.pullout_nm("17HS19-2004S1", 100, 2.2) == pytest.approx(0.412)
+    assert V.pullout_nm("17HS19-2004S1", 1500, 2.2) == 0.0                       # past the vendor chart
+    assert V.pullout_nm("17HS19-2004S1", 100, 1.1) == pytest.approx(0.206)        # scaled by current
