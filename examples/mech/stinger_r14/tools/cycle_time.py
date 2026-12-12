@@ -12,6 +12,9 @@ a = ap.parse_args()
 WIDTHS = [6.35, 9.525, 12.7, 15.875, 19.05, 25.4]
 LC = 2.0                      # mm of bevel in contact, assumed (the 0.4 mm micro bevel stage is far smaller)
 STROKE_S = 140 / 60 + 0.3     # 140 mm at 60 mm/s (F3600) + 0.3 s turn-around and the X scrub move
+X_MM_S = 30.0                  # every X move is fed at F1800 (30 mm/s): the 17HS19 chart on the 2 mm screw ends at 40 mm/s
+BACK_X_S = 10 * 2 * 100 / X_MM_S   # back pass: 10 strokes, +/-50 mm scrub each way (plan row "back")
+SHIFT_X_S = 6 * 86 / X_MM_S        # stone-to-stone shifts per chamber (about 6 of 86 mm)
 PLAN = {"1,000": (40, 30.0, 40.0), "3,000": (30, 30.0, 8.0), "10,000 micro": (16, 12.5, 2.0)}   # strokes, force N, depth to remove um
 GRIT_RATE = {"1,000": 1.0, "3,000": 0.35, "10,000 micro": 0.12}       # relative removal per stroke (assumed, finer stone cuts less)
 rates = [a.um_per_stroke_ref] if a.um_per_stroke_ref else [0.05, 0.2, 1.0]
@@ -29,5 +32,6 @@ for r in rates:
             cells.append(f"{per:6.2f} um/str -> {need_n:5.0f} str")
         print(f"{w/25.4:6.3f} | " + " | ".join(f"{c:>22}" for c in cells) + f" | {tot_s/60:6.1f} min")
         out[f"{r}|{w}"] = round(tot_s / 60, 1)
+    print(f"  X moves at {X_MM_S:.0f} mm/s add about {BACK_X_S + SHIFT_X_S:.0f} s per chisel ({BACK_X_S:.0f} s back-pass scrub + {SHIFT_X_S:.0f} s stone shifts), not included in the minutes above")
     print(f"  plan has {sum(n for n,_,_ in PLAN.values())} strokes = {sum(n for n,_,_ in PLAN.values())*STROKE_S/60:.1f} min of strokes per chisel")
 json.dump(out, open("cycle_time_result.json", "w"), indent=1)
