@@ -67,9 +67,23 @@ def check_drive(mech, spec, shared_loads=None, n=6):
         roll = float(tr.get("rolling_mu", 0.0)) * mass * 9.80665
         alpha = float(spec["profile"]["accel"]) / 1000.0 / r_m
         for extra in tr.get("extra_force_n", [0.0]):
-            need[f"extra_{extra}N"] = [(abs(r["inertial"]) + roll + float(extra)) * r_m + j_rot * alpha for r in rows]
+            eta = float(tr.get("efficiency", 1.0))      # synchronous belt drive efficiency, worst end of the published 96 to 98 %
+            need[f"extra_{extra}N"] = [(abs(r["inertial"]) + roll + float(extra)) * r_m / eta + j_rot * alpha for r in rows]
     else:
         raise ValueError(f"unknown transmission {kind!r}")
+    maint = []
+    if kind == "screw" and tr.get("mu_dry"):          # the margin above is for the lubricated pair; what if the nut runs dry?
+        dry = float(max(tr["mu_dry"]))
+        dry_need = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, dry, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
+        chart_end0 = V.PULLOUT[motor]["points_rpm_ncm"][-1][0]
+        av0 = [V.pullout_nm(motor, sp, cur) for sp in rpm]
+        dm = round(min((a / r if r > 1e-12 else float("inf")) for r, a in zip(dry_need, av0)), 2) if max(rpm) <= chart_end0 else 0.0
+        if dm < float(spec.get("margin", 1.5)):
+            maint.append({"item": f"{spec.get('name', j)}: keep the screw and nut lubricated ({tr.get('lubricant', 'machine oil')})",
+                          "why": f"the margin above assumes a lubricated pair (mu {min(tr['mu']):.2f} to {max(tr['mu']):.2f}); with a dry nut (mu up to {dry:.2f}) it falls to {dm}x, below the required {spec.get('margin', 1.5)}x",
+                          "interval": tr.get("lube_interval", "not set: pick one from the screw and nut maker's data and put it in the manifest"), "margin_if_neglected": dm})
+    for x in spec.get("maintenance", []):
+        maint.append(x)
     chart_end = V.PULLOUT[motor]["points_rpm_ncm"][-1][0]
     top = max(rpm)
     avail = [V.pullout_nm(motor, s, cur) for s in rpm]
@@ -82,7 +96,7 @@ def check_drive(mech, spec, shared_loads=None, n=6):
     need_m = float(spec.get("margin", 1.5))
     out = {"name": spec.get("name", j), "joint": j, "motor": motor, "run_current_a": cur, "motor_rpm_max": round(top, 1), "chart_ends_at_rpm": chart_end,
            "within_chart": inside, "joint_peak": res["peak_tau"], "required_nm_max": {k: round(max(v), 4) for k, v in need.items()},
-           "margins": margins, "margin": worst, "required_margin": need_m, "pass": bool(inside and worst >= need_m)}
+           "margins": margins, "margin": worst, "required_margin": need_m, "pass": bool(inside and worst >= need_m), "maintenance": maint}
     if not inside:
         out["note"] = (f"commanded motor speed {top:.0f} rpm is past the end of the vendor's chart ({chart_end} rpm): the vendor has not published torque there, "
                        f"so this does not verify")

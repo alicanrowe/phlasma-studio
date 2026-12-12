@@ -5,9 +5,12 @@
    "pitch": 2.13,
    "zcar": 1.59,
    "xstage_F1800": 5.22,
-   "ystage_stroke": 1.66,
+   "ystage_stroke": 1.59,
    "geneva_crank": 11.04
-  }
+  },
+  "maintenance_items": [
+   "zcar"
+  ]
  },
  "clamp": {
   "verified": true,

@@ -414,3 +414,4 @@ def test_name_hints_and_motion_hints():
     assert mates[0].get("candidate_revolute") and mates[0]["kind"] == "fixed"         # a candidate, not an assertion
     assert not mates[1].get("candidate_revolute")                                      # a screw is never an output
     assert mates[2]["kind"] == "prismatic" and mates[2]["axis"] == [0, 1, 0] and mates[2]["hint"].startswith("stated")
+

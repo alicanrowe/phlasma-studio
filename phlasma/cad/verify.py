@@ -336,7 +336,13 @@ def verify(job, out, log, **opts):
     v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
     r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
     from .explain import explain_record
-    open(os.path.join(out, "explain.md"), "w").write(explain_record(rec))
+    md = explain_record(rec)
+    items = [m for r in (json.load(open(os.path.join(work, "drives.json"))) if os.path.exists(os.path.join(work, "drives.json")) else []) for m in r.get("maintenance", [])]
+    if items:      # a margin that holds only while something is kept up is a requirement on the owner, so it is written down
+        md += "\n## Lubrication and maintenance this design depends on\n\n" + "\n".join(
+            f"- **{m['item']}.** {m['why']}. Interval: {m.get('interval', 'not set')}." for m in items) + "\n"
+        _dump(os.path.join(out, "maintenance.json"), items)
+    open(os.path.join(out, "explain.md"), "w").write(md)
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2)})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
