@@ -55,3 +55,11 @@ After seeing this result I added one reporting change (not run on this file befo
 Travel limits by sweeping to first contact on the three inferred revolutes: shoulder -109.4 to +109.4 degrees, elbow -180 to +18.8, wrist -180 to +18.8 (2.6 s). The README records no numeric limits for these joints, so there is nothing to compare them to; they say where the solids first touch, not where the designer meant the joint to stop.
 
 Summary of what is now known about joint kinds: on one real assembled arm, pin hinges with a pin through a bracket and a held pin are found without false positives; rotations without a pin (a turntable) and slides are not found. One arm is one sample.
+
+
+## Second held-out arm: SO-ARM102 follower (12 Dec 2026, evening)
+
+File: roboninecom/SO-ARM102, models/step/SO-ARM102_Follower.STEP (CERN-OHL-P-2.0, SolidWorks export, 220 parts, 34 MB), run once with the rules as they stood after the E0-ARM pass. Ground truth is the design itself: a five-joint arm plus a gripper, all revolute (servo horns).
+Result: 99 mates inferred, **all fixed, 0 revolutes asserted, so 0 of the 6 true revolutes found** (no false ones either); 5 pins flagged as candidates; 201 part instances reported as having no mate (screws and servo internals without a pin-in-hole or plane contact the rules read). 88 s for 220 parts.
+Why: here a revolute is a servo horn screwed to a link, so the rotation lies between a servo body and a horn that touch only through planes and screws; nothing in the geometry says which of those planar contacts rotates. This is the case the turntable on E0-ARM showed too (rotation about a face normal, no pin).
+What this means for the earlier claims: the pin-hinge rule works where a pin goes through a bracket (E0-ARM, 3 of 3) and does nothing for servo-driven revolutes (SO-ARM102, 0 of 6). Prismatic inference (the E0-ARM jaws on two guide rods) was **not implemented**: no unseen assembly with sliders was available, and a rule written from E0-ARM alone could not be tested on anything held out. `mate_overrides` remains the way to state those joints.
