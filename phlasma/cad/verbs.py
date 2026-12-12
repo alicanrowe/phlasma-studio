@@ -827,7 +827,9 @@ def mech_mates(job, out, log, **opts):
     joints, and sweeping every driven joint through its range puts every part where Mech.pose says (position and orientation).
     Catches a joint whose origin or axis is not what the model claims. Does not check mimic couplings (a Geneva, a gear): both models
     take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01,
-    "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver)}"""
+    "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver),
+    "loads": [{"part", "point": [x,y,z in part frame, mm], "force": [N] | "gravity_kg"}], "at": {joints}, "load_sweep": {"joint", "from", "to", "n", "at"},
+    "ratings": {"joint": N*m or N}, "margin": 1.5 (the holding torque or force each driven joint needs, by virtual work; fails where rating < margin x peak)}"""
     from . import mates as MT
     m = _load_mech(job, opts.get("set"))
     mob = MT.mobility_of_mech(m)
@@ -835,14 +837,35 @@ def mech_mates(job, out, log, **opts):
     tol_mm, tol_deg = float(job.get("tolerance_mm", 0.01)), float(job.get("tolerance_deg", 0.01))
     bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
     path = os.path.join(out, "mech_mates.json")
+    load_rows, load_check = [], None
+    if job.get("loads"):         # holding torque or force each driven joint must supply for these loads, from virtual work on the mate model
+        ls = job.get("load_sweep") or {}
+        rate = job.get("ratings", {})          # joint -> N*m (revolute) or N (prismatic) the actuator can hold
+        margin = float(job.get("margin", 1.5))
+        if ls:
+            vals = np.linspace(float(ls["from"]), float(ls["to"]), int(ls.get("n", 13)))
+            load_rows = MT.torque_sweep(m, ls["joint"], vals, job["loads"], ls.get("at"))
+        else:
+            load_rows = [{"value": None, "loads": MT.driver_loads(m, job.get("at"), job["loads"])}]
+        peak = {}
+        for r in load_rows:
+            for jn, val in (r["loads"] or {}).items():
+                if val is not None:
+                    peak[jn] = max(peak.get(jn, 0.0), abs(val))
+        short = {jn: {"peak": round(pk, 4), "rating": rate[jn], "margin": round(rate[jn] / pk, 2) if pk > 0 else None}
+                 for jn, pk in peak.items() if jn in rate and pk * margin > rate[jn]}
+        unreached = [r["value"] for r in load_rows if r["loads"] is None]
+        load_check = {"pass": not short and not unreached, "peak": {k: round(x, 4) for k, x in peak.items()}, "required_margin": margin,
+                      "short": short, "unreachable_poses": unreached}
     steps = []
     if job.get("step_at"):       # STEP assemblies with every part placed by the mate solver at these joint values
         steps = MT.export_step_at(m, job["step_at"], out)
     with open(path, "w") as f:
-        json.dump({"mobility": mob, "sweep": sw, "step_at": steps}, f, indent=1, default=float)
+        json.dump({"mobility": mob, "sweep": sw, "step_at": steps, "loads": load_rows}, f, indent=1, default=float)
     return {"outputs": {"report": path, **{f"step_{i}": r["path"] for i, r in enumerate(steps) if r["path"]}}, "checks": {"mobility": {"pass": bool(mob["ok"]), **{k: mob[k] for k in ("measured", "expected", "status")}},
             "pose_agreement": {"pass": not bad, "bad_joints": sorted(bad), "tolerance_mm": tol_mm, "tolerance_deg": tol_deg},
-            **({"step_poses": {"pass": all(r["path"] for r in steps), "poses": len(steps)}} if steps else {})},
+            **({"step_poses": {"pass": all(r["path"] for r in steps), "poses": len(steps)}} if steps else {}),
+            **({"holding_load": load_check} if load_check else {})},
             "metrics": {"joints_swept": len(sw), "worst_position_mm": max((v["worst_position_mm"] for v in sw.values()), default=0.0),
                         "worst_orientation_deg": max((v["worst_orientation_deg"] for v in sw.values()), default=0.0)}}
 
