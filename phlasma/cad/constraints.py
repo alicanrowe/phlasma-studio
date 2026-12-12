@@ -240,7 +240,7 @@ class Sketch:
                 break
         return v, r, iters
 
-    def solve(self, apply=True):
+    def solve(self, apply=True, quick=False):
         """Solve. Returns a report; with apply=True the sketch is updated to the solution (not when it fails).
         status: fully_constrained | under_constrained | over_constrained (redundant but consistent) | no_solution"""
         v0 = np.array(self.x, float)
@@ -252,6 +252,11 @@ class Sketch:
             rep.update(status="no_solution", culprit=self._first_offender(v0),
                        why="no zero-residual sketch found from the drawn start; the constraints conflict, or the drawing "
                            "is too far from the intended shape (this solver is local)")
+            return rep
+        if quick:       # a sweep step: only the positions matter, so skip the rank, redundancy and free-variable analysis
+            rep.update(status="solved", moved=float(np.max(np.abs(v - v0))) if len(v) else 0.0)
+            if apply:
+                self.x = [float(a) for a in v]
             return rep
         J = self._jac(v)
         sv = np.linalg.svd(J, compute_uv=False) if J.size else np.array([])

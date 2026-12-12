@@ -235,7 +235,7 @@ class Assembly(Sketch):
         x0 = list(self.x)
         for val in values_deg:
             self.drv[driver] = math.radians(val)
-            rep = Sketch.solve(self)
+            rep = Sketch.solve(self, quick=True)
             ok = rep["status"] != "no_solution"
             row = {"value": float(val), "ok": ok}
             if ok:
@@ -304,7 +304,9 @@ def from_mech(mech, q=None):
         gp, gc = group_of[j.parent], group_of[j.child]
         for body in (gp, gc):
             Mi = np.linalg.inv(W[body])
-            a.axis(body, name, Mi[:3, :3] @ p_w + Mi[:3, 3], Mi[:3, :3] @ ax_w)
+            # a prismatic child sits `value` along the axis from the zero-value frame F; put its axis point there so the slide is the value
+            pb = p_w + (float(v[name]) * ax_w if (body == gc and j.kind == "prismatic") else 0.0)
+            a.axis(body, name, Mi[:3, :3] @ pb + Mi[:3, 3], Mi[:3, :3] @ ax_w)
         if j.kind in ("revolute", "continuous"):
             a.revolute(gc, name, gp, name, name=name)
             drivers[name] = (a.angle_about(gc, name, gp, name, float(v[name]), name=f"drive:{name}", at_build=True), "angle")
@@ -336,14 +338,21 @@ def verify_against_mech(mech, qs):
         vals = mech.values(q)
         tgt = {d: (math.radians(vals[name]) if kind == "angle" else float(vals[name])) for name, (d, kind) in drivers.items()}
         cur = dict(a.drv)
-        steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in drivers.values()] + [0.0]))))
-        rep = {"status": "fully_constrained", "residual": 0.0}
-        for i in range(1, steps + 1):
-            for d in tgt:
-                a.drv[d] = cur[d] + (tgt[d] - cur[d]) * i / steps
-            rep = Sketch.solve(a)
-            if rep["status"] == "no_solution":
+        free = [(d, k) for name, (d, k) in drivers.items() if mech.joints[name].mimic is None]    # followers move in lockstep, they do not set the step
+        steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in free] + [0.0]))))
+        x0 = list(a.x)
+        for attempt in range(5):
+            a.x = list(x0)
+            rep = {"status": "fully_constrained", "residual": 0.0}
+            for i in range(1, steps + 1):
+                for d in tgt:
+                    a.drv[d] = cur[d] + (tgt[d] - cur[d]) * i / steps
+                rep = Sketch.solve(a, quick=True)
+                if rep["status"] == "no_solution":
+                    break
+            if rep["status"] != "no_solution":
                 break
+            steps *= 2      # a follower (a 40:1 worm, a Geneva) moved too far in one step: halve the step and walk again from the same pose
         row = {"q": q, "status": rep["status"], "residual": rep["residual"]}
         if rep["status"] != "no_solution":
             perr = rerr = 0.0
