@@ -427,3 +427,22 @@ def test_flat_guide_builds_and_scales_with_blade_width(tmp_path):
         vols.append(r["metrics"]["volume_mm3"])
     assert vols[1] < vols[0]            # a wider blade takes a wider slot out of the same wedge
     assert 150000 < vols[0] < 185000    # the sector body is about 170 cm3 before the slot, as in the hand-built r14 wedges (168 to 175 cm3)
+
+
+def test_verify_cache_replays_unchanged_stages_and_misses_on_a_change(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import verify as V
+    _hinge_step(str(tmp_path / "h.step"))
+    man = {"name": "hinge", "revision": "r1", "step": "h.step", "cache_dir": str(tmp_path / "cache"), "_dir": str(tmp_path), "stages": {"clash": {"n": 5}}}
+    nop = lambda *a, **k: None
+    V.verify(dict(man), str(tmp_path / "o1"), nop)
+    r2 = V.verify(dict(man), str(tmp_path / "o2"), nop)
+    t2 = json.load(open(tmp_path / "o2" / "verify_timing.json"))
+    assert t2["from_cache"] == ["clash"] and r2["checks"]["sealed_and_accepted"]["pass"]
+    man["stages"] = {"clash": {"n": 7}}                           # a changed stage config must miss
+    V.verify(dict(man), str(tmp_path / "o3"), nop)
+    assert json.load(open(tmp_path / "o3" / "verify_timing.json"))["from_cache"] == []
+    V.verify(dict(man, no_cache=True), str(tmp_path / "o4"), nop)
+    assert json.load(open(tmp_path / "o4" / "verify_timing.json"))["from_cache"] == []
