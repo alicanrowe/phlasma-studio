@@ -1,0 +1,37 @@
+{
+ "stinger_r14": {
+  "all_rows_verified": true,
+  "drive_margins": {
+   "pitch": 2.13,
+   "zcar": 1.66,
+   "xstage_F1800": 5.28,
+   "ystage_stroke": 1.66,
+   "geneva_crank": 11.04
+  }
+ },
+ "clamp": {
+  "verified": true,
+  "screw": "M6",
+  "a_mm": 23.5,
+  "t_mm": 12.5,
+  "mass_kg": 0.261
+ },
+ "honing_guide": {
+  "verified": true,
+  "max_abs_error_deg": 0.59,
+  "max_difference_to_published_deg": 0.0
+ },
+ "xy_stage": {
+  "verified": true,
+  "x": [
+   "17HS19-2004S1",
+   8.0,
+   6.5
+  ],
+  "y": [
+   "17HS19-2004S1",
+   8.0,
+   6.2
+  ]
+ }
+}

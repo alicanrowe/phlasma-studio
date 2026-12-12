@@ -34,11 +34,15 @@ def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=Non
 def _apply_clash_cfg(mech, cfg):
     """the clash stage's declarations on a mechanism: fits {shaft, bore, lo, hi, axis, why}, function rows (see _declare_function), allow {a, b, max_mm3, why}"""
     for fs in cfg.get("fits", []):
-        mech.fits.append({"shaft": fs["shaft"], "bore": fs["bore"], "lo": float(fs["lo"]), "hi": float(fs["hi"]), "axis": int(fs.get("axis", 2)), "why": fs.get("why", "")})
+        mech.fits.append({"shaft": fs["shaft"], "bore": fs["bore"], "lo": float(fs["lo"]), "hi": float(fs["hi"]), "axis": int(fs.get("axis", 2)), "nearest": bool(fs.get("nearest", False)), "why": fs.get("why", "")})
     for fn in cfg.get("function", []):
         _declare_function(mech, fn)
     for al in cfg.get("allow", []):
-        mech.allow(al["a"], al["b"], float(al.get("max_mm3", 0.0)), al.get("why", ""))
+        mv = al.get("max_mm3", 0.0)
+        if isinstance(mv, str):                 # an expression of the design's names, e.g. "ring * a * 1.1"
+            from .design import _num
+            mv = _num(mv, getattr(mech, "_design_names", {}))
+        mech.allow(al["a"], al["b"], float(mv), al.get("why", ""))
 
 
 def _declare_function(mech, spec):
