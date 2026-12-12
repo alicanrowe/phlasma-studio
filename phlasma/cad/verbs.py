@@ -703,6 +703,41 @@ def part_from_sketch(job, out, log, **opts):
     return {"outputs": {"step": step, "stl": stl}, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
 
 
+def feature_tree(job, out, log, **opts):
+    """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
+    parameters, every reference by name. Checks: every sketch fully constrained, every add adds material and every cut removes some,
+    closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
+    rebuilt per row and every row must succeed. Writes STEP, STL and history.json."""
+    from . import features as FT
+    if "features" not in job:
+        raise BadJob("feature_tree: job needs a 'features' list")
+    res = FT.build(job, opts.get("params"))
+    hist_path = os.path.join(out, "history.json")
+    with open(hist_path, "w") as f:
+        json.dump({"params": res["params"], "ok": res["ok"], "error": res["error"], "history": res["history"]}, f, indent=1, default=float)
+    outputs = {"history": hist_path}
+    checks = {"history": {"pass": res["ok"], "error": res["error"], "features": len(res["history"])}}
+    metrics = {}
+    if res["ok"]:
+        from build123d import export_step, export_stl
+        name = job.get("name", "part")
+        step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
+        export_step(res["solid"], step)
+        export_stl(res["solid"], stl)
+        outputs.update(step=step, stl=stl)
+        bb = res["solid"].bounding_box().size
+        metrics = {"volume_mm3": round(res["solid"].volume, 3), "bbox_mm": [round(bb.X, 3), round(bb.Y, 3), round(bb.Z, 3)]}
+    if job.get("table"):
+        rows = FT.rebuild(job, job["table"])
+        tp = os.path.join(out, "table.json")
+        with open(tp, "w") as f:
+            json.dump(rows, f, indent=1, default=float)
+        outputs["table"] = tp
+        bad = [i for i, r in enumerate(rows) if not r["ok"]]
+        checks["table"] = {"pass": not bad, "bad_rows": bad, "rows": len(rows)}
+    return {"outputs": outputs, "checks": checks, "metrics": metrics}
+
+
 def sketch_table(job, out, log, **opts):
     """design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row,
     whether it solves, its dof, and, from job["profile"], the part area, thinnest web and any geometry error (a hole outside the outline, a self-crossing outline). Fails on any infeasible or under-constrained
@@ -762,4 +797,4 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
-VERBS = {"mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
