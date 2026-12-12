@@ -172,6 +172,10 @@ def trimmed(pitch, mode, k, cal):
 
 # Stage X limits per pose, from the clash sweep (12 Dec): at the back pose the felt on the stage runs into chisel 0 for X below about -70,
 # so back moves are held to X >= -65 (the plan scrubs +/-50 about 0, so it never gets near it). Every other pose is clear over the full +/-111.
+# X axis: 2 mm lead screw, 17HS19-2004S1 speed chart ends at 1,200 rpm = 40 mm/s. Any move that changes X is fed at F1800 (30 mm/s, 900 rpm) so the
+# X component stays inside the chart whatever the Y part of the vector is. Pure Y moves and the honing strokes (Y, belt) keep their own rates.
+X_FEED = 1800
+
 POSE_X_LIMITS = {"back": (-65.0, 111.0)}
 
 
@@ -190,13 +194,13 @@ def chamber(k, cal, dry):
         p = trimmed(p, mode, k, cal)
         gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); trim_pitch(p, cal, dry)
         if mode == "back":
-            gcode(f"G1 X0 Y{ty:.2f} F3000", dry)
+            gcode(f"G1 X0 Y{ty:.2f} F{X_FEED}", dry)
             press_to(f, dry)
             for j in range(n):
-                gcode(f"G1 X{x_ok(mode, xs)} F3600", dry); gcode(f"G1 X{x_ok(mode, -xs)} F3600", dry)
+                gcode(f"G1 X{x_ok(mode, xs)} F{X_FEED}", dry); gcode(f"G1 X{x_ok(mode, -xs)} F{X_FEED}", dry)
         else:
             sx = [86.0, 0.0, -86.0][stone]
-            gcode(f"G1 X{sx} Y{ty:.2f} F3000", dry)
+            gcode(f"G1 X{sx} Y{ty:.2f} F{X_FEED}", dry)
             press_to(f, dry)
             gcode(f"HONE_STROKES STONE={stone} N={n} FORCE={f} XSCRUB={xs}", dry)
         log["steps"].append(dict(stone=stone, mode=mode, n=n, force=f))
@@ -209,7 +213,7 @@ def chamber(k, cal, dry):
         log["rehone"] = True
     # camellia: felt on the bridge front, one pass under it at the back pose height
     p, tz, *_ , ty = POSES["back"]
-    gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); gcode(f"G1 X{x_ok('back', 100.0)} Y{ty:.2f} F3000", dry)
+    gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); gcode(f"G1 X{x_ok('back', 100.0)} Y{ty:.2f} F{X_FEED}", dry)
     gcode(f"G1 Z{tz - 2:.2f} F300", dry); gcode(f"G1 X{x_ok('back', 60.0)} F1200", dry); gcode("SAFE_HEIGHT", dry)
     return log
 
@@ -223,14 +227,14 @@ def flatten(cal, dry):
         gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); trim_pitch(p, cal, dry)
         zs = []
         for dy in (-70, -35, 0, 35, 70):
-            gcode(f"G1 X{sx} Y{ty + dy:.2f} F3000", dry)
+            gcode(f"G1 X{sx} Y{ty + dy:.2f} F{X_FEED}", dry)
             zs.append(press_to(2.0, dry)); gcode("G91\nG1 Z3 F300\nG90", dry)
         dish = (zs[0] + zs[-1]) / 2 - min(zs[1:4]) if not dry else 0.0
         report[stone] = dict(touch_z=zs, dish_mm=round(dish, 3))
         if dish > DISH_LIMIT or dry:
             fp, ftz, _, _, fy = POSES["flatten"]
             gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={fp}", dry); trim_pitch(fp, cal, dry)
-            gcode(f"G1 X{sx} Y{fy + 35:.2f} F3000", dry)
+            gcode(f"G1 X{sx} Y{fy + 35:.2f} F{X_FEED}", dry)
             for j in range(30):
                 press_to(40.0, dry)                  # 40 N keeps 2 x spare torque on the stroke motor
                 gcode(f"G1 Y{fy - 35:.2f} F1800", dry)            # loaded pull stroke
