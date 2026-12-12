@@ -19,3 +19,7 @@ Cost effect of the safe path (Pi 4 4 GB host + Pi 4 2 GB node): about +$85 over 
 
 ## Pi 4 camera-node box (alternate, built 12 Dec)
 `print/camera_node_box_pi4.stl`, 93 x 64 x 26 mm (the Zero box is 69 x 34 x 16). Select it in the CAD with `STINGER_NODE=pi4` (render-farm `stinger_real.pi4_node`). Clash sweep in 5 poses (inspect, hone, back, lift, flatten) at X = -111, 0, +111: **the box adds no clash.** Three clashes show at X = -111 with the Zero box too, so they are not caused by it: bed plate against the suction tube (80 to 190 mm3; the tube is flexible and drawn at a fixed length in CAD) and, in the back pose only, chisel 0 against the felt (976 mm3). Those poses at the X end are not in the run plan; the 38 pose sweep of 11 Dec uses X = 0 only for these states. Not checked: wire routing inside the larger box, and the extra 30 g on the bracket.
+
+## Recheck 12 Dec (afternoon, search snippets, undated retailer pages)
+- HQ camera (IMX477): Micro Center lists it in store (Chicago 5, Brentwood 1), the only US source seen in stock; Waveshare US $79.99 out of stock; Newegg Arducam/KEHIPI boards out of stock. Confirm at microcenter.com before ordering; price runs above the $50 launch price.
+- Zero 2 W: still no US bare-board stock found. In stock abroad: Rapid Online (UK, GBP 13.80 ex VAT), Galaxus (EU). Fallback stays the Pi 4 2GB alternate node box (print/camera_node_box_pi4.stl).
