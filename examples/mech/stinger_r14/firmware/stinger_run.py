@@ -136,19 +136,29 @@ def cover(state):
     urllib.request.urlopen(f"{base}/cover?state={state}", timeout=10).read()
 
 
+def ring(on):
+    """ring light: on the camera node (CAMERA=http, powered from its own 5 V buck, 50 % brightness) or the Klipper RING macro otherwise."""
+    import os, urllib.request
+    if os.environ.get("CAMERA", "http") == "http":
+        base = os.environ.get("CAMERA_URL", "http://stinger-cam.local:8080/still.jpg").rsplit("/", 1)[0]
+        urllib.request.urlopen(f"{base}/ring?on={int(on)}", timeout=10).read()
+    else:
+        gcode(f"RING ON={int(on)}")
+
+
 def edge_check(dry):
     """ring light on, picture of the edge from 155 mm at 35 deg. A sharp edge returns no light at this angle;
     flats and rounding glint. Returns bright pixels per mm along the edge line."""
     if dry:
         return 0
     import numpy as np
-    gcode("RING ON=1")
+    ring(True)
     cover("open")
     try:
         img = grab_gray()
     finally:
         cover("closed")                              # never leave the window open to the next spray
-        gcode("RING ON=0")
+        ring(False)
     h, w = img.shape
     band = img[int(h * 0.45):int(h * 0.55), int(w * 0.2):int(w * 0.8)]       # edge sits on this band after CALIBRATION step 7
     bright = (band > band.mean() + 4 * band.std()).sum(axis=0)
