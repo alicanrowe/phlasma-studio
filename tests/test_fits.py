@@ -48,3 +48,13 @@ def test_bearing_life_and_bolted_joint_closed_forms():
     # too little torque separates under the working load and slips under the shear
     weak = LC.bolted_joint({**spec, "torque_nm": 3.0, "tightening_scatter": 1.0})
     assert not weak["rows"]["separation"]["pass"] and not weak["rows"]["slip"]["pass"]
+
+
+def test_thread_fundamental_deviation_matches_iso965_table():
+    from phlasma.cad.fits import thread
+    # ISO 965-1:1998 table 1 values (um): P 1.5 g -32, f -45, e -67; P 1 g -26; P 1.25 g -28
+    assert thread(10, 1.5, "g")["es_mm"] == pytest.approx(-0.032)
+    assert thread(10, 1.5, "f")["es_mm"] == pytest.approx(-0.045)
+    assert thread(10, 1.5, "e")["es_mm"] == pytest.approx(-0.067)
+    assert thread(8, 1.25, "g")["es_mm"] == pytest.approx(-0.028)
+    assert thread(6, 1.0, "h")["es_mm"] == 0.0
