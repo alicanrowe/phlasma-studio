@@ -1,0 +1,272 @@
+{
+ "name": "Stinger r14 with a 1.5 in chisel: cheapest change that restores pitch and Y stroke to 1.5x",
+ "manifest": "stinger_r14_1p5in.verify.json",
+ "watch": [
+  "pitch",
+  "zcar",
+  "ystage_stroke"
+ ],
+ "target": {
+  "pitch": 1.5,
+  "ystage_stroke": 1.5,
+  "zcar": 1.5
+ },
+ "max_changes": 3,
+ "want": 4,
+ "max_evaluations": 30,
+ "_doc": "Costs are estimates; the search orders by them. Nothing here is designed or tested. The hone-force scaling behind the failing baseline is itself an assumption (see stinger_1p5in.what_if.json).",
+ "groups": [
+  {
+   "name": "counterweight",
+   "options": [
+    {
+     "name": "2.5 kg counterweight 100 mm behind the trunnion",
+     "cost": 6,
+     "cost_note": "2.5 kg of steel plate or bar, est. $6; Z carriage margin falls to 1.51, barely above its 1.5 requirement",
+     "patches": [
+      {
+       "path": "loads",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "force": [
+         0.0,
+         0.0,
+         -24.517
+        ]
+       }
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 2.5,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 2.5,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "name": "4 kg counterweight 100 mm behind the trunnion",
+     "cost": 9,
+     "cost_note": "4 kg steel, est. $9",
+     "patches": [
+      {
+       "path": "loads",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "force": [
+         0.0,
+         0.0,
+         -39.227
+        ]
+       }
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 4.0,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 4.0,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "lighter assembly",
+   "options": [
+    {
+     "name": "pitching assembly 12 kg (from 15.27)",
+     "cost": 25,
+     "cost_note": "redesign and reprint, est. 3 h at a nominal $8/h",
+     "patches": [
+      {
+       "path": "loads[0].force[2]",
+       "op": "mul",
+       "value": 0.7858546168958743
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped[0].mass_kg",
+       "op": "set",
+       "value": 12.0
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped[0].mass_kg",
+       "op": "set",
+       "value": 12.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "motor current",
+   "options": [
+    {
+     "name": "pitch motor current 2.0 A",
+     "cost": 0,
+     "cost_note": "driver setting; heats the motor (winding row is re-checked); chart scaled linearly (assumption)",
+     "patches": [
+      {
+       "path": "stages.drives[name=pitch].motor.current_a",
+       "op": "set",
+       "value": 2.0
+      },
+      {
+       "path": "stages.thermal[name=pitch motor 23HS30 winding at 1.5 A].current_a",
+       "op": "set",
+       "value": 2.0
+      }
+     ],
+     "assumed": true
+    }
+   ]
+  },
+  {
+   "name": "Y stroke motor current",
+   "options": [
+    {
+     "name": "Y motor current 2.0 A",
+     "cost": 0,
+     "assumed": true,
+     "cost_note": "chart scaled linearly with current (assumption); 17HS19 rated 2.0 A, check heating",
+     "patches": [
+      {
+       "path": "stages.drives[name=ystage_stroke].motor.current_a",
+       "op": "set",
+       "value": 2.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Y stroke pulley",
+   "options": [
+    {
+     "name": "Y pulley 16T (32 mm per rev, from 40)",
+     "cost": 8,
+     "cost_note": "a 16 tooth GT2 pulley, est. $8; belt wrap and tension to re-check",
+     "patches": [
+      {
+       "path": "stages.drives[name=ystage_stroke].transmission.travel_per_rev_mm",
+       "op": "set",
+       "value": 32.0
+      }
+     ]
+    },
+    {
+     "name": "Y pulley 12T (24 mm per rev)",
+     "cost": 8,
+     "cost_note": "a 12 tooth GT2 pulley, est. $8; small pulley wears the belt faster",
+     "patches": [
+      {
+       "path": "stages.drives[name=ystage_stroke].transmission.travel_per_rev_mm",
+       "op": "set",
+       "value": 24.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Y stroke motor",
+   "options": [
+    {
+     "name": "Y motor 23HS30-2804S at 1.5 A",
+     "cost": 35,
+     "cost_note": "NEMA 23 motor est. $25 plus a new mount plate; not designed",
+     "patches": [
+      {
+       "path": "stages.drives[name=ystage_stroke].motor.name",
+       "op": "set",
+       "value": "23HS30-2804S"
+      },
+      {
+       "path": "stages.drives[name=ystage_stroke].motor.current_a",
+       "op": "set",
+       "value": 1.5
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

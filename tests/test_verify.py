@@ -473,3 +473,29 @@ def test_servo_pieces_are_grouped_into_one_actuator_each():
     g = SM.servo_groups(mates, labels)
     assert [len(x["parts"]) for x in g] == [3, 2]                      # two servos, three and two pieces
     assert g[0]["attached_to"] == ["link1"] and g[1]["attached_to"] == ["link1", "link2"]     # the screw is not an attachment
+
+
+def test_lasercut_kerf_tab_slot_and_grain_nest(tmp_path):
+    pytest.importorskip("shapely")
+    pytest.importorskip("ezdxf")
+    from phlasma.cad import lasercut as LC
+    from shapely.geometry import Polygon
+    sq = Polygon([(0, 0), (100, 0), (100, 100), (0, 100)])
+    assert LC.kerf_path(sq, 0.2).area == pytest.approx(100.2 ** 2)                    # mitred offset of a square by kerf/2 each side: (L + kerf)^2 exactly
+    ring = Polygon([(0, 0), (100, 0), (100, 100), (0, 100)], [[(40, 40), (60, 40), (60, 60), (40, 60)]])
+    assert LC.kerf_path(ring, 0.2).area == pytest.approx(100.2 ** 2 - 19.8 ** 2)       # the hole shrinks on the path
+    tw, tl, sw, sl = LC.tab_slot_sizes(3.0, 0.2, "slip")
+    assert (tl, sw) == (3.0, 3.1)
+    # four 100 mm squares fit a 210 x 210 sheet with 5 mm margin only if the gap is small; a fifth does not fit
+    job = {"sheet": {"w_mm": 215, "h_mm": 215, "margin_mm": 5.0, "grain": "x"}, "kerf_mm": 0.0, "gap_mm": 0.0,
+           "parts": [{"name": "sq", "qty": 4, "outline": [[0, 0], [100, 0], [100, 100], [0, 100]], "grain": "free"}]}
+    r = LC.cut_nest(job, str(tmp_path / "n"), lambda *a, **k: None)
+    assert r["checks"]["all_parts_placed"]["pass"] and r["checks"]["no_overlaps"]["pass"] and r["checks"]["inside_sheet"]["pass"]
+    assert r["metrics"]["utilisation"] == pytest.approx(40000 / 215 ** 2, rel=1e-3)
+    job["parts"][0]["qty"] = 5
+    assert not LC.cut_nest(job, str(tmp_path / "n2"), lambda *a, **k: None)["checks"]["all_parts_placed"]["pass"]
+    # grain: a 150 x 40 strip that must lie along an x grain cannot be turned 90 degrees into a 100 mm tall sheet
+    job2 = {"sheet": {"w_mm": 200, "h_mm": 60, "margin_mm": 5.0, "grain": "x"}, "kerf_mm": 0.0, "gap_mm": 1.0,
+            "parts": [{"name": "a", "qty": 1, "outline": [[0, 0], [150, 0], [150, 40], [0, 40]], "grain": "along"}, {"name": "b", "qty": 1, "outline": [[0, 0], [150, 0], [150, 40], [0, 40]], "grain": "across"}]}
+    r2 = LC.cut_nest(job2, str(tmp_path / "n3"), lambda *a, **k: None)
+    assert r2["checks"]["grain_respected"]["pass"] and r2["checks"]["all_parts_placed"]["pass"] is False      # b needs 90 degrees: 150 mm tall does not fit 60 mm
