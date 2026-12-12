@@ -242,6 +242,24 @@ def verify(job, out, log, **opts):
             _row(rows, f"{r['name']}: worst slack {r['worst_slack_mm']:.3f} mm over {len(r['planes'])} keep-out planes", f"Does the part stay on the allowed side of every declared plane?", r["pass"], "work/halfplane.json (this run)",
                  "every mesh vertex of the built part against each plane, signed distance", "planes are the declared stone lines; the part's vertices are those of the exported mesh")
         clk("halfplane", t0)
+    if stages.get("bearing") or stages.get("bolted"):
+        t0 = time.time()
+        from . import lifecycle as LC
+        bres = [LC.bearing_life(sp) for sp in stages.get("bearing", [])]
+        jres = [LC.bolted_joint(sp) for sp in stages.get("bolted", [])]
+        _dump(os.path.join(work, "bearing_bolted.json"), {"bearing": bres, "bolted": jres})
+        files.append("bearing_bolted.json")
+        for r in bres:
+            _row(rows, f"Bearing '{r['name']}': L10h {r['L10h']:.0f} h against {r['required_h']:.0f} h", "Does the bearing's basic rating life meet the requirement?", r["pass"], "work/bearing_bolted.json (this run)",
+                 "ISO 281 basic rating life L10 = a1 (C/P)^p", "basic life only (no a_ISO factor for lubrication or contamination); load and rating are the manifest's",
+                 value=float(r["L10h"]), limit=float(r["required_h"]), op=">=", unit="h")
+        for r in jres:
+            for k, v in r["rows"].items():
+                if v["value"] != float("inf"):
+                    _row(rows, f"Bolted joint '{r['name']}' {k}: {v['value']:.2f} against {v['need']:.2f}", f"Does the bolt keep its {k} margin?", v["pass"], "work/bearing_bolted.json (this run)",
+                         "simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation, slip", "one bolt; no eccentric load, thermal change or fatigue; torque scatter and nut factor are the manifest's",
+                         value=float(v["value"]), limit=float(v["need"]), op=">=", unit="x")
+        clk("bearing_bolted", t0)
     if stages.get("formulas"):
         from . import lifecycle as LC
         t0 = time.time()

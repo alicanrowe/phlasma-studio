@@ -27,3 +27,24 @@ def test_thread_geometry_against_tabulated_values():
     assert t["major_max_mm"] == pytest.approx(5.974, abs=0.001)            # 6g: es -26 um
     assert F.thread(10.0, 1.5)["A_t_mm2"] == pytest.approx(58.0, abs=0.1)
     assert F.thread(8.0, 1.25)["A_t_mm2"] == pytest.approx(36.6, abs=0.1)
+
+
+def test_bearing_life_and_bolted_joint_closed_forms():
+    import math
+    from phlasma.cad import lifecycle as LC
+    b = LC.bearing_life({"name": "b", "kind": "ball", "C_n": 25500.0, "Fr_n": 5000.0, "rpm": 1000.0, "required_h": 2000.0})
+    assert b["L10_Mrev"] == pytest.approx((25500 / 5000) ** 3) and b["L10h"] == pytest.approx((5.1 ** 3) * 1e6 / 60000, rel=1e-9) and b["pass"]
+    r = LC.bearing_life({"name": "r", "kind": "roller", "C_n": 10000.0, "Fr_n": 4000.0, "Fa_n": 500.0, "X": 1.0, "Y": 0.5, "rpm": 300.0, "required_h": 10.0, "reliability_pct": 95})
+    assert r["P_n"] == pytest.approx(4250.0) and r["L10_Mrev"] == pytest.approx(0.64 * (10000 / 4250) ** (10 / 3))
+    spec = {"name": "j", "d_mm": 8.0, "pitch_mm": 1.25, "grade_sp_mpa": 600.0, "grade_sy_mpa": 640.0, "grip_mm": 20.0, "torque_nm": 15.0, "axial_n": 5000.0, "shear_n": 2000.0, "interfaces": 1}
+    j = LC.bolted_joint(spec)
+    Fv = 15.0 * 1000 / (0.2 * 8.0)
+    assert j["F_V_min_n"] == pytest.approx(Fv) and j["F_V_max_n"] == pytest.approx(1.6 * Fv) and 0.0 < j["phi"] < 0.5
+    assert j["F_S_n"] == pytest.approx(1.6 * Fv + j["phi"] * 5000.0) and j["F_K_n"] == pytest.approx(Fv - (1 - j["phi"]) * 5000.0)
+    assert j["rows"]["proof"]["value"] == pytest.approx(600.0 * j["A_s_mm2"] / j["F_S_n"])
+    # stiff members (a short grip, a wide washer) give a small load factor: nearly all of an axial load goes through the members
+    stiff = LC.bolted_joint({**spec, "grip_mm": 8.0, "washer_d_mm": 24.0})
+    assert stiff["phi"] < j["phi"]
+    # too little torque separates under the working load and slips under the shear
+    weak = LC.bolted_joint({**spec, "torque_nm": 3.0, "tightening_scatter": 1.0})
+    assert not weak["rows"]["separation"]["pass"] and not weak["rows"]["slip"]["pass"]

@@ -1,7 +1,7 @@
 """`phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart.
 
 requirements: {"name", "x_travel_mm", "y_travel_mm", "payload_kg", "max_speed_mm_s", "accel_mm_s2", "process_force_n", "resolution_mm", "required_margin": 1.5,
-               "motors": ["17HS19-2004S1", "23HS30-2804S"], "run_current_fraction": 0.7, "friction_mu": [0.08, 0.15], "rolling_mu": 0.005}
+               "motors": ["17HS19-2004S1", "23HS30-2804S"], "run_current_fraction": 0.7, "screw_nut": ["steel", "bronze", "dry"], "rolling_mu": 0.004}
 Steps:
   1. a feature-tree design: base plate, Y carriage, X carriage (aluminium plates sized from the travels), two prismatic joints with limits at plus and minus half the travel;
   2. for each axis, every (motor, lead screw) candidate is run through drives.check_drive on the built mechanism (inertia from the CAD masses plus the payload, the process force,
@@ -45,8 +45,11 @@ def build_design(req):
 
 def _spec(req, axis, motor, lead, pitch, moving_parts, payload, mass_moving, cur):
     from . import vendor as V
-    tr = {"kind": "screw", "lead_mm": lead, "pitch_dia_mm": V.trapezoidal_pitch_diameter_mm(8.0, pitch), "mu": list(req.get("friction_mu", [0.08, 0.15])),
-          "rolling_mu": float(req.get("rolling_mu", 0.005)), "moving_mass_kg": mass_moving}
+    from . import friction_data as FD
+    tr = {"kind": "screw", "lead_mm": lead, "pitch_dia_mm": V.trapezoidal_pitch_diameter_mm(8.0, pitch),
+          "mu": list(req.get("friction_mu", FD.mu_range(*req.get("screw_nut", ["steel", "bronze", "dry"])))),
+          "mu_source": "friction_data.py: steel screw on bronze nut, dry (Shigley 8th ed. / Rothbart via amesweb); give friction_mu or screw_nut to change",
+          "rolling_mu": float(req.get("rolling_mu", FD.ROLLING_MU)), "moving_mass_kg": mass_moving}
     f = float(req.get("process_force_n", 0.0))
     ax = [f, 0, 0] if axis == "x" else [0, f, 0]
     half = float(req[f"{axis}_travel_mm"]) / 2

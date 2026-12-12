@@ -261,3 +261,60 @@ def halfplane_check(spec, mech, names):
         rows.append({"label": pl.get("label", ""), "min_distance_mm": d, "needs_mm": need, "pass": bool(d >= need - 1e-6)})
         worst = min(worst, d - need)
     return {"name": spec["name"], "pass": all(r["pass"] for r in rows), "worst_slack_mm": worst, "planes": rows}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Bearing life and bolted joints
+_A1 = {90: 1.0, 95: 0.64, 96: 0.55, 97: 0.47, 98: 0.37, 99: 0.25}      # ISO 281 reliability factor a1 (ISO 281:2007 Table 1)
+
+
+def bearing_life(spec):
+    """basic rating life, ISO 281: L10 = a1 (C / P)^p million revolutions, p = 3 for ball and 10/3 for roller bearings; L10h = 10^6 L10 / (60 n).
+    spec: {name, kind: "ball"|"roller", C_n (dynamic load rating), Fr_n, Fa_n, X, Y (from the maker's table for the Fa/Fr ratio), rpm, required_h, reliability_pct (default 90)}.
+    P = X Fr + Y Fa. The modified life with the a_ISO system factor (lubrication, contamination) is NOT computed: basic life only, so a bearing that is badly lubricated is not caught."""
+    p = 3.0 if spec.get("kind", "ball") == "ball" else 10.0 / 3.0
+    P = float(spec.get("X", 1.0)) * float(spec["Fr_n"]) + float(spec.get("Y", 0.0)) * float(spec.get("Fa_n", 0.0))
+    a1 = _A1[int(spec.get("reliability_pct", 90))]
+    L10 = a1 * (float(spec["C_n"]) / P) ** p
+    L10h = 1e6 * L10 / (60.0 * float(spec["rpm"]))
+    req = float(spec["required_h"])
+    return {"name": spec["name"], "P_n": P, "L10_Mrev": L10, "L10h": L10h, "required_h": req, "pass": bool(L10h >= req), "margin": L10h / req, "exponent": p, "a1": a1,
+            "what": "ISO 281 basic rating life; the a_ISO modification (lubricant film, contamination) is not applied"}
+
+
+def bolted_joint(spec):
+    """simplified VDI 2230 / Shigley ch. 8 joint check for one bolt. spec: {name, d_mm, pitch_mm, grade_sp_mpa (proof), grade_sy_mpa, E_bolt_gpa, E_plate_gpa, grip_mm (clamped length), washer_d_mm (bearing diameter, default 1.5 d),
+    torque_nm, K (nut factor, default 0.2), tightening_scatter (alpha_A, default 1.6 for a torque wrench), axial_n (working load per bolt), shear_n (transverse), mu_slip (default 0.15), interfaces,
+    embedding_um (default 0), required: {proof_n: 1.0, separation_n: 1.0, slip_n: 1.3}}.
+    Preload F_V = T / (K d) at the nominal, F_V,max = alpha_A F_V,min; bolt compliance d_S = L / (E A_s) (shank taken at the tensile stress area: conservative on stiffness), plate compliance from Shigley's 30 degree frustum (eq. 8-20),
+    load factor Phi = d_P / (d_S + d_P), bolt load F_S = F_V,max + Phi F_A, residual clamp F_K = F_V,min - F_Z - (1 - Phi) F_A (F_Z the embedding loss f_Z / (d_S + d_P)). Checks: F_S <= proof load (S_p A_s),
+    F_K >= 0 (no separation), and slip: mu F_K interfaces >= shear. Not modelled: eccentric load, thermal change, the thread-root stress concentration, fatigue (use the fatigue stage)."""
+    import math
+    d, P = float(spec["d_mm"]), float(spec["pitch_mm"])
+    As = math.pi / 4 * (d - 0.9382 * P) ** 2
+    L = float(spec["grip_mm"])
+    Eb, Ep = float(spec.get("E_bolt_gpa", 207.0)) * 1e3, float(spec.get("E_plate_gpa", 207.0)) * 1e3        # N/mm2
+    D = float(spec.get("washer_d_mm", 1.5 * d))
+    kb = Eb * As / L
+    # Shigley eq. 8-20, 30 degree frustum, both members the same material: k = 0.5774 pi E d / ln[(1.155 t + D - d)(D + d) / ((1.155 t + D + d)(D - d))], t = grip length
+    km = 0.5774 * math.pi * Ep * d / math.log((1.155 * L + D - d) * (D + d) / ((1.155 * L + D + d) * (D - d)))
+    phi = kb / (kb + km)               # load factor: the share of an external axial load that goes into the bolt
+    K = float(spec.get("K", 0.2))
+    Fv = float(spec["torque_nm"]) * 1000.0 / (K * d)
+    alpha = float(spec.get("tightening_scatter", 1.6))
+    Fv_min, Fv_max = Fv, Fv * alpha
+    FA = float(spec.get("axial_n", 0.0))
+    FZ = float(spec.get("embedding_um", 0.0)) * 1e-3 / (1.0 / kb + 1.0 / km)
+    FS = Fv_max + phi * FA
+    proof = float(spec["grade_sp_mpa"]) * As
+    FK = Fv_min - FZ - (1 - phi) * FA
+    Q = float(spec.get("shear_n", 0.0))
+    slip = float(spec.get("mu_slip", 0.15)) * max(FK, 0.0) * int(spec.get("interfaces", 1))
+    req = spec.get("required", {})
+    rows = {"proof": {"value": proof / FS, "need": float(req.get("proof_n", 1.0))},
+            "separation": {"value": (Fv_min - FZ) / ((1 - phi) * FA) if FA > 0 else math.inf, "need": float(req.get("separation_n", 1.0))},
+            "slip": {"value": slip / Q if Q > 0 else math.inf, "need": float(req.get("slip_n", 1.3))}}
+    for r in rows.values():
+        r["pass"] = bool(r["value"] >= r["need"])
+    return {"name": spec["name"], "A_s_mm2": As, "k_bolt_n_per_mm": kb, "k_members_n_per_mm": km, "phi": phi, "F_V_min_n": Fv_min, "F_V_max_n": Fv_max, "F_S_n": FS, "F_K_n": FK, "proof_load_n": proof,
+            "rows": rows, "pass": all(r["pass"] for r in rows.values()), "what": "one bolt, simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation and slip"}

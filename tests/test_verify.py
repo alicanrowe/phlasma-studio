@@ -373,12 +373,28 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     assert x["margin"] >= 1.5 and x["within_chart"]
     # a 2 mm lead at 60 mm/s needs 1800 rpm, past the end of the 17HS19 chart (1200 rpm): it must be rejected, not extrapolated
     assert all(not c["pass"] for c in cand if c["axis"] == "x" and c["lead_mm"] == 2.0 and c["motor"] == "17HS19-2004S1")
-    # hand check of the chosen axis: F = m a + process + rolling, T = F (d2/2) (l + pi mu d2) / (pi d2 - mu l) with mu 0.15, available = chart torque at the rpm x current ratio
+    # hand check of the chosen axis: F = m a + process + rolling, T = F (d2/2) (l + pi mu d2) / (pi d2 - mu l) with mu 0.23 (dry steel on bronze, worst end of friction_data), available = chart torque at the rpm x current ratio
     import math
     m = s["masses_kg"]["xcar"] + 2.0
-    F = m * 0.5 + 20.0 + 0.005 * m * 9.80665
-    lead, d2, mu = x["lead_mm"], 7.0, 0.15
+    F = m * 0.5 + 20.0 + 0.004 * m * 9.80665
+    lead, d2, mu = x["lead_mm"], 7.0, 0.23
     T = F * d2 / 2 * (lead + math.pi * mu * d2 / math.cos(math.radians(15))) / (math.pi * d2 - mu * lead / math.cos(math.radians(15))) / 1000.0
     rpm = 60.0 / lead * 60.0 / 1.0
     avail = V.pullout_nm(x["motor"], rpm, x["run_current_a"])
     assert x["margin"] == pytest.approx(avail / T, rel=0.15)
+
+
+def test_verify_bearing_and_bolted_stages(tmp_path):
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import verify as V
+    man = {"name": "b", "revision": "r1", "_dir": str(tmp_path), "stages": {
+        "bearing": [{"name": "lead screw support 608", "kind": "ball", "C_n": 3250.0, "Fr_n": 120.0, "Fa_n": 60.0, "X": 0.56, "Y": 1.6, "rpm": 450.0, "required_h": 20000.0}],
+        "bolted": [{"name": "plate bolt M6", "d_mm": 6.0, "pitch_mm": 1.0, "grade_sp_mpa": 600.0, "grade_sy_mpa": 640.0, "grip_mm": 12.0, "torque_nm": 6.0, "axial_n": 800.0, "shear_n": 300.0}]}}
+    r = V.verify(man, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["no_requirement_failed"]["pass"]
+    d = json.load(open(tmp_path / "o" / "work" / "bearing_bolted.json"))
+    assert d["bearing"][0]["P_n"] == pytest.approx(0.56 * 120 + 1.6 * 60) and d["bolted"][0]["pass"]
+    man["stages"]["bearing"][0]["required_h"] = 1e9
+    r2 = V.verify(man, str(tmp_path / "o2"), lambda *a, **k: None)
+    assert not r2["checks"]["no_requirement_failed"]["pass"]
