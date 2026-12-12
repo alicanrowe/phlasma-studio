@@ -1,13 +1,13 @@
 {
  "model": "stinger_r14_motion.py",
- "_doc": "12 Dec, real CAD values. Everything that rides the pitch axis (152 parts: drum laminations, centre cap, cradle cheeks and plates, six real H&S chisels, guide faces, wedges, jaws, Geneva parts, flattening carrier and DMT plate) taken from the r13/r14 solids with density by material: 15.91 kg, centre of mass at world y -159.2, z 338.0 (trunnion axis y -153.7, z 329.15 at hone). The geared Geneva motor is a 0.45 kg listing-class estimate (its CAD stack is a bare solid). The hone force is 30 N at the REAL tip of the 1 in chisel in the hone pose: y 24.0, z 182.29 (177.7 mm in front of the trunnion axis, not the 66.6 mm assumed in the first run). Worm efficiency is still not published for this gearbox. Printed parts are counted solid (upper bound).",
+ "_doc": "12 Dec, real CAD values. Everything that rides the pitch axis (152 parts: drum laminations, centre cap, cradle cheeks and plates, six real H&S chisels, guide faces, wedges, jaws, Geneva parts, flattening carrier and DMT plate) taken from the r13/r14 solids with density by material: 15.27 kg, centre of mass at world y -159.2, z 338.0 (trunnion axis y -153.7, z 329.15 at hone). The geared Geneva motor is a 0.45 kg listing-class estimate (its CAD stack is a bare solid). The hone force is 30 N at the REAL tip of the 1 in chisel in the hone pose: y 24.0, z 182.29 (177.7 mm in front of the trunnion axis, not the 66.6 mm assumed in the first run). Worm efficiency is still not published for this gearbox. Printed parts are counted solid (upper bound). 12 Dec (later): printed parts counted at 45 percent of solid (3 perimeters, 25 percent infill) and the geared Geneva motor at 0.46 kg from the StepperOnline listing (net 460 g); mass 15.27 kg, centre of mass y -165.3, z 341.1.",
  "loads": [
   {
    "part": "cradle",
    "world_point": [
     0.0,
-    -159.209,
-    337.987
+    -165.328,
+    341.132
    ],
    "at": {
     "pitch": 25.0,
@@ -16,7 +16,7 @@
    "force": [
     0.0,
     0.0,
-    -156.043
+    -149.781
    ]
   },
   {

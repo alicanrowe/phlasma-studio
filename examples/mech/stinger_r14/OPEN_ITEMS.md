@@ -18,4 +18,5 @@
 
 13. **(12 Dec) Power budget** in `POWER_BUDGET.md`: about 88 W of 150 W; two actions: ring brightness 50 % in `camera_node.py`, and the Pi buck ahead of the e-stop contactor in the wiring.
 
-14. **(12 Dec) Pitch holding torque on real CAD values,** see `HOLDING_TORQUE.md`: 6.2 N m at hone, 7.1 worst, 2.4 x margin on the 17 N m reducer. Worm efficiency still not found in a catalog.
+14. **(12 Dec) Pitch holding torque on real CAD values,** see `HOLDING_TORQUE.md`: 7.1 N m at hone, 8.0 worst, 2.1 x margin (printed parts at infill, Geneva motor 0.46 kg listing) on the 17 N m reducer. Worm efficiency still not found in a catalog.
+15. **(12 Dec) Final clash sweep and node wiring.** 56 poses, 0 clashes: carriage at swing height with pitch -90, -75, -45, -15, 0, 15, 30 at X = -111, 0, 111; hone, lift, inspect, flatten at X = -111, -55, 0, 55, 111; back at X = -65, -30, 0, 55, 111 (back is held to X >= -65 in firmware); hone and swing -45 with the drum indexed 60 to 300 degrees. Node box wiring in `NODE_WIRING.md` (buck posts moved to the Zero's mounting holes, ribbon slot widened to 20 mm). Printed parts at infill and the sourced Geneva motor mass are in `HOLDING_TORQUE.md`. What is left needs alican or money: caliper numbers, CNC RFQ sending, buying parts, a measured honing rate, a measured worm efficiency.
