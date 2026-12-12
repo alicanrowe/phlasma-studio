@@ -99,8 +99,11 @@ def fatigue_check(spec):
         if not mat["steel"] and "fatigue_5e8_mpa" in mat:
             spec.setdefault("se_prime_mpa", mat["fatigue_5e8_mpa"])
     sut, sy = float(spec["sut_mpa"]), spec.get("sy_mpa")
-    se, kk = marin_endurance_limit(sut, spec.get("finish", "machined"), spec.get("diameter_mm"), spec.get("kc", 1.0), spec.get("kd", 1.0), spec.get("ke", 1.0), spec.get("kf", 1.0),
-                                   spec.get("se_prime_mpa"))
+    if spec.get("se_corrected_mpa") is not None:      # a published, already fully corrected endurance strength (for example a threaded fastener's, which includes the thread stress concentration): no Marin factors applied on top
+        se, kk = float(spec["se_corrected_mpa"]), {"se_corrected": float(spec["se_corrected_mpa"]), "note": spec.get("se_source", "")}
+    else:
+        se, kk = marin_endurance_limit(sut, spec.get("finish", "machined"), spec.get("diameter_mm"), spec.get("kc", 1.0), spec.get("kd", 1.0), spec.get("ke", 1.0), spec.get("kf", 1.0),
+                                       spec.get("se_prime_mpa"))
     kf = fatigue_notch_factor(spec["kt"], spec["q"]) if "kt" in spec else 1.0
     area = spec.get("area_mm2") or math.pi / 4 * spec["diameter_mm"] ** 2
     rows = []

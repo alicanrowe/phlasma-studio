@@ -58,9 +58,28 @@ def fit(size_mm, spec):
             "hole_mid_mm": (hl + hh) / 2, "shaft_mid_mm": (sl + sh) / 2}
 
 
+# ISO 965-1:1998 table 1, external fundamental deviations es in micrometres, read from the standard's public preview (iteh.ai sample PDF).
+# pitch: (e, f, g); h is 0.  None where the standard gives no value.
+ISO965_ES = {0.2: (None, None, 17), 0.25: (None, None, 18), 0.3: (None, None, 18), 0.35: (None, 34, 19), 0.4: (None, 34, 19), 0.45: (None, 35, 20),
+             0.5: (50, 36, 20), 0.6: (53, 36, 21), 0.7: (56, 38, 22), 0.75: (56, 38, 22), 0.8: (60, 38, 24), 1.0: (60, 40, 26), 1.25: (63, 42, 28),
+             1.5: (67, 45, 32), 1.75: (71, 48, 34), 2.0: (71, 52, 38), 2.5: (80, 58, 42), 3.0: (85, 63, 48)}
+
+
+def _es_um(P, cls):
+    """Fundamental deviation es (um, negative) from the table; for a pitch not in it, the older approximation -(15+11P) g, -(30+11P) f, -(50+11P) e"""
+    if cls == "h":
+        return 0.0
+    row = ISO965_ES.get(round(P, 3))
+    if row is not None:
+        v = row["efg".index(cls)]
+        if v is not None:
+            return -float(v)
+    return -{"g": 15 + 11 * P, "f": 30 + 11 * P, "e": 50 + 11 * P}[cls]
+
+
 def thread(d, pitch, cls="g"):
     """ISO metric thread geometry (mm): basic profile, the tap drill size D1 (the hole as drawn in CAD for a tapped hole), tensile stress area, external fundamental deviation for e, f, g, h"""
     P = float(pitch)
-    es = {"h": 0.0, "g": -(15 + 11 * P), "f": -(30 + 11 * P), "e": -(50 + 11 * P)}[cls] / 1000.0
+    es = _es_um(P, cls) / 1000.0
     return {"d": d, "P": P, "H": 0.866025 * P, "d2": d - 0.6495 * P, "D1": d - 1.0825 * P, "d3": d - 1.2269 * P, "A_t_mm2": math.pi / 4 * (d - 0.9382 * P) ** 2,
             "es_mm": es, "major_max_mm": d + es, "engagement_ring_per_mm_mm2": math.pi / 4 * (d * d - (d - 1.0825 * P) ** 2)}
