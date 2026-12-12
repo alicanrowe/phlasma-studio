@@ -1,5 +1,5 @@
 {
- "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py).",
+ "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py). Fatigue and thermal inputs are assumptions (material strength, cycle count, loss power, convection coefficient), flagged in each row.",
  "name": "stinger_r14",
  "revision": "r14",
  "model": "stinger_r14_motion.py",
@@ -352,6 +352,45 @@
   },
   "electrical": {
    "job": "../../elec/stinger_r14.json"
-  }
+  },
+  "fatigue": [
+   {
+    "name": "Z lead screw core (Tr8x2, assumed 520 MPa steel, ground)",
+    "sut_mpa": 520,
+    "finish": "ground",
+    "diameter_mm": 5.5,
+    "kt": 3.0,
+    "q": 0.7,
+    "required_n": 1.5,
+    "loads": [
+     {
+      "name": "lift and lower, 119.8 N holding peak, assumed 1e6 moves",
+      "max_n": 119.8,
+      "min_n": -119.8,
+      "cycles": 1000000.0
+     }
+    ]
+   }
+  ],
+  "thermal": [
+   {
+    "name": "Z screw against the aluminium frame over 250 mm at +20 K",
+    "kind": "differential",
+    "alpha_a": 2.36e-05,
+    "alpha_b": 1.17e-05,
+    "length_mm": 250,
+    "dT_k": 20,
+    "limit_mm": 0.1
+   },
+   {
+    "name": "worm reducer housing temperature, 10 W lost at 10 W/m2K over 0.05 m2",
+    "kind": "steady_rise",
+    "power_w": 10,
+    "h_w_m2k": 10,
+    "area_m2": 0.05,
+    "ambient_c": 30,
+    "limit_c": 80
+   }
+  ]
  }
 }

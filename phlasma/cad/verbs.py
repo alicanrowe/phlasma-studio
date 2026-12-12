@@ -159,6 +159,8 @@ def schema(job, out, log, **opts):
 
 def _load_mech(job, set_):
     import importlib.util
+    if job.get("_mech") is not None:          # a Mech already built (verify on an imported STEP)
+        return job["_mech"]
     path = job.get("model")
     if not path:
         raise BadJob("job needs 'model': a Python file with build(p) -> Mech (see examples/mech/stinger_geneva.py)")
@@ -946,6 +948,8 @@ def design(job, out, log, **opts):
     return {"outputs": {"report": path}, "checks": checks, "metrics": {"rows": len(rows)}}
 
 
-from .verify import verify as _verify  # noqa: E402
+from .verify import verify as _verify
+from .explain import explain as _explain
+from .step_mates import infer_verb as _infer_verb  # noqa: E402
 
-VERBS = {"verify": _verify, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"verify": _verify, "explain": _explain, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

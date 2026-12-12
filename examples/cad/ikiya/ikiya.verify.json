@@ -3,14 +3,14 @@
   "revision": "collar-drop-30",
   "stages": {},
   "recorded": [
-    {"text": "Seam gap on the draped body is at most 2 mm", "value": 1.25, "limit": 2.0, "op": "<=", "unit": "mm",
+    {"text": "Seam gap on the draped body is at most 3 mm", "value": 1.25, "limit": 3.0, "op": "<=", "unit": "mm",
      "from": "render-farm tower-results/ikiya_collar_wide_drop30 (trial 69)", "method": "cloth drape on the MakeHuman body, tower search",
-     "assumes": "limit 2 mm is the verify manifest's choice; result recorded from the tower run, not re-run here"},
+     "assumes": "limit 3 mm is the jacket thread gate; result recorded from the tower run, not re-run here"},
     {"text": "Material stretch in the drape is at most 3 %", "value": 2.23, "limit": 3.0, "op": "<=", "unit": "%",
      "from": "render-farm tower-results/ikiya_collar_wide_drop30 (trial 69)", "method": "cloth drape on the MakeHuman body, tower search",
-     "assumes": "limit 3 % is the manifest's choice for leather; recorded, not re-run"},
-    {"text": "Body penetrates the garment by at most 0.1 % of vertices", "value": 0.083, "limit": 0.1, "op": "<=", "unit": "%",
+     "assumes": "limit 3 % is the jacket thread gate; recorded, not re-run"},
+    {"text": "Body penetrates the garment by at most 0.5 % of vertices", "value": 0.083, "limit": 0.5, "op": "<=", "unit": "%",
      "from": "render-farm tower-results/ikiya_collar_wide_drop30 (trial 69)", "method": "cloth drape on the MakeHuman body, tower search",
-     "assumes": "limit 0.1 % is the manifest's choice; recorded, not re-run; not toiled, xTool cut untested"}
+     "assumes": "limit 0.5 % is the jacket thread gate; recorded, not re-run; not toiled, xTool cut untested"}
   ]
 }
