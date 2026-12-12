@@ -103,6 +103,27 @@ Code: `phlasma/robot/`. Tests: `tests/test_robot.py`. Every `make` re-runs the s
 What these benchmarks do and do not show: they show the solvers are right on cases with known answers. They are not measurements of hardware.
 The seed parts data is class-typical and not checked at any vendor; a record counts it as such. Nothing has been built.
 
+## Constraint core, drive checks and tolerance (`phlasma/cad/constraints.py`, `mates.py`, `friction.py`, `vendor.py`, `tolerance.py`, `design.py`)
+
+| Check | Method | Reference | Validation | Test |
+|---|---|---|---|---|
+| Sketch solving, degrees of freedom, redundant constraints | Damped least squares (Levenberg-Marquardt) on the residuals with a central-difference Jacobian found by probing which variables each constraint touches; dof from the SVD rank; redundancy found by adding constraints in order | Levenberg 1944; Marquardt 1963 | textbook cases: 3-4-5 triangle, tangent circles, a stadium slot (area to 0.01 %), a four-bar against the law of cosines | `tests/test_constraints.py` |
+| Arcs and splines | Arc end points held on the circle; natural cubic spline through fit points with chord-length parameter (scipy `make_interp_spline`), DXF written with true ARC, CIRCLE and SPLINE entities | de Boor, *A Practical Guide to Splines* | entity counts and closed-form areas | `tests/test_constraints.py` |
+| Mobility of a mechanism | Rigid bodies with 6 variables each, one equation block per mate, numerical rank of the constraint Jacobian at the solved pose; compared with the joint count | Gruebler-Kutzbach criterion (Norton, *Design of Machinery*) | textbook cases (revolute chain, slider) and agreement with an independent kinematic model to 1e-6 mm | `tests/test_mates.py` |
+| Geneva index angle | Mate model against pin-in-slot geometry written separately | Norton, *Design of Machinery*, Geneva mechanisms | agree to 1.6e-14 degrees | `tests/test_mates.py` |
+| Holding torque or force | Virtual work, tau_j = -sum F_i . dP_i / dq_j, the derivative taken by moving that joint on the solved mate model (followers ride their coupling) | Craig, *Introduction to Robotics*, ch. 5 (static forces, tau = J^T F); Tsai, *Robot Analysis* | textbook cases: m g L cos(theta), m g on a slider, a 1:3 gear ratio | `tests/test_mates.py` |
+| Reflected inertia | M(q) = sum m_i |dc_i/dq|^2 + w_i . I_i w_i from central differences of each body's centre of mass and orientation on the mate model; tensor from the mesh at its material density | Spong, Hutchinson, Vidyasagar, *Robot Modeling and Control*, ch. 7 (kinetic energy and the inertia matrix) | parallel-axis value of a box on a hinge; a lumped mass equals m r^2 | `tests/test_mates.py` |
+| Drive effort over a move | tau = M qdd + 0.5 dM/dq qd^2 + tau_load + Coulomb sign(qd) + viscous qd along a trapezoid or triangle profile | same as above (equation of motion of one driven joint) | J alpha + m g L cos(theta); a friction-only cruise has no inertial term | `tests/test_mates.py` |
+| Worm efficiency, self-locking | eta = (cos a - mu tan L)/(cos a + mu / tan L); self-locks when mu / cos a >= tan L | Shigley, *Mechanical Engineering Design*, worm gearing | vendor values: the NMRV 030 i = 40 row (lead angle 3 deg 52 min, axial module 1.09) gives a 29.9 mm centre distance against the frame's 30, and its 0.60 dynamic efficiency implies mu 0.042, a believable bronze-on-steel value | `tests/test_mates.py` |
+| Power screw torque | T = F dm / 2 (l + pi mu' dm) / (pi dm - mu' l), mu' = mu / cos(thread half-angle) | Shigley, power screws | frictionless limit F l / (2 pi); self-lock condition | `tests/test_mates.py` |
+| Bearing friction | M = mu F d / 2 | Koyo bearing knowledge page (mu 0.0010 to 0.0015, deep-groove ball); leaves out seal drag | none: a first-order estimate | `tests/test_mates.py` |
+| Motor torque at speed | The vendor's own pull-out chart, interpolated, zero past its end, scaled linearly by run current over the chart's current | StepperOnline product pages (charts read from the factory chart); Motovario catalogue for the reducer | the scaling by current is an estimate, no vendor gives it | `tests/test_mates.py` |
+| Tolerance stack-up | Sensitivities by central difference on the solved sketch or mate model, worst case sum |S| t, RSS, and Monte Carlo through the full non-linear model | Chase and Greenwood, "Design Issues in Mechanical Tolerance Analysis", *Manufacturing Review* 1(1), 1988 | textbook sums on a linear stack; four-bar sensitivities against an independent law-of-cosines closed form | `tests/test_tolerance.py` |
+| Parameters across parts | Feature histories rebuilt from the shared parameters, joint origins as expressions of the parameters and of each built part's bounding box, then mate solve | none (design rule: references by name) | a base thickness change moves the lid's mate and measured point by the same amount; hinge rotation against a hand calculation | `tests/test_tolerance.py` |
+
+Not validated against anything published: the Stinger drive loads (proxy masses, an assumed radius of gyration), seal drag, torque scaling with current,
+the screw's thread dimensions (from the formula, not the drawing), and every result about the real machine, which is not built.
+
 ## What is not validated yet
 
 These are open in every vehicle evidence record, in the same words:

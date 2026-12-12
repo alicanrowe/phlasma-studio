@@ -1,0 +1,280 @@
+{
+ "name": "hinged_lid",
+ "params": {
+  "bw": 80,
+  "bh": 40,
+  "bt": 10,
+  "lw": 80,
+  "lh": 40,
+  "lt": 4
+ },
+ "parts": {
+  "base": {
+   "features": {
+    "params": {},
+    "features": [
+     {
+      "id": "s",
+      "type": "sketch",
+      "plane": "XY",
+      "points": {
+       "a": [
+        0,
+        0
+       ],
+       "b": [
+        80,
+        0
+       ],
+       "c": [
+        80,
+        40
+       ],
+       "d": [
+        0,
+        40
+       ]
+      },
+      "lines": {
+       "ab": [
+        "a",
+        "b"
+       ],
+       "bc": [
+        "b",
+        "c"
+       ],
+       "cd": [
+        "c",
+        "d"
+       ],
+       "da": [
+        "d",
+        "a"
+       ]
+      },
+      "constraints": [
+       {
+        "type": "fix",
+        "p": "a",
+        "x": 0,
+        "y": 0
+       },
+       {
+        "type": "horizontal",
+        "a": "ab"
+       },
+       {
+        "type": "length",
+        "line": "ab",
+        "d": "$bw"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "ab",
+        "l2": "bc"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "bc",
+        "l2": "cd"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "cd",
+        "l2": "da"
+       },
+       {
+        "type": "length",
+        "line": "bc",
+        "d": "$bh"
+       }
+      ]
+     },
+     {
+      "id": "e",
+      "type": "extrude",
+      "sketch": "s",
+      "outer": [
+       "ab",
+       "bc",
+       "cd",
+       "da"
+      ],
+      "depth": "$bt"
+     }
+    ]
+   },
+   "material": "aluminium"
+  },
+  "lid": {
+   "features": {
+    "params": {},
+    "features": [
+     {
+      "id": "s",
+      "type": "sketch",
+      "plane": "XY",
+      "points": {
+       "a": [
+        0,
+        0
+       ],
+       "b": [
+        80,
+        0
+       ],
+       "c": [
+        80,
+        40
+       ],
+       "d": [
+        0,
+        40
+       ]
+      },
+      "lines": {
+       "ab": [
+        "a",
+        "b"
+       ],
+       "bc": [
+        "b",
+        "c"
+       ],
+       "cd": [
+        "c",
+        "d"
+       ],
+       "da": [
+        "d",
+        "a"
+       ]
+      },
+      "constraints": [
+       {
+        "type": "fix",
+        "p": "a",
+        "x": 0,
+        "y": 0
+       },
+       {
+        "type": "horizontal",
+        "a": "ab"
+       },
+       {
+        "type": "length",
+        "line": "ab",
+        "d": "$lw"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "ab",
+        "l2": "bc"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "bc",
+        "l2": "cd"
+       },
+       {
+        "type": "perpendicular",
+        "l1": "cd",
+        "l2": "da"
+       },
+       {
+        "type": "length",
+        "line": "bc",
+        "d": "$lh"
+       }
+      ]
+     },
+     {
+      "id": "e",
+      "type": "extrude",
+      "sketch": "s",
+      "outer": [
+       "ab",
+       "bc",
+       "cd",
+       "da"
+      ],
+      "depth": "$lt"
+     }
+    ]
+   },
+   "material": "aluminium"
+  }
+ },
+ "joints": [
+  {
+   "name": "hinge",
+   "kind": "revolute",
+   "parent": "base",
+   "child": "lid",
+   "origin": [
+    0,
+    0,
+    "base.zmax",
+    0,
+    0,
+    0
+   ],
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "limits": [
+    0,
+    110
+   ]
+  }
+ ],
+ "at": {
+  "hinge": 0
+ },
+ "measure": [
+  {
+   "name": "lid_top_front",
+   "part": "lid",
+   "point": [
+    "lid.xmax",
+    "lid.cy",
+    "lid.zmax"
+   ]
+  },
+  {
+   "name": "lid_top_front_open_ref",
+   "part": "lid",
+   "point": [
+    80,
+    20,
+    "lid.zmax"
+   ]
+  }
+ ],
+ "set": [
+  {
+   "bt": 12
+  },
+  {
+   "bt": 10,
+   "lt": 6
+  },
+  {
+   "bw": 90,
+   "lw": 90
+  }
+ ],
+ "tolerance": {
+  "tol": {
+   "bt": 0.2,
+   "lt": 0.1
+  },
+  "n": 60,
+  "limit": {
+   "lid_top_front_z": 0.5
+  }
+ }
+}
