@@ -388,6 +388,62 @@ def export_step_at(mech, qs, out_dir, prefix=None):
     return rows
 
 
+def _set_targets(a, drivers, mech, q):
+    vals = mech.values(q)
+    for name, (d, kind) in drivers.items():
+        a.drv[d] = math.radians(vals[name]) if kind == "angle" else float(vals[name])
+
+
+def driver_loads(mech, q, loads, eps=1e-4):
+    """Torque or force each driven joint must supply to hold `loads` in equilibrium at joint values q (frictionless, quasi-static),
+    by the principle of virtual work on the mate model: tau_j = -sum_i F_i . dP_i/dq_j (central difference), with dP/dq taken by moving that joint a small step
+    (its mimic followers move in lockstep through their coupling, so a worm or Geneva carries its ratio automatically) and re-solving.
+    loads: [{"part": name, "point": [x, y, z] in the part's own frame (mm), "force": [Fx, Fy, Fz] world newtons}], or "gravity_kg" on a
+    part (force = m g at the point). Returns {joint: value}: N*m for a revolute, N for a prismatic. Only the non-mimic joints are driven."""
+    a, drivers, group_of = from_mech(mech)
+    W0 = mech.pose()
+    rep = _drive(a, drivers, mech, q or {})
+    if rep["status"] == "no_solution":
+        return None
+    base_x = list(a.x)
+    pts, F = [], []
+    for ld in loads:
+        pts.append((ld["part"], np.array(list(ld.get("point", (0, 0, 0))) + [1.0], float)))
+        F.append(np.array(ld["force"], float) if "force" in ld else np.array([0.0, 0.0, -9.80665 * float(ld["gravity_kg"])]))
+
+    def world(n, p):
+        return (_part_world(a, mech, group_of, W0, n) @ p)[:3]
+    P0 = [world(n, p) for n, p in pts]
+    out = {}
+    for name, j in mech.joints.items():
+        if j.kind == "fixed" or j.mimic is not None:
+            continue
+        cur = (q or {}).get(name, mech.values(q)[name])
+        step = eps * (180.0 / math.pi) if j.kind in ("revolute", "continuous") else eps * 1000.0     # deg for an angle, mm for a slide
+        dq = math.radians(step) if j.kind in ("revolute", "continuous") else step
+        work, okk = [], True
+        for sgn in (1.0, -1.0):         # central difference
+            a.x = list(base_x)
+            _set_targets(a, drivers, mech, {**(q or {}), name: cur + sgn * step})
+            if Sketch.solve(a, quick=True)["status"] == "no_solution":
+                okk = False
+                break
+            work.append(sum(float(f @ (world(n, p) - p0)) for f, (n, p), p0 in zip(F, pts, P0)))       # N*mm
+        _set_targets(a, drivers, mech, q or {})
+        # the joint must supply the opposite of the loads' virtual work per unit motion: tau = -dW/dq
+        out[name] = (-(work[0] - work[1]) / (2 * dq) / (1000.0 if j.kind in ("revolute", "continuous") else 1.0)) if okk else None
+    a.x = list(base_x)
+    return out
+
+
+def torque_sweep(mech, joint, values, loads, q0=None):
+    """driver_loads at each value of one joint (others at q0): [{value, loads}], so the peak holding torque over a range is a number"""
+    rows = []
+    for v in values:
+        rows.append({"value": float(v), "loads": driver_loads(mech, {**(q0 or {}), joint: float(v)}, loads)})
+    return rows
+
+
 def verify_against_mech(mech, qs):
     """Cross-check two independent kinematic implementations. For each joint-value set in `qs` (dicts of driven joints, degrees or mm):
     pose the Mech directly, then drive the mate model to the same values (in small continuation steps) and solve; report the worst

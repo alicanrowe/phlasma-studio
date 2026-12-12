@@ -196,3 +196,43 @@ def test_step_assembly_from_the_mate_solver_matches_mech_step(tmp_path):
     for pa, pb in zip(sorted(a.solids(), key=lambda s: tuple(round(v, 3) for v in s.center())), sorted(b.solids(), key=lambda s: tuple(round(v, 3) for v in s.center()))):
         assert tuple(pa.center()) == pytest.approx(tuple(pb.center()), abs=1e-4)
         assert pa.volume == pytest.approx(pb.volume, rel=1e-6)
+
+
+def _lever():
+    trimesh = pytest.importorskip("trimesh")
+    from phlasma.cad.mech import Mech, T
+    m = Mech("lever")
+    for n in ("base", "arm"):
+        m.add(n, mesh=trimesh.creation.box(extents=(10, 10, 10)))
+    m.revolute("hinge", "base", "arm", origin=T(0, 0, 0, rx=90), axis=(0, 0, 1), limits=(-90, 90))      # swings in the XZ plane
+    return m
+
+
+def test_holding_torque_matches_m_g_l_cos_theta():
+    from phlasma.cad import mates as MT
+    m = _lever()
+    load = [{"part": "arm", "point": [100, 0, 0], "gravity_kg": 1.0}]
+    for th in (0.0, 30.0, 60.0, -45.0):
+        got = MT.driver_loads(m, {"hinge": th}, load)["hinge"]
+        assert got == pytest.approx(9.80665 * 0.1 * math.cos(math.radians(th)), rel=1e-4)
+
+
+def test_holding_force_on_a_slider_and_a_gear_ratio():
+    trimesh = pytest.importorskip("trimesh")
+    from phlasma.cad import mates as MT
+    from phlasma.cad.mech import Mech, T, gear
+    m = Mech("lift")
+    for n in ("base", "car", "wheel"):
+        m.add(n, mesh=trimesh.creation.box(extents=(10, 10, 10)))
+    m.prismatic("lift", "base", "car", origin=T(0, 0, 0), axis=(0, 0, 1), limits=(0, 100))
+    got = MT.driver_loads(m, {"lift": 20.0}, [{"part": "car", "gravity_kg": 2.0}])["lift"]
+    assert got == pytest.approx(2 * 9.80665, rel=1e-4)                  # holding a 2 kg car: m g newtons, whatever the height
+    # a 1:3 reduction: the motor holds a third of the output torque
+    g = Mech("geared")
+    for n in ("base", "shaft", "out"):
+        g.add(n, mesh=trimesh.creation.box(extents=(10, 10, 10)))
+    g.revolute("motor", "base", "shaft", origin=T(0, 0, 0), axis=(0, 0, 1))
+    g.revolute("output", "base", "out", origin=T(0, 0, 0, rx=90), axis=(0, 0, 1), mimic=gear("motor", 1 / 3.0))
+    t = MT.driver_loads(g, {"motor": 10.0}, [{"part": "out", "point": [100, 0, 0], "gravity_kg": 1.0}])
+    out_hold = 9.80665 * 0.1 * abs(math.cos(math.radians(10.0 / 3.0)))
+    assert abs(t["motor"]) == pytest.approx(out_hold / 3.0, rel=2e-3)
