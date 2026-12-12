@@ -15,3 +15,5 @@
 11. **(11 Dec) Honing time on HSS is unmeasured,** see `CYCLE_TIME.md`: 2 to 180 min per chisel depending on a removal rate nobody publishes. One weigh-in test fixes it. `stinger_run.py` now scales every plan force with chisel width (chamber 0 = 1 in = 30 N; 1/4 in = 7.5 N, floor 5 N); chamber order checked against `chambers()` in stinger.py.
 
 12. **(11 Dec) Motion Mech** `stinger_r14_motion.py` (+ `reports/`): pitch, 40:1 worm, bed travel, X/Y/Z stages, Geneva drum with limits; home is the swing pose. All six driven joints agree with the mate solver to 0.000001 mm over their full ranges. Shapes are proxies; the real CAD clash sweep is in render-farm.
+
+13. **(12 Dec) Power budget** in `POWER_BUDGET.md`: about 88 W of 150 W; two actions: ring brightness 50 % in `camera_node.py`, and the Pi buck ahead of the e-stop contactor in the wiring.
