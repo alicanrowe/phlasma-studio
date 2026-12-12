@@ -11,6 +11,7 @@ Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" 
 Every stage becomes requirement rows of the evidence record (kind imported, `this_run`), so a failed or missing check shows as failed or unverified.
 """
 import json
+import math
 import os
 import time
 
@@ -45,7 +46,21 @@ def verify(job, out, log, **opts):
     timing, rows, files, summary = {}, [], [], {}
     clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
     t0 = time.time()
-    mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
+    inferred = None
+    if job.get("step") and not job.get("model"):           # an assembly from outside CAD: mates are inferred from the geometry (step_mates.py)
+        from . import step_mates as SMt
+        sp = job["step"] if os.path.isabs(job["step"]) else os.path.join(base, job["step"])
+        mech, inferred = SMt.mech_from_step(sp, ground=job.get("ground"), **job.get("infer", {}))
+        for mt in inferred["mates"]:       # parts that were mated to each other are meant to touch
+            mech.allow(mt["a"], mt["b"], max_mm3=float(job.get("press_overlap_mm3", 50.0)) if mt["basis"].startswith("press") else 0.0, why="mate inferred from the STEP geometry: " + mt["basis"])
+        _dump(os.path.join(work, "inferred_mates.json"), inferred)
+        open(os.path.join(work, "inferred_mates.txt"), "w").write(SMt.report_text(inferred))
+        files.append("inferred_mates.json")
+        _row(rows, f"Every part of the imported assembly has a mate ({len(mech.parts)} parts, {len(inferred['mates'])} mates inferred)",
+             "Could every part be placed in the assembly by a mate read from the geometry?", not inferred["unmated"], "work/inferred_mates.json (this run)",
+             "pin-in-hole and planar-contact rules on the STEP geometry (step_mates.py)", "planar contacts are assumed bolted; travel limits are not in STEP; unmated parts: " + (", ".join(inferred["unmated"]) or "none"))
+    else:
+        mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
     clk("load_model", t0)
     mech_stages = [k for k in ("clash", "mates", "statics", "drives") if k in job.get("stages", {})]
     if mech_stages and mech is None:
@@ -73,7 +88,9 @@ def verify(job, out, log, **opts):
         t0 = time.time()
         m = {**stages.get("mates", {}), **{k: v for k, v in stages.get("statics", {}).items()}}
         m.setdefault("loads", shared_loads)
-        m["model"], m["_dir"] = job["model"], base
+        m["model"], m["_dir"] = job.get("model", "<step>"), base
+        if inferred is not None:
+            m["_mech"] = mech
         if "set" in job:
             m["set"] = job["set"]
         if "statics" not in stages:
@@ -130,7 +147,7 @@ def verify(job, out, log, **opts):
             tres.append(r)
             _row(rows, f"Stack-up '{r['name']}': worst case {r['worst_case']:.3f} mm within the limit of {r['limit']} mm", f"Do the tolerances stack up inside the limit for {r['name']}?",
                  r["pass"], "work/tolerance.json (this run)", "dimension chain with datum references, worst case and RSS (gdt.py)", "tolerances are the drawing's, not measured",
-                 value=float(r["limit"]) if r["limit"] is not None else 0.0, limit=float(r["worst_case"]), op=">=", unit="mm")
+                 value=float(r["worst_case"]), limit=float(r["limit"]) if r["limit"] is not None else float(r["worst_case"]), op="<=", unit="mm")
         _dump(os.path.join(work, "tolerance.json"), tres)
         files.append("tolerance.json")
         clk("tolerance", t0)
@@ -153,6 +170,31 @@ def verify(job, out, log, **opts):
              "the elec checks on the netlist and parts list", "cable lengths are estimated, nothing measured on hardware")
         summary["electrical"] = {"failed": failed}
         clk("electrical", t0)
+
+    if stages.get("fatigue"):
+        from . import lifecycle as LC
+        t0 = time.time()
+        fres = [LC.fatigue_check(sp) for sp in stages["fatigue"]]
+        _dump(os.path.join(work, "fatigue.json"), fres)
+        files.append("fatigue.json")
+        for r in fres:
+            _row(rows, f"Fatigue '{r['name']}': safety factor {r['min_safety_factor']:.3g} by {r['criterion']} is at least {r['required']}" + (f", Miner damage {r['miner_damage']:.3g} below 1" if r["miner_damage"] is not None else ""),
+                 f"Will {r['name']} survive its load cycles?", r["pass"], "work/fatigue.json (this run)", f"Marin-modified endurance limit and {r['criterion']} line (Shigley ch. 6), Basquin life and Palmgren-Miner damage",
+                 "material strengths and surface, size and reliability factors are the manifest's; stress is nominal (notch factor only where given)",
+                 value=float(r["min_safety_factor"]) if math.isfinite(r["min_safety_factor"]) else 1e9, limit=float(r["required"]), op=">=", unit="x safety factor")
+        clk("fatigue", t0)
+
+    if stages.get("thermal"):
+        from . import lifecycle as LC
+        t0 = time.time()
+        tres = [LC.thermal_check(sp) for sp in stages["thermal"]]
+        _dump(os.path.join(work, "thermal.json"), tres)
+        files.append("thermal.json")
+        for r in tres:
+            op = r.get("op", "<=")
+            _row(rows, f"Thermal '{r['name']}': {r['value']:.4g} {r['unit']} {op} {r['limit']}", f"Is '{r['name']}' within its limit when the temperature changes?", r["pass"], "work/thermal.json (this run)", r["what"],
+                 "temperature change, coefficients and convection coefficient are the manifest's", value=float(r["value"]), limit=float(r["limit"]), op=op, unit=r["unit"])
+        clk("thermal", t0)
 
     for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
         t0 = time.time()
@@ -193,10 +235,12 @@ def verify(job, out, log, **opts):
     sealed = os.path.join(out, "seal", "sealed_record.json")
     v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
     r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
+    from .explain import explain_record
+    open(os.path.join(out, "explain.md"), "w").write(explain_record(rec))
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2)})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
-    return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json")},
+    return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
             "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary}}

@@ -51,3 +51,103 @@ def test_verify_needs_model_for_mechanism_stages(tmp_path):
     from phlasma.core.jobs import BadJob
     with pytest.raises(BadJob):
         V.verify({"stages": {"clash": {}}, "_dir": str(tmp_path)}, str(tmp_path / "o"), lambda *a, **k: None)
+
+
+def test_explain_reads_a_record_and_lists_weakest_margins():
+    from phlasma.cad.explain import explain_record
+    rec = {"design": {"name": "m", "revision": "r1"}, "status": "failed", "counts": {"verified_imported": 1, "failed": 1},
+           "requirements": [
+               {"id": "R1", "text": "a", "plain": "Is a ok?", "status": "verified_imported", "method": "m1",
+                "result": {"value": 1.6, "limit": 1.5, "op": ">=", "unit": "x margin", "this_run": True, "from": "work/a.json (this run)", "assumes": "x"}, "safety": {"margin": 1.07}},
+               {"id": "R2", "text": "b", "plain": "Is b ok?", "status": "failed", "result": {"value": 3.0, "limit": 2.0, "op": "<=", "unit": "mm", "this_run": False, "from": "tower"}, "safety": {"margin": 0.67}}],
+           "limits_of_this_record": ["not a bench test"]}
+    t = explain_record(rec)
+    assert "Is a ok?" in t and "recorded from an earlier run, not re-run" in t and "FAILED" in t and "not a bench test" in t
+    assert t.index("b: 3") < t.index("a: 1.6")     # smallest margin first
+
+
+def _hinge_step(path):
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx
+    base = Pos(0, 0, 5) * (Box(60, 40, 10) - Cylinder(5.1, 10))
+    pin = Pos(0, 0, 8) * Cylinder(5.0, 20)                       # 0.1 mm radial clearance: a running fit
+    cap = Pos(35, 0, 5) * Box(10, 40, 10)                        # flat against the base's +x face
+    m = Mech("t")
+    m.add("base", shape=base)
+    m.add("pin", shape=pin)
+    m.add("cap", shape=cap)
+    m.fixed("a", "base", "pin")
+    m.fixed("b", "base", "cap")
+    nx.export_mech(m, path)
+
+
+def test_step_mates_infers_a_revolute_and_a_planar_fixed(tmp_path):
+    pytest.importorskip("OCP")
+    from phlasma.cad import step_mates as SM
+    p = str(tmp_path / "a.step")
+    _hinge_step(p)
+    mech, inf = SM.mech_from_step(p)
+    kinds = {frozenset((m["a"], m["b"])): m["kind"] for m in inf["mates"]}
+    assert kinds[frozenset(("base", "pin"))] == "revolute"
+    assert kinds[frozenset(("base", "cap"))] == "fixed"
+    assert inf["ground"] == "base" and not inf["unmated"] and not inf["loops"]
+    assert sorted(j.kind for j in mech.joints.values()) == ["continuous", "fixed"]
+    r = [m for m in inf["mates"] if m["kind"] == "revolute"][0]
+    assert abs(abs(r["axis"][2]) - 1.0) < 1e-6 and abs(r["gap_mm"] - 0.1) < 1e-6
+
+
+def test_step_mates_press_fit_is_fixed_and_a_floating_part_is_reported(tmp_path):
+    pytest.importorskip("OCP")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx, step_mates as SM
+    base = Pos(0, 0, 5) * (Box(60, 40, 10) - Cylinder(5.0, 10))
+    pin = Pos(0, 0, 8) * Cylinder(5.0, 20)                       # no clearance: press fit
+    far = Pos(200, 0, 5) * Box(10, 10, 10)                       # touches nothing
+    m = Mech("t")
+    for n, s in (("base", base), ("pin", pin), ("far", far)):
+        m.add(n, shape=s)
+    m.fixed("a", "base", "pin")
+    m.fixed("b", "base", "far")
+    p = str(tmp_path / "b.step")
+    nx.export_mech(m, p)
+    _, inf = SM.mech_from_step(p)
+    assert [x["kind"] for x in inf["mates"]] == ["fixed"] and "press fit" in inf["mates"][0]["basis"]
+    assert inf["unmated"] == ["far"]
+
+
+def test_thermal_and_fatigue_closed_forms():
+    import math
+    from phlasma.cad import lifecycle as L
+    assert L.restrained_stress(200e3, 12e-6, 50) == pytest.approx(120.0)             # steel bar, 50 K, fully restrained
+    assert L.growth(23.6e-6, 1000.0, 10) == pytest.approx(0.236)                       # aluminium metre bar, 10 K
+    assert L.fit_change(23.6e-6, 11.7e-6, 10.0, 40) == pytest.approx(0.004760, rel=1e-3)
+    assert L.steady_rise(5.0, 10.0, 0.05) == pytest.approx(10.0)
+    tau, bi = L.lumped_time_constant(2700, 900, 1e-6, 10.0, 6e-4, 237)
+    assert tau == pytest.approx(2700 * 900 * 1e-6 / (10 * 6e-4)) and bi < 0.1
+    assert L.safety_factor("goodman", 100, 100, 200, 400) == pytest.approx(1 / (0.5 + 0.25))
+    assert L.safety_factor("soderberg", 100, 100, 200, 400, sy=300) == pytest.approx(1 / (0.5 + 1 / 3))
+    assert L.safety_factor("gerber", 100, 0, 200, 400) == pytest.approx(2.0)
+    se, k = L.marin_endurance_limit(600.0, "machined", 10.0)
+    assert k["ka"] == pytest.approx(4.51 * 600 ** -0.265) and k["kb"] == pytest.approx(1.24 * 10 ** -0.107) and se == pytest.approx(k["ka"] * k["kb"] * 300.0)
+    assert L.basquin_life(1.0, 600, 250) == math.inf
+    assert L.basquin_life(0.9 * 600, 600, 250) == pytest.approx(1e3, rel=1e-6)           # the line passes through (1e3, 0.9 Sut)
+    assert L.basquin_life(250.0000001, 600, 250) == pytest.approx(1e6, rel=1e-3)
+    assert L.miner([(1e5, 1e6), (5e5, 1e6)]) == pytest.approx(0.6)
+    assert L.fatigue_notch_factor(2.5, 0.8) == pytest.approx(2.2)
+
+
+def test_verify_on_an_imported_step_assembly(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import verify as V
+    p = tmp_path / "h.step"
+    _hinge_step(str(p))
+    man = {"name": "hinge", "revision": "r1", "step": "h.step", "stages": {"clash": {"n": 5}, "thermal": [{"name": "pin fit at +40 K", "kind": "fit", "alpha_hole": 23.6e-6, "alpha_pin": 11.7e-6, "radius_mm": 5.0, "dT_k": 40, "gap_mm": 0.1, "min_gap_mm": 0.05}],
+                                                                       "fatigue": [{"name": "pin", "sut_mpa": 600, "diameter_mm": 10, "finish": "machined", "required_n": 1.5, "loads": [{"name": "swing", "max_n": 200, "min_n": -200, "cycles": 1e6}]}]},
+           "_dir": str(tmp_path)}
+    r = V.verify(man, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["no_requirement_failed"]["pass"] and r["checks"]["sealed_and_accepted"]["pass"]
+    assert os.path.exists(tmp_path / "o" / "explain.md")

@@ -1,0 +1,100 @@
+[
+ {
+  "margin": 1.61,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "baseline",
+  "note": "23HS30 at 1.5 A, NMRV 40:1, 15.27 kg, 30 N hone force"
+ },
+ {
+  "margin": 1.71,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "lighter 12 kg",
+  "note": "pitching assembly 20 % lighter (printed parts hollowed or aluminium trimmed)"
+ },
+ {
+  "margin": 2.14,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "hone force 20 N",
+  "note": "lower stone force at the chisel tip (process change)"
+ },
+ {
+  "margin": 2.13,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "counterweight 2.5 kg at 100 mm",
+  "note": "adds 2.5 kg behind the trunnion"
+ },
+ {
+  "margin": 2.63,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "counterweight 4 kg at 100 mm",
+  "note": "adds 4 kg behind the trunnion"
+ },
+ {
+  "margin": 2.15,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "current 2.0 A",
+  "note": "raise the motor current; the chart is scaled linearly (an assumption)"
+ },
+ {
+  "margin": 2.07,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "static efficiency 0.45",
+  "note": "better worm lubrication or a ball-bearing worm (not from a vendor figure)"
+ },
+ {
+  "margin": 2.29,
+  "pass": true,
+  "peak_motor_nm": null,
+  "detail": {
+   "motor": "23HS30-2804S"
+  },
+  "name": "12 kg + 2.5 kg counterweight",
+  "note": "lighter and counterweighted"
+ },
+ {
+  "name": "Z carriage with the 4 kg counterweight",
+  "margin": 1.4,
+  "note": "Z margin 1.73 without, 1.4 with the extra 4 kg",
+  "zcar": {
+   "without": 1.73,
+   "with": 1.4
+  }
+ },
+ {
+  "name": "Z carriage with 12 kg + 2.5 kg counterweight",
+  "margin": 1.81,
+  "note": "recommended option: pitch 2.29x, Z carriage stays above its 1.5x requirement",
+  "zcar": {
+   "without": 1.73,
+   "with": 1.81
+  }
+ }
+]
