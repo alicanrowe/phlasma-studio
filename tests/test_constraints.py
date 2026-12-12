@@ -1,4 +1,5 @@
 """sketch constraint solver: closed-form answers, dof counts, planted conflicts and redundancy."""
+import json
 import math
 import pytest
 from phlasma.cad.constraints import Sketch, from_job, SketchError
@@ -175,3 +176,43 @@ def test_arc_angle_and_equal_radius():
     s = from_job(j)
     assert s.solve()["status"] == "fully_constrained"
     assert s.get("e")[0] == pytest.approx(0, abs=1e-6) and s.get("e")[1] == pytest.approx(10, abs=1e-6)     # ends on the circle, 90 deg round
+
+
+def _spline_plate():
+    import json, os
+    return json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", "spline_plate.sketch.json")))
+
+
+def test_spline_plate_solves_and_tangent_constraint_holds():
+    j = _spline_plate()
+    s = from_job(j)
+    assert s.solve()["status"] == "fully_constrained"
+    c = s.spline_curve("top")
+    assert tuple(c(0.0)) == pytest.approx(s.get("d"), abs=1e-9) and tuple(c(1.0)) == pytest.approx(s.get("c"), abs=1e-9)
+    # a line tangent to the spline's start: leave d along the curve's own direction
+    j2 = dict(j)
+    j2["points"] = {**j["points"], "e": [-10, 41]}
+    j2["lines"] = {**j["lines"], "lead": ["e", "d"]}
+    j2["constraints"] = j["constraints"] + [{"type": "length", "line": "lead", "d": 10}, {"type": "tangent_line_spline", "line": "lead", "spline": "top", "at": "start"}]
+    s2 = from_job(j2)
+    rep = s2.solve()
+    assert rep["status"] in ("fully_constrained", "under_constrained")
+    d0 = s2.spline_curve("top").derivative()(0.0)
+    e, d = s2.get("e"), s2.get("d")
+    cross = ((d[0] - e[0]) * d0[1] - (d[1] - e[1]) * d0[0]) / (math.hypot(d[0] - e[0], d[1] - e[1]) * math.hypot(*d0))
+    assert abs(cross) < 1e-6
+
+
+def test_cut_file_has_true_arcs_circles_and_splines(tmp_path):
+    ezdxf = pytest.importorskip("ezdxf")
+    import collections
+    from phlasma.cad.verbs import sketch
+    import os
+    for name, want in (("slot.sketch.json", {"ARC": 2, "LINE": 2}), ("spline_plate.sketch.json", {"SPLINE": 1, "CIRCLE": 1, "LINE": 3})):
+        job = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", name)))
+        out = tmp_path / name
+        out.mkdir()
+        res = sketch(job, str(out), lambda *a, **k: None)
+        assert res["checks"]["cuttable"]["pass"]
+        got = collections.Counter(e.dxftype() for e in ezdxf.readfile(res["outputs"]["profile_dxf"]).modelspace())
+        assert dict(got) == want

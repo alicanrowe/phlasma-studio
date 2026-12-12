@@ -15,7 +15,7 @@ Algorithm (named, deterministic, no randomness):
   * Redundant constraints (rank-deficient but consistent) and conflicting constraints (no zero-residual solution) are
     found by adding constraints in order and watching the rank / residual; the first offender is named.
 Limits (stated, not hidden): local solver, so a sketch drawn far from the intended shape can land on another branch or
-report "no solution found"; that message is not a proof the constraints conflict. Splines are not here yet. Arcs are: centre, start and end point, counter-clockwise from start to end.
+report "no solution found"; that message is not a proof the constraints conflict. Splines are fit-point cubics. Arcs are: centre, start and end point, counter-clockwise from start to end.
 """
 import math
 import numpy as np
@@ -39,6 +39,7 @@ class Sketch:
         self.lines = {}             # name -> (p, q) point names
         self.circles = {}           # name -> (centre point name, index of radius)
         self.arcs = {}              # name -> (centre, start, end) point names, counter-clockwise from start to end
+        self.splines = {}           # name -> [point names] a natural cubic spline through the points (chord-length parameter)
         self.cons = []              # (name, kind, args, fn)
 
     # ------------------------------------------------------------------ entities
@@ -68,6 +69,43 @@ class Sketch:
         self.arcs[name] = (c, s, e)
         self._add("arc_ends", [name], lambda v: [math.dist(self._xy(v, c), self._xy(v, s)) - math.dist(self._xy(v, c), self._xy(v, e))], f"{name}:ends_on_circle")
         return name
+
+    def spline(self, name, pts):
+        """open natural cubic spline through the listed points (chord-length parameter, so it is smooth and has no overshoot rules to
+        learn): moving a fit point moves the curve. Its two ends are the first and last point. At least 3 points."""
+        if len(pts) < 3:
+            raise SketchError(f"spline {name}: needs at least 3 points")
+        for n in pts:
+            self._p(n)
+        self.splines[name] = list(pts)
+        return name
+
+    def spline_curve(self, name, v=None):
+        """scipy BSpline through the current fit points (control points and knots are what a DXF SPLINE needs)"""
+        from scipy.interpolate import make_interp_spline
+        v = self.x if v is None else v
+        P = np.array([self._xy(v, n) for n in self.splines[name]], float)
+        d = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        if d[-1] <= 0:
+            raise SketchError(f"spline {name}: fit points coincide")
+        return make_interp_spline(d / d[-1], P, k=3, bc_type="natural")
+
+    def tangent_line_spline(self, line, spline, at="start", name=None):
+        """the line leaves the spline's `start` or `end` along its tangent there (cross product of directions is zero; add `coincident`
+        to share the vertex)"""
+        if spline not in self.splines:
+            raise SketchError(f"unknown spline {spline}")
+
+        def f(v):
+            u = self._dir(self._l(v, line))
+            try:
+                c = self.spline_curve(spline, v)
+            except Exception:
+                return [1.0]
+            d = c.derivative()(0.0 if at == "start" else 1.0)
+            n = math.hypot(d[0], d[1]) or 1e-12
+            return [(u[0] * d[1] - u[1] * d[0]) / n]
+        return self._add("tangent_line_spline", [line, spline, at], f, name)
 
     def _cc(self, v, n):
         """(centre, radius) of a circle or of an arc's circle"""
@@ -362,38 +400,52 @@ class Sketch:
     def r(self, circle):
         return self._c(self.x, circle)[1]
 
-    def loop(self, names, n_arc=48):
-        """ordered vertex list of a closed chain of lines and arcs (a plate outline); raises if the chain does not close.
-        An arc contributes n_arc chord points along its counter-clockwise sweep (reversed when the chain walks it end to start)."""
-        def ends(n):
-            if n in self.lines:
-                return self.lines[n]
-            if n in self.arcs:
-                return (self.arcs[n][1], self.arcs[n][2])
-            raise SketchError(f"unknown line or arc {n}")
-        segs = [ends(n) for n in names]
-        first = segs[0]
-        order, used = [first[0], first[1]], [(names[0], False)]
-        for n, (p, q) in zip(names[1:], segs[1:]):
+    def _ends(self, n):
+        if n in self.lines:
+            return self.lines[n]
+        if n in self.arcs:
+            return (self.arcs[n][1], self.arcs[n][2])
+        if n in self.splines:
+            return (self.splines[n][0], self.splines[n][-1])
+        raise SketchError(f"unknown line, arc or spline {n}")
+
+    def chain(self, names):
+        """walk a closed chain of lines and arcs: [(name, reversed, from_point, to_point)]; raises if it is open or broken"""
+        segs = [self._ends(n) for n in names]
+        order, rev = [segs[0][0], segs[0][1]], [False]
+        for p, q in segs[1:]:
             if order[-1] == p:
-                order.append(q); used.append((n, False))
+                order.append(q); rev.append(False)
             elif order[-1] == q:
-                order.append(p); used.append((n, True))
+                order.append(p); rev.append(True)
             else:
                 raise SketchError("lines do not form a chain")
         if order[0] != order[-1]:
             raise SketchError("chain is open")
+        return [(n, r, order[k], order[k + 1]) for k, (n, r) in enumerate(zip(names, rev))]
+
+    def arc_geom(self, n):
+        """(centre, radius, start angle deg, end angle deg) of an arc, counter-clockwise from start to end (0 <= sweep < 360)"""
+        c, st, en = self.arcs[n]
+        C, S, E = self.get(c), self.get(st), self.get(en)
+        a0 = math.degrees(math.atan2(S[1] - C[1], S[0] - C[0]))
+        a1 = math.degrees(math.atan2(E[1] - C[1], E[0] - C[0]))
+        return C, math.dist(C, S), a0, a1
+
+    def loop(self, names, n_arc=48):
+        """ordered vertex list of a closed chain of lines and arcs (a plate outline); raises if the chain does not close.
+        An arc contributes n_arc chord points along its counter-clockwise sweep (reversed when the chain walks it end to start)."""
         pts = []
-        for k, (n, rev) in enumerate(used):
-            a, b = order[k], order[k + 1]
+        for n, rev, a, b in self.chain(names):
             pts.append(self.get(a))
             if n in self.arcs:
-                c, st, en = self.arcs[n]
-                C, S, E = self.get(c), self.get(st), self.get(en)
-                r = math.dist(C, S)
-                a0 = math.atan2(S[1] - C[1], S[0] - C[0])
-                sw = (math.atan2(E[1] - C[1], E[0] - C[0]) - a0) % (2 * math.pi)
+                C, r, a0, a1 = self.arc_geom(n)
+                a0, sw = math.radians(a0), math.radians((a1 - a0) % 360.0)
                 mids = [(C[0] + r * math.cos(a0 + sw * i / n_arc), C[1] + r * math.sin(a0 + sw * i / n_arc)) for i in range(1, n_arc)]
+                pts += mids[::-1] if rev else mids
+            elif n in self.splines:
+                c = self.spline_curve(n)
+                mids = [tuple(c(i / (4 * n_arc))) for i in range(1, 4 * n_arc)]
                 pts += mids[::-1] if rev else mids
         return pts
 
@@ -424,11 +476,13 @@ def from_job(job, params=None):
         s.circle(n, c, _subst(r, P))
     for n, (c, st, en) in job.get("arcs", {}).items():
         s.arc(n, c, st, en)
+    for n, ps in job.get("splines", {}).items():
+        s.spline(n, ps)
     for c in job.get("constraints", []):
         c = {k: _subst(v, P) for k, v in dict(c).items()}
         t = c.pop("type")
         fn = getattr(s, t, None)
-        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "arc", "r") or fn is None:
+        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "arc", "spline", "spline_curve", "chain", "arc_geom", "r") or fn is None:
             raise SketchError(f"unknown constraint type {t}")
         try:
             fn(**c)

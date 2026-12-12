@@ -601,11 +601,38 @@ def sketch(job, out, log, **opts):
         msp = doc.modelspace()
         svg = []
         minx, miny, maxx, maxy = g.bounds
-        for ring in g.interiors:
-            msp.add_lwpolyline(list(ring.coords), close=True, dxfattribs={"layer": "CUT_INNER"})
-            svg.append("M" + " L".join(f"{x - minx:.3f},{maxy - y:.3f}" for x, y in ring.coords) + "Z")
-        msp.add_lwpolyline(list(g.exterior.coords), close=True, dxfattribs={"layer": "CUT_OUTER"})
-        svg.append("M" + " L".join(f"{x - minx:.3f},{maxy - y:.3f}" for x, y in g.exterior.coords) + "Z")
+        X, Y = (lambda x: x - minx), (lambda y: maxy - y)
+
+        def draw(chain_names, layer):
+            """true LINE and ARC entities (and an SVG path with A commands): arcs are cut as arcs, not as chords"""
+            d = []
+            for n, rev, a, b in s.chain(chain_names):
+                A, B = s.get(a), s.get(b)
+                if not d:
+                    d.append(f"M{X(A[0]):.3f},{Y(A[1]):.3f}")
+                if n in s.arcs:
+                    C, r, a0, a1 = s.arc_geom(n)
+                    msp.add_arc(C, r, a0, a1, dxfattribs={"layer": layer})
+                    sweep = (a1 - a0) % 360.0
+                    d.append(f"A{r:.3f},{r:.3f} 0 {1 if sweep > 180 else 0} {1 if rev else 0} {X(B[0]):.3f},{Y(B[1]):.3f}")
+                elif n in s.splines:
+                    c = s.spline_curve(n)
+                    msp.add_open_spline(c.c, degree=3, knots=c.t, dxfattribs={"layer": layer})        # the same cubic, as a true SPLINE entity
+                    ts = [i / 64 for i in range(1, 65)]
+                    pts = [tuple(c(t)) for t in (ts[::-1][1:] + [0.0] if rev else ts)]
+                    d += [f"L{X(x):.3f},{Y(y):.3f}" for x, y in pts]
+                else:
+                    msp.add_line(A, B, dxfattribs={"layer": layer})
+                    d.append(f"L{X(B[0]):.3f},{Y(B[1]):.3f}")
+            svg.append(" ".join(d) + "Z")
+
+        for c in pf.get("holes", ()):
+            C, r = s.get(s.circles[c][0]), s.r(c)
+            msp.add_circle(C, r, dxfattribs={"layer": "CUT_INNER"})      # an exact circle, not a 96-gon
+            svg.append(f"M{X(C[0] - r):.3f},{Y(C[1]):.3f} a{r:.3f},{r:.3f} 0 1 0 {2 * r:.3f},0 a{r:.3f},{r:.3f} 0 1 0 {-2 * r:.3f},0Z")
+        for h in pf.get("hole_loops", ()):
+            draw(list(h), "CUT_INNER")
+        draw(list(pf["outer"]), "CUT_OUTER")
         dxf = os.path.join(out, "profile.dxf")
         doc.saveas(dxf)
         sv = os.path.join(out, "profile.svg")
@@ -824,10 +851,11 @@ sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
     "circles": {"type": "object", "description": "name -> [centre point, radius]"},
+    "splines": {"type": "object", "description": "name -> [fit point, fit point, ...] (3 or more): natural cubic through them; its ends are the first and last point; constraint tangent_line_spline"},
     "arcs": {"type": "object", "description": "name -> [centre point, start point, end point], counter-clockwise from start to end; constraints radius, equal_radius, concentric, tangent_line_arc (at start|end), arc_angle"},
     "constraints": {"type": "array", "items": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string", "enum": [
         "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
-        "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric", "tangent_line_arc", "arc_angle"]}}}},
+        "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric", "tangent_line_arc", "arc_angle", "tangent_line_spline"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
 VERBS = {"feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
