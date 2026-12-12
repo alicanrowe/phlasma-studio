@@ -1,0 +1,54 @@
+{
+ "model": "stinger_r14_motion.py",
+ "_doc": "12 Dec, real CAD values. Everything that rides the pitch axis (152 parts: drum laminations, centre cap, cradle cheeks and plates, six real H&S chisels, guide faces, wedges, jaws, Geneva parts, flattening carrier and DMT plate) taken from the r13/r14 solids with density by material: 15.91 kg, centre of mass at world y -159.2, z 338.0 (trunnion axis y -153.7, z 329.15 at hone). The geared Geneva motor is a 0.45 kg listing-class estimate (its CAD stack is a bare solid). The hone force is 30 N at the REAL tip of the 1 in chisel in the hone pose: y 24.0, z 182.29 (177.7 mm in front of the trunnion axis, not the 66.6 mm assumed in the first run). Worm efficiency is still not published for this gearbox. Printed parts are counted solid (upper bound).",
+ "loads": [
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    -159.209,
+    337.987
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    -156.043
+   ]
+  },
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    24.0,
+    182.29
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    30.0
+   ]
+  }
+ ],
+ "load_sweep": {
+  "joint": "pitch",
+  "from": 15.0,
+  "to": 30.0,
+  "n": 7,
+  "at": {
+   "zcar": -80.85
+  }
+ },
+ "ratings": {
+  "pitch": 17.0
+ },
+ "margin": 1.5,
+ "sweep": false
+}
