@@ -3,7 +3,8 @@
 Rules (geometry only; nothing here reads the source CAD's own mates, which STEP does not carry):
   1. Every cylindrical face is a pin (material inside, outward normal away from the axis) or a hole (the reverse), with a world axis, radius and axial extent.
   2. A pin in a hole of another part is a pairing when the axes coincide (distance <= axis_tol_mm, angle <= axis_tol_deg), the axial extents overlap, and the
-     radial gap hole_radius - pin_radius lies in [-press_max_mm, clearance_max_mm].
+     radial gap hole_radius - pin_radius lies in [-thread_max_mm, clearance_max_mm].
+        gap < -press_max_mm    -> threaded engagement (a screw drawn at its major diameter in a tap hole) or heavy interference: `fixed`
         gap <= press_max_mm    -> press or shrink fit: `fixed`
         otherwise              -> running fit: `revolute` (continuous) about the common axis
      Two or more pairings between the same two parts on different axes lock all rotation: `fixed` (a hinge has one axis).
@@ -17,7 +18,7 @@ and every other verb run on it unchanged. Limits of travel are not in STEP: revo
 import math
 import numpy as np
 
-AXIS_TOL_MM, AXIS_TOL_DEG, CLEARANCE_MAX_MM, PRESS_MAX_MM = 0.05, 0.5, 0.6, 0.02
+AXIS_TOL_MM, AXIS_TOL_DEG, CLEARANCE_MAX_MM, PRESS_MAX_MM, THREAD_MAX_MM = 0.05, 0.5, 0.6, 0.02, 0.5
 
 
 def _cylinders(shape):
@@ -70,7 +71,7 @@ def _line_gap(p1, d1, p2, d2):
     return float(np.linalg.norm(w - np.dot(w, d1) * d1))
 
 
-def infer(parts, ground=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG, clearance_max_mm=CLEARANCE_MAX_MM, press_max_mm=PRESS_MAX_MM, plane_tol_mm=0.02):
+def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG, clearance_max_mm=CLEARANCE_MAX_MM, press_max_mm=PRESS_MAX_MM, thread_max_mm=THREAD_MAX_MM, plane_tol_mm=0.02):
     """parts: [{"name", "shape" (build123d, world coordinates)}]. Returns {"ground", "mates", "tree", "loops", "unmated"}"""
     names = [p["name"] for p in parts]
     cyl = {p["name"]: _cylinders(p["shape"]) for p in parts}
@@ -93,7 +94,7 @@ def infer(parts, ground=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG
                         continue
                     hole_r, pin_r = (ra, rb) if ha else (rb, ra)
                     gap = hole_r - pin_r
-                    if gap < -press_max_mm or gap > clearance_max_mm:
+                    if gap < -thread_max_mm or gap > clearance_max_mm:
                         continue
                     pairs.setdefault((a, b), []).append({"axis": d.tolist(), "point": pa.tolist(), "hole_radius_mm": hole_r, "pin_radius_mm": pin_r, "gap_mm": round(gap, 4),
                                                          "hole_in": a if ha else b})
@@ -106,11 +107,27 @@ def infer(parts, ground=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG
         q = min(ps, key=lambda r: r["gap_mm"])
         if len(axes) >= 2:
             kind, why = "fixed", f"{len(axes)} pin and hole pairs on different axes lock all rotation"
+        elif q["gap_mm"] < -press_max_mm:
+            kind, why = "fixed", f"threaded engagement or heavy interference (pin {-q['gap_mm']:.3f} mm larger in radius than its hole: a screw modelled at its major diameter in a tap hole)"
         elif q["gap_mm"] <= press_max_mm:
             kind, why = "fixed", f"press fit (radial gap {q['gap_mm']} mm)"
         else:
             kind, why = "revolute", f"pin in hole, radial clearance {q['gap_mm']} mm"
         mates.append({"a": a, "b": b, "kind": kind, "basis": why, "axis": q["axis"], "point": q["point"], "pairs": len(ps), "gap_mm": q["gap_mm"]})
+    for m in mates:      # a pin that is also locked into another part on the same axis may be a clamped fastener, not a hinge pin: geometry cannot tell the two apart
+        m["ambiguous"] = False
+    for m in mates:
+        if m["kind"] != "revolute":
+            continue
+        for o in mates:
+            if o is not m and o["kind"] == "fixed" and (o["a"] in (m["a"], m["b"]) or o["b"] in (m["a"], m["b"])) and o["basis"].startswith(("threaded", "press")):
+                if abs(np.dot(o["axis"], m["axis"])) > cosmax and _line_gap(np.array(o["point"]), np.array(o["axis"]), np.array(m["point"]), np.array(m["axis"])) <= axis_tol_mm:
+                    m["ambiguous"] = True
+    for k, v in (overrides or {}).items():       # "partA|partB": "fixed" or "revolute" after a person has looked
+        a, b = k.split("|")
+        for m in mates:
+            if {m["a"], m["b"]} == {a, b}:
+                m["kind"], m["ambiguous"], m["basis"] = v, False, f"set by hand (was: {m['basis']})"
     have = {frozenset((m["a"], m["b"])) for m in mates}
     for i, a in enumerate(names):                 # planar contact between parts that have no pin/hole mate
         for b in names[i + 1:]:
@@ -213,7 +230,7 @@ def mech_from_step(path, ground=None, name=None, **tol):
 def report_text(inf):
     L = [f"Ground: {inf['ground']} (largest part unless named).", "", "Mates inferred from geometry:"]
     for m in inf["mates"]:
-        L.append(f"- {m['a']} / {m['b']}: {m['kind']}; {m['basis']}")
+        L.append(f"- {m['a']} / {m['b']}: {m['kind']}{' (AMBIGUOUS: the same pin is locked into another part, so this may be a clamped fastener, not a hinge)' if m.get('ambiguous') else ''}; {m['basis']}")
     if inf["loops"]:
         L += ["", "Extra mates that close a loop (not used in the tree):"] + [f"- {m['a']} / {m['b']}: {m['kind']}; {m['basis']}" for m in inf["loops"]]
     if inf["unmated"]:

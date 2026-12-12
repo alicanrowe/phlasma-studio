@@ -151,3 +151,52 @@ def test_verify_on_an_imported_step_assembly(tmp_path):
     r = V.verify(man, str(tmp_path / "o"), lambda *a, **k: None)
     assert r["checks"]["no_requirement_failed"]["pass"] and r["checks"]["sealed_and_accepted"]["pass"]
     assert os.path.exists(tmp_path / "o" / "explain.md")
+
+
+def test_step_mates_threaded_engagement_and_override(tmp_path):
+    pytest.importorskip("OCP")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx, step_mates as SM
+    base = Pos(0, 0, 5) * (Box(60, 40, 10) - Cylinder(4.7, 10))
+    pin = Pos(0, 0, 8) * Cylinder(5.0, 20)                       # drawn at the thread's major diameter in a tap-size hole: 0.3 mm interference
+    m = Mech("t")
+    m.add("base", shape=base)
+    m.add("pin", shape=pin)
+    m.fixed("a", "base", "pin")
+    p = str(tmp_path / "c.step")
+    nx.export_mech(m, p)
+    _, inf = SM.mech_from_step(p)
+    assert inf["mates"][0]["kind"] == "fixed" and "threaded" in inf["mates"][0]["basis"]
+    _, inf2 = SM.mech_from_step(p, overrides={"base|pin": "revolute"})
+    assert inf2["mates"][0]["kind"] == "revolute" and "set by hand" in inf2["mates"][0]["basis"]
+
+
+def test_optimize_patches_and_order():
+    from phlasma.cad import optimize as O
+    m = {"loads": [{"force": [0, 0, -100.0]}], "stages": {"drives": [{"name": "a", "motor": {"current_a": 1.5}, "lumped": [{"mass_kg": 5}]}, {"name": "b"}]}}
+    O.apply_patch(m, {"path": "stages.drives[name=a].motor.current_a", "op": "set", "value": 2.0})
+    O.apply_patch(m, {"path": "loads[0].force[2]", "op": "mul", "value": 0.5})
+    O.apply_patch(m, {"path": "stages.drives[name=a].lumped", "op": "append", "value": {"mass_kg": 1}})
+    assert m["stages"]["drives"][0]["motor"]["current_a"] == 2.0 and m["loads"][0]["force"][2] == -50.0 and len(m["stages"]["drives"][0]["lumped"]) == 2
+    with pytest.raises(Exception):
+        O.apply_patch(m, {"path": "stages.drives[name=zzz].x", "op": "set", "value": 1})
+
+
+def test_drawing_gdt_frames_and_datums(tmp_path):
+    pytest.importorskip("build123d")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad import drawing as DR
+    plate = Pos(0, 0, 5) * Box(80, 50, 10)
+    for x, y in ((-30, -15), (30, -15), (-30, 15), (30, 15)):
+        plate = plate - Pos(x, y, 5) * Cylinder(2.1, 10)
+    g = {"datums": {"A": "-z", "B": "-x", "C": "-y"},
+         "holes": [{"d_min": 4.0, "d_max": 4.4, "size_tol": [0.0, 0.1], "modifier": "MMC", "position": 0.2, "datums": ["A", "B", "C"]}],
+         "faces": [{"face": "-z", "flatness": 0.05}]}
+    r = DR.sheet(plate, "plate", str(tmp_path / "p.svg"), gdt=g)
+    assert r["gdt"]["datums"] == {"A": "-z", "B": "-x", "C": "-y"}
+    syms = [f["symbol"] for f in r["gdt"]["frames"]]
+    assert syms == ["position", "flatness"] and r["gdt"]["frames"][0]["feature"].startswith("4 holes")
+    svg = open(tmp_path / "p.svg").read()
+    assert "⌀0.20 M" in svg and "4x ⌀4.20" in svg and "NOT ENGINEER-REVIEWED" in svg
+    assert all(h["axis"] for h in r["holes"])
