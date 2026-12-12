@@ -1,0 +1,55 @@
+"""Vendor datasheet values the drive checks use, each with its source. Read 12 Dec 2026; re-read before relying on one.
+
+PULLOUT: pull-out torque against speed, as the vendor's own chart reads (N cm at rpm), with the driver, supply and current the chart was measured at.
+Torque at another current is scaled linearly with current (an estimate, stated wherever it is used; the vendor gives one curve).
+NMRV030_40: Motovario NMRV 030 worm reducer, ratio 40 (Motovario technical catalogue VSF Series, IEC standard, section 2.5 "Mesh data"). The StepperOnline
+NMRVS30 is sold to the same NMRV frame size and ratio; its own listing gives no lead angle, so this is a stand-in.
+"""
+import math
+
+SRC_STEPPERONLINE = "https://www.omc-stepperonline.com/"
+
+PULLOUT = {
+    "17HS19-2004S1": {"rated_a": 2.2, "driver": "DM542T", "volts": 24, "ppr": 1600, "holding_ncm": 59.0, "rotor_inertia_gcm2": 82.0, "output_is_gearbox": False,
+                      "points_rpm_ncm": [[100, 41.2], [200, 40.6], [300, 40.6], [400, 42.2], [500, 40.2], [600, 36.2], [700, 32.4], [800, 28.6], [900, 25.4], [1000, 23.2], [1100, 20.0], [1200, 17.2]],
+                      "source": SRC_STEPPERONLINE + "nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1 (speed-torque curve, 'values read from the factory chart'); datasheet files.omc-stepperonline.com/17HS19-2004S1_Full_Datasheet.pdf"},
+    "23HS30-2804S": {"rated_a": 2.8, "driver": "DM556T", "volts": 24, "ppr": 1600, "holding_ncm": 190.0, "output_is_gearbox": False,
+                     "points_rpm_ncm": [[50, 175.5], [100, 166.0], [150, 153.5], [200, 133.9], [250, 114.8], [300, 104.2], [350, 84.9], [400, 41.6], [450, 34.4], [500, 48.8], [550, 56.8], [600, 56.7]],
+                     "source": SRC_STEPPERONLINE + "nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s (speed-torque curve, 'values read from the factory chart')"},
+    "17HS15-1684S-PG5": {"rated_a": 1.68, "driver": "DM542T", "volts": 24, "ppr": 2000, "ratio": 5.18, "efficiency": 0.90, "max_ncm": 300.0, "output_is_gearbox": True,
+                         "points_rpm_ncm": [[6, 149.184], [18, 145.04], [42, 157.472], [60, 153.328], [78, 149.184], [102, 132.608], [120, 120.176], [138, 103.6], [162, 91.168], [198, 70.448], [222, 53.872], [240, 41.44]],
+                         "source": SRC_STEPPERONLINE + "nema-17-stepper-motor-bipolar-l-38mm-w-gear-ratio-5-1-planetary-gearbox-17hs15-1684s-pg5 (speed-torque curve at the gearbox OUTPUT; 90 % efficiency and 300 N cm permissible torque from the same page)"},
+}
+
+NMRV030_40 = {"ratio": 40, "starts": 1, "lead_angle_deg": 3 + 52 / 60.0, "axial_module_mm": 1.09, "dynamic_efficiency_1400rpm": 0.60, "static_efficiency": 0.35,
+              "centre_distance_mm": 30.0,
+              "source": "Motovario TECHNICAL CATALOGUE VSF Series / Standard / IEC, 2.5 Mesh data, NMRV 030 row, i = 40 (https://my.motovario.com/uploads/pdf_static/TECHNICAL%20CATALOGUE_VSF_IEC_STD_EN_rev0_2017.pdf)"}
+
+
+def worm_pitch_diameter_mm(w=NMRV030_40):
+    """d1 = Mx z1 / tan(lead angle); with z2 = 40 and Mx 1.09 this gives a centre distance (d1 + z2 Mx)/2 of about 30 mm, matching the frame size"""
+    return w["axial_module_mm"] * w["starts"] / math.tan(math.radians(w["lead_angle_deg"]))
+
+
+def trapezoidal_pitch_diameter_mm(nominal_mm, pitch_mm):
+    """ISO 2904 trapezoidal thread: d2 = d - 0.5 P (a formula from the standard, not fetched from it; check against the screw's drawing)"""
+    return float(nominal_mm) - 0.5 * float(pitch_mm)
+
+
+def pullout_nm(motor, rpm, current_a):
+    """available motor torque (N m) at a speed and a run current: the vendor curve at that rpm (held flat below its first point, zero past its last),
+    scaled by current_a / the current the chart was measured at"""
+    m = PULLOUT[motor]
+    pts = m["points_rpm_ncm"]
+    r = abs(float(rpm))
+    if r <= pts[0][0]:
+        t = pts[0][1]
+    elif r > pts[-1][0]:
+        t = 0.0
+    else:
+        t = pts[-1][1]
+        for (r0, t0), (r1, t1) in zip(pts, pts[1:]):
+            if r0 <= r <= r1:
+                t = t0 + (t1 - t0) * (r - r0) / (r1 - r0)
+                break
+    return t * min(1.0, float(current_a) / m["rated_a"]) / 100.0
