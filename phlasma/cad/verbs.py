@@ -828,12 +828,13 @@ def mech_mates(job, out, log, **opts):
     Catches a joint whose origin or axis is not what the model claims. Does not check mimic couplings (a Geneva, a gear): both models
     take those from the same function. job: {"model": "x.py", "set": {...}, "n": 37, "tolerance_mm": 0.01, "tolerance_deg": 0.01,
     "step_at": [{"joint": value, ...}, ...] (also write a STEP assembly per pose, parts placed by the mate solver),
-    "loads": [{"part", "point": [x,y,z in part frame, mm], "force": [N] | "gravity_kg"}], "at": {joints}, "load_sweep": {"joint", "from", "to", "n", "at"},
+    "sweep": false (skip the pose sweep: loads only),
+    "loads": [{"part", "point": [x,y,z in part frame, mm] | "world_point" (+ "at": q), "force": [N] | "gravity_kg" | "self_weight": true}], "at": {joints}, "load_sweep": {"joint", "from", "to", "n", "at"},
     "ratings": {"joint": N*m or N}, "margin": 1.5 (the holding torque or force each driven joint needs, by virtual work; fails where rating < margin x peak)}"""
     from . import mates as MT
     m = _load_mech(job, opts.get("set"))
     mob = MT.mobility_of_mech(m)
-    sw = MT.limit_sweep(m, n=int(job.get("n", 37)))
+    sw = MT.limit_sweep(m, n=int(job.get("n", 37))) if job.get("sweep", True) else {}
     tol_mm, tol_deg = float(job.get("tolerance_mm", 0.01)), float(job.get("tolerance_deg", 0.01))
     bad = {k: v for k, v in sw.items() if v["reachable"] < v["poses"] or v["worst_position_mm"] > tol_mm or v["worst_orientation_deg"] > tol_deg}
     path = os.path.join(out, "mech_mates.json")

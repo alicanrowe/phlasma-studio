@@ -388,6 +388,19 @@ def export_step_at(mech, qs, out_dir, prefix=None):
     return rows
 
 
+DENSITY_G_CC = {"aluminium": 2.70, "aluminum": 2.70, "steel": 7.85, "stainless": 8.0, "titanium": 4.43, "brass": 8.5, "bronze": 8.8,
+                "printed": 1.25, "composite": 1.6, "rubber": 1.1, "copper": 8.96, "stone": 2.4, "wood": 0.6}
+
+
+def part_mass_kg(mech, name):
+    """mass of a part from its mesh volume and its material's density (proxy shapes give proxy masses: say so wherever it is used)"""
+    p = mech.parts[name]
+    d = DENSITY_G_CC.get(str(p.material).lower())
+    if d is None:
+        raise ValueError(f"part {name}: no density for material {p.material!r}")
+    return float(p.mesh.volume) / 1000.0 * d / 1000.0
+
+
 def _set_targets(a, drivers, mech, q):
     vals = mech.values(q)
     for name, (d, kind) in drivers.items():
@@ -399,7 +412,8 @@ def driver_loads(mech, q, loads, eps=1e-4):
     by the principle of virtual work on the mate model: tau_j = -sum_i F_i . dP_i/dq_j (central difference), with dP/dq taken by moving that joint a small step
     (its mimic followers move in lockstep through their coupling, so a worm or Geneva carries its ratio automatically) and re-solving.
     loads: [{"part": name, "point": [x, y, z] in the part's own frame (mm), "force": [Fx, Fy, Fz] world newtons}], or "gravity_kg" on a
-    part (force = m g at the point). Returns {joint: value}: N*m for a revolute, N for a prismatic. Only the non-mimic joints are driven."""
+    part (force = m g at the point), or "self_weight": true (the part's own weight at its centre of mass), or "world_point": [x, y, z] with
+    optional "at": q (the point as placed at pose q, then carried with the part). Returns {joint: value}: N*m for a revolute, N for a prismatic. Only the non-mimic joints are driven."""
     a, drivers, group_of = from_mech(mech)
     W0 = mech.pose()
     rep = _drive(a, drivers, mech, q or {})
@@ -407,9 +421,20 @@ def driver_loads(mech, q, loads, eps=1e-4):
         return None
     base_x = list(a.x)
     pts, F = [], []
+    Wq = mech.pose(q)
     for ld in loads:
-        pts.append((ld["part"], np.array(list(ld.get("point", (0, 0, 0))) + [1.0], float)))
-        F.append(np.array(ld["force"], float) if "force" in ld else np.array([0.0, 0.0, -9.80665 * float(ld["gravity_kg"])]))
+        if ld.get("self_weight"):        # the part's own weight at its centre of mass (mesh volume x material density)
+            pt = list(np.asarray(mech.parts[ld["part"]].mesh.center_mass, float))
+            force = np.array([0.0, 0.0, -9.80665 * part_mass_kg(mech, ld["part"])])
+        else:
+            if "world_point" in ld:       # a point given in world coordinates at the pose `at` (default: the pose being solved)
+                Wp = mech.pose(ld.get("at", q))[ld["part"]]
+                pt = list((np.linalg.inv(Wp) @ np.array(list(ld["world_point"]) + [1.0]))[:3])
+            else:
+                pt = list(ld.get("point", (0, 0, 0)))
+            force = np.array(ld["force"], float) if "force" in ld else np.array([0.0, 0.0, -9.80665 * float(ld["gravity_kg"])])
+        pts.append((ld["part"], np.array(pt + [1.0], float)))
+        F.append(force)
 
     def world(n, p):
         return (_part_world(a, mech, group_of, W0, n) @ p)[:3]
