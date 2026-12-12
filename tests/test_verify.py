@@ -373,11 +373,11 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     assert x["margin"] >= 1.5 and x["within_chart"]
     # a 2 mm lead at 60 mm/s needs 1800 rpm, past the end of the 17HS19 chart (1200 rpm): it must be rejected, not extrapolated
     assert all(not c["pass"] for c in cand if c["axis"] == "x" and c["lead_mm"] == 2.0 and c["motor"] == "17HS19-2004S1")
-    # hand check of the chosen axis: F = m a + process + rolling, T = F (d2/2) (l + pi mu d2) / (pi d2 - mu l) with mu 0.15, available = chart torque at the rpm x current ratio
+    # hand check of the chosen axis: F = m a + process + rolling, T = F (d2/2) (l + pi mu d2) / (pi d2 - mu l) with mu 0.23 (dry steel on bronze, worst end of friction_data), available = chart torque at the rpm x current ratio
     import math
     m = s["masses_kg"]["xcar"] + 2.0
-    F = m * 0.5 + 20.0 + 0.005 * m * 9.80665
-    lead, d2, mu = x["lead_mm"], 7.0, 0.15
+    F = m * 0.5 + 20.0 + 0.004 * m * 9.80665
+    lead, d2, mu = x["lead_mm"], 7.0, 0.23
     T = F * d2 / 2 * (lead + math.pi * mu * d2 / math.cos(math.radians(15))) / (math.pi * d2 - mu * lead / math.cos(math.radians(15))) / 1000.0
     rpm = 60.0 / lead * 60.0 / 1.0
     avail = V.pullout_nm(x["motor"], rpm, x["run_current_a"])
