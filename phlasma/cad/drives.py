@@ -13,7 +13,7 @@ spec: {"name", "joint", "profile": {"from","to","accel","vmax"}, "loads": [...ma
          {"kind": "worm", "ratio": 40, "efficiency": {"dynamic": 0.6, "static": 0.35}}      two variants: every sample at each efficiency
          {"kind": "screw", "lead_mm": 2, "pitch_dia_mm": 7, "mu": [0.08, 0.15], "thread_angle_deg": 30, "rolling_mu": 0.01, "moving_parts": [...]}    force at the joint -> torque
          {"kind": "belt", "travel_per_rev_mm": 40, "extra_force_n": [..variants..], "rolling_mu": 0.01, "moving_parts": [...]}  force at the joint -> torque
-       "margin": required margin, default 1.5}
+       "nodes": 9 (the effort model is solved at this many values of the joint and interpolated; None = every sample), "margin": required margin, default 1.5}
 """
 import math
 
@@ -35,7 +35,7 @@ def check_drive(mech, spec, shared_loads=None, n=6):
     fr = {}
     if spec.get("bearings"):
         fr = F.friction_from_model({"bearings": spec["bearings"]})
-    res = MT.drive_effort(mech, j, spec["profile"], loads, fr, spec.get("at"), n=int(spec.get("n", n)), parts=spec.get("parts"), lumped=spec.get("lumped"))
+    res = MT.drive_effort(mech, j, spec["profile"], loads, fr, spec.get("at"), n=int(spec.get("n", n)), parts=spec.get("parts"), lumped=spec.get("lumped"), nodes=spec.get("nodes", 9))
     rows = [r for r in res["rows"] if "tau" in r]
     if not rows:
         return {"name": spec.get("name", j), "pass": False, "error": "the mate model could not follow the move", "margin": 0.0}
@@ -56,14 +56,14 @@ def check_drive(mech, spec, shared_loads=None, n=6):
         lead, d2 = float(tr["lead_mm"]), float(tr["pitch_dia_mm"])
         rpm = _speeds(rows, 60.0 / lead)
         alpha = float(spec["profile"]["accel"]) * 2 * math.pi / lead
-        roll = float(tr.get("rolling_mu", 0.0)) * sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", [])) * 9.80665
+        roll = float(tr.get("rolling_mu", 0.0)) * (float(tr["moving_mass_kg"]) if "moving_mass_kg" in tr else sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))) * 9.80665
         for mu in tr["mu"]:
             need[f"nut_mu_{mu}"] = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, mu, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
     elif kind == "belt":
         pr = float(tr["travel_per_rev_mm"])
         r_m = pr / (2 * math.pi) / 1000.0
         rpm = _speeds(rows, 60.0 / pr)
-        mass = sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))
+        mass = float(tr["moving_mass_kg"]) if "moving_mass_kg" in tr else sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))
         roll = float(tr.get("rolling_mu", 0.0)) * mass * 9.80665
         alpha = float(spec["profile"]["accel"]) / 1000.0 / r_m
         for extra in tr.get("extra_force_n", [0.0]):

@@ -44,11 +44,12 @@ def verify(job, out, log, **opts):
     os.makedirs(work, exist_ok=True)
     timing, rows, files, summary = {}, [], [], {}
     clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
-    if not job.get("model"):
-        raise BadJob("verify: the manifest needs 'model' (a mechanism model file)")
     t0 = time.time()
-    mech = VB._load_mech(job, job.get("set"))
+    mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
     clk("load_model", t0)
+    mech_stages = [k for k in ("clash", "mates", "statics", "drives") if k in job.get("stages", {})]
+    if mech_stages and mech is None:
+        raise BadJob(f"verify: stages {mech_stages} need 'model' (a mechanism model file)")
     stages = job.get("stages", {})
     shared_loads = job.get("loads", [])
 
@@ -153,10 +154,35 @@ def verify(job, out, log, **opts):
         summary["electrical"] = {"failed": failed}
         clk("electrical", t0)
 
+    for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
+        t0 = time.time()
+        sub = os.path.join(work, spec.get("name", spec["verb"]).replace(" ", "_"))
+        os.makedirs(sub, exist_ok=True)
+        from ..core.jobs import load_job
+        mod = __import__(f"phlasma.{spec['module']}.verbs", fromlist=["VERBS"])
+        j = load_job(os.path.join(base, spec["job"]))
+        j.setdefault("_dir", os.path.dirname(os.path.join(base, spec["job"])))
+        j.update(spec.get("set", {}))
+        r = mod.VERBS[spec["verb"]](j, sub, log)
+        _dump(os.path.join(work, spec.get("name", spec["verb"]) + ".checks.json"), r.get("checks", {}))
+        files.append(spec.get("name", spec["verb"]) + ".checks.json")
+        openby = set(spec.get("open", []))
+        for name, c in r.get("checks", {}).items():
+            if name in openby:
+                continue
+            _row(rows, f"{spec.get('name', spec['verb'])}: check '{name}' passes", f"Does '{name}' pass?", bool(c.get("pass")), f"work/{spec.get('name', spec['verb'])}.checks.json (this run)",
+                 spec.get("method", f"phlasma {spec['module']} {spec['verb']}"), spec.get("assumes"))
+        clk("run_" + spec.get("name", spec["verb"]), t0)
+
+    for extra in job.get("recorded", []):   # results from a run elsewhere (tower, Spark): shown as imported, with where they came from, not re-run
+        v = {"kind": "imported", "value": float(extra["value"]), "limit": float(extra["limit"]), "op": extra.get("op", "<="), "unit": extra.get("unit", ""),
+             "from": extra["from"], "this_run": False, "method": extra.get("method", "recorded result")}
+        rows.append({"id": f"R{len(rows) + 1}", "text": extra["text"], "source": "recorded", "plain": extra.get("plain", extra["text"]), "verify": v})
+
     for extra in job.get("requirements", []):
         rows.append({**extra, "id": f"R{len(rows) + 1}"})
     t0 = time.time()
-    ej = {"design": {"name": job.get("name", mech.name), "revision": job.get("revision", "r1"), "date": time.strftime("%Y-%m-%d"),
+    ej = {"design": {"name": job.get("name", (mech.name if mech else "machine")), "revision": job.get("revision", "r1"), "date": time.strftime("%Y-%m-%d"),
                      "note": "simulation only; nothing built, tested or ordered"},
           "data_class": job.get("data_class", "public-unclassified"), "requirements": rows, "inputs": files}
     _dump(os.path.join(work, "evidence.job.json"), ej)

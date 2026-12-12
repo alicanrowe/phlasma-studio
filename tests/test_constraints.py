@@ -216,3 +216,54 @@ def test_cut_file_has_true_arcs_circles_and_splines(tmp_path):
         assert res["checks"]["cuttable"]["pass"]
         got = collections.Counter(e.dxftype() for e in ezdxf.readfile(res["outputs"]["profile_dxf"]).modelspace())
         assert dict(got) == want
+
+
+def test_g2_spline_arc_and_curvature():
+    """a not-a-knot spline joined to an arc with G2 continuity: same tangent and curvature 1/R at the join (benchmark: a spline through
+    points on a circle reproduces its curvature to a few percent)"""
+    import math
+    from phlasma.cad.constraints import Sketch
+    R = 30.0
+    s = Sketch()
+    s.point("c", 0, 0)
+    s.point("a0", R, 0)
+    s.point("a1", R * math.cos(0.8), R * math.sin(0.8))
+    s.arc("arc", "c", "a0", "a1")
+    # spline leaves the arc end going on, roughly along the circle then drifting
+    for i, (x, y) in enumerate([(a1x, a1y) for a1x, a1y in [(R * math.cos(0.8), R * math.sin(0.8)), (R * math.cos(1.1) + 1, R * math.sin(1.1) + 2),
+                                                          (R * math.cos(1.5) - 2, R * math.sin(1.5) + 6), (R * math.cos(1.9) - 6, R * math.sin(1.9) + 10)]]):
+        s.point(f"s{i}", x, y)
+    s.spline("sp", ["s0", "s1", "s2", "s3"], bc="not-a-knot")
+    s.fix("c", 0, 0)
+    s.fix("a0", R, 0)
+    s.coincident("s0", "a1")
+    s.g2_spline_arc("sp", "arc", at="start", arc_at="end")
+    r = s.solve()
+    assert r["residual"] < 1e-6, r
+    p, T, K = s._spline_end(s.x, "sp", "start")
+    kmag = math.hypot(*K)
+    assert abs(kmag - 1.0 / R) < 1e-4
+    cx, cy = s.get("c")
+    toward = (cx - p[0], cy - p[1])
+    n = math.hypot(*toward)
+    assert abs(K[0] - toward[0] / n * kmag) < 1e-4 and abs(K[1] - toward[1] / n * kmag) < 1e-4
+    assert abs(T[0] * (-(p[1] - cy)) + T[1] * (p[0] - cx)) / n > 0.9999       # tangent is perpendicular to the radius
+
+
+def test_spline_curvature_value_and_natural_is_zero():
+    from phlasma.cad.constraints import Sketch
+    s = Sketch()
+    for i, (x, y) in enumerate([(0, 0), (10, 4), (20, 5), (30, 1)]):
+        s.point(f"p{i}", x, y)
+    s.spline("n", ["p0", "p1", "p2", "p3"])
+    _, _, K = s._spline_end(s.x, "n", "start")
+    assert abs(K[0]) + abs(K[1]) < 1e-9                    # natural end: zero curvature, so no G2 with an arc is possible
+    s2 = Sketch()
+    for i, (x, y) in enumerate([(0, 0), (10, 4), (20, 5), (30, 1)]):
+        s2.point(f"p{i}", x, y)
+    s2.spline("n", ["p0", "p1", "p2", "p3"], bc="not-a-knot")
+    s2.spline_curvature("n", "end", -0.02)
+    s2.solve()
+    _, T, K = s2._spline_end(s2.x, "n", "end")
+    kap = K[0] * (-T[1]) + K[1] * T[0]
+    assert abs(kap + 0.02) < 1e-5

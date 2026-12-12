@@ -1,5 +1,5 @@
 {
- "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md). Assumed inputs: radius of gyration 80 mm, stroke friction 0.2-0.5, nut friction 0.08-0.15, proxy stage masses, pitch encoder step. Feed rates are the macros' F values (F3000 = 50 mm/s, F3600 = 60 mm/s).",
+ "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py).",
  "name": "stinger_r14",
  "revision": "r14",
  "model": "stinger_r14_motion.py",
@@ -8,8 +8,8 @@
    "part": "cradle",
    "world_point": [
     0.0,
-    -159.209,
-    337.987
+    -165.328,
+    341.132
    ],
    "at": {
     "pitch": 25.0,
@@ -18,7 +18,7 @@
    "force": [
     0.0,
     0.0,
-    -156.043
+    -149.781
    ]
   },
   {
@@ -56,8 +56,8 @@
      "part": "cradle",
      "world_point": [
       0.0,
-      -159.209,
-      337.987
+      -165.328,
+      341.132
      ],
      "at": {
       "pitch": 25.0,
@@ -66,7 +66,7 @@
      "force": [
       0.0,
       0.0,
-      -156.043
+      -149.781
      ]
     },
     {
@@ -120,11 +120,11 @@
     "lumped": [
      {
       "part": "cradle",
-      "mass_kg": 15.91,
+      "mass_kg": 15.27,
       "world_point": [
        0.0,
-       -159.209,
-       337.987
+       -165.328,
+       341.132
       ],
       "at": {
        "pitch": 25.0,
@@ -183,11 +183,11 @@
     "lumped": [
      {
       "part": "cradle",
-      "mass_kg": 15.91,
+      "mass_kg": 15.27,
       "world_point": [
        0.0,
-       -159.209,
-       337.987
+       -165.328,
+       341.132
       ],
       "at": {
        "pitch": 25.0,
@@ -211,21 +211,26 @@
     }
    },
    {
-    "name": "xstage_F3000",
+    "name": "xstage_F1800",
     "joint": "xstage",
     "loads": [],
     "profile": {
      "from": -100.0,
      "to": 100.0,
      "accel": 800.0,
-     "vmax": 50.0
+     "vmax": 30.0
     },
-    "parts": [
-     "xplate",
-     "bed",
-     "stone1000",
-     "stone3000",
-     "stone10000"
+    "parts": [],
+    "lumped": [
+     {
+      "part": "xplate",
+      "mass_kg": 9.6,
+      "point": [
+       0,
+       0,
+       0
+      ]
+     }
     ],
     "motor": {
      "name": "17HS19-2004S1",
@@ -239,53 +244,8 @@
       0.08,
       0.15
      ],
-     "rolling_mu": 0.01,
-     "moving_parts": [
-      "xplate",
-      "bed",
-      "stone1000",
-      "stone3000",
-      "stone10000"
-     ]
-    }
-   },
-   {
-    "name": "xstage_F3600",
-    "joint": "xstage",
-    "loads": [],
-    "profile": {
-     "from": -100.0,
-     "to": 100.0,
-     "accel": 800.0,
-     "vmax": 60.0
-    },
-    "parts": [
-     "xplate",
-     "bed",
-     "stone1000",
-     "stone3000",
-     "stone10000"
-    ],
-    "motor": {
-     "name": "17HS19-2004S1",
-     "current_a": 1.2
-    },
-    "transmission": {
-     "kind": "screw",
-     "lead_mm": 2.0,
-     "pitch_dia_mm": 7.0,
-     "mu": [
-      0.08,
-      0.15
-     ],
-     "rolling_mu": 0.01,
-     "moving_parts": [
-      "xplate",
-      "bed",
-      "stone1000",
-      "stone3000",
-      "stone10000"
-     ]
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 9.6
     }
    },
    {
@@ -298,14 +258,7 @@
      "accel": 800.0,
      "vmax": 60.0
     },
-    "parts": [
-     "yplate",
-     "xplate",
-     "bed",
-     "stone1000",
-     "stone3000",
-     "stone10000"
-    ],
+    "parts": [],
     "motor": {
      "name": "17HS19-2004S1",
      "current_a": 1.4
@@ -318,16 +271,20 @@
       9.0,
       15.0
      ],
-     "rolling_mu": 0.01,
-     "moving_parts": [
-      "yplate",
-      "xplate",
-      "bed",
-      "stone1000",
-      "stone3000",
-      "stone10000"
-     ]
-    }
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 11.4
+    },
+    "lumped": [
+     {
+      "part": "yplate",
+      "mass_kg": 11.4,
+      "point": [
+       0,
+       0,
+       0
+      ]
+     }
+    ]
    },
    {
     "name": "geneva_crank",
@@ -339,10 +296,7 @@
      "accel": 120.0,
      "vmax": 60.0
     },
-    "parts": [
-     "drum",
-     "crank"
-    ],
+    "parts": [],
     "motor": {
      "name": "17HS15-1684S-PG5",
      "current_a": 1.2
@@ -350,7 +304,20 @@
     "transmission": {
      "kind": "direct"
     },
-    "n": 12
+    "n": 12,
+    "lumped": [
+     {
+      "part": "drum",
+      "mass_kg": 8.85,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "rg_mm": 50.6
+     }
+    ],
+    "nodes": null
    }
   ],
   "tolerance": {
