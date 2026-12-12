@@ -23,7 +23,8 @@ The xTool P3 is a CO2 laser. It cuts acrylic and wood, not aluminium or steel. S
 ## SendCutSend cart
 | Part | Qty | Spec | File (use the scs/ copy) | Quote 3 Dec (USD, total) |
 |---|---|---|---|---|
-| drum lamination | 20 | 5052-H32 aluminium 0.250 in (156 x 156 mm) | `scs/drum_lamination_0.250in.dxf` | 528.80 |
+| drum lamination, closed ring | 6 | 5052-H32 aluminium 0.250 in (156 x 156 mm) | `scs/drum_lamination_0.250in.dxf` | 158.64 |
+| drum lamination, sight windows | 14 | 5052-H32 aluminium 0.250 in | `scs/drum_lamination_open_0.250in.dxf` | 399.00 (est.) |
 | geneva wheel | 1 | 4130 steel 0.250 in,  laser cut | `scs/geneva_wheel_0.250in.dxf` | 40.45 |
 | geneva locking disc | 1 | 4130 steel 0.250 in,  laser cut | `scs/geneva_locking_disc_0.250in.dxf` | 10.36 |
 | geneva crank | 1 | 4130 steel 0.250 in,  laser cut | `scs/geneva_crank_0.250in.dxf` | 8.48 |

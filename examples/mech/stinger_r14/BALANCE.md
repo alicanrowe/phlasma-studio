@@ -1,0 +1,23 @@
+# STINGER r14b: balancing the pitch assembly (12 Dec 2026)
+Why: `phlasma verify` made pitch the tightest drive (1.61x at the worm's starting efficiency). Gravity put 1.8 N m of the pitch load on the worm because the pitching assembly's centre of mass sat 11.6 mm behind the trunnion axis (the heavy DMT flattening plate and carrier hang 167 mm behind it).
+
+What the constraint-core option study proposed (`stinger_r14_pitch_options.py`): lighten to 12 kg and add 2.5 kg "100 mm behind the trunnion". That point is on the far side of the trunnion from the centre of mass, which in the CAD is inside the drum body, 36 mm below the drum axis and 93 mm ahead of the trunnion along the chisel axis, so it cannot be a separate block. Lightening to 12 kg also turned out to be out of reach: the heavy parts are the drum laminations, the bought DMT plate (1.9 kg) and the Geneva motor.
+
+What is in the CAD (`stinger.py`, `CORE_R = 34`):
+1. **Steel counterweight core**: a 68 mm OD, 127.6 mm long 303 stainless core (3.18 kg) through the laminated body, between the rear plate and the front flange (`drum core`, `cnc/drum_core.step`). The laminations have a 68 mm centre bore instead of the 20.4 mm one; the axle and the six tie rods pass through the core. It starts after the rear plate because the Geneva drive screws thread into the rear plate at radius 15. It sits 46 mm ahead of the trunnion along the axis, which is where the study's counterweight acts.
+2. **Lightening**: six 17 mm holes between the chambers in every lamination and the rear plate (0.4 kg), two large windows in each cradle plate (front 0.90 to 0.65 kg, rear 0.83 to 0.54 kg), five windows in the flattening carrier. The centre cap stays solid: hollowing it removes mass 143 mm ahead of the axis, which is exactly the wrong end.
+3. Cut files: `scs/drum_lamination_0.250in.dxf` (6, closed ring), **`scs/drum_lamination_open_0.250in.dxf` (14, sight windows)**: the earlier file set only had the closed ring, so the 14 window discs were never in the order; `scs/cradle_front_plate`, `cradle_rear_plate`, `flattening_carrier` re-cut; drill table now 84 holes.
+
+Numbers, from the CAD solids (density by material, printed parts at 45 % of solid, Geneva motor 0.46 kg listing):
+| | r14 | r14b |
+|---|---|---|
+| Pitching assembly mass | 15.27 kg | 15.97 kg |
+| Centre of mass vs trunnion axis (hone pose) | 11.6 mm behind, 12.0 above | 0.4 mm behind, 5.4 above (local: 1.8 behind, 5.3 above) |
+| Gravity load on the pitch joint | 1.8 N m | about 0.1 N m |
+| Radius of gyration about the trunnion | 80 assumed | 108.6 from CAD centroids |
+| Pitch drive margin (`phlasma.cad.drives`, 23HS30 at 1.5 A, worm 0.60 running / 0.35 starting) | 1.61x | **2.13x** |
+| Z carriage margin (17HS19) | 1.73x | **1.66x** (requirement 1.5x) |
+
+So the balance buys +0.52x on pitch for -0.07x on Z. It does not reach the study's 2.29x because the study assumed 12 kg; at 16 kg the weight stays on the Z screw. The remaining pitch load is the 30 N hone force at the tip (5.3 N m), which only the process (lower force on narrow chisels, already scaled by width) or a stronger drive changes. `stinger_r14_balance.py` reruns the two drive checks from `reports/stinger_r14_balance_inputs.json`; `stinger_r14.verify.json` and `stinger_r14_holding_cad.job.json` now carry the r14b mass and centre of mass.
+
+Still assumed: stainless core density 8.0, worm efficiencies, 45 % printed-part factor, rg from centroids (own inertia of parts ignored). The torque in `HOLDING_TORQUE.md` was for r14 and is superseded by the table above.
