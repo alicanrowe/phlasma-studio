@@ -205,9 +205,10 @@
      "lead_mm": 2.0,
      "pitch_dia_mm": 7.0,
      "mu": [
-      0.08,
-      0.15
-     ]
+      0.1,
+      0.16
+     ],
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled."
     }
    },
    {
@@ -242,11 +243,12 @@
      "lead_mm": 2.0,
      "pitch_dia_mm": 7.0,
      "mu": [
-      0.08,
-      0.15
+      0.1,
+      0.16
      ],
      "rolling_mu": 0.005,
-     "moving_mass_kg": 9.6
+     "moving_mass_kg": 9.6,
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled."
     }
    },
    {

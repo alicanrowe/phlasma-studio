@@ -382,3 +382,19 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     rpm = 60.0 / lead * 60.0 / 1.0
     avail = V.pullout_nm(x["motor"], rpm, x["run_current_a"])
     assert x["margin"] == pytest.approx(avail / T, rel=0.15)
+
+
+def test_verify_bearing_and_bolted_stages(tmp_path):
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import verify as V
+    man = {"name": "b", "revision": "r1", "_dir": str(tmp_path), "stages": {
+        "bearing": [{"name": "lead screw support 608", "kind": "ball", "C_n": 3250.0, "Fr_n": 120.0, "Fa_n": 60.0, "X": 0.56, "Y": 1.6, "rpm": 450.0, "required_h": 20000.0}],
+        "bolted": [{"name": "plate bolt M6", "d_mm": 6.0, "pitch_mm": 1.0, "grade_sp_mpa": 600.0, "grade_sy_mpa": 640.0, "grip_mm": 12.0, "torque_nm": 6.0, "axial_n": 800.0, "shear_n": 300.0}]}}
+    r = V.verify(man, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["no_requirement_failed"]["pass"]
+    d = json.load(open(tmp_path / "o" / "work" / "bearing_bolted.json"))
+    assert d["bearing"][0]["P_n"] == pytest.approx(0.56 * 120 + 1.6 * 60) and d["bolted"][0]["pass"]
+    man["stages"]["bearing"][0]["required_h"] = 1e9
+    r2 = V.verify(man, str(tmp_path / "o2"), lambda *a, **k: None)
+    assert not r2["checks"]["no_requirement_failed"]["pass"]
