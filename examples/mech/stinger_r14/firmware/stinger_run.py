@@ -170,6 +170,18 @@ def trimmed(pitch, mode, k, cal):
     return round(pitch + cal.get("pose_trim_deg", {}).get(mode, 0.0) + cal.get("chamber_trim_deg", [0.0] * 6)[k], 3)
 
 
+# Stage X limits per pose, from the clash sweep (12 Dec): at the back pose the felt on the stage runs into chisel 0 for X below about -70,
+# so back moves are held to X >= -65 (the plan scrubs +/-50 about 0, so it never gets near it). Every other pose is clear over the full +/-111.
+POSE_X_LIMITS = {"back": (-65.0, 111.0)}
+
+
+def x_ok(mode, x):
+    lo, hi = POSE_X_LIMITS.get(mode, (-111.0, 111.0))
+    if not lo <= x <= hi:
+        raise ValueError(f"X={x} is outside the clash-free range {lo}..{hi} for pose '{mode}'")
+    return x
+
+
 def chamber(k, cal, dry):
     log = dict(chamber=k, t0=time.time(), steps=[])
     for stone, mode, n, f, xs in PLAN:
@@ -181,7 +193,7 @@ def chamber(k, cal, dry):
             gcode(f"G1 X0 Y{ty:.2f} F3000", dry)
             press_to(f, dry)
             for j in range(n):
-                gcode(f"G1 X{xs} F3600", dry); gcode(f"G1 X{-xs} F3600", dry)
+                gcode(f"G1 X{x_ok(mode, xs)} F3600", dry); gcode(f"G1 X{x_ok(mode, -xs)} F3600", dry)
         else:
             sx = [86.0, 0.0, -86.0][stone]
             gcode(f"G1 X{sx} Y{ty:.2f} F3000", dry)
@@ -197,8 +209,8 @@ def chamber(k, cal, dry):
         log["rehone"] = True
     # camellia: felt on the bridge front, one pass under it at the back pose height
     p, tz, *_ , ty = POSES["back"]
-    gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); gcode(f"G1 X100 Y{ty:.2f} F3000", dry)
-    gcode(f"G1 Z{tz - 2:.2f} F300", dry); gcode("G1 X60 F1200", dry); gcode("SAFE_HEIGHT", dry)
+    gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); gcode(f"G1 X{x_ok('back', 100.0)} Y{ty:.2f} F3000", dry)
+    gcode(f"G1 Z{tz - 2:.2f} F300", dry); gcode(f"G1 X{x_ok('back', 60.0)} F1200", dry); gcode("SAFE_HEIGHT", dry)
     return log
 
 

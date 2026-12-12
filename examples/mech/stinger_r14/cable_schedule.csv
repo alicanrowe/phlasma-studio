@@ -1,5 +1,5 @@
 device,cable,route_mm (Manhattan x1.15 from the Octopus),moving travel,"cut_length_mm (route + travel + 150 service loop, rounded up to 50)",note
-"X stepper (NEMA17, on Y plate)","4-core 22 AWG shielded, 4-pin JST-XH or ferrules",710,Y stroke 165,1050,drag chain with the Y plate
+"X stepper (NEMA17, on Y plate)","4-core 22 AWG shielded, 4-pin JST-XH or ferrules",710,Y 315,1200,"drag chain with the Y plate; 12 Dec: Y travel is the full -310..5 mm of the Mech (315), not the 165 mm honing stroke"
 Y stepper (under base),4-core 22 AWG shielded,1015,0,1200,
 Z stepper (tower top),4-core 22 AWG shielded,857,0,1050,
 "Pitch stepper NEMA23 (on yoke, rides Z)",4-core 20 AWG shielded (1.5 A),782,Z 115,1050,"drag chain; tilts with cradle? no: motor is on the yoke, it only rides Z"
@@ -7,11 +7,11 @@ Geneva stepper (rotates with cradle pitch),4-core 22 AWG shielded,868,Z 115 + pi
 Geneva hall sensor,"3-core 26 AWG (5 V, signal, GND)",781,Z 115 + pitch swing 130,1200,with the Geneva motor cable
 AS5600 encoder (I2C to the Pi),"4-core shielded twisted pair, 3.3 V I2C, keep under 1 m if possible",1009,Z 115,1300,bus speed 100 kHz
 Load cell (HX711 on J43),"4-core shielded, shield grounded at the board",572,0,750,keep away from motor cables
-Camera node (Pi Zero 2 W) power,"2-core 22 AWG, 24 V to the 5 V buck mounted in the camera node box (buck output 20 mm to the Zero)",1447,X 222 + Y 165,2000,replaces the CSI ribbon; drag chain
-Camera node network,"Cat5e, or WiFi (no cable)",1447,X 222 + Y 165,2000,Zero 2 W has WiFi only; a USB-Ethernet dongle is needed for wired
+Camera node (Pi Zero 2 W) power,"2-core 22 AWG, 24 V to the 5 V buck mounted in the camera node box (buck output 20 mm to the Zero)",1447,X 222 + Y 315,2150,"replaces the CSI ribbon; drag chain; 12 Dec: Y travel is the full -310..5 mm of the Mech (315), not the 165 mm honing stroke"
+Camera node network,"Cat5e, or WiFi (no cable)",1447,X 222 + Y 315,2150,"Zero 2 W has WiFi only; a USB-Ethernet dongle is needed for wired; 12 Dec: Y travel is the full -310..5 mm of the Mech (315), not the 165 mm honing stroke"
 Camera to Pi Zero (FPC),"22-to-15 pin FPC cable, 150 mm (housing to node box, about 100 mm)",100,0,150,both parts move together on the bridge
 Splash cover servo,"3-core, from the Zero GPIO 18 (5 V, signal, GND), 150 mm",100,0,150,"on the bridge, inside the node box"
-NeoPixel ring,"3-core 24 AWG (5 V, data, GND); now a 24-LED ring, about 1.4 A at full white, so use the 5 V buck, not the Octopus 5 V",1388,X 222 + Y 165,1950,drag chain
+NeoPixel ring,"3-core 24 AWG (5 V, data, GND); now a 24-LED ring, about 1.4 A at full white, so use the 5 V buck, not the Octopus 5 V",1388,X 222 + Y 315,2100,"drag chain; 12 Dec: Y travel is the full -310..5 mm of the Mech (315), not the 165 mm honing stroke"
 Mist pump,2-core 22 AWG,1025,0,1200,
 Rinse pump,2-core 22 AWG,938,0,1100,
 Air pump,2-core 22 AWG,819,0,1000,
