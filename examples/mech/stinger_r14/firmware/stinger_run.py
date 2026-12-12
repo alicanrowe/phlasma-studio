@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STINGER v2 job runner (Raspberry Pi 5). Sequences one set: for each loaded chamber, touch off, hone, micro,
+"""STINGER v2 job runner (Raspberry Pi 4 or 5). Sequences one set: for each loaded chamber, touch off, hone, micro,
 back, burr, rinse, camera check, oil, index. Talks to Klipper through Moonraker; reads the AS5600 on the Pi's I2C;
 shoots the edge with Picamera2.
 

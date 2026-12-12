@@ -92,7 +92,7 @@ multimeter, a soldering iron, crimpers for JST-XH and Dupont, Loctite 243, and S
 | Camera Module 3 | Pi 5 CAM0 | Picamera2 | 300 mm FPC |
 | Octopus ↔ Pi | USB-C | /dev/serial/by-id/... | |
 | 24 V | Mean Well LRS-150-24 → Octopus power in and motor power in | | 6.5 A max. The pumps and motors draw about 4 A peak |
-| Pi 5 power | 24 V → 5.1 V 5 A buck → USB-C | | |
+| Pi 4 power | 24 V → 5.1 V 5 A buck → USB-C | | |
 
 ## 5. Software
 

@@ -10,3 +10,9 @@ Read from live product pages; stock moves daily, so re-check at purchase. Nothin
 | Ohishi stones | $60 to $65 each | Unavailable at Lie-Nielsen | Kept per alican. The UK dealer Classic Hand Tools lists the same 205 x 75 x 25 mm size. A US stand-in at the same size is the Norton 1000 grit single stone (Zoro, $90.55) for the first stone only. |
 
 Cost effect of the safe path (Pi 4 4 GB host + Pi 4 2 GB node): about +$85 over the plan. Not applied to `bom_v5_total.json`; apply it at purchase time.
+
+## Applied 12 Dec (later)
+- Host is now a **Pi 4 Model B 4 GB at $100** in `bom_v5.csv` and `bom_v5_total.json`. Same board size and mounting holes as the Pi 5, so the controller box is unchanged. Klipper config needs no edit.
+- The camera node **stays the Zero 2 W** in the BOM. A Pi 4 2 GB node would not fit: `camera_node_box` is 69 x 34 x 16 mm, a Pi 4 is 85 x 56 mm. If the Zero stays out of stock, the box (render-farm `pi_zero_node`) needs a 90 x 60 redraw and a clash sweep. Not done.
+- IMX477 board: still no confirmed in-stock US listing. Newegg shows Arducam-type IMX477 C-mount kits (UCTRONICS about $95, one Arducam kit out of stock); Newegg and Arducam pages would not load for a stock check. Buy only after reading the live page.
+- McMaster pages load by script and could not be read, so small hardware lines (screws, nuts) stay estimated at $0.08 to $0.22 each; the total effect of any error there is under $20.
