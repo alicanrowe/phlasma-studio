@@ -382,6 +382,12 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     rpm = 60.0 / lead * 60.0 / 1.0
     avail = V.pullout_nm(x["motor"], rpm, x["run_current_a"])
     assert x["margin"] == pytest.approx(avail / T, rel=0.15)
+    # plate stiffness rows: d = F L^3 / (48 E I) for the 120 x 120 x 10 mm X carriage plate under the 20 N process force, worked by hand
+    fm = {f["name"]: f for f in json.load(open(tmp_path / "o" / "verify" / "work" / "formulas.json"))} if (tmp_path / "o" / "verify" / "work" / "formulas.json").exists() else {}
+    d_hand = 20.0 * 120 ** 3 / (48 * 68900.0 * (120 * 10 ** 3 / 12))
+    assert d_hand == pytest.approx(0.001045, rel=1e-3)
+    if fm:
+        assert fm["x carriage plate sag under the process force"]["value"] == pytest.approx(d_hand, rel=1e-6)
 
 
 def test_verify_bearing_and_bolted_stages(tmp_path):

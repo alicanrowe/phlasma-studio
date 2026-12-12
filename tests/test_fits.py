@@ -50,6 +50,14 @@ def test_bearing_life_and_bolted_joint_closed_forms():
     assert not weak["rows"]["separation"]["pass"] and not weak["rows"]["slip"]["pass"]
 
 
+def test_fatigue_with_a_published_corrected_endurance_strength():
+    from phlasma.cad import lifecycle as LC
+    r = LC.fatigue_check({"name": "m6 8.8", "sut_mpa": 800.0, "sy_mpa": 640.0, "area_mm2": 20.1, "se_corrected_mpa": 129.0, "criterion": "goodman",
+                          "loads": [{"max_n": 2000.0, "min_n": 0.0, "cycles": 2e4}]})
+    sa = sm = 2000.0 / 20.1 / 2
+    assert r["Se_mpa"] == 129.0 and r["Kf"] == 1.0                      # no Marin factors or notch factor on top of a corrected value
+    assert r["min_safety_factor"] == pytest.approx(1.0 / (sa / 129.0 + sm / 800.0), rel=1e-9)     # Goodman by hand: 2.23
+
 def test_thread_fundamental_deviation_matches_iso965_table():
     from phlasma.cad.fits import thread
     # ISO 965-1:1998 table 1 values (um): P 1.5 g -32, f -45, e -67; P 1 g -26; P 1.25 g -28

@@ -92,6 +92,9 @@ def build_jobs(req, screw):
             "section": [
                 {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame},
                 {"name": "top arm bending at rated force", "part": "frame", "axis": "x", "at": "a + 1", "load_n": "F", "arm_mm": "T - 1", "bend_about": "u", "axial": False, "material": mat, "required_n": n_frame}],
+            "fatigue": [{"name": "clamp screw, 0 to rated force each time it is tightened", "material": "8.8_steel", "area_mm2": screw["At"], "se_corrected_mpa": 129.0, "required_n": 1.5, "criterion": "goodman",
+                         "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley Table 8-17; the 129 MPa for class 8.8 is the value used in Shigley's published solutions manual, read from a search snippet of the Oakland University copy; the textbook table itself was not opened); includes the thread stress concentration",
+                         "loads": [{"name": "tighten and release", "max_n": float(req["force_n"]), "min_n": 0.0, "cycles": float(req.get("tighten_cycles", 20000))}]}],
             "formulas": [
                 {"name": "hand torque makes the force wanted", "expr": "Th / (0.2 * d)", "limit": "F", "op": ">=", "as": "Fh", "unit": "N", "source": "Shigley 10th ed. eq. 8-27, T = K F d, K = 0.2"},
                 {"name": "screw proof load over the hand-torque force", "expr": "Sp * At / Fh", "limit": 1.5, "op": ">=", "unit": "x", "source": "ISO 898-1 class 8.8 proof strength 600 MPa times the tensile stress area (Shigley Table 8-1)"},
