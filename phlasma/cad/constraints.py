@@ -15,7 +15,7 @@ Algorithm (named, deterministic, no randomness):
   * Redundant constraints (rank-deficient but consistent) and conflicting constraints (no zero-residual solution) are
     found by adding constraints in order and watching the rank / residual; the first offender is named.
 Limits (stated, not hidden): local solver, so a sketch drawn far from the intended shape can land on another branch or
-report "no solution found"; that message is not a proof the constraints conflict. Arcs and splines are not here yet.
+report "no solution found"; that message is not a proof the constraints conflict. Splines are not here yet. Arcs are: centre, start and end point, counter-clockwise from start to end.
 """
 import math
 import numpy as np
@@ -38,6 +38,7 @@ class Sketch:
         self.pts = {}               # name -> index of x (y at +1)
         self.lines = {}             # name -> (p, q) point names
         self.circles = {}           # name -> (centre point name, index of radius)
+        self.arcs = {}              # name -> (centre, start, end) point names, counter-clockwise from start to end
         self.cons = []              # (name, kind, args, fn)
 
     # ------------------------------------------------------------------ entities
@@ -58,6 +59,22 @@ class Sketch:
         self.circles[name] = (c, len(self.x))
         self.x.append(float(r))
         return name
+
+    def arc(self, name, c, s, e):
+        """arc about centre c from point s counter-clockwise to point e. Its two ends must lie at one radius: that is one built-in
+        equation (`name:ends_on_circle`), so an arc has the unknowns of three points and a free radius."""
+        for n in (c, s, e):
+            self._p(n)
+        self.arcs[name] = (c, s, e)
+        self._add("arc_ends", [name], lambda v: [math.dist(self._xy(v, c), self._xy(v, s)) - math.dist(self._xy(v, c), self._xy(v, e))], f"{name}:ends_on_circle")
+        return name
+
+    def _cc(self, v, n):
+        """(centre, radius) of a circle or of an arc's circle"""
+        if n in self.arcs:
+            c, st, _ = self.arcs[n]
+            return self._xy(v, c), math.dist(self._xy(v, c), self._xy(v, st))
+        return self._c(v, n)
 
     def _p(self, n):
         if n not in self.pts:
@@ -157,26 +174,29 @@ class Sketch:
                                                          self._xy(v, p)[1] - (self._xy(v, a)[1] + self._xy(v, b)[1]) / 2], name)
 
     def radius(self, circle, r, name=None):
+        """a circle's or an arc's radius"""
+        if circle in self.arcs:
+            return self._add("radius", [circle, r], lambda v: [self._cc(v, circle)[1] - r], name)
         ri = self.circles[circle][1]
         return self._add("radius", [circle, r], lambda v: [v[ri] - r], name)
 
     def equal_radius(self, c1, c2, name=None):
-        i, j = self.circles[c1][1], self.circles[c2][1]
-        return self._add("equal_radius", [c1, c2], lambda v: [v[i] - v[j]], name)
+        return self._add("equal_radius", [c1, c2], lambda v: [self._cc(v, c1)[1] - self._cc(v, c2)[1]], name)
 
     def concentric(self, c1, c2, name=None):
-        a, b = self.circles[c1][0], self.circles[c2][0]
+        a = (self.arcs[c1][0] if c1 in self.arcs else self.circles[c1][0])
+        b = (self.arcs[c2][0] if c2 in self.arcs else self.circles[c2][0])
         return self._add("concentric", [c1, c2], lambda v: [p - q for p, q in zip(self._xy(v, a), self._xy(v, b))], name)
 
     def point_on_circle(self, p, circle, name=None):
         def f(v):
-            c, r = self._c(v, circle)
+            c, r = self._cc(v, circle)
             return [math.dist(self._xy(v, p), c) - r]
         return self._add("point_on_circle", [p, circle], f, name)
 
     def tangent_line_circle(self, line, circle, name=None):
         def f(v):
-            (a, b), (c, r) = self._l(v, line), self._c(v, circle)
+            (a, b), (c, r) = self._l(v, line), self._cc(v, circle)
             u = self._dir((a, b))
             s = u[0] * (c[1] - a[1]) - u[1] * (c[0] - a[0])
             return [abs(s) - r]
@@ -184,9 +204,36 @@ class Sketch:
 
     def tangent_circles(self, c1, c2, internal=False, name=None):
         def f(v):
-            (a, r1), (b, r2) = self._c(v, c1), self._c(v, c2)
+            (a, r1), (b, r2) = self._cc(v, c1), self._cc(v, c2)
             return [math.dist(a, b) - (abs(r1 - r2) if internal else r1 + r2)]
         return self._add("tangent_circles", [c1, c2, internal], f, name)
+
+    def tangent_line_arc(self, line, arc, at="start", name=None):
+        """the line meets the arc smoothly at the arc's `start` or `end` point: that point is on the line (add `coincident` to share the
+        vertex) and the line direction is perpendicular to the radius there. One equation: the direction/radius dot product."""
+        if arc not in self.arcs:
+            raise SketchError(f"unknown arc {arc}")
+        c, st, en = self.arcs[arc]
+        pt = {"start": st, "end": en}[at]
+
+        def f(v):
+            u = self._dir(self._l(v, line))
+            C, P = self._xy(v, c), self._xy(v, pt)
+            rx, ry = P[0] - C[0], P[1] - C[1]
+            n = math.hypot(rx, ry) or 1e-12
+            return [(u[0] * rx + u[1] * ry) / n]
+        return self._add("tangent_line_arc", [line, arc, at], f, name)
+
+    def arc_angle(self, arc, deg, name=None):
+        """counter-clockwise sweep of the arc, degrees (0 to 360)"""
+        c, st, en = self.arcs[arc]
+        th = math.radians(deg)
+
+        def f(v):
+            C, S, E = self._xy(v, c), self._xy(v, st), self._xy(v, en)
+            a = math.atan2(E[1] - C[1], E[0] - C[0]) - math.atan2(S[1] - C[1], S[0] - C[0])
+            return [_wrap(a - th)]
+        return self._add("arc_angle", [arc, deg], f, name)
 
     def symmetric(self, p, q, line, name=None):
         """p and q mirror images across `line`"""
@@ -315,20 +362,40 @@ class Sketch:
     def r(self, circle):
         return self._c(self.x, circle)[1]
 
-    def loop(self, line_names):
-        """ordered vertex list of a closed chain of lines (for a plate outline); raises if the chain does not close"""
-        segs = [self.lines[n] for n in line_names]
-        order = [segs[0][0], segs[0][1]]
-        for p, q in segs[1:]:
+    def loop(self, names, n_arc=48):
+        """ordered vertex list of a closed chain of lines and arcs (a plate outline); raises if the chain does not close.
+        An arc contributes n_arc chord points along its counter-clockwise sweep (reversed when the chain walks it end to start)."""
+        def ends(n):
+            if n in self.lines:
+                return self.lines[n]
+            if n in self.arcs:
+                return (self.arcs[n][1], self.arcs[n][2])
+            raise SketchError(f"unknown line or arc {n}")
+        segs = [ends(n) for n in names]
+        first = segs[0]
+        order, used = [first[0], first[1]], [(names[0], False)]
+        for n, (p, q) in zip(names[1:], segs[1:]):
             if order[-1] == p:
-                order.append(q)
+                order.append(q); used.append((n, False))
             elif order[-1] == q:
-                order.append(p)
+                order.append(p); used.append((n, True))
             else:
                 raise SketchError("lines do not form a chain")
         if order[0] != order[-1]:
             raise SketchError("chain is open")
-        return [self.get(n) for n in order[:-1]]
+        pts = []
+        for k, (n, rev) in enumerate(used):
+            a, b = order[k], order[k + 1]
+            pts.append(self.get(a))
+            if n in self.arcs:
+                c, st, en = self.arcs[n]
+                C, S, E = self.get(c), self.get(st), self.get(en)
+                r = math.dist(C, S)
+                a0 = math.atan2(S[1] - C[1], S[0] - C[0])
+                sw = (math.atan2(E[1] - C[1], E[0] - C[0]) - a0) % (2 * math.pi)
+                mids = [(C[0] + r * math.cos(a0 + sw * i / n_arc), C[1] + r * math.sin(a0 + sw * i / n_arc)) for i in range(1, n_arc)]
+                pts += mids[::-1] if rev else mids
+        return pts
 
 
 def _subst(v, params):
@@ -355,11 +422,13 @@ def from_job(job, params=None):
         s.line(n, p, q)
     for n, (c, r) in job.get("circles", {}).items():
         s.circle(n, c, _subst(r, P))
+    for n, (c, st, en) in job.get("arcs", {}).items():
+        s.arc(n, c, st, en)
     for c in job.get("constraints", []):
         c = {k: _subst(v, P) for k, v in dict(c).items()}
         t = c.pop("type")
         fn = getattr(s, t, None)
-        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "r") or fn is None:
+        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "arc", "r") or fn is None:
             raise SketchError(f"unknown constraint type {t}")
         try:
             fn(**c)
