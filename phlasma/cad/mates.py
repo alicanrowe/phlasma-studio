@@ -325,6 +325,69 @@ def _part_world(a, mech, group_of, W0, n):
     return G @ np.linalg.inv(W0[g]) @ W0[n]
 
 
+def _drive(a, drivers, mech, q):
+    """walk the mate model's drivers from where it stands to the joint values q (dict of driven joints), solving at each step; step count
+    comes from the driven joints, followers (a worm, a Geneva) move in lockstep, and a failed walk is retried at half the step."""
+    vals = mech.values(q)
+    tgt = {d: (math.radians(vals[name]) if kind == "angle" else float(vals[name])) for name, (d, kind) in drivers.items()}
+    cur = dict(a.drv)
+    free = [(d, k) for name, (d, k) in drivers.items() if mech.joints[name].mimic is None]
+    steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in free] + [0.0]))))
+    x0 = list(a.x)
+    rep = {"status": "fully_constrained", "residual": 0.0}
+    for attempt in range(5):
+        a.x = list(x0)
+        for i in range(1, steps + 1):
+            for d in tgt:
+                a.drv[d] = cur[d] + (tgt[d] - cur[d]) * i / steps
+            rep = Sketch.solve(a, quick=True)
+            if rep["status"] == "no_solution":
+                break
+        if rep["status"] != "no_solution":
+            break
+        steps *= 2
+    return rep
+
+
+def solved_poses(mech, q=None):
+    """every part's 4x4 world pose as the MATE MODEL solves it at joint values q (not Mech.pose): {part: matrix}, or None if the model cannot get there"""
+    a, drivers, group_of = from_mech(mech)
+    W0 = mech.pose()
+    if _drive(a, drivers, mech, q or {})["status"] == "no_solution":
+        return None
+    return {n: _part_world(a, mech, group_of, W0, n) for n in mech.parts}
+
+
+def export_step_at(mech, qs, out_dir, prefix=None):
+    """STEP assemblies of the mechanism with every part placed by the mate solver at each joint-value set in `qs` (dict, or list of dicts).
+    Parts without a solid shape are skipped. Returns [{"q", "path", "parts"}]; a pose the mate model cannot reach is reported, not written."""
+    import os
+    from build123d import Compound, Location, export_step
+    from .mech import _euler_zyx
+    os.makedirs(out_dir, exist_ok=True)
+    qs = [qs] if isinstance(qs, dict) else list(qs)
+    a, drivers, group_of = from_mech(mech)
+    W0 = mech.pose()
+    rows = []
+    for i, q in enumerate(qs):
+        rep = _drive(a, drivers, mech, q)
+        if rep["status"] == "no_solution":
+            rows.append({"q": q, "path": None, "parts": 0, "error": "the mate model cannot reach this pose"})
+            continue
+        shapes = []
+        for n, part in mech.parts.items():
+            if part.shape is None:
+                continue
+            G = _part_world(a, mech, group_of, W0, n)
+            sh = part.shape.moved(Location(tuple(G[:3, 3]), _euler_zyx(G[:3, :3])))
+            sh.label = n
+            shapes.append(sh)
+        path = os.path.join(out_dir, f"{prefix or mech.name}_pose{i}.step")
+        export_step(Compound(shapes, label=mech.name), path)
+        rows.append({"q": q, "path": path, "parts": len(shapes)})
+    return rows
+
+
 def verify_against_mech(mech, qs):
     """Cross-check two independent kinematic implementations. For each joint-value set in `qs` (dicts of driven joints, degrees or mm):
     pose the Mech directly, then drive the mate model to the same values (in small continuation steps) and solve; report the worst
@@ -335,24 +398,7 @@ def verify_against_mech(mech, qs):
     rows = []
     for q in qs:
         want = mech.pose(q)
-        vals = mech.values(q)
-        tgt = {d: (math.radians(vals[name]) if kind == "angle" else float(vals[name])) for name, (d, kind) in drivers.items()}
-        cur = dict(a.drv)
-        free = [(d, k) for name, (d, k) in drivers.items() if mech.joints[name].mimic is None]    # followers move in lockstep, they do not set the step
-        steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in free] + [0.0]))))
-        x0 = list(a.x)
-        for attempt in range(5):
-            a.x = list(x0)
-            rep = {"status": "fully_constrained", "residual": 0.0}
-            for i in range(1, steps + 1):
-                for d in tgt:
-                    a.drv[d] = cur[d] + (tgt[d] - cur[d]) * i / steps
-                rep = Sketch.solve(a, quick=True)
-                if rep["status"] == "no_solution":
-                    break
-            if rep["status"] != "no_solution":
-                break
-            steps *= 2      # a follower (a 40:1 worm, a Geneva) moved too far in one step: halve the step and walk again from the same pose
+        rep = _drive(a, drivers, mech, q)
         row = {"q": q, "status": rep["status"], "residual": rep["residual"]}
         if rep["status"] != "no_solution":
             perr = rerr = 0.0

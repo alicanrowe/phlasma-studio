@@ -176,3 +176,23 @@ def test_mate_checks_join_the_mech_report():
     c = _mech_mate_checks(_arm(), {"n": 5})
     assert c["mate_mobility"]["pass"] and c["mate_pose_agreement"]["pass"] and c["mate_pose_agreement"]["joints_swept"] == 2
     assert "geneva_pin_geometry" not in c      # no Geneva in this model
+
+
+def test_step_assembly_from_the_mate_solver_matches_mech_step(tmp_path):
+    pytest.importorskip("build123d")
+    from build123d import Box, import_step
+    from phlasma.cad import mates as MT
+    from phlasma.cad.mech import Mech, T
+    m = Mech("arm2")
+    for n in ("base", "link1", "slider"):
+        m.add(n, shape=Box(10, 10, 10))
+    m.revolute("shoulder", "base", "link1", origin=T(0, 0, 10, rx=90), axis=(0, 0, 1), limits=(-30, 100))
+    m.prismatic("ext", "link1", "slider", origin=T(40, 0, 0, rz=90), axis=(0, 0, 1), limits=(0, 25))
+    q = {"shoulder": 40.0, "ext": 12.0}
+    rows = MT.export_step_at(m, q, str(tmp_path))
+    assert rows[0]["path"] and rows[0]["parts"] == 3
+    m.export_step(str(tmp_path / "mech.step"), q)
+    a, b = import_step(rows[0]["path"]), import_step(str(tmp_path / "mech.step"))
+    for pa, pb in zip(sorted(a.solids(), key=lambda s: tuple(round(v, 3) for v in s.center())), sorted(b.solids(), key=lambda s: tuple(round(v, 3) for v in s.center()))):
+        assert tuple(pa.center()) == pytest.approx(tuple(pb.center()), abs=1e-4)
+        assert pa.volume == pytest.approx(pb.volume, rel=1e-6)
