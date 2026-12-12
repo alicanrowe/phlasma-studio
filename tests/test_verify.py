@@ -67,18 +67,20 @@ def test_explain_reads_a_record_and_lists_weakest_margins():
 
 
 def _hinge_step(path):
+    """two leaves stacked on one pin (0.1 mm radial clearance in both), a cap bolted flat to the big leaf"""
     from build123d import Box, Cylinder, Pos
     from phlasma.cad.mech import Mech
     from phlasma.cad import nx
     base = Pos(0, 0, 5) * (Box(60, 40, 10) - Cylinder(5.1, 10))
-    pin = Pos(0, 0, 8) * Cylinder(5.0, 20)                       # 0.1 mm radial clearance: a running fit
+    leaf = Pos(10, 0, 15) * (Box(30, 20, 10) - Pos(-10, 0, 0) * Cylinder(5.1, 10))       # stacked on the base, hole at the origin
+    pin = Pos(0, 0, 10) * Cylinder(5.0, 24)
     cap = Pos(35, 0, 5) * Box(10, 40, 10)                        # flat against the base's +x face
     m = Mech("t")
-    m.add("base", shape=base)
-    m.add("pin", shape=pin)
-    m.add("cap", shape=cap)
+    for n_, s_ in (("base", base), ("leaf", leaf), ("pin", pin), ("cap", cap)):
+        m.add(n_, shape=s_)
     m.fixed("a", "base", "pin")
-    m.fixed("b", "base", "cap")
+    m.fixed("b", "base", "leaf")
+    m.fixed("c", "base", "cap")
     nx.export_mech(m, path)
 
 
@@ -89,10 +91,11 @@ def test_step_mates_infers_a_revolute_and_a_planar_fixed(tmp_path):
     _hinge_step(p)
     mech, inf = SM.mech_from_step(p)
     kinds = {frozenset((m["a"], m["b"])): m["kind"] for m in inf["mates"]}
-    assert kinds[frozenset(("base", "pin"))] == "revolute"
+    assert kinds[frozenset(("leaf", "pin"))] == "revolute" and kinds[frozenset(("base", "pin"))] == "fixed"    # the pin is held by the big leaf, the other leaf turns on it
     assert kinds[frozenset(("base", "cap"))] == "fixed"
+    assert frozenset(("base", "leaf")) not in kinds                      # the leaves touch face to face but that is a sliding contact, not a mate
     assert inf["ground"] == "base" and not inf["unmated"] and not inf["loops"]
-    assert sorted(j.kind for j in mech.joints.values()) == ["continuous", "fixed"]
+    assert sorted(j.kind for j in mech.joints.values()) == ["continuous", "fixed", "fixed"]
     r = [m for m in inf["mates"] if m["kind"] == "revolute"][0]
     assert abs(abs(r["axis"][2]) - 1.0) < 1e-6 and abs(r["gap_mm"] - 0.1) < 1e-6
 
@@ -200,3 +203,74 @@ def test_drawing_gdt_frames_and_datums(tmp_path):
     svg = open(tmp_path / "p.svg").read()
     assert "⌀0.20 M" in svg and "4x ⌀4.20" in svg and "NOT ENGINEER-REVIEWED" in svg
     assert all(h["axis"] for h in r["holes"])
+
+
+def test_infer_limits_sweeps_to_first_contact(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("manifold3d")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx, step_mates as SM
+    plate = Pos(0, 0, -2) * Box(120, 80, 4) - Pos(0, 0, -2) * Cylinder(5.0, 4)     # press-fit hole for the pin
+    base = Pos(-26.5, 0, 5) * Box(37, 60, 10)                                     # stop block, face at x = -8, stands on the plate
+    pin = Pos(0, 0, 5) * Cylinder(5.0, 14)                                        # z -2 .. 12
+    flap = Pos(17.5, 0, 7) * Box(45, 20, 10) - Pos(0, 0, 7) * Cylinder(5.1, 10)   # x from -5 to 40, z 2 .. 12, hole at the origin, floats 2 mm above the plate
+    m = Mech("t")
+    for n_, s_ in (("plate", plate), ("base", base), ("pin", pin), ("flap", flap)):
+        m.add(n_, shape=s_)
+    m.fixed("a", "plate", "pin")
+    m.fixed("b", "plate", "base")
+    m.fixed("c", "plate", "flap")
+    p = str(tmp_path / "l.step")
+    nx.export_mech(m, p)
+    mech, inf = SM.mech_from_step(p, ground="plate", overrides={"flap|pin": "revolute"})     # one part on the pin: a person confirms it is a hinge
+    for mt in inf["mates"]:
+        mech.allow(mt["a"], mt["b"], 0.0, "mated")
+    assert [j.kind for j in mech.joints.values()].count("continuous") == 1
+    lim = SM.infer_limits(mech, step_deg=2.0, tol_mm3=0.01)
+    (name, r), = lim.items()
+    # the corner (-5, 10) reaches the base face x = -8 where 5 cos t + 10 sin t = 8, t = 63.43 - 44.3 = 19.1 degrees, both ways
+    assert not r["free"] and abs(r["hi"] - 19.1) < 0.5 and abs(r["lo"] + 19.1) < 0.5
+    assert mech.joints[name].kind == "revolute"
+
+
+def test_section_props_and_checks_closed_form():
+    trimesh = pytest.importorskip("trimesh")
+    pytest.importorskip("shapely")
+    from phlasma.cad import lifecycle as LC
+    box = trimesh.creation.box(extents=(20.0, 100.0, 40.0))              # x 20, y 100, z 40: cut by y, u = x, v = z
+    sp = LC.section_props(box, "y", 0.0)
+    assert sp["area_mm2"] == pytest.approx(800.0, rel=1e-6)
+    assert sp["Iu_mm4"] == pytest.approx(20 * 40 ** 3 / 12, rel=1e-6)      # Iu = integral of v^2 dA
+    assert sp["Iv_mm4"] == pytest.approx(40 * 20 ** 3 / 12, rel=1e-6)
+    rows = LC.eval_formulas([{"name": "x", "expr": "2 * a + 1", "limit": 5, "op": ">=", "as": "xx"}, {"name": "y", "expr": "xx / 2", "limit": "a", "op": "<="}], {"a": 3.0})
+    assert rows[0]["value"] == 7.0 and rows[0]["pass"] and rows[1]["value"] == 3.5 and not rows[1]["pass"]
+
+
+def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    pytest.importorskip("scipy")
+    from phlasma.cad import clamp as CL, design as DS
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    sc = CL.pick_screw(1500, 4)
+    assert sc["name"] == "M6"                                   # F = T/(K d) = 4000/(0.2 * 6) = 3333 N >= 1500 and proof 12060 N >= 1.5 x 3333
+    with pytest.raises(Exception):
+        CL.pick_screw(9000, 2)                                  # 2 N m cannot make 9 kN on any of the four threads
+    r = CL.clamp(req, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["clamp_verified"]["pass"] and r["checks"]["search_feasible"]["pass"] and r["checks"]["cut_sketch_fully_constrained"]["pass"]
+    a, t = r["metrics"]["a_mm"], r["metrics"]["t_mm"]
+    assert a % 0.5 == 0 and t % 0.5 == 0
+    # the verify row for the spine against the hand calculation: sigma = F/A + F (T + a/2) (a/2) / (t a^3 / 12), n = Sy / sigma
+    sec = json.load(open(tmp_path / "o" / "verify" / "work" / "section.json"))
+    spine = [s for s in sec if "spine" in s["name"]][0]
+    sig = 1500 / (a * t) + 1500 * (40 + a / 2) * (a / 2) / (t * a ** 3 / 12)
+    assert spine["safety_factor"] == pytest.approx(276.0 / sig, rel=0.02) and spine["safety_factor"] >= 2.0
+    # a smaller arm than the search's optimum must fail the same judge: the search is not leaving margin on the table by accident
+    mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 6.0, "t": t})
+    from phlasma.cad import lifecycle as LC
+    man = json.load(open(tmp_path / "o" / "c_clamp.verify.json"))
+    low = LC.section_check(man["stages"]["section"][0], mech, mech._design_names)
+    assert low["safety_factor"] < 2.0
+    assert os.path.exists(tmp_path / "o" / "cut" / "profile.dxf") and os.path.exists(tmp_path / "o" / "frame.svg")

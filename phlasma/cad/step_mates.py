@@ -98,6 +98,7 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
                         continue
                     pairs.setdefault((a, b), []).append({"axis": d.tolist(), "point": pa.tolist(), "hole_radius_mm": hole_r, "pin_radius_mm": pin_r, "gap_mm": round(gap, 4),
                                                          "hole_in": a if ha else b})
+    pinpart = {}      # which part owns the pin of a pairing, so cues can look at that part
     mates = []
     for (a, b), ps in pairs.items():
         axes = []
@@ -113,22 +114,64 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
             kind, why = "fixed", f"press fit (radial gap {q['gap_mm']} mm)"
         else:
             kind, why = "revolute", f"pin in hole, radial clearance {q['gap_mm']} mm"
-        mates.append({"a": a, "b": b, "kind": kind, "basis": why, "axis": q["axis"], "point": q["point"], "pairs": len(ps), "gap_mm": q["gap_mm"]})
-    for m in mates:      # a pin that is also locked into another part on the same axis may be a clamped fastener, not a hinge pin: geometry cannot tell the two apart
-        m["ambiguous"] = False
+        mates.append({"a": a, "b": b, "kind": kind, "basis": why, "axis": q["axis"], "point": q["point"], "pairs": len(ps), "gap_mm": q["gap_mm"],
+                      "pin_part": b if q["hole_in"] == a else a, "hole_part": q["hole_in"]})
+    cosx = cosmax
+    seat_tol = 0.1
+    vol_round = {n: round(vol[n] / max(vol[n], 1e-9), 2) for n in names}
     for m in mates:
-        if m["kind"] != "revolute":
-            continue
+        m["ambiguous"], m["cues"] = False, []
+    rev0 = [x for x in mates if x["kind"] == "revolute"]       # snapshot: deciding one must not change the count for the next
+    for m in rev0:
+        pin, hole, ax, pt = m["pin_part"], m["hole_part"], np.array(m["axis"]), np.array(m["point"])
+        cues = []
+        # 1. a head or flange of the pin part seated on a face of the hole part, normal along the axis (a clamped fastener, not a free pin)
+        for (na, oa, ba) in pl[pin]:
+            if abs(abs(np.dot(na, ax)) - 1.0) > 1e-3:
+                continue
+            for (nb, ob, bb) in pl[hole]:
+                if np.dot(na, nb) < -0.9999 and abs(oa + ob) <= seat_tol:
+                    ext = np.minimum(ba[1], bb[1]) - np.maximum(ba[0], bb[0])
+                    if np.sum(ext > 1e-6) >= 2:
+                        cues.append("head seated on the other part")
+                        break
+            if cues:
+                break
+        # 2. the same pin is locked into another part on its axis (thread or press), so the far end is held
         for o in mates:
-            if o is not m and o["kind"] == "fixed" and (o["a"] in (m["a"], m["b"]) or o["b"] in (m["a"], m["b"])) and o["basis"].startswith(("threaded", "press")):
-                if abs(np.dot(o["axis"], m["axis"])) > cosmax and _line_gap(np.array(o["point"]), np.array(o["axis"]), np.array(m["point"]), np.array(m["axis"])) <= axis_tol_mm:
-                    m["ambiguous"] = True
+            if o is not m and o["kind"] == "fixed" and o["basis"].startswith(("threaded", "press")) and pin in (o["a"], o["b"]):
+                if abs(np.dot(o["axis"], ax)) > cosx and _line_gap(np.array(o["point"]), np.array(o["axis"]), pt, ax) <= axis_tol_mm:
+                    cues.append("locked into another part on the same axis")
+                    break
+        # 3. a pattern: three or more identical pin parts (same volume to 1 %) with the same pin radius in clearance holes
+        same = [x for x in rev0 if x["hole_part"] == hole and abs(vol[x["pin_part"]] - vol[pin]) <= 0.01 * vol[pin]]
+        if len(same) >= 3:      # decisive on its own: hinge pins sit in different leaves, a bolt pattern goes through one plate
+            cues += [f"one of {len(same)} identical pins through the same part (a fastener pattern)"] * 2
+        m["cues"] = cues
+    shaft_pairs = set()
+    # decide: a pin is a hinge pin only if two different parts ride on it and nothing says it is a fastener; one part alone gives nothing to rotate against
+    byparts = {}
+    for m in rev0:
+        byparts.setdefault(m["pin_part"], set()).add(m["hole_part"])
+    for m in rev0:
+        if m["cues"]:
+            m["kind"], m["basis"] = "fixed", "fastener, not a hinge pin (" + "; ".join(dict.fromkeys(m["cues"])) + "); was: " + m["basis"]
+        elif len(byparts[m["pin_part"]]) < 2:
+            m["kind"], m["candidate_revolute"] = "fixed", True
+            m["basis"] = "clearance fit pin in one part only: nothing else rides on it, so it is not shown to be a hinge (set it revolute with mate_overrides if it is); was: " + m["basis"]
+    for pin, holes in byparts.items():                       # a shaft through two or more parts: the largest holds it, the others turn on it
+        live = [m for m in rev0 if m["pin_part"] == pin and m["kind"] == "revolute"]
+        if len(live) >= 2:
+            live.sort(key=lambda m: -vol[m["hole_part"]])
+            live[0]["kind"], live[0]["basis"] = "fixed", "shaft held by the largest part it passes through (the others turn on it); was: " + live[0]["basis"]
+            hp = sorted({m["hole_part"] for m in live})
+            shaft_pairs.update(frozenset((x, y)) for i, x in enumerate(hp) for y in hp[i + 1:])    # leaves of a hinge touch face to face and slide: no planar mate
     for k, v in (overrides or {}).items():       # "partA|partB": "fixed" or "revolute" after a person has looked
         a, b = k.split("|")
         for m in mates:
             if {m["a"], m["b"]} == {a, b}:
                 m["kind"], m["ambiguous"], m["basis"] = v, False, f"set by hand (was: {m['basis']})"
-    have = {frozenset((m["a"], m["b"])) for m in mates}
+    have = {frozenset((m["a"], m["b"])) for m in mates} | shaft_pairs
     for i, a in enumerate(names):                 # planar contact between parts that have no pin/hole mate
         for b in names[i + 1:]:
             if frozenset((a, b)) in have:
@@ -167,7 +210,7 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
     loops = [mates[i] for i in range(len(mates)) if i not in used]
     unmated = [n for n in names if n not in seen]
     return {"ground": g, "mates": mates, "tree": tree, "loops": [{"a": m["a"], "b": m["b"], "kind": m["kind"], "basis": m["basis"]} for m in loops], "unmated": unmated,
-            "volumes_mm3": vol}
+            "sliding_contacts": [sorted(x) for x in shaft_pairs], "volumes_mm3": vol}
 
 
 def build_mech(parts, inferred, name="step_assembly"):
@@ -230,7 +273,8 @@ def mech_from_step(path, ground=None, name=None, **tol):
 def report_text(inf):
     L = [f"Ground: {inf['ground']} (largest part unless named).", "", "Mates inferred from geometry:"]
     for m in inf["mates"]:
-        L.append(f"- {m['a']} / {m['b']}: {m['kind']}{' (AMBIGUOUS: the same pin is locked into another part, so this may be a clamped fastener, not a hinge)' if m.get('ambiguous') else ''}; {m['basis']}")
+        amb = f" (AMBIGUOUS: one fastener cue, {m['cues'][0]}; this may be a clamped fastener, not a hinge)" if m.get("ambiguous") else ""
+        L.append(f"- {m['a']} / {m['b']}: {m['kind']}{amb}; {m['basis']}")
     if inf["loops"]:
         L += ["", "Extra mates that close a loop (not used in the tree):"] + [f"- {m['a']} / {m['b']}: {m['kind']}; {m['basis']}" for m in inf["loops"]]
     if inf["unmated"]:
@@ -256,3 +300,46 @@ def infer_verb(job, out, log, **opts):
     return {"outputs": {"mates": os.path.join(out, "inferred_mates.json"), "text": os.path.join(out, "inferred_mates.txt")},
             "checks": {"every_part_mated": {"pass": not inf["unmated"], "unmated": inf["unmated"]}},
             "metrics": {"parts": len(mech.parts), "mates": len(inf["mates"]), "revolute": sum(m["kind"] == "revolute" for m in inf["mates"]), "loops": len(inf["loops"])}}
+
+
+def infer_limits(mech, step_deg=2.0, max_deg=180.0, tol_mm3=0.5, resolution_deg=0.1):
+    """travel limits of the continuous joints, from geometry: sweep each joint alone from home in both directions until the first overlap (volume above tol_mm3) with a part
+    the pair is not allowed to touch, then bisect to resolution_deg. A joint that reaches max_deg either way without contact is left continuous. Returns {joint: {"lo", "hi", "free": bool}}
+    and sets Joint.limits and kind on the mech. Pairs mated in the STEP are `allow`ed by verify, and pairs inside one rigid group never change, so neither stops a sweep."""
+    out = {}
+    grp = mech.groups()
+    for name, j in list(mech.joints.items()):
+        if j.kind != "continuous" or j.mimic is not None:
+            continue
+        res = {}
+        for sign in (1.0, -1.0):
+            def hit(a):
+                for (p, c, vol, gap) in mech.interference({name: sign * a}, search=0.0, moving_only=True):
+                    al = mech.allowed.get(frozenset((p, c)))
+                    if vol > tol_mm3 + (al["max_mm3"] if al else 0.0):
+                        return True
+                return False
+            a, last = 0.0, 0.0
+            found = None
+            while a < max_deg:
+                a = min(a + step_deg, max_deg)
+                if hit(a):
+                    found = a
+                    break
+                last = a
+            if found is None:
+                res[sign] = None
+                continue
+            lo, hi = last, found
+            while hi - lo > resolution_deg:
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if not hit(mid) else (lo, mid)
+            res[sign] = lo
+        if res[1.0] is None and res[-1.0] is None:
+            out[name] = {"lo": None, "hi": None, "free": True}
+            continue
+        hi_a = res[1.0] if res[1.0] is not None else max_deg
+        lo_a = res[-1.0] if res[-1.0] is not None else max_deg
+        j.limits, j.kind = (-lo_a, hi_a), "revolute"
+        out[name] = {"lo": -round(lo_a, 2), "hi": round(hi_a, 2), "free": False}
+    return out

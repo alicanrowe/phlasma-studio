@@ -46,19 +46,28 @@ def verify(job, out, log, **opts):
     timing, rows, files, summary = {}, [], [], {}
     clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
     t0 = time.time()
-    inferred = None
+    inferred, design_names = None, {}
     if job.get("step") and not job.get("model"):           # an assembly from outside CAD: mates are inferred from the geometry (step_mates.py)
         from . import step_mates as SMt
         sp = job["step"] if os.path.isabs(job["step"]) else os.path.join(base, job["step"])
         mech, inferred = SMt.mech_from_step(sp, ground=job.get("ground"), overrides=job.get("mate_overrides"), **job.get("infer", {}))
         for mt in inferred["mates"]:       # parts that were mated to each other are meant to touch
             mech.allow(mt["a"], mt["b"], max_mm3=float(job.get("press_overlap_mm3", 50.0)) if mt["basis"].startswith("press") else 0.0, why="mate inferred from the STEP geometry: " + mt["basis"])
+        for a_, b_ in inferred.get("sliding_contacts", []):      # hinge leaves touching face to face on a shared pin
+            mech.allow(a_, b_, 0.0, "sliding contact between parts that share a hinge pin")
+        if job.get("infer_limits") is not None:      # travel limits by sweeping each joint to its first contact
+            inferred["limits"] = SMt.infer_limits(mech, **(job["infer_limits"] if isinstance(job["infer_limits"], dict) else {}))
         _dump(os.path.join(work, "inferred_mates.json"), inferred)
         open(os.path.join(work, "inferred_mates.txt"), "w").write(SMt.report_text(inferred))
         files.append("inferred_mates.json")
         _row(rows, f"Every part of the imported assembly has a mate ({len(mech.parts)} parts, {len(inferred['mates'])} mates inferred)",
              "Could every part be placed in the assembly by a mate read from the geometry?", not inferred["unmated"], "work/inferred_mates.json (this run)",
              "pin-in-hole and planar-contact rules on the STEP geometry (step_mates.py)", "planar contacts are assumed bolted; travel limits are not in STEP; unmated parts: " + (", ".join(inferred["unmated"]) or "none") + f"; ambiguous revolutes (may be clamped fasteners): {sum(bool(m.get('ambiguous')) for m in inferred['mates'])}")
+    elif job.get("design") and not job.get("model"):      # a feature-tree design (design.py): parameters in "params" override the design's own
+        from . import design as DS
+        dj = json.load(open(job["design"] if os.path.isabs(job["design"]) else os.path.join(base, job["design"])))
+        mech, _built = DS.build_design(dj, job.get("params"))
+        design_names = mech._design_names
     else:
         mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
     clk("load_model", t0)
@@ -71,6 +80,8 @@ def verify(job, out, log, **opts):
     if "clash" in stages:
         t0 = time.time()
         cfg = stages["clash"]
+        for al in cfg.get("allow", []):        # pairs that are meant to touch or overlap (a screw in its tapped hole): {a, b, max_mm3, why}
+            mech.allow(al["a"], al["b"], float(al.get("max_mm3", 0.0)), al.get("why", ""))
         rep = mech.check(out=work, n=int(cfg.get("n", 37)), log=lambda *a, **k: None)
         _dump(os.path.join(work, "clash.json"), rep)
         files.append("clash.json")
@@ -170,6 +181,29 @@ def verify(job, out, log, **opts):
              "the elec checks on the netlist and parts list", "cable lengths are estimated, nothing measured on hardware")
         summary["electrical"] = {"failed": failed}
         clk("electrical", t0)
+
+    if stages.get("section"):
+        from . import lifecycle as LC
+        t0 = time.time()
+        sres = [LC.section_check(sp, mech, design_names) for sp in stages["section"]]
+        _dump(os.path.join(work, "section.json"), sres)
+        files.append("section.json")
+        for r in sres:
+            _row(rows, f"Section '{r['name']}': stress {r['stress_mpa']:.1f} MPa, safety factor {r['safety_factor']:.3g} on yield (at least {r['required']})", f"Is the {r['name']} strong enough under its load?", r["pass"],
+                 "work/section.json (this run)", r["what"] + f"; material data: {r['material_source']}", "the load and its line of action are the manifest's; stress is nominal (no stress concentration at the corner)",
+                 value=float(r["safety_factor"]), limit=float(r["required"]), op=">=", unit="x safety factor")
+        clk("section", t0)
+
+    if stages.get("formulas"):
+        from . import lifecycle as LC
+        t0 = time.time()
+        fres = LC.eval_formulas(stages["formulas"], design_names)
+        _dump(os.path.join(work, "formulas.json"), fres)
+        files.append("formulas.json")
+        for r in fres:
+            _row(rows, f"{r['name']}: {r['value']:.4g} {r['unit']} {r['op']} {r['limit']:.4g}", f"Is {r['name']} within its limit?", r["pass"], "work/formulas.json (this run)", f"{r['expr']} ({r['source']})", "inputs are the manifest's",
+                 value=float(r["value"]), limit=float(r["limit"]), op=r["op"], unit=r["unit"] or "")
+        clk("formulas", t0)
 
     if stages.get("fatigue"):
         from . import lifecycle as LC

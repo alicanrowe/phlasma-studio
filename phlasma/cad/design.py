@@ -59,8 +59,11 @@ def build_design(job, params=None):
     from . import features as FT
     from .mech import Mech, T
     P = {**job.get("params", {}), **(params or {})}
+    for k, v in list(P.items()):          # a string parameter is an expression of the earlier ones (derived dimension) unless a number was passed in for it
+        if isinstance(v, str) and not (params and k in params):
+            P[k] = _num(v, {**P, "pi": 3.141592653589793})
     m = Mech(job.get("name", "design"))
-    names = dict(P)
+    names = {**P, "pi": 3.141592653589793}
     built = {}
     for pn, spec in job["parts"].items():
         res = FT.build(spec["features"], {k: v for k, v in P.items()})
