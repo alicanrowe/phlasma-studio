@@ -362,6 +362,19 @@ def verify(job, out, log, **opts):
             _row(rows, f"{r['name']}: {r['value']:.4g} {r['unit']} {r['op']} {r['limit']:.4g}", f"Is {r['name']} within its limit?", r["pass"], "work/formulas.json (this run)", f"{r['expr']} ({r['source']})", "inputs are the manifest's",
                  value=float(r["value"]), limit=float(r["limit"]), op=r["op"], unit=r["unit"] or "")
         clk("formulas", t0)
+    if stages.get("shape"):
+        from .shape import shape_check
+        t0 = time.time()
+        sres = [shape_check(sp, base) for sp in stages["shape"]]
+        _dump(os.path.join(work, "shape.json"), sres)
+        files.append("shape.json")
+        for r in sres:
+            _row(rows, f"Shape '{r['name']}': 95th-percentile bend radius {r['r95_mm']:.1f} mm against {r['limit_min_r95_mm']:.1f} mm",
+                 "Is the surface free of crumpled or ruffled patches?", r["pass"], "work/shape.json (this run)",
+                 "discrete curvature per interior mesh edge: face-normal angle / centroid distance, 95th percentile",
+                 "limit is a manifest choice, not calibrated on real garments; a smooth but tightly curved part also fails",
+                 value=float(r["r95_mm"]), limit=float(r["limit_min_r95_mm"]), op=">=", unit="mm")
+        clk("shape", t0)
 
     if stages.get("fatigue"):
         from . import lifecycle as LC

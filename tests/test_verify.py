@@ -499,3 +499,34 @@ def test_lasercut_kerf_tab_slot_and_grain_nest(tmp_path):
             "parts": [{"name": "a", "qty": 1, "outline": [[0, 0], [150, 0], [150, 40], [0, 40]], "grain": "along"}, {"name": "b", "qty": 1, "outline": [[0, 0], [150, 0], [150, 40], [0, 40]], "grain": "across"}]}
     r2 = LC.cut_nest(job2, str(tmp_path / "n3"), lambda *a, **k: None)
     assert r2["checks"]["grain_respected"]["pass"] and r2["checks"]["all_parts_placed"]["pass"] is False      # b needs 90 degrees: 150 mm tall does not fit 60 mm
+
+
+def _strip_mesh(path, amp, R=100.0, n=1.5, wl=12.0):
+    import numpy as np
+    import trimesh
+    half = 60.0 / R  # 120 mm arc
+    nu, nv = int(120 / n) + 1, int(60 / n) + 1
+    th = np.linspace(-half / 2 * 1.0, half / 2 * 1.0, nu) * 1.0
+    th = np.linspace(-60.0 / R, 60.0 / R, nu)
+    z = np.linspace(0, 60, nv)
+    T, Z = np.meshgrid(th, z, indexing="ij")
+    r = R + amp * np.sin(2 * np.pi * Z / wl)
+    V = np.c_[(r * np.sin(T)).ravel(), (r * np.cos(T)).ravel() - R, Z.ravel()]
+    F = []
+    for i in range(nu - 1):
+        for j in range(nv - 1):
+            a = i * nv + j
+            F += [[a, a + nv, a + 1], [a + 1, a + nv, a + nv + 1]]
+    trimesh.Trimesh(V, F, process=False).export(path)
+
+
+def test_shape_check_separates_smooth_from_ruffled(tmp_path):
+    from phlasma.cad.shape import shape_check
+    _strip_mesh(str(tmp_path / "smooth.stl"), 0.0)
+    _strip_mesh(str(tmp_path / "ruffle.stl"), 1.0)
+    s = shape_check({"name": "s", "mesh": "smooth.stl", "min_r95_mm": 20}, str(tmp_path))
+    r = shape_check({"name": "r", "mesh": "ruffle.stl", "min_r95_mm": 20}, str(tmp_path))
+    # a cylinder of R 100 mm has bend radius 100 mm; discretisation and boundary shrink it, never below 50 here
+    assert 50 < s["r95_mm"] <= 105 and s["pass"]
+    # ruffle peak curvature radius is wl^2/(4 pi^2 amp) = 3.65 mm; the 95th percentile must be far below the limit
+    assert r["r95_mm"] < 10 and not r["pass"]
