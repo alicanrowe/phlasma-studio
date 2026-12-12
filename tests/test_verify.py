@@ -536,3 +536,19 @@ def test_shape_check_separates_smooth_from_ruffled(tmp_path):
     assert 50 < s["r95_mm"] <= 105 and s["pass"]
     # ruffle peak curvature radius is wl^2/(4 pi^2 amp) = 3.65 mm; the 95th percentile must be far below the limit
     assert r["r95_mm"] < 10 and not r["pass"]
+
+
+def test_shape_check_relative_limits_follow_mesh_and_reference(tmp_path):
+    from phlasma.cad.shape import shape_check
+    _strip_mesh(str(tmp_path / "smooth.stl"), 0.0, n=3.0)
+    _strip_mesh(str(tmp_path / "coarse_ruffle.stl"), 1.0, n=3.0)
+    # a 3 mm mesh of the smooth R100 strip has R95 well above the mesh edge; both limits agree it is smooth
+    s = shape_check({"name": "s", "mesh": "smooth.stl", "min_r95_over_spacing": 5}, str(tmp_path))
+    assert s["pass"] and s["r95_over_spacing"] > 5 and s["mean_spacing_mm"] == pytest.approx(1.95, rel=0.1)
+    # ruffle (12 mm wavelength, 3 mm edges = 4 edges per wave): R95 collapses to a few edges
+    r = shape_check({"name": "r", "mesh": "coarse_ruffle.stl", "min_r95_over_spacing": 5}, str(tmp_path))
+    assert not r["pass"]
+    # reference region: lower half of the strip (z < 30) ruffled against the same mesh's smooth half is not constructible here, so compare a mesh with itself: ratio 1
+    ref = [[-1e3, -1e3, -1e3], [1e3, 1e3, 1e3]]
+    t = shape_check({"name": "t", "mesh": "smooth.stl", "min_ratio_to_reference": 0.9, "reference_region": ref}, str(tmp_path))
+    assert t["ratio_to_reference"] == pytest.approx(1.0) and t["pass"]

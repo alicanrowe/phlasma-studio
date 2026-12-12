@@ -369,11 +369,14 @@ def verify(job, out, log, **opts):
         _dump(os.path.join(work, "shape.json"), sres)
         files.append("shape.json")
         for r in sres:
-            _row(rows, f"Shape '{r['name']}': 95th-percentile bend radius {r['r95_mm']:.1f} mm against {r['limit_min_r95_mm']:.1f} mm",
+            lim = r["limits"]
+            txt = ", ".join([f"R95 {r['r95_mm']:.1f} mm"] + ([f"{r['r95_over_spacing']:.1f} spacings" ] if "r95_over_spacing" in r else []) + ([f"{r['ratio_to_reference']:.2f} x the reference" ] if "ratio_to_reference" in r else []))
+            lims = ", ".join(f"{k} >= {v:g}" for k, v in lim.items())
+            _row(rows, f"Shape '{r['name']}': {txt} (limits: {lims})",
                  "Is the surface free of crumpled or ruffled patches?", r["pass"], "work/shape.json (this run)",
                  "discrete curvature per interior mesh edge: face-normal angle / centroid distance, 95th percentile",
-                 "limit is a manifest choice, not calibrated on real garments; a smooth but tightly curved part also fails",
-                 value=float(r["r95_mm"]), limit=float(r["limit_min_r95_mm"]), op=">=", unit="mm")
+                 "limits are manifest choices, not calibrated on real garments; absolute R95 depends on mesh edge length, so prefer r95_over_spacing or a reference region",
+                 value=float(r["r95_mm"]), limit=float(lim.get("r95_mm", 0.0)), op=">=", unit="mm")
         clk("shape", t0)
 
     if stages.get("fatigue"):
