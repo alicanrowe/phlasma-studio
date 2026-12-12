@@ -156,3 +156,16 @@ def test_geneva_independent_pin_geometry():
     from phlasma.cad.mech import geneva
     r = G.check(geneva(6, 63.5, 31.75, crank="motor", engage_deg=180.0, sign=-1.0))
     assert r["ok"] and r["worst_deg"] < 1e-6 and abs(r["index_per_turn_deg"] - 60.0) < 1e-9 and abs(r["entry_pin_angle_deg"] - 30.0) < 1e-6
+
+
+def test_prismatic_with_a_home_offset_and_a_fast_follower():
+    trimesh = pytest.importorskip("trimesh")
+    from phlasma.cad import mates as MT
+    from phlasma.cad.mech import Mech, T
+    m = Mech("slide")
+    for n in ("base", "slider", "wheel"):
+        m.add(n, mesh=trimesh.creation.box(extents=(10, 10, 10)))
+    m.prismatic("ext", "base", "slider", origin=T(0, 0, 0), axis=(1, 0, 0), limits=(0, 50), home=12.0)     # home value is not zero
+    m.revolute("crank", "base", "wheel", origin=T(0, 30, 0), axis=(0, 0, 1))
+    v = MT.verify_against_mech(m, [{"ext": 12.0}, {"ext": 30.0}, {"ext": 0.0}, {"crank": 200.0}])
+    assert v["worst_position_mm"] < 1e-6 and v["worst_orientation_deg"] < 1e-6     # was off by the home value
