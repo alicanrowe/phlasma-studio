@@ -904,4 +904,46 @@ sketch.SCHEMA = {"type": "object", "properties": {
         "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric", "tangent_line_arc", "arc_angle", "tangent_line_spline"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
-VERBS = {"feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+def design(job, out, log, **opts):
+    """multi-part parametric design (phlasma.cad.design): parts from feature histories, joints whose origins are expressions of the parameters
+    and of the built parts' bounding boxes, solved by the mate model. job["set"] (rows of parameter overrides) rebuilds everything per row and
+    reports how each measured point moved, so a dimension in one part is followed through the mates to the next. job["tolerance"]:
+    {"tol": {param: +-t}, "n": 200, "dist": "normal"|"uniform", "limit": {measure name: +-max change}} adds a worst-case / RSS / Monte Carlo
+    stack-up (phlasma.cad.tolerance) on the solved design and checks `stack_within_limit` against the worst case."""
+    from . import design as DS, tolerance as TL
+    if "parts" not in job:
+        raise BadJob("design: job needs 'parts'")
+    try:
+        nominal = DS.measure(job)
+    except DS.DesignError as e:
+        return {"outputs": {}, "checks": {"build": {"pass": False, "error": str(e)}}, "metrics": {}}
+    rows = []
+    for r in job.get("set", []):
+        try:
+            m = DS.measure(job, r)
+            rows.append({"params": r, "ok": True, "moved_mm": {k: [round(a - b, 6) for a, b in zip(m[k], nominal[k])] for k in nominal}})
+        except DS.DesignError as e:
+            rows.append({"params": r, "ok": False, "error": str(e)})
+    res = {"nominal": nominal, "rows": rows}
+    checks = {"build": {"pass": True}, "rows": {"pass": all(r["ok"] for r in rows), "failed": [r["params"] for r in rows if not r["ok"]]}}
+    tl = job.get("tolerance")
+    if tl:
+        base = {**job.get("params", {})}
+        nom = {k: float(base[k]) for k in tl["tol"]}
+        outs = job.get("measure", [])
+
+        def fn(p):
+            m = DS.measure(job, p)
+            return {f"{k}_{ax}": m[k][i] for k in m for i, ax in enumerate("xyz")}
+        stack = TL.stack(fn, nom, {k: float(v) for k, v in tl["tol"].items()}, n=int(tl.get("n", 200)), dist=tl.get("dist", "normal"))
+        res["tolerance"] = stack
+        lim = tl.get("limit", {})
+        over = {k: {"worst_case": round(stack[k]["worst_case"], 6), "limit": v} for k, v in lim.items() if stack[k]["worst_case"] > v}
+        checks["stack_within_limit"] = {"pass": not over, "over": over, "limits": lim}
+    path = os.path.join(out, "design.json")
+    with open(path, "w") as f:
+        json.dump(res, f, indent=1, default=float)
+    return {"outputs": {"report": path}, "checks": checks, "metrics": {"rows": len(rows)}}
+
+
+VERBS = {"design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
