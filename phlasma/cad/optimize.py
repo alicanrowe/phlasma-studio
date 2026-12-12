@@ -84,9 +84,36 @@ def evaluate(man, mech, watch):
     for spec in man["stages"].get("section", []):
         r = LC.section_check(spec, mech, names)
         rows.append({"name": f"section {r['name']}", "margin": float(r["safety_factor"]), "required": float(r["required"]), "ok": bool(r["pass"])})
+    for spec in man["stages"].get("halfplane", []):
+        r = LC.halfplane_check(spec, mech, names)
+        rows.append({"name": f"halfplane {r['name']}", "margin": 1.0 if r["pass"] else 0.0, "required": 1.0, "ok": bool(r["pass"])})
     for r in LC.eval_formulas(man["stages"].get("formulas", []), names):
         v, lim = float(r["value"]), float(r["limit"])
         rows.append({"name": f"formula {r['name']}", "margin": (v / lim if r["op"] == ">=" else lim / v) if v and lim else math.inf, "required": 1.0, "ok": bool(r["pass"])})
+    return rows
+
+
+def clash_rows(mech, cfg, n=5):
+    """the clash stage inside a search loop, cheap: the declared fits and function rows, and the exact overlap volume of every pair that can move relative to the other, at n poses
+    per driven joint across its limits. Mech's own broad phase (bounding boxes, `_pairs`) skips every pair whose boxes do not meet, and a pose already measured is reused, so a
+    candidate costs a few exact tests, not a sweep. A pair may overlap only up to the `allow` volume declared for it."""
+    import numpy as np
+    from .verify import _apply_clash_cfg
+    _apply_clash_cfg(mech, cfg)
+    rows, worst = [], {}
+    for j in mech.drivers():
+        lo, hi = (0.0, 360.0) if j.limits is None else j.limits
+        for v in np.linspace(lo, hi, n, endpoint=j.limits is not None):
+            for a, b, vol, gap in mech.interference({j.name: float(v)}, search=0.0, moving_only=True):
+                k = tuple(sorted((a, b)))
+                worst[k] = max(worst.get(k, 0.0), float(vol))
+    for (a, b), vol in sorted(worst.items()):
+        allow = mech.allowed.get(frozenset((a, b)), {}).get("max_mm3", 0.0)
+        ok = vol <= allow + 1e-6
+        rows.append({"name": f"clash {a}/{b}", "margin": 1.0 if ok else (allow + 1e-6) / vol, "required": 1.0, "ok": bool(ok)})
+    for kind, rep in (("fits", mech.check_fits()), ("function", mech.check_functions())):
+        for nm, c in rep.get("fits", rep.get("checks", {})).items():
+            rows.append({"name": f"{kind} {nm}", "margin": 1.0 if c.get("pass") else 0.0, "required": 1.0, "ok": bool(c.get("pass"))})
     return rows
 
 
@@ -207,6 +234,8 @@ def free_search(job, out, log, **opts):
         try:
             mech, params = build(x)
             rows = evaluate({**man, "_dir": mdir}, mech, set())
+            if man["stages"].get("clash") and job.get("clash_in_loop", True):
+                rows += clash_rows(mech, man["stages"]["clash"], int(job.get("clash_n", 5)))
             mass = part_mass_kg(mech, None)
             bad = [(r["name"], r["margin"], max(r["required"] * floor, 0.0)) for r in rows if r["margin"] < r["required"] * floor or not r["ok"]]
             viol = sum(max(0.0, (nd - m_) / max(nd, 1e-9)) for _, m_, nd in bad)

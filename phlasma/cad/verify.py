@@ -31,6 +31,41 @@ def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=Non
     rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": "phlasma verify", "plain": plain, "verify": v})
 
 
+def _apply_clash_cfg(mech, cfg):
+    """the clash stage's declarations on a mechanism: fits {shaft, bore, lo, hi, axis, why}, function rows (see _declare_function), allow {a, b, max_mm3, why}"""
+    for fs in cfg.get("fits", []):
+        mech.fits.append({"shaft": fs["shaft"], "bore": fs["bore"], "lo": float(fs["lo"]), "hi": float(fs["hi"]), "axis": int(fs.get("axis", 2)), "why": fs.get("why", "")})
+    for fn in cfg.get("function", []):
+        _declare_function(mech, fn)
+    for al in cfg.get("allow", []):
+        mech.allow(al["a"], al["b"], float(al.get("max_mm3", 0.0)), al.get("why", ""))
+
+
+def _declare_function(mech, spec):
+    """a function the mechanism must perform, measured on its own geometry at a stated pose.
+    kind "ray_gap": {name, kind, at: {joint: value}, part, from: "min"|"max", axis: "x"|"y"|"z", to, expect: [lo, hi]}: from the `from` extreme of `part` along the axis (centre of the
+    other two extents), cast a ray toward the other direction (min: toward -axis) onto part `to` and measure the distance to its first surface. A clamp's opening, for example,
+    is the distance from the screw tip to the lower jaw with the screw fully retracted."""
+    import numpy as np
+
+    def fn(m):
+        W = m.pose(spec.get("at"))
+        a, b = m._world_mesh(spec["part"], W), m._world_mesh(spec["to"], W)
+        ax = "xyz".index(spec.get("axis", "y"))
+        lo_side = spec.get("from", "min") == "min"
+        o = (a.bounds[0] + a.bounds[1]) / 2
+        o[ax] = a.bounds[0][ax] if lo_side else a.bounds[1][ax]
+        d = np.zeros(3)
+        d[ax] = -1.0 if lo_side else 1.0
+        loc, _, _ = b.ray.intersects_location([o - 1e-6 * d], [d], multiple_hits=False)
+        if not len(loc):
+            return False, {"error": "the ray hit nothing"}
+        dist = float(np.linalg.norm(loc[0] - o))
+        lo, hi = spec["expect"]
+        return bool(lo <= dist <= hi), {"measured_mm": round(dist, 3), "expect_mm": [lo, hi], "at": spec.get("at")}
+    mech.expect(spec["name"], fn)
+
+
 def verify(job, out, log, **opts):
     from . import evidence as Ev, judge as Jg
     from ..assure import verbs as Av
@@ -80,8 +115,7 @@ def verify(job, out, log, **opts):
     if "clash" in stages:
         t0 = time.time()
         cfg = stages["clash"]
-        for al in cfg.get("allow", []):        # pairs that are meant to touch or overlap (a screw in its tapped hole): {a, b, max_mm3, why}
-            mech.allow(al["a"], al["b"], float(al.get("max_mm3", 0.0)), al.get("why", ""))
+        _apply_clash_cfg(mech, cfg)
         rep = mech.check(out=work, n=int(cfg.get("n", 37)), log=lambda *a, **k: None)
         _dump(os.path.join(work, "clash.json"), rep)
         files.append("clash.json")
@@ -194,6 +228,16 @@ def verify(job, out, log, **opts):
                  value=float(r["safety_factor"]), limit=float(r["required"]), op=">=", unit="x safety factor")
         clk("section", t0)
 
+    if stages.get("halfplane"):
+        t0 = time.time()
+        from . import lifecycle as LC
+        hres = [LC.halfplane_check(sp, mech, design_names) for sp in stages["halfplane"]]
+        _dump(os.path.join(work, "halfplane.json"), hres)
+        files.append("halfplane.json")
+        for r in hres:
+            _row(rows, f"{r['name']}: worst slack {r['worst_slack_mm']:.3f} mm over {len(r['planes'])} keep-out planes", f"Does the part stay on the allowed side of every declared plane?", r["pass"], "work/halfplane.json (this run)",
+                 "every mesh vertex of the built part against each plane, signed distance", "planes are the declared stone lines; the part's vertices are those of the exported mesh")
+        clk("halfplane", t0)
     if stages.get("formulas"):
         from . import lifecycle as LC
         t0 = time.time()

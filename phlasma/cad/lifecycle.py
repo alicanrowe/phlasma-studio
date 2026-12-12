@@ -244,3 +244,20 @@ def eval_formulas(specs, names):
             env[sp["as"]] = v
         out.append({"name": sp["name"], "value": v, "limit": lim, "op": op, "unit": sp.get("unit", ""), "pass": bool(ok), "source": sp.get("source", ""), "expr": sp["expr"]})
     return out
+
+
+def halfplane_check(spec, mech, names):
+    """keep-out half-planes on a part's built geometry. spec: {name, part, planes: [{point: [u, v], normal: [nu, nv], min_mm, label}], plane_axes: "xy"}.
+    Every vertex of the part's mesh (in the part frame, the first two coordinates) must satisfy normal . (vertex - point) >= min_mm for every plane (normal a unit vector pointing to the
+    allowed side). Returns the worst signed distance per plane. A honing guide's cheek, for example, must stay on the blade side of every stone line it is set for."""
+    import numpy as np
+    V = np.asarray(mech.parts[spec["part"]].mesh.vertices)[:, :2]
+    rows, worst = [], math.inf
+    for pl in spec["planes"]:
+        n = np.array(pl["normal"], float)
+        n = n / np.linalg.norm(n)
+        d = float(((V - np.array(pl["point"], float)) @ n).min())
+        need = float(pl.get("min_mm", 0.0))
+        rows.append({"label": pl.get("label", ""), "min_distance_mm": d, "needs_mm": need, "pass": bool(d >= need - 1e-6)})
+        worst = min(worst, d - need)
+    return {"name": spec["name"], "pass": all(r["pass"] for r in rows), "worst_slack_mm": worst, "planes": rows}
