@@ -1,0 +1,51 @@
+{
+ "0.25": {
+  "torques_nm": {
+   "horizontal": {
+    "j2": 2.166,
+    "j3": 1.496,
+    "j4": 0.794
+   }
+  },
+  "link_masses_kg": {
+   "upper_arm": 0.03,
+   "forearm": 0.017,
+   "wrist": 0.008,
+   "gripper": 0.024
+  },
+  "margin_vs_peak_stall": {
+   "j2": 2.26,
+   "j3": 3.28
+  },
+  "margin_vs_rated": {
+   "j2": 0.72,
+   "j3": 1.05
+  }
+ },
+ "1.0": {
+  "torques_nm": {
+   "horizontal": {
+    "j2": 2.706,
+    "j3": 1.811,
+    "j4": 0.943
+   }
+  },
+  "link_masses_kg": {
+   "upper_arm": 0.122,
+   "forearm": 0.068,
+   "wrist": 0.033,
+   "gripper": 0.095
+  },
+  "margin_vs_peak_stall": {
+   "j2": 1.81,
+   "j3": 2.71
+  },
+  "margin_vs_rated": {
+   "j2": 0.58,
+   "j3": 0.87
+  }
+ },
+ "reach_straight_mm": 452.0,
+ "published_horizontal_radius_mm": 483.0,
+ "reach_difference_pct": -6.4
+}
