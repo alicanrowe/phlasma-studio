@@ -18,3 +18,6 @@ File numbering: a chisel's guide face is `guide_face_<i>` where i = 0 for 1/4 in
 9. **Firmware.** `stinger_run.py` scales honing force with chisel width (30 N per inch, 5 N floor) and opens the camera cover only for the picture.
 10. **First run: measure the removal rate.** Hone one chisel for a counted number of strokes at a known force, weigh before and after, and put the result in `tools/cycle_time.py` (`CYCLE_TIME.md`). Until you do, the cycle time is unknown (2 to 180 minutes per chisel).
 11. **Water test.** Run the spray with paper over the camera window, the controller box vents and the X motor. Any wet paper means move or shield that part.
+
+## r14b: drum core (12 Dec)
+Before stacking the laminations, press the 303 stainless drum core (`cnc/drum_core.step`, 68.0 mm OD) into the stack: it goes through the 20 laminations (6 closed rings at the two ends, 14 window discs between) and stops against the rear plate; the 20 mm axle and the six M6 tie rods pass through its holes. It is the pitch counterweight, so do not leave it out. The two-end closed rings are discs 1, 2 and 17 to 20; discs 3 to 16 are `drum_lamination_open`. Cut files changed: plates and carrier windows are larger, see `BALANCE.md`.
