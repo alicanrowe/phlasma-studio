@@ -232,3 +232,45 @@ def test_infer_limits_sweeps_to_first_contact(tmp_path):
     # the corner (-5, 10) reaches the base face x = -8 where 5 cos t + 10 sin t = 8, t = 63.43 - 44.3 = 19.1 degrees, both ways
     assert not r["free"] and abs(r["hi"] - 19.1) < 0.5 and abs(r["lo"] + 19.1) < 0.5
     assert mech.joints[name].kind == "revolute"
+
+
+def test_section_props_and_checks_closed_form():
+    trimesh = pytest.importorskip("trimesh")
+    pytest.importorskip("shapely")
+    from phlasma.cad import lifecycle as LC
+    box = trimesh.creation.box(extents=(20.0, 100.0, 40.0))              # x 20, y 100, z 40: cut by y, u = x, v = z
+    sp = LC.section_props(box, "y", 0.0)
+    assert sp["area_mm2"] == pytest.approx(800.0, rel=1e-6)
+    assert sp["Iu_mm4"] == pytest.approx(20 * 40 ** 3 / 12, rel=1e-6)      # Iu = integral of v^2 dA
+    assert sp["Iv_mm4"] == pytest.approx(40 * 20 ** 3 / 12, rel=1e-6)
+    rows = LC.eval_formulas([{"name": "x", "expr": "2 * a + 1", "limit": 5, "op": ">=", "as": "xx"}, {"name": "y", "expr": "xx / 2", "limit": "a", "op": "<="}], {"a": 3.0})
+    assert rows[0]["value"] == 7.0 and rows[0]["pass"] and rows[1]["value"] == 3.5 and not rows[1]["pass"]
+
+
+def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    pytest.importorskip("scipy")
+    from phlasma.cad import clamp as CL, design as DS
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    sc = CL.pick_screw(1500, 4)
+    assert sc["name"] == "M6"                                   # F = T/(K d) = 4000/(0.2 * 6) = 3333 N >= 1500 and proof 12060 N >= 1.5 x 3333
+    with pytest.raises(Exception):
+        CL.pick_screw(9000, 2)                                  # 2 N m cannot make 9 kN on any of the four threads
+    r = CL.clamp(req, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["clamp_verified"]["pass"] and r["checks"]["search_feasible"]["pass"] and r["checks"]["cut_sketch_fully_constrained"]["pass"]
+    a, t = r["metrics"]["a_mm"], r["metrics"]["t_mm"]
+    assert a % 0.5 == 0 and t % 0.5 == 0
+    # the verify row for the spine against the hand calculation: sigma = F/A + F (T + a/2) (a/2) / (t a^3 / 12), n = Sy / sigma
+    sec = json.load(open(tmp_path / "o" / "verify" / "work" / "section.json"))
+    spine = [s for s in sec if "spine" in s["name"]][0]
+    sig = 1500 / (a * t) + 1500 * (40 + a / 2) * (a / 2) / (t * a ** 3 / 12)
+    assert spine["safety_factor"] == pytest.approx(276.0 / sig, rel=0.02) and spine["safety_factor"] >= 2.0
+    # a smaller arm than the search's optimum must fail the same judge: the search is not leaving margin on the table by accident
+    mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 6.0, "t": t})
+    from phlasma.cad import lifecycle as LC
+    man = json.load(open(tmp_path / "o" / "c_clamp.verify.json"))
+    low = LC.section_check(man["stages"]["section"][0], mech, mech._design_names)
+    assert low["safety_factor"] < 2.0
+    assert os.path.exists(tmp_path / "o" / "cut" / "profile.dxf") and os.path.exists(tmp_path / "o" / "frame.svg")

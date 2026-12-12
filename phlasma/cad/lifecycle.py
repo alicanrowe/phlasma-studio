@@ -152,3 +152,95 @@ def thermal_check(spec):
         t = spec.get("ambient_c", 25.0) + dT
         return {"name": spec["name"], "value": t, "limit": spec["limit_c"], "unit": "C", "pass": t <= spec["limit_c"], "what": f"steady temperature = ambient + P/(hA) = +{dT:.1f} K"}
     raise ValueError(f"unknown thermal check kind {kind!r}")
+
+
+# ---------------------------------------------------------------- sections and formulas (used by verify's `section` and `formulas` stages)
+def section_props(mesh, axis, at_mm):
+    """cut a part's mesh by the plane axis = at_mm (axis 'x', 'y' or 'z') and return the section's area, centroid and second moments about the centroid, in the plane's
+    two coordinates (u, v) = the other two axes in x, y, z order, plus the extreme fibre distances. Polygons with holes are handled (shapely: Green's theorem on the rings)."""
+    import numpy as np
+    import trimesh
+    from shapely.geometry import MultiPolygon
+    ai = "xyz".index(axis)
+    n = np.zeros(3)
+    n[ai] = 1.0
+    o = np.zeros(3)
+    o[ai] = at_mm
+    sec = mesh.section(plane_origin=o, plane_normal=n)
+    if sec is None:
+        raise ValueError(f"section: the plane {axis} = {at_mm} does not cut the part")
+    uv = [i for i in range(3) if i != ai]
+    pts_all = []
+    A = Sx = Sy = 0.0
+    polys = []
+    for e in sec.discrete:
+        polys.append(np.asarray(e)[:, uv])
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    shapes = [Polygon(p) for p in polys if len(p) >= 3]
+    # even-odd: build the union with holes by symmetric difference of the rings
+    g = shapes[0]
+    for s_ in shapes[1:]:
+        g = g.symmetric_difference(s_)
+    geoms = list(g.geoms) if isinstance(g, MultiPolygon) else [g]
+    area = 0.0
+    cx = cy = 0.0
+    for p in geoms:
+        area += p.area
+        cx += p.centroid.x * p.area
+        cy += p.centroid.y * p.area
+    cx, cy = cx / area, cy / area
+    Iu = Iv = 0.0         # about the centroid: Iu = integral (v - cy)^2 dA, Iv = integral (u - cx)^2 dA
+    vmin, vmax, umin, umax = math.inf, -math.inf, math.inf, -math.inf
+    for p in geoms:
+        for ring, sgn in [(p.exterior, 1.0)] + [(r, -1.0) for r in p.interiors]:
+            c = np.asarray(ring.coords)
+            x, y = c[:-1, 0] - cx, c[:-1, 1] - cy
+            x1, y1 = np.roll(x, -1), np.roll(y, -1)
+            cr = x * y1 - x1 * y
+            orient = 1.0 if (cr.sum() > 0) else -1.0            # make every ring positive, then apply the sign of exterior/hole
+            Iu += sgn * orient * np.sum((y * y + y * y1 + y1 * y1) * cr) / 12.0
+            Iv += sgn * orient * np.sum((x * x + x * x1 + x1 * x1) * cr) / 12.0
+        b = p.bounds
+        umin, vmin, umax, vmax = min(umin, b[0]), min(vmin, b[1]), max(umax, b[2]), max(vmax, b[3])
+    return {"area_mm2": area, "centroid_uv": (cx, cy), "Iu_mm4": Iu, "Iv_mm4": Iv, "c_v_max_mm": max(vmax - cy, cy - vmin), "c_u_max_mm": max(umax - cx, cx - umin),
+            "axes_uv": ["xyz"[i] for i in uv]}
+
+
+def section_check(spec, mech, names):
+    """axial plus bending stress on a part's section against yield: sigma = F/A + M c / I, n = Sy / sigma.
+    spec: {name, part, axis, at, load_n, arm_mm (distance from the section centroid to the load line, in the section's u direction), bend_about: "u"|"v", material, required_n}
+    Numbers may be expressions of the design names."""
+    from .design import _num
+    from .materials import MATERIALS
+    part = mech.parts[spec["part"]]
+    at = _num(spec["at"], names)
+    sp = section_props(part.mesh, spec["axis"], at)
+    F = _num(spec["load_n"], names)
+    arm = _num(spec["arm_mm"], names)
+    M = F * arm
+    # bending moment M acts in the plane of the C: the section is stressed about the axis with the larger fibre distance across the arm (v for loads along u)
+    I = sp["Iu_mm4"] if spec.get("bend_about", "u") == "u" else sp["Iv_mm4"]
+    c = sp["c_v_max_mm"] if spec.get("bend_about", "u") == "u" else sp["c_u_max_mm"]
+    sig = (F / sp["area_mm2"] if spec.get("axial", True) else 0.0) + M * c / I     # "axial": false when the load is shear across the section (an arm), not tension through it
+    mat = MATERIALS[spec["material"]]
+    n = mat["sy"] / sig
+    return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": float(spec.get("required_n", 2.0)), "pass": bool(n >= float(spec.get("required_n", 2.0))),
+            "section": sp, "moment_nmm": M, "material": spec["material"], "material_source": mat["source"],
+            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma"}
+
+
+def eval_formulas(specs, names):
+    """named closed-form rows: {name, expr, limit, op, source, unit}; expr and limit may use the design names and any earlier row's `as` name. Returns rows with value, pass."""
+    from .design import _num
+    env = dict(names)
+    out = []
+    for sp in specs:
+        v = _num(sp["expr"], env)
+        lim = _num(sp["limit"], env)
+        op = sp.get("op", ">=")
+        ok = v >= lim if op == ">=" else v <= lim
+        if sp.get("as"):
+            env[sp["as"]] = v
+        out.append({"name": sp["name"], "value": v, "limit": lim, "op": op, "unit": sp.get("unit", ""), "pass": bool(ok), "source": sp.get("source", ""), "expr": sp["expr"]})
+    return out
