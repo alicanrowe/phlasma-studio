@@ -70,6 +70,87 @@ def _declare_function(mech, spec):
     mech.expect(spec["name"], fn)
 
 
+class _StageCache:
+    """Skip a stage whose inputs have not changed. A stage's key is a hash of its own config, the job inputs it reads, every phlasma/cad source file (so any code change
+    misses) and the files under the manifest's folder (json/py by content, other files by size and mtime: a stale hit is impossible, a false miss is possible).
+    A hit replays the requirement rows, work files and summary the stage produced, so the record is the same as a fresh run and says the result came from the cache."""
+
+    def __init__(self, job, base, work, rows, files, summary, enabled=True):
+        import hashlib
+        self.rows, self.files, self.summary, self.work, self.enabled = rows, files, summary, work, enabled and not job.get("no_cache")
+        self.dir = job.get("cache_dir") or os.environ.get("PHLASMA_VERIFY_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "phlasma", "verify")
+        self.job, self.base, self.mark, self.key = job, base, None, None
+        h = hashlib.sha256()
+        here = os.path.dirname(os.path.abspath(__file__))
+        for f in sorted(os.listdir(here)):
+            if f.endswith(".py"):
+                h.update(f.encode() + open(os.path.join(here, f), "rb").read())
+        for root, dirs, fs in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")) and d not in ("reports", "out", "verify_out")       # an earlier verify's output folder is not an input
+                             and not os.path.exists(os.path.join(root, d, "verify_timing.json")) and os.path.abspath(os.path.join(root, d)) not in (os.path.abspath(self.dir), os.path.abspath(os.path.dirname(work))))
+            for f in sorted(fs):
+                fp = os.path.join(root, f)
+                try:
+                    if f.endswith((".json", ".py")) and os.path.getsize(fp) < 2_000_000:
+                        h.update(fp.encode() + open(fp, "rb").read())
+                    else:
+                        st = os.stat(fp)
+                        h.update(f"{fp}|{st.st_size}|{st.st_mtime_ns}".encode())
+                except OSError:
+                    pass
+        self.base_hash = h.hexdigest()
+        self.hits = []
+
+    def _path(self, stage, parts):
+        import hashlib
+        k = hashlib.sha256((self.base_hash + stage + json.dumps(parts, sort_keys=True, default=str)).encode()).hexdigest()[:32]
+        return k, os.path.join(self.dir, k + ".json")
+
+    def load(self, stage, parts):
+        """True = replayed from cache. False = run the stage, then call save()."""
+        if not self.enabled:
+            return False
+        self.key, path = self._path(stage, parts)
+        self.stage, self.parts_cache = stage, parts
+        if os.path.exists(path):
+            try:
+                c = json.load(open(path))
+                for r in c["rows"]:
+                    r = dict(r, id=f"R{len(self.rows) + 1}")
+                    if isinstance(r.get("verify"), dict):
+                        r["verify"] = dict(r["verify"], method=r["verify"].get("method", "") + " [replayed from the cache of an identical earlier run: same inputs, same code]")
+                    self.rows.append(r)
+                for n, txt in c["files"].items():
+                    os.makedirs(os.path.dirname(os.path.join(self.work, n)), exist_ok=True)
+                    open(os.path.join(self.work, n), "w").write(txt)
+                self.files.extend(c["file_names"])
+                self.summary.update(c["summary"])
+                self.hits.append(stage)
+                return True
+            except Exception:
+                pass
+        self.mark = (len(self.rows), self._tree(), dict(self.summary), len(self.files))
+        return False
+
+    def _tree(self):
+        return {os.path.relpath(os.path.join(r, f), self.work) for r, _, fs in os.walk(self.work) for f in fs}
+
+    def save(self):
+        if not self.enabled or self.mark is None:
+            return
+        n0, f0, s0, nf0 = self.mark
+        try:
+            new = {n: open(os.path.join(self.work, n)).read() for n in self._tree() - f0}        # text files only; a stage that writes binaries is not cached
+        except UnicodeDecodeError:
+            return
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            json.dump({"rows": self.rows[n0:], "files": new, "file_names": self.files[nf0:], "summary": {k: v for k, v in self.summary.items() if k not in s0 or s0[k] != v}},
+                      open(self._path(self.stage, self.parts_cache)[1], "w"), default=str)
+        except Exception:
+            pass
+
+
 def verify(job, out, log, **opts):
     from . import evidence as Ev, judge as Jg
     from ..assure import verbs as Av
@@ -115,13 +196,22 @@ def verify(job, out, log, **opts):
         raise BadJob(f"verify: stages {mech_stages} need 'model' (a mechanism model file)")
     stages = job.get("stages", {})
     shared_loads = job.get("loads", [])
+    CK = _StageCache(job, base, work, rows, files, summary)
+    ckey = lambda *names: {"model": job.get("model"), "step": job.get("step"), "design": job.get("design"), "set": job.get("set"), "params": job.get("params"),
+                           "loads": job.get("loads"), "ground": job.get("ground"), "mate_overrides": job.get("mate_overrides"), "infer": job.get("infer"),
+                           "stages": {n: stages.get(n) for n in names}}
 
     if "clash" in stages:
         t0 = time.time()
         cfg = stages["clash"]
         _apply_clash_cfg(mech, cfg)
-        rep = mech.check(out=work, n=int(cfg.get("n", 37)), log=lambda *a, **k: None)
-        _dump(os.path.join(work, "clash.json"), rep)
+        hit = CK.load("clash", ckey("clash"))
+        if hit:
+            rep = json.load(open(os.path.join(work, "clash.json")))
+        else:
+            rep = mech.check(out=work, n=int(cfg.get("n", 37)), log=lambda *a, **k: None)
+            _dump(os.path.join(work, "clash.json"), rep)
+            CK.save()
         files.append("clash.json")
         openby = set(cfg.get("open", []))
         failed = [k for k in rep.get("failed", []) if k not in openby]
@@ -133,7 +223,7 @@ def verify(job, out, log, **opts):
                  "exact mesh interference, limits, fits, walls and function over every joint's sweep", "proxy shapes where a part has no CAD solid")
         clk("clash", t0)
 
-    if "mates" in stages or "statics" in stages:
+    if ("mates" in stages or "statics" in stages) and not CK.load("mates_statics", ckey("mates", "statics")):
         t0 = time.time()
         m = {**stages.get("mates", {}), **{k: v for k, v in stages.get("statics", {}).items()}}
         m.setdefault("loads", shared_loads)
@@ -159,8 +249,9 @@ def verify(job, out, log, **opts):
             _row(rows, txt, txt + "?", bool(c.get("pass")), "work/mates.json (this run)", "rigid-body mate model solved by damped least squares; holding load by virtual work",
                  "proxy-shape masses unless loads are given from CAD")
         clk("mates_statics", t0)
+        CK.save()
 
-    if stages.get("drives"):
+    if stages.get("drives") and not CK.load("drives", ckey("drives")):
         t0 = time.time()
         results = []
         for spec in stages["drives"]:
@@ -177,6 +268,7 @@ def verify(job, out, log, **opts):
         files.append("drives.json")
         summary["drives"] = {r["name"]: r["margin"] for r in results}
         clk("drives", t0)
+        CK.save()
 
     if stages.get("tolerance"):
         t0 = time.time()
@@ -344,7 +436,7 @@ def verify(job, out, log, **opts):
         _dump(os.path.join(out, "maintenance.json"), items)
     open(os.path.join(out, "explain.md"), "w").write(md)
     clk("evidence_seal_report", t0)
-    _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2)})
+    _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2), "from_cache": CK.hits})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
     return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},

@@ -66,3 +66,6 @@ What this means for the earlier claims: the pin-hinge rule works where a pin goe
 
 ## Names and motion hints (12 Dec 2026, late)
 `step_mates.apply_hints` reads instance and product names (the reader now keeps the product name; SO-ARM102 instance names are bare ids like NAUO157, the product names carry STS3215_Servo). Planar contacts that touch an actuator-named part become candidates (SO-ARM102: 5 candidates before, 13 after, 0 asserted revolutes still), and `infer.motion_hints` states what moves. This does NOT find the six servo revolutes by itself: it narrows where a person must look. SO-ARM102 was already seen, so it is no held-out test, and a second unseen arm was not run.
+
+## Servo grouping (12 Dec 2026, late)
+`step_mates.servo_groups` joins actuator-named pieces that are mated to each other into one servo each. SO-ARM102 follower (6 servos in the design): 8 groups, six of 3 to 5 pieces (one per servo, 6 of 6) and two single loose "Main Wheel" pieces (horn discs that did not mate to a servo group). Each group lists the parts it touches (0 to 3), but which of those is the rotating output is not decided, so no revolute is asserted and the earlier "0 of 6 hinges" stands. Inference work on this file stops here: SO-ARM102 has been seen, so more rules written against it would not be a test.

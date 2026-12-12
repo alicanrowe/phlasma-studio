@@ -56,7 +56,7 @@ def apply_patch(man, p):
         return
     parent, key = _walk(man, p["path"])
     if p.get("op", "set") == "mul":
-        parent[key] = parent[key] * p["value"]
+        parent[key] = [x * p["value"] for x in parent[key]] if isinstance(parent[key], list) else parent[key] * p["value"]
     elif p.get("op", "set") == "set":
         parent[key] = p["value"]
     else:

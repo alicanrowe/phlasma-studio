@@ -76,7 +76,11 @@ def flat_guide(job, out, log, **opts):
     jaw_room = 0.25 - 0.2          # slot room beyond the jaw's outer face
     rep = {"volume_mm3": round(body.volume, 1), "jaw_volume_mm3": round(jaw.volume, 1), "blade_slot": {"width_mm": round(w + gap_side + 10.0 + 0.25 + 0.0, 2), "depth_mm": round(t + float(job.get("slot_depth_clearance_mm", 1.5)), 2)},
            "fits": {"blade_side_clearance_mm": gap_side, "jaw_room_mm": round(jaw_room, 3), "jaw_closes_on_blade_by_mm": 0.05}}
-    checks = {"wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
+    RC = float(job.get("drum_axis_to_blade_back_mm", 58.0))
+    half = RC * math.tan(math.radians(float(job.get("sector_half_angle_deg", 28.5))))          # half width of the sector in the blade-back plane
+    wall = round(half - (w / 2 + float(job.get("jaw_width_mm", 10.0)) + 0.25), 2)              # what is left of the sector wall beside the jaw
+    rep["wall_beside_jaw_mm"] = wall
+    checks = {"jaw_side_wall_at_least_1p5_mm": {"pass": wall >= float(job.get("min_wall_mm", 1.5)), "wall_mm": wall}, "wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
               "jaw_clears_slot": {"pass": jaw_room > 0.0}}
     ref = job.get("compare_stl")
     if ref and os.path.exists(ref):

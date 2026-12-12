@@ -91,6 +91,33 @@ def name_class(name):
     return None
 
 
+def servo_groups(mates, labels=None):
+    """Group actuator-named parts that are mated to each other into one servo each (a servo is often exported as 3 to 5 loose pieces), and list what else touches each
+    group. Returns [{"parts", "attached_to"}]. A group is evidence of how many actuators there are; which attachment is the rotating output is NOT decided here."""
+    lab = lambda n: (labels or {}).get(n, n)
+    act = {n for m in mates for n in (m["a"], m["b"]) if name_class(lab(n)) == "actuator"}
+    par = {n: n for n in act}
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    for m in mates:
+        if m["a"] in act and m["b"] in act:
+            par[find(m["a"])] = find(m["b"])
+    groups = {}
+    for n in act:
+        groups.setdefault(find(n), []).append(n)
+    out = []
+    for g in groups.values():
+        gs = set(g)
+        ext = sorted({(m["a"] if m["b"] in gs else m["b"]) for m in mates if (m["a"] in gs) != (m["b"] in gs)
+                      and name_class(lab(m["a"] if m["b"] in gs else m["b"])) not in ("fastener", "actuator")})
+        out.append({"parts": sorted(g), "attached_to": ext})
+    return sorted(out, key=lambda x: x["parts"][0])
+
+
 def apply_hints(mates, motion_hints=None, labels=None):
     """Second pass using names and stated motion. (1) a planar-contact mate between an actuator-named part (servo, motor) and a part that is not an actuator or a fastener is flagged `candidate_revolute` with the contact normal as the axis: a servo output turns about the normal of the face its horn sits on. It is a candidate, not an assertion. (2) `motion_hints` [{"a": substring, "b": substring, "kind": "revolute"|"prismatic"|"fixed", "axis": [x,y,z] optional}] set the mate between the first parts whose names contain a and b; this is the person saying what moves, recorded as such."""
     for m in mates:
@@ -236,7 +263,9 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
             if hit:
                 mates.append({"a": a, "b": b, "kind": "fixed", "basis": "planar contact (a bolted joint is assumed; a slide would look the same)", "axis": hit[0].tolist(),
                               "point": ((hit[1] + hit[2]) / 2).tolist(), "pairs": 0, "gap_mm": 0.0})
-    apply_hints(mates, motion_hints, {p["name"]: p["name"] + " " + p.get("product", "") for p in parts})
+    _labels = {p["name"]: p["name"] + " " + p.get("product", "") for p in parts}
+    apply_hints(mates, motion_hints, _labels)
+    _servos = servo_groups(mates, _labels)
     g = ground or max(vol, key=vol.get)
     adj = {n: [] for n in names}
     for i, m in enumerate(mates):
@@ -257,7 +286,7 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
     loops = [mates[i] for i in range(len(mates)) if i not in used]
     unmated = [n for n in names if n not in seen]
     return {"ground": g, "mates": mates, "tree": tree, "loops": [{"a": m["a"], "b": m["b"], "kind": m["kind"], "basis": m["basis"]} for m in loops], "unmated": unmated,
-            "sliding_contacts": [sorted(x) for x in shaft_pairs], "volumes_mm3": vol}
+            "sliding_contacts": [sorted(x) for x in shaft_pairs], "volumes_mm3": vol, "servo_groups": _servos}
 
 
 def build_mech(parts, inferred, name="step_assembly"):
