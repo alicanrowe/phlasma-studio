@@ -277,3 +277,20 @@ def test_drive_effort_is_inertia_load_and_friction():
     cr = [x for x in free["rows"] if x.get("phase") == "cruise"]
     assert cr and all(x["friction"] == pytest.approx(0.05 + 0.01 * math.radians(20.0), rel=1e-6) for x in cr)
     assert all(abs(x["inertial"]) < 1e-9 + 1e-6 for x in cr)
+
+
+def test_lumped_mass_matches_the_same_rod_as_a_point_mass():
+    from phlasma.cad import mates as MT
+    m = _rod()
+    mass = 2.0
+    got = MT.generalized_inertia(m, {"hinge": 10.0}, "hinge", parts=[], lumped=[{"part": "arm", "mass_kg": mass, "world_point": [60.0, 0.0, 0.0], "at": {"hinge": 0.0}}])
+    assert got == pytest.approx(mass * 0.06 ** 2, rel=1e-4)
+
+
+def test_friction_closed_forms():
+    from phlasma.cad import friction as F
+    assert F.bearing_torque(100.0, 20.0, 0.0015) == pytest.approx(0.0015 * 100 * 0.02 / 2)
+    assert F.worm_efficiency(5.0, 0.0) == pytest.approx(1.0 / math.cos(math.radians(20)) * math.cos(math.radians(20)))
+    e = F.worm_efficiency(4.0, 0.05)
+    assert 0.4 < e < 0.65 and F.worm_efficiency(4.0, 0.03) > e
+    assert F.worm_self_locks(2.0, 0.05) and not F.worm_self_locks(10.0, 0.03)
