@@ -1,0 +1,202 @@
+"""`phlasma verify machine.verify.json`: every check PHLASMA has for a whole machine, in one run, ending in one sealed evidence record.
+
+Stages (each optional; each writes its own JSON and is timed in verify_timing.json):
+  clash        exact interference over every joint's sweep, limits, fits, walls, function (Mech.check); "open" lists checks that stay open by design
+  mates        3D constraint model: measured mobility and pose agreement over every joint's range
+  statics      holding torque or force each driven joint must supply (virtual work) against its rating
+  drives       every driven joint's motor against the vendor's pull-out chart at the commanded speed, with inertia, load and friction (drives.py)
+  tolerance    a dimension chain with datums (gdt.py) or a sketch/design stack-up (tolerance.py) against its limit
+  electrical   the electronics checks (phlasma.elec) on a netlist
+Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
+Every stage becomes requirement rows of the evidence record (kind imported, `this_run`), so a failed or missing check shows as failed or unverified.
+"""
+import json
+import os
+import time
+
+from ..core.jobs import BadJob
+
+
+def _dump(path, obj):
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=1, default=float)
+
+
+def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=None, op=">=", unit="pass"):
+    v = {"kind": "imported", "value": (1.0 if ok else 0.0) if value is None else value, "limit": 1.0 if limit is None else limit, "op": op, "unit": unit,
+         "from": src, "this_run": True, "method": method}
+    if assumes:
+        v["assumes"] = assumes
+    rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": "phlasma verify", "plain": plain, "verify": v})
+
+
+def verify(job, out, log, **opts):
+    from . import evidence as Ev, judge as Jg
+    from ..assure import verbs as Av
+    from ..core.jobs import run_verb
+    from . import verbs as VB, drives as DR, tolerance as TL, gdt as GD
+    try:                      # the evidence step needs these; find out now, not after the stages have run
+        import skfem, pyamg  # noqa: F401
+    except ImportError as e:
+        raise BadJob(f"verify needs the evidence-record dependencies (pip install -e .[cad,sign]): {e}")
+    base = job.get("_dir", ".")
+    work = os.path.join(out, "work")
+    os.makedirs(work, exist_ok=True)
+    timing, rows, files, summary = {}, [], [], {}
+    clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
+    t0 = time.time()
+    mech = VB._load_mech(job, job.get("set")) if job.get("model") else None
+    clk("load_model", t0)
+    mech_stages = [k for k in ("clash", "mates", "statics", "drives") if k in job.get("stages", {})]
+    if mech_stages and mech is None:
+        raise BadJob(f"verify: stages {mech_stages} need 'model' (a mechanism model file)")
+    stages = job.get("stages", {})
+    shared_loads = job.get("loads", [])
+
+    if "clash" in stages:
+        t0 = time.time()
+        cfg = stages["clash"]
+        rep = mech.check(out=work, n=int(cfg.get("n", 37)), log=lambda *a, **k: None)
+        _dump(os.path.join(work, "clash.json"), rep)
+        files.append("clash.json")
+        openby = set(cfg.get("open", []))
+        failed = [k for k in rep.get("failed", []) if k not in openby]
+        summary["clash"] = {"failed": failed, "open_by_design": sorted(openby & set(rep.get("failed", [])))}
+        for name, c in rep["checks"].items():
+            if name in openby:
+                continue
+            _row(rows, f"Mechanism check '{name}' passes", f"Does the mechanism pass its '{name}' check?", bool(c.get("pass", True)), "work/clash.json (this run)",
+                 "exact mesh interference, limits, fits, walls and function over every joint's sweep", "proxy shapes where a part has no CAD solid")
+        clk("clash", t0)
+
+    if "mates" in stages or "statics" in stages:
+        t0 = time.time()
+        m = {**stages.get("mates", {}), **{k: v for k, v in stages.get("statics", {}).items()}}
+        m.setdefault("loads", shared_loads)
+        m["model"], m["_dir"] = job["model"], base
+        if "set" in job:
+            m["set"] = job["set"]
+        if "statics" not in stages:
+            m.pop("loads", None)
+        if "mates" not in stages:
+            m["sweep"], m["mobility"] = False, False
+        sub = os.path.join(work, "mates")
+        os.makedirs(sub, exist_ok=True)
+        r = VB.mech_mates(m, sub, log)
+        _dump(os.path.join(work, "mates.json"), r["checks"])
+        files.append("mates.json")
+        for name, c in r["checks"].items():
+            if name == "drive_dynamics":
+                continue
+            txt = {"mobility": "The 3D constraint model moves with exactly the joints the mechanism claims", "pose_agreement": "The mate solver places every part where the kinematic model does over each joint's range",
+                   "holding_load": "Every driven joint can hold its static load with the required margin"}.get(name, f"Check {name} passes")
+            _row(rows, txt, txt + "?", bool(c.get("pass")), "work/mates.json (this run)", "rigid-body mate model solved by damped least squares; holding load by virtual work",
+                 "proxy-shape masses unless loads are given from CAD")
+        clk("mates_statics", t0)
+
+    if stages.get("drives"):
+        t0 = time.time()
+        results = []
+        for spec in stages["drives"]:
+            ts = time.time()
+            r = DR.check_drive(mech, spec, shared_loads)
+            r["seconds"] = round(time.time() - ts, 2)
+            results.append(r)
+            _row(rows, f"{r['name']}: the motor ({r.get('motor', '?')}) delivers at least {r.get('required_margin', 1.5)} times the torque the move needs, at the commanded speed",
+                 f"Is the {r['name']} motor strong enough for its move at the speed it is told to run?", bool(r["pass"]), "work/drives.json (this run)",
+                 "reflected inertia + load + friction over the commanded profile, against the vendor's own speed-torque chart (scaled linearly to the run current)",
+                 "run-current scaling of the chart, proxy masses and the friction inputs in the manifest",
+                 value=float(r["margin"]), limit=float(r.get("required_margin", 1.5)), op=">=", unit="x margin")
+        _dump(os.path.join(work, "drives.json"), results)
+        files.append("drives.json")
+        summary["drives"] = {r["name"]: r["margin"] for r in results}
+        clk("drives", t0)
+
+    if stages.get("tolerance"):
+        t0 = time.time()
+        tres = []
+        for spec in (stages["tolerance"] if isinstance(stages["tolerance"], list) else [stages["tolerance"]]):
+            if "links" in spec:
+                r = GD.chain_stack(spec)
+            else:               # tolerances on joint values, outputs are world positions on the solved mechanism
+                base_q = spec.get("at", {})
+                fn = TL.mech_model(mech, base_q, spec["points"])
+                st = TL.stack(fn, {k: base_q.get(k, 0.0) * 0.0 for k in spec["tol"]}, {k: float(v) for k, v in spec["tol"].items()}, n=int(spec.get("n", 40)))
+                lim = spec["limits"]
+                over = {k: st[k]["worst_case"] for k in lim if st[k]["worst_case"] > lim[k]}
+                worst = max(st[k]["worst_case"] / lim[k] for k in lim)
+                r = {"name": spec.get("name", "joint tolerances"), "worst_case": max(st[k]["worst_case"] for k in lim), "limit": max(lim.values()), "pass": not over,
+                     "outputs": {k: {"worst_case": st[k]["worst_case"], "rss": st[k]["rss"], "limit": lim[k], "sensitivity": st[k]["sensitivity"]} for k in lim}, "worst_over_limit": worst}
+            tres.append(r)
+            _row(rows, f"Stack-up '{r['name']}': worst case {r['worst_case']:.3f} mm within the limit of {r['limit']} mm", f"Do the tolerances stack up inside the limit for {r['name']}?",
+                 r["pass"], "work/tolerance.json (this run)", "dimension chain with datum references, worst case and RSS (gdt.py)", "tolerances are the drawing's, not measured",
+                 value=float(r["limit"]) if r["limit"] is not None else 0.0, limit=float(r["worst_case"]), op=">=", unit="mm")
+        _dump(os.path.join(work, "tolerance.json"), tres)
+        files.append("tolerance.json")
+        clk("tolerance", t0)
+
+    if stages.get("electrical"):
+        t0 = time.time()
+        from ..elec import verbs as EV
+        ej = dict(stages["electrical"])
+        ej["_dir"] = base
+        sub = os.path.join(work, "elec")
+        os.makedirs(sub, exist_ok=True)
+        from ..core.jobs import load_job
+        src = load_job(os.path.join(base, ej["job"])) if ej.get("job") else {}
+        src.setdefault("_dir", os.path.dirname(os.path.join(base, ej["job"])) if ej.get("job") else base)
+        r = EV.check(src, sub, log)
+        failed = r["metrics"].get("failed", [])
+        _dump(os.path.join(work, "electrical.json"), r["checks"])
+        files.append("electrical.json")
+        _row(rows, f"The electronics pass their {len(r['checks'])} checks (pins, power, drivers, fuses, wires)", "Is the wiring and electronics sound on paper?", not failed, "work/electrical.json (this run)",
+             "the elec checks on the netlist and parts list", "cable lengths are estimated, nothing measured on hardware")
+        summary["electrical"] = {"failed": failed}
+        clk("electrical", t0)
+
+    for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
+        t0 = time.time()
+        sub = os.path.join(work, spec.get("name", spec["verb"]).replace(" ", "_"))
+        os.makedirs(sub, exist_ok=True)
+        from ..core.jobs import load_job
+        mod = __import__(f"phlasma.{spec['module']}.verbs", fromlist=["VERBS"])
+        j = load_job(os.path.join(base, spec["job"]))
+        j.setdefault("_dir", os.path.dirname(os.path.join(base, spec["job"])))
+        j.update(spec.get("set", {}))
+        r = mod.VERBS[spec["verb"]](j, sub, log)
+        _dump(os.path.join(work, spec.get("name", spec["verb"]) + ".checks.json"), r.get("checks", {}))
+        files.append(spec.get("name", spec["verb"]) + ".checks.json")
+        openby = set(spec.get("open", []))
+        for name, c in r.get("checks", {}).items():
+            if name in openby:
+                continue
+            _row(rows, f"{spec.get('name', spec['verb'])}: check '{name}' passes", f"Does '{name}' pass?", bool(c.get("pass")), f"work/{spec.get('name', spec['verb'])}.checks.json (this run)",
+                 spec.get("method", f"phlasma {spec['module']} {spec['verb']}"), spec.get("assumes"))
+        clk("run_" + spec.get("name", spec["verb"]), t0)
+
+    for extra in job.get("recorded", []):   # results from a run elsewhere (tower, Spark): shown as imported, with where they came from, not re-run
+        v = {"kind": "imported", "value": float(extra["value"]), "limit": float(extra["limit"]), "op": extra.get("op", "<="), "unit": extra.get("unit", ""),
+             "from": extra["from"], "this_run": False, "method": extra.get("method", "recorded result")}
+        rows.append({"id": f"R{len(rows) + 1}", "text": extra["text"], "source": "recorded", "plain": extra.get("plain", extra["text"]), "verify": v})
+
+    for extra in job.get("requirements", []):
+        rows.append({**extra, "id": f"R{len(rows) + 1}"})
+    t0 = time.time()
+    ej = {"design": {"name": job.get("name", (mech.name if mech else "machine")), "revision": job.get("revision", "r1"), "date": time.strftime("%Y-%m-%d"),
+                     "note": "simulation only; nothing built, tested or ordered"},
+          "data_class": job.get("data_class", "public-unclassified"), "requirements": rows, "inputs": files}
+    _dump(os.path.join(work, "evidence.job.json"), ej)
+    rec = Ev.build(ej, work, Jg.Calibration())
+    rp = os.path.join(work, "evidence_record.json")
+    _dump(rp, rec)
+    s1 = run_verb("assure", "seal", Av.seal, {"record": rp, "signer": job.get("signer", "phlasma"), "_dir": out}, os.path.join(out, "seal"), echo=False)
+    sealed = os.path.join(out, "seal", "sealed_record.json")
+    v1 = run_verb("assure", "verify", Av.verify, {"record": sealed, "base": work, "rerun": True, "_dir": out}, os.path.join(out, "verify"), echo=False)
+    r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
+    clk("evidence_seal_report", t0)
+    _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2)})
+    failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
+    return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json")},
+            "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
+                       "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
+            "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary}}

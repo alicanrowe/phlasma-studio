@@ -1,0 +1,12 @@
+{
+  "name": "K concrete vessel mold",
+  "revision": "rev d",
+  "stages": {
+    "run": [
+      {"name": "mold", "module": "cad", "verb": "mold", "job": "k_mold_revd.job.json",
+       "set": {"mold": "/tmp/k/full/revd"},
+       "method": "phlasma cad mold: wall thickness, draft, undercuts, pour/fill and cast-pressure checks on every panel",
+       "assumes": "the rev d STL set is built first (concrete-mold-casting rev-d/build_rev_d.py); simulation only, nothing cast"}
+    ]
+  }
+}

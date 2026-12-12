@@ -70,3 +70,30 @@ def sketch_model(job, outputs):
                 out[n] = math.dist(a, b)
         return out
     return fn
+
+
+def mech_model(mech, base_q, points):
+    """fn for stack(): tolerances on joint values (an encoder step, a screw's lead error: parameter name = joint name, added to base_q[joint]),
+    output = world position of listed points on the mate-solved mechanism. points: [{"name", "part", "world_point": [x,y,z] at pose "at" (default base_q)}]"""
+    import numpy as np
+    from . import mates as MT
+
+    locs = []
+    for p in points:
+        Wp = mech.pose(p.get("at", base_q))[p["part"]]
+        locs.append((p["name"], p["part"], np.append((np.linalg.inv(Wp) @ np.array(list(p["world_point"]) + [1.0]))[:3], 1.0)))
+    ctx = MT.from_mech(mech)
+
+    def fn(params):
+        q = {**base_q, **{k: base_q.get(k, 0.0) + v for k, v in params.items()}}
+        a, drivers, gog = ctx
+        if MT._drive(a, drivers, mech, q)["status"] == "no_solution":
+            raise ValueError("the mate model cannot reach " + repr(q))
+        W0 = mech.pose()
+        out = {}
+        for n, part, pl in locs:
+            w = (MT._part_world(a, mech, gog, W0, part) @ pl)[:3]
+            for i, ax in enumerate("xyz"):
+                out[f"{n}_{ax}"] = float(w[i])
+        return out
+    return fn

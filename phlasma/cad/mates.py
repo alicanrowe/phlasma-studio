@@ -342,7 +342,7 @@ def _drive(a, drivers, mech, q):
     tgt = {d: (math.radians(vals[name]) if kind == "angle" else float(vals[name])) for name, (d, kind) in drivers.items()}
     cur = dict(a.drv)
     free = [(d, k) for name, (d, k) in drivers.items() if mech.joints[name].mimic is None]
-    steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(5) if k == "angle" else 2.0) for d, k in free] + [0.0]))))
+    steps = max(1, int(math.ceil(max([abs(tgt[d] - cur[d]) / (math.radians(10) if k == "angle" else 5.0) for d, k in free] + [0.0]))))
     x0 = list(a.x)
     rep = {"status": "fully_constrained", "residual": 0.0}
     for attempt in range(5):
@@ -486,7 +486,7 @@ def generalized_inertia(mech, q, joint, parts=None, h=1e-3, ctx=None, lumped=Non
     velocity per unit joint motion and w the angular velocity per unit motion, both by central difference on the mate model (mimic followers
     ride their coupling). Part mass is mesh volume x material density; the inertia tensor is the mesh's own at that density.
     Units: kg*m^2 for a revolute (per rad^2), kg for a prismatic. Proxy shapes give proxy inertia.
-    lumped: [{"part", "mass_kg", "world_point": [x,y,z] (mm, where the centre of mass is at pose "at", default q), "rg_mm": radius of gyration, default 0}]:
+    lumped: [{"part", "mass_kg", "world_point": [x,y,z] (mm, where the centre of mass is at pose "at", default q) or "point": [x,y,z] in the part's own frame, "rg_mm": radius of gyration, default 0}]:
     masses read from elsewhere (a CAD stack the Mech does not hold), riding the named part as a point mass with isotropic inertia m rg^2. Pass parts=[] to leave out the proxy shapes."""
     a, drivers, group_of = ctx if ctx is not None else from_mech(mech)
     W0 = mech.pose()
@@ -494,7 +494,8 @@ def generalized_inertia(mech, q, joint, parts=None, h=1e-3, ctx=None, lumped=Non
     lump = []
     for ld in (lumped or []):
         Wat = mech.pose(ld.get("at", q))[ld["part"]]
-        lump.append((ld["part"], np.append((np.linalg.inv(Wat) @ np.array(list(ld["world_point"]) + [1.0]))[:3], 1.0),
+        loc = np.array(list(ld["point"]) + [1.0]) if "point" in ld else np.append((np.linalg.inv(Wat) @ np.array(list(ld["world_point"]) + [1.0]))[:3], 1.0)
+        lump.append((ld["part"], loc,
                      float(ld["mass_kg"]), (float(ld.get("rg_mm", 0.0)) / 1000.0) ** 2))
     j = mech.joints[joint]
     ang = j.kind in ("revolute", "continuous")
@@ -535,7 +536,7 @@ def generalized_inertia(mech, q, joint, parts=None, h=1e-3, ctx=None, lumped=Non
     return M
 
 
-def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts=None, lumped=None):
+def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts=None, lumped=None, nodes=9):
     """Torque/force one driven joint needs to follow a motion profile, with inertia, load and friction.
     profile: {"from","to","accel"} in deg (mm) and deg/s^2 (mm/s^2) for a symmetric trapezoid-or-triangle move with peak speed "vmax" (optional);
     the joint accelerates at `accel` to vmax (or the midpoint), cruises, and decelerates. Equation of motion per joint (single-driver reduction):
@@ -556,6 +557,22 @@ def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts
     rows = []
     conv = (math.pi / 180.0) if ang else 1.0                            # per degree -> per rad (or mm stays mm)
     ctx = from_mech(mech)                                               # one solver for the whole move, so each pose starts from the last
+    node_vals = np.linspace(min(s0, s1), max(s0, s1), int(nodes)) if nodes and nodes < n * 3 + 1 else None     # M and the load are smooth in the joint value:
+    cache = {}                                                          # solve them at `nodes` values and interpolate to the profile samples (nodes=None: every sample)
+
+    def at_value(val):
+        if node_vals is None:
+            qv = {**(q0 or {}), joint: val}
+            return generalized_inertia(mech, qv, joint, parts=parts, ctx=ctx, lumped=lumped), (driver_loads(mech, qv, loads, ctx=ctx) if loads else {joint: 0.0})
+        if not cache:
+            for nv in (node_vals if s1 >= s0 else node_vals[::-1]):
+                qv = {**(q0 or {}), joint: float(nv)}
+                cache[float(nv)] = (generalized_inertia(mech, qv, joint, parts=parts, ctx=ctx, lumped=lumped), (driver_loads(mech, qv, loads, ctx=ctx) if loads else {joint: 0.0}))
+        ks = sorted(cache)
+        if any(cache[k][0] is None or cache[k][1] is None or cache[k][1].get(joint) is None for k in ks):
+            return None, None
+        return (float(np.interp(val, ks, [cache[k][0] for k in ks])), {joint: float(np.interp(val, ks, [cache[k][1][joint] for k in ks]))})
+
     for i in range(n * 3 + 1):
         t = T * i / (n * 3)
         if t < ta:
@@ -566,9 +583,7 @@ def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts
             u = T - t
             sd, sdd, pos, ph = acc * u, -acc, dist - 0.5 * acc * u * u, "decel"
         val = s0 + sgn * pos
-        qv = {**(q0 or {}), joint: val}
-        M = generalized_inertia(mech, qv, joint, parts=parts, ctx=ctx, lumped=lumped)
-        L = driver_loads(mech, qv, loads, ctx=ctx)
+        M, L = at_value(val)
         if M is None or L is None or L.get(joint) is None:
             rows.append({"t": t, "value": val, "status": "no_solution"})
             continue
@@ -594,8 +609,9 @@ def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts
 def torque_sweep(mech, joint, values, loads, q0=None):
     """driver_loads at each value of one joint (others at q0): [{value, loads}], so the peak holding torque over a range is a number"""
     rows = []
+    ctx = from_mech(mech)
     for v in values:
-        rows.append({"value": float(v), "loads": driver_loads(mech, {**(q0 or {}), joint: float(v)}, loads)})
+        rows.append({"value": float(v), "loads": driver_loads(mech, {**(q0 or {}), joint: float(v)}, loads, ctx=ctx)})
     return rows
 
 

@@ -1,0 +1,357 @@
+{
+ "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py).",
+ "name": "stinger_r14",
+ "revision": "r14",
+ "model": "stinger_r14_motion.py",
+ "loads": [
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    -165.328,
+    341.132
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    -149.781
+   ]
+  },
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    24.0,
+    182.29
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    30.0
+   ]
+  }
+ ],
+ "stages": {
+  "clash": {
+   "n": 37,
+   "open": [
+    "purchasable"
+   ]
+  },
+  "mates": {
+   "n": 13,
+   "mobility": true
+  },
+  "statics": {
+   "loads": [
+    {
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      -165.328,
+      341.132
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     },
+     "force": [
+      0.0,
+      0.0,
+      -149.781
+     ]
+    },
+    {
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      24.0,
+      182.29
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     },
+     "force": [
+      0.0,
+      0.0,
+      30.0
+     ]
+    }
+   ],
+   "load_sweep": {
+    "joint": "pitch",
+    "from": 15.0,
+    "to": 30.0,
+    "n": 7,
+    "at": {
+     "zcar": -80.85
+    }
+   },
+   "ratings": {
+    "pitch": 17.0
+   },
+   "margin": 1.5
+  },
+  "drives": [
+   {
+    "name": "pitch",
+    "joint": "pitch",
+    "profile": {
+     "from": 15.0,
+     "to": 30.0,
+     "accel": 30.0,
+     "vmax": 15.0
+    },
+    "at": {
+     "zcar": -80.85
+    },
+    "parts": [
+     "worm"
+    ],
+    "lumped": [
+     {
+      "part": "cradle",
+      "mass_kg": 15.27,
+      "world_point": [
+       0.0,
+       -165.328,
+       341.132
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "rg_mm": 80.0
+     }
+    ],
+    "bearings": [
+     {
+      "load_n": 93.0,
+      "bore_mm": 12.0
+     },
+     {
+      "load_n": 93.0,
+      "bore_mm": 12.0
+     }
+    ],
+    "motor": {
+     "name": "23HS30-2804S",
+     "current_a": 1.5
+    },
+    "transmission": {
+     "kind": "worm",
+     "ratio": 40,
+     "efficiency": {
+      "dynamic": 0.6,
+      "static": 0.35
+     }
+    }
+   },
+   {
+    "name": "zcar",
+    "joint": "zcar",
+    "profile": {
+     "from": -80.85,
+     "to": -30.85,
+     "accel": 100.0,
+     "vmax": 15.0
+    },
+    "at": {
+     "pitch": 25.0
+    },
+    "self_weight": [
+     "zcar",
+     "yoke",
+     "reducer",
+     "worm"
+    ],
+    "parts": [
+     "zcar",
+     "yoke",
+     "reducer",
+     "worm"
+    ],
+    "lumped": [
+     {
+      "part": "cradle",
+      "mass_kg": 15.27,
+      "world_point": [
+       0.0,
+       -165.328,
+       341.132
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "rg_mm": 80.0
+     }
+    ],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.4
+    },
+    "transmission": {
+     "kind": "screw",
+     "lead_mm": 2.0,
+     "pitch_dia_mm": 7.0,
+     "mu": [
+      0.08,
+      0.15
+     ]
+    }
+   },
+   {
+    "name": "xstage_F1800",
+    "joint": "xstage",
+    "loads": [],
+    "profile": {
+     "from": -100.0,
+     "to": 100.0,
+     "accel": 800.0,
+     "vmax": 30.0
+    },
+    "parts": [],
+    "lumped": [
+     {
+      "part": "xplate",
+      "mass_kg": 9.6,
+      "point": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.2
+    },
+    "transmission": {
+     "kind": "screw",
+     "lead_mm": 2.0,
+     "pitch_dia_mm": 7.0,
+     "mu": [
+      0.08,
+      0.15
+     ],
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 9.6
+    }
+   },
+   {
+    "name": "ystage_stroke",
+    "joint": "ystage",
+    "loads": [],
+    "profile": {
+     "from": -30.0,
+     "to": 30.0,
+     "accel": 800.0,
+     "vmax": 60.0
+    },
+    "parts": [],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.4
+    },
+    "transmission": {
+     "kind": "belt",
+     "travel_per_rev_mm": 40.0,
+     "extra_force_n": [
+      6.0,
+      9.0,
+      15.0
+     ],
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 11.4
+    },
+    "lumped": [
+     {
+      "part": "yplate",
+      "mass_kg": 11.4,
+      "point": [
+       0,
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "name": "geneva_crank",
+    "joint": "crank",
+    "loads": [],
+    "profile": {
+     "from": 0.0,
+     "to": 360.0,
+     "accel": 120.0,
+     "vmax": 60.0
+    },
+    "parts": [],
+    "motor": {
+     "name": "17HS15-1684S-PG5",
+     "current_a": 1.2
+    },
+    "transmission": {
+     "kind": "direct"
+    },
+    "n": 12,
+    "lumped": [
+     {
+      "part": "drum",
+      "mass_kg": 8.85,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "rg_mm": 50.6
+     }
+    ],
+    "nodes": null
+   }
+  ],
+  "tolerance": {
+   "name": "chisel tip height from the pitch encoder step",
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "tol": {
+    "pitch": 0.0879
+   },
+   "n": 20,
+   "points": [
+    {
+     "name": "tip",
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      24.0,
+      182.29
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     }
+    }
+   ],
+   "limits": {
+    "tip_z": 0.5
+   },
+   "_doc": "AS5600 12-bit resolution 360/4096 = 0.0879 deg; the 0.5 mm limit is a placeholder for what the stones need, not a measured requirement"
+  },
+  "electrical": {
+   "job": "../../elec/stinger_r14.json"
+  }
+ }
+}

@@ -70,14 +70,22 @@ class Sketch:
         self._add("arc_ends", [name], lambda v: [math.dist(self._xy(v, c), self._xy(v, s)) - math.dist(self._xy(v, c), self._xy(v, e))], f"{name}:ends_on_circle")
         return name
 
-    def spline(self, name, pts):
-        """open natural cubic spline through the listed points (chord-length parameter, so it is smooth and has no overshoot rules to
-        learn): moving a fit point moves the curve. Its two ends are the first and last point. At least 3 points."""
+    def spline(self, name, pts, bc="natural"):
+        """open cubic spline through the listed points (chord-length parameter, so it is smooth and has no overshoot rules to
+        learn): moving a fit point moves the curve. Its two ends are the first and last point. At least 3 points.
+        bc "natural" has zero curvature at both ends (it cannot join an arc with curvature continuity); "not-a-knot" (at least 4 points)
+        leaves the end curvature free, which is what `g2_spline_arc`, `g2_spline_spline` and `spline_curvature` need."""
         if len(pts) < 3:
             raise SketchError(f"spline {name}: needs at least 3 points")
+        if bc not in ("natural", "not-a-knot"):
+            raise SketchError(f"spline {name}: bc must be natural or not-a-knot")
+        if bc == "not-a-knot" and len(pts) < 4:
+            raise SketchError(f"spline {name}: not-a-knot needs at least 4 points")
         for n in pts:
             self._p(n)
         self.splines[name] = list(pts)
+        self.spline_bc = getattr(self, "spline_bc", {})
+        self.spline_bc[name] = bc
         return name
 
     def spline_curve(self, name, v=None):
@@ -88,7 +96,7 @@ class Sketch:
         d = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         if d[-1] <= 0:
             raise SketchError(f"spline {name}: fit points coincide")
-        return make_interp_spline(d / d[-1], P, k=3, bc_type="natural")
+        return make_interp_spline(d / d[-1], P, k=3, bc_type=getattr(self, "spline_bc", {}).get(name, "natural"))
 
     def tangent_line_spline(self, line, spline, at="start", name=None):
         """the line leaves the spline's `start` or `end` along its tangent there (cross product of directions is zero; add `coincident`
@@ -106,6 +114,69 @@ class Sketch:
             n = math.hypot(d[0], d[1]) or 1e-12
             return [(u[0] * d[1] - u[1] * d[0]) / n]
         return self._add("tangent_line_spline", [line, spline, at], f, name)
+
+    def _spline_end(self, v, spline, at):
+        """(point, unit tangent, curvature vector kappa*N) of a spline's end; the curvature vector does not change with travel direction"""
+        c = self.spline_curve(spline, v)
+        t = 0.0 if at == "start" else 1.0
+        d, dd = c.derivative(1)(t), c.derivative(2)(t)
+        sp = math.hypot(d[0], d[1]) or 1e-12
+        kap = (d[0] * dd[1] - d[1] * dd[0]) / sp ** 3
+        T = (d[0] / sp, d[1] / sp)
+        return c(t), T, (-kap * T[1], kap * T[0])
+
+    def spline_curvature(self, spline, at="start", k=0.0, name=None):
+        """signed curvature (1/mm, positive turns left along the spline's own direction) at its `start` or `end` equals k. Needs bc="not-a-knot"."""
+        if spline not in self.splines:
+            raise SketchError(f"unknown spline {spline}")
+
+        def f(v):
+            d, dd = None, None
+            try:
+                c = self.spline_curve(spline, v)
+            except Exception:
+                return [1.0]
+            t = 0.0 if at == "start" else 1.0
+            d, dd = c.derivative(1)(t), c.derivative(2)(t)
+            sp = math.hypot(d[0], d[1]) or 1e-12
+            return [((d[0] * dd[1] - d[1] * dd[0]) / sp ** 3 - k) * 100.0]   # x100 so 0.01/mm weighs like a millimetre
+        return self._add("spline_curvature", [spline, at, k], f, name)
+
+    def g2_spline_arc(self, spline, arc, at="end", arc_at="start", name=None):
+        """curvature-continuous (G2) join of a spline end and an arc end: same tangent line and the same curvature vector (1/R toward the
+        centre). Add `coincident` on the two end points for position."""
+        if spline not in self.splines or arc not in self.arcs:
+            raise SketchError(f"g2_spline_arc: unknown spline {spline} or arc {arc}")
+        pe = self.arcs[arc][1 if arc_at == "start" else 2]
+
+        def f(v):
+            try:
+                _, T, K = self._spline_end(v, spline, at)
+            except Exception:
+                return [1.0, 1.0, 1.0]
+            c, r = self._cc(v, arc)
+            p = self._xy(v, pe)
+            rx, ry = p[0] - c[0], p[1] - c[1]
+            n = math.hypot(rx, ry) or 1e-12
+            Ta = (-ry / n, rx / n)
+            Ka = (-rx / n / r, -ry / n / r)
+            return [T[0] * Ta[1] - T[1] * Ta[0], (K[0] - Ka[0]) * 100.0, (K[1] - Ka[1]) * 100.0]
+        return self._add("g2_spline_arc", [spline, arc, at, arc_at], f, name)
+
+    def g2_spline_spline(self, a, b, at_a="end", at_b="start", name=None):
+        """curvature-continuous join of two splines' ends: parallel tangents and equal curvature vectors (both need bc="not-a-knot" to be free)"""
+        for n in (a, b):
+            if n not in self.splines:
+                raise SketchError(f"unknown spline {n}")
+
+        def f(v):
+            try:
+                _, Ta, Ka = self._spline_end(v, a, at_a)
+                _, Tb, Kb = self._spline_end(v, b, at_b)
+            except Exception:
+                return [1.0, 1.0, 1.0]
+            return [Ta[0] * Tb[1] - Ta[1] * Tb[0], (Ka[0] - Kb[0]) * 100.0, (Ka[1] - Kb[1]) * 100.0]
+        return self._add("g2_spline_spline", [a, b, at_a, at_b], f, name)
 
     def _cc(self, v, n):
         """(centre, radius) of a circle or of an arc's circle"""
@@ -504,7 +575,10 @@ def from_job(job, params=None):
     for n, (c, st, en) in job.get("arcs", {}).items():
         s.arc(n, c, st, en)
     for n, ps in job.get("splines", {}).items():
-        s.spline(n, ps)
+        if isinstance(ps, dict):
+            s.spline(n, ps["points"], ps.get("bc", "natural"))
+        else:
+            s.spline(n, ps)
     for c in job.get("constraints", []):
         c = {k: _subst(v, P) for k, v in dict(c).items()}
         t = c.pop("type")

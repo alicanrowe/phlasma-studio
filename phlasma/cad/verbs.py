@@ -897,11 +897,11 @@ sketch.SCHEMA = {"type": "object", "properties": {
     "points": {"type": "object", "description": "name -> [x, y]", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
     "lines": {"type": "object", "description": "name -> [point, point]"},
     "circles": {"type": "object", "description": "name -> [centre point, radius]"},
-    "splines": {"type": "object", "description": "name -> [fit point, fit point, ...] (3 or more): natural cubic through them; its ends are the first and last point; constraint tangent_line_spline"},
+    "splines": {"type": "object", "description": "name -> [fit point, ...] (3 or more) or {points, bc: natural|not-a-knot}: cubic through them; its ends are the first and last point; constraints tangent_line_spline, spline_curvature, g2_spline_arc, g2_spline_spline (not-a-knot leaves end curvature free)"},
     "arcs": {"type": "object", "description": "name -> [centre point, start point, end point], counter-clockwise from start to end; constraints radius, equal_radius, concentric, tangent_line_arc (at start|end), arc_angle"},
     "constraints": {"type": "array", "items": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string", "enum": [
         "fix", "coincident", "horizontal", "vertical", "distance", "length", "equal_length", "parallel", "perpendicular", "angle",
-        "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric", "tangent_line_arc", "arc_angle", "tangent_line_spline"]}}}},
+        "point_on_line", "midpoint", "radius", "equal_radius", "concentric", "point_on_circle", "tangent_line_circle", "tangent_circles", "symmetric", "tangent_line_arc", "arc_angle", "tangent_line_spline", "spline_curvature", "g2_spline_arc", "g2_spline_spline"]}}}},
     "allow_free": {"type": "boolean", "description": "accept an under-constrained sketch"},
     "profile": {"type": "object", "description": "write profile.dxf/svg from the solved sketch: outer (closed chain of line names), holes (circle names), thickness_mm, min_web_mm"}}}
 def design(job, out, log, **opts):
@@ -946,4 +946,6 @@ def design(job, out, log, **opts):
     return {"outputs": {"report": path}, "checks": checks, "metrics": {"rows": len(rows)}}
 
 
-VERBS = {"design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+from .verify import verify as _verify  # noqa: E402
+
+VERBS = {"verify": _verify, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
