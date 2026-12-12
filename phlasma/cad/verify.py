@@ -53,6 +53,10 @@ def verify(job, out, log, **opts):
         mech, inferred = SMt.mech_from_step(sp, ground=job.get("ground"), overrides=job.get("mate_overrides"), **job.get("infer", {}))
         for mt in inferred["mates"]:       # parts that were mated to each other are meant to touch
             mech.allow(mt["a"], mt["b"], max_mm3=float(job.get("press_overlap_mm3", 50.0)) if mt["basis"].startswith("press") else 0.0, why="mate inferred from the STEP geometry: " + mt["basis"])
+        for a_, b_ in inferred.get("sliding_contacts", []):      # hinge leaves touching face to face on a shared pin
+            mech.allow(a_, b_, 0.0, "sliding contact between parts that share a hinge pin")
+        if job.get("infer_limits") is not None:      # travel limits by sweeping each joint to its first contact
+            inferred["limits"] = SMt.infer_limits(mech, **(job["infer_limits"] if isinstance(job["infer_limits"], dict) else {}))
         _dump(os.path.join(work, "inferred_mates.json"), inferred)
         open(os.path.join(work, "inferred_mates.txt"), "w").write(SMt.report_text(inferred))
         files.append("inferred_mates.json")

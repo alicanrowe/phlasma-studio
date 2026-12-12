@@ -67,18 +67,20 @@ def test_explain_reads_a_record_and_lists_weakest_margins():
 
 
 def _hinge_step(path):
+    """two leaves stacked on one pin (0.1 mm radial clearance in both), a cap bolted flat to the big leaf"""
     from build123d import Box, Cylinder, Pos
     from phlasma.cad.mech import Mech
     from phlasma.cad import nx
     base = Pos(0, 0, 5) * (Box(60, 40, 10) - Cylinder(5.1, 10))
-    pin = Pos(0, 0, 8) * Cylinder(5.0, 20)                       # 0.1 mm radial clearance: a running fit
+    leaf = Pos(10, 0, 15) * (Box(30, 20, 10) - Pos(-10, 0, 0) * Cylinder(5.1, 10))       # stacked on the base, hole at the origin
+    pin = Pos(0, 0, 10) * Cylinder(5.0, 24)
     cap = Pos(35, 0, 5) * Box(10, 40, 10)                        # flat against the base's +x face
     m = Mech("t")
-    m.add("base", shape=base)
-    m.add("pin", shape=pin)
-    m.add("cap", shape=cap)
+    for n_, s_ in (("base", base), ("leaf", leaf), ("pin", pin), ("cap", cap)):
+        m.add(n_, shape=s_)
     m.fixed("a", "base", "pin")
-    m.fixed("b", "base", "cap")
+    m.fixed("b", "base", "leaf")
+    m.fixed("c", "base", "cap")
     nx.export_mech(m, path)
 
 
@@ -89,10 +91,11 @@ def test_step_mates_infers_a_revolute_and_a_planar_fixed(tmp_path):
     _hinge_step(p)
     mech, inf = SM.mech_from_step(p)
     kinds = {frozenset((m["a"], m["b"])): m["kind"] for m in inf["mates"]}
-    assert kinds[frozenset(("base", "pin"))] == "revolute"
+    assert kinds[frozenset(("leaf", "pin"))] == "revolute" and kinds[frozenset(("base", "pin"))] == "fixed"    # the pin is held by the big leaf, the other leaf turns on it
     assert kinds[frozenset(("base", "cap"))] == "fixed"
+    assert frozenset(("base", "leaf")) not in kinds                      # the leaves touch face to face but that is a sliding contact, not a mate
     assert inf["ground"] == "base" and not inf["unmated"] and not inf["loops"]
-    assert sorted(j.kind for j in mech.joints.values()) == ["continuous", "fixed"]
+    assert sorted(j.kind for j in mech.joints.values()) == ["continuous", "fixed", "fixed"]
     r = [m for m in inf["mates"] if m["kind"] == "revolute"][0]
     assert abs(abs(r["axis"][2]) - 1.0) < 1e-6 and abs(r["gap_mm"] - 0.1) < 1e-6
 
@@ -200,3 +203,32 @@ def test_drawing_gdt_frames_and_datums(tmp_path):
     svg = open(tmp_path / "p.svg").read()
     assert "⌀0.20 M" in svg and "4x ⌀4.20" in svg and "NOT ENGINEER-REVIEWED" in svg
     assert all(h["axis"] for h in r["holes"])
+
+
+def test_infer_limits_sweeps_to_first_contact(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("manifold3d")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx, step_mates as SM
+    plate = Pos(0, 0, -2) * Box(120, 80, 4) - Pos(0, 0, -2) * Cylinder(5.0, 4)     # press-fit hole for the pin
+    base = Pos(-26.5, 0, 5) * Box(37, 60, 10)                                     # stop block, face at x = -8, stands on the plate
+    pin = Pos(0, 0, 5) * Cylinder(5.0, 14)                                        # z -2 .. 12
+    flap = Pos(17.5, 0, 7) * Box(45, 20, 10) - Pos(0, 0, 7) * Cylinder(5.1, 10)   # x from -5 to 40, z 2 .. 12, hole at the origin, floats 2 mm above the plate
+    m = Mech("t")
+    for n_, s_ in (("plate", plate), ("base", base), ("pin", pin), ("flap", flap)):
+        m.add(n_, shape=s_)
+    m.fixed("a", "plate", "pin")
+    m.fixed("b", "plate", "base")
+    m.fixed("c", "plate", "flap")
+    p = str(tmp_path / "l.step")
+    nx.export_mech(m, p)
+    mech, inf = SM.mech_from_step(p, ground="plate", overrides={"flap|pin": "revolute"})     # one part on the pin: a person confirms it is a hinge
+    for mt in inf["mates"]:
+        mech.allow(mt["a"], mt["b"], 0.0, "mated")
+    assert [j.kind for j in mech.joints.values()].count("continuous") == 1
+    lim = SM.infer_limits(mech, step_deg=2.0, tol_mm3=0.01)
+    (name, r), = lim.items()
+    # the corner (-5, 10) reaches the base face x = -8 where 5 cos t + 10 sin t = 8, t = 63.43 - 44.3 = 19.1 degrees, both ways
+    assert not r["free"] and abs(r["hi"] - 19.1) < 0.5 and abs(r["lo"] + 19.1) < 0.5
+    assert mech.joints[name].kind == "revolute"
