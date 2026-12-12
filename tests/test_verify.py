@@ -558,3 +558,25 @@ def test_shape_check_relative_limits_follow_mesh_and_reference(tmp_path):
     ref = [[-1e3, -1e3, -1e3], [1e3, 1e3, 1e3]]
     t = shape_check({"name": "t", "mesh": "smooth.stl", "min_ratio_to_reference": 0.9, "reference_region": ref}, str(tmp_path))
     assert t["ratio_to_reference"] == pytest.approx(1.0) and t["pass"]
+
+
+def test_stage_picks_guide_blocks_by_static_rating(tmp_path):
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import vendor as V
+    import subprocess
+    import sys
+    job = {"name": "xy", "x_travel_mm": 200, "y_travel_mm": 150, "payload_kg": 2.0, "max_speed_mm_s": 60, "accel_mm_s2": 500, "process_force_n": 20, "resolution_mm": 0.01}
+    (tmp_path / "j.json").write_text(json.dumps(job))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "stage", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
+    s = json.load(open(tmp_path / "o" / "stage.json"))
+    fm = {f["name"]: f for f in json.load(open(tmp_path / "o" / "verify" / "work" / "formulas.json"))}
+    for ax in ("x", "y"):
+        blk = s["rail_blocks"][ax]
+        row = fm[f"{ax} guide block static utilisation ({blk})"]
+        W = (s["masses_kg"]["xcar"] + (s["masses_kg"]["ycar"] if ax == "y" else 0.0) + 2.0) * 9.81 + 20.0
+        assert row["value"] == pytest.approx(W / 4 * 2.0 / (V.RAIL_BLOCKS[blk]["C0_kN"] * 1000.0), rel=1e-3)
+        assert row["pass"]
+    # HIWIN catalogue G99TE24-2410 values for MGN12H
+    assert V.RAIL_BLOCKS["MGN12H"]["C0_kN"] == 5.88 and V.RAIL_BLOCKS["MGN12H"]["C_kN"] == 3.72

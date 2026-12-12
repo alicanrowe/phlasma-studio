@@ -53,3 +53,17 @@ def pullout_nm(motor, rpm, current_a):
                 t = t0 + (t1 - t0) * (r - r0) / (r1 - r0)
                 break
     return t * min(1.0, float(current_a) / m["rated_a"]) / 100.0
+
+
+# HIWIN MG series miniature linear guideway blocks, read from HIWIN catalogue G99TE24-2410 (MG Series, "Miniature Type") dimension table on 13 Dec 2026.
+# C = basic dynamic load rating (kN), C0 = basic static load rating (kN), static rated moments MR, MP, MY (N m), block mass (kg).
+# A distributor page lists a different dynamic rating for MGN12H (4.27 kN), so the maker's table is used, not the distributor's.
+# The catalogue excerpt read here gives no static safety factor and no rating distance basis, so neither is used here.
+RAIL_BLOCKS = {
+    "MGN9C": {"C_kN": 1.86, "C0_kN": 2.55, "MR_nm": 11.76, "MP_nm": 7.35, "MY_nm": 7.35, "block_kg": 0.016},
+    "MGN9H": {"C_kN": 2.55, "C0_kN": 4.02, "MR_nm": 19.60, "MP_nm": 18.62, "MY_nm": 18.62, "block_kg": 0.026},
+    "MGN12C": {"C_kN": 2.84, "C0_kN": 3.92, "MR_nm": 25.48, "MP_nm": 13.72, "MY_nm": 13.72, "block_kg": 0.034},
+    "MGN12H": {"C_kN": 3.72, "C0_kN": 5.88, "MR_nm": 38.22, "MP_nm": 36.26, "MY_nm": 36.26, "block_kg": 0.054},
+    "MGN15C": {"C_kN": 4.61, "C0_kN": 5.59, "MR_nm": 45.08, "MP_nm": 21.56, "MY_nm": 21.56, "block_kg": 0.059},
+    "MGN15H": {"C_kN": 6.37, "C0_kN": 9.11, "MR_nm": 73.50, "MP_nm": 57.82, "MY_nm": 57.82, "block_kg": 0.092},
+}
