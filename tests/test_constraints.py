@@ -139,3 +139,39 @@ def test_named_parameters_and_design_table(tmp_path):
     assert run["status"] == "check_failed" and run["checks"]["table"]["bad_rows"] == [2, 3]   # holes at x=68 fall outside a 40 or 20 mm plate
     rows = json.load(open(run["outputs"]["table"]))
     assert rows[1]["area_mm2"] == pytest.approx(100 * 50 - 2 * math.pi * 9, rel=2e-3)
+
+
+def _slot():
+    return {"points": {"c1": [0, 0], "c2": [58, 1], "a": [0, -10], "b": [60, -9], "c": [60, 11], "d": [0, 10]},
+            "lines": {"bot": ["a", "b"], "top": ["c", "d"]}, "arcs": {"right": ["c2", "b", "c"], "left": ["c1", "d", "a"]},
+            "constraints": [{"type": "fix", "p": "c1", "x": 0, "y": 0}, {"type": "horizontal", "a": "c1", "b": "c2"}, {"type": "distance", "p": "c1", "q": "c2", "d": 60},
+                            {"type": "radius", "circle": "left", "r": 10}, {"type": "radius", "circle": "right", "r": 10},
+                            {"type": "tangent_line_arc", "line": "bot", "arc": "left", "at": "end"}, {"type": "tangent_line_arc", "line": "bot", "arc": "right", "at": "start"},
+                            {"type": "tangent_line_arc", "line": "top", "arc": "right", "at": "end"}, {"type": "tangent_line_arc", "line": "top", "arc": "left", "at": "start"}]}
+
+
+def test_stadium_slot_from_arcs_and_tangents():
+    import math
+    from shapely.geometry import Polygon
+    s = from_job(_slot())
+    rep = s.solve()
+    assert rep["status"] == "fully_constrained" and rep["dof"] == 0
+    # both straights are tangent to both arcs, so the straights sit at y = -10 and +10 exactly
+    assert s.get("a")[1] == pytest.approx(-10, abs=1e-6) and s.get("b")[1] == pytest.approx(-10, abs=1e-6)
+    pts = s.loop(["bot", "right", "top", "left"], n_arc=720)
+    assert Polygon(pts).area == pytest.approx(60 * 20 + math.pi * 100, rel=1e-4)      # closed form: rectangle plus a full circle
+
+
+def test_arc_with_a_missing_tangent_is_under_constrained_and_named():
+    j = _slot()
+    j["constraints"] = j["constraints"][:-1]
+    rep = from_job(j).solve()
+    assert rep["status"] == "under_constrained" and rep["dof"] >= 1
+
+
+def test_arc_angle_and_equal_radius():
+    j = {"points": {"c": [0, 0], "s": [10, 0], "e": [0, 9]}, "arcs": {"q": ["c", "s", "e"]},
+         "constraints": [{"type": "fix", "p": "c", "x": 0, "y": 0}, {"type": "fix", "p": "s", "x": 10, "y": 0}, {"type": "arc_angle", "arc": "q", "deg": 90}]}
+    s = from_job(j)
+    assert s.solve()["status"] == "fully_constrained"
+    assert s.get("e")[0] == pytest.approx(0, abs=1e-6) and s.get("e")[1] == pytest.approx(10, abs=1e-6)     # ends on the circle, 90 deg round

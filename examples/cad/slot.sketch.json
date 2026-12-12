@@ -1,0 +1,122 @@
+{
+ "points": {
+  "c1": [
+   0,
+   0
+  ],
+  "c2": [
+   58,
+   1
+  ],
+  "a": [
+   0,
+   -10
+  ],
+  "b": [
+   60,
+   -9
+  ],
+  "c": [
+   60,
+   11
+  ],
+  "d": [
+   0,
+   10
+  ]
+ },
+ "lines": {
+  "bot": [
+   "a",
+   "b"
+  ],
+  "top": [
+   "c",
+   "d"
+  ]
+ },
+ "arcs": {
+  "right": [
+   "c2",
+   "b",
+   "c"
+  ],
+  "left": [
+   "c1",
+   "d",
+   "a"
+  ]
+ },
+ "constraints": [
+  {
+   "type": "fix",
+   "p": "c1",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "type": "horizontal",
+   "a": "c1",
+   "b": "c2"
+  },
+  {
+   "type": "distance",
+   "p": "c1",
+   "q": "c2",
+   "d": 60
+  },
+  {
+   "type": "radius",
+   "circle": "left",
+   "r": 10
+  },
+  {
+   "type": "radius",
+   "circle": "right",
+   "r": 10
+  },
+  {
+   "type": "tangent_line_arc",
+   "line": "bot",
+   "arc": "left",
+   "at": "end"
+  },
+  {
+   "type": "tangent_line_arc",
+   "line": "bot",
+   "arc": "right",
+   "at": "start"
+  },
+  {
+   "type": "tangent_line_arc",
+   "line": "top",
+   "arc": "right",
+   "at": "end"
+  },
+  {
+   "type": "tangent_line_arc",
+   "line": "top",
+   "arc": "left",
+   "at": "start"
+  }
+ ],
+ "profile": {
+  "outer": [
+   "bot",
+   "right",
+   "top",
+   "left"
+  ],
+  "thickness_mm": 3
+ },
+ "part": {
+  "outer": [
+   "bot",
+   "right",
+   "top",
+   "left"
+  ],
+  "depth": 3.0,
+  "name": "slot_plate"
+ }
+}
