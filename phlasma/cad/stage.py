@@ -34,7 +34,7 @@ def _plate(prefix):
 def build_design(req):
     tx, ty = float(req["x_travel_mm"]), float(req["y_travel_mm"])
     xw = xd = 120.0
-    P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": 10.0, "yw": "tx + xw + 20", "yd": 140.0, "yt": 12.0, "bw": "yw + 40", "bd": "ty + yd + 20", "bt": 15.0}
+    P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": 10.0, "yw": "tx + xw + 20", "yd": 140.0, "yt": 12.0, "bw": "yw + 40", "bd": "ty + yd + 20", "bt": float(req.get("_base_thickness_mm", 15.0))}
     for p, (w, d) in (("x", ("xw", "xd")), ("y", ("yw", "yd")), ("b", ("bw", "bd"))):
         P[p + "hw"], P[p + "hd"] = f"{w} / 2", f"{d} / 2"
     return {"name": req.get("name", "xy_stage"), "params": P,
@@ -69,6 +69,21 @@ def stage(job, out, log, **opts):
     mech, built = DS.build_design(design)
     payload = float(req["payload_kg"])
     m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
+    # base plate thickness: smallest of 15, 20, 25, 30 mm whose sag (simply supported on its long edges, see below) is within the limit; the load does not include the base's own weight, so the choice does not depend on it
+    from . import materials as MAT0
+    E0 = MAT0.MATERIALS["6061_T6"]["E"] * 1000.0
+    Fp0 = float(req.get("process_force_n", 0.0))
+    res0 = float(req.get("resolution_mm", 0.0))
+    dmax0 = float(req.get("max_plate_deflection_mm", res0 if res0 else 0.01))
+    bw0, bd0 = 120.0 + float(req["x_travel_mm"]) + 20.0 + 40.0, float(req["y_travel_mm"]) + 140.0 + 20.0
+    sp0, wd0 = max(bw0, bd0), min(bw0, bd0)
+    W0 = (m_x + m_y + payload) * 9.81 + Fp0
+    bt0 = next((t for t in (15.0, 20.0, 25.0, 30.0) if W0 * sp0 ** 3 / (48 * E0 * (wd0 * t ** 3 / 12)) <= dmax0), 30.0)
+    if bt0 != 15.0:
+        req = {**req, "_base_thickness_mm": bt0}
+        design = build_design(req)
+        mech, built = DS.build_design(design)
+        m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
     need = float(req.get("required_margin", 1.5))
     motors = req.get("motors", ["17HS19-2004S1", "23HS30-2804S"])
     frac = float(req.get("run_current_fraction", 0.7))
@@ -112,6 +127,12 @@ def stage(job, out, log, **opts):
     for nm, span, width, thick in plates:
         formulas.append({"name": f"{nm} carriage plate sag under the process force", "expr": f"{Fp} * {span} ** 3 / (48 * {E_mpa} * ({width} * {thick} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
                          "source": f"simply supported beam, centre load, 6061-T6 E {E_mpa / 1000:g} GPa, span {span:g} mm, width {width:g} mm, thickness {thick:g} mm; plate only, guides and blocks not modelled"})
+    # base plate: carries both carriages, the payload and the process force, simply supported along its two long edges (span = the longer side, the conservative choice)
+    bw, bd, bt = 120.0 + float(req["x_travel_mm"]) + 20.0 + 40.0, float(req["y_travel_mm"]) + float(P["yd"]) + 20.0, float(P["bt"])   # same expressions as build_design
+    span, width = max(bw, bd), min(bw, bd)
+    Wb = (m_x + m_y + payload) * 9.81 + Fp
+    formulas.append({"name": "base plate sag under carriages, payload and process force", "expr": f"{Wb} * {span} ** 3 / (48 * {E_mpa} * ({width} * {bt} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
+                     "source": f"simply supported beam, centre load {Wb:.1f} N (weights of both carriages and the payload plus the process force), 6061-T6, span {span:g} mm, width {width:g} mm, thickness {bt:g} mm; the base is assumed supported only at its long edges (a table or frame under it would stiffen it)"})
     man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
            "stages": {"clash": {"n": 9, "allow": [{"a": "base", "b": "ycar", "max_mm3": 0.0, "why": "the Y carriage rides on the base plate (no rails modelled)"}, {"a": "ycar", "b": "xcar", "max_mm3": 0.0, "why": "the X carriage rides on the Y carriage"}]},
                       "drives": [chosen[a]["spec"] for a in ("x", "y")],
