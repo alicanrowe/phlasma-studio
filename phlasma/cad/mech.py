@@ -460,7 +460,7 @@ class Mech:
                     continue
                 rs = max(np.linalg.norm(ls - o, axis=1))
                 rb_all = np.linalg.norm(lb - o, axis=1)
-                rb = rb_all[rb_all >= rs - 0.5]
+                rb = rb_all if f.get("nearest") else rb_all[rb_all >= rs - 0.5]      # nearest: the bore wall is the first surface from the axis (an interference fit has it inside the shaft's skin)
                 if len(rb):
                     gaps.append(float(rb.min() - rs))
             if not gaps:

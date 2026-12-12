@@ -56,11 +56,13 @@ def _frame_features(h_hole_depth="$a"):
 
 def build_jobs(req, screw):
     """-> (design json, verify manifest, study json) for the requirements and the chosen screw"""
+    from . import fits as FI
+    th = FI.thread(screw["d"], screw["pitch"], "g")       # the hole is drawn at the tap drill size D1, the screw at its major diameter: the overlap is the thread engagement, not a plug number
     ff, s1, L = _frame_features()
     mat = req.get("frame_material", "6061_T6")
     sc = {"params": {}, "features": [
         {"id": "s", "type": "sketch", "plane": "XY", "points": {"o": [0, 0], "c": [0, 0]}, "circles": {"k": ["c", 3]},
-         "constraints": [{"type": "fix", "p": "o", "x": 0, "y": 0}, {"type": "fix", "p": "c", "x": 0, "y": 0}, {"type": "radius", "circle": "k", "r": "$rh"}]},
+         "constraints": [{"type": "fix", "p": "o", "x": 0, "y": 0}, {"type": "fix", "p": "c", "x": 0, "y": 0}, {"type": "radius", "circle": "k", "r": "$rd"}]},
         {"id": "rod", "type": "extrude", "sketch": "s", "circles": ["k"], "depth": "$L"}]}
     a_lo, a_hi = req.get("a_mm", [1.5 * screw["d"], 30.0])
     t_lo, t_hi = req.get("t_mm", [2.0 * screw["d"], 40.0])
@@ -68,7 +70,8 @@ def build_jobs(req, screw):
         "name": req.get("name", "c_clamp"),
         "params": {"a": 0.5 * (a_lo + a_hi), "t": 0.5 * (t_lo + t_hi), "O": float(req["opening_mm"]), "T": float(req["throat_mm"]), "d": screw["d"],
                    "F": float(req["force_n"]), "Th": float(req["hand_torque_nm"]) * 1000.0, "At": screw["At"], "Sp": SP_88,
-                   "Sy_frame": None, "XS": "a + T", "W": "2*a + T", "H": "O + 2*a", "tz": "t / 2", "rh": "d / 2", "L": "O + a + 25"},
+                   "Sy_frame": None, "XS": "a + T", "W": "2*a + T", "H": "O + 2*a", "tz": "t / 2", "rd": "d / 2", "D1": th["D1"], "rh": "D1 / 2",
+                   "ring": "pi / 4 * (d ** 2 - D1 ** 2)", "L": "O + a + 25"},
         "parts": {"frame": {"features": ff, "material": mat}, "screw": {"features": sc, "material": "8.8_steel"}},
         "joints": [{"name": "screw_travel", "kind": "prismatic", "parent": "frame", "child": "screw", "origin": ["a + T", "O + a", "t / 2", -90, 0, 0], "axis": [0, 0, 1],
                     "limits": [-(float(req["opening_mm"]) - 1.0), 0.0]}]}
@@ -80,11 +83,12 @@ def build_jobs(req, screw):
         "name": design["name"], "revision": "r1", "design": f"{design['name']}.design.json",
         "stages": {
             "clash": {"n": 9,
-                  "fits": [{"shaft": "screw", "bore": "frame", "axis": 1, "lo": -0.05, "hi": 0.05, "why": "the screw and its hole are both drawn at the nominal thread diameter, so the radial gap must read zero: this catches a hole that no longer follows the screw size, not a real thread fit"}],
+                  "fits": [{"shaft": "screw", "bore": "frame", "axis": 1, "nearest": True, "lo": -(screw["d"] - th["D1"]) / 2 - 0.03, "hi": -(screw["d"] - th["D1"]) / 2 + 0.03,
+                            "why": f"tapped hole drawn at the ISO 68-1 tap drill size D1 = {th['D1']:.3f} mm, screw at its {screw['d']} mm major diameter: the radial overlap is the thread depth 0.541 P = {(screw['d'] - th['D1']) / 2:.3f} mm"}],
                   "function": [
                       {"name": "workpiece of the full opening fits under the retracted screw", "kind": "ray_gap", "at": {"screw_travel": 0.0}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [req_open - 0.05, req_open + 0.05]},
                       {"name": "screw closes to within 1 mm of the lower jaw", "kind": "ray_gap", "at": {"screw_travel": -(req_open - 1.0)}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [0.95, 1.05]}],
-                  "allow": [{"a": "frame", "b": "screw", "max_mm3": 250.0, "why": "the screw is in its tapped hole: the thread is modelled at its nominal diameter, so the two meshes coincide there"}]},
+                  "allow": [{"a": "frame", "b": "screw", "max_mm3": "ring * a * 1.1", "why": "the screw is in its tapped hole: the allowed overlap is the thread engagement ring pi/4 (d^2 - D1^2) over the arm thickness a, plus 10 % for the tessellation"}]},
             "section": [
                 {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame},
                 {"name": "top arm bending at rated force", "part": "frame", "axis": "x", "at": "a + 1", "load_n": "F", "arm_mm": "T - 1", "bend_about": "u", "axial": False, "material": mat, "required_n": n_frame}],

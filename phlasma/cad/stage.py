@@ -1,0 +1,129 @@
+"""`phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart.
+
+requirements: {"name", "x_travel_mm", "y_travel_mm", "payload_kg", "max_speed_mm_s", "accel_mm_s2", "process_force_n", "resolution_mm", "required_margin": 1.5,
+               "motors": ["17HS19-2004S1", "23HS30-2804S"], "run_current_fraction": 0.7, "friction_mu": [0.08, 0.15], "rolling_mu": 0.005}
+Steps:
+  1. a feature-tree design: base plate, Y carriage, X carriage (aluminium plates sized from the travels), two prismatic joints with limits at plus and minus half the travel;
+  2. for each axis, every (motor, lead screw) candidate is run through drives.check_drive on the built mechanism (inertia from the CAD masses plus the payload, the process force,
+     rolling friction, power-screw torque for both nut friction values, and the motor's pull-out torque at the speed the move needs, from vendor.py's chart, scaled to the run current).
+     Motors are tried smallest first; among the screws that pass, the one with the best margin is chosen. A candidate past the end of the chart fails;
+  3. verify on the chosen design: clash over both travels, the chosen drives, motor winding heat, and the step resolution;
+  4. STEP files, cut files (DXF) of the three plates and a table of every candidate's margins.
+Simulation only: nothing is built; nut friction and rolling friction are the stated assumptions (the same as the Stinger drive checks), torque scales linearly with current, and no
+bearing, coupling or frame stiffness is modelled."""
+import copy
+import json
+import os
+
+from ..core.jobs import BadJob
+
+LEADS = [(2.0, 2.0), (4.0, 2.0), (8.0, 2.0)]      # (lead mm, thread pitch mm): T8x2, T8x4 (P2), T8x8 (P2); pitch diameter from vendor.trapezoidal_pitch_diameter_mm
+
+
+def _rect(sid, w, d, hw, hd):
+    pts = {"a": [-20, -10], "b": [20, -10], "c": [20, 10], "d": [-20, 10]}
+    return {"id": sid, "type": "sketch", "plane": "XY", "points": pts, "lines": {"ab": ["a", "b"], "bc": ["b", "c"], "cd": ["c", "d"], "da": ["d", "a"]},
+            "constraints": [{"type": "fix", "p": "a", "x": f"-${hw}", "y": f"-${hd}"}, {"type": "horizontal", "a": "ab"}, {"type": "vertical", "a": "bc"}, {"type": "horizontal", "a": "cd"}, {"type": "vertical", "a": "da"},
+                            {"type": "length", "line": "ab", "d": f"${w}"}, {"type": "length", "line": "bc", "d": f"${d}"}]}
+
+
+def _plate(prefix):
+    return {"params": {}, "features": [_rect("s1", prefix + "w", prefix + "d", prefix + "hw", prefix + "hd"), {"id": "plate", "type": "extrude", "sketch": "s1", "outer": ["ab", "bc", "cd", "da"], "depth": f"${prefix}t"}]}
+
+
+def build_design(req):
+    tx, ty = float(req["x_travel_mm"]), float(req["y_travel_mm"])
+    xw = xd = 120.0
+    P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": 10.0, "yw": "tx + xw + 20", "yd": 140.0, "yt": 12.0, "bw": "yw + 40", "bd": "ty + yd + 20", "bt": 15.0}
+    for p, (w, d) in (("x", ("xw", "xd")), ("y", ("yw", "yd")), ("b", ("bw", "bd"))):
+        P[p + "hw"], P[p + "hd"] = f"{w} / 2", f"{d} / 2"
+    return {"name": req.get("name", "xy_stage"), "params": P,
+            "parts": {"base": {"features": _plate("b"), "material": "aluminium"}, "ycar": {"features": _plate("y"), "material": "aluminium"}, "xcar": {"features": _plate("x"), "material": "aluminium"}},
+            "joints": [{"name": "ymove", "kind": "prismatic", "parent": "base", "child": "ycar", "origin": [0, 0, "bt"], "axis": [0, 1, 0], "limits": [-ty / 2, ty / 2]},
+                       {"name": "xmove", "kind": "prismatic", "parent": "ycar", "child": "xcar", "origin": [0, 0, "yt"], "axis": [1, 0, 0], "limits": [-tx / 2, tx / 2]}]}
+
+
+def _spec(req, axis, motor, lead, pitch, moving_parts, payload, mass_moving, cur):
+    from . import vendor as V
+    tr = {"kind": "screw", "lead_mm": lead, "pitch_dia_mm": V.trapezoidal_pitch_diameter_mm(8.0, pitch), "mu": list(req.get("friction_mu", [0.08, 0.15])),
+          "rolling_mu": float(req.get("rolling_mu", 0.005)), "moving_mass_kg": mass_moving}
+    f = float(req.get("process_force_n", 0.0))
+    ax = [f, 0, 0] if axis == "x" else [0, f, 0]
+    half = float(req[f"{axis}_travel_mm"]) / 2
+    return {"name": f"{axis}_axis", "joint": f"{axis}move", "profile": {"from": -half, "to": half, "accel": float(req["accel_mm_s2"]), "vmax": float(req["max_speed_mm_s"])},
+            "parts": moving_parts, "lumped": [{"part": "xcar", "mass_kg": payload, "point": [0, 0, 0], "rg_mm": 60.0}],
+            "loads": [{"part": "xcar", "world_point": [0, 0, 0], "force": ax}] if f else [], "motor": {"name": motor, "current_a": cur}, "transmission": tr}
+
+
+def stage(job, out, log, **opts):
+    from . import design as DS, drives as DR, mates as MT, verify as VF, verbs as VB, vendor as V
+    req = {k: v for k, v in job.items() if not k.startswith("_")}
+    for k in ("x_travel_mm", "y_travel_mm", "payload_kg", "max_speed_mm_s", "accel_mm_s2"):
+        if k not in req:
+            raise BadJob(f"stage: requirements need {k!r}")
+    os.makedirs(out, exist_ok=True)
+    design = build_design(req)
+    mech, built = DS.build_design(design)
+    payload = float(req["payload_kg"])
+    m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
+    need = float(req.get("required_margin", 1.5))
+    motors = req.get("motors", ["17HS19-2004S1", "23HS30-2804S"])
+    frac = float(req.get("run_current_fraction", 0.7))
+    table, chosen = [], {}
+    for axis, parts, mass in (("x", ["xcar"], m_x + payload), ("y", ["ycar", "xcar"], m_x + m_y + payload)):
+        best = None
+        for mi, motor in enumerate(motors):
+            cur = round(frac * V.PULLOUT[motor]["rated_a"], 2)
+            cands = []
+            for lead, pitch in LEADS:
+                spec = _spec(req, axis, motor, lead, pitch, parts, payload, mass, cur)
+                try:
+                    r = DR.check_drive(mech, spec)
+                    row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": float(r["margin"]), "within_chart": bool(r.get("within_chart", False)), "rpm_max": r.get("motor_rpm_max"), "spec": spec}
+                except Exception as e:
+                    row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": 0.0, "within_chart": False, "error": str(e)[:100], "spec": spec}
+                row["pass"] = bool(row["within_chart"] and row["margin"] >= need)
+                table.append(row)
+                cands.append(row)
+            ok = [c for c in cands if c["pass"]]
+            if ok:
+                best = max(ok, key=lambda c: c["margin"])
+                break
+        if best is None:
+            raise BadJob(f"stage: no listed motor and screw drives the {axis} axis at {need}x margin; see the candidate table in stage_candidates.json")
+        chosen[axis] = best
+        log("axis", axis=axis, motor=best["motor"], lead=best["lead_mm"], margin=round(best["margin"], 2))
+    res = float(req.get("resolution_mm", 0.0))
+    formulas = []
+    for axis, c in chosen.items():
+        ppr = V.PULLOUT[c["motor"]]["ppr"]
+        formulas.append({"name": f"{axis} step resolution", "expr": f"{c['lead_mm']} / {ppr}", "limit": res if res else 1.0, "op": "<=", "unit": "mm", "source": f"lead / driver pulses per rev ({ppr}, vendor.py); no backlash or lead error included"})
+    man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
+           "stages": {"clash": {"n": 9, "allow": [{"a": "base", "b": "ycar", "max_mm3": 0.0, "why": "the Y carriage rides on the base plate (no rails modelled)"}, {"a": "ycar", "b": "xcar", "max_mm3": 0.0, "why": "the X carriage rides on the Y carriage"}]},
+                      "drives": [chosen[a]["spec"] for a in ("x", "y")],
+                      "thermal": [{"name": f"{a} motor winding at {chosen[a]['run_current_a']} A", "kind": "motor_winding", "motor": chosen[a]["motor"], "current_a": chosen[a]["run_current_a"], "ambient_c": 35} for a in ("x", "y")
+                                  if chosen[a]["motor"] in __import__("phlasma.cad.materials", fromlist=["MOTORS"]).MOTORS],
+                      "formulas": formulas}}
+    json.dump(design, open(os.path.join(out, man["design"]), "w"), indent=1)
+    json.dump(man, open(os.path.join(out, design["name"] + ".verify.json"), "w"), indent=1)
+    json.dump([{k: v for k, v in r.items() if k != "spec"} for r in table], open(os.path.join(out, "stage_candidates.json"), "w"), indent=1)
+    ver = VF.verify({**man, "_dir": out}, os.path.join(out, "verify"), log)
+    from build123d import export_step
+    files = {}
+    for pn in built:
+        export_step(built[pn]["solid"], os.path.join(out, f"{pn}.step"))
+        files[f"{pn}_step"] = os.path.join(out, f"{pn}.step")
+        names = mech._design_names
+        w, d = names[pn[0] + "w"], names[pn[0] + "d"]
+        sk = {"points": {"a": [-w / 2, -d / 2], "b": [w / 2, -d / 2], "c": [w / 2, d / 2], "d": [-w / 2, d / 2]}, "lines": {"ab": ["a", "b"], "bc": ["b", "c"], "cd": ["c", "d"], "da": ["d", "a"]},
+              "constraints": [{"type": "fix", "p": "a", "x": -w / 2, "y": -d / 2}, {"type": "horizontal", "a": "ab"}, {"type": "vertical", "a": "bc"}, {"type": "horizontal", "a": "cd"}, {"type": "vertical", "a": "da"},
+                              {"type": "length", "line": "ab", "d": w}, {"type": "length", "line": "bc", "d": d}], "profile": {"outer": ["ab", "bc", "cd", "da"], "thickness_mm": names[pn[0] + "t"]}}
+        os.makedirs(os.path.join(out, "cut", pn), exist_ok=True)
+        r = VB.sketch(sk, os.path.join(out, "cut", pn), log)
+        files[f"{pn}_cut_dxf"] = r["outputs"].get("profile_dxf")
+    ok = bool(ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"])
+    summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload},
+               "verified": ok, "files": files, "verify_outputs": ver["outputs"], "candidates": len(table)}
+    json.dump(summary, open(os.path.join(out, "stage.json"), "w"), indent=1, default=float)
+    return {"outputs": {"summary": os.path.join(out, "stage.json"), "candidates": os.path.join(out, "stage_candidates.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
+            "checks": {"stage_verified": {"pass": ok}}, "metrics": {a: f"{c['motor']} lead {c['lead_mm']} margin {c['margin']:.2f}" for a, c in chosen.items()}}

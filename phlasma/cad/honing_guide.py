@@ -68,7 +68,9 @@ def build_jobs(req, ou, ov):
     th0 = str(req.get("setup_angle_deg", 30))
     if th0 not in table:
         raise BadJob(f"honing_guide: setup_angle_deg {th0} is not a row of projection_table_mm")
-    ra, rh = 3.0, 3.05
+    from . import fits as FI
+    fz = FI.fit(6.0, "H7/g6")        # the axle: ISO 286 H7 hole, g6 shaft; the solids are drawn at the middle of each band, the fit row checks the measured gap against the band's limits
+    ra, rh = fz["shaft_mid_mm"] / 2, fz["hole_mid_mm"] / 2
     pts = cheek_outline(table, clr)
     from shapely.geometry import Point, Polygon
     if not Polygon(pts).buffer(0).contains(Point(ou, ov).buffer(rh + 1.0)):
@@ -109,11 +111,12 @@ def build_jobs(req, ou, ov):
         planes.append({"label": f"stone at {th} deg", "point": [P, 0.0], "normal": [-math.sin(t), math.cos(t)], "min_mm": clr})
     man = {"name": design["name"], "revision": "r1", "design": f"{design['name']}.design.json", "requirements": [],
            "stages": {"clash": {"n": 9,
-                                "fits": [{"shaft": "roller", "bore": "cheek", "axis": 2, "lo": 0.0, "hi": 0.12, "why": "axle 6.0 mm in a 6.1 mm hole: 0.05 mm radial clearance, measured on the built solids"}],
+                                "fits": [{"shaft": "roller", "bore": "cheek", "axis": 2, "lo": fz["radial_min_mm"], "hi": fz["radial_max_mm"],
+                                          "why": f"ISO 286 6 H7/g6: hole {fz['hole'][0]:.3f} to {fz['hole'][1]:.3f}, axle {fz['shaft'][0]:.3f} to {fz['shaft'][1]:.3f}; radial clearance {fz['radial_min_mm']:.3f} to {fz['radial_max_mm']:.3f} mm, measured on the solids drawn at the band middles"}],
                                 "allow": [{"a": "cheek", "b": "blade", "max_mm3": 0.0, "why": "the blade lies flat against the cheek"},
                                           {"a": "cheek", "b": "roller", "max_mm3": 0.0, "why": "the roller's shoulder lies flat against the cheek face (the axle is in the hole, with clearance)"}]},
                       "formulas": F, "halfplane": [{"name": "cheek stays on the blade side of every stone line", "part": "cheek", "planes": planes}]}}
-    return design, man, {"points": cheek_sk["points"], "lines": lines, "names": names, "pts": pts, "ct": ct, "rh": rh}, table, R, tol
+    return design, man, {"points": cheek_sk["points"], "lines": lines, "names": names, "pts": pts, "ct": ct, "rh": rh, "hole_limits": fz["hole"]}, table, R, tol
 
 
 def honing_guide(job, out, log, **opts):
@@ -138,7 +141,7 @@ def honing_guide(job, out, log, **opts):
     for pn in ("cheek", "roller", "blade"):
         export_step(built[pn]["solid"], os.path.join(out, f"{pn}.step"))
         files[f"{pn}_step"] = os.path.join(out, f"{pn}.step")
-    G = {"datums": {"A": "-z", "B": "-x"}, "holes": [{"d_min": 2 * sk["rh"], "d_max": 2 * sk["rh"] + 0.1, "size_tol": [0.0, 0.1], "modifier": "MMC", "position": 0.1, "datums": ["A", "B"]}],
+    G = {"datums": {"A": "-z", "B": "-x"}, "holes": [{"d_min": sk["hole_limits"][0], "d_max": sk["hole_limits"][1], "size_tol": [0.0, sk["hole_limits"][1] - sk["hole_limits"][0]], "modifier": "MMC", "position": 0.1, "datums": ["A", "B"]}],
          "faces": [{"face": "-z", "flatness": 0.05}]}
     try:
         sh = DR.sheet(built["cheek"]["solid"], f"{design['name']} cheek", os.path.join(out, "cheek.svg"), os.path.join(out, "cheek.dxf"), gdt=G)

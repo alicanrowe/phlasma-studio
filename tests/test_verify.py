@@ -293,18 +293,17 @@ def test_declared_function_and_fit_rows_fail_on_substance_and_clash_is_in_the_se
     assert ok["checks"]["no_requirement_failed"]["pass"]
     c = json.load(open(out / "v1" / "work" / "clash.json"))["checks"]
     assert c["function"]["checks"]["workpiece of the full opening fits under the retracted screw"]["measured_mm"] == pytest.approx(50.0, abs=0.01)
-    assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(0.0, abs=0.03)
+    assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(-0.541, abs=0.02)      # the thread depth 0.541 P of an M6x1, measured on the built solids
     bad = json.loads(json.dumps(man))
     bad["stages"]["clash"]["function"][0]["expect"] = [59.95, 60.05]
     r = V.verify({**bad, "_dir": str(out)}, str(out / "v2"), lambda *a, **k: None)
     assert not r["checks"]["no_requirement_failed"]["pass"]
     # 2. clash inside the optimizer loop: with a screw too fat for its hole, no (a, t) is feasible and the report names the pair
     fat = json.loads(json.dumps(design))               # a screw drawn 0.5 mm too fat for its hole: about 10 mm3 per mm of arm
-    fat["params"]["rs"] = "d / 2 + 0.5"
-    fat["parts"]["screw"]["features"]["features"][0]["constraints"][2]["r"] = "$rs"
+    fat["params"]["rd"] = "d / 2 + 0.5"
     json.dump(fat, open(out / man["design"], "w"))
     strict = json.loads(json.dumps(man))
-    strict["stages"]["clash"]["allow"][0]["max_mm3"] = 5.0
+    assert strict["stages"]["clash"]["allow"][0]["max_mm3"] == "ring * a * 1.1"      # the thread ring, from the design names
     strict.pop("params")
     json.dump(strict, open(out / study["manifest"], "w"))
     sr = OP.free_search({**study, "max_evaluations": 20, "_dir": str(out)}, str(out / "s"), lambda *a, **k: None)
@@ -358,3 +357,28 @@ def test_rod_pressed_into_one_part_and_carrying_another_is_a_candidate_not_a_fas
     _, inf = SM.mech_from_step(p)
     jm = [x for x in inf["mates"] if "jaw" in (x["a"] + x["b"])]
     assert jm and jm[0]["kind"] == "fixed" and jm[0].get("candidate_revolute")        # asserted fixed, flagged for a person
+
+
+def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import stage as ST, vendor as V
+    req = {"name": "s", "x_travel_mm": 100, "y_travel_mm": 80, "payload_kg": 2.0, "max_speed_mm_s": 60, "accel_mm_s2": 500, "process_force_n": 20, "resolution_mm": 0.01}
+    r = ST.stage(req, str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["stage_verified"]["pass"]
+    s = json.load(open(tmp_path / "o" / "stage.json"))
+    cand = json.load(open(tmp_path / "o" / "stage_candidates.json"))
+    x = s["chosen"]["x"]
+    assert x["margin"] >= 1.5 and x["within_chart"]
+    # a 2 mm lead at 60 mm/s needs 1800 rpm, past the end of the 17HS19 chart (1200 rpm): it must be rejected, not extrapolated
+    assert all(not c["pass"] for c in cand if c["axis"] == "x" and c["lead_mm"] == 2.0 and c["motor"] == "17HS19-2004S1")
+    # hand check of the chosen axis: F = m a + process + rolling, T = F (d2/2) (l + pi mu d2) / (pi d2 - mu l) with mu 0.15, available = chart torque at the rpm x current ratio
+    import math
+    m = s["masses_kg"]["xcar"] + 2.0
+    F = m * 0.5 + 20.0 + 0.005 * m * 9.80665
+    lead, d2, mu = x["lead_mm"], 7.0, 0.15
+    T = F * d2 / 2 * (lead + math.pi * mu * d2 / math.cos(math.radians(15))) / (math.pi * d2 - mu * lead / math.cos(math.radians(15))) / 1000.0
+    rpm = 60.0 / lead * 60.0 / 1.0
+    avail = V.pullout_nm(x["motor"], rpm, x["run_current_a"])
+    assert x["margin"] == pytest.approx(avail / T, rel=0.15)
