@@ -388,6 +388,12 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     assert d_hand == pytest.approx(0.001045, rel=1e-3)
     if fm:
         assert fm["x carriage plate sag under the process force"]["value"] == pytest.approx(d_hand, rel=1e-6)
+        # base plate: weights of both carriages and the payload plus the process force on the longer span, same beam formula
+        bn = "base plate sag under carriages, payload and process force"
+        assert bn in fm and fm[bn]["value"] > 0
+        W = (s["masses_kg"]["xcar"] + s["masses_kg"]["ycar"] + 2.0) * 9.81 + 20.0
+        ex = fm[bn]["expr"].split("*")[0]
+        assert float(ex) == pytest.approx(W, rel=1e-3)
 
 
 def test_verify_bearing_and_bolted_stages(tmp_path):
