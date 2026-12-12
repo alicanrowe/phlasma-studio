@@ -37,3 +37,21 @@ Results with the rules frozen:
 So the false-hinge problem is fixed on these files. What this does not show: none of the held-out files contains a hinge assembled in place, so the true-hinge side is tested only on synthetic assemblies (`tests/test_verify.py`: a two-leaf hinge on one pin is found as a revolute with a sliding leaf contact). I did not find a public STEP assembly with a hinge in place and a stated joint type to test on. A shaft through two parts with a bolt-like head or thread elsewhere will be read as a fastener, and a hinge whose pin passes through one part only needs `mate_overrides`.
 
 Travel limits (`infer_limits`) sweep each continuous joint to its first contact with a part the pair may not touch, bisected to 0.1 degree. Closed form check: a flap beside a stop block hits it at 19.1 degrees and the sweep finds 19.1 within 0.5 degree (tolerance 0.01 mm3 of overlap; the default 0.5 mm3 adds about 1.5 degrees on that corner).
+
+
+## Held-out hinges: a public robot arm with documented joints (12 Dec 2026, afternoon)
+
+File: 3rdemOkumus/E0-ARM_V1.0, assembled STEP (16 parts; 15 designs). Its README documents the joints of the native assembly, so this is the first file here with ground truth for joint kinds. It was chosen and run once with the rules frozen as they stood after the second pass; none of its numbers was used to tune a rule. The repository states no license, so the file is not copied here (`e0_arm.py` downloads it).
+
+| Ground truth (README) | Inferred | Result |
+|---|---|---|
+| J2 shoulder, J3 elbow, J4 wrist: revolute on a pin | 3 revolutes, each a bracket turning on a pin held by the other part | 3 of 3 found, on the right pins, **0 false revolutes** |
+| J1 base rotation, revolute (-170 to +170 degrees) | planar contact between base housing and rotating table: fixed (bolted assumed) | **missed**: a rotation about a face normal with no pin leaves no geometry to read |
+| G1, G2 jaws, sliders (0 to 30 mm) | fixed: the guide rod is pressed into the gripper body, which counts as a fastener cue | **missed**; and there is no prismatic kind in the inference at all |
+| everything else rigid | fixed | right |
+
+After seeing this result I added one reporting change (not run on this file before): a pin whose only cue is "locked into another part, no head" is still asserted fixed but is now flagged `candidate_revolute`, so a person is told the four jaw-on-rod mates may be slides or turns. That change is not held out, and it also flags some screws on the earlier gripper (a candidate is a question, not an answer).
+
+Travel limits by sweeping to first contact on the three inferred revolutes: shoulder -109.4 to +109.4 degrees, elbow -180 to +18.8, wrist -180 to +18.8 (2.6 s). The README records no numeric limits for these joints, so there is nothing to compare them to; they say where the solids first touch, not where the designer meant the joint to stop.
+
+Summary of what is now known about joint kinds: on one real assembled arm, pin hinges with a pin through a bracket and a held pin are found without false positives; rotations without a pin (a turntable) and slides are not found. One arm is one sample.

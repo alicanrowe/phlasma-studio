@@ -75,10 +75,16 @@ def build_jobs(req, screw):
     from .materials import MATERIALS
     design["params"]["Sy_frame"] = MATERIALS[mat]["sy"]
     n_frame = float(req.get("n_frame", 2.0))
+    req_open = float(req["opening_mm"])
     man = {
         "name": design["name"], "revision": "r1", "design": f"{design['name']}.design.json",
         "stages": {
-            "clash": {"n": 9, "allow": [{"a": "frame", "b": "screw", "max_mm3": 250.0, "why": "the screw is in its tapped hole: the thread is modelled at its nominal diameter, so the two meshes coincide there"}]},
+            "clash": {"n": 9,
+                  "fits": [{"shaft": "screw", "bore": "frame", "axis": 1, "lo": -0.05, "hi": 0.05, "why": "the screw and its hole are both drawn at the nominal thread diameter, so the radial gap must read zero: this catches a hole that no longer follows the screw size, not a real thread fit"}],
+                  "function": [
+                      {"name": "workpiece of the full opening fits under the retracted screw", "kind": "ray_gap", "at": {"screw_travel": 0.0}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [req_open - 0.05, req_open + 0.05]},
+                      {"name": "screw closes to within 1 mm of the lower jaw", "kind": "ray_gap", "at": {"screw_travel": -(req_open - 1.0)}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [0.95, 1.05]}],
+                  "allow": [{"a": "frame", "b": "screw", "max_mm3": 250.0, "why": "the screw is in its tapped hole: the thread is modelled at its nominal diameter, so the two meshes coincide there"}]},
             "section": [
                 {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame},
                 {"name": "top arm bending at rated force", "part": "frame", "axis": "x", "at": "a + 1", "load_n": "F", "arm_mm": "T - 1", "bend_about": "u", "axial": False, "material": mat, "required_n": n_frame}],
@@ -92,7 +98,7 @@ def build_jobs(req, screw):
                 {"name": "screw reaches the full opening", "expr": "L - a", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: rod length less the arm it passes through"}]},
         "requirements": []}
     study = {"manifest": man["name"] + ".verify.json", "free": {"a": [a_lo, a_hi], "t": [t_lo, t_hi]}, "margin_floor": 1.0, "seed": int(req.get("seed", 0)),
-             "max_evaluations": int(req.get("max_evaluations", 120)), "popsize": 6, "polish_rounds": 3, "name": design["name"]}
+             "max_evaluations": int(req.get("max_evaluations", 120)), "clash_n": 5, "popsize": 6, "polish_rounds": 3, "name": design["name"]}
     return design, man, study, s1, L
 
 

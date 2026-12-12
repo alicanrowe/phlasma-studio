@@ -274,3 +274,87 @@ def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
     low = LC.section_check(man["stages"]["section"][0], mech, mech._design_names)
     assert low["safety_factor"] < 2.0
     assert os.path.exists(tmp_path / "o" / "cut" / "profile.dxf") and os.path.exists(tmp_path / "o" / "frame.svg")
+
+
+def test_declared_function_and_fit_rows_fail_on_substance_and_clash_is_in_the_search_loop(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    pytest.importorskip("scipy")
+    from phlasma.cad import clamp as CL, optimize as OP, verify as V
+    req = {"name": "c", "opening_mm": 50, "throat_mm": 30, "force_n": 1000, "hand_torque_nm": 3}
+    sc = CL.pick_screw(1000, 3)
+    design, man, study, _, _ = CL.build_jobs(req, sc)
+    out = tmp_path
+    json.dump(design, open(out / man["design"], "w"))
+    man["params"] = {"a": 20.0, "t": 14.0}
+    # 1. the function rows measure the geometry: the opening reads 50 mm, and a manifest that declares 60 mm fails
+    ok = V.verify({**man, "_dir": str(out)}, str(out / "v1"), lambda *a, **k: None)
+    assert ok["checks"]["no_requirement_failed"]["pass"]
+    c = json.load(open(out / "v1" / "work" / "clash.json"))["checks"]
+    assert c["function"]["checks"]["workpiece of the full opening fits under the retracted screw"]["measured_mm"] == pytest.approx(50.0, abs=0.01)
+    assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(0.0, abs=0.03)
+    bad = json.loads(json.dumps(man))
+    bad["stages"]["clash"]["function"][0]["expect"] = [59.95, 60.05]
+    r = V.verify({**bad, "_dir": str(out)}, str(out / "v2"), lambda *a, **k: None)
+    assert not r["checks"]["no_requirement_failed"]["pass"]
+    # 2. clash inside the optimizer loop: with a screw too fat for its hole, no (a, t) is feasible and the report names the pair
+    fat = json.loads(json.dumps(design))               # a screw drawn 0.5 mm too fat for its hole: about 10 mm3 per mm of arm
+    fat["params"]["rs"] = "d / 2 + 0.5"
+    fat["parts"]["screw"]["features"]["features"][0]["constraints"][2]["r"] = "$rs"
+    json.dump(fat, open(out / man["design"], "w"))
+    strict = json.loads(json.dumps(man))
+    strict["stages"]["clash"]["allow"][0]["max_mm3"] = 5.0
+    strict.pop("params")
+    json.dump(strict, open(out / study["manifest"], "w"))
+    sr = OP.free_search({**study, "max_evaluations": 20, "_dir": str(out)}, str(out / "s"), lambda *a, **k: None)
+    assert not sr["checks"]["feasible_optimum"]["pass"]
+    rep = json.load(open(out / "s" / "optimize_free.json"))
+    assert any("clash frame/screw" in b["row"] for e in rep["edges"].values() for b in e["breaks"]) or any("clash" in r_["name"] and not r_["ok"] for r_ in rep["rows"])
+
+
+def test_honing_guide_reproduces_the_published_projection_fit(tmp_path):
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    pytest.importorskip("shapely")
+    from phlasma.cad import honing_guide as HG
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "cad", "honing_guide")
+    req = json.load(open(os.path.join(here, "guide.req.json")))
+    req["reference_fit"] = os.path.join(here, "ln_fit.json")
+    # the closed form: the roller placed by the fit puts the 30 degree row's blade at 30 degrees to within the published residual
+    ou, ov = HG.fit_roller({k: float(v) for k, v in req["projection_table_mm"].items()}, 6.35)
+    assert (ou, ov) == pytest.approx((-15.69, -18.27), abs=0.01)
+    r = HG.honing_guide(dict(req), str(tmp_path / "o"), lambda *a, **k: None)
+    assert r["checks"]["guide_verified"]["pass"] and r["checks"]["table_within_tolerance"]["pass"] and r["checks"]["matches_published_fit"]["pass"]
+    assert r["metrics"]["max_difference_to_published_deg"] <= 0.02 and r["metrics"]["max_abs_error_deg"] == pytest.approx(0.59, abs=0.02)
+    # the same requirements with a tolerance tighter than the equivalent geometry can meet must fail the same judge
+    tight = dict(req, angle_tol_deg=0.4)
+    r2 = HG.honing_guide(tight, str(tmp_path / "o2"), lambda *a, **k: None)
+    assert not r2["checks"]["guide_verified"]["pass"] and not r2["checks"]["table_within_tolerance"]["pass"]
+    # 3/4 inch roller: the published fit for that radius is reproduced too
+    big = dict(req, roller_radius_mm=9.525, name="g2")
+    ou2, ov2 = HG.fit_roller({k: float(v) for k, v in big["projection_table_mm"].items()}, 9.525)
+    errs = {t: HG.angle_for(float(P), ou2, ov2, 9.525) - float(t) for t, P in big["projection_table_mm"].items()}
+    pub = {str(int(t)): e for t, e in json.load(open(big["reference_fit"]))["fits"]["9.525"]["errs"]}
+    assert max(abs(errs[t] - pub[t]) for t in errs) < 0.01
+
+
+def test_rod_pressed_into_one_part_and_carrying_another_is_a_candidate_not_a_fastener(tmp_path):
+    pytest.importorskip("OCP")
+    from build123d import Box, Cylinder, Pos
+    from phlasma.cad.mech import Mech
+    from phlasma.cad import nx, step_mates as SM
+    body = Pos(0, 0, 5) * (Box(40, 40, 10) - Cylinder(3.0, 10))                       # the rod is pressed in here
+    rod = Pos(0, 0, 20) * Cylinder(3.0, 40)                                         # 40 mm long, no head
+    jaw = Pos(0, 0, 25) * (Box(20, 20, 8) - Cylinder(3.1, 8))                       # rides on the rod with 0.1 mm clearance, above the body
+    m = Mech("t")
+    for n, s in (("body", body), ("rod", rod), ("jaw", jaw)):
+        m.add(n, shape=s)
+    m.fixed("a", "body", "rod")
+    m.fixed("b", "rod", "jaw")
+    p = str(tmp_path / "r.step")
+    nx.export_mech(m, p)
+    _, inf = SM.mech_from_step(p)
+    jm = [x for x in inf["mates"] if "jaw" in (x["a"] + x["b"])]
+    assert jm and jm[0]["kind"] == "fixed" and jm[0].get("candidate_revolute")        # asserted fixed, flagged for a person

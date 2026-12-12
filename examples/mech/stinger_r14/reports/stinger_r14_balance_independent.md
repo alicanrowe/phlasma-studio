@@ -1,0 +1,6 @@
+# Independent check of the r14b pitch numbers (12 Dec 2026, constraint-core thread)
+`phlasma verify stinger_r14.verify.json` on main after PR 153: 22 of 22 requirements verified, pitch 2.13x, Z 1.66x (the reproduced numbers match the balance table).
+Pitch joint peak recomputed outside `phlasma.cad.drives`: torques of the two loads of the manifest about the pitch axis (axis at y -153.685, z 329.15, along -x), at pitch 15 degrees (the start of the move, where the hone force's lever is longest):
+hone force 30 N at (24, 182.29): 6.015 N m; weight 15.97 kg at the stated centre of mass: 0.05 N m the other way; inertia (m rg^2 = 15.97 x 0.1086^2 = 0.1884 kg m^2) x 30 deg/s^2 = 0.099 N m.
+Sum 6.015 + 0.05 + 0.099 = 6.164 N m against `joint_peak` 6.167 N m from the drive check (0.05 % apart). Static motor torque = 6.167 / (40 x 0.35) = 0.4405 N m, as the check reports, so the 2.13x rests on the 23HS30 pull-out value of 0.938 N m at 100 rpm and 1.5 A taken from `vendor.py` (not re-read from the product page here) and on the 0.35 starting worm efficiency (assumed).
+Not independently confirmed: the mass, centre of mass and radius of gyration (they come from the Stinger thread's CAD solids), and the Z carriage's nut friction numbers.

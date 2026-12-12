@@ -10,6 +10,7 @@ A number in "origin", "axis" or "point" may be a string expression of the parame
 `<part>.xmin|xmax|ymin|ymax|zmin|zmax|cx|cy|cz` (the part's own frame), e.g. "base.zmax - 2".
 """
 import ast
+import math
 import operator
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow,
@@ -18,6 +19,11 @@ _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, as
 
 class DesignError(Exception):
     pass
+
+
+# functions allowed in an expression; angles are in degrees
+_FUNCS = {"sind": lambda x: math.sin(math.radians(x)), "cosd": lambda x: math.cos(math.radians(x)), "tand": lambda x: math.tan(math.radians(x)),
+          "asind": lambda x: math.degrees(math.asin(x)), "atan2d": lambda y, x: math.degrees(math.atan2(y, x)), "sqrt": math.sqrt, "abs": abs, "min": min, "max": max}
 
 
 def _eval(expr, names):
@@ -32,6 +38,8 @@ def _eval(expr, names):
             return _OPS[type(n.op)](go(n.left), go(n.right))
         if isinstance(n, ast.UnaryOp) and type(n.op) in _OPS:
             return _OPS[type(n.op)](go(n.operand))
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS and not n.keywords:
+            return float(_FUNCS[n.func.id](*[go(a) for a in n.args]))
         raise DesignError(f"not allowed in an expression: {ast.dump(n)[:60]} in {expr!r}")
     return go(ast.parse(str(expr).replace(".", "__dot__") if False else str(expr), mode="eval").body)
 

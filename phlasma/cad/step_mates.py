@@ -156,6 +156,9 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
     for m in rev0:
         if m["cues"]:
             m["kind"], m["basis"] = "fixed", "fastener, not a hinge pin (" + "; ".join(dict.fromkeys(m["cues"])) + "); was: " + m["basis"]
+            if set(m["cues"]) == {"locked into another part on the same axis"}:     # no head, no pattern: a screw, or a rod another part slides or turns on (held-out E0-ARM guide rods)
+                m["candidate_revolute"] = True
+                m["basis"] += " [only cue: the far end is held; with no head this may be a rod the part slides or turns on, so it is listed as a candidate]"
         elif len(byparts[m["pin_part"]]) < 2:
             m["kind"], m["candidate_revolute"] = "fixed", True
             m["basis"] = "clearance fit pin in one part only: nothing else rides on it, so it is not shown to be a hinge (set it revolute with mate_overrides if it is); was: " + m["basis"]
