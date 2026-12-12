@@ -16,3 +16,6 @@ What this means:
 3. If the measured rate is low, the fix is more strokes (the stroke count is a plan number, not a hardware limit) and a coarser first stone, not more force: the worm drive limit is about 330 N of honing moment, and force only helps linearly in this model.
 
 Assumptions in the tool (all flagged in the file): 2 mm of bevel in contact, HSS cutting half as fast as O1, the 3,000 and 10,000 stones removing 35 % and 12 % of the 1,000 per stroke. None is measured.
+
+## 12 Dec check of published data
+Searched again for stroke counts or timed 1,000 grit tests on PM-V11, M2, A2 and O1. None are published. What exists is Lee Valley's relative ease score (O1 10, PM-V11 6.5, A2 6), plus forum anecdotes that disagree with each other. Lee Valley says the scores are not ratios, so the HSS factor stays an assumption: read as a ratio, PM/HSS cuts at 0.4 to 0.65 of O1 (the tool uses 0.5, inside that band). Nothing published fixes the O1 rate itself, so the 2 to 180 minute range cannot honestly be narrowed. The only thing that narrows it is the one-chisel weigh test described above; `MEASURE_ME.md` already asks for it.
