@@ -415,3 +415,15 @@ def test_name_hints_and_motion_hints():
     assert not mates[1].get("candidate_revolute")                                      # a screw is never an output
     assert mates[2]["kind"] == "prismatic" and mates[2]["axis"] == [0, 1, 0] and mates[2]["hint"].startswith("stated")
 
+
+
+def test_flat_guide_builds_and_scales_with_blade_width(tmp_path):
+    pytest.importorskip("OCP")
+    from phlasma.cad import flat_guide as FG
+    vols = []
+    for w, t in ((6.35, 3.6), (25.4, 4.6)):
+        r = FG.flat_guide({"blade_width_mm": w, "blade_thickness_mm": t}, str(tmp_path / f"w{int(w)}"), lambda *a, **k: None)
+        assert all(c["pass"] for c in r["checks"].values())
+        vols.append(r["metrics"]["volume_mm3"])
+    assert vols[1] < vols[0]            # a wider blade takes a wider slot out of the same wedge
+    assert 150000 < vols[0] < 185000    # the sector body is about 170 cm3 before the slot, as in the hand-built r14 wedges (168 to 175 cm3)
