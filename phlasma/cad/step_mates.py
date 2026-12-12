@@ -15,6 +15,7 @@ Rules (geometry only; nothing here reads the source CAD's own mates, which STEP 
 `build_mech` writes the tree as a Mech whose part frames sit on their joint origins (a translation only; axes are world axes), so the mate solver, the clash check
 and every other verb run on it unchanged. Limits of travel are not in STEP: revolutes are continuous, so limit checks need the limits added by hand.
 """
+import json
 import math
 import numpy as np
 
@@ -71,7 +72,49 @@ def _line_gap(p1, d1, p2, d2):
     return float(np.linalg.norm(w - np.dot(w, d1) * d1))
 
 
-def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG, clearance_max_mm=CLEARANCE_MAX_MM, press_max_mm=PRESS_MAX_MM, thread_max_mm=THREAD_MAX_MM, plane_tol_mm=0.02):
+import re
+_ACTUATOR = re.compile(r"servo|motor|stepper|actuator|gearbox|reducer|sts\d|dynamixel|mg9|sg90|nema", re.I)
+_FASTENER = re.compile(r"screw|bolt|nut\b|washer|rivet|din ?\d|iso ?\d|standoff|spacer|nail|circlip|retaining", re.I)
+_NOT_ACTUATOR = re.compile(r"holder|bracket|mount|cover|cap\b|plate|spacer|clamp|frame|board", re.I)
+_PIVOT = re.compile(r"hinge|pivot|axle|trunnion|pin\b", re.I)
+
+
+def name_class(name):
+    """Coarse class of a part from its name: fastener, actuator (servo/motor), pivot (hinge/axle/pin) or None. A hint only: it never overrides geometry that says a pin is a fastener."""
+    n = name
+    if _FASTENER.search(n):
+        return "fastener"
+    if _ACTUATOR.search(n) and not _NOT_ACTUATOR.search(n):
+        return "actuator"
+    if _PIVOT.search(n):
+        return "pivot"
+    return None
+
+
+def apply_hints(mates, motion_hints=None, labels=None):
+    """Second pass using names and stated motion. (1) a planar-contact mate between an actuator-named part (servo, motor) and a part that is not an actuator or a fastener is flagged `candidate_revolute` with the contact normal as the axis: a servo output turns about the normal of the face its horn sits on. It is a candidate, not an assertion. (2) `motion_hints` [{"a": substring, "b": substring, "kind": "revolute"|"prismatic"|"fixed", "axis": [x,y,z] optional}] set the mate between the first parts whose names contain a and b; this is the person saying what moves, recorded as such."""
+    for m in mates:
+        la, lb = (labels or {}).get(m["a"], m["a"]), (labels or {}).get(m["b"], m["b"])
+        ca, cb = name_class(la), name_class(lb)
+        if m["kind"] == "fixed" and m["basis"].startswith("planar contact") and {ca, cb} & {"actuator"} and not ({ca, cb} & {"fastener"}) and ca != cb:
+            m["candidate_revolute"], m["hint"] = True, "actuator named: " + (la if ca == "actuator" else lb)
+            m["basis"] += " [one part is named as an actuator, so the face it sits on may be a rotating output]"
+    for h in motion_hints or []:
+        for m in mates:
+            la, lb = (labels or {}).get(m["a"], m["a"]), (labels or {}).get(m["b"], m["b"])
+            ok = (h["a"] in la and h["b"] in lb) or (h["a"] in lb and h["b"] in la)
+            if ok:
+                m["kind"], m["hint"] = h["kind"], "stated: " + json.dumps(h)
+                if h.get("axis"):
+                    m["axis"] = list(h["axis"])
+                if h.get("limits"):
+                    m["limits"] = list(h["limits"])
+                m["ambiguous"] = False
+                m["basis"] = f"set by motion hint {h['kind']} (was: {m['basis']})"
+    return mates
+
+
+def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_deg=AXIS_TOL_DEG, clearance_max_mm=CLEARANCE_MAX_MM, press_max_mm=PRESS_MAX_MM, thread_max_mm=THREAD_MAX_MM, plane_tol_mm=0.02, motion_hints=None):
     """parts: [{"name", "shape" (build123d, world coordinates)}]. Returns {"ground", "mates", "tree", "loops", "unmated"}"""
     names = [p["name"] for p in parts]
     cyl = {p["name"]: _cylinders(p["shape"]) for p in parts}
@@ -193,6 +236,7 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
             if hit:
                 mates.append({"a": a, "b": b, "kind": "fixed", "basis": "planar contact (a bolted joint is assumed; a slide would look the same)", "axis": hit[0].tolist(),
                               "point": ((hit[1] + hit[2]) / 2).tolist(), "pairs": 0, "gap_mm": 0.0})
+    apply_hints(mates, motion_hints, {p["name"]: p["name"] + " " + p.get("product", "") for p in parts})
     g = ground or max(vol, key=vol.get)
     adj = {n: [] for n in names}
     for i, m in enumerate(mates):
@@ -243,6 +287,8 @@ def build_mech(parts, inferred, name="step_assembly"):
         rel = o - org[t["parent"]]
         if mt["kind"] == "revolute":
             m.joint(f"{t['parent']}_{c}", "continuous", t["parent"], c, origin=T(*rel), axis=tuple(mt["axis"]))
+        elif mt["kind"] == "prismatic":                # only from a stated motion hint; the stroke is swept later
+            m.joint(f"{t['parent']}_{c}", "prismatic", t["parent"], c, origin=T(*rel), axis=tuple(mt["axis"]), limits=tuple(mt["limits"]) if mt.get("limits") else None)
         else:
             m.fixed(f"{t['parent']}_{c}", t["parent"], c, origin=T(*rel))
         placed.add(c)
@@ -256,7 +302,7 @@ def build_mech(parts, inferred, name="step_assembly"):
 def load_parts(path):
     from . import nx
     a = nx.read_assembly(path)
-    return [{"name": p["name"], "shape": p["shape"].moved(nx._loc_from(p["M"]))} for p in a["parts"]]
+    return [{"name": p["name"], "product": p.get("product", ""), "shape": p["shape"].moved(nx._loc_from(p["M"]))} for p in a["parts"]]
 
 
 def mech_from_step(path, ground=None, name=None, **tol):

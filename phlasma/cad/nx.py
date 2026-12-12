@@ -428,7 +428,7 @@ def read_assembly(path):
             shp = XCAFDoc_ShapeTool.GetShape_s(ref)
             pr = props(ref)
             mname, dens = pr.get("material", ""), float(pr.get("density_g_cc", 0.0) or 0.0)
-            parts.append({"name": name, "path": "/".join(trail), "shape": Shape(shp), "M": M,
+            parts.append({"name": name, "product": nm(ref), "path": "/".join(trail), "shape": Shape(shp), "M": M,
                           "color": color(XCAFDoc_ShapeTool.GetShape_s(lab)) or color(shp), "material": mname, "density_g_cc": dens, "props": pr})
             tree.append({"path": "/".join(trail), "depth": depth, "kind": "part"})
 
