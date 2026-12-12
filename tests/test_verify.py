@@ -463,3 +463,13 @@ def test_what_if_reports_rows_that_move_and_newly_failing(tmp_path):
     assert d["rows_changed"] and r["metrics"]["rows_moved"] >= 1
     assert d["generators"][0]["changed"]["checks"]["jaw_side_wall_at_least_1p5_mm"] is False      # 45 mm blade leaves no wall beside the jaw
     assert d["generators"][0]["base"]["checks"]["jaw_side_wall_at_least_1p5_mm"] is True
+
+
+def test_servo_pieces_are_grouped_into_one_actuator_each():
+    from phlasma.cad import step_mates as SM
+    mates = [{"a": "s1a", "b": "s1b"}, {"a": "s1b", "b": "s1c"}, {"a": "s2a", "b": "s2b"}, {"a": "s1a", "b": "link1"}, {"a": "s2a", "b": "link1"}, {"a": "s2b", "b": "link2"}, {"a": "s1c", "b": "m3 screw"}]
+    labels = {n: n + " STS3215_Servo" for n in ("s1a", "s1b", "s1c", "s2a", "s2b")}
+    labels.update({"link1": "link1 Upper arm", "link2": "link2 Wrist", "m3 screw": "m3 screw DIN 912"})
+    g = SM.servo_groups(mates, labels)
+    assert [len(x["parts"]) for x in g] == [3, 2]                      # two servos, three and two pieces
+    assert g[0]["attached_to"] == ["link1"] and g[1]["attached_to"] == ["link1", "link2"]     # the screw is not an attachment
