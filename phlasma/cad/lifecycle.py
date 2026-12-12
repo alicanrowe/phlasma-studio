@@ -91,6 +91,13 @@ def miner(blocks):
 
 # ---------------------------------------------------------------- verify stages
 def fatigue_check(spec):
+    mat = None
+    if spec.get("material"):
+        from .materials import MATERIALS
+        mat = MATERIALS[spec["material"]]
+        spec = {**spec, "sut_mpa": mat["sut"], "sy_mpa": mat["sy"]}
+        if not mat["steel"] and "fatigue_5e8_mpa" in mat:
+            spec.setdefault("se_prime_mpa", mat["fatigue_5e8_mpa"])
     sut, sy = float(spec["sut_mpa"]), spec.get("sy_mpa")
     se, kk = marin_endurance_limit(sut, spec.get("finish", "machined"), spec.get("diameter_mm"), spec.get("kc", 1.0), spec.get("kd", 1.0), spec.get("ke", 1.0), spec.get("kf", 1.0),
                                    spec.get("se_prime_mpa"))
@@ -106,11 +113,27 @@ def fatigue_check(spec):
     nmin = min(r["safety_factor"] for r in rows)
     req = float(spec.get("required_n", 1.5))
     return {"name": spec["name"], "Se_mpa": se, "marin": kk, "Kf": kf, "area_mm2": area, "rows": rows, "miner_damage": dmg, "min_safety_factor": nmin, "required": req,
-            "pass": bool(nmin >= req and (dmg is None or dmg < 1.0)), "criterion": spec.get("criterion", "goodman")}
+            "pass": bool(nmin >= req and (dmg is None or dmg < 1.0)), "criterion": spec.get("criterion", "goodman"),
+            "material": spec.get("material"), "material_source": mat["source"] if mat else None}
 
 
 def thermal_check(spec):
     kind = spec["kind"]
+    from .materials import MATERIALS, MOTORS, motor_surface_m2
+    for key in ("alpha", "alpha_a", "alpha_b", "alpha_hole", "alpha_pin"):      # "alpha_a": "6061_T6" reads the coefficient from the material table
+        if isinstance(spec.get(key), str):
+            spec = {**spec, key: MATERIALS[spec[key]]["alpha"]}
+    if kind == "motor_winding":
+        m = MOTORS[spec["motor"]]
+        I = float(spec["current_a"])
+        phases = float(spec.get("phases_energised", 2))             # 2 = both phases at the set current (full-step hold, the upper bound); 1 = microstepping at the peak setting
+        R = m["phase_resistance_ohm"] * (1 + m["resistance_tol"])
+        P = phases * I * I * R
+        h = float(spec.get("h_w_m2k", 10.0))
+        dT = steady_rise(P, h, motor_surface_m2(m))
+        t = spec.get("ambient_c", 30.0) + dT
+        return {"name": spec["name"], "value": t, "limit": m["insulation_class_c"], "unit": "C", "pass": t <= m["insulation_class_c"],
+                "what": f"copper loss {P:.2f} W ({phases:g} phases x I^2 x R, R +10 %) over the motor's outer area at h = {h:g} W/m2K: +{dT:.0f} K on {spec.get('ambient_c', 30.0):g} C; limit is the winding's insulation class ({m['source']})"}
     if kind == "growth":
         v = growth(spec["alpha"], spec["length_mm"], spec["dT_k"])
         return {"name": spec["name"], "value": abs(v), "limit": spec["limit_mm"], "unit": "mm", "pass": abs(v) <= spec["limit_mm"], "what": "free expansion dL = alpha L dT"}

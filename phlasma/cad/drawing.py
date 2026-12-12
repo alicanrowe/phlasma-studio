@@ -132,8 +132,10 @@ def holes(shape, min_d=0.5):
         n = f.normal_at(P)
         cen = (a + b) * 0.5
         hole = float((cen - P).dot(n)) > 0
+        ax = (b - a)
         out.append({"d": round(2 * r, 3), "len": round(L, 3), "kind": "hole" if hole else "boss",
-                    "at": [round(cen.X, 2), round(cen.Y, 2), round(cen.Z, 2)]})
+                    "at": [round(cen.X, 2), round(cen.Y, 2), round(cen.Z, 2)],
+                    "axis": [round(ax.X / max(L, 1e-9), 4), round(ax.Y / max(L, 1e-9), 4), round(ax.Z / max(L, 1e-9), 4)]})
     return out
 
 
@@ -151,7 +153,7 @@ def _dim_v(svg, y0, y1, x, text, off=8):
     svg.append(f'<text class="t" x="{xx + 1.5:.2f}" y="{(y0 + y1) / 2:.2f}" transform="rotate(-90 {xx + 1.5:.2f} {(y0 + y1) / 2:.2f})" text-anchor="middle">{text}</text>')
 
 
-def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, fast=False):
+def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, fast=False, gdt=None):
     """one sheet for one shape. Returns {views, size_mm, holes}."""
     from build123d import Compound
     if not hasattr(shape, "project_to_viewport"):           # a generic Shape from a STEP read
@@ -204,9 +206,13 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     lab(pos["right"][0], pos["right"][1] - 3, "RIGHT")
     # overall dimensions (nominal, tolerance TBD)
     fx0, fy1 = pos["front"][0], pos["front"][1] + hf * s
-    _dim_h(svg, fx0, fx0 + wf * s, fy1, f"{sx:.2f}{_tol(sx)} (TBD)")
-    _dim_v(svg, pos["front"][1], pos["front"][1] + hf * s, fx0 + wf * s, f"{sz:.2f}{_tol(sz)} (TBD)", off=7)
-    _dim_v(svg, pos["top"][1], pos["top"][1] + ht * s, pos["top"][0] + wt * s, f"{sy:.2f}{_tol(sy)} (TBD)", off=7)
+    tag = " (ISO 2768-m)" if gdt else " (TBD)"
+    _dim_h(svg, fx0, fx0 + wf * s, fy1, f"{sx:.2f}{_tol(sx)}{tag}")
+    _dim_v(svg, pos["front"][1], pos["front"][1] + hf * s, fx0 + wf * s, f"{sz:.2f}{_tol(sz)}{tag}", off=7)
+    _dim_v(svg, pos["top"][1], pos["top"][1] + ht * s, pos["top"][0] + wt * s, f"{sy:.2f}{_tol(sy)}{tag}", off=7)
+    gd = None
+    if gdt:
+        gd = _gdt_annotate(svg, gdt, shape, bb, s, pos, extent, (wf, hf, wt, ht), (fxF, fxT))
     # isometric in the top-right free corner, scaled to fit
     vis, hid = proj["iso"]
     bi = extent["iso"]
@@ -223,7 +229,7 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     hs = holes(shape)
     ty = H - m - 44
     tx = W - m - 118
-    svg.append(f'<text class="k" x="{tx}" y="{ty - 3}">HOLES AND BOSSES (nominal, tolerance TBD)</text>')
+    svg.append(f'<text class="k" x="{tx}" y="{ty - 3}">HOLES AND BOSSES (' + ('framed: see notes' if gdt else 'nominal, tolerance TBD') + ')</text>')
     for i, h in enumerate(hs[:9]):
         svg.append(f'<text class="t" x="{tx}" y="{ty + 3.4 * i:.1f}">{i + 1}  {h["kind"]:<4} dia {h["d"]:.2f}{_tol(h["d"])}  len {h["len"]:.2f}  at {h["at"][0]:.1f},{h["at"][1]:.1f},{h["at"][2]:.1f}</text>')
     if len(hs) > 9:
@@ -233,8 +239,12 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     if info:
         svg.append(f'<text class="t" x="{m + 4}" y="{H - m - 13}">{_esc(info)}</text>')
     n1, n2 = NOTE.split("+- VALUES")
-    svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 7.5}">{n1.strip()}</text>')
-    svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 3}">+- VALUES{n2}</text>')
+    if gdt:
+        svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 7.5}">DATUMS, TOLERANCES AND GD&amp;T ARE THE DESIGN INTENT STATED IN THE JOB FILE (ASME Y14.5 SYMBOLS). NOT ENGINEER-REVIEWED. NOT A RELEASED DRAWING.</text>')
+        svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 3}">DIMENSIONS WITHOUT A STATED TOLERANCE KEEP THE ISO 2768-m GENERAL TOLERANCE AS A DEFAULT, NOT ENGINEER-SET.</text>')
+    else:
+        svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 7.5}">{n1.strip()}</text>')
+        svg.append(f'<text class="w" x="{m + 4}" y="{H - m - 3}">+- VALUES{n2}</text>')
     svg.append("</svg>")
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     open(out_svg, "w").write("\n".join(svg))
@@ -250,7 +260,114 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
                 msp.add_lwpolyline(pl, dxfattribs={"layer": layer})
         msp.add_text(NOTE, dxfattribs={"layer": "NOTE", "height": 3.0}).set_placement((m + 4, m + 4))
         doc.saveas(out_dxf)
-    return {"size_mm": [round(sx, 3), round(sy, 3), round(sz, 3)], "scale": _scale_txt(s), "holes": hs}
+    return {"size_mm": [round(sx, 3), round(sy, 3), round(sz, 3)], "scale": _scale_txt(s), "holes": hs, **({"gdt": gd} if gd else {})}
+
+
+_FACE = {"-x": ("front", "v", 0), "+x": ("front", "v", 1), "-z": ("front", "h", 0), "+z": ("front", "h", 1), "-y": ("top", "h", 0), "+y": ("top", "h", 1)}
+
+
+def _fcf(svg, x, y, symbol, cells, h=5.0):
+    """feature control frame: a symbol cell then text cells, drawn at (x, y) (top-left). Returns its right edge x."""
+    cw = lambda t: max(6.0, 2.1 * len(t) + 3)
+    x0 = x
+    svg.append(f'<rect class="b" x="{x:.2f}" y="{y:.2f}" width="{h:.2f}" height="{h:.2f}"/>')
+    cx, cy = x + h / 2, y + h / 2
+    if symbol == "position":
+        svg.append(f'<circle class="b" cx="{cx:.2f}" cy="{cy:.2f}" r="1.5"/><line class="b" x1="{cx - 2.4:.2f}" y1="{cy:.2f}" x2="{cx + 2.4:.2f}" y2="{cy:.2f}"/><line class="b" x1="{cx:.2f}" y1="{cy - 2.4:.2f}" x2="{cx:.2f}" y2="{cy + 2.4:.2f}"/>')
+    elif symbol == "flatness":
+        svg.append(f'<polygon class="b" points="{cx - 2.2:.2f},{cy + 1.1:.2f} {cx - 0.8:.2f},{cy - 1.1:.2f} {cx + 2.2:.2f},{cy - 1.1:.2f} {cx + 0.8:.2f},{cy + 1.1:.2f}"/>')
+    elif symbol == "parallelism":
+        svg.append(f'<line class="b" x1="{cx - 1.6:.2f}" y1="{cy + 1.8:.2f}" x2="{cx - 0.2:.2f}" y2="{cy - 1.8:.2f}"/><line class="b" x1="{cx + 0.2:.2f}" y1="{cy + 1.8:.2f}" x2="{cx + 1.6:.2f}" y2="{cy - 1.8:.2f}"/>')
+    x += h
+    for t in cells:
+        w = cw(t)
+        svg.append(f'<rect class="b" x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}"/><text class="k" x="{x + w / 2:.2f}" y="{y + h * 0.72:.2f}" text-anchor="middle">{_esc(t)}</text>')
+        x += w
+    return x
+
+
+def _datum_flag(svg, x, y, label, dx, dy):
+    """datum feature symbol: a filled triangle on the edge at (x, y) and a framed letter pushed out by (dx, dy)"""
+    ex, ey = x + dx, y + dy
+    svg.append(f'<line class="b" x1="{x:.2f}" y1="{y:.2f}" x2="{ex:.2f}" y2="{ey:.2f}"/>')
+    ux, uy = (dx, dy) if (dx or dy) else (0, 1)
+    n = math.hypot(ux, uy) or 1
+    ux, uy = ux / n, uy / n
+    px, py = -uy, ux
+    svg.append(f'<polygon points="{x:.2f},{y:.2f} {x + ux * 2.6 + px * 1.6:.2f},{y + uy * 2.6 + py * 1.6:.2f} {x + ux * 2.6 - px * 1.6:.2f},{y + uy * 2.6 - py * 1.6:.2f}" fill="#e8e8e8"/>')
+    svg.append(f'<rect class="b" x="{ex - 2.6:.2f}" y="{ey - 2.6 + (3.4 if dy > 0 else (-3.4 if dy < 0 else 0)):.2f}" width="5.2" height="5.2"/>'
+               f'<text class="k" x="{ex:.2f}" y="{ey + 1.2 + (3.4 if dy > 0 else (-3.4 if dy < 0 else 0)):.2f}" text-anchor="middle">{_esc(label)}</text>')
+
+
+def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
+    """datum symbols on the view edges, feature control frames for holes and faces, with leaders to the holes. g:
+    {"datums": {"A": "-z", "B": "-x", "C": "-y"},
+     "holes": [{"d_min", "d_max", "size_tol": [lo, hi], "modifier": "MMC"|"RFS"|"LMC", "position": zone, "datums": ["A","B","C"]}],
+     "faces": [{"face": "-z", "flatness": 0.05} | {"face": "+z", "parallelism": 0.1, "datum": "A"}]}"""
+    wf, hf, wt, ht = wh
+    fxF, fxT = fxs
+    placed = {}
+    for lab, face in g.get("datums", {}).items():
+        view, kind, hi = _FACE[face]
+        if view == "front":
+            x0, y0 = pos["front"]
+            if kind == "v":
+                x = x0 + (wf * s if hi else 0.0)
+                _datum_flag(svg, x, y0 + hf * s * 0.55, lab, 9 if hi else -9, 0)
+            else:
+                y = y0 + (0.0 if hi else hf * s)
+                _datum_flag(svg, x0 + wf * s * 0.3, y, lab, 0, -9 if hi else 9)
+        else:
+            x0, y0 = pos["top"]
+            y = y0 + (0.0 if hi else ht * s)
+            _datum_flag(svg, x0 + wt * s * 0.3, y, lab, 0, -9 if hi else 9)
+        placed[lab] = face
+    out = {"datums": placed, "frames": []}
+    hs = [h for h in holes(shape) if h["kind"] == "hole"]
+    ty = pos["front"][1] + hf * s + 34
+    tx = pos["front"][0] + 10
+    row = 0
+    for spec in g.get("holes", []):
+        sel = [h for h in hs if spec.get("d_min", 0) <= h["d"] <= spec.get("d_max", 1e9)]
+        if not sel:
+            continue
+        lo, hi_ = spec.get("size_tol", [0.0, 0.0])
+        d0 = sel[0]["d"]
+        mod = spec.get("modifier", "RFS")
+        cells = [f"⌀{spec['position']:.2f}" + (" M" if mod == "MMC" else (" L" if mod == "LMC" else ""))] + list(spec.get("datums", []))
+        txt = f"{len(sel)}x ⌀{d0:.2f} +{hi_:.2f}/{lo:+.2f}" if (lo or hi_) else f"{len(sel)}x ⌀{d0:.2f}"
+        y = ty + 12 * row
+        svg.append(f'<text class="t" x="{tx:.2f}" y="{y - 1.2:.2f}">{_esc(txt)}</text>')
+        _fcf(svg, tx, y, "position", cells)
+        for h in sel[:1]:                      # one leader per group; the 'nX' in the note says how many
+            ax = [abs(c) for c in h["axis"]]
+            if ax[2] > 0.9:
+                px, py = fxT((h["at"][0], h["at"][1]))
+            elif ax[1] > 0.9:
+                px, py = fxF((h["at"][0], h["at"][2]))
+            else:
+                continue
+            svg.append(f'<line class="d" x1="{tx:.2f}" y1="{y + 2.5:.2f}" x2="{px:.2f}" y2="{py:.2f}"/><circle class="d" cx="{px:.2f}" cy="{py:.2f}" r="0.8"/>')
+        out["frames"].append({"feature": f"{len(sel)} holes d={d0}", "symbol": "position", "zone": spec["position"], "modifier": mod, "datums": spec.get("datums", []), "size_tol": [lo, hi_]})
+        row += 1
+    for spec in g.get("faces", []):
+        view, kind, hi = _FACE[spec["face"]]
+        y = ty + 12 * row
+        sym = "flatness" if "flatness" in spec else "parallelism"
+        cells = [f"{spec[sym]:.2f}"] + ([spec["datum"]] if sym == "parallelism" else [])
+        svg.append(f'<text class="t" x="{tx:.2f}" y="{y - 1.2:.2f}">face {spec["face"]}</text>')
+        _fcf(svg, tx, y, sym, cells)
+        if view == "front":
+            x0, y0 = pos["front"]
+            ex = x0 + (wf * s if hi else 0.0) if kind == "v" else x0 + wf * s * 0.7
+            ey = y0 + hf * s * 0.4 if kind == "v" else y0 + (0.0 if hi else hf * s)
+        else:
+            x0, y0 = pos["top"]
+            ex, ey = x0 + wt * s * 0.7, y0 + (0.0 if hi else ht * s)
+        svg.append(f'<line class="d" x1="{tx:.2f}" y1="{y + 2.5:.2f}" x2="{ex:.2f}" y2="{ey:.2f}" marker-end="url(#a)"/>')
+        out["frames"].append({"feature": f"face {spec['face']}", "symbol": sym, "zone": spec[sym], "datum": spec.get("datum")})
+        row += 1
+    return out
 
 
 def _nice_scale(s):
