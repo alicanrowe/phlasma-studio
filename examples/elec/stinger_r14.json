@@ -380,7 +380,7 @@
    "board": "U1",
    "socket": "M2",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.4
+   "run_current_a": 1.8
   },
   {
    "motor": "M_P",
