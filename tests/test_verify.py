@@ -749,3 +749,25 @@ def test_shaft_bearing_never_returns_a_part_that_fails_its_own_record(tmp_path):
             assert json.load(open(tmp_path / "o" / "shaft_bearing.json"))["verified"]
             n_ok += 1
     assert n_ok + n_refused == 3
+
+
+def test_shaft_key_matches_hand_calculation_and_refuses_when_nothing_fits(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root}
+
+    def run(req):
+        (tmp_path / "j.json").write_text(json.dumps(req))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_key", str(tmp_path / "j.json")],
+                              cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    r = run({"name": "k", "shaft_diameter_mm": 25, "torque_nm": 60, "hub_length_mm": 40})
+    assert r.returncode == 0, r.stdout[-300:]
+    s = json.load(open(tmp_path / "o" / "shaft_key.json"))
+    assert (s["key_width_mm"], s["key_height_mm"]) == (8, 7)                 # DIN 6885-1: over 22 to 30 mm shaft
+    # shortest preferred length passing shear 0.577 Sy / 2 = 106.7 MPa and crushing Sy / 2 = 185 MPa (Sy 370):
+    # tau = 2 T / (d b L) -> L >= 2 * 60000 / (25 * 8 * 106.7) = 5.6 ; sigma = 4 T / (d h L) -> L >= 4 * 60000 / (25 * 7 * 185) = 7.4 -> 8 mm
+    assert s["key_length_mm"] == 8
+    assert s["shear_mpa"] == pytest.approx(2 * 60000 / (25 * 8 * 8)) and s["crushing_mpa"] == pytest.approx(4 * 60000 / (25 * 7 * 8))
+    assert s["verified"]
+    assert run({"name": "k", "shaft_diameter_mm": 25, "torque_nm": 5000, "hub_length_mm": 30}).returncode != 0
+    assert run({"name": "k", "shaft_diameter_mm": 70, "torque_nm": 10, "hub_length_mm": 60}).returncode != 0
