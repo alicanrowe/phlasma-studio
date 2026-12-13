@@ -109,13 +109,14 @@ def shaft_bearing(job, out, log, **opts):
     M, sb, tau = shaft_stress(F, a, L, T, Db if Db is not None else d)
     m = MAT.MATERIALS[mat]
     sa, sm = sb, math.sqrt(3.0) * tau          # fully reversed bending amplitude, steady torque as von Mises mean stress
+    shaft_desc = f"stepped shaft, body {Db:g} mm" if Db is not None else f"plain rod of the bearing bore {d:g} mm"
     man = {"name": req.get("name", "shaft_bearing"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {
                "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": b["Cr"], "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
                "fatigue": fatigue_specs(d),
                "formulas": [
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
-                    "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), {"stepped shaft, body " + format(Db, "g") + " mm" if Db is not None else "plain rod of the bearing bore " + format(d, "g") + " mm"}, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
+                    "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), {shaft_desc}, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
                    {"name": "bearing speed against the grease limit", "expr": f"{b['n_grease']} / {rpm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"NSK limiting speed with grease, {b['n_grease']} 1/min for {name}"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
