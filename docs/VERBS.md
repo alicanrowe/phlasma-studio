@@ -37,6 +37,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `render_assembly` | `assemble.py` | render a `cad assemble` clip with PHLASMA's own path tracer in the K look on black (GPU: run on the tower, never the Mac) |
 | `render_mech` | `verbs.py` | render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only). |
 | `schema` | `verbs.py` | describe what the cad module takes, for an agent discovering it |
+| `screw_jack` | `screw_jack.py` | Requirements in, a verified stepper-driven trapezoidal screw jack out. |
 | `shaft_bearing` | `shaft_bearing.py` | Requirements in, a verified rotating shaft on two deep groove ball bearings out. |
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
