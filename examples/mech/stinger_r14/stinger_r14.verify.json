@@ -419,6 +419,24 @@
     "current_a": 1.2,
     "ambient_c": 35
    }
+  ],
+  "formulas": [
+   {
+    "name": "Y guide block static utilisation (MGN12H)",
+    "expr": "(11.4 * 9.81 + 30) / 4 * 2 / 5880.0",
+    "limit": 1.0,
+    "op": "<=",
+    "unit": "",
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the Y carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (stones estimated); moments and life not checked"
+   },
+   {
+    "name": "X guide block static utilisation (MGN12H)",
+    "expr": "(9.6 * 9.81 + 30) / 4 * 2 / 5880.0",
+    "limit": 1.0,
+    "op": "<=",
+    "unit": "",
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the X carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (stones estimated); moments and life not checked"
+   }
   ]
  }
 }
