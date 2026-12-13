@@ -5,7 +5,7 @@ The form is the standard one; amesweb.info prints it with the C3 and C4 terms as
 Coefficient sets (a, b, c) for C1..C4:
   BENDING_A  read from a 2025 ASEE Midwest paper (peer.asee.org/57831) quoting the handbook, valid 0.25 <= h/r <= 2.0; the extraction lost the square roots, restored by me.
   BENDING_B  read from amesweb.info (Pilkey, Formulas for Stress, Strain and Structural Matrices, 2nd ed. 2005), valid 0.1 <= h/r <= 2.0.
-  TORSION    read from amesweb.info (the same book), valid 0.25 <= h/r <= 4.0; ONE source only, not cross-checked against a second.
+  TORSION    read from amesweb.info and Roark Table 6-1 (same lineage), valid 0.25 <= h/r <= 4.0. Cross-checked against Noda's torsion table (Table 5): on the 34 grid points where both exist the handbook fit is within -4.1 % to +1.7 % of Noda, so unlike bending there is no systematic gap; kt_shoulder_torsion still takes the larger.
 The two bending sets differ by up to 0.8 % in Kt at D/d 1.5, r/d 0.15 (1.547 and 1.559; a recalled Shigley power fit gives 1.519, constants unconfirmed), so the band is carried and the larger value is used.
   BENDING_B_HI  2.0 <= h/r <= 20.0, read from Roark's Formulas for Stress and Strain, chapter 6, Table 6-1 case II-2b (a PDF of the chapter, 13 Dec 2026; its low range row and the torsion row equal BENDING_B and TORSION above, so those two are now confirmed against Roark too, though Roark and Pilkey share one lineage, not independent measurements). One source for the high range; the two ranges agree at h/r = 2 to about 1 percent (tested).
   NODA      Noda, Takase, Monda, Int. J. Fatigue 19 (1997) 75-84, Table 4 (body force method, a numerical solution, not a handbook fit). Against it the handbook fits are up to 12.6 % LOW at sharp fillets (2r/D 0.03 to 0.05, h/r 2 to 13) and up to 5.1 % high at blunt ones, over the 52 geometries where both exist; kt_shoulder_bending takes the larger. A 2025 paper and an ASME FEA study report up to about 21 % under-estimate in bending; those two were NOT read.
@@ -60,8 +60,27 @@ def kt_shoulder_bending(D, d, r):
         return hi
 
 
-def kt_shoulder_torsion(D, d, r):
+def kt_shoulder_torsion_handbook(D, d, r):
     return _kt(TORSION, D, d, r, 0.25, 4.0)
+
+
+def kt_shoulder_torsion(D, d, r):
+    """the larger of the Roark torsion fit (h/r 0.25 to 4) and, inside its table, the Noda body force value; outside the fit's range the Noda value alone if it applies"""
+    vals = []
+    for f in (kt_shoulder_torsion_handbook, kt_shoulder_torsion_noda):
+        try:
+            vals.append(f(D, d, r))
+        except ValueError:
+            pass
+    if not vals:
+        raise ValueError("torsion Kt: geometry outside both the handbook fit (h/r 0.25 to 4) and the Noda table")
+    return max(vals)
+
+# Same paper, Table 5: round bar under torsion, Kt on 16 T / (pi d^3); same grid.
+NODA_KT_TORSION = ((1.663, 1.498, 1.334, 1.221, 1.124, 1.076), (1.858, 1.638, 1.420, 1.270, 1.144, 1.085), (2.011, 1.746, 1.479, 1.297, 1.149, 1.083),
+                   (2.025, 1.753, 1.476, 1.288, 1.138, 1.075), (1.977, 1.711, 1.443, 1.262, 1.122, 1.065), (1.893, 1.642, 1.393, 1.229, 1.104, 1.054),
+                   (1.782, 1.555, 1.334, 1.190, 1.084, 1.043), (1.649, 1.453, 1.266, 1.148, 1.062, 1.029), (1.489, 1.333, 1.189, 1.101, 1.036, 1.020),
+                   (1.287, 1.186, 1.097, 1.044, 1.014, 1.008))
 
 
 def kt_shoulder_bending_noda(D, d, r):
@@ -72,7 +91,21 @@ def kt_shoulder_bending_noda(D, d, r):
     eta, xi = (D - d) / D, 2 * r / D
     if not (NODA_ETA[0] <= eta <= NODA_ETA[-1] and NODA_XI[0] <= xi <= NODA_XI[-1]):
         raise ValueError(f"2h/D = {eta:.3f}, 2r/D = {xi:.3f} is outside the Noda table (2h/D 0.05 to 0.9, 2r/D 0.03 to 1.0)")
+    return _noda(NODA_KT, eta, xi)
+
+
+def _noda(table, eta, xi):
     import numpy as np
     from scipy.interpolate import RegularGridInterpolator
-    f = RegularGridInterpolator((np.array(NODA_ETA), np.log(np.array(NODA_XI))), np.array(NODA_KT), method="cubic")
+    f = RegularGridInterpolator((np.array(NODA_ETA), np.log(np.array(NODA_XI))), np.array(table), method="cubic")
     return float(f((eta, math.log(xi))))
+
+
+def kt_shoulder_torsion_noda(D, d, r):
+    """Noda 1997 Table 5 (torsion), same grid and interpolation as the bending one"""
+    if not (D > d > 0 and r > 0):
+        raise ValueError("need D > d > 0 and r > 0")
+    eta, xi = (D - d) / D, 2 * r / D
+    if not (NODA_ETA[0] <= eta <= NODA_ETA[-1] and NODA_XI[0] <= xi <= NODA_XI[-1]):
+        raise ValueError(f"2h/D = {eta:.3f}, 2r/D = {xi:.3f} is outside the Noda table (2h/D 0.05 to 0.9, 2r/D 0.03 to 1.0)")
+    return _noda(NODA_KT_TORSION, eta, xi)
