@@ -62,3 +62,33 @@ The checks are plain formulas. For the screw: proof load = 0.9 x yield x tensile
 - Other generators: `cad stage`, `cad shaft_bearing`, `cad screw_jack`, `cad spring`, `cad pressure_vessel`, `cad honing_guide`, `cad flat_guide`. All are listed in `docs/VERBS.md`.
 - A verify manifest you write yourself: copy `examples/mech/stinger_r14/stinger_r14.verify.json` and read its `stages`.
 - The honest limits of every algorithm: the last column of `docs/ALGORITHMS.md`.
+
+---
+
+# Tutorial 2: from the clamp's cut file to a nested sheet
+
+Continue from tutorial 1. The clamp run wrote `cut/profile.dxf`, the frame outline (a cut path with no hand edits). To cut four frames from one sheet, nest them with `cut_nest`.
+
+`examples/cad/clamp/nest_frames.job.json`:
+
+```json
+{"sheet": {"w_mm": 300, "h_mm": 250, "grain": null, "margin_mm": 5.0}, "kerf_mm": 0.2, "gap_mm": 3.0,
+ "parts": [{"name": "clamp_frame", "qty": 4, "dxf": "cut/profile.dxf", "grain": "free"}]}
+```
+
+Copy it next to the clamp's output folder (the `dxf` path is relative to where you run it) and run:
+
+```
+cd /tmp/clamp
+cp <repo>/examples/cad/clamp/nest_frames.job.json .
+PYTHONPATH=<repo> python -m phlasma --out nest cad cut_nest nest_frames.job.json
+```
+
+What happens (`phlasma/cad/lasercut.py`, row in `docs/ALGORITHMS.md`):
+
+1. The outline is read from the DXF and the cut path is moved half a kerf (0.1 mm) outside the finished edge, so the part comes out at the drawn size.
+2. The four frames are placed bottom-left-fill. Each is 127 x 107 mm; they are turned 90 degrees and fit two by two. Utilisation is 0.37 of the sheet, written to `nest/nest.json` with each part's angle and bounds.
+3. Checks: every part placed, inside the sheet, no overlaps, grain respected. All pass.
+4. `nest/nest.dxf` is the file for the cutter.
+
+Try a 300 x 200 sheet: only two fit, the run reports `clamp_frame_3` and `clamp_frame_4` as unplaced and fails the `all_parts_placed` check instead of squeezing them in. The nest is greedy, not optimal: a smarter layout might fit a fifth part, and nothing here says it does not. Material, kerf and sheet size are your inputs; none was measured on a cutter, and nothing was cut.
