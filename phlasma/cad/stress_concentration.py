@@ -7,10 +7,13 @@ Coefficient sets (a, b, c) for C1..C4:
   BENDING_B  read from amesweb.info (Pilkey, Formulas for Stress, Strain and Structural Matrices, 2nd ed. 2005), valid 0.1 <= h/r <= 2.0.
   TORSION    read from amesweb.info (the same book), valid 0.25 <= h/r <= 4.0; ONE source only, not cross-checked against a second.
 The two bending sets differ by up to 0.8 % in Kt at D/d 1.5, r/d 0.15 (1.547 and 1.559; a recalled Shigley power fit gives 1.519, constants unconfirmed), so the band is carried and the larger value is used.
-Not covered: h/r above 2 (bending) or 4 (torsion), axial load, grooves, keyways, press fits. Elastic Kt only: notch sensitivity is not applied here."""
+  BENDING_B_HI  2.0 <= h/r <= 20.0, read from Roark's Formulas for Stress and Strain, chapter 6, Table 6-1 case II-2b (a PDF of the chapter, 13 Dec 2026; its low range row and the torsion row equal BENDING_B and TORSION above, so those two are now confirmed against Roark too, though Roark and Pilkey share one lineage, not independent measurements). One source for the high range; the two ranges agree at h/r = 2 to about 1 percent (tested).
+Caveat from search abstracts only (papers NOT read): a 2025 body-force-method paper and an ASME FEA study report handbook elastic Kt can under-estimate fillet-root stress in bending by up to about 21 percent, so these fits may be unconservative.
+Not covered: h/r above 20 (bending) or 4 (torsion), axial load, grooves, keyways, press fits. Elastic Kt only: notch sensitivity is not applied here."""
 import math
 
 BENDING_A = ((0.927, 1.149, -0.086), (0.015, -3.281, 0.837), (0.847, 1.716, -0.506), (-0.790, 0.417, -0.246))
+BENDING_B_HI = ((1.232, 0.832, -0.008), (-3.813, 0.968, -0.260), (7.423, -4.868, 0.869), (-3.839, 3.070, -0.600))   # 2.0 <= h/r <= 20.0
 BENDING_B = ((0.947, 1.206, -0.131), (0.022, -3.405, 0.915), (0.869, 1.777, -0.555), (-0.810, 0.422, -0.260))
 TORSION = ((0.905, 0.783, -0.075), (-0.437, -1.969, 0.553), (1.557, 1.073, -0.578), (-1.061, 0.171, 0.086))
 
@@ -28,7 +31,11 @@ def _kt(coef, D, d, r, hr_lo, hr_hi):
 
 
 def kt_shoulder_bending_band(D, d, r):
-    """(lowest, highest) of the two published coefficient sets, h/r 0.25 to 2.0 (the narrower range)"""
+    """(lowest, highest): two published coefficient sets for h/r 0.25 to 2.0; above 2.0 (to 20.0) only the Roark / Pilkey high range set exists here, so the band collapses to one value"""
+    h = (D - d) / 2.0
+    if r > 0 and 2.0 < h / r <= 20.0:
+        v = _kt(BENDING_B_HI, D, d, r, 2.0, 20.0)
+        return v, v
     a = _kt(BENDING_A, D, d, r, 0.25, 2.0)
     b = _kt(BENDING_B, D, d, r, 0.25, 2.0)
     return min(a, b), max(a, b)
