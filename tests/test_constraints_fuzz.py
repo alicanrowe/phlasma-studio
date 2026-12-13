@@ -109,3 +109,28 @@ def test_degenerate_collinear_triangle_is_finite_and_consistent():
     if rep["status"] != "no_solution":
         assert math.dist(s.get("a"), s.get("c")) == pytest.approx(7.0, abs=1e-6)
         assert math.dist(s.get("a"), s.get("b")) == pytest.approx(3.0, abs=1e-6)
+
+
+def test_conflict_set_names_both_sides_of_a_contradiction():
+    s = Sketch()
+    s.point("a", 0, 0), s.point("b", 4.2, 0.4)
+    s.fix("a", 0, 0)
+    s.distance("a", "b", 4.0, name="four")
+    s.distance("a", "b", 6.0, name="six")
+    s.horizontal("a", "b", name="level")
+    before = list(s.x)
+    rep = s.solve()
+    assert rep["status"] == "no_solution"
+    # removing either contradicting distance lets the rest solve; the horizontal alone is not at fault
+    assert set(rep["conflict_set"]) >= {"four", "six"} and "level" not in rep["conflict_set"], rep
+    assert s.x == before
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_planted_conflict_set_contains_the_planted_constraint(seed):
+    rng = np.random.default_rng(300 + seed)
+    n = int(rng.integers(3, 7))
+    s, truth = _random_sketch(rng, n, extra=0)
+    s.distance("p2", "p1", float(np.linalg.norm(truth[2] - truth[1])) + 7.0, name="planted")
+    rep = s.solve()
+    assert rep["status"] == "no_solution" and "planted" in rep["conflict_set"], rep
