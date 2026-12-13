@@ -1,0 +1,1 @@
+{"name": "shaft_bearing", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4, "min_bore_mm": 10}
