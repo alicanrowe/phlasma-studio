@@ -954,6 +954,7 @@ from .verify import verify as _verify
 from .explain import explain as _explain
 from .optimize import optimize as _optimize, free_search as _free_search
 from .clamp import clamp as _clamp
+from .pressure_vessel import pressure_vessel as _pressure_vessel
 from .shaft_bearing import shaft_bearing as _shaft_bearing
 from .stage import stage as _stage
 from .honing_guide import honing_guide as _honing_guide
@@ -962,4 +963,4 @@ from .what_if import what_if as _what_if
 from .lasercut import cut_nest as _cut_nest
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
 
-VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
