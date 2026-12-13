@@ -810,3 +810,11 @@ def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_it
     assert r.returncode == 0, r.stdout[-300:]
     res = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
     assert res["verified"] and res["body_diameter_mm"] == 25 and res["shaft_diameter_mm"] < 25
+
+
+def test_screw_jack_never_returns_non_locking_screw(tmp_path):
+    """Hard grid found Tr14x4 returned at 20 N / 1500 mm fixed_free with a failing self-lock row."""
+    from phlasma.cad.generator_contract import run_case
+    for sp in (0.5, 60):
+        r = run_case("screw_jack", {"name": "j", "end_condition": "fixed_free", "load_n": 20, "stroke_mm": 1500, "speed_mm_s": sp})
+        assert r[0] in ("verified", "refused"), r
