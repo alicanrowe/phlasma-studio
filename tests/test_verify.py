@@ -724,6 +724,13 @@ def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
     # the fit is inside the ASTM A228 bands read from the standard's preview
     assert 2150 <= SP.sut(1.0) <= 2400 and 1950 <= SP.sut(2.0) <= 2200
     assert run({"name": "s", "force_n": 400, "deflection_mm": 15, "max_od_mm": 12}).returncode != 0
+    # surge: natural frequency recomputed by hand from the summary, at the soft end of the modulus band
+    assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "min_id_mm": 8, "forcing_hz": 30}).returncode == 0
+    sg = json.load(open(tmp_path / "o" / "spring.json"))
+    m_kg = 7850.0 * (math.pi * sg["wire_mm"] ** 2 / 4) * (math.pi * sg["mean_diameter_mm"] * sg["active_coils"]) * 1e-9
+    f_hand = 0.5 * math.sqrt(sg["rate_band_n_per_mm"][0] * 1000.0 / m_kg)
+    assert sg["natural_frequency_hz_soft_end"] == pytest.approx(f_hand, rel=1e-9) and f_hand >= 15 * 30 and sg["verified"]
+    assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "forcing_hz": 5000}).returncode != 0
 
 
 def test_clamp_pick_screw_skips_a_screw_that_fails_fatigue():
