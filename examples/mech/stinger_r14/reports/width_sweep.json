@@ -1,0 +1,89 @@
+[
+ {
+  "width_in": 0.25,
+  "hone_force_n": 7.5,
+  "rows": 28,
+  "failing": {
+   "zcar: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.41,
+    "limit": 1.5
+   }
+  }
+ },
+ {
+  "width_in": 0.5,
+  "hone_force_n": 15.0,
+  "rows": 28,
+  "failing": {
+   "zcar: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.47,
+    "limit": 1.5
+   }
+  }
+ },
+ {
+  "width_in": 0.75,
+  "hone_force_n": 22.5,
+  "rows": 28,
+  "failing": {}
+ },
+ {
+  "width_in": 1.0,
+  "hone_force_n": 30.0,
+  "rows": 28,
+  "failing": {}
+ },
+ {
+  "width_in": 1.25,
+  "hone_force_n": 37.5,
+  "rows": 28,
+  "failing": {
+   "ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.38,
+    "limit": 1.5
+   }
+  }
+ },
+ {
+  "width_in": 1.5,
+  "hone_force_n": 45.0,
+  "rows": 28,
+  "failing": {
+   "pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.43,
+    "limit": 1.5
+   },
+   "ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.22,
+    "limit": 1.5
+   }
+  }
+ },
+ {
+  "width_in": 2.0,
+  "hone_force_n": 60.0,
+  "rows": 28,
+  "failing": {
+   "Every driven joint can hold its static load with the required margin": {
+    "status": "failed",
+    "value": 0.0,
+    "limit": 1.0
+   },
+   "pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 1.07,
+    "limit": 1.5
+   },
+   "ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed": {
+    "status": "failed",
+    "value": 0.99,
+    "limit": 1.5
+   }
+  }
+ }
+]
