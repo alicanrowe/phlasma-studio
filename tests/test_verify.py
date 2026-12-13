@@ -610,9 +610,9 @@ def test_shaft_bearing_generator_matches_hand_calculations(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
     s = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
-    # larger reaction 800 x 0.6 = 480 N; 6000 (C 5050 N) gives (5050/480)^3 x 1e6 / (60 x 1500) = 12.9 kh, 6001 (5600) 17.8 kh, both under 20 kh; 6002 (6150) 23.4 kh passes
+    # larger reaction 800 x 0.6 = 480 N; 6000 (C 5050 N) gives (5050/480)^3 x 1e6 / (60 x 1500) = 12.9 kh, 6001 (5600) 17.8 kh, both under 20 kh; 6002 uses the lower SKF rating 5850 (NSK 6150): 20.1 kh, still passes
     assert s["bearing"] == "6002" and s["reactions_n"] == [480.0, 320.0]
-    assert s["L10h"] == pytest.approx((6150 / 480.0) ** 3 * 1e6 / (60 * 1500), rel=1e-9)
+    assert s["L10h"] == pytest.approx((5850 / 480.0) ** 3 * 1e6 / (60 * 1500), rel=1e-9)
     # M = F a (1 - a) L = 800 x 0.24 x 120 = 23040 N mm on a 15 mm rod: 32 M / (pi d^3) = 69.5 MPa
     assert s["bending_stress_mpa"] == pytest.approx(32 * 23040 / (math.pi * 15 ** 3), rel=1e-9)
     assert s["shear_stress_mpa"] == pytest.approx(16 * 4000 / (math.pi * 15 ** 3), rel=1e-9)
@@ -818,3 +818,10 @@ def test_screw_jack_never_returns_non_locking_screw(tmp_path):
     for sp in (0.5, 60):
         r = run_case("screw_jack", {"name": "j", "end_condition": "fixed_free", "load_n": 20, "stroke_mm": 1500, "speed_mm_s": sp})
         assert r[0] in ("verified", "refused"), r
+
+
+def test_bearing_rating_band_uses_the_lower_maker_value():
+    from phlasma.cad import shaft_bearing as SB
+    assert SB.design_cr("6000") == 4750.0 and SB.design_cr("6004") == 9950.0
+    assert SB.design_cr("6001") == SB.BEARINGS["6001"]["Cr"]      # no SKF value read, NSK alone
+    assert all(SB.design_cr(n) <= SB.BEARINGS[n]["Cr"] for n in SB.BEARINGS)

@@ -25,6 +25,15 @@ BEARINGS = {
     "6004": {"d": 20, "D": 42, "B": 12, "Cr": 10300.0, "C0r": 5000.0, "n_grease": 20000},
 }
 
+# SKF basic dynamic ratings for the same designations, kN -> N, only those read from a source on 13 Dec 2026 (SKF 6002 and 6004 specification sheets, 6000 from a distributor listing of the standard open type; the W 6000 variant lists 3.97 kN). 6001 and 6003 were not found, so they carry the NSK value alone.
+SKF_CR = {"6000": 4750.0, "6002": 5850.0, "6004": 9950.0}
+
+
+def design_cr(name):
+    """dynamic rating used for life: the lower of the NSK and (where read) SKF values, so a pick does not depend on which maker's catalogue is believed."""
+    b = BEARINGS[name]
+    return min(b["Cr"], SKF_CR.get(name, b["Cr"]))
+
 
 def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
     """smallest bearing that meets the life and speed AND (if `shaft_ok(d)` is given) whose bore makes a shaft that passes its own static and fatigue rows: the first version took the first bearing that met the life, and 71 of 162 swept cases returned a shaft that failed its record."""
@@ -33,7 +42,7 @@ def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
     for name, b in BEARINGS.items():
         if b["d"] < min_bore or rpm > b["n_grease"]:
             continue
-        r = LC.bearing_life({"name": name, "kind": "ball", "C_n": b["Cr"], "Fr_n": Rmax, "rpm": rpm, "required_h": life_h})
+        r = LC.bearing_life({"name": name, "kind": "ball", "C_n": design_cr(name), "Fr_n": Rmax, "rpm": rpm, "required_h": life_h})
         if not r["pass"]:
             continue
         life_met = True
@@ -113,7 +122,7 @@ def shaft_bearing(job, out, log, **opts):
     shaft_desc = f"stepped shaft, body {Db:g} mm" if Db is not None else f"plain rod of the bearing bore {d:g} mm"
     man = {"name": req.get("name", "shaft_bearing"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {
-               "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": b["Cr"], "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
+               "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": design_cr(name), "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
                "fatigue": fatigue_specs(d),
                "formulas": [
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
