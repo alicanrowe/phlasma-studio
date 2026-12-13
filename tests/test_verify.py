@@ -622,3 +622,33 @@ def test_shaft_bearing_generator_matches_hand_calculations(tmp_path):
     (tmp_path / "j2.json").write_text(json.dumps(job))
     r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o2"), "cad", "shaft_bearing", str(tmp_path / "j2.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
     assert "no listed bearing" in (r.stdout + r.stderr)
+
+
+def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_path):
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    import subprocess
+    import sys
+    from phlasma.cad.pressure_vessel import lame, cap_stress
+    job = {"name": "pv", "pressure_mpa": 3.0, "inner_diameter_mm": 60, "length_mm": 150, "material": "6061_T6"}
+    (tmp_path / "j.json").write_text(json.dumps(job))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "pressure_vessel", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
+    s = json.load(open(tmp_path / "o" / "pressure_vessel.json"))
+    # Lame by hand at p 3 MPa, ri 30, wall t: hoop = p (ro^2 + ri^2) / (ro^2 - ri^2), axial = p ri^2 / (ro^2 - ri^2)
+    t = s["wall_mm"]
+    ro = 30 + t
+    assert s["stresses_mpa"]["hoop"] == pytest.approx(3.0 * (ro ** 2 + 900) / (ro ** 2 - 900), rel=1e-9)
+    assert s["stresses_mpa"]["axial"] == pytest.approx(3.0 * 900 / (ro ** 2 - 900), rel=1e-9)
+    # thin-wall check: hoop is within 5 % of p ri / t + p/2 for a thin tube; here the von Mises fits yield / 2 = 138 MPa and the next thinner step would not
+    assert s["stresses_mpa"]["von_mises"] <= 138.0 and (t == 2.0 or lame(3.0, 30, 30 + t - 0.5)[3] > 138.0)
+    # the cap: 3 (3 + 0.33) p a^2 / (8 t^2) with a = 30
+    assert s["cap_stress_mpa"] == pytest.approx(3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2), rel=1e-9)
+    assert cap_stress(3.0, 30, s["cap_thickness_mm"] - 1, 0.33) > 138.0
+    assert s["end_force_n"] == pytest.approx(3.0 * math.pi * 900, rel=1e-9)
+    assert s["verified"] is True and (tmp_path / "o" / "tube.step").exists()
+    # a pressure no wall can hold fails loudly
+    job["pressure_mpa"] = 5000.0
+    (tmp_path / "j2.json").write_text(json.dumps(job))
+    r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o2"), "cad", "pressure_vessel", str(tmp_path / "j2.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    assert "no wall" in (r.stdout + r.stderr)
