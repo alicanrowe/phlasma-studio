@@ -677,3 +677,29 @@ def test_screw_jack_matches_hand_calculation_and_fails_loudly(tmp_path):
     assert s["buckling_load_n"] == pytest.approx(Pcr, rel=1e-9)
     assert s["motor_torque_nm"] >= 1.5 * T
     assert run({"name": "jack", "load_n": 2000, "stroke_mm": 200, "speed_mm_s": 5}).returncode != 0
+
+
+def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
+    import subprocess, sys
+    from phlasma.cad import spring as SP
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root}
+
+    def run(req):
+        (tmp_path / "j.json").write_text(json.dumps(req))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "spring", str(tmp_path / "j.json")],
+                              cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    r = run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "min_id_mm": 8})
+    assert r.returncode == 0, r.stdout[-400:]
+    s = json.load(open(tmp_path / "o" / "spring.json"))
+    d, D, Na = s["wire_mm"], s["mean_diameter_mm"], s["active_coils"]
+    assert s["verified"]
+    assert s["rate_n_per_mm"] == pytest.approx(81700 * d ** 4 / (8 * D ** 3 * Na), rel=1e-9)
+    assert s["solid_length_mm"] == pytest.approx((Na + 2) * d)
+    assert s["free_length_mm"] == pytest.approx(s["solid_length_mm"] + 1.15 * 15)
+    C = D / d
+    assert s["shear_solid_mpa"] == pytest.approx((1 + 0.5 / C) * 8 * s["force_at_solid_n"] * D / (math.pi * d ** 3), rel=1e-9)
+    assert D + d <= 20 and D - d >= 8
+    # the fit is inside the ASTM A228 bands read from the standard's preview
+    assert 2150 <= SP.sut(1.0) <= 2400 and 1950 <= SP.sut(2.0) <= 2200
+    assert run({"name": "s", "force_n": 400, "deflection_mm": 15, "max_od_mm": 12}).returncode != 0
