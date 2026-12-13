@@ -782,16 +782,26 @@ def test_shaft_key_matches_hand_calculation_and_refuses_when_nothing_fits(tmp_pa
 
 def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_its_record(tmp_path):
     import subprocess, sys
-    from phlasma.cad.stress_concentration import kt_shoulder_bending
+    from phlasma.cad.stress_concentration import kt_shoulder_bending, kt_shoulder_bending_band, kt_shoulder_torsion
     # D/d 1.5, r/d 0.15: h/r = 1.6667, sqrt 1.29099, 2h/D = 1/3 (hand arithmetic from the published coefficients)
     s = math.sqrt(5 / 3)
     c = (0.927 + 1.149 * s - 0.086 * 5 / 3, 0.015 - 3.281 * s + 0.837 * 5 / 3, 0.847 + 1.716 * s - 0.506 * 5 / 3, -0.790 + 0.417 * s - 0.246 * 5 / 3)
     x = 1 / 3
-    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(c[0] + c[1] * x + c[2] * x ** 2 + c[3] * x ** 3, rel=1e-12)
-    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(1.547, abs=0.001)
-    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(0.93232 * 0.15 ** -0.25759, rel=0.03)    # independent recalled fit, within 3 %
+    lo, hi = kt_shoulder_bending_band(15, 10, 1.5)
+    assert lo == pytest.approx(c[0] + c[1] * x + c[2] * x ** 2 + c[3] * x ** 3, rel=1e-12) and lo == pytest.approx(1.547, abs=0.001)
+    # second published coefficient set (amesweb.info / Pilkey), same arithmetic by hand
+    d_ = ((0.947, 1.206, -0.131), (0.022, -3.405, 0.915), (0.869, 1.777, -0.555), (-0.810, 0.422, -0.260))
+    cb = [a + b * s + cc * 5 / 3 for a, b, cc in d_]
+    assert hi == pytest.approx(cb[0] + cb[1] * x + cb[2] * x ** 2 + cb[3] * x ** 3, rel=1e-12) and hi == pytest.approx(1.559, abs=0.001)
+    assert kt_shoulder_bending(15, 10, 1.5) == hi and hi / lo < 1.01          # the two sources agree within 1 %
+    assert lo == pytest.approx(0.93232 * 0.15 ** -0.25759, rel=0.03)         # independent recalled fit, within 3 %
+    t_ = ((0.905, 0.783, -0.075), (-0.437, -1.969, 0.553), (1.557, 1.073, -0.578), (-1.061, 0.171, 0.086))
+    ct = [a + b * s + cc * 5 / 3 for a, b, cc in t_]
+    assert kt_shoulder_torsion(15, 10, 1.5) == pytest.approx(ct[0] + ct[1] * x + ct[2] * x ** 2 + ct[3] * x ** 3, rel=1e-12) and kt_shoulder_torsion(15, 10, 1.5) == pytest.approx(1.299, abs=0.001)
     with pytest.raises(ValueError):
         kt_shoulder_bending(15, 10, 1.0)                  # h/r = 2.5
+    with pytest.raises(ValueError):
+        kt_shoulder_torsion(15, 10, 0.5)                  # h/r = 5
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     (tmp_path / "j.json").write_text(json.dumps({"name": "st", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4,
                                                  "min_bore_mm": 10, "body_diameter_mm": 25, "fillet_radius_mm": 2}))

@@ -6,7 +6,7 @@ ISO 281 basic life is at least required at the larger reaction (both ends get th
 sigma = 32 M / (pi d^3), tau = 16 T / (pi d^3), static distortion-energy factor Sy / sqrt(sigma^2 + 3 tau^2) and a fully reversed rotating-bending fatigue factor (Shigley ch. 6
 Marin Se, Goodman, with the steady torque as a von Mises mean stress); (4) a verify manifest with a bearing stage, a fatigue stage and the static rows, run, sealed and written with explain.md;
 (5) STEP files of the shaft and a housing block with the two bearing bores.
-Optional stepped shaft: body_diameter_mm (at the load), fillet_radius_mm and shoulder_offset_mm (default 10, from the bearing centre): the seat at the bearing bore is checked at the fillet with the Roark/Pilkey Kt (stress_concentration.py, h/r 0.25 to 2.0 only, q = 1 so no notch-sensitivity credit); outside the fit's range the pick skips that bore.
+Optional stepped shaft: body_diameter_mm (at the load), fillet_radius_mm and shoulder_offset_mm (default 10, from the bearing centre): the seat at the bearing bore is checked at the fillet with the Roark/Pilkey Kt on the bending amplitude (the larger of two published coefficient sets) and the torsion Kt on the steady shear (one source) (stress_concentration.py, h/r 0.25 to 2.0 only, q = 1 so no notch-sensitivity credit); outside the fit's range the pick skips that bore.
 Limits: bearing life is basic life only (no a_ISO), shaft stress has no keyway, shoulder or fillet stress concentration, the shaft is one diameter, bearing fits and preload
 are not modelled, axial load is not handled, the housing is a plain block, nothing is built or tested."""
 import json
@@ -82,13 +82,14 @@ def shaft_bearing(job, out, log, **opts):
         specs = [{"name": "shaft at the load point, rotating bending", "material": mat, "diameter_mm": body, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
                   "loads": [{"name": "one revolution", "max_n": sa_ + sm_, "min_n": sm_ - sa_, "cycles": cycles}]}]
         if Db is not None:
-            from .stress_concentration import kt_shoulder_bending
-            kt = kt_shoulder_bending(Db, dd, rf)
+            from .stress_concentration import kt_shoulder_bending, kt_shoulder_torsion
+            ktb = kt_shoulder_bending(Db, dd, rf)
+            ktt = kt_shoulder_torsion(Db, dd, rf)
             Mf = Rmax_ * xs                                                          # N mm at the shoulder
-            saf, tauf = 32 * Mf / (math.pi * dd ** 3), 16 * T * 1000.0 / (math.pi * dd ** 3)
+            saf, tauf = ktb * 32 * Mf / (math.pi * dd ** 3), ktt * 16 * T * 1000.0 / (math.pi * dd ** 3)
             smf = math.sqrt(3.0) * tauf
-            specs.append({"name": f"shaft seat at the shoulder fillet, Kt {kt:.2f}", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
-                          "kt": kt, "q": 1.0, "loads": [{"name": "one revolution", "max_n": saf + smf, "min_n": smf - saf, "cycles": cycles}]})
+            specs.append({"name": f"shaft seat at the shoulder fillet, Kt bending {ktb:.2f}, torsion {ktt:.2f}", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+                          "loads": [{"name": "one revolution", "max_n": saf + smf, "min_n": smf - saf, "cycles": cycles}]})
         return specs
 
     def shaft_ok(dd):
