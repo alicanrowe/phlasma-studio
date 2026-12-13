@@ -51,7 +51,7 @@ Open `verify/explain.md` first. Anything marked recorded was not re-run; anythin
 
 ## 5. Change a requirement and look again
 
-Raise the force to 3000 N and run again: the screw becomes M8 and the frame gets heavier. Ask for something that cannot be done (for example 20000 N in a 20 mm throat) and the generator stops with a message naming the check that failed; it never returns a part that fails its own record.
+Raise the force to 3000 N and run again: the generator now picks an M8 (M6 passes proof but its fatigue factor over 20,000 tightenings is 1.49 against 1.5; an earlier version picked the M6 and the run failed its own record, which is why the pick now also tests fatigue) and the frame mass rises from 0.26 to 0.38 kg. Ask for something that cannot be done, for example 20,000 N from 5 N m, and the generator stops with `no M6-M12 screw makes 20000.0 N from 5.0 N m and survives the hand overload at 1.5x proof`; it does not return a part.
 
 ## 6. Re-check by hand
 

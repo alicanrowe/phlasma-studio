@@ -26,12 +26,18 @@ K_TORQUE = 0.2            # Shigley 10th ed. Table 8-15, "non-plated, black fini
 SP_88 = 600.0             # MPa proof strength, ISO 898-1 class 8.8
 
 
-def pick_screw(force_n, torque_nm, proof_factor=1.5):
+def pick_screw(force_n, torque_nm, proof_factor=1.5, fatigue_force_n=None, fatigue_factor=1.5):
     """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, and (b) whose proof load is >= proof_factor x the force the hand could make."""
     T = torque_nm * 1000.0
     for name, d, pitch, At in ISO_COARSE:
         f_hand = T / (K_TORQUE * d)
         if f_hand >= force_n and SP_88 * At >= proof_factor * f_hand:
+            if fatigue_force_n:          # the fatigue stage would fail a screw the proof test accepts (3000 N on M6 gave Goodman 1.49): skip it here instead
+                from .lifecycle import safety_factor
+                from .materials import MATERIALS
+                half = fatigue_force_n / 2.0 / At
+                if safety_factor("goodman", half, half, 129.0, MATERIALS["8.8_steel"]["sut"]) < fatigue_factor:
+                    continue
             return {"name": name, "d": d, "pitch": pitch, "At": At, "f_hand_n": f_hand, "proof_n": SP_88 * At}
     raise BadJob(f"clamp: no M6-M12 screw makes {force_n} N from {torque_nm} N m and survives the hand overload at {proof_factor}x proof")
 
@@ -138,7 +144,7 @@ def clamp(job, out, log, **opts):
     for k in ("opening_mm", "throat_mm", "force_n", "hand_torque_nm"):
         if k not in req:
             raise BadJob(f"clamp: requirements need {k!r}")
-    screw = pick_screw(float(req["force_n"]), float(req["hand_torque_nm"]))
+    screw = pick_screw(float(req["force_n"]), float(req["hand_torque_nm"]), fatigue_force_n=float(req["force_n"]))
     log("screw", **screw)
     design, man, study, s1, L = build_jobs(req, screw)
     dp, mp = (os.path.join(out, man["design"]), os.path.join(out, study["manifest"]))

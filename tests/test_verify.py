@@ -703,3 +703,10 @@ def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
     # the fit is inside the ASTM A228 bands read from the standard's preview
     assert 2150 <= SP.sut(1.0) <= 2400 and 1950 <= SP.sut(2.0) <= 2200
     assert run({"name": "s", "force_n": 400, "deflection_mm": 15, "max_od_mm": 12}).returncode != 0
+
+
+def test_clamp_pick_screw_skips_a_screw_that_fails_fatigue():
+    from phlasma.cad import clamp as CL
+    assert CL.pick_screw(3000, 5)["name"] == "M6"                              # proof alone accepts M6 (Goodman 1.49 on 0 to 3000 N)
+    assert CL.pick_screw(3000, 5, fatigue_force_n=3000)["name"] == "M8"
+    assert CL.pick_screw(2000, 5, fatigue_force_n=2000)["name"] == "M6"        # 2.23 by hand, unchanged
