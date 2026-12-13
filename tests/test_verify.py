@@ -846,3 +846,16 @@ def test_bearing_rating_band_uses_the_lower_maker_value():
     assert SB.design_cr("6000") == 4750.0 and SB.design_cr("6004") == 9950.0
     assert SB.design_cr("6001") == SB.BEARINGS["6001"]["Cr"]      # no SKF value read, NSK alone
     assert all(SB.design_cr(n) <= SB.BEARINGS[n]["Cr"] for n in SB.BEARINGS)
+
+
+def test_noda_comparison_script_reproduces_the_quoted_ranges():
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import kt_noda_compare as K
+    from phlasma.cad import stress_concentration as S
+    b = K.compare(S.NODA_KT, lambda D, d, r: S.kt_shoulder_bending_band(D, d, r)[1])
+    t = K.compare(S.NODA_KT_TORSION, S.kt_shoulder_torsion_handbook)
+    assert len(b) == 52 and len(t) == 34
+    assert b[0][0] == pytest.approx(-5.1, abs=0.05) and b[-1][0] == pytest.approx(12.6, abs=0.05)
+    assert t[0][0] == pytest.approx(-4.1, abs=0.05) and t[-1][0] == pytest.approx(1.7, abs=0.05)
