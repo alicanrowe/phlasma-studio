@@ -54,6 +54,23 @@ def _frame_features(h_hole_depth="$a"):
                                         {"id": "tap", "type": "hole", "sketch": "s2", "circles": ["k"], "depth": h_hole_depth}]}, s1, L
 
 
+def _handle_rows(req):
+    """optional T handle: with `hand_force_n` (the force the user's hand puts at the bar's end, a requirement, no default) the bar's lever arm is Th / F_hand and it must not
+    yield in bending at the screw under the hand-torque load. The bar is taken as a plain rod of the screw's diameter in 1018 cold drawn; it is not drawn or built."""
+    if not req.get("hand_force_n"):
+        return []
+    from .materials import MATERIALS
+    Fh = float(req["hand_force_n"])
+    sy = MATERIALS["1018_cold_drawn"]["sy"]
+    rows = []
+    if req.get("max_handle_mm"):
+        rows.append({"name": "handle bar length for the hand force", "expr": f"Th / {Fh}", "limit": float(req["max_handle_mm"]), "op": "<=", "unit": "mm",
+                     "source": f"lever arm = hand torque / hand force ({Fh:g} N, a requirement of the user, no published default used) against the longest bar the user allows"})
+    rows.append({"name": "handle bar bending at the screw", "expr": f"{sy} * pi * d ** 3 / 32 / Th", "limit": 1.5, "op": ">=", "unit": "x",
+             "source": "round bar of the screw diameter d, bending moment = hand torque, section modulus pi d^3 / 32, 1018 cold drawn yield (materials.py); factor 1.5 chosen"})
+    return rows
+
+
 def build_jobs(req, screw):
     """-> (design json, verify manifest, study json) for the requirements and the chosen screw"""
     from . import fits as FI
@@ -102,6 +119,7 @@ def build_jobs(req, screw):
                  "source": "shear area about 0.5 pi d L_e over the arm thickness; shear yield 0.577 Sy (distortion energy; Shigley ch. 5)"},
                 {"name": "wall beside the screw hole", "expr": "(t - d) / 2", "limit": "0.5 * d", "op": ">=", "unit": "mm", "source": "stated design rule of thumb (boss wall at least half the screw diameter), not a standard"},
                 {"name": "arm wide enough to cut from plate", "expr": "a", "limit": "t", "op": ">=", "unit": "mm", "source": "waterjet and laser rule used by the sketch verb: no web narrower than the plate thickness"},
+                *_handle_rows(req),
                 {"name": "screw reaches the full opening", "expr": "L - a", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: rod length less the arm it passes through"}]},
         "requirements": []}
     study = {"manifest": man["name"] + ".verify.json", "free": {"a": [a_lo, a_hi], "t": [t_lo, t_hi]}, "margin_floor": 1.0, "seed": int(req.get("seed", 0)),
