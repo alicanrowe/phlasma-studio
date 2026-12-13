@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 GRIDS = {
     "screw_jack": ({"name": "j", "end_condition": "pinned"}, {"load_n": [100, 500, 1000, 3000], "stroke_mm": [50, 150, 400], "speed_mm_s": [1, 5, 20]}),
+    "spur_gear": ({"name": "g", "ratio": 3.0, "pinion_rpm": 600}, {"torque_nm": [0.5, 5, 40, 200], "pinion_rpm": [60, 600, 3000], "ratio": [1.0, 3.0, 5.0]}),
     "spring": ({"name": "s"}, {"force_n": [2, 10, 40, 150, 500], "deflection_mm": [5, 15, 40], "max_od_mm": [12, 25, 50]}),
     "shaft_bearing": ({"name": "sb", "min_bore_mm": 10}, {"radial_load_n": [100, 800, 3000], "span_mm": [60, 120, 250], "rpm": [100, 1500, 6000], "required_life_h": [5000, 20000], "torque_nm": [0, 4, 30]}),
     "clamp": ({"name": "c"}, {"opening_mm": [40, 80], "throat_mm": [40, 60], "force_n": [500, 3000, 8000], "hand_torque_nm": [3, 5, 10]}),

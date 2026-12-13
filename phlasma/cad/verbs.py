@@ -955,6 +955,7 @@ from .explain import explain as _explain
 from .optimize import optimize as _optimize, free_search as _free_search
 from .clamp import clamp as _clamp
 from .screw_jack import screw_jack as _screw_jack
+from .spur_gear import spur_gear as _spur_gear
 from .spring import spring as _spring
 from .shaft_key import shaft_key as _shaft_key
 from .pressure_vessel import pressure_vessel as _pressure_vessel
@@ -966,5 +967,5 @@ from .what_if import what_if as _what_if
 from .lasercut import cut_nest as _cut_nest
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
 
-VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack,
+VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack, "spur_gear": _spur_gear,
     "spring": _spring, "shaft_key": _shaft_key, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

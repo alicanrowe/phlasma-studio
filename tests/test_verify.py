@@ -840,3 +840,29 @@ def test_bearing_rating_band_uses_the_lower_maker_value():
     assert SB.design_cr("6000") == 4750.0 and SB.design_cr("6004") == 9950.0
     assert SB.design_cr("6001") == SB.BEARINGS["6001"]["Cr"]      # no SKF value read, NSK alone
     assert all(SB.design_cr(n) <= SB.BEARINGS[n]["Cr"] for n in SB.BEARINGS)
+
+
+def test_spur_gear_matches_shigley_example_14_1_and_refuses_an_impossible_load(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.spur_gear import bending_stress, lewis_y
+    # Shigley example 14-1 as worked in the lecture set: P 8 (m 3.175 mm), F 38.1, 16 teeth, Y 0.296, 1200 rpm, milled profile, AISI 1020 Sy 207 MPa, factor 3 -> Wt 1620 N, 6.93 hp
+    assert lewis_y(16) == 0.296 and lewis_y(25) == pytest.approx(0.3415, abs=1e-9)
+    m, F, N, n = 25.4 / 8, 38.1, 16, 1200
+    V = math.pi * m * N / 1000 * n / 60
+    assert V == pytest.approx(3.19, abs=0.02) and (6.1 + V) / 6.1 == pytest.approx(1.525, abs=0.01)
+    wt = (207 / 3) * F * m * 0.296 / ((6.1 + V) / 6.1)
+    assert wt == pytest.approx(1620, rel=0.01) and wt * V / 1000 / 0.746 == pytest.approx(6.93, rel=0.02)     # N x m/s = W, hp = W / 746
+    assert bending_stress(wt, F, m, 0.296, V, 6.1) == pytest.approx(207 / 3, rel=1e-9)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def run(job, name):
+        (tmp_path / (name + ".json")).write_text(json.dumps(job))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / name), "cad", "spur_gear", str(tmp_path / (name + ".json"))], cwd=str(tmp_path),
+                              env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    r = run({"name": "g", "torque_nm": 20, "pinion_rpm": 600, "ratio": 3.0}, "ok")
+    assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
+    s = json.load(open(tmp_path / "ok" / "spur_gear.json"))
+    assert s["verified"] and s["gear_teeth"] / s["pinion_teeth"] == pytest.approx(3.0, rel=0.03) and max(s["bending_stress_mpa"]) <= s["allowable_mpa"]
+    assert 3 * math.pi * s["module_mm"] <= s["face_width_mm"] <= 5 * math.pi * s["module_mm"]
+    r = run({"name": "g", "torque_nm": 5e6, "pinion_rpm": 600, "ratio": 3.0}, "bad")
+    assert "no module" in (r.stdout + r.stderr)
