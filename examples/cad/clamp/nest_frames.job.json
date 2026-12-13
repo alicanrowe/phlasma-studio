@@ -1,0 +1,2 @@
+{"sheet": {"w_mm": 300, "h_mm": 250, "grain": null, "margin_mm": 5.0}, "kerf_mm": 0.2, "gap_mm": 3.0,
+ "parts": [{"name": "clamp_frame", "qty": 4, "dxf": "cut/profile.dxf", "grain": "free"}]}

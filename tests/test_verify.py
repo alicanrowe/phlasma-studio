@@ -694,11 +694,32 @@ def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
     s = json.load(open(tmp_path / "o" / "spring.json"))
     d, D, Na = s["wire_mm"], s["mean_diameter_mm"], s["active_coils"]
     assert s["verified"]
-    assert s["rate_n_per_mm"] == pytest.approx(81700 * d ** 4 / (8 * D ** 3 * Na), rel=1e-9)
+    assert s["rate_n_per_mm"] == pytest.approx(76850 * d ** 4 / (8 * D ** 3 * Na), rel=1e-9)     # middle of the 72 / 81.7 GPa band
+    lo, hi = s["rate_band_n_per_mm"]
+    assert lo == pytest.approx(72000 * d ** 4 / (8 * D ** 3 * Na), rel=1e-9) and hi == pytest.approx(81700 * d ** 4 / (8 * D ** 3 * Na), rel=1e-9)
+    assert 0.9 <= lo * 15 / 40 and hi * 15 / 40 <= 1.1
     assert s["solid_length_mm"] == pytest.approx((Na + 2) * d)
     assert s["free_length_mm"] == pytest.approx(s["solid_length_mm"] + 1.15 * 15)
     C = D / d
     assert s["shear_solid_mpa"] == pytest.approx((1 + 0.5 / C) * 8 * s["force_at_solid_n"] * D / (math.pi * d ** 3), rel=1e-9)
+    # a tolerance tighter than the band (+-6 %) refuses instead of picking
+    assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "rate_tolerance": 0.03}).returncode != 0
+    # the same job with a measured modulus passes inside the tight tolerance
+    assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "rate_tolerance": 0.03, "g_gpa": 79.0}).returncode == 0
+    # fatigue: Gerber on Zimmerli unpeened, recomputed by hand
+    assert run({"name": "s", "force_n": 40, "min_force_n": 10, "deflection_mm": 15, "max_od_mm": 20, "min_id_mm": 8, "cycles": 1e7}).returncode == 0
+    f = json.load(open(tmp_path / "o" / "spring.json"))
+    d2, D2 = f["wire_mm"], f["mean_diameter_mm"]
+    C2 = D2 / d2
+    Kb = (4 * C2 + 2) / (4 * C2 - 3)
+    ssu = 0.67 * SP.sut(d2)
+    sse = 241.0 / (1 - (379.0 / ssu) ** 2)
+    ta = Kb * 8 * 15 * D2 / (math.pi * d2 ** 3) * 1.0
+    tm = Kb * 8 * 25 * D2 / (math.pi * d2 ** 3)
+    ta, tm = ta * (81.7 / 76.85), tm * (81.7 / 76.85)
+    n = 0.5 * (ssu / tm) ** 2 * (ta / sse) * (-1 + math.sqrt(1 + (2 * tm * sse / (ssu * ta)) ** 2))
+    assert n >= 1.5 and f["verified"]
+    assert SP.fatigue_n({"d": d2, "D": D2, "Kb": Kb}, 40, 10, 81.7 / 76.85) == pytest.approx(n, rel=1e-9)
     assert D + d <= 20 and D - d >= 8
     # the fit is inside the ASTM A228 bands read from the standard's preview
     assert 2150 <= SP.sut(1.0) <= 2400 and 1950 <= SP.sut(2.0) <= 2200
@@ -710,3 +731,21 @@ def test_clamp_pick_screw_skips_a_screw_that_fails_fatigue():
     assert CL.pick_screw(3000, 5)["name"] == "M6"                              # proof alone accepts M6 (Goodman 1.49 on 0 to 3000 N)
     assert CL.pick_screw(3000, 5, fatigue_force_n=3000)["name"] == "M8"
     assert CL.pick_screw(2000, 5, fatigue_force_n=2000)["name"] == "M6"        # 2.23 by hand, unchanged
+
+
+def test_shaft_bearing_never_returns_a_part_that_fails_its_own_record(tmp_path):
+    """found by tools/sweep_generators.py: 71 of 162 swept cases picked the first bearing that met the life and returned a shaft that failed static or fatigue rows."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root}
+    n_ok = n_refused = 0
+    for load, span, tq in ((100, 60, 30), (800, 120, 30), (3000, 250, 4)):          # each failed its record before the fix
+        (tmp_path / "j.json").write_text(json.dumps({"name": "sb", "radial_load_n": load, "span_mm": span, "rpm": 1500, "required_life_h": 5000, "torque_nm": tq, "min_bore_mm": 10}))
+        r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            assert "bad_job" in r.stdout + r.stderr
+            n_refused += 1
+        else:
+            assert json.load(open(tmp_path / "o" / "shaft_bearing.json"))["verified"]
+            n_ok += 1
+    assert n_ok + n_refused == 3

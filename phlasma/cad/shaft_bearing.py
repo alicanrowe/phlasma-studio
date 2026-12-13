@@ -25,14 +25,21 @@ BEARINGS = {
 }
 
 
-def pick_bearing(Rmax, rpm, life_h, min_bore):
+def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
+    """smallest bearing that meets the life and speed AND (if `shaft_ok(d)` is given) whose bore makes a shaft that passes its own static and fatigue rows: the first version took the first bearing that met the life, and 71 of 162 swept cases returned a shaft that failed its record."""
     from . import lifecycle as LC
+    life_met = False
     for name, b in BEARINGS.items():
         if b["d"] < min_bore or rpm > b["n_grease"]:
             continue
         r = LC.bearing_life({"name": name, "kind": "ball", "C_n": b["Cr"], "Fr_n": Rmax, "rpm": rpm, "required_h": life_h})
-        if r["pass"]:
+        if not r["pass"]:
+            continue
+        life_met = True
+        if shaft_ok is None or shaft_ok(float(b["d"])):
             return name, r
+    if life_met:
+        raise BadJob(f"shaft_bearing: a bearing meets {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm, but no shaft the size of a listed bore (10 to 20 mm) passes static yield and fatigue; a stepped shaft or a larger bearing is needed")
     raise BadJob(f"shaft_bearing: no listed bearing (NSK 6000 to 6004) gives {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm")
 
 
@@ -55,7 +62,17 @@ def shaft_bearing(job, out, log, **opts):
     T = float(req.get("torque_nm", 0.0))
     mat = req.get("shaft_material", "1018_cold_drawn")
     R1, R2 = F * (1 - a), F * a
-    name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)))
+    from . import lifecycle as LC
+    m0 = MAT.MATERIALS[mat]
+
+    def shaft_ok(dd):
+        _, sb_, tau_ = shaft_stress(F, a, L, T, dd)
+        if m0["sy"] / math.sqrt(sb_ ** 2 + 3 * tau_ ** 2) < 1.5:
+            return False
+        sa_, sm_ = sb_, math.sqrt(3.0) * tau_
+        return LC.fatigue_check({"name": "x", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+                                 "loads": [{"name": "rev", "max_n": sa_ + sm_, "min_n": sm_ - sa_, "cycles": rpm * 60.0 * life}]})["pass"]
+    name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)), shaft_ok)
     b = BEARINGS[name]
     d = float(b["d"])
     M, sb, tau = shaft_stress(F, a, L, T, d)
