@@ -793,7 +793,15 @@ def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_it
     d_ = ((0.947, 1.206, -0.131), (0.022, -3.405, 0.915), (0.869, 1.777, -0.555), (-0.810, 0.422, -0.260))
     cb = [a + b * s + cc * 5 / 3 for a, b, cc in d_]
     assert hi == pytest.approx(cb[0] + cb[1] * x + cb[2] * x ** 2 + cb[3] * x ** 3, rel=1e-12) and hi == pytest.approx(1.559, abs=0.001)
-    assert kt_shoulder_bending(15, 10, 1.5) == hi and hi / lo < 1.01          # the two sources agree within 1 %
+    assert kt_shoulder_bending_band(15, 10, 1.5) == (lo, hi) and hi / lo < 1.01          # the two handbook sets agree within 1 %
+    from phlasma.cad.stress_concentration import kt_shoulder_bending_noda
+    # Noda Table 4 grid points are reproduced exactly: D 1, d 0.7 (2h/D 0.3), r 0.05 (2r/D 0.1) -> 2.067; r 0.1 (0.2) -> 1.632
+    assert kt_shoulder_bending_noda(1.0, 0.7, 0.05) == pytest.approx(2.067, abs=1e-4) and kt_shoulder_bending_noda(1.0, 0.7, 0.1) == pytest.approx(1.632, abs=1e-4)
+    # at D/d 1.5, r/d 0.15 the body force value (1.618) is 3.8 % above the handbook band top (1.559) and is the one used
+    assert kt_shoulder_bending_noda(15, 10, 1.5) == pytest.approx(1.618, abs=0.002) and kt_shoulder_bending(15, 10, 1.5) == kt_shoulder_bending_noda(15, 10, 1.5)
+    with pytest.raises(ValueError):
+        kt_shoulder_bending_noda(15, 10, 0.1)              # 2r/D = 0.013, outside the table
+
     assert lo == pytest.approx(0.93232 * 0.15 ** -0.25759, rel=0.03)         # independent recalled fit, within 3 %
     t_ = ((0.905, 0.783, -0.075), (-0.437, -1.969, 0.553), (1.557, 1.073, -0.578), (-1.061, 0.171, 0.086))
     ct = [a + b * s + cc * 5 / 3 for a, b, cc in t_]
@@ -802,9 +810,9 @@ def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_it
     hi_ = ((1.232, 0.832, -0.008), (-3.813, 0.968, -0.260), (7.423, -4.868, 0.869), (-3.839, 3.070, -0.600))
     s2, x2 = math.sqrt(2.5), 1 / 3
     c2 = [a + b * s2 + cc * 2.5 for a, b, cc in hi_]
-    assert kt_shoulder_bending(15, 10, 1.0) == pytest.approx(c2[0] + c2[1] * x2 + c2[2] * x2 ** 2 + c2[3] * x2 ** 3, rel=1e-12)
+    assert kt_shoulder_bending_band(15, 10, 1.0)[1] == pytest.approx(c2[0] + c2[1] * x2 + c2[2] * x2 ** 2 + c2[3] * x2 ** 3, rel=1e-12)
     # the two ranges meet at h/r = 2 within 1 percent (D 30, d 20, r 2.5 vs 2.4988)
-    assert kt_shoulder_bending(30, 20, 5 / 1.999) == pytest.approx(kt_shoulder_bending(30, 20, 5 / 2.001), rel=0.01)
+    assert kt_shoulder_bending_band(30, 20, 5 / 1.999)[1] == pytest.approx(kt_shoulder_bending_band(30, 20, 5 / 2.001)[1], rel=0.01)
     with pytest.raises(ValueError):
         kt_shoulder_bending(15, 10, 0.1)                  # h/r = 25
     with pytest.raises(ValueError):

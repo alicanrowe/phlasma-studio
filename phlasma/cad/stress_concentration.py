@@ -8,9 +8,18 @@ Coefficient sets (a, b, c) for C1..C4:
   TORSION    read from amesweb.info (the same book), valid 0.25 <= h/r <= 4.0; ONE source only, not cross-checked against a second.
 The two bending sets differ by up to 0.8 % in Kt at D/d 1.5, r/d 0.15 (1.547 and 1.559; a recalled Shigley power fit gives 1.519, constants unconfirmed), so the band is carried and the larger value is used.
   BENDING_B_HI  2.0 <= h/r <= 20.0, read from Roark's Formulas for Stress and Strain, chapter 6, Table 6-1 case II-2b (a PDF of the chapter, 13 Dec 2026; its low range row and the torsion row equal BENDING_B and TORSION above, so those two are now confirmed against Roark too, though Roark and Pilkey share one lineage, not independent measurements). One source for the high range; the two ranges agree at h/r = 2 to about 1 percent (tested).
-Caveat from search abstracts only (papers NOT read): a 2025 body-force-method paper and an ASME FEA study report handbook elastic Kt can under-estimate fillet-root stress in bending by up to about 21 percent, so these fits may be unconservative.
+  NODA      Noda, Takase, Monda, Int. J. Fatigue 19 (1997) 75-84, Table 4 (body force method, a numerical solution, not a handbook fit). Against it the handbook fits are up to 12.6 % LOW at sharp fillets (2r/D 0.03 to 0.05, h/r 2 to 13) and up to 5.1 % high at blunt ones, over the 52 geometries where both exist; kt_shoulder_bending takes the larger. A 2025 paper and an ASME FEA study report up to about 21 % under-estimate in bending; those two were NOT read.
 Not covered: h/r above 20 (bending) or 4 (torsion), axial load, grooves, keyways, press fits. Elastic Kt only: notch sensitivity is not applied here."""
 import math
+
+# Noda, Takase, Monda, Int. J. Fatigue 19 (1997) 75-84, Table 4: round bar under bending, body force method (read from the paper's PDF, 13 Dec 2026; the printed table was OCR-read and spot-checked for smooth trends).
+# Kt on the nominal stress 32 M / (pi d^3) of the SMALL diameter d; rows 2h/D = (D - d)/D, columns 2rho/D = 2 r / D.
+NODA_ETA = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+NODA_XI = (0.03, 0.05, 0.1, 0.2, 0.5, 1.0)
+NODA_KT = ((2.329, 2.008, 1.691, 1.469, 1.264, 1.177), (2.739, 2.304, 1.875, 1.576, 1.323, 1.193), (3.091, 2.549, 2.034, 1.644, 1.335, 1.189),
+           (3.163, 2.576, 2.067, 1.632, 1.307, 1.168), (3.081, 2.494, 2.001, 1.579, 1.270, 1.146), (2.902, 2.352, 1.891, 1.501, 1.227, 1.125),
+           (2.667, 2.182, 1.739, 1.418, 1.178, 1.105), (2.390, 1.981, 1.579, 1.324, 1.131, 1.082), (2.059, 1.729, 1.411, 1.225, 1.101, 1.057),
+           (1.624, 1.431, 1.229, 1.122, 1.053, 1.026))
 
 BENDING_A = ((0.927, 1.149, -0.086), (0.015, -3.281, 0.837), (0.847, 1.716, -0.506), (-0.790, 0.417, -0.246))
 BENDING_B_HI = ((1.232, 0.832, -0.008), (-3.813, 0.968, -0.260), (7.423, -4.868, 0.869), (-3.839, 3.070, -0.600))   # 2.0 <= h/r <= 20.0
@@ -42,9 +51,28 @@ def kt_shoulder_bending_band(D, d, r):
 
 
 def kt_shoulder_bending(D, d, r):
-    """the larger of the two sets (conservative)"""
-    return kt_shoulder_bending_band(D, d, r)[1]
+    """conservative: the larger of the handbook fits and, where the geometry lies inside its table, the Noda body force method value.
+    On the 52 geometries where both exist the handbook fit is below Noda by up to 12.6 % (sharp fillets, 2r/D 0.03 to 0.05) and above it by up to 5.1 % (blunt fillets)."""
+    hi = kt_shoulder_bending_band(D, d, r)[1]
+    try:
+        return max(hi, kt_shoulder_bending_noda(D, d, r))
+    except ValueError:
+        return hi
 
 
 def kt_shoulder_torsion(D, d, r):
     return _kt(TORSION, D, d, r, 0.25, 4.0)
+
+
+def kt_shoulder_bending_noda(D, d, r):
+    """Noda, Takase and Monda (1997) body force method values, cubic interpolation in (2h/D, ln 2rho/D) of their Table 4; raises ValueError outside 2h/D 0.05-0.9 and 2rho/D 0.03-1.0.
+    Interpolation uncertainty: leave-one-out on their own grid gives a mean error of about 2 % (worst 8 %), because the grid is coarse."""
+    if not (D > d > 0 and r > 0):
+        raise ValueError("need D > d > 0 and r > 0")
+    eta, xi = (D - d) / D, 2 * r / D
+    if not (NODA_ETA[0] <= eta <= NODA_ETA[-1] and NODA_XI[0] <= xi <= NODA_XI[-1]):
+        raise ValueError(f"2h/D = {eta:.3f}, 2r/D = {xi:.3f} is outside the Noda table (2h/D 0.05 to 0.9, 2r/D 0.03 to 1.0)")
+    import numpy as np
+    from scipy.interpolate import RegularGridInterpolator
+    f = RegularGridInterpolator((np.array(NODA_ETA), np.log(np.array(NODA_XI))), np.array(NODA_KT), method="cubic")
+    return float(f((eta, math.log(xi))))
