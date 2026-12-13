@@ -17,6 +17,7 @@ GRIDS = {
     "clamp": ({"name": "c"}, {"opening_mm": [40, 80], "throat_mm": [40, 60], "force_n": [500, 3000, 8000], "hand_torque_nm": [3, 5, 10]}),
     "stage": ({"name": "st", "resolution_mm": 0.01, "required_margin": 1.5}, {"x_travel_mm": [100, 300], "y_travel_mm": [100, 200], "payload_kg": [0.5, 2, 8], "max_speed_mm_s": [30, 100], "accel_mm_s2": [500, 2000], "process_force_n": [5, 30]}),
     "honing_guide": ("examples/cad/honing_guide/guide.req.json", {"blade_width_mm": [15, 25.4, 38], "blade_thickness_mm": [3, 6, 8], "setup_angle_deg": [25, 30, 35], "roller_radius_mm": [5, 6.35, 9]}),
+    "shaft_key": ({"name": "k", "hub_length_mm": 40}, {"shaft_diameter_mm": [8, 20, 35, 55], "torque_nm": [1, 20, 150, 800], "hub_length_mm": [20, 40, 80]}),
     "pressure_vessel": ({"name": "pv", "material": "6061_T6"}, {"pressure_mpa": [0.2, 1, 5, 20], "inner_diameter_mm": [20, 60, 200], "length_mm": [50, 150, 400]}),
 }
 

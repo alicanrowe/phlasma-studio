@@ -39,6 +39,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `schema` | `verbs.py` | describe what the cad module takes, for an agent discovering it |
 | `screw_jack` | `screw_jack.py` | Requirements in, a verified stepper-driven trapezoidal screw jack out. |
 | `shaft_bearing` | `shaft_bearing.py` | Requirements in, a verified rotating shaft on two deep groove ball bearings out. |
+| `shaft_key` | `shaft_key.py` | Requirements in, a verified parallel key joint out: shaft diameter, torque, hub length, materials -> key size and length, with shear and crushing rows. |
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
