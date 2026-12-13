@@ -432,7 +432,7 @@ class Sketch:
         rep = {"iterations": it, "residual": float(np.max(np.abs(r))) if r.size else 0.0, "unknowns": len(v0),
                "equations": int(r.size), "constraints": len(self.cons)}
         if not ok:
-            rep.update(status="no_solution", culprit=self._first_offender(v0),
+            rep.update(status="no_solution", culprit=self._first_offender(v0), conflict_set=self._conflict_set(v0),
                        why="no zero-residual sketch found from the drawn start; the constraints conflict, or the drawing "
                            "is too far from the intended shape (this solver is local)")
             return rep
@@ -469,6 +469,22 @@ class Sketch:
             if rk - prev < rows - prev_rows:
                 out.append(self.cons[k - 1][0])
             prev = rk
+        return out
+
+    def _conflict_set(self, v0, limit=80):
+        """constraints whose removal, one at a time, lets the rest solve from the drawn start: the members of the conflict. [] when no single removal helps (several independent conflicts)"""
+        if len(self.cons) > limit:
+            return []
+        out = []
+        for i in range(len(self.cons)):
+            keep = self.cons[:]
+            self.cons = keep[:i] + keep[i + 1:]
+            try:
+                v, r, _ = self._lm(v0.copy())
+                if r.size == 0 or float(np.max(np.abs(r))) < TOL:
+                    out.append(keep[i][0])
+            finally:
+                self.cons = keep
         return out
 
     def _first_offender(self, v0):
