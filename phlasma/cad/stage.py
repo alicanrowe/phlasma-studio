@@ -139,8 +139,19 @@ def stage(job, out, log, **opts):
     rails = {}
     for ax, carried in (("x", (m_x + payload) * 9.81 + Fp), ("y", (m_x + m_y + payload) * 9.81 + Fp)):
         P_blk = carried / 4.0
-        pick = next((k for k in ("MGN9C", "MGN9H", "MGN12C", "MGN12H", "MGN15C", "MGN15H") if P_blk * fs <= V.RAIL_BLOCKS[k]["C0_kN"] * 1000.0), "MGN15H")
+        Mproc = Fp * float(req.get("process_force_height_mm") or 0.0) / 1000.0
+        pick = next((k for k in ("MGN9C", "MGN9H", "MGN12C", "MGN12H", "MGN15C", "MGN15H")
+                     if P_blk * fs <= V.RAIL_BLOCKS[k]["C0_kN"] * 1000.0 and Mproc <= 4 * min(V.RAIL_BLOCKS[k]["MP_nm"], V.RAIL_BLOCKS[k]["MR_nm"]) / fs), "MGN15H")
         rails[ax] = pick
+        h_mm = req.get("process_force_height_mm")
+        if h_mm:
+            # process force acting horizontally at h above the rail tops, along the axis (pitch moment on the blocks) or across it (roll): the pair of blocks on one rail shares the moment as a
+            # couple over the block spacing, which is unknown here, so the whole moment is compared with the four blocks' summed static pitch/roll ratings (a loose bound, stated)
+            for mk, mname in (("MP_nm", "pitch"), ("MR_nm", "roll")):
+                M = Fp * float(h_mm) / 1000.0
+                lim = 4 * V.RAIL_BLOCKS[pick][mk] / fs
+                formulas.append({"name": f"{ax} guide block static {mname} moment ({pick})", "expr": f"{M} / {lim}", "limit": 1.0, "op": "<=", "unit": "",
+                                 "source": f"process force {Fp:g} N at {float(h_mm):g} mm above the rail gives {M:.3f} N m, against the four blocks' summed static {mname} rating {V.RAIL_BLOCKS[pick][mk]} N m each (HIWIN G99TE24-2410) divided by the chosen factor {fs:g}; a loose bound (couple over the block spacing not used)"})
         formulas.append({"name": f"{ax} guide block static utilisation ({pick})", "expr": f"{P_blk} * {fs} / {V.RAIL_BLOCKS[pick]['C0_kN'] * 1000.0}", "limit": 1.0, "op": "<=", "unit": "",
                          "source": f"HIWIN {pick} basic static load rating C0 {V.RAIL_BLOCKS[pick]['C0_kN']} kN (catalogue G99TE24-2410) against {P_blk:.1f} N per block (4 blocks) times a chosen static factor {fs:g}; the factor is not from the catalogue, moments and life are not checked"})
     man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
