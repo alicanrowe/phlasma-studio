@@ -6,6 +6,7 @@ ISO 281 basic life is at least required at the larger reaction (both ends get th
 sigma = 32 M / (pi d^3), tau = 16 T / (pi d^3), static distortion-energy factor Sy / sqrt(sigma^2 + 3 tau^2) and a fully reversed rotating-bending fatigue factor (Shigley ch. 6
 Marin Se, Goodman, with the steady torque as a von Mises mean stress); (4) a verify manifest with a bearing stage, a fatigue stage and the static rows, run, sealed and written with explain.md;
 (5) STEP files of the shaft and a housing block with the two bearing bores.
+Optional stepped shaft: body_diameter_mm (at the load), fillet_radius_mm and shoulder_offset_mm (default 10, from the bearing centre): the seat at the bearing bore is checked at the fillet with the Roark/Pilkey Kt (stress_concentration.py, h/r 0.25 to 2.0 only, q = 1 so no notch-sensitivity credit); outside the fit's range the pick skips that bore.
 Limits: bearing life is basic life only (no a_ISO), shaft stress has no keyway, shoulder or fillet stress concentration, the shaft is one diameter, bearing fits and preload
 are not modelled, axial load is not handled, the housing is a plain block, nothing is built or tested."""
 import json
@@ -65,27 +66,57 @@ def shaft_bearing(job, out, log, **opts):
     from . import lifecycle as LC
     m0 = MAT.MATERIALS[mat]
 
+    Db = float(req["body_diameter_mm"]) if "body_diameter_mm" in req else None       # a stepped shaft: body Db at the load, the bearing bore d at the seats
+    rf = float(req.get("fillet_radius_mm", 0.0))
+    xs = float(req.get("shoulder_offset_mm", 10.0))                                  # shoulder distance from the bearing centre
+    if Db is not None and rf <= 0:
+        raise BadJob("shaft_bearing: a stepped shaft (body_diameter_mm) needs fillet_radius_mm")
+    Rmax_ = max(R1, R2)
+    cycles = rpm * 60.0 * life
+
+    def fatigue_specs(dd):
+        """the fatigue specs the shaft needs for bore dd (load-point section, plus the fillet at the seat when stepped); None if the step does not fit the fit's range"""
+        body = Db if Db is not None else dd
+        _, sb_, tau_ = shaft_stress(F, a, L, T, body)
+        sa_, sm_ = sb_, math.sqrt(3.0) * tau_
+        specs = [{"name": "shaft at the load point, rotating bending", "material": mat, "diameter_mm": body, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+                  "loads": [{"name": "one revolution", "max_n": sa_ + sm_, "min_n": sm_ - sa_, "cycles": cycles}]}]
+        if Db is not None:
+            from .stress_concentration import kt_shoulder_bending
+            kt = kt_shoulder_bending(Db, dd, rf)
+            Mf = Rmax_ * xs                                                          # N mm at the shoulder
+            saf, tauf = 32 * Mf / (math.pi * dd ** 3), 16 * T * 1000.0 / (math.pi * dd ** 3)
+            smf = math.sqrt(3.0) * tauf
+            specs.append({"name": f"shaft seat at the shoulder fillet, Kt {kt:.2f}", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+                          "kt": kt, "q": 1.0, "loads": [{"name": "one revolution", "max_n": saf + smf, "min_n": smf - saf, "cycles": cycles}]})
+        return specs
+
     def shaft_ok(dd):
-        _, sb_, tau_ = shaft_stress(F, a, L, T, dd)
+        if Db is not None and not Db > dd:
+            return False
+        body = Db if Db is not None else dd
+        _, sb_, tau_ = shaft_stress(F, a, L, T, body)
         if m0["sy"] / math.sqrt(sb_ ** 2 + 3 * tau_ ** 2) < 1.5:
             return False
-        sa_, sm_ = sb_, math.sqrt(3.0) * tau_
-        return LC.fatigue_check({"name": "x", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
-                                 "loads": [{"name": "rev", "max_n": sa_ + sm_, "min_n": sm_ - sa_, "cycles": rpm * 60.0 * life}]})["pass"]
+        try:
+            specs = fatigue_specs(dd)
+        except ValueError:
+            return False
+        return all(LC.fatigue_check(sp)["pass"] for sp in specs)
     name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)), shaft_ok)
     b = BEARINGS[name]
     d = float(b["d"])
-    M, sb, tau = shaft_stress(F, a, L, T, d)
+    M, sb, tau = shaft_stress(F, a, L, T, Db if Db is not None else d)
     m = MAT.MATERIALS[mat]
     sa, sm = sb, math.sqrt(3.0) * tau          # fully reversed bending amplitude, steady torque as von Mises mean stress
+    shaft_desc = f"stepped shaft, body {Db:g} mm" if Db is not None else f"plain rod of the bearing bore {d:g} mm"
     man = {"name": req.get("name", "shaft_bearing"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {
                "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": b["Cr"], "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
-               "fatigue": [{"name": "shaft at the load point, rotating bending", "material": mat, "diameter_mm": d, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
-                            "loads": [{"name": "one revolution", "max_n": sa + sm, "min_n": sm - sa, "cycles": rpm * 60.0 * life}]}],
+               "fatigue": fatigue_specs(d),
                "formulas": [
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
-                    "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), plain rod of the bearing bore {d:g} mm, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
+                    "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), {shaft_desc}, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
                    {"name": "bearing speed against the grease limit", "expr": f"{b['n_grease']} / {rpm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"NSK limiting speed with grease, {b['n_grease']} 1/min for {name}"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
@@ -102,7 +133,7 @@ def shaft_bearing(job, out, log, **opts):
             files[f"{nm}_step"] = os.path.join(out, f"{nm}.step")
     except Exception as e:      # the record is the deliverable; geometry failure is reported, not hidden
         log("step_failed", error=str(e)[:120])
-    summary = {"requirements": req, "bearing": name, "bearing_data": b, "reactions_n": [R1, R2], "L10h": bl["L10h"], "shaft_diameter_mm": d,
+    summary = {"requirements": req, "bearing": name, "bearing_data": b, "reactions_n": [R1, R2], "L10h": bl["L10h"], "shaft_diameter_mm": d, "body_diameter_mm": Db,
                "bending_stress_mpa": sb, "shear_stress_mpa": tau, "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "shaft_bearing.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "shaft_bearing.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},

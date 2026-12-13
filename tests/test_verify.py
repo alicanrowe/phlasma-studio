@@ -771,3 +771,25 @@ def test_shaft_key_matches_hand_calculation_and_refuses_when_nothing_fits(tmp_pa
     assert s["verified"]
     assert run({"name": "k", "shaft_diameter_mm": 25, "torque_nm": 5000, "hub_length_mm": 30}).returncode != 0
     assert run({"name": "k", "shaft_diameter_mm": 70, "torque_nm": 10, "hub_length_mm": 60}).returncode != 0
+
+
+def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_its_record(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.stress_concentration import kt_shoulder_bending
+    # D/d 1.5, r/d 0.15: h/r = 1.6667, sqrt 1.29099, 2h/D = 1/3 (hand arithmetic from the published coefficients)
+    s = math.sqrt(5 / 3)
+    c = (0.927 + 1.149 * s - 0.086 * 5 / 3, 0.015 - 3.281 * s + 0.837 * 5 / 3, 0.847 + 1.716 * s - 0.506 * 5 / 3, -0.790 + 0.417 * s - 0.246 * 5 / 3)
+    x = 1 / 3
+    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(c[0] + c[1] * x + c[2] * x ** 2 + c[3] * x ** 3, rel=1e-12)
+    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(1.547, abs=0.001)
+    assert kt_shoulder_bending(15, 10, 1.5) == pytest.approx(0.93232 * 0.15 ** -0.25759, rel=0.03)    # independent recalled fit, within 3 %
+    with pytest.raises(ValueError):
+        kt_shoulder_bending(15, 10, 1.0)                  # h/r = 2.5
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    (tmp_path / "j.json").write_text(json.dumps({"name": "st", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4,
+                                                 "min_bore_mm": 10, "body_diameter_mm": 25, "fillet_radius_mm": 2}))
+    r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path),
+                       env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-300:]
+    res = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
+    assert res["verified"] and res["body_diameter_mm"] == 25 and res["shaft_diameter_mm"] < 25
