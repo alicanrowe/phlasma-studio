@@ -51,6 +51,8 @@ def screw_jack(job, out, log, **opts):
         Pcr = math.pi ** 2 * m["E"] * 1000.0 * Icr / (K * L) ** 2
         if not (m["sy"] / vm >= nf and Pcr / F >= nf):
             continue
+        if math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P:
+            continue                                                  # would not self-lock at the better friction end: its own record row would fail
         strong += 1
         rpm = v / P * 60.0
         last = (f"Tr{d}x{P}", T, rpm)
@@ -65,7 +67,7 @@ def screw_jack(job, out, log, **opts):
             chosen = {**g, "T_nm": T, "sigma": sig, "tau": tau, "vm": vm, "Pcr_n": Pcr}
             break
     if chosen is None and strong == 0:
-        raise BadJob("screw_jack: no listed screw (Tr10x2 to Tr24x5) passes the strength and buckling rows at this load and stroke")
+        raise BadJob("screw_jack: no listed screw (Tr10x2 to Tr24x5) passes the strength, buckling and self-lock rows at this load and stroke")
     if chosen is None:
         raise BadJob(f"screw_jack: no listed motor delivers {margin:g}x of the raising torque on any screw that passes the strength rows (last tried {last[0]}: {last[1]:.3f} N m at {last[2]:.0f} rpm); lower the speed or add a reducer")
     P = chosen["P"]
