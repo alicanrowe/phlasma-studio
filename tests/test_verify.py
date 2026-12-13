@@ -799,6 +799,12 @@ def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_it
     assert kt_shoulder_bending_noda(1.0, 0.7, 0.05) == pytest.approx(2.067, abs=1e-4) and kt_shoulder_bending_noda(1.0, 0.7, 0.1) == pytest.approx(1.632, abs=1e-4)
     # at D/d 1.5, r/d 0.15 the body force value (1.618) is 3.8 % above the handbook band top (1.559) and is the one used
     assert kt_shoulder_bending_noda(15, 10, 1.5) == pytest.approx(1.618, abs=0.002) and kt_shoulder_bending(15, 10, 1.5) == kt_shoulder_bending_noda(15, 10, 1.5)
+    from phlasma.cad.stress_concentration import kt_shoulder_torsion_noda, kt_shoulder_torsion_handbook
+    # Noda Table 5 grid point (D 1, d 0.7, r 0.025 so 2r/D 0.05) = 1.753, and h/r 5 (D 15, d 10, r 0.5) is now answered by the Noda table although the Roark fit stops at 4
+    assert kt_shoulder_torsion_noda(1.0, 0.7, 0.025) == pytest.approx(1.753, abs=1e-4)
+    assert kt_shoulder_torsion(15, 10, 0.5) == pytest.approx(kt_shoulder_torsion_noda(15, 10, 0.5), rel=1e-12)
+    # the handbook torsion fit and Noda agree within 5 percent where both exist (34 grid points: -4.1 to +1.7 percent)
+    assert kt_shoulder_torsion_handbook(1.0, 0.6, 0.1) == pytest.approx(kt_shoulder_torsion_noda(1.0, 0.6, 0.1), rel=0.05)
     with pytest.raises(ValueError):
         kt_shoulder_bending_noda(15, 10, 0.1)              # 2r/D = 0.013, outside the table
 
@@ -816,7 +822,7 @@ def test_shoulder_fillet_kt_matches_hand_calculation_and_stepped_shaft_passes_it
     with pytest.raises(ValueError):
         kt_shoulder_bending(15, 10, 0.1)                  # h/r = 25
     with pytest.raises(ValueError):
-        kt_shoulder_torsion(15, 10, 0.5)                  # h/r = 5
+        kt_shoulder_torsion(15, 10, 0.1)                  # h/r = 25 and 2r/D = 0.013: outside both the fit and the Noda table
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     (tmp_path / "j.json").write_text(json.dumps({"name": "st", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4,
                                                  "min_bore_mm": 10, "body_diameter_mm": 25, "fillet_radius_mm": 2}))
