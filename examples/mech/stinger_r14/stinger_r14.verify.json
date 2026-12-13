@@ -198,7 +198,7 @@
     ],
     "motor": {
      "name": "17HS19-2004S1",
-     "current_a": 1.4
+     "current_a": 1.8
     },
     "transmission": {
      "kind": "screw",
@@ -214,7 +214,27 @@
       0.23
      ],
      "lubricant": "machine oil on the steel screw and bronze nut"
-    }
+    },
+    "loads": [
+     {
+      "part": "cradle",
+      "world_point": [
+       0.0,
+       -153.025,
+       334.74
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "force": [
+       0.0,
+       0.0,
+       -156.612
+      ]
+     }
+    ],
+    "note": "12 Dec: no stone push-up credit (the carriage only lifts from contact via SAFE_HEIGHT, and presses down otherwise); Z run current raised 1.4 to 1.8 A (17HS19-2004S1 is rated 2.0 A) to restore margin: 1.36x at 1.4 A, 1.78x at 1.8 A."
    },
    {
     "name": "xstage_F1800",
