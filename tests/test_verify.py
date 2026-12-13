@@ -652,3 +652,28 @@ def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_pat
     (tmp_path / "j2.json").write_text(json.dumps(job))
     r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o2"), "cad", "pressure_vessel", str(tmp_path / "j2.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
     assert "no wall" in (r.stdout + r.stderr)
+
+
+def test_screw_jack_matches_hand_calculation_and_fails_loudly(tmp_path):
+    import math
+    import subprocess, sys
+    from phlasma.cad import friction as FR, friction_data as FD, materials as MAT
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root}
+
+    def run(req):
+        (tmp_path / "j.json").write_text(json.dumps(req))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "screw_jack", str(tmp_path / "j.json")],
+                              cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    r = run({"name": "jack", "load_n": 500, "stroke_mm": 150, "speed_mm_s": 5, "end_condition": "pinned"})
+    assert r.returncode == 0, r.stdout[-400:]
+    s = json.load(open(tmp_path / "o" / "screw_jack.json"))
+    assert s["screw"] == "Tr10x2" and s["verified"]
+    d2, d3 = 9.0, 7.5
+    T = FR.power_screw_torque(500, 2, d2, FD.mu_range("steel", "bronze", "oiled")[1])
+    assert s["raising_torque_nm"] == pytest.approx(T, rel=1e-9)
+    E = MAT.MATERIALS["1018_cold_drawn"]["E"] * 1000.0
+    Pcr = math.pi ** 2 * E * (math.pi * d3 ** 4 / 64) / 150.0 ** 2
+    assert s["buckling_load_n"] == pytest.approx(Pcr, rel=1e-9)
+    assert s["motor_torque_nm"] >= 1.5 * T
+    assert run({"name": "jack", "load_n": 2000, "stroke_mm": 200, "speed_mm_s": 5}).returncode != 0
