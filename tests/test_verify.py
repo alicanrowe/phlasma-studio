@@ -598,3 +598,27 @@ def test_stage_block_moment_row_matches_hand_calculation(tmp_path):
     row = fm[f"x guide block static pitch moment ({blk})"]
     # 20 N at 60 mm = 1.2 N m against 4 x MP / 2
     assert row["value"] == pytest.approx(1.2 / (4 * V.RAIL_BLOCKS[blk]["MP_nm"] / 2.0), rel=1e-9) and row["pass"]
+
+
+def test_shaft_bearing_generator_matches_hand_calculations(tmp_path):
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    import subprocess
+    import sys
+    job = {"name": "sb", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4, "min_bore_mm": 10}
+    (tmp_path / "j.json").write_text(json.dumps(job))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
+    s = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
+    # larger reaction 800 x 0.6 = 480 N; 6000 (C 5050 N) gives (5050/480)^3 x 1e6 / (60 x 1500) = 12.9 kh, 6001 (5600) 17.8 kh, both under 20 kh; 6002 (6150) 23.4 kh passes
+    assert s["bearing"] == "6002" and s["reactions_n"] == [480.0, 320.0]
+    assert s["L10h"] == pytest.approx((6150 / 480.0) ** 3 * 1e6 / (60 * 1500), rel=1e-9)
+    # M = F a (1 - a) L = 800 x 0.24 x 120 = 23040 N mm on a 15 mm rod: 32 M / (pi d^3) = 69.5 MPa
+    assert s["bending_stress_mpa"] == pytest.approx(32 * 23040 / (math.pi * 15 ** 3), rel=1e-9)
+    assert s["shear_stress_mpa"] == pytest.approx(16 * 4000 / (math.pi * 15 ** 3), rel=1e-9)
+    assert s["verified"] is True and (tmp_path / "o" / "shaft.step").exists() and (tmp_path / "o" / "housing.step").exists()
+    # a life no listed bearing reaches must fail loudly, not pick the biggest
+    job["required_life_h"] = 1e9
+    (tmp_path / "j2.json").write_text(json.dumps(job))
+    r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o2"), "cad", "shaft_bearing", str(tmp_path / "j2.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    assert "no listed bearing" in (r.stdout + r.stderr)
