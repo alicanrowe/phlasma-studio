@@ -49,7 +49,7 @@ def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
         if shaft_ok is None or shaft_ok(float(b["d"])):
             return name, r
     if life_met:
-        raise BadJob(f"shaft_bearing: a bearing meets {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm, but no shaft the size of a listed bore (10 to 20 mm) passes static yield and fatigue; a stepped shaft or a larger bearing is needed")
+        raise BadJob(f"shaft_bearing: a bearing meets {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm, but no shaft the size of a listed bore (10 to 20 mm) passes static yield, fatigue and the slope limit; a stepped shaft or a larger bearing is needed")
     raise BadJob(f"shaft_bearing: no listed bearing (NSK 6000 to 6004) gives {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm")
 
 
@@ -58,6 +58,45 @@ def shaft_stress(F, a, L, T_nm, d):
     sb = 32 * M / (math.pi * d ** 3)
     tau = 16 * T_nm * 1000.0 / (math.pi * d ** 3)
     return M, sb, tau
+
+
+SLOPE_LIMIT_RAD = {"deep_groove_ball": (0.001, 0.003), "deep_groove_ball_alt": (0.004, 0.004)}   # two sources disagree (see slope_limit): study-guide table 7-2 summary 0.001-0.003; a lecture set 0.004
+
+
+def slope_limit():
+    """allowed shaft slope at a deep groove ball bearing: Shigley table 7-2 as summarised in a study guide gives 0.001 to 0.003 rad, a Shigley-based lecture set says 0.004 rad. The tightest figure (0.001) is used. Not read from the table itself."""
+    return min(v[0] for v in SLOPE_LIMIT_RAD.values())
+
+
+def beam_deflection(F, a, L, E, sections, n=2000):
+    """simply supported beam, point load F at a*L, flexural rigidity EI(x) piecewise: sections = [(x0, x1, d_mm)] covering 0..L. Moment-area double integration:
+    curvature M/EI integrated twice, rotated to zero deflection at both supports. Returns (slope at left, slope at right, deflection under the load), mm and rad (magnitudes).
+    For one diameter it equals the closed form theta_A = F b (L^2 - b^2) / (6 L E I), y = F a^2 b^2 / (3 E I L)."""
+    xs = [L * i / n for i in range(n + 1)]
+    R1 = F * (1 - a)
+    xl = a * L
+
+    def M(x):
+        return R1 * x if x <= xl else R1 * x - F * (x - xl)
+
+    def EI(x):
+        for x0, x1, dd in sections:
+            if x0 <= x <= x1:
+                return E * math.pi * dd ** 4 / 64.0
+        return E * math.pi * sections[-1][2] ** 4 / 64.0
+    k = [M(x) / EI(x) for x in xs]
+    h = L / n
+    th = [0.0]                                    # slope up to a constant, trapezoid
+    for i in range(1, n + 1):
+        th.append(th[-1] + 0.5 * h * (k[i - 1] + k[i]))
+    y = [0.0]
+    for i in range(1, n + 1):
+        y.append(y[-1] + 0.5 * h * (th[i - 1] + th[i]))
+    c = -y[-1] / L                                # add c to the slope so the deflection returns to zero at x = L
+    slope = [t + c for t in th]
+    yy = [y[i] + c * xs[i] for i in range(n + 1)]
+    i_load = int(round(a * n))
+    return abs(slope[0]), abs(slope[-1]), abs(yy[i_load])
 
 
 def shaft_bearing(job, out, log, **opts):
@@ -101,8 +140,19 @@ def shaft_bearing(job, out, log, **opts):
                           "loads": [{"name": "one revolution", "max_n": saf + smf, "min_n": smf - saf, "cycles": cycles}]})
         return specs
 
+    Emod = m0["E"] * 1000.0                                                          # MPa
+    max_slope = float(req["max_slope_rad"]) if "max_slope_rad" in req else slope_limit()
+    max_defl = float(req["max_deflection_mm"]) if "max_deflection_mm" in req else None
+
+    def deflection(dd):
+        secs = [(0.0, L, dd)] if Db is None else [(0.0, min(xs, L / 2), dd), (min(xs, L / 2), L - min(xs, L / 2), Db), (L - min(xs, L / 2), L, dd)]
+        return beam_deflection(F, a, L, Emod, secs)
+
     def shaft_ok(dd):
         if Db is not None and not Db > dd:
+            return False
+        s1, s2, y = deflection(dd)
+        if max(s1, s2) > max_slope or (max_defl is not None and y > max_defl):
             return False
         body = Db if Db is not None else dd
         _, sb_, tau_ = shaft_stress(F, a, L, T, body)
@@ -118,6 +168,7 @@ def shaft_bearing(job, out, log, **opts):
     d = float(b["d"])
     M, sb, tau = shaft_stress(F, a, L, T, Db if Db is not None else d)
     m = MAT.MATERIALS[mat]
+    sl1, sl2, defl = deflection(d)
     sa, sm = sb, math.sqrt(3.0) * tau          # fully reversed bending amplitude, steady torque as von Mises mean stress
     shaft_desc = f"stepped shaft, body {Db:g} mm" if Db is not None else f"plain rod of the bearing bore {d:g} mm"
     man = {"name": req.get("name", "shaft_bearing"), "revision": "r1", "requirements": [], "_dir": out,
@@ -127,6 +178,9 @@ def shaft_bearing(job, out, log, **opts):
                "formulas": [
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
                     "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), {shaft_desc}, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
+                   {"name": "shaft slope at the bearings against the limit", "expr": f"{max_slope} / {max(sl1, sl2)}", "limit": 1.0, "op": ">=", "unit": "x",
+                    "source": f"numerical moment-area integration of M/EI (equals the closed form for one diameter; test), E {m['E']} GPa; limit {max_slope:g} rad = " + ("user input" if "max_slope_rad" in req else "tightest of 0.001 to 0.003 (Shigley table 7-2 as summarised in a study guide) and 0.004 (a lecture set), table not read")}]
+               + ([{"name": "shaft deflection under the load against the limit", "expr": f"{max_defl} / {defl}", "limit": 1.0, "op": ">=", "unit": "x", "source": "same integration; limit is user input"}] if max_defl is not None else []) + [
                    {"name": "bearing speed against the grease limit", "expr": f"{b['n_grease']} / {rpm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"NSK limiting speed with grease, {b['n_grease']} 1/min for {name}"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
@@ -144,7 +198,7 @@ def shaft_bearing(job, out, log, **opts):
     except Exception as e:      # the record is the deliverable; geometry failure is reported, not hidden
         log("step_failed", error=str(e)[:120])
     summary = {"requirements": req, "bearing": name, "bearing_data": b, "reactions_n": [R1, R2], "L10h": bl["L10h"], "shaft_diameter_mm": d, "body_diameter_mm": Db,
-               "bending_stress_mpa": sb, "shear_stress_mpa": tau, "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
+               "slope_rad": [sl1, sl2], "deflection_mm": defl, "bending_stress_mpa": sb, "shear_stress_mpa": tau, "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "shaft_bearing.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "shaft_bearing.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"bearing": name, "L10h": bl["L10h"], "shaft_diameter_mm": d, "verified": summary["verified"]}}

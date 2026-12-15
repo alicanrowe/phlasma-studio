@@ -605,7 +605,7 @@ def test_shaft_bearing_generator_matches_hand_calculations(tmp_path):
     pytest.importorskip("pyamg")
     import subprocess
     import sys
-    job = {"name": "sb", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4, "min_bore_mm": 10}
+    job = {"name": "sb", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4, "min_bore_mm": 10, "max_slope_rad": 0.003}      # slope limit at the loose end of the range so this keeps the bearing-life hand calculation
     (tmp_path / "j.json").write_text(json.dumps(job))
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
@@ -966,3 +966,27 @@ def test_keyseat_kt_matches_the_peterson_values_quoted_by_two_sources():
     assert T(25, 0.25) > T(25, 0.5) > T(25, 1.0) and B(25, 0.25) > B(25, 1.0)                              # sharper fillet, higher factor
     with pytest.raises(ValueError):
         T(25, 0.1)
+
+
+def test_shaft_slope_matches_the_closed_form_and_drives_the_pick(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.shaft_bearing import beam_deflection, slope_limit
+    F, a, L, E = 800.0, 0.4, 120.0, 207000.0
+    for d in (15.0, 20.0):
+        I = math.pi * d ** 4 / 64
+        b = (1 - a) * L
+        s1, s2, y = beam_deflection(F, a, L, E, [(0, L, d)])
+        assert s1 == pytest.approx(F * b * (L * L - b * b) / (6 * L * E * I), rel=1e-4)
+        assert s2 == pytest.approx(F * a * L * (L * L - (a * L) ** 2) / (6 * L * E * I), rel=1e-4)
+        assert y == pytest.approx(F * (a * L) ** 2 * b ** 2 / (3 * E * I * L), rel=1e-3)
+    # a stiffer middle section lowers the slope; a thinner one raises it
+    assert beam_deflection(F, a, L, E, [(0, 10, 15), (10, 110, 25), (110, 120, 15)])[0] < beam_deflection(F, a, L, E, [(0, L, 15)])[0]
+    assert slope_limit() == 0.001
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    job = {"name": "sb", "radial_load_n": 800, "load_position": 0.4, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4, "min_bore_mm": 10}
+    (tmp_path / "j.json").write_text(json.dumps(job))
+    r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
+    s = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
+    # the 15 mm rod of the 6002 slopes 1.43e-3 rad at the left bearing, over 1e-3: the pick moves to the 17 mm bore
+    assert s["bearing"] == "6003" and max(s["slope_rad"]) <= 0.001 and s["verified"]
