@@ -4,6 +4,7 @@ design_factor (default 3, Shigley's "moderate applications" example), ratio_tole
 Method (Shigley ch. 14 as reproduced in a lecture set, 20 degree full-depth teeth): tangential load Wt = 2 T / d; bending stress sigma = Kv Wt / (F m Y) (Lewis with the Barth velocity factor, metric form of eq. 14-8),
 Kv = (A + V) / A with A = 3.05 cast, 6.1 cut or milled, 3.56 hobbed or shaped, 5.56 shaved or ground (V pitch-line speed in m/s); Y from Table 14-2 (12 teeth 0.245 up to a rack 0.485, linear in between and between the tabulated counts);
 the smallest module in a preferred series, then the fewest pinion teeth (17 or more, the 20 degree undercut limit), then the narrowest face width of 3, 4 or 5 circular pitches for which BOTH gears keep sigma <= Sy / design_factor.
+Surface strength from hardness: give hardness_hb (Brinell, 180 to 400, the softer gear) and steel_grade (1 default, or 2) for a through-hardened steel pair and Sc = 2.22 HB + 200 MPa (grade 1) or 2.41 HB + 237 MPa (grade 2), the AGMA contact fatigue strength at 1e7 cycles and 99 % reliability (Shigley fig. 14-5, equations as printed in a lecture set; a recalled US-unit form 322 HB + 29100 psi agrees); no life or reliability factor is applied, so use it for 1e7 cycles or more only.
 Optional contact (pitting) check: give allowable_contact_mpa (the surface strength Sc of the weaker gear, from hardness; this tool does not estimate it) and optionally elastic_modulus_gpa and poissons_ratio (both gears, default steel 207 GPa and 0.292,
 Shigley table A-5). The Hertz stress at the pitch point is sigma_c = Cp sqrt(Kv Wt / (F cos(phi)) (1/r1 + 1/r2)), r = d sin(phi) / 2 (Shigley eq. 14-11 to 14-14, Cp from eq. 14-13); it needs (Sc / sigma_c)^2 >= design_factor, a load-based factor as in Shigley example 14-3.
 Limits: no fatigue life or reliability factors in either check, no AGMA geometry factors, no dynamic factor beyond Barth, no load sharing or overload factor, no tooth geometry or STEP (a pair is a table of numbers, not a drawn gear), no lubrication or temperature.
@@ -38,6 +39,15 @@ def bending_stress(Wt, F, m, Y, V, a):
     return (a + V) / a * Wt / (F * m * Y)
 
 
+def surface_strength_from_hardness(hb, grade=1):
+    """AGMA contact fatigue strength of through-hardened steel at 1e7 cycles, 99 % reliability, MPa: 2.22 HB + 200 (grade 1) or 2.41 HB + 237 (grade 2); Brinell 180 to 400"""
+    if grade not in (1, 2):
+        raise BadJob("spur_gear: steel_grade must be 1 or 2")
+    if not 180.0 <= hb <= 400.0:
+        raise BadJob("spur_gear: hardness_hb must be between 180 and 400 (the range of the through-hardened steel fit)")
+    return 2.22 * hb + 200.0 if grade == 1 else 2.41 * hb + 237.0
+
+
 def elastic_coefficient(E1, nu1, E2, nu2):
     """Cp = [1 / (pi ((1 - nu1^2)/E1 + (1 - nu2^2)/E2))]^0.5, sqrt of the stress unit of E"""
     return math.sqrt(1.0 / (math.pi * ((1 - nu1 ** 2) / E1 + (1 - nu2 ** 2) / E2)))
@@ -68,6 +78,8 @@ def spur_gear(job, out, log, **opts):
     sy = float(req["yield_mpa"]) if "yield_mpa" in req else MAT.MATERIALS[mat]["sy"]
     allow = sy / nd
     sc = float(req["allowable_contact_mpa"]) if "allowable_contact_mpa" in req else None
+    if sc is None and "hardness_hb" in req:
+        sc = surface_strength_from_hardness(float(req["hardness_hb"]), int(req.get("steel_grade", 1)))
     Eg_, nu_ = float(req.get("elastic_modulus_gpa", 207.0)) * 1000.0, float(req.get("poissons_ratio", 0.292))
     Cp = elastic_coefficient(Eg_, nu_, Eg_, nu_)
     pick = None
@@ -117,7 +129,7 @@ def spur_gear(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     summary = {"requirements": req, "module_mm": p["m"], "pinion_teeth": p["Np"], "gear_teeth": p["Ng"], "face_width_mm": p["F"], "face_in_circular_pitches": p["F"] / (math.pi * p["m"]),
                "pitch_diameters_mm": [p["d1"], p["d2"]], "centre_distance_mm": (p["d1"] + p["d2"]) / 2, "pitch_line_speed_ms": p["V"], "tangential_load_n": p["Wt"],
-               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"],
+               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "spur_gear.json"), **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
