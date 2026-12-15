@@ -109,3 +109,27 @@ def kt_shoulder_torsion_noda(D, d, r):
     if not (NODA_ETA[0] <= eta <= NODA_ETA[-1] and NODA_XI[0] <= xi <= NODA_XI[-1]):
         raise ValueError(f"2h/D = {eta:.3f}, 2r/D = {xi:.3f} is outside the Noda table (2h/D 0.05 to 0.9, 2r/D 0.03 to 1.0)")
     return _noda(NODA_KT_TORSION, eta, xi)
+
+
+KEYSEAT_BENDING = (1.426, 0.1643, -0.0019)       # Peterson fit as printed in an ASEE 2013 paper (nemo.asee.org/public/conferences/327/papers/39427): Kt = a + b x + c x^2, x = 0.1 / (r/d)
+KEYSEAT_TORSION = (1.953, 0.1434, -0.0021)       # same paper, eq. 3
+KEYSEAT_RD = (0.01, 0.05)                        # the paper states no range; this window around the usual r/d = 0.02 is MY choice
+
+
+def _keyseat(coef, r, d):
+    if not (d > 0 and r > 0):
+        raise ValueError("need d > 0 and r > 0")
+    if not (KEYSEAT_RD[0] <= r / d <= KEYSEAT_RD[1]):
+        raise ValueError(f"keyseat fillet r/d = {r / d:.4f} is outside {KEYSEAT_RD[0]} to {KEYSEAT_RD[1]} (the window checked here; the source gives no range)")
+    x = 0.1 / (r / d)
+    return coef[0] + coef[1] * x + coef[2] * x * x
+
+
+def kt_keyseat_bending(d, r):
+    """Peterson profile (end-milled) keyseat, bending, nominal stress on the gross shaft section. r/d = 0.02 gives 2.20 (Shigley's table: 2.14)"""
+    return _keyseat(KEYSEAT_BENDING, r, d)
+
+
+def kt_keyseat_torsion(d, r):
+    """Peterson profile keyseat, torsion. r/d = 0.02 gives 2.62, equal to the 2.62 a lecture set attributes to Peterson. The 3.0 I recalled from Shigley and Roark's 3.4 (a surface value) are not reproduced, so the lower figure is a risk: the paper says Le and Le's FE torsion values are lower still, which would be on the safe side"""
+    return _keyseat(KEYSEAT_TORSION, r, d)

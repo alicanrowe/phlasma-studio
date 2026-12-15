@@ -958,3 +958,11 @@ def test_gear_profile_geometry_meshes_without_overlap_and_exports_both_gears(tmp
     assert s["verified"] and s["contact_ratio"] >= 1.2
     for f in ("pinion.dxf", "gear.dxf", "pinion.step", "gear.step"):
         assert (tmp_path / "o" / f).stat().st_size > 1000, f
+
+
+def test_keyseat_kt_matches_the_peterson_values_quoted_by_two_sources():
+    from phlasma.cad.stress_concentration import kt_keyseat_bending as B, kt_keyseat_torsion as T
+    assert T(25, 0.5) == pytest.approx(2.62, abs=0.01) and B(25, 0.5) == pytest.approx(2.14, rel=0.04)     # r/d 0.02
+    assert T(25, 0.25) > T(25, 0.5) > T(25, 1.0) and B(25, 0.25) > B(25, 1.0)                              # sharper fillet, higher factor
+    with pytest.raises(ValueError):
+        T(25, 0.1)
