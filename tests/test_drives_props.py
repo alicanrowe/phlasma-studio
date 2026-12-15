@@ -8,6 +8,17 @@ from phlasma.cad import drives, vendor
 
 CASES = 256
 
+# Rises in the vendor's own speed-torque charts (StepperOnline, "Values read
+# from the factory chart"; checked 15 Dec 2026 against the JSON on each product
+# page: the values in vendor.py match it exactly, so these are the vendor's
+# curve and not a transcription error). Mid-band resonance and measurement
+# scatter, not physics of the motor model. Any other rise must fail the test.
+DOCUMENTED_RISES = {
+    "17HS19-2004S1": [(300, 400)],
+    "23HS30-2804S": [(450, 500), (500, 550)],
+    "17HS15-1684S-PG5": [(18, 42)],
+}
+
 
 @pytest.mark.parametrize("motor", sorted(vendor.PULLOUT))
 def test_pullout_nonincreasing(motor):
@@ -18,8 +29,12 @@ def test_pullout_nonincreasing(motor):
     pairs = [(a[0], b[0]) for a, b in zip(points, points[1:])]
     pairs += [tuple(sorted(rng.uniform(points[0][0], points[-1][0])
                            for _ in range(2))) for _ in range(CASES)]
+    rises = [(a[0], b[0]) for a, b in zip(points, points[1:]) if b[1] > a[1]]
+    assert rises == DOCUMENTED_RISES.get(motor, []), (motor, rises)
     failures = []
     for low, high in pairs:
+        if any(low < r_hi and high > r_lo for r_lo, r_hi in rises):
+            continue  # interval touches a documented rise of the vendor chart
         a = vendor.pullout_nm(motor, low, chart["rated_a"])
         b = vendor.pullout_nm(motor, high, chart["rated_a"])
         if b > a and not math.isclose(a, b, rel_tol=1e-12):
