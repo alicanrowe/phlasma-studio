@@ -929,3 +929,32 @@ def test_spur_gear_surface_strength_from_hardness_and_its_limits(tmp_path):
     s = json.load(open(tmp_path / "h" / "spur_gear.json"))
     assert s["surface_strength_mpa"] == pytest.approx(2.22 * 300 + 200) and s["verified"] and (s["surface_strength_mpa"] / s["contact_stress_mpa"]) ** 2 >= 3.0 - 1e-9
     assert "between 180 and 400" in (lambda x: x.stdout + x.stderr)(run({**base, "hardness_hb": 100}, "lo"))
+
+
+def test_gear_profile_geometry_meshes_without_overlap_and_exports_both_gears(tmp_path):
+    import subprocess, sys
+    from shapely.geometry import Polygon
+    from phlasma.cad import gear_profile as GP
+    # contact ratio vs a hand calculation: m 3, 17/51 teeth, 20 deg (Shigley eq. 13-12)
+    assert GP.contact_ratio(3, 17, 51) == pytest.approx(1.636, abs=0.002)
+    for m, n in [(2, 17), (2, 22), (3, 12 + 5), (1, 24), (5, 40)]:
+        pts = GP.tooth_outline(m, n)
+        assert Polygon(pts).is_valid and min(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))) > 1e-3
+        r = m * n / 2
+        ring = Polygon([(r * math.cos(t), r * math.sin(t)) for t in [2 * math.pi * k / 720 for k in range(720)]]).exterior
+        # the pitch circle runs inside the tooth for pi m / 2 per tooth (zero backlash)
+        inside = Polygon(pts).intersection(ring).length / n
+        assert inside == pytest.approx(math.pi * m / 2, rel=0.005)
+    # 17/51 meshed over one pitch: no overlap, near-zero gap
+    from phlasma.cad.spur_gear import mesh_check
+    mc = mesh_check(3, 17, 51)
+    assert mc["max_overlap_fraction"] < 0.01
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    (tmp_path / "j.json").write_text(json.dumps({"name": "g", "torque_nm": 20, "pinion_rpm": 600, "ratio": 3.0, "hardness_hb": 300}))
+    r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "spur_gear", str(tmp_path / "j.json")], cwd=str(tmp_path),
+                       env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
+    s = json.load(open(tmp_path / "o" / "spur_gear.json"))
+    assert s["verified"] and s["contact_ratio"] >= 1.2
+    for f in ("pinion.dxf", "gear.dxf", "pinion.step", "gear.step"):
+        assert (tmp_path / "o" / f).stat().st_size > 1000, f
