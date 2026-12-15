@@ -910,3 +910,22 @@ def test_spur_gear_contact_matches_shigley_example_14_3_and_gates_the_pick(tmp_p
     assert s["module_mm"] >= s0["module_mm"]              # contact can only make the pick larger
     r = run({**base, "allowable_contact_mpa": 5}, "d")
     assert "no module" in (r.stdout + r.stderr)
+
+
+def test_spur_gear_surface_strength_from_hardness_and_its_limits(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.spur_gear import surface_strength_from_hardness as S
+    assert S(240) == pytest.approx(2.22 * 240 + 200) and S(300, 2) == pytest.approx(2.41 * 300 + 237)
+    assert S(240) * 0.145038 == pytest.approx(322 * 240 / 1000 + 29.1, rel=0.01)       # the US form 322 HB + 29100 psi, kpsi
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def run(job, name):
+        (tmp_path / (name + ".json")).write_text(json.dumps(job))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / name), "cad", "spur_gear", str(tmp_path / (name + ".json"))], cwd=str(tmp_path),
+                              env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    base = {"name": "g", "torque_nm": 20, "pinion_rpm": 600, "ratio": 3.0}
+    r = run({**base, "hardness_hb": 300}, "h")
+    assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
+    s = json.load(open(tmp_path / "h" / "spur_gear.json"))
+    assert s["surface_strength_mpa"] == pytest.approx(2.22 * 300 + 200) and s["verified"] and (s["surface_strength_mpa"] / s["contact_stress_mpa"]) ** 2 >= 3.0 - 1e-9
+    assert "between 180 and 400" in (lambda x: x.stdout + x.stderr)(run({**base, "hardness_hb": 100}, "lo"))
