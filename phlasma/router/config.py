@@ -76,6 +76,9 @@ DEFAULTS = {
     # embed: an OpenAI-compatible embeddings server on this machine or a private network; blank means word ranking only.
     "brain": {"enabled": False, "paths": [], "exclude": ["raw/*", "templates/*", "inbox/*"], "top_k": 4, "max_chars": 6000,
               "rescan_min": 10, "embed": {"base_url": "", "model": ""}},
+    # Auto-saved memory: every finished answer is saved on this host (secrets removed) and searched before later prompts.
+    # Handed to local routes only. embed works like brain.embed; blank means the built-in word matcher.
+    "memory": {"enabled": True, "top_k": 3, "max_chars": 2400, "embed": {"base_url": "", "model": ""}},
     "policy": {
         "auto": True,                # kept for old saved settings; Auto is always on and this is no longer read
         "default": "tower",         # no longer read; a hand-picked model is remembered per device
@@ -148,6 +151,9 @@ class Config:
         for k in ("allow", "private_patterns"):
             if k in saved.get("auto", {}):
                 cfg["auto"][k] = saved["auto"][k]
+        for k in ("enabled", "top_k", "embed"):
+            if k in saved.get("memory", {}):
+                cfg["memory"][k] = saved["memory"][k]
         for k in ("paths", "exclude"):
             if k in saved.get("brain", {}):
                 cfg["brain"][k] = saved["brain"][k]

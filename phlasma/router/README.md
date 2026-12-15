@@ -98,3 +98,6 @@ Claude API path up to Anthropic rejecting a bad key.
 
 Not checked: a real Claude or OpenAI answer, the three command-line backends (Claude Code, Codex, Gemini CLI), the
 tower and Spark endpoints, `tailscale serve`, and a real iPhone or Mac browser.
+
+## Auto-saved memory
+Every finished answer is saved to `memory.db` in the data folder (secrets removed; private prompts never saved) and the best matches are added to later prompts that go to a local model. Cloud routes never receive it. Review and delete: `GET /api/memory[?q=]`, `DELETE /api/memory?id=`. Host settings: `python -m phlasma.router memory embed URL MODEL | on | off | list`. Without an embeddings server it uses a built-in word matcher.

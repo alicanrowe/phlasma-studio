@@ -395,7 +395,7 @@ def test_local_models_answer_with_notes_and_show_sources(router):
     m = call("/api/send", {"prompt": "what is the capital of France"})[-1]["msg"]
     assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
     # switched off for this device
-    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "notes": False})[-1]["msg"]
+    m = call("/api/send", {"prompt": "how are the walnut benches finished?", "notes": False, "memory": False})[-1]["msg"]
     assert m["route"]["sources"] == [] and FakeOpenAI.seen[-1]["messages"][0]["role"] == "user"
     # a route outside your machines never receives notes, picked by Auto or by hand
     m = call("/api/send", {"prompt": HARD + " for the walnut benches hardwax finish"})[-1]["msg"]
@@ -418,3 +418,40 @@ def test_notes_with_local_embeddings(router):
     assert st["with_embeddings"] == st["passages"] > 0 and call("/api/notes")["ranking"] == "words and local embeddings"
     hits = app.brain.search("which glue", 2, 6000, BR.embedder(app.conf.load()["brain"]))      # one word: meaning ranking adds the match
     assert hits and hits[0]["heading"] == "Glue"
+
+
+def test_memory_saves_recalls_locally_and_deletes(router):
+    call, app = router
+    FakeOpenAI.seen.clear()
+    a = call("/api/send", {"prompt": "what is the walnut glue open time? my api key is sk-abcdefghijklmnop1234"})[-1]["msg"]
+    assert a["backend"] == "tower" and app.memory.count() == 1
+    saved = call("/api/memory")["items"][0]
+    assert "sk-abcdefgh" not in saved["prompt"] and saved["redactions"] >= 1
+    b = call("/api/send", {"prompt": "remind me the walnut glue open time"})[-1]["msg"]       # local route: gets the memory
+    assert b["route"]["memory_used"] == [saved["id"]]
+    assert "memory #%d" % saved["id"] in json.dumps(FakeOpenAI.seen[-1]["messages"])
+    c = call("/api/send", {"prompt": "walnut glue open time", "backend": "slow"})[-1]["msg"]            # cloud route: never
+    assert c["route"]["memory_used"] == []
+    n = app.memory.count()
+    call("/api/send", {"prompt": "private walnut glue note", "private": True})
+    assert app.memory.count() == n                                                         # private prompts are not saved
+    assert saved["id"] in [m["id"] for m in call("/api/memory?q=walnut+glue")["items"]]
+    assert call(f"/api/memory?id={saved['id']}", method="DELETE")["ok"]
+    assert all(m["id"] != saved["id"] for m in call("/api/memory")["items"])
+
+
+def test_memory_with_local_embeddings_and_host_only_config(router):
+    call, app = router
+    fake_url = app.conf.load()["backends"]["tower"]["base_url"]
+    set_cfg(app, lambda c: c["memory"].update(embed={"base_url": fake_url, "model": "fake-embed"}))
+    call("/api/send", {"prompt": "tailscale serve setup steps"})
+    assert app.memory.list(1)
+    assert MEM_name(app) == "srv-fake-embed"
+    cfg = call("/api/config"); cfg["memory"]["embed"] = {"base_url": "https://example.com/v1", "model": "m"}
+    call("/api/config", cfg)
+    assert call("/api/config")["memory"]["embed"]["base_url"] == fake_url
+
+
+def MEM_name(app):
+    from phlasma.router import memory as M
+    return M.embedder(app.conf.load())[0]

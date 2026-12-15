@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import backends as B
 from . import brain as BR
+from . import memory as MEM
 from . import policy as P
 from .config import Config
 from .store import Store
@@ -61,6 +62,7 @@ class App:
         self.jobs = {}
         self.limited = {}      # subscription route -> time until which the provider said its allowance is used up
         self.brain = BR.Brain(self.conf.dir / "brain.db")
+        self.memory = MEM.Memory(self.conf.dir / "memory.db")
         if self.conf.load()["brain"].get("enabled"):
             threading.Thread(target=self.notes_sync, daemon=True).start()
 
@@ -104,6 +106,7 @@ class App:
         cur = self.conf.load()["brain"]
         body.setdefault("brain", {})
         body["brain"]["paths"], body["brain"]["embed"] = cur["paths"], cur["embed"]
+        body.setdefault("memory", {})["embed"] = self.conf.load()["memory"]["embed"]
         self.conf.save(body)
 
     def _plan_use(self, cfg):
@@ -247,6 +250,12 @@ class App:
         hist = [m for m in hist if m["role"] == "user" or m["status"] in ("done", "interrupted")]
         ctx = sum(P.est_tokens(m["content"]) for m in hist)
         hits = self._notes(cfg, prompt, body.get("notes", True))
+        mem = []
+        if cfg["memory"].get("enabled") and not private and body.get("memory", True):
+            try:
+                mem = self.memory.search(cfg, prompt, cfg["memory"].get("top_k", 3))
+            except Exception:
+                mem = []
         # Room for the notes is counted for local routes only, the only ones that ever receive them.
         note_tokens = P.est_tokens(BR.as_context(hits)) if hits else 0
         base_ready = ready
@@ -284,19 +293,19 @@ class App:
         job.redo = redo["id"] if redo else None
         self.jobs[job.id] = job
         job.emit({"t": "job", "id": job.id, "conv": conv, "user_id": user_id, "msg_id": mid, "route": r})
-        threading.Thread(target=self._run, args=(job, cfg, chain, msgs, r, need, hits), daemon=True).start()
+        threading.Thread(target=self._run, args=(job, cfg, chain, msgs, r, need, hits, mem, private), daemon=True).start()
         return job
 
-    def _run(self, job, cfg, chain, msgs, r, need, hits=()):
+    def _run(self, job, cfg, chain, msgs, r, need, hits=(), mem=(), private=False):
         try:
-            self._answer(job, cfg, chain, msgs, r, need, hits)
+            self._answer(job, cfg, chain, msgs, r, need, hits, mem, private)
         except Exception as e:  # a bug in one backend must not leave the job hanging
             self.store.update(job.mid, status="error", content=f"{type(e).__name__}: {e}")
             job.emit({"t": "err", "msg": f"{type(e).__name__}: {e}"})
         finally:
             threading.Timer(600, self.jobs.pop, args=(job.id, None)).start()
 
-    def _answer(self, job, cfg, chain, msgs, r, need, hits=()):
+    def _answer(self, job, cfg, chain, msgs, r, need, hits=(), mem=(), private=False):
         for i, bid in enumerate(chain):
             b = cfg["backends"][bid]
             if i and self._gate(cfg, bid, need):      # a fallback never spends money nobody approved
@@ -305,7 +314,9 @@ class App:
             text, usage, t0, saved_at = [], None, time.time(), time.time()
             # Notes go to a model on your own machines and nowhere else.
             with_notes = bool(hits) and bool(b.get("local")) and b["kind"] != "tool"
-            system = "\n\n".join(x for x in (cfg.get("system", ""), BR.as_context(hits) if with_notes else "") if x)
+            with_mem = bool(mem) and bool(b.get("local")) and b["kind"] != "tool"
+            system = "\n\n".join(x for x in (cfg.get("system", ""), BR.as_context(hits) if with_notes else "",
+                                              MEM.as_context(mem, cfg["memory"].get("max_chars", 2400)) if with_mem else "") if x)
             try:
                 for kind, val in B.STREAMS[b["kind"]](b, self.conf.key(b.get("key")), system, msgs):
                     if kind == "d":
@@ -334,6 +345,7 @@ class App:
             usage = usage or {"in": sum(P.est_tokens(m["content"]) for m in msgs), "out": P.est_tokens(answer), "model": b.get("model", bid), "estimated": True}
             r["backend"] = bid
             r["sources"] = [{"n": h["n"], "path": h["path"], "heading": h["heading"]} for h in hits] if with_notes else []
+            r["memory_used"] = [m["id"] for m in mem] if with_mem else []
             r["why"] = r.get("whys", {}).get(bid, "")
             if r["mode"] == "auto" and i:
                 r["why"] += f" {cfg['backends'][chain[0]].get('label', chain[0])} failed first."
@@ -343,6 +355,11 @@ class App:
                               cost=P.cost(b.get("price"), usage["in"], usage["out"]), billing=billing(b), status="done",
                               baseline=P.cost(cfg["backends"][cfg["policy"]["baseline"]].get("price"), usage["in"], usage["out"]),
                               ms=int((time.time() - t0) * 1000), estimated=int(bool(usage.get("estimated"))))
+            if cfg["memory"].get("enabled") and not private and not job.redo and answer.strip() and "[Stopped early" not in answer:
+                try:
+                    self.memory.save(cfg, msgs[-1]["content"], answer, bid, bool(b.get("local")))
+                except Exception:
+                    pass      # saving memory must never fail an answer
             if job.redo:
                 self.store.supersede(job.redo)     # only once the replacement exists
             row = self.store.message(job.mid)
@@ -426,6 +443,10 @@ def make_handler(app):
                     return self._json(app.conf.load())
                 if u.path == "/api/notes":
                     return self._json(app.notes_status())
+                if u.path == "/api/memory":
+                    cfg = app.conf.load()
+                    items = app.memory.search(cfg, q["q"], 20) if q.get("q") else app.memory.list(int(q.get("limit", 50)))
+                    return self._json({"total": app.memory.count(), "items": items})
                 if u.path == "/api/usage":
                     return self._json(app.usage(q.get("days", 30)))
                 if u.path == "/api/convs":
@@ -453,6 +474,8 @@ def make_handler(app):
             u = urlparse(self.path)
             if not self._authed():
                 return
+            if u.path == "/api/memory":
+                return self._json({"ok": app.memory.delete(int(parse_qs(u.query)["id"][0]))})
             if u.path == "/api/conv":
                 app.store.delete_conv(int(parse_qs(u.query)["id"][0]))
                 return self._json({"ok": True})
@@ -503,6 +526,28 @@ def keys_cli(conf, args):
     return 2
 
 
+def memory_cli(conf, args):
+    """`memory embed URL MODEL`, `memory on|off`, `memory list`: on the host only."""
+    cfg = conf.load()
+    if args[:1] == ["embed"] and len(args) == 3:
+        if not BR.local_address(args[1]):
+            print("refused: embeddings must run on this machine or a private network, so memory cannot leave")
+            return 2
+        cfg["memory"]["embed"] = {"base_url": args[1], "model": args[2]}
+    elif args[:1] in (["on"], ["off"]):
+        cfg["memory"]["enabled"] = args[0] == "on"
+    elif args[:1] == ["list"]:
+        for m in MEM.Memory(conf.dir / "memory.db").list(20):
+            print(f"#{m['id']} [{m['backend']}] {m['prompt'][:80]!r}")
+        return 0
+    else:
+        print("usage: python -m phlasma.router memory embed URL MODEL | on | off | list [--data DIR]")
+        return 2
+    conf.save(cfg)
+    print("memory:", "on" if cfg["memory"]["enabled"] else "off", cfg["memory"]["embed"])
+    return 0
+
+
 def notes_cli(conf, args):
     """`notes set FOLDER ...`, `notes off`, `notes embed URL MODEL`, `notes status`: on the host only, because this
     decides which folders the router may read."""
@@ -541,6 +586,8 @@ def main(argv=None):
         return keys_cli(Config(a.data), rest[1:])
     if rest[:1] == ["notes"]:
         return notes_cli(Config(a.data), rest[1:])
+    if rest[:1] == ["memory"]:
+        return memory_cli(Config(a.data), rest[1:])
     if rest:
         ap.error(f"unknown arguments: {rest}")
     app = App(a.data)
