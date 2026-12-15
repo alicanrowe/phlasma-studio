@@ -16,7 +16,7 @@ Numbers, from the CAD solids (density by material, printed parts at 45 % of soli
 | Gravity load on the pitch joint | 1.8 N m | about 0.1 N m |
 | Radius of gyration about the trunnion | 80 assumed | 108.6 from CAD centroids |
 | Pitch drive margin (`phlasma.cad.drives`, 23HS30 at 1.5 A, worm 0.60 running / 0.35 starting) | 1.61x | **2.13x** |
-| Z carriage margin (17HS19) | 1.73x | **1.66x** (requirement 1.5x) |
+| Z carriage margin (17HS19) | 1.73x | 1.66x at 1.4 A (superseded 13 Dec: no push-up credit, Z motor at 1.8 A gives 1.75x; requirement 1.5x) |
 
 So the balance buys +0.52x on pitch for -0.07x on Z. It does not reach the study's 2.29x because the study assumed 12 kg; at 16 kg the weight stays on the Z screw. The remaining pitch load is the 30 N hone force at the tip (5.3 N m), which only the process (lower force on narrow chisels, already scaled by width) or a stronger drive changes. `stinger_r14_balance.py` reruns the two drive checks from `reports/stinger_r14_balance_inputs.json`; `stinger_r14.verify.json` and `stinger_r14_holding_cad.job.json` now carry the r14b mass and centre of mass.
 
