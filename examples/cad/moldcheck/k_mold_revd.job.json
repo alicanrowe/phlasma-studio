@@ -1,0 +1,56 @@
+{
+ "mold": "/tmp/k/revd",
+ "name": "k_mold_revd",
+ "units": "mm",
+ "up": "z",
+ "wall": 19.0,
+ "res": 3.0,
+ "pour": [
+  0,
+  103,
+  540
+ ],
+ "fill_level": 489,
+ "rim": 457.2,
+ "density": 2100,
+ "min_draft": 1.0,
+ "groups": {
+  "core": "^K[A-D]\\d",
+  "shell": "^[A-D]\\d"
+ },
+ "parts": {
+  "^HD": {
+   "role": "hardware"
+  },
+  "^BASE": {
+   "role": "base"
+  }
+ },
+ "physics": {
+  "bridge": {
+   "length_mm": 940.0
+  },
+  "washer": {
+   "od_mm": 76.0,
+   "id_mm": 9.9,
+   "fc_perp_mpa": 2.93
+  },
+  "bolts_per_part": {
+   "^(KA2|KA5|KB2|KB3|KC3|KC4)_": 3
+  }
+ },
+ "skin_axis": [
+  0,
+  0,
+  1
+ ],
+ "skin_z_max": 457.2,
+ "bolt": {
+  "len_mm": 31.75,
+  "nut_mm": 5.6,
+  "washer_mm": 1.6,
+  "lock_mm": 1.6,
+  "pitch_mm": 1.27,
+  "threads_past": 2
+ }
+}

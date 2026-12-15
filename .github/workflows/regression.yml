@@ -1,0 +1,12 @@
+name: regression
+on: [pull_request, push]
+jobs:
+  verify-and-flagships:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -e ".[cad,sign,dev]" scikit-fem pyamg shapely scipy trimesh networkx rtree ezdxf
+      # these files were not in any workflow before 12 Dec: the verify stages, mate inference, constraint solver, fits, and the four flagship designs re-run end to end
+      - run: python -m pytest tests/test_verify.py tests/test_fits.py tests/test_mates.py tests/test_constraints.py tests/test_regression.py -q -rs

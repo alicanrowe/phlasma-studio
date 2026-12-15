@@ -1,0 +1,49 @@
+{
+ "model": "stinger_r14_motion.py",
+ "_doc": "Holding torque the pitch joint must supply, from virtual work on the mate model. Weights are mesh volume x density of the PROXY shapes (cradle 3.6 kg, drum 6.7 kg, crank 0.1 kg), so they are rough. The hone force is stinger_run.py PLAN: 30 N for the 1 in chisel, pushing up on the chisel tip. The tip is ASSUMED to lie where the cradle's nose axis meets the stone top at the hone pose (pitch 25, trunnion z 329.15, stone top z 186.3, so 66.6 mm in front of the trunnion axis); measure the real chisel overhang and replace it. Rating 17 N m is the NMRVS30 listing (reducer); the 23HS30 at 1.5 A is not the limit.",
+ "loads": [
+  {
+   "part": "cradle",
+   "self_weight": true
+  },
+  {
+   "part": "drum",
+   "self_weight": true
+  },
+  {
+   "part": "crank",
+   "self_weight": true
+  },
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    -87.085,
+    186.3
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    30.0
+   ]
+  }
+ ],
+ "load_sweep": {
+  "joint": "pitch",
+  "from": 15.0,
+  "to": 30.0,
+  "n": 7,
+  "at": {
+   "zcar": -80.85
+  }
+ },
+ "ratings": {
+  "pitch": 17.0
+ },
+ "margin": 1.5,
+ "sweep": false
+}

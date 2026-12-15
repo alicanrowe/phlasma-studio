@@ -1,0 +1,77 @@
+{
+ "parts": [
+  {
+   "id": "battery-lead-acid-agm",
+   "kind": "battery",
+   "name": "sealed lead-acid (AGM) pack class",
+   "mass_kg": null,
+   "price_usd": null,
+   "vendor": null,
+   "source": "class-typical pack-level figures (cells + BMS + case); confirm against the pack's own datasheet",
+   "confidence": "class-typical",
+   "perf": {
+    "specific_energy_wh_kg": 32,
+    "voltage_v": 12,
+    "c_cont": 0.5,
+    "usable_fraction": 0.5,
+    "cycles": 400,
+    "price_usd_per_kwh": 150,
+    "cold_derate": 0.8
+   }
+  },
+  {
+   "id": "battery-lifepo4",
+   "kind": "battery",
+   "name": "LiFePO4 pack class",
+   "mass_kg": null,
+   "price_usd": null,
+   "vendor": null,
+   "source": "class-typical pack-level figures (cells + BMS + case); confirm against the pack's own datasheet",
+   "confidence": "class-typical",
+   "perf": {
+    "specific_energy_wh_kg": 100,
+    "voltage_v": 12.8,
+    "c_cont": 1.0,
+    "usable_fraction": 0.8,
+    "cycles": 3000,
+    "price_usd_per_kwh": 280,
+    "cold_derate": 0.7
+   }
+  },
+  {
+   "id": "battery-nmc-liion",
+   "kind": "battery",
+   "name": "NMC lithium-ion pack class",
+   "mass_kg": null,
+   "price_usd": null,
+   "vendor": null,
+   "source": "class-typical pack-level figures (cells + BMS + case); confirm against the pack's own datasheet",
+   "confidence": "class-typical",
+   "perf": {
+    "specific_energy_wh_kg": 150,
+    "voltage_v": 25.2,
+    "c_cont": 2.0,
+    "usable_fraction": 0.8,
+    "cycles": 800,
+    "price_usd_per_kwh": 230,
+    "cold_derate": 0.8
+   }
+  },
+  {
+   "id": "solar-rigid-mono",
+   "kind": "solar",
+   "name": "rigid framed monocrystalline panel class",
+   "mass_kg": null,
+   "price_usd": null,
+   "vendor": null,
+   "source": "class-typical, ~20 % module efficiency, framed glass panel",
+   "confidence": "class-typical",
+   "perf": {
+    "power_density_w_m2": 190,
+    "voltage_v": 18,
+    "mass_kg_m2": 11,
+    "price_usd_per_w": 0.9
+   }
+  }
+ ]
+}

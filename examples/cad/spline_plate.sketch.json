@@ -1,0 +1,143 @@
+{
+ "points": {
+  "a": [
+   0,
+   0
+  ],
+  "b": [
+   80,
+   0
+  ],
+  "c": [
+   80,
+   40
+  ],
+  "d": [
+   0,
+   40
+  ],
+  "m1": [
+   25,
+   52
+  ],
+  "m2": [
+   55,
+   48
+  ],
+  "h": [
+   40,
+   20
+  ]
+ },
+ "lines": {
+  "ab": [
+   "a",
+   "b"
+  ],
+  "bc": [
+   "b",
+   "c"
+  ],
+  "da": [
+   "d",
+   "a"
+  ]
+ },
+ "circles": {
+  "hole": [
+   "h",
+   5
+  ]
+ },
+ "splines": {
+  "top": [
+   "d",
+   "m1",
+   "m2",
+   "c"
+  ]
+ },
+ "constraints": [
+  {
+   "type": "fix",
+   "p": "a",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "type": "horizontal",
+   "a": "ab"
+  },
+  {
+   "type": "length",
+   "line": "ab",
+   "d": 80
+  },
+  {
+   "type": "vertical",
+   "a": "da"
+  },
+  {
+   "type": "length",
+   "line": "da",
+   "d": 40
+  },
+  {
+   "type": "vertical",
+   "a": "bc"
+  },
+  {
+   "type": "length",
+   "line": "bc",
+   "d": 40
+  },
+  {
+   "type": "fix",
+   "p": "m1",
+   "x": 25,
+   "y": 52
+  },
+  {
+   "type": "fix",
+   "p": "m2",
+   "x": 55,
+   "y": 48
+  },
+  {
+   "type": "fix",
+   "p": "h",
+   "x": 40,
+   "y": 20
+  },
+  {
+   "type": "radius",
+   "circle": "hole",
+   "r": 5
+  }
+ ],
+ "profile": {
+  "outer": [
+   "ab",
+   "bc",
+   "top",
+   "da"
+  ],
+  "holes": [
+   "hole"
+  ],
+  "thickness_mm": 3
+ },
+ "part": {
+  "outer": [
+   "ab",
+   "bc",
+   "top",
+   "da"
+  ],
+  "holes": [
+   "hole"
+  ],
+  "depth": 3.0,
+  "name": "spline_plate"
+ }
+}

@@ -6,18 +6,20 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 # core = the evidence / judge / assure path: no non-commercial or copyleft dependency, runs fully offline
-dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx"]
+dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx", "mapbox-earcut", "defusedxml"]
 
 [project.optional-dependencies]
 cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
+robot = ["build123d", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
 sign = ["cryptography"]
-garment = ["warp-lang>=1.10", "scikit-image", "triangle", "imageio-ffmpeg"]  # triangle is NOT cleared for commercial sale: see docs/product/LICENSING.md
+garment = ["warp-lang>=1.10", "scikit-image"]
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
 dev = ["pytest"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
+optimize = ["optuna", "cmaes"]
 
 [project.scripts]
 phlasma = "phlasma.core.cli:main"
@@ -30,3 +32,4 @@ include = ["phlasma*"]
 "phlasma.cad" = ["*.json"]
 "phlasma.elec" = ["*.json"]
 "phlasma.router" = ["static/*"]
+"phlasma.robot" = ["library/*.json"]

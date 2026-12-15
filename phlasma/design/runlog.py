@@ -31,7 +31,7 @@ def _flat(d, prefix=""):
 
 def record(path, kind, inputs, design=None, predicted=None, forward=None, passed=None, files=None, **extra):
     inputs = _flat(inputs)
-    rid = hashlib.sha1(json.dumps([kind, inputs], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    rid = hashlib.sha1(json.dumps([kind, inputs], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()[:12]
     row = dict(schema=SCHEMA, id=rid, t=time.strftime("%Y-%m-%dT%H:%M:%S%z"), kind=kind, inputs=inputs,
                design=_flat(design or {}), predicted=_flat(predicted or {}), forward=_flat(forward) if forward else None,
                **{"pass": passed}, files=files or {}, **extra)

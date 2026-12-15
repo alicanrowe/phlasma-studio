@@ -1,0 +1,20 @@
+{
+ "servo|clear=1mm|chamfer=0mm|kp=12": {
+  "mjx": 0.093,
+  "n": 43,
+  "cpu_box_peg_same_engine": 0.083,
+  "cpu_cylinder_peg_original": 0.198
+ },
+ "servo|clear=1mm|chamfer=2mm|kp=12": {
+  "mjx": 0.116,
+  "n": 43,
+  "cpu_box_peg_same_engine": 0.111,
+  "cpu_cylinder_peg_original": 0.429
+ },
+ "servo|clear=2mm|chamfer=2mm|kp=12": {
+  "mjx": 0.372,
+  "n": 43,
+  "cpu_box_peg_same_engine": 0.306,
+  "cpu_cylinder_peg_original": 0.593
+ }
+}

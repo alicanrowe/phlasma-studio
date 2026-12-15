@@ -1,0 +1,119 @@
+{
+ "kind": "phlasma.experiment.tendon_creep",
+ "title": "Braided-tendon finger drive: stretch and creep vs rigid ideal tendon (original model)",
+ "design": {
+  "r1": 0.008650593862644294,
+  "r2": 0.008643278189026585,
+  "L1": 0.05965731510034721,
+  "L2": 0.05168121248281613,
+  "W": 0.019209307763995397,
+  "rp": 0.00514759811377787
+ },
+ "requirement": {
+  "weight_N": 10.0,
+  "confidence": 0.95,
+  "objects": "cylinders 44 to 72 mm, friction 0.4 to 1.2, 4 mm placement error"
+ },
+ "model": {
+  "ea_N": 28000.0,
+  "path_m": 0.25,
+  "t_break_N": 1150.0,
+  "creep": "eps = C (T/T_break) ln(1 + t/t0)",
+  "t0_s": 1.0,
+  "travel_budget_mm": 30.0,
+  "brake_N": 1500,
+  "note": "all cable numbers are class estimates for a 1.2 mm UHMWPE braid; no vendor figure used"
+ },
+ "results": [
+  {
+   "case": "rigid ideal tendon",
+   "kind": "rigid",
+   "mode": "rigid",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 237.8,
+   "spool_travel_mm": 0.0
+  },
+  {
+   "case": "stretch only, servo",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 237.8,
+   "spool_travel_mm": 4.4
+  },
+  {
+   "case": "stretch + creep, servo, 1 h hold",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 3600,
+   "C_creep": 0.02,
+   "need_tension_N": 219.2,
+   "spool_travel_mm": 12.4
+  },
+  {
+   "case": "stretch + creep(C/4), servo, 1 h hold",
+   "kind": "braid",
+   "mode": "servo",
+   "warp": 3600,
+   "C_creep": 0.005,
+   "need_tension_N": 240.5,
+   "spool_travel_mm": 7.0
+  },
+  {
+   "case": "stretch only, spool locked",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 1,
+   "C_creep": 0.0,
+   "need_tension_N": 251.1,
+   "spool_travel_mm": 4.3
+  },
+  {
+   "case": "locked, creep C, 1 min hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 60,
+   "C_creep": 0.02,
+   "need_tension_N": 431.7,
+   "spool_travel_mm": 7.6
+  },
+  {
+   "case": "locked, creep C/4, 1 h hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 3600,
+   "C_creep": 0.005,
+   "need_tension_N": 405.2,
+   "spool_travel_mm": 6.2
+  },
+  {
+   "case": "locked, creep C, 1 h hold",
+   "kind": "braid",
+   "mode": "locked",
+   "warp": 3600,
+   "C_creep": 0.02,
+   "need_tension_N": null,
+   "spool_travel_mm": 7.8
+  }
+ ],
+ "rigid_need_tension_N": 237.8,
+ "findings": [
+  "With a current-limited spool (servo) the needed tension matches the rigid tendon within sampling noise (219 to 241 N vs 238 N, 24 episodes); stretch and creep cost spool travel instead: 4 mm stretch only, 7 to 12 mm with an hour of creep, of a 30 mm budget.",
+  "With the spool locked (brake or non-backdrivable drive) the cable relaxes as it creeps: needed tension rises from 251 N (stretch only) to 432 N after a 1 minute hold at the assumed creep constant, and no tension up to 700 N holds 10 N for an hour.",
+  "Design consequence: keep the spool current-limited with periodic retension, or add a tensioner, rather than relying on a locked spool. Sensitivity: results depend on the assumed creep constant and cable stiffness, both unmeasured."
+ ],
+ "honesty": "simulation only; cable EA, break load, creep constant and brake are assumptions; no vendor figure is used; episodes few (24) so needs are +/- one bisection step and sampling noise",
+ "not_claimed": "nothing built or measured; no claim about any other company's hand",
+ "seal": {
+  "algo": "sha256",
+  "digest": "d9ad68d57f18c061f7bc789ab81808736656438e5f6b0dce5c7e540e09e17961",
+  "prev_digest": null,
+  "sealed_at": "2026-12-06T01:13:18+0000",
+  "signer": "unsigned experiment record (phlasma-studio, simulation only)",
+  "tool": "phlasma 0.2.0",
+  "signature": null,
+  "public_key": null
+ }
+}

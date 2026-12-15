@@ -1,0 +1,4 @@
+.so101_noviz.urdf
+MUJOCO_LOG.TXT
+__pycache__/
+*.log

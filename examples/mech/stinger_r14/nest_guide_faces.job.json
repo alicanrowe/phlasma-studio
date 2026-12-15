@@ -1,0 +1,9 @@
+{"sheet": {"w_mm": 305, "h_mm": 152, "grain": "x", "margin_mm": 6.0}, "kerf_mm": 0.15, "gap_mm": 3.0,
+ "parts": [
+  {"name": "guide_face_0", "dxf": "scs/guide_face_0_0.060in.dxf", "grain": "along"},
+  {"name": "guide_face_1", "dxf": "scs/guide_face_1_0.060in.dxf", "grain": "along"},
+  {"name": "guide_face_2", "dxf": "scs/guide_face_2_0.060in.dxf", "grain": "along"},
+  {"name": "guide_face_3", "dxf": "scs/guide_face_3_0.060in.dxf", "grain": "along"},
+  {"name": "guide_face_4", "dxf": "scs/guide_face_4_0.060in.dxf", "grain": "along"},
+  {"name": "guide_face_5", "dxf": "scs/guide_face_5_0.060in.dxf", "grain": "along"}],
+ "_doc": "The six stainless guide faces nested on a 305 x 152 mm offcut with the grain along x. Grain direction for 0.060 in stainless is a choice here, not a stated requirement."}

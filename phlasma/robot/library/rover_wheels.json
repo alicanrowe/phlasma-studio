@@ -1,0 +1,61 @@
+{
+ "parts": [
+  {
+   "id": "wheel-pneu-200",
+   "kind": "wheel",
+   "name": "pneumatic wheel 200 mm",
+   "mass_kg": 1.6,
+   "price_usd": 18,
+   "vendor": null,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "rover",
+    "diameter_mm": 200,
+    "width_mm": 60,
+    "load_n": 600,
+    "friction_roll": 0.02,
+    "bore_mm": 20,
+    "pneumatic": true
+   }
+  },
+  {
+   "id": "wheel-pneu-260",
+   "kind": "wheel",
+   "name": "pneumatic wheel 260 mm",
+   "mass_kg": 2.4,
+   "price_usd": 26,
+   "vendor": null,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "rover",
+    "diameter_mm": 260,
+    "width_mm": 80,
+    "load_n": 1000,
+    "friction_roll": 0.02,
+    "bore_mm": 20,
+    "pneumatic": true
+   }
+  },
+  {
+   "id": "wheel-pneu-400",
+   "kind": "wheel",
+   "name": "pneumatic wheel 400 mm",
+   "mass_kg": 4.2,
+   "price_usd": 45,
+   "vendor": null,
+   "source": "class-typical",
+   "confidence": "class-typical",
+   "perf": {
+    "type": "rover",
+    "diameter_mm": 400,
+    "width_mm": 110,
+    "load_n": 1800,
+    "friction_roll": 0.02,
+    "bore_mm": 20,
+    "pneumatic": true
+   }
+  }
+ ]
+}

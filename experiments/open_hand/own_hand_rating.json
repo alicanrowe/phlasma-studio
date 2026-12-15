@@ -1,0 +1,44 @@
+{
+ "5.0": {
+  "tendon_N_needed": 268.3,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.9835,
+  "margin_median": 1.55,
+  "drive_pass": false
+ },
+ "6.0": {
+  "tendon_N_needed": 278.8,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.9688,
+  "margin_median": 1.49,
+  "drive_pass": false
+ },
+ "7.0": {
+  "tendon_N_needed": 290.5,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.9517,
+  "margin_median": 1.43,
+  "drive_pass": false
+ },
+ "8.0": {
+  "tendon_N_needed": 299.8,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.933,
+  "margin_median": 1.39,
+  "drive_pass": false
+ },
+ "9.0": {
+  "tendon_N_needed": 310.3,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.908,
+  "margin_median": 1.34,
+  "drive_pass": false
+ },
+ "10.0": {
+  "tendon_N_needed": 317.4,
+  "tendon_N_available": 417.7,
+  "p_pass": 0.886,
+  "margin_median": 1.31,
+  "drive_pass": false
+ }
+}

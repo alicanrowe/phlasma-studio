@@ -93,7 +93,7 @@ class Field:
         if Field.CACHE:
             import hashlib
             h = hashlib.sha1(np.ascontiguousarray(mesh.vertices, np.float64).tobytes() +
-                             np.ascontiguousarray(mesh.faces, np.int64).tobytes() + str(res).encode()).hexdigest()[:16]
+                             np.ascontiguousarray(mesh.faces, np.int64).tobytes() + str(res).encode(), usedforsecurity=False).hexdigest()[:16]
             f = os.path.join(Field.CACHE, h + ".npy")
         if f and os.path.exists(f):
             self.sdf = np.load(f)

@@ -1,0 +1,69 @@
+{
+ "requirement": {
+  "objects": "vertical cylinders, diameter 40 to 72 mm, surface friction 0.4 to 1.2, 4 mm placement error",
+  "weight_N": 10.0,
+  "confidence": 0.95,
+  "fingers": 3,
+  "actuators": 1,
+  "mass_g_max": 600,
+  "process": "FDM ABS/PETG, urethane pads",
+  "note": "platform end-effector; reference hand not used"
+ },
+ "motor": "XM540-W270",
+ "design": {
+  "r1": 0.007259646902688682,
+  "r2": 0.006942655615469695,
+  "L1": 0.05585077450595216,
+  "L2": 0.050922174192690885,
+  "W": 0.012664720762217202,
+  "rp": 0.004229124436369102
+ },
+ "mass_g": 429.5,
+ "cem": [
+  {
+   "gen": 0,
+   "best": 1.3682229199344915,
+   "mean_elite": 1.283724117589148
+  },
+  {
+   "gen": 1,
+   "best": 1.3879647515023947,
+   "mean_elite": 1.3500969233446707
+  },
+  {
+   "gen": 2,
+   "best": 1.3893430306840817,
+   "mean_elite": 1.3881519606289832
+  },
+  {
+   "gen": 3,
+   "best": 1.3847492707659579,
+   "mean_elite": 1.3818427314205686
+  },
+  {
+   "gen": 4,
+   "best": 1.3905164930038931,
+   "mean_elite": 1.3890929020140843
+  },
+  {
+   "gen": 5,
+   "best": 1.3926475261748543,
+   "mean_elite": 1.3920000871919187
+  },
+  {
+   "gen": 6,
+   "best": 1.391546636678149,
+   "mean_elite": 1.3906097708652438
+  },
+  {
+   "gen": 7,
+   "best": 1.393784532400378,
+   "mean_elite": 1.3934744635986982
+  }
+ ],
+ "held_out_success_design": 0.99,
+ "held_out_success_baseline": 0.72,
+ "tendon_force_N": 417.7,
+ "need_tendon_N_design": 317.3515625,
+ "need_tendon_N_baseline": 295.16015625
+}

@@ -17,7 +17,28 @@ def load(path):
         return json.load(f)
 
 
+def _shape_ok(rec):
+    """the record has the structure every check below reads; anything else is rejected, never crashed on"""
+    try:
+        return (isinstance(rec, dict) and isinstance(rec.get("requirements"), list) and all(isinstance(r, dict) for r in rec["requirements"])
+                and isinstance(rec.get("counts", {}), dict) and isinstance(rec.get("design", {}), dict) and isinstance(rec.get("traceability", {}), dict)
+                and isinstance(rec.get("data_handling", {}), dict) and isinstance(rec.get("solver_benchmarks", {}), dict)
+                and isinstance(rec.get("seal", {}), dict) and all(isinstance(r.get("id", ""), str) and isinstance(r.get("status", ""), str) for r in rec["requirements"])
+                and isinstance((rec.get("traceability") or {}).get("input_sha256", {}), dict))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def verify(rec, base=".", prev=None, expected_public_key=None, rerun=False, require_sealed=True):
+    if not _shape_ok(rec):
+        return [dict(ok=False, text="record has the structure of an evidence record")]
+    try:
+        return _verify(rec, base, prev, expected_public_key, rerun, require_sealed)
+    except Exception as e:  # noqa: BLE001 - a malformed record fails verification, it does not crash the verifier
+        return [dict(ok=False, text=f"record could be checked ({type(e).__name__})")]
+
+
+def _verify(rec, base, prev, expected_public_key, rerun, require_sealed):
     out = []
 
     def add(ok, text, **kw):
@@ -43,13 +64,16 @@ def verify(rec, base=".", prev=None, expected_public_key=None, rerun=False, requ
     add((rec.get("solver_benchmarks") or {}).get("pass_") is True, "solver benchmarks (textbook answers) passed when the record was made")
     tr = rec.get("traceability", {})
     changed, gone = [], []
-    for p, h in (tr.get("input_sha256") or {}).items():
+    if base is None:
+        add(True, "input hashes NOT re-checked here (the input files are not held by this machine); the customer re-checks them with the files")
+    for p, h in ((tr.get("input_sha256") or {}).items() if base is not None else []):
         fp = os.path.join(base, p)
         if not os.path.exists(fp):
             gone.append(p)
         elif S.hashlib.sha256(open(fp, "rb").read()).hexdigest() != h:
             changed.append(p)
-    add(not changed, "input files are unchanged since the record was made", rows=changed)
+    if base is not None:
+        add(not changed, "input files are unchanged since the record was made", rows=changed)
     if gone:
         add(False, "input files are present to re-hash", rows=gone)
     add(not tr.get("inputs_missing"), "no input listed in the job was missing when the record was made", rows=tr.get("inputs_missing"))

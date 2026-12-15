@@ -3,7 +3,8 @@ import argparse, importlib, json, sys
 
 from .jobs import EXIT, run_verb
 
-MODULES = ("garment", "vfx", "cad", "render", "elec", "design", "assure")
+MODULES = ("garment", "vfx", "cad", "render", "elec", "design", "assure", "robot")
+MODULES += ("optimize",)  # own line so new modules landing on main do not conflict
 
 
 def verbs(module):
@@ -30,6 +31,11 @@ def main(argv=None):
         from .mcp import serve
         serve()
         return 0
+    if argv[0] == "install":
+        from .install import main as imain
+        return imain(argv[1:])
+    if argv[0] == "verify":          # phlasma verify machine.verify.json --out DIR  ==  phlasma cad verify ...
+        argv = ["cad", "verify"] + argv[1:]
     if argv[0] == "batch":
         from .queue import main as qmain
         return qmain(argv[1:])

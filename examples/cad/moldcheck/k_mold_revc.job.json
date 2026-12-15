@@ -1,0 +1,39 @@
+{
+ "mold": "/tmp/k/revc",
+ "name": "k_mold_revc",
+ "units": "mm",
+ "up": "z",
+ "wall": 19.0,
+ "res": 3.0,
+ "pour": [
+  0,
+  103,
+  540
+ ],
+ "fill_level": 489,
+ "rim": 457.2,
+ "density": 2100,
+ "min_draft": 1.0,
+ "groups": {
+  "core": "^K[A-D]\\d",
+  "shell": "^[A-D]\\d"
+ },
+ "parts": {
+  "^HD": {
+   "role": "hardware"
+  },
+  "^BASE": {
+   "role": "base"
+  }
+ },
+ "physics": {
+  "bridge": {
+   "length_mm": 940.0
+  },
+  "washer": {
+   "od_mm": 76.0,
+   "id_mm": 9.9,
+   "fc_perp_mpa": 2.93
+  }
+ }
+}

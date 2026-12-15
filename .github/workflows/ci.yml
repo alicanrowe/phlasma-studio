@@ -12,3 +12,6 @@ jobs:
       - run: phlasma assure doctor --out out/doctor
       - run: phlasma assure licenses --out out/lic
       - run: phlasma assure demo --out out/demo
+      - run: pip install bandit pip-audit
+      - run: bandit -q -r phlasma/assure phlasma/core -ll
+      - run: pip-audit --skip-editable

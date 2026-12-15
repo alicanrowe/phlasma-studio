@@ -1,0 +1,155 @@
+{
+ "points": {
+  "a": [
+   0,
+   0
+  ],
+  "b": [
+   80,
+   1
+  ],
+  "c": [
+   79,
+   41
+  ],
+  "d": [
+   1,
+   40
+  ],
+  "h1": [
+   12,
+   12
+  ],
+  "h2": [
+   68,
+   12
+  ],
+  "p1": [
+   12,
+   0.5
+  ]
+ },
+ "lines": {
+  "ab": [
+   "a",
+   "b"
+  ],
+  "bc": [
+   "b",
+   "c"
+  ],
+  "cd": [
+   "c",
+   "d"
+  ],
+  "da": [
+   "d",
+   "a"
+  ],
+  "drop": [
+   "p1",
+   "h1"
+  ]
+ },
+ "circles": {
+  "m1": [
+   "h1",
+   3
+  ],
+  "m2": [
+   "h2",
+   3
+  ]
+ },
+ "constraints": [
+  {
+   "type": "fix",
+   "p": "a",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "type": "horizontal",
+   "a": "ab"
+  },
+  {
+   "type": "length",
+   "line": "ab",
+   "d": 80
+  },
+  {
+   "type": "perpendicular",
+   "l1": "ab",
+   "l2": "bc"
+  },
+  {
+   "type": "perpendicular",
+   "l1": "bc",
+   "l2": "cd"
+  },
+  {
+   "type": "perpendicular",
+   "l1": "cd",
+   "l2": "da"
+  },
+  {
+   "type": "length",
+   "line": "bc",
+   "d": 40
+  },
+  {
+   "type": "radius",
+   "circle": "m1",
+   "r": 3
+  },
+  {
+   "type": "radius",
+   "circle": "m2",
+   "r": 3
+  },
+  {
+   "type": "horizontal",
+   "a": "h1",
+   "b": "h2"
+  },
+  {
+   "type": "distance",
+   "p": "h1",
+   "q": "h2",
+   "d": 56
+  },
+  {
+   "type": "point_on_line",
+   "p": "p1",
+   "line": "ab"
+  },
+  {
+   "type": "distance",
+   "p": "a",
+   "q": "p1",
+   "d": 12
+  },
+  {
+   "type": "vertical",
+   "a": "drop"
+  },
+  {
+   "type": "length",
+   "line": "drop",
+   "d": 12
+  }
+ ],
+ "profile": {
+  "outer": [
+   "ab",
+   "bc",
+   "cd",
+   "da"
+  ],
+  "holes": [
+   "m1",
+   "m2"
+  ],
+  "thickness_mm": 3.0
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "family": "boot",
+  "design": "slouch boot shaft (example of a reasoned override)",
+  "overrides": [
+    {"gate": "stretch_p95_pct", "limit": 5.0, "reason": "soft calf leather is calibrated at 6% by pull test; the 3% default is for stiff veg-tan"},
+    {"gate": "heel_height_mm", "limit": 45.0, "reason": "tightening is free: a lower heel for this last"}
+  ]
+}

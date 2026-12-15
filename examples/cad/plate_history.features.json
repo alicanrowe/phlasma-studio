@@ -1,0 +1,282 @@
+{
+ "params": {
+  "w": 80,
+  "h": 40,
+  "t": 6,
+  "boss_r": 8,
+  "bore_r": 3,
+  "hole_r": 2.5,
+  "r_s2": 8,
+  "r_s3": 3,
+  "r_s4": 2.5
+ },
+ "features": [
+  {
+   "id": "s1",
+   "type": "sketch",
+   "plane": "XY",
+   "points": {
+    "a": [
+     0,
+     0
+    ],
+    "b": [
+     80,
+     0
+    ],
+    "c": [
+     80,
+     40
+    ],
+    "d": [
+     0,
+     40
+    ]
+   },
+   "lines": {
+    "ab": [
+     "a",
+     "b"
+    ],
+    "bc": [
+     "b",
+     "c"
+    ],
+    "cd": [
+     "c",
+     "d"
+    ],
+    "da": [
+     "d",
+     "a"
+    ]
+   },
+   "constraints": [
+    {
+     "type": "fix",
+     "p": "a",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "type": "horizontal",
+     "a": "ab"
+    },
+    {
+     "type": "length",
+     "line": "ab",
+     "d": "$w"
+    },
+    {
+     "type": "perpendicular",
+     "l1": "ab",
+     "l2": "bc"
+    },
+    {
+     "type": "perpendicular",
+     "l1": "bc",
+     "l2": "cd"
+    },
+    {
+     "type": "perpendicular",
+     "l1": "cd",
+     "l2": "da"
+    },
+    {
+     "type": "length",
+     "line": "bc",
+     "d": "$h"
+    }
+   ]
+  },
+  {
+   "id": "plate",
+   "type": "extrude",
+   "sketch": "s1",
+   "outer": [
+    "ab",
+    "bc",
+    "cd",
+    "da"
+   ],
+   "depth": "$t"
+  },
+  {
+   "id": "corners",
+   "type": "fillet",
+   "edges": "vertical",
+   "r": 3
+  },
+  {
+   "id": "s2",
+   "type": "sketch",
+   "plane": "XY",
+   "offset": "$t",
+   "points": {
+    "c": [
+     40,
+     20
+    ],
+    "o": [
+     0,
+     0
+    ]
+   },
+   "circles": {
+    "k": [
+     "c",
+     8
+    ]
+   },
+   "constraints": [
+    {
+     "type": "fix",
+     "p": "o",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "type": "fix",
+     "p": "c",
+     "x": 40,
+     "y": 20
+    },
+    {
+     "type": "radius",
+     "circle": "k",
+     "r": "$r_s2"
+    }
+   ]
+  },
+  {
+   "id": "boss",
+   "type": "extrude",
+   "sketch": "s2",
+   "circles": [
+    "k"
+   ],
+   "depth": 10
+  },
+  {
+   "id": "s3",
+   "type": "sketch",
+   "plane": "XY",
+   "offset": 0,
+   "points": {
+    "c": [
+     40,
+     20
+    ],
+    "o": [
+     0,
+     0
+    ]
+   },
+   "circles": {
+    "k": [
+     "c",
+     3
+    ]
+   },
+   "constraints": [
+    {
+     "type": "fix",
+     "p": "o",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "type": "fix",
+     "p": "c",
+     "x": 40,
+     "y": 20
+    },
+    {
+     "type": "radius",
+     "circle": "k",
+     "r": "$r_s3"
+    }
+   ]
+  },
+  {
+   "id": "bore",
+   "type": "hole",
+   "sketch": "s3",
+   "circles": [
+    "k"
+   ],
+   "through": true
+  },
+  {
+   "id": "s4",
+   "type": "sketch",
+   "plane": "XY",
+   "offset": 0,
+   "points": {
+    "c": [
+     10,
+     8
+    ],
+    "o": [
+     0,
+     0
+    ]
+   },
+   "circles": {
+    "k": [
+     "c",
+     2.5
+    ]
+   },
+   "constraints": [
+    {
+     "type": "fix",
+     "p": "o",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "type": "fix",
+     "p": "c",
+     "x": 10,
+     "y": 8
+    },
+    {
+     "type": "radius",
+     "circle": "k",
+     "r": "$r_s4"
+    }
+   ]
+  },
+  {
+   "id": "mount",
+   "type": "hole",
+   "sketch": "s4",
+   "circles": [
+    "k"
+   ],
+   "through": true
+  },
+  {
+   "id": "mounts",
+   "type": "pattern_linear",
+   "of": "mount",
+   "count": 4,
+   "step": [
+    20,
+    0,
+    0
+   ]
+  }
+ ],
+ "name": "plate_history",
+ "table": [
+  {
+   "t": 4
+  },
+  {
+   "t": 8,
+   "boss_r": 10
+  }
+ ]
+}

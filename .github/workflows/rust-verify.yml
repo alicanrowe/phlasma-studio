@@ -1,0 +1,21 @@
+name: rust-verify
+on:
+  pull_request:
+    paths: ["rust/**", "phlasma/assure/**", "tests/test_rust_verify_parity.py", ".github/workflows/rust-verify.yml"]
+  push:
+    branches: [main]
+    paths: ["rust/**", "phlasma/assure/**"]
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo test --locked --manifest-path rust/phlasma-verify/Cargo.toml
+      - run: cargo build --locked --release --target x86_64-unknown-linux-musl --manifest-path rust/phlasma-verify/Cargo.toml
+      - run: pip install -e ".[sign,dev]" jsonschema
+      - run: python -m pytest tests/test_rust_verify_parity.py -q
+        env: { PHLASMA_VERIFY_BIN: rust/phlasma-verify/target/x86_64-unknown-linux-musl/release/phlasma-verify }
+      - run: cargo install cargo-deny --locked && cargo deny --manifest-path rust/phlasma-verify/Cargo.toml check

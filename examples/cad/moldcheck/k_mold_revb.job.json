@@ -1,0 +1,4 @@
+{"mold": "/tmp/k/revb", "name": "k_mold_revb", "units": "mm", "up": "z", "wall": 19.0, "res": 3.0,
+ "pour": [0, 103, 540], "fill_level": 489, "rim": 457.2, "density": 2100, "min_draft": 1.0,
+ "groups": {"core": "^K[A-D]\\d", "shell": "^[A-D]\\d"},
+ "parts": {"^HD": {"role": "hardware"}, "^BASE": {"role": "base"}}}

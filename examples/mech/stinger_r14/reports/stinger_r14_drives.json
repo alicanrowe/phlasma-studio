@@ -1,0 +1,79 @@
+{
+ "assumptions": {
+  "stroke_friction_mu": 0.3,
+  "stage_rolling_mu": 0.01,
+  "screw_nut_mu": [
+   0.08,
+   0.15
+  ],
+  "radius_of_gyration_mm": 80.0
+ },
+ "sources": {
+  "17HS19-2004S1": "https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1 (speed-torque curve, 'values read from the factory chart'); datasheet files.omc-stepperonline.com/17HS19-2004S1_Full_Datasheet.pdf",
+  "23HS30-2804S": "https://www.omc-stepperonline.com/nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s (speed-torque curve, 'values read from the factory chart')",
+  "17HS15-1684S-PG5": "https://www.omc-stepperonline.com/nema-17-stepper-motor-bipolar-l-38mm-w-gear-ratio-5-1-planetary-gearbox-17hs15-1684s-pg5 (speed-torque curve at the gearbox OUTPUT; 90 % efficiency and 300 N cm permissible torque from the same page)",
+  "NMRV030_40": "Motovario TECHNICAL CATALOGUE VSF Series / Standard / IEC, 2.5 Mesh data, NMRV 030 row, i = 40 (https://my.motovario.com/uploads/pdf_static/TECHNICAL%20CATALOGUE_VSF_IEC_STD_EN_rev0_2017.pdf)"
+ },
+ "drives": {
+  "pitch": {
+   "output_peak_nm": 7.160497124989614,
+   "motor_rpm_max": 100.04001600640251,
+   "margin_vs_pullout_at_1.5A": {
+    "dynamic_eff_0.60": 3.13,
+    "static_eff_0.35": 1.83
+   },
+   "worm": {
+    "lead_deg": 3.8666666666666667,
+    "pitch_dia_mm": 16.13,
+    "mu_implied_dynamic": 0.042,
+    "mu_implied_static": 0.116
+   },
+   "note": "motor torque = output / (40 x efficiency); the dynamic 0.60 is for 1400 rpm input, the move runs at about 100 rpm, so the truth lies between the two margins"
+  },
+  "zcar": {
+   "force_peak_n": 174.38689441488737,
+   "pitch_dia_mm": 7.0,
+   "motor_rpm_max": 450.04651162790714,
+   "margin_vs_pullout_at_1.4A": {
+    "nut_mu_0.08": 2.36,
+    "nut_mu_0.15": 1.67
+   },
+   "note": "no gas strut credited (100 N in the cfg would cut the load to about a fifth); rotor inertia added"
+  },
+  "xstage_50mm_s": {
+   "motor_rpm_max": 1500,
+   "required_nm_max": 0.0244,
+   "chart_ends_at_rpm": 1200,
+   "margin_vs_pullout_at_1.2A": "outside the vendor chart (0 assumed past its end)",
+   "within_chart": false
+  },
+  "xstage_60mm_s": {
+   "motor_rpm_max": 1800,
+   "required_nm_max": 0.0244,
+   "chart_ends_at_rpm": 1200,
+   "margin_vs_pullout_at_1.2A": "outside the vendor chart (0 assumed past its end)",
+   "within_chart": false
+  },
+  "ystage_mu_0.2": {
+   "motor_rpm_max": 90,
+   "required_nm_max": 0.0732,
+   "margin_vs_pullout_at_1.4A": 3.58
+  },
+  "ystage_mu_0.3": {
+   "motor_rpm_max": 90,
+   "required_nm_max": 0.0923,
+   "margin_vs_pullout_at_1.4A": 2.84
+  },
+  "ystage_mu_0.5": {
+   "motor_rpm_max": 90,
+   "required_nm_max": 0.1305,
+   "margin_vs_pullout_at_1.4A": 2.01
+  },
+  "geneva_crank": {
+   "output_peak_nm": 0.0169,
+   "gearbox_max_nm": 3.0,
+   "margin_vs_pullout_at_1.2A": 62.52,
+   "note": "drum is the proxy shape (6.7 kg), balanced about its axis is assumed: the real laminated drum, the lock disc and drag are not in it"
+  }
+ }
+}

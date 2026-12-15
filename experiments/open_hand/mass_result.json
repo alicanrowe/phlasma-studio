@@ -1,0 +1,88 @@
+{
+ "printed_volume_cm3": 315.1,
+ "printed_g_at": {
+  "0.35": 114.7,
+  "0.5": 163.8,
+  "0.65": 213.0,
+  "1.0": 327.7
+ },
+ "ots_g": 512.1,
+ "ots_breakdown": {
+  "dynamixel_xm430_w350": 328.0,
+  "standoff_1/4x2in (hollow steel est.)": 35.4,
+  "dowel_1/4x1-1/4": 47.4,
+  "dowel_1/8x1-1/4": 5.9,
+  "dowel_1/8x5/8": 5.9,
+  "bolt_8-32x3/4": 19.2,
+  "bolt_M2_5mm_3mm": 2.4,
+  "heat_set_insert_4-40": 3.4,
+  "screw_4-40": 6.0,
+  "torsion_spring": 3.0,
+  "tendon_spectra": 1.0,
+  "urethane_flexures_and_pads (est.)": 15.0,
+  "palm_pad_vytaflex (est. 38 cm3)": 39.5
+ },
+ "total_g": {
+  "0.35": 626.8,
+  "0.5": 675.9,
+  "0.65": 725.1,
+  "1.0": 839.8
+ },
+ "parts": [
+  [
+   "a1_o",
+   1,
+   58.21
+  ],
+  [
+   "a2_o",
+   1,
+   44.22
+  ],
+  [
+   "a3_o",
+   1,
+   57.53
+  ],
+  [
+   "a4_coupling_o",
+   1,
+   58.34
+  ],
+  [
+   "b1_o",
+   3,
+   2.85
+  ],
+  [
+   "b2_o",
+   1,
+   1.18
+  ],
+  [
+   "b3_o",
+   2,
+   1.51
+  ],
+  [
+   "c1_o",
+   3,
+   9.32
+  ],
+  [
+   "c2_left_o",
+   1,
+   5.76
+  ],
+  [
+   "c2_right_o",
+   1,
+   5.76
+  ],
+  [
+   "finger_pf_torsion_o",
+   3,
+   14.85
+  ]
+ ]
+}

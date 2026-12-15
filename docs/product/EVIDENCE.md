@@ -31,3 +31,8 @@ Monte Carlo is seeded, so a re-run must match to 1e-9.
 **What it does not prove.** A sealed record proves the record was not altered and the numbers reproduce. It does not prove the
 design works: a simulation is only as good as its calibration, and nothing replaces a test of the built part. Seven
 parameters are still assumptions today (`drive.*`, `process.min_web_frac`, `struct.*`); each record lists the ones it used.
+
+**Requirements in, revisions compared.** `phlasma assure import_requirements` turns a customer's CSV (id, text, source; optional
+kind, value, limit, op, unit, from) into an evidence job where every row without a check is honestly UNVERIFIED. `phlasma assure diff`
+compares two sealed records of one design: statuses, P(pass) and margins, inputs, which parameters became measured, and whether the
+second record is chained to the first. `import_requirements` also reads ReqIF (`--set reqif=file.reqif`): text from `ReqIF.Text` or ProR-style `Description` (with `Title` prefixed), id from `ReqIF.ForeignID` or `ID`, order from the specification hierarchy; files with a DOCTYPE or entities are refused. Tested on a hand-written file and by hand on six public Eclipse RMF/ProR sample files (61 requirements from the SRS sample; those EPL files are not committed). Not yet tested on DOORS, Polarion or Jama exports.

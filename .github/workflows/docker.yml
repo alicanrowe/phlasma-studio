@@ -1,0 +1,17 @@
+name: docker
+on: [pull_request, push]
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: python tools/airgap_bundle.py --out bundle
+      - run: docker build -t phlasma:ci .
+      - run: mkdir -m 777 work
+      - name: run with no network
+        run: |
+          docker run --rm --network none -v "$PWD/work:/work" phlasma:ci assure doctor --out /work/doctor
+          docker run --rm --network none -v "$PWD/work:/work" phlasma:ci assure demo --out /work/demo
+          test -f work/demo/4_report/report.html

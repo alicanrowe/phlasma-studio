@@ -1,0 +1,494 @@
+{
+ "_doc": "phlasma verify manifest for the Stinger r14 (simulation only; nothing built). Loads and masses are the Stinger thread's CAD-solid figures (HOLDING_TORQUE.md, STAGE_LOADS.md; stones estimated). Assumed inputs: pitching assembly radius of gyration 80 mm, stroke friction 0.2-0.5 (6-15 N), nut friction 0.08-0.15, guide friction 0.005, pitch encoder step. X moves run at F1800 = 30 mm/s (X_FEED in stinger_run.py). Fatigue and thermal inputs: material strengths and expansion from materials.py (each with its source), motor winding resistance and insulation class from the StepperOnline pages; still assumed: the screw's material (304 annealed is the lower-strength choice), 1e6 cycles, 35 C ambient, h = 10 W/m2K natural convection, both phases at full current.",
+ "name": "stinger_r14",
+ "revision": "r14",
+ "model": "stinger_r14_motion.py",
+ "loads": [
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    -153.025,
+    334.74
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    -156.612
+   ]
+  },
+  {
+   "part": "cradle",
+   "world_point": [
+    0.0,
+    24.0,
+    182.29
+   ],
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "force": [
+    0.0,
+    0.0,
+    30.0
+   ]
+  }
+ ],
+ "stages": {
+  "clash": {
+   "n": 37,
+   "open": [
+    "purchasable"
+   ]
+  },
+  "mates": {
+   "n": 13,
+   "mobility": true
+  },
+  "statics": {
+   "loads": [
+    {
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      -153.025,
+      334.74
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     },
+     "force": [
+      0.0,
+      0.0,
+      -156.612
+     ]
+    },
+    {
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      24.0,
+      182.29
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     },
+     "force": [
+      0.0,
+      0.0,
+      30.0
+     ]
+    }
+   ],
+   "load_sweep": {
+    "joint": "pitch",
+    "from": 15.0,
+    "to": 30.0,
+    "n": 7,
+    "at": {
+     "zcar": -80.85
+    }
+   },
+   "ratings": {
+    "pitch": 17.0
+   },
+   "margin": 1.5
+  },
+  "drives": [
+   {
+    "name": "pitch",
+    "joint": "pitch",
+    "profile": {
+     "from": 15.0,
+     "to": 30.0,
+     "accel": 30.0,
+     "vmax": 15.0
+    },
+    "at": {
+     "zcar": -80.85
+    },
+    "parts": [
+     "worm"
+    ],
+    "lumped": [
+     {
+      "part": "cradle",
+      "mass_kg": 15.97,
+      "world_point": [
+       0.0,
+       -153.025,
+       334.74
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "rg_mm": 108.6
+     }
+    ],
+    "bearings": [
+     {
+      "load_n": 93.0,
+      "bore_mm": 12.0
+     },
+     {
+      "load_n": 93.0,
+      "bore_mm": 12.0
+     }
+    ],
+    "motor": {
+     "name": "23HS30-2804S",
+     "current_a": 1.5
+    },
+    "transmission": {
+     "kind": "worm",
+     "ratio": 40,
+     "efficiency": {
+      "dynamic": 0.6,
+      "static": 0.35
+     }
+    }
+   },
+   {
+    "name": "zcar",
+    "joint": "zcar",
+    "profile": {
+     "from": -80.85,
+     "to": -30.85,
+     "accel": 100.0,
+     "vmax": 15.0
+    },
+    "at": {
+     "pitch": 25.0
+    },
+    "self_weight": [
+     "zcar",
+     "yoke",
+     "reducer",
+     "worm"
+    ],
+    "parts": [
+     "zcar",
+     "yoke",
+     "reducer",
+     "worm"
+    ],
+    "lumped": [
+     {
+      "part": "cradle",
+      "mass_kg": 15.97,
+      "world_point": [
+       0.0,
+       -153.025,
+       334.74
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "rg_mm": 108.6
+     }
+    ],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.8
+    },
+    "transmission": {
+     "kind": "screw",
+     "lead_mm": 2.0,
+     "pitch_dia_mm": 7.0,
+     "mu": [
+      0.1,
+      0.16
+     ],
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_dry": [
+      0.15,
+      0.23
+     ],
+     "lubricant": "machine oil on the steel screw and bronze nut"
+    },
+    "loads": [
+     {
+      "part": "cradle",
+      "world_point": [
+       0.0,
+       -153.025,
+       334.74
+      ],
+      "at": {
+       "pitch": 25.0,
+       "zcar": -80.85
+      },
+      "force": [
+       0.0,
+       0.0,
+       -156.612
+      ]
+     }
+    ],
+    "note": "12 Dec: no stone push-up credit (the carriage only lifts from contact via SAFE_HEIGHT, and presses down otherwise); Z run current raised 1.4 to 1.8 A (17HS19-2004S1 is rated 2.0 A) to restore margin: 1.36x at 1.4 A, 1.78x at 1.8 A."
+   },
+   {
+    "name": "xstage_F1800",
+    "joint": "xstage",
+    "loads": [],
+    "profile": {
+     "from": -100.0,
+     "to": 100.0,
+     "accel": 800.0,
+     "vmax": 30.0
+    },
+    "parts": [],
+    "lumped": [
+     {
+      "part": "xplate",
+      "mass_kg": 9.6,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "rg_mm": 108.6
+     }
+    ],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.2
+    },
+    "transmission": {
+     "kind": "screw",
+     "lead_mm": 2.0,
+     "pitch_dia_mm": 7.0,
+     "mu": [
+      0.1,
+      0.16
+     ],
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 9.6,
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_dry": [
+      0.15,
+      0.23
+     ],
+     "lubricant": "machine oil on the steel screw and bronze nut"
+    }
+   },
+   {
+    "name": "ystage_stroke",
+    "joint": "ystage",
+    "loads": [],
+    "profile": {
+     "from": -30.0,
+     "to": 30.0,
+     "accel": 800.0,
+     "vmax": 60.0
+    },
+    "parts": [],
+    "motor": {
+     "name": "17HS19-2004S1",
+     "current_a": 1.4
+    },
+    "transmission": {
+     "kind": "belt",
+     "travel_per_rev_mm": 40.0,
+     "extra_force_n": [
+      6.0,
+      9.0,
+      15.0
+     ],
+     "rolling_mu": 0.005,
+     "moving_mass_kg": 11.4,
+     "efficiency": 0.96,
+     "efficiency_source": "synchronous belt drive 96 to 98 % (Autodesk Inventor help, Synchronous Belt Calculation Basics); worst end used. extra_force_n (stone friction 0.2 to 0.5 x 30 N) has NO published source and stays assumed."
+    },
+    "lumped": [
+     {
+      "part": "yplate",
+      "mass_kg": 11.4,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "rg_mm": 108.6
+     }
+    ]
+   },
+   {
+    "name": "geneva_crank",
+    "joint": "crank",
+    "loads": [],
+    "profile": {
+     "from": 0.0,
+     "to": 360.0,
+     "accel": 120.0,
+     "vmax": 60.0
+    },
+    "parts": [],
+    "motor": {
+     "name": "17HS15-1684S-PG5",
+     "current_a": 1.2
+    },
+    "transmission": {
+     "kind": "direct"
+    },
+    "n": 12,
+    "lumped": [
+     {
+      "part": "drum",
+      "mass_kg": 8.85,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "rg_mm": 108.6
+     }
+    ],
+    "nodes": null
+   }
+  ],
+  "tolerance": {
+   "name": "chisel tip height from the pitch encoder step",
+   "at": {
+    "pitch": 25.0,
+    "zcar": -80.85
+   },
+   "tol": {
+    "pitch": 0.0879
+   },
+   "n": 20,
+   "points": [
+    {
+     "name": "tip",
+     "part": "cradle",
+     "world_point": [
+      0.0,
+      24.0,
+      182.29
+     ],
+     "at": {
+      "pitch": 25.0,
+      "zcar": -80.85
+     }
+    }
+   ],
+   "limits": {
+    "tip_z": 0.5
+   },
+   "_doc": "AS5600 12-bit resolution 360/4096 = 0.0879 deg; the 0.5 mm limit is a placeholder for what the stones need, not a measured requirement"
+  },
+  "electrical": {
+   "job": "../../elec/stinger_r14.json"
+  },
+  "fatigue": [
+   {
+    "name": "Z lead screw core (Tr8x2, 304 annealed assumed, ground)",
+    "material": "304_annealed",
+    "finish": "ground",
+    "diameter_mm": 5.5,
+    "kt": 3.0,
+    "q": 0.7,
+    "required_n": 1.5,
+    "loads": [
+     {
+      "name": "lift and lower at the 119.8 N holding peak; 1e6 moves is an assumption",
+      "max_n": 119.8,
+      "min_n": -119.8,
+      "cycles": 1000000.0
+     }
+    ]
+   }
+  ],
+  "thermal": [
+   {
+    "name": "Z screw (304) against the aluminium (6061) frame over 250 mm at +20 K",
+    "kind": "differential",
+    "alpha_a": "6061_T6",
+    "alpha_b": "304_annealed",
+    "length_mm": 250,
+    "dT_k": 20,
+    "limit_mm": 0.1
+   },
+   {
+    "name": "pitch motor 23HS30 winding at 1.5 A",
+    "kind": "motor_winding",
+    "motor": "23HS30-2804S",
+    "current_a": 1.5,
+    "ambient_c": 35
+   },
+   {
+    "name": "Z and X motor 17HS19 winding at 1.4 A",
+    "kind": "motor_winding",
+    "motor": "17HS19-2004S1",
+    "current_a": 1.4,
+    "ambient_c": 35
+   },
+   {
+    "name": "Geneva motor 17HS15 winding at 1.2 A",
+    "kind": "motor_winding",
+    "motor": "17HS15-1684S-PG5",
+    "current_a": 1.2,
+    "ambient_c": 35
+   }
+  ],
+  "formulas": [
+   {
+    "name": "Y guide block static utilisation (MGN12H)",
+    "expr": "(11.4 * 9.81 + 30) / 4 * 2 / 5880.0",
+    "limit": 1.0,
+    "op": "<=",
+    "unit": "",
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the Y carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (stones estimated); moments and life not checked"
+   },
+   {
+    "name": "X guide block static utilisation (MGN12H)",
+    "expr": "(9.6 * 9.81 + 30) / 4 * 2 / 5880.0",
+    "limit": 1.0,
+    "op": "<=",
+    "unit": "",
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the X carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (stones estimated); moments and life not checked"
+   },
+   {
+    "name": "Z guide block static utilisation under the cantilever moment (MGN12H)",
+    "expr": "(156.0238015 * 0.21679099999999998) / (2 * 0.1) * 2 / 5880.0",
+    "limit": 1.0,
+    "op": "<=",
+    "unit": "",
+    "source": "HIWIN MGN12H (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) C0 5.88 kN. The carriage weight 15.91 kg (cradle lump of the drums assembly, stinger_r14_drives.py LUMP) acts 217 mm in front of the rail plane (its y = -159.2 against the tower's front face y = -376 in stinger_r14_motion.py, a proxy box), a couple of 33.8 N m that the top and bottom blocks of two rails carry as normal force M/(2 s) each. ASSUMED: rails on the tower front face, block spacing s = 100 mm (the BOM gives 2 blocks per rail, no spacing), the zcar plate and screw nut mass not added, factor 2 chosen. Weight along the rails goes to the screw. The 30 N process force acts the other way, so the unloaded carriage is the worst case."
+   },
+   {
+    "name": "Y guide block nominal life over a 100 km travel (MGN12H)",
+    "expr": "(3720.0 / ((11.4 * 9.81 + 30) / 4)) ** 3 * 50.0 / 100.0",
+    "limit": 1.0,
+    "op": ">=",
+    "unit": "x",
+    "source": "nominal life L = (C/P)^3 x 50 km (HIWIN catalogue basis for MG series ball guideways, read from catalogue excerpts; no load, hardness or temperature factors), C 3.72 kN, over a required travel of 100 km that I chose (not a Stinger requirement). Load per block as the static row (weight plus the 30 N process force over 4 blocks); no moment from the stone force height, which is not known."
+   },
+   {
+    "name": "X guide block nominal life over a 100 km travel (MGN12H)",
+    "expr": "(3720.0 / ((9.6 * 9.81 + 30) / 4)) ** 3 * 50.0 / 100.0",
+    "limit": 1.0,
+    "op": ">=",
+    "unit": "x",
+    "source": "nominal life L = (C/P)^3 x 50 km (HIWIN catalogue basis for MG series ball guideways, read from catalogue excerpts; no load, hardness or temperature factors), C 3.72 kN, over a required travel of 100 km that I chose (not a Stinger requirement). Load per block as the static row; no moment from the stone force height, which is not known."
+   },
+   {
+    "name": "Z guide block nominal life over a 100 km travel (MGN12H)",
+    "expr": "(3720.0 / (156.0238015 * 0.21679099999999998 / (2 * 0.1))) ** 3 * 50.0 / 100.0",
+    "limit": 1.0,
+    "op": ">=",
+    "unit": "x",
+    "source": "nominal life L = (C/P)^3 x 50 km (HIWIN catalogue basis for MG series ball guideways, read from catalogue excerpts; no load, hardness or temperature factors), C 3.72 kN, over a required travel of 100 km that I chose (not a Stinger requirement). Equivalent load = the moment couple per block of the Z static row (same assumptions: s = 100 mm, rails on the tower front face)."
+   }
+  ]
+ }
+}

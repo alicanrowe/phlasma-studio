@@ -25,7 +25,7 @@ Rules change; check dates before relying on any of this.
 - Because PHLASMA runs on the buyer's systems, their CUI never touches us, which keeps our scope small. They will still ask for:
   an SBOM (`assure licenses`), a secure-development statement (NIST SP 800-218 SSDF), a vulnerability disclosure contact, patch cadence,
   and hash-verified, offline-installable releases (`tools/airgap_bundle.py`).
-- **Not done:** SSDF attestation, a vulnerability disclosure policy, signed releases, a pen test, any formal CMMC assessment of the LLC.
+- **Done:** `SECURITY.md` (private vulnerability reporting), `SSDF.md` self-assessment, signed-manifest release bundles. **Not done:** SSDF attestation, a customer-facing security contact address, a pen test, any formal CMMC assessment of the LLC.
 
 ## Only alican can do these
 SAM.gov full registration and a CAGE code (UEI exists, entity registration unfinished); an SPRS entry; an export-classification

@@ -24,6 +24,16 @@ def material(kind, color=None):
         m[13] = m[14] = 0.5
     elif kind == "metal":
         m[0:3] = color if color is not None else (0.9, 0.75, 0.45); m[4] = 1.0; m[3] = 0.25; m[13] = m[14] = 0.25
+    elif kind == "paint":      # satin aircraft paint: soft sheen under a thin clear coat
+        m[0:3] = color if color is not None else (0.2, 0.21, 0.23); m[3] = 0.42; m[5] = 0.3; m[6] = 0.32; m[13] = m[14] = 0.42
+    elif kind == "gloss":      # glazing, lenses, polished clear coat
+        m[0:3] = color if color is not None else (0.01, 0.012, 0.015); m[3] = 0.3; m[5] = 1.0; m[6] = 0.12; m[13] = m[14] = 0.3
+    elif kind == "anod":       # bead-blasted, anodised metal
+        m[0:3] = color if color is not None else (0.3, 0.31, 0.33); m[4] = 1.0; m[3] = 0.42; m[13] = m[14] = 0.42
+    elif kind == "rubber":
+        m[0:3] = color if color is not None else (0.02, 0.02, 0.022); m[3] = 0.85; m[7] = 0.3; m[13] = m[14] = 0.85
+    elif kind == "matte":
+        m[0:3] = color if color is not None else (0.05, 0.05, 0.055); m[3] = 0.8; m[7] = 0.35; m[13] = m[14] = 0.8
     elif kind == "denim":
         c = color if color is not None else (0.045, 0.054, 0.080)
         m[0:3] = c; m[3] = 0.88; m[13] = m[14] = 0.88; m[7] = 0.25; m[8] = DENIM; m[9] = 9.0
@@ -98,11 +108,14 @@ class Scene:
         self.obj, self.cur_obj = [], 0
         self._o = 0
 
-    def add(self, V, F, m, smooth=True, name=""):
+    def add(self, V, F, m, smooth=True, name="", N=None):
         V = np.asarray(V, np.float64); F = np.asarray(F, np.int64)
         if len(F) == 0:
             return
-        N = vertex_normals(V, F) if smooth else np.zeros_like(V)
+        if N is not None:          # the caller's own shading normals (crease-aware CAD meshes)
+            N = np.asarray(N, np.float64)
+        else:
+            N = vertex_normals(V, F) if smooth else np.zeros_like(V)
         self.P.append(V); self.N.append(N); self.F.append(F + self._o); self._o += len(V)
         self.mat_id.append(np.full(len(F), m, np.int32)); self.smooth.append(np.full(len(F), 1 if smooth else 0, np.int32))
         self.names.append(name)
@@ -130,7 +143,7 @@ class Scene:
             else:
                 self.add(V2, F2, mid, smooth, it.get("name", ""))
             return
-        self.add(V, F, self._mat(it), smooth, it.get("name", ""))
+        self.add(V, F, self._mat(it), smooth, it.get("name", ""), it.get("N"))
 
     def _push(self, m):
         self.mats.append(m)

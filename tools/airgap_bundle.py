@@ -12,7 +12,7 @@ Refuses to bundle an extra that carries a 'block' licence (triangle, bpy) unless
 import argparse, hashlib, json, os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BLOCKED = {"garment": "triangle (non-commercial) is in this extra", "render": "bpy is GPL-3.0"}
+BLOCKED = {"render": "bpy is GPL-3.0"}
 
 
 def sha(p):
@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--platform", default=None)
     ap.add_argument("--python-version", default=None)
     ap.add_argument("--allow-blocked", action="store_true")
+    ap.add_argument("--sign-key", default=None, help="Ed25519 PEM (phlasma assure keygen): signs MANIFEST.json -> MANIFEST.sig / MANIFEST.pub")
     a = ap.parse_args()
     extras = [e for e in a.extras.split(",") if e]
     for e in extras:
@@ -38,7 +39,12 @@ def main():
     wh = os.path.join(a.out, "wheelhouse")
     os.makedirs(wh, exist_ok=True)
     py = [sys.executable, "-m", "pip"]
-    subprocess.check_call(py + ["wheel", "--no-deps", "-w", wh, ROOT])
+    env = dict(os.environ)
+    try:  # same inputs -> same wheel: file times come from the last commit (see tools/repro_check.py)
+        env["SOURCE_DATE_EPOCH"] = subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT, text=True).strip()
+    except Exception:  # noqa: BLE001 - not a git checkout
+        pass
+    subprocess.check_call(py + ["wheel", "--no-deps", "-w", wh, ROOT], env=env)
     spec = ROOT + (f"[{','.join(extras)}]" if extras else "")
     cmd = py + ["download", "-d", wh, spec]
     if a.platform:
@@ -54,7 +60,7 @@ def main():
         name, ver = base.split("-")[0], base.split("-")[1]
         lines.append(f"{name}=={ver} --hash=sha256:{sha(os.path.join(wh, f))}")
     open(os.path.join(a.out, "requirements.lock"), "w").write("\n".join(lines) + "\n")
-    man = {"phlasma_wheel": own, "extras": extras, "python": sys.version.split()[0], "platform": a.platform or "this machine",
+    man = {"phlasma_wheel": own, "source_date_epoch": env.get("SOURCE_DATE_EPOCH"), "extras": extras, "python": sys.version.split()[0], "platform": a.platform or "this machine",
            "files": {f: sha(os.path.join(wh, f)) for f in files}}
     json.dump(man, open(os.path.join(a.out, "MANIFEST.json"), "w"), indent=1)
     open(os.path.join(a.out, "install_offline.sh"), "w").write(
@@ -66,6 +72,10 @@ def main():
         ".\\.venv\\Scripts\\pip install --no-index --find-links wheelhouse --require-hashes -r requirements.lock\n"
         ".\\.venv\\Scripts\\phlasma assure doctor --out doctor_out\n")
     os.chmod(os.path.join(a.out, "install_offline.sh"), 0o755)
+    if a.sign_key:
+        sys.path.insert(0, ROOT)
+        from phlasma.assure.tools import sign_manifest
+        sign_manifest(a.out, a.sign_key)
     print(f"bundle ready: {len(files)} files in {wh}; copy '{a.out}' to the target and run install_offline.sh")
 
 

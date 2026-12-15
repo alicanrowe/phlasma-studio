@@ -34,6 +34,15 @@ def test_wall_between_holes(tmp_path):
     assert not run(tmp_path, [(30, 40, 10), (50.8, 40, 10)])["pass"]
 
 
+def test_hole_below_vendor_minimum(tmp_path):
+    r = run(tmp_path, [(30, 40, 10), (70, 40, 1.7)])      # 3.4 mm hole in 6.35 mm stock
+    assert not r["pass"] and any("narrower" in p for p in r["problems"])
+
+
+def test_hole_at_minimum_passes(tmp_path):
+    assert run(tmp_path, [(30, 40, 3.2)])["pass"]
+
+
 def test_unstocked_thickness(tmp_path):
     assert not run(tmp_path, [], stock_in=0.2)["pass"]
 

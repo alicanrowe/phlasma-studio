@@ -79,6 +79,20 @@ def section_areas(step, fracs=(0.08, 0.5, 0.92)):
     return float(size[i]), areas
 
 
+def hole_width(ring):
+    """narrowest width of one hole (diameter of a round hole, width of a slot), mm."""
+    from shapely.geometry import Polygon
+    xs = list(Polygon(ring).minimum_rotated_rectangle.exterior.coords)
+    import math
+    sides = [math.dist(xs[i], xs[i + 1]) for i in range(2)]
+    return min(sides)
+
+
+def smallest_hole(poly):
+    ws = [hole_width(h) for h in poly.interiors]
+    return min(ws) if ws else None
+
+
 def check_flat(item, rules, base="."):
     r, bad, warn = rules["sheet"], [], []
     f = os.path.join(base, item["file"])
@@ -99,6 +113,11 @@ def check_flat(item, rules, base="."):
     need = max(r["web_floor_mm"], r["web_frac_of_thickness"] * t)
     if web < need - 1e-3:
         bad.append(f"thinnest wall {web:.2f} mm, needs {need:.2f} mm in {t:.2f} mm stock")
+    small = smallest_hole(poly)
+    if small is not None and small < r["min_hole_frac_of_thickness"] * t - 1e-3:
+        n = sum(1 for h in poly.interiors if hole_width(h) < r["min_hole_frac_of_thickness"] * t - 1e-3)
+        bad.append(f"{n} hole(s) narrower than {r['min_hole_frac_of_thickness'] * t:.2f} mm (smallest {small:.2f} mm) in {t:.2f} mm stock: "
+                   "the vendor's minimum laser hole is the stock thickness; drill or tap them after cutting")
     if item.get("step"):
         th, areas = section_areas(os.path.join(base, item["step"]))
         if abs(th - t) > r["thickness_tol_mm"]:

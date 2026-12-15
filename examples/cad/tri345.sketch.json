@@ -1,0 +1,2 @@
+{"points":{"a":[0,0],"b":[3.4,0.3],"c":[0.2,3.7]},"lines":{"ab":["a","b"],"bc":["b","c"],"ca":["c","a"]},
+ "constraints":[{"type":"fix","p":"a"},{"type":"horizontal","a":"ab"},{"type":"length","line":"ab","d":3},{"type":"length","line":"ca","d":4},{"type":"perpendicular","l1":"ab","l2":"ca"}]}

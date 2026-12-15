@@ -1,0 +1,32 @@
+{
+ "mold": "K_mold_stl_dir",
+ "name": "K",
+ "fill_level": 489,
+ "wall": 19,
+ "density": 2100,
+ "apertures": [
+  [
+   71.3,
+   195.9,
+   -170
+  ],
+  [
+   71.3,
+   -195.9,
+   -170
+  ],
+  [
+   0,
+   0,
+   330
+  ]
+ ],
+ "reach_mm": 500,
+ "shell_regex": "^[A-D]\\d$",
+ "core_regex": "^K[A-D]\\d$",
+ "pour": {
+  "ambient_C": 20,
+  "wrapped": false,
+  "cement_kg_m3": 750
+ }
+}

@@ -1,0 +1,23 @@
+[
+ {
+  "name": "r14 as published (rg 80 as assumed)",
+  "mass_kg": 15.27,
+  "cg_y": -165.328,
+  "cg_z": 341.132,
+  "rg_mm": 80.0
+ },
+ {
+  "name": "r14 as published, rg 108 from centroids",
+  "mass_kg": 15.27,
+  "cg_y": -165.328,
+  "cg_z": 341.132,
+  "rg_mm": 108.0
+ },
+ {
+  "name": "r14b steel core, lightened plates (CAD)",
+  "mass_kg": 15.97,
+  "cg_y": -153.03,
+  "cg_z": 334.74,
+  "rg_mm": 108.6
+ }
+]

@@ -1,0 +1,57 @@
+{
+ "solver": "AeroSandbox 4.2.10 (MIT)",
+ "cases": [
+  {
+   "name": "Elliptic wing AR 8: lift-curve slope",
+   "source": "Prandtl lifting-line theory, CLa = 2 pi AR / (AR + 2)",
+   "published": 5.0292,
+   "solver": 4.7801,
+   "unit": "per rad",
+   "error_pct": -4.95,
+   "limit_pct": 8.0,
+   "pass": true
+  },
+  {
+   "name": "Elliptic wing AR 8: induced drag",
+   "source": "Prandtl, CDi = CL^2 / (pi AR)",
+   "published": 0.0025,
+   "solver": 0.0025,
+   "unit": "CDi at the lattice's own CL",
+   "error_pct": 0.36,
+   "limit_pct": 5.0,
+   "pass": true
+  },
+  {
+   "name": "Rectangular wing AR 6: lift-curve slope",
+   "source": "Helmbold, CLa = 2 pi AR / (2 + sqrt(4 + AR^2)) (Raymer, Aircraft Design)",
+   "published": 4.5287,
+   "solver": 4.2098,
+   "unit": "per rad",
+   "error_pct": -7.04,
+   "limit_pct": 8.0,
+   "pass": true
+  },
+  {
+   "name": "Swept tapered wing AR 6, 30 deg: lift-curve slope",
+   "source": "Raymer Aircraft Design eq. 12.6 (DATCOM), incompressible, half-chord sweep used from the quarter-chord line",
+   "published": 4.0928,
+   "solver": 4.0617,
+   "unit": "per rad",
+   "error_pct": -0.76,
+   "limit_pct": 8.0,
+   "pass": true
+  },
+  {
+   "name": "NACA 2412 section CL max, Re 3e6",
+   "source": "Abbott and von Doenhoff, Theory of Wing Sections (1959), smooth section",
+   "published": 1.67,
+   "solver": 1.6402,
+   "unit": "",
+   "error_pct": -1.78,
+   "limit_pct": 10.0,
+   "pass": true
+  }
+ ],
+ "all_pass": true,
+ "worst_error_pct": 7.04
+}

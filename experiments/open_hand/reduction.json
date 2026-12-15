@@ -1,0 +1,89 @@
+{
+ "note": "same sim need, same judge (confidence 0.99, need_error sd 0.25 default); a reduction stage is the change",
+ "eta": 0.9,
+ "stage_g": 60.0,
+ "rows": [
+  {
+   "ratio": 1.0,
+   "motor_need_nm": 3.76,
+   "p_pass": 0.9385,
+   "margin_median": 1.4,
+   "pass_": false,
+   "mass_g": 446.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 1.1,
+   "motor_need_nm": 3.8,
+   "p_pass": 0.933,
+   "margin_median": 1.39,
+   "pass_": false,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 1.2,
+   "motor_need_nm": 3.49,
+   "p_pass": 0.9742,
+   "margin_median": 1.52,
+   "pass_": false,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 1.3,
+   "motor_need_nm": 3.22,
+   "p_pass": 0.9935,
+   "margin_median": 1.64,
+   "pass_": true,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 1.4,
+   "motor_need_nm": 2.99,
+   "p_pass": 0.9982,
+   "margin_median": 1.77,
+   "pass_": true,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 1.5,
+   "motor_need_nm": 2.79,
+   "p_pass": 0.9998,
+   "margin_median": 1.9,
+   "pass_": true,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 2.0,
+   "motor_need_nm": 2.09,
+   "p_pass": 1.0,
+   "margin_median": 2.53,
+   "pass_": true,
+   "mass_g": 506.7,
+   "mass_ok": true
+  },
+  {
+   "ratio": 3.0,
+   "motor_need_nm": 1.39,
+   "p_pass": 1.0,
+   "margin_median": 3.79,
+   "pass_": true,
+   "mass_g": 506.7,
+   "mass_ok": true
+  }
+ ],
+ "smallest_passing": {
+  "ratio": 1.3,
+  "motor_need_nm": 3.22,
+  "p_pass": 0.9935,
+  "margin_median": 1.64,
+  "pass_": true,
+  "mass_g": 506.7,
+  "mass_ok": true
+ },
+ "honesty": "simulation and a motor datasheet only; stage efficiency and mass are estimates; reduction adds backlash, lowers closing speed by 1/N, and has to be built"
+}

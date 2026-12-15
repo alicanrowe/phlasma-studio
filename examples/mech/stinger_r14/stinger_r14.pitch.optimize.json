@@ -1,0 +1,217 @@
+{
+ "name": "Stinger r14 pitch drive: cheapest change that reaches 2.0x",
+ "manifest": "stinger_r14.verify.json",
+ "watch": [
+  "pitch",
+  "zcar"
+ ],
+ "target": {
+  "pitch": 2.0
+ },
+ "max_changes": 2,
+ "want": 3,
+ "max_evaluations": 16,
+ "_doc": "Costs are estimates in dollars-equivalent (parts plus a nominal value on design or process effort); the search only orders by them. Nothing here is designed or tested.",
+ "groups": [
+  {
+   "name": "counterweight",
+   "options": [
+    {
+     "name": "2.5 kg counterweight 100 mm behind the trunnion",
+     "cost": 6,
+     "cost_note": "2.5 kg of steel plate or bar, est. $6; Z carriage margin falls to 1.51, barely above its 1.5 requirement",
+     "patches": [
+      {
+       "path": "loads",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "force": [
+         0.0,
+         0.0,
+         -24.517
+        ]
+       }
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 2.5,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 2.5,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "name": "4 kg counterweight 100 mm behind the trunnion",
+     "cost": 9,
+     "cost_note": "4 kg steel, est. $9",
+     "patches": [
+      {
+       "path": "loads",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "force": [
+         0.0,
+         0.0,
+         -39.227
+        ]
+       }
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 4.0,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped",
+       "op": "append",
+       "value": {
+        "part": "cradle",
+        "mass_kg": 4.0,
+        "world_point": [
+         0.0,
+         -83.996,
+         257.432
+        ],
+        "at": {
+         "pitch": 25.0,
+         "zcar": -80.85
+        },
+        "rg_mm": 0.0
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "lighter assembly",
+   "options": [
+    {
+     "name": "pitching assembly 12 kg (from 15.27)",
+     "cost": 25,
+     "cost_note": "redesign and reprint, est. 3 h at a nominal $8/h",
+     "patches": [
+      {
+       "path": "loads[0].force[2]",
+       "op": "mul",
+       "value": 0.7858546168958743
+      },
+      {
+       "path": "stages.drives[name=pitch].lumped[0].mass_kg",
+       "op": "set",
+       "value": 12.0
+      },
+      {
+       "path": "stages.drives[name=zcar].lumped[0].mass_kg",
+       "op": "set",
+       "value": 12.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "motor current",
+   "options": [
+    {
+     "name": "pitch motor current 2.0 A",
+     "cost": 0,
+     "cost_note": "driver setting; heats the motor (winding row is re-checked); chart scaled linearly (assumption)",
+     "patches": [
+      {
+       "path": "stages.drives[name=pitch].motor.current_a",
+       "op": "set",
+       "value": 2.0
+      },
+      {
+       "path": "stages.thermal[name=pitch motor 23HS30 winding at 1.5 A].current_a",
+       "op": "set",
+       "value": 2.0
+      }
+     ],
+     "assumed": true
+    }
+   ]
+  },
+  {
+   "name": "hone force",
+   "options": [
+    {
+     "name": "hone force 20 N (from 30)",
+     "cost": 15,
+     "cost_note": "slower honing, est. $15 of cycle time",
+     "patches": [
+      {
+       "path": "loads[1].force[2]",
+       "op": "set",
+       "value": 20.0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

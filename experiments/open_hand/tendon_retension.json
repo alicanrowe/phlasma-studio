@@ -1,0 +1,50 @@
+{
+ "tension_cap_N": 300.0,
+ "hold_real_s": 3600,
+ "episodes": 24,
+ "rows": [
+  {
+   "retension_every_s": "servo",
+   "success": 1.0,
+   "retensions_in_hour": 0.0,
+   "spool_travel_mm": 15.8
+  },
+  {
+   "retension_every_s": null,
+   "success": 0.0,
+   "retensions_in_hour": 0.0,
+   "spool_travel_mm": 5.8
+  },
+  {
+   "retension_every_s": 3600,
+   "success": 0.0,
+   "retensions_in_hour": 1.0,
+   "spool_travel_mm": 16.7
+  },
+  {
+   "retension_every_s": 1800,
+   "success": 0.0,
+   "retensions_in_hour": 3.0,
+   "spool_travel_mm": 16.7
+  },
+  {
+   "retension_every_s": 900,
+   "success": 0.08,
+   "retensions_in_hour": 6.0,
+   "spool_travel_mm": 16.6
+  },
+  {
+   "retension_every_s": 300,
+   "success": 1.0,
+   "retensions_in_hour": 17.0,
+   "spool_travel_mm": 16.0
+  },
+  {
+   "retension_every_s": 60,
+   "success": 1.0,
+   "retensions_in_hour": 30.0,
+   "spool_travel_mm": 15.5
+  }
+ ],
+ "honesty": "simulation only; creep constant, stiffness, retension duration and brake are assumptions; 24 episodes"
+}
