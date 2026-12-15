@@ -7,13 +7,14 @@ the smallest module in a preferred series, then the fewest pinion teeth (17 or m
 Surface strength from hardness: give hardness_hb (Brinell, 180 to 400, the softer gear) and steel_grade (1 default, or 2) for a through-hardened steel pair and Sc = 2.22 HB + 200 MPa (grade 1) or 2.41 HB + 237 MPa (grade 2), the AGMA contact fatigue strength at 1e7 cycles and 99 % reliability (Shigley fig. 14-5, equations as printed in a lecture set; a recalled US-unit form 322 HB + 29100 psi agrees); no life or reliability factor is applied, so use it for 1e7 cycles or more only.
 Optional contact (pitting) check: give allowable_contact_mpa (the surface strength Sc of the weaker gear, from hardness; this tool does not estimate it) and optionally elastic_modulus_gpa and poissons_ratio (both gears, default steel 207 GPa and 0.292,
 Shigley table A-5). The Hertz stress at the pitch point is sigma_c = Cp sqrt(Kv Wt / (F cos(phi)) (1/r1 + 1/r2)), r = d sin(phi) / 2 (Shigley eq. 14-11 to 14-14, Cp from eq. 14-13); it needs (Sc / sigma_c)^2 >= design_factor, a load-based factor as in Shigley example 14-3.
-Limits: no fatigue life or reliability factors in either check, no AGMA geometry factors, no dynamic factor beyond Barth, no load sharing or overload factor, no tooth geometry or STEP (a pair is a table of numbers, not a drawn gear), no lubrication or temperature.
+Limits: no fatigue life or reliability factors in either check, no AGMA geometry factors, contact ratio minimum 1.2 is my choice, no dynamic factor beyond Barth, no load sharing or overload factor, tooth outlines are standard involute polygons (gear_profile.py, DXF and STEP of each gear) with no root fillet and no tip relief, so the root stress concentration is not represented, no lubrication or temperature.
 Sources disagree: Hamrock, Jacobson and Schmid's Table 14.4 lists lower Y for 13 to 17 teeth than Shigley (for example 17 teeth 0.264 against 0.303); Shigley's table is used and its values for 12, 18 and 20 teeth agree with other texts."""
 import json
 import math
 import os
 
 from ..core.jobs import BadJob
+from . import gear_profile as GP
 
 # Shigley Table 14-2: number of teeth -> Y, 20 degree full depth, read from a lecture set reproducing the table (13 Dec 2026); the last entry is the rack
 Y_TABLE = [(12, 0.245), (13, 0.261), (14, 0.277), (15, 0.290), (16, 0.296), (17, 0.303), (18, 0.309), (19, 0.314), (20, 0.322), (21, 0.328), (22, 0.331), (24, 0.337), (26, 0.346),
@@ -21,6 +22,7 @@ Y_TABLE = [(12, 0.245), (13, 0.261), (14, 0.277), (15, 0.290), (16, 0.296), (17,
 VELOCITY_A = {"cast": 3.05, "milled": 6.1, "hobbed": 3.56, "ground": 5.56}
 MODULES = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
 PINION_TEETH = [17, 18, 20, 22, 24, 28]
+MIN_CONTACT_RATIO = 1.2          # my choice: Shigley says "somewhat greater than unity, about 1.5" for a quality set; below about 1.2 one tooth pair carries the whole load for too long
 
 
 def lewis_y(n):
@@ -60,6 +62,49 @@ def contact_stress(Wt, F, d1, d2, Kv, Cp, phi_deg=20.0):
     return Cp * math.sqrt(Kv * Wt / (F * math.cos(ph)) * (1.0 / r1 + 1.0 / r2))
 
 
+OVERLAP_LIMIT = 0.01
+
+
+def mesh_check(m, N1, N2, steps=40):
+    """overlap of the two drawn outlines over one pinion pitch at the standard centre distance, tooth thickness on the pitch circle, contact ratio"""
+    from shapely.geometry import Polygon, LineString
+    from shapely import affinity
+    g1, g2 = Polygon(GP.tooth_outline(m, N1)), Polygon(GP.tooth_outline(m, N2))
+    C = m * (N1 + N2) / 2.0
+    worst = 0.0
+    for k in range(steps):
+        th = 2 * math.pi / N1 * k / steps
+        a = affinity.rotate(g1, th, origin=(0, 0), use_radians=True)
+        b = affinity.translate(affinity.rotate(g2, math.pi - math.pi / N2 - th * N1 / N2, origin=(0, 0), use_radians=True), C, 0)
+        worst = max(worst, a.intersection(b).area)
+    r = m * N1 / 2.0
+    ring = LineString([(r * math.cos(t / 2000.0 * 2 * math.pi / N1 - math.pi / N1), r * math.sin(t / 2000.0 * 2 * math.pi / N1 - math.pi / N1)) for t in range(2001)])
+    arc = ring.intersection(g1).length
+    return {"max_overlap_fraction": worst / (g1.area / N1), "thickness_ratio": arc / (math.pi * m / 2.0), "contact_ratio": GP.contact_ratio(m, N1, N2)}
+
+
+def write_gear_files(out, m, N, face, tag):
+    pts = GP.tooth_outline(m, N)
+    files = {}
+    try:
+        import ezdxf
+        doc = ezdxf.new("R2010")
+        doc.modelspace().add_lwpolyline(pts, close=True)
+        path = os.path.join(out, f"{tag}.dxf")
+        doc.saveas(path)
+        files[f"{tag}_dxf"] = path
+    except ImportError:
+        files[f"{tag}_dxf_error"] = "ezdxf not installed"
+    try:
+        from build123d import Polyline, make_face, extrude, export_step
+        face_ = make_face(Polyline(*pts, close=True))
+        export_step(extrude(face_, amount=face), os.path.join(out, f"{tag}.step"))
+        files[f"{tag}_step"] = os.path.join(out, f"{tag}.step")
+    except ImportError:
+        files[f"{tag}_step_error"] = "build123d not installed"
+    return files
+
+
 def spur_gear(job, out, log, **opts):
     from . import verify as VF, materials as MAT
     req = {k: v for k, v in job.items() if not k.startswith("_")}
@@ -89,6 +134,8 @@ def spur_gear(job, out, log, **opts):
             Ng = round(ratio * Np)
             if abs(Ng / Np - ratio) / ratio > tol:
                 continue
+            if GP.contact_ratio(m, Np, Ng) < MIN_CONTACT_RATIO:
+                continue
             d1, d2 = m * Np, m * Ng
             V = math.pi * d1 / 1000.0 * n1 / 60.0
             Wt = 2000.0 * T / d1
@@ -113,6 +160,7 @@ def spur_gear(job, out, log, **opts):
         raise BadJob(f"spur_gear: no module up to {MODULES[-1]:g} mm with 17 to {PINION_TEETH[-1]} pinion teeth and a face of 3 to 5 circular pitches keeps both gears under Sy / {nd:g} = {allow:.0f} MPa in bending{contact_note} at {T:.1f} N m and ratio {ratio:g}")
     p = pick
     p_cp = math.pi * p["m"]
+    mesh = mesh_check(p["m"], p["Np"], p["Ng"])
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "pinion Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s1']}", "limit": 1.0, "op": ">=", "unit": "x",
@@ -121,6 +169,12 @@ def spur_gear(job, out, log, **opts):
                 "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f}"},
                *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {nd}", "limit": 1.0, "op": ">=", "unit": "x",
                    "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:g} MPa given by the user (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
+               {"name": "contact ratio at least the chosen minimum", "expr": f"{mesh['contact_ratio']} / {MIN_CONTACT_RATIO}", "limit": 1.0, "op": ">=", "unit": "x",
+                "source": "mc = (sqrt(ra1^2 - rb1^2) + sqrt(ra2^2 - rb2^2) - C sin phi) / (pi m cos phi), Shigley; the minimum 1.2 is my choice"},
+               {"name": "meshed outlines do not overlap over one tooth pitch", "expr": f"{OVERLAP_LIMIT} / max({mesh['max_overlap_fraction']}, 1e-12)", "limit": 1.0, "op": ">=", "unit": "x",
+                "source": f"40 steps of the drawn involute outlines at the standard centre distance, worst overlap area as a fraction of one tooth's area {mesh['max_overlap_fraction']:.2e}, polygon (not exact curve), no backlash, no root fillet drawn"},
+               {"name": "pitch-circle tooth thickness against pi m / 2", "expr": f"{mesh['thickness_ratio']}", "limit": 0.995, "op": ">=", "unit": "x",
+                "source": "arc length of the pinion tooth outline on its pitch circle over pi m / 2 (should be 1.000 within the polygon's sampling)"},
                {"name": "pinion at least 17 teeth (no undercut at 20 degrees)", "expr": f"{p['Np']} / 17", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: 17 teeth is the 20 degree full-depth undercut limit"},
                {"name": "face width at least 3 circular pitches", "expr": f"{p['F']} / {3 * p_cp}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
                {"name": "face width at most 5 circular pitches", "expr": f"{5 * p_cp} / {p['F']}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
@@ -129,8 +183,9 @@ def spur_gear(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     summary = {"requirements": req, "module_mm": p["m"], "pinion_teeth": p["Np"], "gear_teeth": p["Ng"], "face_width_mm": p["F"], "face_in_circular_pitches": p["F"] / (math.pi * p["m"]),
                "pitch_diameters_mm": [p["d1"], p["d2"]], "centre_distance_mm": (p["d1"] + p["d2"]) / 2, "pitch_line_speed_ms": p["V"], "tangential_load_n": p["Wt"],
-               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"],
+               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
-    return {"outputs": {"summary": os.path.join(out, "spur_gear.json"), **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
+    files = {**write_gear_files(out, p["m"], p["Np"], p["F"], "pinion"), **write_gear_files(out, p["m"], p["Ng"], p["F"], "gear")}
+    return {"outputs": {"summary": os.path.join(out, "spur_gear.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"module_mm": p["m"], "teeth": [p["Np"], p["Ng"]], "face_mm": p["F"], "verified": summary["verified"]}}
