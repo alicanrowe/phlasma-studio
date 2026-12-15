@@ -885,3 +885,28 @@ def test_noda_comparison_script_reproduces_the_quoted_ranges():
     assert len(b) == 52 and len(t) == 34
     assert b[0][0] == pytest.approx(-5.1, abs=0.05) and b[-1][0] == pytest.approx(12.6, abs=0.05)
     assert t[0][0] == pytest.approx(-4.1, abs=0.05) and t[-1][0] == pytest.approx(1.7, abs=0.05)
+
+
+def test_spur_gear_contact_matches_shigley_example_14_3_and_gates_the_pick(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.spur_gear import elastic_coefficient, contact_stress
+    # Shigley example 14-3 (US units, the formulas are unit-free): steel pinion 30 Mpsi 0.292 on cast iron 14.5 Mpsi 0.211, Wt 380 lbf, F 1.5 in, Kv 1.525, dP 2 in, dG 6.25 in
+    Cp = elastic_coefficient(30e6, 0.292, 14.5e6, 0.211)
+    assert Cp == pytest.approx(1817, rel=0.001)
+    assert contact_stress(380, 1.5, 2.0, 6.25, 1.525, Cp) == pytest.approx(72400, rel=0.002)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def run(job, name):
+        (tmp_path / (name + ".json")).write_text(json.dumps(job))
+        return subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / name), "cad", "spur_gear", str(tmp_path / (name + ".json"))], cwd=str(tmp_path),
+                              env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+    base = {"name": "g", "torque_nm": 20, "pinion_rpm": 600, "ratio": 3.0}
+    s0 = json.load(open(tmp_path / "b" / "spur_gear.json")) if run(base, "b").returncode == 0 else None
+    assert s0 is not None and s0["contact_stress_mpa"] is None
+    r = run({**base, "allowable_contact_mpa": 700}, "c")
+    assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
+    s = json.load(open(tmp_path / "c" / "spur_gear.json"))
+    assert s["verified"] and (700 / s["contact_stress_mpa"]) ** 2 >= 3.0 - 1e-9
+    assert s["module_mm"] >= s0["module_mm"]              # contact can only make the pick larger
+    r = run({**base, "allowable_contact_mpa": 5}, "d")
+    assert "no module" in (r.stdout + r.stderr)
