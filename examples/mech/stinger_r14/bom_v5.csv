@@ -14,7 +14,7 @@ Motion,"NEMA 17 stepper 59 N cm, 2 A, 48 mm (Y stroke)",1,STEPPERONLINE,17HS19-2
 Motion,MGN12H rail 500 mm + 2 blocks (Y),2,Amazon (HIWIN-pattern),MGN12H-500,60,120.0,seen,seen in search,https://vxb.com/fr/products/mgn12h-500mm-linear-rail-guide-kit-with-carriage-b,"US sellers $60-89 per rail+carriage (eBay IdeaFormer ~$60, VXB $88.88); stainless RobotDigg ~$30 plus shipping from China (11 Dec). Must be MGN12H (long carriage)"
 Motion,MGN12H rail 350 mm + 2 blocks (X),2,Amazon (HIWIN-pattern),MGN12H-350,22,44,est.,est.,https://www.amazon.com/s?k=MGN12H+350mm+2+carriage,NOT CHECKED (estimate)
 Motion,MGN12H rail 350 mm + 2 blocks (Z),2,Amazon (HIWIN-pattern),MGN12H-350,22,44,est.,est.,https://www.amazon.com/s?k=MGN12H+350mm+2+carriage,NOT CHECKED (estimate)
-Motion,"GT2 20T 5 mm pulley, 20T idler, 6 mm belt 2 m (Y)",1,Amazon kit,GT2-6mm,12,12,est.,est.,https://www.amazon.com/s?k=GT2+pulley+idler+belt+kit,NOT CHECKED (estimate)
+Motion,"GT2 16T 5 mm motor pulley (32 mm per turn), 20T idler, 6 mm belt 2 m (Y)",1,Amazon kit,GT2-6mm,12,12,est.,est.,https://www.amazon.com/s?k=GT2+pulley+idler+belt+kit,NOT CHECKED (estimate)
 Motion,"Gas spring 100 N, 10 in extended, 4 in stroke, M8 ends",1,McMaster-Carr,gas spring 100 N,24,24,est.,est.,https://www.mcmaster.com/gas-springs/,NOT CHECKED (estimate)
 Bed,8 mm h6 rod 100 mm (bed) + 60 mm (holder),6,Misumi / Amazon,8 mm linear rod,3,18,est.,est.,https://www.amazon.com/s?k=8mm+linear+rod,NOT CHECKED (estimate)
 Bed,LM8UU linear bearing,4,Amazon,LM8UU,1.5,6.0,est.,est.,https://www.amazon.com/s?k=LM8UU,NOT CHECKED (estimate)
