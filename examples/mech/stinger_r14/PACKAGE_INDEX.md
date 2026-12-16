@@ -14,6 +14,7 @@ Nothing here has been ordered, built or bench tested. Order of reading: `OPEN_IT
 | Power | `POWER_BUDGET.md` | wiring |
 | Camera and splash | `CAMERA_AND_SPLASH.md` | design record |
 | Honing time | `CYCLE_TIME.md`, `tools/cycle_time.py` | first-run test |
+| Bench tests (stone friction, removal rate, screw nut) | `BENCH_TESTS.md`, `tools/bench_calc.py` | bench, about $15 of parts |
 | Chisel numbers | `MEASURE_ME.md`, `chisel_params.json`, `tools/apply_chisels.py` | caliper this weekend |
 | Build guide | `BUILD_R14.md` + `BUILD_r13_base.md` | assembly |
 
