@@ -990,3 +990,28 @@ def test_shaft_slope_matches_the_closed_form_and_drives_the_pick(tmp_path):
     s = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
     # the 15 mm rod of the 6002 slopes 1.43e-3 rad at the left bearing, over 1e-3: the pick moves to the 17 mm bore
     assert s["bearing"] == "6003" and max(s["slope_rad"]) <= 0.001 and s["verified"]
+
+
+def test_pour_plan_matches_hand_calculations_and_fails_bad_plans(tmp_path):
+    import subprocess, sys
+    from phlasma.cad.pour_plan import equivalent_age_h, demold_time_h, vent_backpressure_pa
+    # Arrhenius equivalent age: at the reference temperature the age is the clock time; 10 C colder with Ea 40 kJ/mol is slower by exp(Ea/R (1/283.15 - 1/293.15))
+    assert equivalent_age_h(10, 16.7) == pytest.approx(10.0)
+    assert equivalent_age_h(1, 20) / equivalent_age_h(1, 10) == pytest.approx(math.exp(40000 / 8.314 * (1 / 283.15 - 1 / 293.15)), rel=1e-9)
+    assert demold_time_h(16.7) == pytest.approx(16.0) and demold_time_h(30) < 16.0 < demold_time_h(10)
+    # 3 L/min through one 20 mm hole: Q = 5e-5 m3/s, A = 3.1416e-4 m2, v = Q/(Cd A) = 0.265 m/s, dp = 0.6 x v^2 = 0.0422 Pa
+    assert vent_backpressure_pa(3.0, math.pi * 100) == pytest.approx(0.6 * (5e-5 / (0.6 * math.pi * 1e-4)) ** 2, rel=1e-9)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = {"name": "p", "cavity_volume_l": 18.24, "fill_height_mm": 489, "pour_rate_l_min": 3.0, "mix_pot_life_min": 30, "vent_diameters_mm": [20, 20], "cure_temperature_c": 20, "demold_after_h": 18}
+
+    def run(job, name):
+        (tmp_path / (name + ".json")).write_text(json.dumps(job))
+        r = subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / name), "cad", "pour_plan", str(tmp_path / (name + ".json"))], cwd=str(tmp_path),
+                           env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
+        return r, (json.load(open(tmp_path / name / "pour_plan.json")) if (tmp_path / name / "pour_plan.json").exists() else None)
+    r, s = run(base, "ok")
+    assert r.returncode == 0 and s["plan_passes"] and s["fill_time_min"] == pytest.approx(18.24 / 3.0)
+    assert s["rise_rate_m_h"] == pytest.approx(0.489 / (18.24 / 3.0 / 60.0))
+    for bad in ({"mix_pot_life_min": 8}, {"vent_diameters_mm": [0.3]}, {"cure_temperature_c": 5}, {"demold_after_h": 10}):
+        assert run({**base, **bad}, "bad")[1]["plan_passes"] is False, bad
+    assert "needs vents" in (lambda x: x[0].stdout + x[0].stderr)(run({k: v for k, v in base.items() if k != "vent_diameters_mm"}, "nv"))

@@ -1,0 +1,11 @@
+{
+ "name": "k_mold_revd_pour_plan",
+ "_note": "cavity volume and fill height are from the rev d mold check (cast_l_below_rim 18.24 L, fill_level 489 mm). The pour rate, pot life, vents, cure temperature and demold time are ASSUMED placeholders for the mix data sheet and the shop plan: replace them. Simulation only, nothing poured.",
+ "cavity_volume_l": 18.24,
+ "fill_height_mm": 489,
+ "pour_rate_l_min": 3.0,
+ "mix_pot_life_min": 30,
+ "vent_diameters_mm": [20, 20],
+ "cure_temperature_c": 20,
+ "demold_after_h": 18
+}
