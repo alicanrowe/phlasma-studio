@@ -17,3 +17,5 @@ Tools: digital calipers (0.01 mm), a straightedge, feeler gauges, and a protract
 | 11 | Steel | the marking on the blade (Ultimax M2 HSS or Pro PM HSS, 64 to 66 HRC) |
 
 Why each matters: the Lie-Nielsen guide projection (38.10 mm for 25 degrees) depends on edge thickness and bevel angle, the jaw clamp depends on the side-bevel lands, and the angle error budget (0.11 deg RSS) needs the real back flatness. Put the numbers straight into `chisel_params.json` (value and source) and tell me.
+
+Also measure two things the design only assumes (stone drag on the chisel, and how fast the stone cuts steel): `BENCH_TESTS.md` has the bench protocol and `tools/bench_calc.py` turns the readings into the updated Y drive margin and honing time.
