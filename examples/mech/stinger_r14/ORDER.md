@@ -16,14 +16,14 @@ The xTool P3 is a CO2 laser. It cuts acrylic and wood, not aluminium or steel. S
 |---|---|
 | SendCutSend (one cart) | the files in `scs/` (table below). Add black anodise to the frame plates if wanted. 4130 steel parts for Geneva and back tongue. |
 | xTool P3 | `jigs/*.svg` and `laser/*.svg` (1/8 in acrylic) |
-| CNC shop (Xometry / PCBWay) | `cnc/*.step` with `drawings/*.svg`: six moving jaws (303 SS), drum axle, two trunnion shafts, two Geneva hubs, drum front flange, drum rear plate, tower top plate, gearbox flange plate. 15 parts, one RFQ. |
-| Your printer | `print/*.stl`, PETG or ASA, 4 walls, 40 % gyroid (32 parts including six guide wedges) |
+| CNC shop (Xometry / PCBWay) | `cnc/*.step` with `drawings/*.svg`: six moving jaws (303 SS), drum axle, two trunnion shafts, two Geneva hubs, drum front flange, drum rear plate, tower top plate, gearbox flange plate, and the 303 stainless drum core (pitch counterweight). 16 parts, one RFQ. |
+| Your printer | `print/*.stl`, PETG or ASA, 4 walls, 40 % gyroid (31 r13 files, 42 pieces including six guide wedges, plus the r14 camera, hood and controller files; only the r14 files are in this folder's `print/`, the r13 ones are in render-farm `r13/print/`) |
 | Vendors | `bom_v5.csv` |
 
 ## SendCutSend cart
 | Part | Qty | Spec | File (use the scs/ copy) | Quote 3 Dec (USD, total) |
 |---|---|---|---|---|
-| drum lamination, closed ring | 6 | 5052-H32 aluminium 0.250 in (156 x 156 mm) | `scs/drum_lamination_0.250in.dxf` | 158.64 |
+| drum lamination, closed ring | 6 | 5052-H32 aluminium 0.250 in (163 x 163 mm) | `scs/drum_lamination_0.250in.dxf` | 158.64 |
 | drum lamination, sight windows | 14 | 5052-H32 aluminium 0.250 in | `scs/drum_lamination_open_0.250in.dxf` | 399.00 (est.) |
 | geneva wheel | 1 | 4130 steel 0.250 in,  laser cut | `scs/geneva_wheel_0.250in.dxf` | 40.45 |
 | geneva locking disc | 1 | 4130 steel 0.250 in,  laser cut | `scs/geneva_locking_disc_0.250in.dxf` | 10.36 |
@@ -33,7 +33,7 @@ The xTool P3 is a CO2 laser. It cuts acrylic and wood, not aluminium or steel. S
 | base plate | 1 | 5052-H32 aluminium 0.250 in (520 x 848 mm) | `scs/base_plate_0.250in.dxf` | 259.58 |
 | Y plate | 1 | 5052-H32 aluminium 0.250 in (400 x 160 mm) | `scs/Y_plate_0.250in.dxf` | 96.32 |
 | X plate | 1 | 5052-H32 aluminium 0.250 in (200 x 270 mm) | `scs/X_plate_0.250in.dxf` | 88.62 |
-| tower upright | 2 | 6061-T6 aluminium 0.313 in (70 x 505 mm) | `scs/tower_upright_0.313in.dxf` | 146.00 |
+| tower upright | 2 | 6061-T6 aluminium 0.313 in (154 x 505 mm) | `scs/tower_upright_0.313in.dxf` | 146.00 |
 | tower cross plate | 1 | 5052-H32 aluminium 0.313 in (132 x 505 mm) | `scs/tower_cross_plate_0.313in.dxf` | 139.15 |
 | Z carriage plate | 1 | 6061-T6 aluminium 0.250 in (104 x 100 mm) | `scs/Z_carriage_plate_0.250in.dxf` | 36.69 |
 | cradle cheek | 2 | 6061-T6 aluminium 0.500 in (184 x 134 mm) | `scs/cradle_cheek_0.500in.dxf` | 117.04 |
@@ -41,10 +41,10 @@ The xTool P3 is a CO2 laser. It cuts acrylic and wood, not aluminium or steel. S
 | yoke arm | 2 | 6061-T6 aluminium 0.500 in (241 x 184 mm) | `scs/yoke_arm_0.500in.dxf` | 147.80 |
 | yoke beam | 1 | 6061-T6 aluminium 0.500 in (268 x 190 mm) | `scs/yoke_beam_0.500in.dxf` | 175.13 |
 | X bearing retainer | 1 | 6061-T6 aluminium 0.080 in (36 x 24 mm) | `scs/X_bearing_retainer_0.080in.dxf` | 3.01 |
-| Z bearing retainer | 1 | 6061-T6 aluminium 0.080 in (20 x 36 mm) | `scs/Z_bearing_retainer_0.080in.dxf` | 3.01 |
+| Z bearing retainer | 1 | 6061-T6 aluminium 0.080 in (24 x 36 mm) | `scs/Z_bearing_retainer_0.080in.dxf` | 3.01 |
 | bed plate | 1 | 5052-H32 aluminium 0.250 in (300 x 435 mm) | `scs/bed_plate_0.250in.dxf` | 139.04 |
 | bridge leg | 2 | 6061-T6 aluminium 0.250 in (90 x 255 mm) | `scs/bridge_leg_0.250in.dxf` | 81.54 |
-| bridge beam | 1 | 6061-T6 aluminium 0.500 in (293 x 90 mm) | `scs/bridge_beam_0.500in.dxf` | 115.00 |
+| bridge beam | 1 | 6061-T6 aluminium 0.500 in (293 x 121 mm) | `scs/bridge_beam_0.500in.dxf` | 115.00 |
 | back tongue | 1 | 4130 steel 0.250 in (244 x 127 mm) | `scs/back_tongue_0.250in.dxf` | 45.38 |
 | drum motor spacer | 1 | 6061-T6 aluminium 0.080 in,  laser cut | `scs/drum_motor_spacer_0.080in.dxf` | 3.72 |
 | guide face | 6 | 304 stainless 0.060 in,  lasered (glued to the printed wedge; 6 different widths) | `scs/guide_face_0..5_0.060in.dxf` | 36 |
