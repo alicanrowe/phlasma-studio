@@ -288,13 +288,13 @@
     "profile": {
      "from": -30.0,
      "to": 30.0,
-     "accel": 800.0,
+     "accel": 400.0,
      "vmax": 60.0
     },
     "parts": [],
     "motor": {
      "name": "17HS19-2004S1",
-     "current_a": 1.4
+     "current_a": 1.8
     },
     "transmission": {
      "kind": "belt",
@@ -320,7 +320,8 @@
       ],
       "rg_mm": 108.6
      }
-    ]
+    ],
+    "note": "16 Dec tolerance sweep: Y stroke was the fragile drive (0.99x if stone friction is double the 6-15 N assumption). Y motor 1.8 A (rated 2.0 A) and max_accel 400 mm/s2 restore margin; see reports/tolerance_sweep.md."
    },
    {
     "name": "geneva_crank",

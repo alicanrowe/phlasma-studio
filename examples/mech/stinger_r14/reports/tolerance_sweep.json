@@ -1,0 +1,100 @@
+{
+ "baseline": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "worm efficiency 0.50 / 0.25": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 1.52,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "worm efficiency 0.70 / 0.45": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.73,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "all moving masses +15 %": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.12,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.03,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.51,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 9.6
+ },
+ "all moving masses -15 %": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.76,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.43,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.68,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 12.99
+ },
+ "Z and X screw friction 0.20 (worn nut)": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.51,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.0,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y stroke friction x2 (12 to 30 N)": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 0.99,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y belt efficiency 0.90": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.49,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "pitch motor current 1.2 A (thermal derate)": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 1.7,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Z motor current 1.5 A (thermal derate)": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.46,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.59,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y friction x2, Y motor 1.8 A": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.28,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y friction x2, Y motor 1.8 A, stroke 40 mm/s": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.28,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y friction x2, Y motor 1.8 A, stroke 40 mm/s, accel 400": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.44,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ },
+ "Y 1.8 A, belt eff 0.90, stroke 40 mm/s": {
+  "pitch: the motor (23HS30-2804S) delivers at leas": 2.13,
+  "zcar: the motor (17HS19-2004S1) delivers at leas": 1.75,
+  "xstage_F1800: the motor (17HS19-2004S1) delivers": 5.22,
+  "ystage_stroke: the motor (17HS19-2004S1) deliver": 1.92,
+  "geneva_crank: the motor (17HS15-1684S-PG5) deliv": 11.04
+ }
+}
