@@ -78,7 +78,7 @@ def main(out):
         rep["drives"][f"xstage_{int(cmd)}mm_s"] = {"motor_rpm_max": round(top), "required_nm_max": round(max(req), 4), "chart_ends_at_rpm": curve_top,
                                                     "margin_vs_pullout_at_1.2A": round(margin_rows(req, av), 2) if top <= curve_top else "outside the vendor chart (0 assumed past its end)",
                                                     "within_chart": top <= curve_top}
-    # ---- Y: honing stroke, GT2 20T belt (40 mm per motor turn), NEMA17 1.4 A, 60 mm/s stroke, 800 mm/s^2
+    # ---- Y: honing stroke, GT2 16T motor pulley (32 mm per motor turn), NEMA17 1.4 A, 60 mm/s stroke, 800 mm/s^2
     ymass = [p for p in ("yplate", "xplate", "bed", "stone1000", "stone3000", "stone10000")]
     for mu in (0.2, ASSUME["stroke_friction_mu"], 0.5):
         fh = mu * 30.0
