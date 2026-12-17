@@ -967,7 +967,22 @@ from .flat_guide import flat_guide as _flat_guide
 from .what_if import what_if as _what_if
 from .lasercut import cut_nest as _cut_nest
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
+
+def _lazy(mod, fn, doc):
+    def run(job, out, log, **opts):
+        import importlib
+        return getattr(importlib.import_module("phlasma.cad." + mod), fn)(job, out, log, **opts)
+    run.__doc__ = doc
+    run.__name__ = fn
+    return run
+
+
+_topopt = _lazy("topopt", "topopt", "density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt)")
+_optimize2 = _lazy('optimize2', 'optimize2', '`phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop",\n"clash_n") plus "method" (de | cmaes | bo | nsga2 | random | auto, or tpe / optuna_gp / optuna_cmaes / optuna_nsga2 / pycma when installed), "objectives" (default ["mass"];\n["mass", "min_margin"] gives a Pareto front of mass against the worst margin ratio), "n_jobs" (process pool, default 1) and "options" (backend settings).\n"free" may give an integer ({"low", "high", "int": true}), a stepped value ({"low", "high", "step"}) or a categorical ({"choices": [...]}) as well as optimize_free\'s [lo, hi].')
+_cam = _lazy('cam', 'cam', 'verb: {"part": "demo_bracket" | {"polygon", "holes"} | {"dxf"}, "pocket", "holes", "tools", "ops": [drill | adaptive | pocket_offset | profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only)')
+_pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
+
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
 
 VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack, "spur_gear": _spur_gear,
-    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "solid_fea": _solid_fea, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "solid_fea": _solid_fea, "topopt": _topopt, "optimize2": _optimize2, "cam": _cam, "pour_flow": _pour_flow, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
