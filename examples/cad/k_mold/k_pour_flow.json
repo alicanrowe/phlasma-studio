@@ -1,0 +1,21 @@
+{
+ "name": "k_pour_flow",
+ "_placeholder": true,
+ "_note": "PLACEHOLDER MIX VALUES: no K mix test data exists yet. slump_flow_mm 650, t_final_s 20 and athix_pa_s 0.2 are MY CHOICE stand-ins, not measurements; density 2260 is the figure the Trinic SCC premix sheet implies (see k_mold_revd.pour_plan.json note). Geometry: fill 489 mm, rim 457.2 mm, wall 19 mm from k_mold_revd.job.json; cavity 18.24 L and 3 L/min from k_mold_revd.pour_plan.json. The 980 mm path is half the circumference of a 19 mm wall that holds 18.24 L over 489 mm (an upper bound, MY CHOICE). Replace the mix values with the slump-cone tests listed in docs/benchmarks/rheology.md. Simulation only, nothing poured.",
+ "density_kg_m3": 2260,
+ "slump_flow_mm": 650,
+ "t_final_s": 20,
+ "max_particle_mm": 2,
+ "athix_pa_s": 0.2,
+ "fill_height_mm": 489,
+ "wall_thickness_mm": 19,
+ "cavity_volume_l": 18.24,
+ "pour_rate_l_min": 3.0,
+ "level_tolerance_mm": 3,
+ "gaps": [
+  {"name": "wall, far side at the base (full head)", "width_mm": 19, "path_mm": 980, "head_mm": 489},
+  {"name": "wall, far side at the rim (32 mm overfill above the 457.2 mm rim)", "width_mm": 19, "path_mm": 980, "head_mm": 31.8},
+  {"name": "wall, far side at the rim with two pour points", "width_mm": 19, "path_mm": 490, "head_mm": 31.8}
+ ],
+ "simulate": true
+}

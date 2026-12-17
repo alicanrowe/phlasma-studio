@@ -32,6 +32,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `optimize` | `optimize.py` | `phlasma cad optimize study.json`: given a verify manifest with a failing or thin margin, search a stated set of changes and propose the cheapest that passes. |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
+| `pour_flow` | `rheology.py` | phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured. |
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
 | `pressure_vessel` | `pressure_vessel.py` | Requirements in, a verified pressure tube with two bolted flat end caps out. |
 | `remesh` | `verbs.py` | clean any mesh (scan, AI model, old export) into one watertight solid at true size, then check it. |
