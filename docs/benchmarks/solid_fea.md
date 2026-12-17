@@ -2,7 +2,7 @@
 
 `phlasma.cad.solid_fea`: Netgen tet mesh -> 10-node quadratic tetrahedra (scikit-fem P2) -> linear elasticity. Stress at a point is
 the nodal-averaged value. Numbers below are produced by `tests/test_solid_fea.py` (deterministic: identical output on repeated runs,
-17 Dec 2026, Python 3.13, 4-core CPU, whole test file about 10 s).
+17 Dec 2026, Python 3.13, 4-core CPU: whole test file 8 s idle, 24 s with the machine at load 10).
 
 ## 1. Cantilever tip deflection
 

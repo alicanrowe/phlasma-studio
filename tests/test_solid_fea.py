@@ -149,7 +149,8 @@ def test_verb_writes_results(tmp_path):
     assert s["label"] == "simulation only, nothing built" and os.path.exists(res["outputs"]["results_npz"])
 
 
-def test_amg_falls_back_or_matches_on_slender_beam(cant):
-    _, s, tip = cantilever(10.0, solver="amg")
-    assert "pyamg" in s["solver"]["kind"] or "stalled" in s["solver"]["kind"]
-    assert abs(tip / cant[10.0][2] - 1) < 1e-6
+def test_amg_falls_back_or_matches_on_slender_beam(cant, monkeypatch):
+    monkeypatch.setattr(SF, "AMG_MAXITER", 20)  # keep the test short: 20 iterations cannot reach 1e-8 here, so the fallback runs
+    _, s, tip = cantilever(5.0, solver="amg")
+    assert "stalled" in s["solver"]["kind"], s["solver"]
+    assert abs(tip / cant[5.0][2] - 1) < 1e-9
