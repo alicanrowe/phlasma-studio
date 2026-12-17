@@ -968,5 +968,13 @@ from .what_if import what_if as _what_if
 from .lasercut import cut_nest as _cut_nest
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
 
+
+def topopt(job, out, log, **opts):
+    """density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt)"""
+    from .topopt import topopt as _t
+    return _t(job, out, log, **opts)
+
+
+
 VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack, "spur_gear": _spur_gear,
-    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "design": design, "topopt": topopt, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}

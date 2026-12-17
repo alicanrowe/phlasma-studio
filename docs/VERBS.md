@@ -48,6 +48,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
 | `step_mates` | `step_mates.py` | verb step_mates: {"step": file.step, "ground": optional part name} -> inferred_mates.json and inferred_mates.txt (and the tree as a mech summary) |
+| `topopt` | `verbs.py` | density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt) |
 | `vehicle` | `verbs.py` | one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the |
 | `verify` | `verify.py` | `phlasma verify machine.verify.json`: every check PHLASMA has for a whole machine, in one run, ending in one sealed evidence record. |
 | `what_if` | `what_if.py` | Verb `what_if`: change one requirement, re-run everything that depends on it, and list what changed. Non-interactive. |
