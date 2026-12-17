@@ -17,7 +17,7 @@ The xTool P3 is a CO2 laser. It cuts acrylic and wood, not aluminium or steel. S
 | SendCutSend (one cart) | the files in `scs/` (table below). Add black anodise to the frame plates if wanted. 4130 steel parts for Geneva and back tongue. |
 | xTool P3 | `jigs/*.svg` and `laser/*.svg` (1/8 in acrylic) |
 | CNC shop (Xometry / PCBWay) | `cnc/*.step` with `drawings/*.svg`: six moving jaws (303 SS), drum axle, two trunnion shafts, two Geneva hubs, drum front flange, drum rear plate, tower top plate, gearbox flange plate, and the 303 stainless drum core (pitch counterweight). 16 parts, one RFQ. |
-| Your printer | `print/*.stl`, PETG or ASA, 4 walls, 40 % gyroid (31 r13 files, 42 pieces including six guide wedges, plus the r14 camera, hood and controller files; only the r14 files are in this folder's `print/`, the r13 ones are in render-farm `r13/print/`) |
+| Your printer | `print/*.stl`, PETG or ASA, 4 walls, 40 % gyroid (31 r13 files, 42 pieces including six guide wedges, plus the r14 camera, hood and controller files; only the r14 files are in this folder's `print/`, the r13 ones are in the private CAD repo `r13/print/`) |
 | Vendors | `bom_v5.csv` |
 
 ## SendCutSend cart

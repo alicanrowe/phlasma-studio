@@ -14,7 +14,7 @@
 HOME IS THE SWING POSE (trunnion at 410, table at y +120): the machine only changes pitch there, so the limit sweep of each joint starts from a
 pose the real machine can be in. The shapes are modelled at the hone pose (trunnion 329.15, table y 0) and the Y and Z joint origins carry them to the swing pose, so every joint value
 is zero at home. (The mate solver's linear driver is wrong for a non-zero home: position error equal to the home value; kept home 0 to avoid it.)
-Part shapes are PROXIES (boxes and cylinders at the real positions and sizes taken from stinger.py r13/r14); the full r14 CAD lives in render-farm
+Part shapes are PROXIES (boxes and cylinders at the real positions and sizes taken from stinger.py r13/r14); the full r14 CAD lives in the private CAD repo
 tower-results/stinger_r13/r13 and is clash-checked there in 38 poses. This model is for the joint structure: origins, axes, limits, couplings.
 Coordinates: world x along the stones, y toward the front (bridge side), z up. Everything under 'pitch' is expressed relative to the trunnion centre.
 """

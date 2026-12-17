@@ -1,5 +1,5 @@
 # STINGER r14: real masses and loads for the axis margin checks (12 Dec 2026)
-Read from the r13/r14 solids in render-farm (density by material; printed parts at 45 % of solid; stones are not in the CAD mass because their material has no density entry, so they are added from size). Replaces the proxy masses.
+Read from the r13/r14 solids in the private CAD repo (density by material; printed parts at 45 % of solid; stones are not in the CAD mass because their material has no density entry, so they are added from size). Replaces the proxy masses.
 
 | Item | Value | Basis |
 |---|---|---|

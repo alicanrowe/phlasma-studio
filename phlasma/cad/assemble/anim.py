@@ -1,5 +1,5 @@
 """Assembly, pour and demold animation for a multi-part model, and a collision proof of it.
-(Ported from the concrete-mold-casting skill's moldanim.py; main() became run().)
+(Ported from the K mold skill's moldanim.py; main() became run().)
 
 
 It reads the same mold the checker reads (a folder of STLs or one GLB, pulls in the part names),
@@ -729,7 +729,7 @@ def decimate(mesh, faces):
 def write_glb(path, root_name, allp, clips, faces, nslices, cast):
     import struct
     buf = bytearray()
-    J = {"asset": {"version": "2.0", "generator": "concrete-mold-casting moldanim.py"},
+    J = {"asset": {"version": "2.0", "generator": "K mold repo moldanim.py"},
          "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": root_name, "scale": [0.001] * 3, "children": []}],
          "meshes": [], "materials": [], "accessors": [], "bufferViews": [], "buffers": [], "animations": []}
     mat_ix = {}

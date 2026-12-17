@@ -90,7 +90,7 @@ render, Blender render through core.render, Windows exe build with the rest of t
 
 ## Assembly animation (`cad assemble`)
 Explains how a multi-part model goes together or comes apart, from the real geometry, and proves the motion.
-Ported from the concrete-mold-casting skill's `moldanim.py` (the logic behind the K concrete vessels reel).
+Ported from the K mold skill's `moldanim.py` (the logic behind the K concrete vessels reel).
 - Input: a folder of STL (or one GLB), one watertight solid per part, all in assembled position. Part names carry the
   pull (`A3_..._pull_137_deg`, `..._pull_up`, `..._pull_down`); the job's `parts` regexes can override (`pull`, `role`, `material`).
 - Stages (`demold`, `build`): `pull` along the part's own pull, `drop`, `vector`, `reverse` (demold backwards), `plan`

@@ -1,5 +1,5 @@
 # STINGER r14 pitch drive: holding torque from the real CAD (12 Dec 2026)
-Job `stinger_r14_holding_cad.job.json`, report `reports/stinger_r14_holding_cad.json` (mate-model virtual work, same verb as `stinger_r14_holding.job.json` from PR 139). It replaces three assumptions of that first run with values read from the r13/r14 solids in render-farm:
+Job `stinger_r14_holding_cad.job.json`, report `reports/stinger_r14_holding_cad.json` (mate-model virtual work, same verb as `stinger_r14_holding.job.json` from PR 139). It replaces three assumptions of that first run with values read from the r13/r14 solids in the private CAD repo:
 
 | Input | First run (proxies) | Real CAD |
 |---|---|---|
