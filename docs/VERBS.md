@@ -48,6 +48,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
 | `solid_buckling` | `verbs.py` | linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only) |
+| `solid_contact` | `verbs.py` | frictionless contact between two or more linear-elastic solid parts: mortar segment-to-segment, P2 tets / P1 pressure, exact primal-dual active set; contact pressure, gap, penetration, von Mises, reactions (phlasma.cad.solid_contact) |
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
 | `solid_modal` | `verbs.py` | natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only) |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
