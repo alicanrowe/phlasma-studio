@@ -14,4 +14,4 @@ Passes, with warnings you should know about:
 - Buses: no cable lengths in the job, so I2C length is unchecked; the AS5600 cable is 1.0 m in `cable_schedule.csv`.
 - Not modelled: the Pi to Octopus USB link, the e-stop ahead-of-Pi-buck change from `POWER_BUDGET.md` (the netlist already puts both bucks on the unswitched 24 V).
 
-Camera node buck placement (CAD, render-farm): the module (43 x 21 x 14, LM2596 class, size is typical not a purchased part) sits on four posts above the Zero; the box is 69 x 34 x 30 (was 16). A side bay clashed with the air and rinse lines, so it goes up. Clash sweep, 5 poses x X of -111, 0, +111: clean.
+Camera node buck placement (CAD, the private CAD repo): the module (43 x 21 x 14, LM2596 class, size is typical not a purchased part) sits on four posts above the Zero; the box is 69 x 34 x 30 (was 16). A side bay clashed with the air and rinse lines, so it goes up. Clash sweep, 5 poses x X of -111, 0, +111: clean.

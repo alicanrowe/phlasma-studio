@@ -1,5 +1,5 @@
 """r14b balance check: the pitch and Z drive margins (same `phlasma.cad.drives.check_drive` as `phlasma verify`) for the pitching assembly as rebuilt in CAD.
-Inputs are read from the CAD (render-farm stinger.py: steel core, lightened plates): mass, centre of mass in world y,z at the hone pose, and the radius of gyration
+Inputs are read from the CAD (the private CAD repo stinger.py: steel core, lightened plates): mass, centre of mass in world y,z at the hone pose, and the radius of gyration
 about the trunnion from part centroids. The baseline row repeats the r14 numbers (15.27 kg) so the change is read against the same code.
 Run from this folder with PYTHONPATH set to the repo root:  python3 stinger_r14_balance.py"""
 import copy, json, os

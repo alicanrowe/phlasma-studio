@@ -1,5 +1,5 @@
 # STINGER r14 camera node: assembly and wiring check (12 Dec 2026)
-Geometry from `stinger_real.pi_zero_node()` (render-farm). Every pair of parts in the node was intersected: **0 mm3 overlap** (box, Zero, chip, buck, coil). 8 poses re-swept against the machine: clean. What the check changed:
+Geometry from `stinger_real.pi_zero_node()` (the private CAD repo). Every pair of parts in the node was intersected: **0 mm3 overlap** (box, Zero, chip, buck, coil). 8 poses re-swept against the machine: clean. What the check changed:
 
 - The first buck design stood the shelf on posts at x +/-18, y +/-9, which went straight through the Zero's circuit board. Posts now sit at the Zero's own mounting holes (58 x 23 mm pattern): a 2.2 mm seat boss under the board, an M2.5 pin through the hole (1.4 mm radius hole) up to a 2 mm shelf at z 8 to 10. The buck sits on the shelf (z 10 to 13), its coil to z 22. Zero chip top is z 6.4, so the shelf clears it by 1.6 mm.
 

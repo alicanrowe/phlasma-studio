@@ -1,6 +1,6 @@
 """Mesh loading, pull-direction parsing and voxel rasterising used by the assembly animator.
 
-Vendored from the concrete-mold-casting skill's moldcheck.py (same author, MIT); only the pieces the
+Vendored from the K mold skill's moldcheck.py (same author, MIT); only the pieces the
 animator needs. Parts are rasterised by z-ray parity, so each part must be a watertight solid.
 """
 import glob, math, os, re

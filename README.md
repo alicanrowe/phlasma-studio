@@ -1,77 +1,123 @@
 # PHLASMA Studio
 
-Agent-first garment draping, VFX nodes and CAD in one tool (`phlasma`). Built so Claude can drive it: JSON jobs in,
-run folders out, no dialogs, many runs at once. Clean-room, open-source stack. Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
+Design tool for robots and platforms. A JSON job goes in, a physics-judged design comes out, with one **sealed evidence record** that a reviewer can verify offline without trusting the author.
 
-```
-pip install -e .[render]          # garment + renderer
-phlasma list                      # modules and verbs
-phlasma garment drape jobs/05-gore-jacket.json --out out/gore --json
-phlasma batch tower/queue_jackets.txt -j 4
-phlasma mcp                       # MCP server: tools garment_drape, cad_build, vfx_render ...
-```
+- **Agent-first.** No dialogs, no licence seat, deterministic, many runs at once. CLI, Python API and an MCP server (`phlasma mcp`).
+- **Judged, not asserted.** Each requirement ends as simulated, imported (with its source), failed, or unverified. Gaps are listed, never hidden.
+- **Status (17 Dec 2026): software runs and is tested. No design it produced has been built, printed, poured or cut.** Every record says so.
 
-## Garment (`phlasma.garment`)
-Pattern job (the same JSON the CLO pipeline used: pieces as 2D outlines in mm, seams as line spans) ->
-1. **pattern.py** samples every outline so both sides of each seam get matching vertices, then meshes each piece
-   (Shewchuk's Triangle, quality mesh, ~12 mm edges).
-2. **mannequin.py** builds our own faceless 40R mannequin as a smooth implicit body (no third-party avatar), A-pose,
-   with linear-blend arm posing so the photo pose (arms 15 degrees from the body) is reached during the sim.
-3. **place.py** wraps body pieces round the torso, sleeves round the bent arm axis, collars round the neck.
-4. **sim_xpbd.py** XPBD cloth (Macklin et al. 2016, small-steps variant) in NVIDIA Warp: coloured Gauss-Seidel stretch,
-   bend and seam constraints, soft compression (leather buckles but barely stretches), mesh-BVH body collision with
-   friction, hash-grid self-collision. Same code on the RTX 4090 (CUDA) and on CPU.
-5. **drape.py** runs sew (A-pose, seams shrink to zero) -> pose (arms come down) -> settle, then checks and renders.
+Apache-2.0. Python 3.11+. One small Rust verifier. Pre-1.0 (v0.2.0).
 
-Every run writes `run.json` with checks: `seams_closed` (seam gap p95), `no_penetration` (cloth inside the body),
-`stretch` (edge strain p95), plus timings per stage.
+## Architecture
 
-## Gloves and the hand form (`garment glove`)
-The mannequin stops at the wrist, so gloves get their own form and verb:
-- **hand.py** builds a parametric left or right hand as a smooth implicit solid (hand frame in mm: x across with the
-  thumb on -x, y up the fingers from the index/middle web, +z out of the palm). `length` and `circ` scale it (default
-  190 / 216 mm), `thumb_radial` / `thumb_palmar` pose the thumb. `measures()` returns the girths, web heights and
-  fingertip positions that the fit report uses; `on_mannequin()` places it at the mannequin's wrist.
-- **glove.py** takes a normal pattern job whose pieces sit on their stitch lines in the hand frame (palm, back,
-  fourchettes, cuffs). It sandwiches the hand between palm and back, bends the fourchettes into the finger gaps, sews
-  with the hand shrunk by 8 mm, lets the hand grow back to size, then seats the glove under light gravity. Defaults are
-  stiff 1.9 mm veg-tan (`bend_rel` 0.2; raise it for softer leather). Before the gate a separation pass pushes apart any
-  two layers that ended closer than one thickness (the tight fold between two fingers). Collision
-  is against the sampled distance field, so a full 2 mm run is about 3.5 min on CPU.
-- **glove_scene.py** builds what the camera sees: leather with thickness, raised outseams with a dark cut edge, saddle
-  stitches through the job's real laser holes, engraving and tags, in the one white studio.
-
-`run.json` adds `fit` (per finger: tip room and girth ease; knuckles; wrist opening against what the hand needs to get
-in; strain per piece) and the `clipping` gate (leather inside the form, leather inside leather). Job extras:
-`hand`, `holes`, `engrave`, `tag`, `tones`, `sim`. Useful options: `--set from_state=run/glove_state.npz` re-renders a
-finished drape, `--set render=false` gives the fit report only, `--set h=0.004 --set hand_res=2` is a 20 s preview.
-
-```
-phlasma garment glove examples/garment/glove_L.json --out out/glove --json
+```mermaid
+flowchart LR
+  J["Job (JSON)<br/>requirements, inputs, seed"] --> D["Deterministic judge<br/>CAD, mates, drives, tolerance, MuJoCo, FE"]
+  D --> E["Evidence record<br/>verdict, margin, assumptions, open items, input hashes"]
+  E --> S["phlasma assure seal<br/>SHA-256 digest, chain to previous revision, optional Ed25519"]
+  S --> V["Verify offline<br/>phlasma assure verify, or phlasma-verify (Rust)"]
+  V --> R["HTML + Markdown report"]
 ```
 
-## Hardware and contents in a job
-- `buttons`: parts that sit on the leather (buckles, tags, tabs): a box or disc on the cloth normal, world-up aligned.
-- `inserts`: hardware that lives inside the leather (`kind`: magnet | stiffener | weight; `d` and `h` in m; `ring`:
-  stitch offset; `pair`: the mating piece). It renders as a soft dome in the hide, conformed to the drape, plus a
-  stitched ring round it, never as a visible part on top. Rule: anything sewn between two layers shows only as
-  displacement + stitch.
-- `held`: a real object in a pocket, sleeve or holster (`obj`: OBJ/GLB, Z up, length on +X; `at`: the pocket mouth on
-  the piece; `at_mm`: the point on the object's length that sits at the mouth; `dir`: down | up). The part inside the
-  pocket is cut away at the mouth; image textures (wood grain, etched scales, decals) are kept.
-- Joints such as dovetails are cut lines between panels (`Garment.cut` with the joint profile), not applied shapes.
-  Corners are kept at every stage (cut, sampling, seam smoothing, subdivision creases), so cut joints stay sharp.
-- Per-piece `stiff` (e.g. 6 for an interfaced collar) scales bend and compression stiffness; job `stance_deg` spreads
-  the mannequin's legs (trousers and culottes).
+| Stage | Code | What it does |
+|---|---|---|
+| Job | `phlasma/core` | JSON-schema validated job in, run folder out (`run.json`, `log.jsonl`, outputs). Exit codes: 0 ok, 2 bad job, 3 check failed, 4 runtime error. |
+| Judge | `phlasma/cad`, `robot`, `elec`, `optimize` | Constraint-driven parametric CAD (2D sketch solver, mates and joints, feature tree), tolerance stack-up (worst case, RSS, Monte Carlo), ISO 286 fits, drive and torque dynamics against vendor motor curves, GD&T drawings, STEP in and out with mate inference, MuJoCo robot sim, BOM. |
+| Evidence and seal | `phlasma/assure` | Evidence record, seal, verify, report, SBOM, licence policy. |
+| Verifier | `rust/phlasma-verify` | Static binary, no Python, same findings as the Python verifier (parity tested). |
 
-## Pattern jobs
-A job is JSON: `patterns[i].points = [[x_mm, y_mm, flag], ...]` (flag 0 marks a corner; line k runs corner k to
-corner k+1) and `seams[j] = {a, la, a0, a1, b, lb, b0, b1, kind}` (pattern a, line la, from fraction a0 to a1, sewn to
-pattern b line lb from b0 to b1). Optional `sim` block overrides drape options.
+Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**The rule.** A language model may only read the input sentence. Every judgement is a named deterministic algorithm with a reference and a validation (a textbook case or published data). Where there is no validation the table says "none yet" and the record lists the question as open. See [docs/ALGORITHMS.md](docs/ALGORITHMS.md) and [docs/handoff/JUDGING.md](docs/handoff/JUDGING.md).
+
+## Quickstart
+
+Core install (evidence, seal, verify; fully offline after install):
+
+```
+python -m venv .venv && . .venv/bin/activate
+pip install .
+phlasma assure doctor            # what works on this machine; solvers self-check against textbook answers
+phlasma assure demo --out demo   # evidence -> seal -> verify with re-run -> report -> tamper test
+```
+
+The demo design is a synthetic bracket with one deliberately unverified requirement, so its report shows a gap. The tamper step edits a sealed copy and shows verification rejecting it.
+
+A real design (needs the `robot` extra: build123d, manifold3d, MuJoCo, numba; about a minute on a laptop-class CPU):
+
+```
+pip install ".[robot]"
+phlasma verify examples/mech/stinger_r14/stinger_r14.verify.json --out out/stinger
+```
+
+This runs clash sweep, mates and statics, drive checks, tolerance, electrical checks, then seals and reports. Output: `out/stinger/seal/sealed_record.json`, `out/stinger/report/report.html`, `out/stinger/explain.md`.
+
+Agent use: `phlasma mcp` serves each verb as an MCP tool. `phlasma list` shows modules and verbs.
+
+## Validation
+
+All numbers below were read from the repo unless marked.
+
+| Claim | Result | Where |
+|---|---|---|
+| Test suite | 342 test functions, including property and fuzz tests for the constraint, mate and drive code | `tests/` |
+| CI on `main` (16 Dec) | ci, docker, regression, repro green. **`portable` (Windows/macOS/Linux matrix) is red.** | `.github/workflows/` |
+| Solver self-checks | Cantilever stress and deflection, minimum-jerk torque and Monte Carlo probability must match textbook answers on every record | `phlasma/cad/benchmarks.py` |
+| Stinger r14b, `phlasma verify` | 28 requirements, 0 failed, 0 unverified, record status `verified`. All 28 are "verified imported": stage results produced in that run and imported into the record, not per-requirement simulations. Drive margins: pitch 2.13x, Z 1.75x, Y stroke 3.14x, X 5.22x, Geneva crank 11.04x. | `examples/mech/stinger_r14/` |
+| Stinger drive sensitivity | Monte Carlo on assumed inputs (48 samples, seed 14): with the 16-tooth Y pulley all drives pass in 77 % of samples. Y stroke was the fragile one (0.99x at doubled stone friction before the fix). | `reports/monte_carlo.md`, `reports/tolerance_sweep.md` |
+| Stinger r13 sealed record (committed) | 5 simulated, 3 imported, 4 unverified; not built, not bench tested | `examples/mech/stinger_r13.sealed_record.json` |
+| K mold rev d | All panels pass wall, draft and cast-pressure gates (recorded). The verify manifest needs the STL set from a private repo, so it cannot be re-run from this repo. | `examples/cad/k_mold/` |
+| IKIYA | 3 recorded rows (seam gap 1.25 mm of 3, stretch 2.23 % of 3, penetration 0.083 % of 0.5), marked "recorded, not re-run" | `examples/cad/ikiya/` |
+| STEP mate inference, public files | 0 false hinges on 10 public STEP files (1 training file, 9 held out; two of the nine are not clean held-out for the final rules, stated in the file). 3 of 3 pin hinges found on a held-out arm (E0-ARM) | `examples/cad/step_validation/VALIDATION.md` |
+| STEP mate inference, failure | 0 of 6 servo-driven revolutes found on SO-ARM102 (no false ones either). Reported, not patched. | same file |
+| Rust and Python verifiers agree | Parity tests on every sealed record in the repo, tampered copies, signed and chained records, 300 random canonical-JSON documents byte for byte | `tests/test_rust_verify_parity.py` |
+
+## How evidence records are verified
+
+A sealed record is a JSON file. Anyone with the record and its input files can check it:
+
+```
+echo '{"record": "out/stinger/seal/sealed_record.json", "base": "out/stinger/work"}' > verify.json
+phlasma assure verify verify.json --out out/check          # findings in out/check/verification.json
+```
+
+Or without Python, using the static Rust binary:
+
+```
+cd rust/phlasma-verify && cargo build --release
+./target/release/phlasma-verify verify ../../out/stinger/seal/sealed_record.json --base ../../out/stinger/work
+```
+
+Verification fails on: a bad digest or signature, a broken revision chain, an input file that changed or vanished, counts or status that do not follow from the rows, a simulated verdict with no probability, an imported number with no source, failed solver benchmarks, an undeclared data class, or any classification or export-control marking found. With `"rerun": true` (Python only) every verdict is recomputed; the Monte Carlo is seeded, so it must match to 1e-9. Record format: [docs/product/EVIDENCE.md](docs/product/EVIDENCE.md).
+
+**What a seal proves:** the record was not altered and its numbers reproduce. **What it does not prove:** that the design works. A simulation is only as good as its calibration, and seven parameters (`drive.*`, `process.min_web_frac`, `struct.*`) are still assumptions until a real part is measured. Each record lists the ones it used.
+
+## Examples
+
+| Path | What |
+|---|---|
+| `examples/mech/stinger_r14` | Chisel-sharpening revolver robot: CAD, order and cut package, drive checks, balance, wiring, open items ([OPEN_ITEMS.md](examples/mech/stinger_r14/OPEN_ITEMS.md)) |
+| `examples/cad/k_mold` | Concrete vessel mold check and pour plan |
+| `examples/cad/step_validation` | STEP mate inference on public files, with failures |
+| `examples/robot` | `phlasma robot make`: a plain-language problem to a judged gantry, rover or arm ([docs/robot/README.md](docs/robot/README.md)) |
+| `examples/cad`, `examples/elec`, `examples/optimize` | Smaller single-verb examples |
+
+## Honest limits
+
+- **Nothing designed here has been built or bench tested.** Stinger, K and IKIYA are simulation and order packages.
+- Simulator calibration is assumed, not measured. Stone friction (Stinger) is the largest open input; a bench test is written, not run ([BENCH_TESTS.md](examples/mech/stinger_r14/BENCH_TESTS.md)).
+- Stinger parts prices and CNC quotes are estimates; several vendor sites could not be read by tools ([OPEN_ITEMS.md](examples/mech/stinger_r14/OPEN_ITEMS.md)).
+- K: three 6 mm thin spots are documented, not forced. The mold generator lives in a private repo.
+- Mate inference reads pin-in-hole hinges only. Servo-driven revolutes and sliders need `mate_overrides`. The true-hinge side is tested on synthetic assemblies and one held-out arm.
+- Robot module: three families (gantry, rover, three-joint arm). Seed parts data is class-typical, not vendor-checked, except two actuators read from vendor pages.
+- Requirements import is tested on hand-written and public ReqIF files, not on DOORS, Polarion or Jama exports.
+- No external security review ([SECURITY.md](SECURITY.md)). Not affiliated with, endorsed by, or built for any named company.
+- The `portable` CI job (cross-platform matrix) currently fails; the Linux CI job passes.
 
 ## Licence
-Apache-2.0. Uses NVIDIA Warp, Triangle, trimesh, scikit-image and Blender (bpy) under their own licences.
 
-## Status (25 Nov 2026)
-Prototype. Drapes 05 GORE and 01 CLINKER from their r2 patterns with arms down. Known gaps: no lap/overlap offsets
-yet (lapped seams are joined edge to edge), no zips/topstitch geometry, particle (not triangle) self-collision.
+Apache-2.0 ([LICENSE](LICENSE)). The core path has no non-commercial or copyleft dependency. Optional extras differ: `render` pulls `bpy` (GPL-3.0). See [docs/LICENSES.md](docs/LICENSES.md) and `phlasma assure licenses`.
+
+## More
+
+[docs/TUTORIAL.md](docs/TUTORIAL.md) · [docs/VERBS.md](docs/VERBS.md) · [docs/product/README.md](docs/product/README.md) (platform maker view) · [docs/product/AIRGAP.md](docs/product/AIRGAP.md) (offline install) · [docs/handoff/OPEN_PROBLEMS.md](docs/handoff/OPEN_PROBLEMS.md)
