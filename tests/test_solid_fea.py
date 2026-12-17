@@ -1,0 +1,155 @@
+"""Judge for phlasma.cad.solid_fea (simulation only, nothing built). Deterministic, CPU only.
+
+1. Cantilever tip deflection vs Timoshenko beam theory (< 2 % with P2 tets).
+2. NAFEMS LE10 thick plate under pressure: sigma_yy at D = -5.38 MPa. Target, geometry, boundary conditions and material as read on
+   17 Dec 2026 at https://www.seamplex.com/fino/cases/012-nafems-le10 (page (c) Seamplex 2016-2019; benchmark from NAFEMS 1990);
+   the 5.38 MPa magnitude, the 1 MPa load and E 210 GPa / nu 0.3 also read at
+   https://help.altair.com/hwsolvers/os/topics/solvers/os/nafems_test_problem_le10_r.htm (OptiStruct verification OS-V: 0060).
+3. Equilibrium: reactions balance the applied load to 1e-6 relative.
+4. Mesh convergence: the error drops from the coarse to the fine mesh."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+bd = pytest.importorskip("build123d")  # before netgen: see the import note in solid_fea.mesh_geometry
+pytest.importorskip("netgen")
+pytest.importorskip("skfem")
+
+from phlasma.cad import solid_fea as SF  # noqa: E402
+
+# cantilever, MY CHOICE of size: 200 x 10 x 10 mm steel-like bar, 100 N tip shear
+L, B, H, E, NU, P = 200.0, 10.0, 10.0, 200e3, 0.3, 100.0
+
+
+def timoshenko_tip():
+    # Timoshenko beam: d = P L^3 / (3 E I) + P L / (k G A), Cowper (1966) rectangle shear coefficient k = 10 (1 + nu) / (12 + 11 nu)
+    I = B * H ** 3 / 12
+    G = E / (2 * (1 + NU))
+    k = 10 * (1 + NU) / (12 + 11 * NU)
+    return P * L ** 3 / (3 * E * I) + P * L / (k * G * B * H)
+
+
+def cantilever(maxh, solver="auto"):
+    bar = bd.Box(L, B, H, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    M, s = SF.run(bar, maxh, fixes=[{"select": {"plane": "x", "at": 0.0}}],
+                  loads=[{"select": {"plane": "x", "at": L}, "force": [0.0, 0.0, -P]}], E=E, nu=NU, solver=solver)
+    tip = -M.displacement_at([[L, B / 2, H / 2]])[0, 2]
+    return M, s, tip
+
+
+@pytest.fixture(scope="module")
+def cant():
+    return {h: cantilever(h) for h in (10.0, 5.0)}
+
+
+def test_cantilever_tip_vs_timoshenko(cant):
+    ref = timoshenko_tip()
+    _, s, tip = cant[5.0]
+    err = abs(tip / ref - 1)
+    assert err < 0.02, (tip, ref, err)
+    assert s["label"] == "simulation only, nothing built"
+
+
+def test_cantilever_convergence_and_equilibrium(cant):
+    ref = timoshenko_tip()
+    e = [abs(cant[h][2] / ref - 1) for h in (10.0, 5.0)]
+    assert e[1] < e[0], e
+    for h in (10.0, 5.0):
+        s = cant[h][1]
+        assert s["equilibrium_rel_error"] < 1e-6
+        assert np.allclose(s["reaction_force_n"], [0.0, 0.0, P], rtol=1e-6, atol=1e-6 * P)
+    # root bending stress P L c / I = 120 MPa: the nodal-averaged peak sits near it (clamp corners add a local rise)
+    assert 100.0 < cant[5.0][1]["max_von_mises_mpa"] < 160.0
+
+
+def test_amg_solver_matches_direct(le10_runs, tmp_path):
+    # bulky part: smoothed aggregation converges; same answer as the direct solve
+    path = le10_step(str(tmp_path / "le10.step"))
+    M, s, syy = le10(path, 300.0, solver="amg")
+    assert s["solver"]["kind"] == "pyamg SA + CG", s["solver"]
+    assert abs(syy / le10_runs[300.0][2] - 1) < 1e-6
+    assert s["equilibrium_rel_error"] < 1e-6
+
+
+LE10_TARGET = -5.38  # MPa, sigma_yy at D (2000, 0, 600) mm; source in the module docstring
+
+
+def le10_step(path):
+    outer = bd.extrude(bd.Ellipse(3250, 2750), 600)
+    inner = bd.extrude(bd.Ellipse(2000, 1000), 600)
+    quarter = (outer - inner) & bd.Box(4000, 4000, 600, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    lo, hi = quarter.split(bd.Plane.XY.offset(300), keep=bd.Keep.BOTH)  # split at the mid-plane so its edge on the outer face exists
+    bd.export_step(bd.Compound([lo, hi]), path)
+    return path
+
+
+def _on_outer(x, y, z):
+    return np.abs((x / 3250.0) ** 2 + (y / 2750.0) ** 2 - 1) < 1e-3
+
+
+def le10(path, maxh, solver="auto"):
+    fixes = [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"},            # face DCD'C'
+             {"select": {"plane": "x", "at": 0.0}, "dofs": "x"},            # face ABA'B'
+             {"select": _on_outer, "dofs": "xy"},                           # face BCB'C'
+             {"select": lambda x, y, z: _on_outer(x, y, z) & (np.abs(z - 300.0) < 1e-6), "dofs": "z", "on": "points"}]  # mid-plane edge
+    M, s = SF.run(path, maxh, fixes=fixes, loads=[{"select": {"plane": "z", "at": 600.0}, "pressure": 1.0}], E=210e3, nu=0.3, solver=solver)
+    return M, s, float(M.stress_at([[2000.0, 0.0, 600.0]])[0, 1, 1])
+
+
+@pytest.fixture(scope="module")
+def le10_runs(tmp_path_factory):
+    path = le10_step(str(tmp_path_factory.mktemp("le10") / "le10.step"))
+    return {h: le10(path, h) for h in (300.0, 150.0)}
+
+
+def test_nafems_le10(le10_runs):
+    _, s, syy = le10_runs[150.0]
+    err = abs(syy / LE10_TARGET - 1)
+    assert err < 0.02, (syy, err)
+
+
+def test_nafems_le10_convergence_and_equilibrium(le10_runs):
+    errs = [abs(le10_runs[h][2] / LE10_TARGET - 1) for h in (300.0, 150.0)]
+    assert errs[1] < errs[0], errs
+    for h in (300.0, 150.0):
+        s = le10_runs[h][1]
+        assert s["equilibrium_rel_error"] < 1e-6
+        # 1 MPa on the top face of the quarter elliptic annulus: area pi/4 (3250 * 2750 - 2000 * 1000) mm^2, faceted by the mesh
+        area = np.pi / 4 * (3250 * 2750 - 2000 * 1000)
+        assert abs(-s["applied_force_n"][2] / area - 1) < 0.01
+
+
+def test_cad_face_selector_and_stl(tmp_path):
+    bar = bd.Box(L, B, H, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    step = str(tmp_path / "bar.step")
+    bd.export_step(bar, step)
+    mesh = SF.mesh_geometry(step, 10.0)
+    M = SF.Model(mesh["points"], mesh["tets"], mesh["faces"], mesh["face_ids"])
+    for fid in np.unique(mesh["face_ids"]):
+        fac = M.facets({"cad_face": int(fid)})
+        assert len(fac) > 0 and abs(M.area(fac) - {2000.0, 100.0}.intersection({round(M.area(fac))}).pop()) < 1e-6
+    stl = str(tmp_path / "bar.stl")
+    bd.export_stl(bar, stl)
+    _, s = SF.run(stl, 10.0, fixes=[{"select": {"plane": "x", "at": 0.0, "tol": 1e-3}}],
+                  loads=[{"select": {"plane": "x", "at": L, "tol": 1e-3}, "force": [0.0, 0.0, -P]}], material="6061_T6")
+    assert s["equilibrium_rel_error"] < 1e-6
+    assert s["factor_of_safety_yield"] == pytest.approx(276.0 / s["max_von_mises_mpa"])
+
+
+def test_verb_writes_results(tmp_path):
+    bar = bd.Box(L, B, H, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    bd.export_step(bar, str(tmp_path / "bar.step"))
+    job = {"geometry": "bar.step", "_dir": str(tmp_path), "maxh_mm": 10.0, "material": "1018_cold_drawn", "min_factor_of_safety": 1.5,
+           "fixes": [{"select": {"plane": "x", "at": 0.0}}], "loads": [{"select": {"box": [[L, 0, 0], [L, B, H]]}, "force": [0, 0, -P]}]}
+    res = SF.solid_fea(job, str(tmp_path / "out"), lambda *a, **k: None)
+    assert res["checks"]["equilibrium"]["pass"] and res["checks"]["factor_of_safety"]["pass"]
+    s = json.load(open(res["outputs"]["summary"]))
+    assert s["label"] == "simulation only, nothing built" and os.path.exists(res["outputs"]["results_npz"])
+
+
+def test_amg_falls_back_or_matches_on_slender_beam(cant):
+    _, s, tip = cantilever(10.0, solver="amg")
+    assert "pyamg" in s["solver"]["kind"] or "stalled" in s["solver"]["kind"]
+    assert abs(tip / cant[10.0][2] - 1) < 1e-6

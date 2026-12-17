@@ -44,6 +44,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
+| `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
 | `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
