@@ -1,0 +1,172 @@
+{
+ "areal_mass_kg_m2": 0.9,
+ "rows": [
+  {
+   "c_m": 0.03,
+   "G_Nm": 0.00023830159499999993,
+   "L_m": 0.06,
+   "elastica_drop_m": 0.03843784304582758,
+   "static_model_drop_m": 0.04211511276661092,
+   "h_m": 0.012,
+   "unreachable": false,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.04706511273980141,
+   "scale": 1.659278939704536,
+   "calibrated_drop_m": 0.038286163161198296,
+   "rel_err": -0.0039461081218433725,
+   "runs": 6
+  },
+  {
+   "c_m": 0.03,
+   "G_Nm": 0.00023830159499999993,
+   "L_m": 0.06,
+   "elastica_drop_m": 0.03843784304582758,
+   "static_model_drop_m": 0.04211511276661092,
+   "h_m": 0.006,
+   "unreachable": true,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.049808812141418454,
+   "scale": null,
+   "calibrated_drop_m": 0.04346601590514183,
+   "rel_err": null,
+   "runs": 7
+  },
+  {
+   "c_m": 0.03,
+   "G_Nm": 0.00023830159499999993,
+   "L_m": 0.06,
+   "elastica_drop_m": 0.03843784304582758,
+   "static_model_drop_m": 0.04211511276661092,
+   "h_m": 0.01,
+   "unreachable": false,
+   "dt_s": 0.0006944444444444445,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.045880772173404694,
+   "scale": 1.5637375514190148,
+   "calibrated_drop_m": 0.03829974184433619,
+   "rel_err": -0.0035928447214568227,
+   "runs": 6
+  },
+  {
+   "c_m": 0.05,
+   "G_Nm": 0.0011032481250000002,
+   "L_m": 0.1,
+   "elastica_drop_m": 0.06406307174304597,
+   "static_model_drop_m": 0.06952449614241633,
+   "h_m": 0.012,
+   "unreachable": false,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.0883815661072731,
+   "scale": 4.484540663929804,
+   "calibrated_drop_m": 0.06435685604810715,
+   "rel_err": 0.004585860419549226,
+   "runs": 5
+  },
+  {
+   "c_m": 0.05,
+   "G_Nm": 0.0011032481250000002,
+   "L_m": 0.1,
+   "elastica_drop_m": 0.06406307174304597,
+   "static_model_drop_m": 0.06952449614241633,
+   "h_m": 0.006,
+   "unreachable": true,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.09222635626792908,
+   "scale": null,
+   "calibrated_drop_m": 0.09136650711297989,
+   "rel_err": null,
+   "runs": 7
+  },
+  {
+   "c_m": 0.05,
+   "G_Nm": 0.0011032481250000002,
+   "L_m": 0.1,
+   "elastica_drop_m": 0.06406307174304597,
+   "static_model_drop_m": 0.06952449614241633,
+   "h_m": 0.01,
+   "unreachable": false,
+   "dt_s": 0.0006944444444444445,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.07337195674578349,
+   "scale": 1.4002416528156545,
+   "calibrated_drop_m": 0.06422635912895203,
+   "rel_err": 0.0025488535198716633,
+   "runs": 5
+  },
+  {
+   "c_m": 0.07,
+   "G_Nm": 0.003027312855000001,
+   "L_m": 0.14,
+   "elastica_drop_m": 0.08968830044026435,
+   "static_model_drop_m": 0.09663854593172456,
+   "h_m": 0.012,
+   "unreachable": true,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.11702485879262288,
+   "scale": null,
+   "calibrated_drop_m": 0.10479668776194255,
+   "rel_err": null,
+   "runs": 7
+  },
+  {
+   "c_m": 0.07,
+   "G_Nm": 0.003027312855000001,
+   "L_m": 0.14,
+   "elastica_drop_m": 0.08968830044026435,
+   "static_model_drop_m": 0.09663854593172456,
+   "h_m": 0.006,
+   "unreachable": true,
+   "dt_s": 0.0020833333333333333,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.13992153108119965,
+   "scale": null,
+   "calibrated_drop_m": 0.13960643708705903,
+   "rel_err": null,
+   "runs": 7
+  },
+  {
+   "c_m": 0.07,
+   "G_Nm": 0.003027312855000001,
+   "L_m": 0.14,
+   "elastica_drop_m": 0.08968830044026435,
+   "static_model_drop_m": 0.09663854593172456,
+   "h_m": 0.01,
+   "unreachable": false,
+   "dt_s": 0.0006944444444444445,
+   "iters": 4,
+   "uncalibrated_drop_m": 0.10280326753854752,
+   "scale": 1.5697500321757298,
+   "calibrated_drop_m": 0.08929033080736797,
+   "rel_err": -0.004437252472650477,
+   "runs": 4
+  }
+ ],
+ "cross_spring": [
+  {
+   "bend_alpha": 1e-09,
+   "tip_drop_m": 0.0481098085641861,
+   "L_m": 0.05
+  },
+  {
+   "bend_alpha": 1e-06,
+   "tip_drop_m": 0.048109816014766695,
+   "L_m": 0.05
+  },
+  {
+   "bend_alpha": 0.001,
+   "tip_drop_m": 0.04811280891299248,
+   "L_m": 0.05
+  },
+  {
+   "bend_alpha": 0.1,
+   "tip_drop_m": 0.04862270206212997,
+   "L_m": 0.05
+  }
+ ],
+ "seconds": 200.1114490032196
+}
