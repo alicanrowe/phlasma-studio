@@ -300,12 +300,14 @@ class Cloth:
         self.mesh.refit()
 
     def step(self, dt, iters=20, seam_scale=0.0, seam_alpha=1e-9, g=-9.81, damp=0.99, stretch_alpha=1e-8,
-             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True):
+             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True, bend=None):
         """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression."""
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
         a_s = stretch_alpha / dt ** 2
-        a_b = bend_alpha / dt ** 2
+        a_b = 1e30 if bend is not None else bend_alpha / dt ** 2  # bend: fabric_calib.QuadraticBending replaces the cross springs
+        if bend is not None:
+            bend.reset(dt)
         a_m = seam_alpha / dt ** 2
         a_c = compress_alpha / dt ** 2
         self.lam.zero_()
@@ -313,6 +315,8 @@ class Cloth:
             for start, cnt in self.colour_ranges:
                 wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b, a_m,
                                            a_c, seam_scale, self.Cs], device=self.dev)
+            if bend is not None:
+                bend.project()
             if self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
