@@ -8,11 +8,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -e ".[cad,dev,fea]" scikit-fem pyamg shapely scipy trimesh networkx rtree ezdxf warp-lang
-      - run: python -m pytest tests/test_solid_fea.py tests/test_topopt.py tests/test_fabric_calib.py tests/test_optimize2.py tests/test_cam.py tests/test_rheology.py -q -rs
+      - run: python -m pytest tests/test_solid_fea.py tests/test_solid_contact.py tests/test_topopt.py tests/test_fabric_calib.py tests/test_optimize2.py tests/test_cam.py tests/test_rheology.py -q -rs
   compile311:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: python -m py_compile phlasma/cad/solid_fea.py phlasma/cad/topopt.py phlasma/garment/fabric_calib.py phlasma/cad/optimize2.py phlasma/cad/optimize2_problems.py phlasma/cad/cam.py phlasma/cad/rheology.py phlasma/cad/verbs.py
+      - run: python -m py_compile phlasma/cad/solid_fea.py phlasma/cad/solid_contact.py phlasma/cad/topopt.py phlasma/garment/fabric_calib.py phlasma/cad/optimize2.py phlasma/cad/optimize2_problems.py phlasma/cad/cam.py phlasma/cad/rheology.py phlasma/cad/verbs.py
