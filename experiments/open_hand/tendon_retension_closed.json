@@ -1,0 +1,43 @@
+{
+ "tension_cap_N": 300.0,
+ "hold_real_s": 3600,
+ "episodes": 24,
+ "rows": [
+  {
+   "trigger_frac": 0.95,
+   "sense_noise": 0.0,
+   "success": 1.0,
+   "retensions_in_hour": 9.416666666666666,
+   "spool_travel_mm": 15.6
+  },
+  {
+   "trigger_frac": 0.9,
+   "sense_noise": 0.0,
+   "success": 1.0,
+   "retensions_in_hour": 5.208333333333333,
+   "spool_travel_mm": 15.5
+  },
+  {
+   "trigger_frac": 0.8,
+   "sense_noise": 0.0,
+   "success": 1.0,
+   "retensions_in_hour": 3.0833333333333335,
+   "spool_travel_mm": 15.7
+  },
+  {
+   "trigger_frac": 0.9,
+   "sense_noise": 0.05,
+   "success": 1.0,
+   "retensions_in_hour": 8.916666666666666,
+   "spool_travel_mm": 15.6
+  },
+  {
+   "trigger_frac": 0.9,
+   "sense_noise": 0.15,
+   "success": 1.0,
+   "retensions_in_hour": 17.208333333333332,
+   "spool_travel_mm": 16.0
+  }
+ ],
+ "honesty": "simulation only; creep, stiffness, retension duration, brake and sensing noise are assumptions; 24 episodes"
+}
