@@ -351,6 +351,15 @@ def drape(job, out, log, **opts):
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
                density=o["density"], device=dev, log=log, glue=glue,
                stiff=np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid]))
+    if o.get("bend_G"):  # measured flexural rigidity [N*m]; bend_G_collar overrides it on pieces with stiff > 1
+        from .fabric_calib import QuadraticBending, hinges
+        Hh = hinges(tris)
+        Gh = np.full(len(Hh), float(o["bend_G"]))
+        if o.get("bend_G_collar"):
+            sp = np.array([float(M["piece"].spec.get("stiff", 1.0)) for M in G["meshes"]])
+            Gh[sp[pid[Hh[:, 0]]] > 1.0] = float(o["bend_G_collar"])
+        o["_bend"] = QuadraticBending(cl, uv, tris, Gh)
+        log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), hinges=int(len(Hh)))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
@@ -360,6 +369,8 @@ def drape(job, out, log, **opts):
         cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
     step = 0
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
+    if o.get("_bend") is not None:
+        mk["bend"] = o["_bend"]
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     for i in range(n_sew):  # 1. sew: seam rest length shrinks to zero, low gravity, A-pose
