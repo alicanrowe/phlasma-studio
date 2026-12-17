@@ -30,6 +30,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `nx_export` | `verbs.py` | STEP AP242 assembly for Siemens NX (and any AP242 reader), written and then checked without NX. |
 | `nx_import` | `verbs.py` | read a STEP assembly from NX (or SolidWorks, Fusion, anything): part tree, names, colours, placements, mass properties. |
 | `optimize` | `optimize.py` | `phlasma cad optimize study.json`: given a verify manifest with a failing or thin margin, search a stated set of changes and propose the cheapest that passes. |
+| `optimize2` | `optimize2.py` | `phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop", |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
