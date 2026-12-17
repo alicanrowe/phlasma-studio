@@ -20,6 +20,7 @@ midi = ["python-rtmidi"]
 dev = ["pytest"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
 optimize = ["optuna", "cmaes"]
+fea = ["netgen-mesher", "meshio"]  # netgen-mesher LGPL-2.1 (optional runtime import, never vendored); meshio MIT
 
 [project.scripts]
 phlasma = "phlasma.core.cli:main"
