@@ -189,9 +189,14 @@ def k_vel(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), v: wp.array(d
 
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
-                 glue_gap=0.0045, stiff=None):
+                 glue_gap=0.0045, stiff=None, bending="cross", G=None):
         """X (n,3) start positions [m]; uv (n,2) rest pattern coords [m]; tris (m,3); pairs (k,2) seam vertex pairs.
-        density kg/m^2 (1.3 mm steerhide ~ 0.9)."""
+        density kg/m^2 (1.3 mm steerhide ~ 0.9).
+        bending: "cross" (default, unchanged: cross-spring distance constraints with step(bend_alpha=...); quartic in
+        curvature and unable to hold a cantilever, see docs/benchmarks/fabric_calib.md section 3) or "quadratic": the
+        linear hinge bending of Bergou et al. 2006 (fabric_calib.QuadraticBending) with flexural rigidity G [N*m] (scalar
+        or per vertex), multiplied per hinge by the smallest `stiff` factor of its four vertices. With "quadratic" the
+        cross springs are inert and step's bend_alpha is ignored."""
         self.dev = wp.get_device(device)
         self.log = log
         n = len(X)
@@ -282,6 +287,16 @@ class Cloth:
         self.Cr = W(rest, float)
         self.Cs = W(scale, float)
         self.lam = wp.zeros(len(C), dtype=float, device=self.dev)
+        self.bending, self.qbend = bending, None
+        if bending == "quadratic":
+            from .fabric_calib import QuadraticBending, hinges
+            if G is None:
+                raise ValueError("bending='quadratic' needs the flexural rigidity G [N*m]")
+            Gv = np.broadcast_to(np.asarray(G, float), (n,)) * sp
+            Gh = Gv[hinges(tris)].min(axis=1)
+            self.qbend = QuadraticBending(self, uv, tris, Gh)
+        elif bending != "cross":
+            raise ValueError(f"unknown bending model {bending!r}")
         log("colouring", colours=len(self.colour_ranges), constraints=len(C))
         log("cloth", particles=n, stretch=len(Eu), bend=len(B), seams=len(pairs), mass_kg=round(float(m.sum()), 3),
             device=str(self.dev))
@@ -305,14 +320,18 @@ class Cloth:
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
         a_s = stretch_alpha / dt ** 2
-        a_b = bend_alpha / dt ** 2
+        a_b = bend_alpha / dt ** 2 if self.qbend is None else 1e30  # quadratic: cross springs inert
         a_m = seam_alpha / dt ** 2
         a_c = compress_alpha / dt ** 2
         self.lam.zero_()
+        if self.qbend is not None:
+            self.qbend.reset(dt)
         for it in range(iters):
             for start, cnt in self.colour_ranges:
                 wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b, a_m,
                                            a_c, seam_scale, self.Cs], device=self.dev)
+            if self.qbend is not None:
+                self.qbend.project()
             if self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,

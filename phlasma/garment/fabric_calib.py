@@ -513,7 +513,40 @@ def virtual_cantilever_q(G, L=0.10, b=0.025, h=0.005, areal_mass=0.9, dt=1.0 / 1
     return dict(tip_drop=-float(cl.positions()[tip, 2].mean()), steps=k + 1, seconds=time.time() - t0, n=len(uv))
 
 
-def fit_bending_scale(G, areal_mass, L=0.10, b=0.025, h=0.005, rtol=0.01, max_runs=10, **sim):
+# Calibration of the main sim (Cloth(bending="quadratic") + Cloth.step) at h = 10 mm, dt = 1/960 s, 20 iterations,
+# damp 0.95: G_in = CLOTH_Q_SCALE * G. Fitted once at L = 2c (c = 5 cm, L = 10 cm, b = 25 mm, 0.9 kg/m^2) with
+# fit_bending_scale(runner=cloth_cantilever), 21 Dec 2026; it then predicts the elastica at lambda 2.0-23.3 within
+# 2.5 % without refitting (docs/benchmarks/fabric_calib.md, 21 Dec section). Without it the raw model is 6-30 % soft.
+CLOTH_Q_SCALE = 1.367
+
+
+def cloth_cantilever(G, L=0.10, b=0.025, h=0.01, areal_mass=0.9, dt=1.0 / 960, iters=20, t_end=3.0, damp=0.95,
+                     tol=1e-6, device="cpu"):
+    """Clamped strip through the MAIN sim: sim_xpbd.Cloth(bending="quadratic", G=G) and Cloth.step (not
+    step_with_bending). Stops when the tip moves less than `tol` [m] per 20 steps three times running."""
+    from .sim_xpbd import Cloth
+    uv, tris, clamp, tip = strip_mesh(L, b, h)
+    X = np.c_[uv, np.zeros(len(uv))]
+    bV = np.array([[0.0, 0.0, -50.0], [1.0, 0.0, -50.0], [0.0, 1.0, -50.0]])
+    cl = Cloth(X, uv, tris, np.zeros(len(uv), int), np.zeros((0, 2), int), bV, np.array([[0, 1, 2]]),
+               density=areal_mass, device=device, log=lambda *a, **k: None, bending="quadratic", G=G)
+    cl.pin(clamp)
+    t0 = time.time()
+    prev, k, calm = None, 0, 0
+    for k in range(int(round(t_end / dt))):
+        cl.step(dt, iters=iters, g=-G_STD, damp=damp, stretch_alpha=1e-9, compress_alpha=1e-9, self_r=0.0, thick=0.0,
+                mu=0.0, pair_collide=False)
+        if k % 20 == 19:
+            z = -float(cl.positions()[tip, 2].mean())
+            calm = calm + 1 if prev is not None and abs(z - prev) < tol else 0
+            if calm >= 3:
+                break
+            prev = z
+    P = cl.positions()
+    return dict(tip_drop=-float(P[tip, 2].mean()), steps=k + 1, seconds=time.time() - t0, n=len(uv), X=P)
+
+
+def fit_bending_scale(G, areal_mass, L=0.10, b=0.025, h=0.005, rtol=0.01, max_runs=10, runner=None, **sim):
     """Calibration: find the input rigidity G_in = s * G such that the XPBD virtual cantilever (sim_xpbd kernels +
     QuadraticBending, at the given h, dt, iters) has the elastica tip drop of the measured G. Secant in log(s)
     (tip drop falls monotonically with G_in). Returns dict(scale, G_in, target, drop, rel_err, history)."""
@@ -521,7 +554,7 @@ def fit_bending_scale(G, areal_mass, L=0.10, b=0.025, h=0.005, rtol=0.01, max_ru
     hist = []
 
     def f(ls):
-        r = virtual_cantilever_q(G * math.exp(ls), L=L, b=b, h=h, areal_mass=areal_mass, **sim)
+        r = (runner or virtual_cantilever_q)(G * math.exp(ls), L=L, b=b, h=h, areal_mass=areal_mass, **sim)
         hist.append(dict(scale=math.exp(ls), tip_drop=r["tip_drop"], seconds=round(r["seconds"], 2)))
         return math.log(r["tip_drop"] / target)
 
@@ -561,3 +594,71 @@ def load_fabric_data(path=None):
     p = path or os.path.join(os.path.dirname(__file__), "fabric_data.json")
     with open(p) as fh:
         return json.load(fh)
+
+
+# ----------------------------------------------------------------------------------------------- cowhide G band
+# 21 Dec 2026: a bending-rigidity band for 1-2 mm cowhide WITHOUT measuring strips. No published bending rigidity of
+# 1-2 mm cowhide was readable (Roh 2020 still 403). Route: G = k * E * t^3 / 12 per unit width, where
+#   E  = initial tensile modulus of veg-tanned bovine leather, SOURCED: Dietrich et al. 2021, Materials 14:1894,
+#        Table 1, 9 veg-tan positions 24.1-53.0 MPa (median 32.1), https://doi.org/10.3390/ma14081894
+#   k  = effective-modulus-in-bending factor G / (ITM t^2 / 12), DERIVED from paired measurements on the SAME
+#        specimens: Phebe, Thanikaivelan, Krishnaraj, Chandrasekaran 2012, "Factors influencing the seam efficiency
+#        of goat nappa leathers", JALCA 107:78-84, Table I (IS 6490 cantilever, G = W (L/2)^3 in mN*mm; initial
+#        tensile modulus ITM = force per width per strain in N/mm, i.e. E*t), thickness 0.6 +- 0.1 mm.
+#        https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858
+#   ASSUMED: k transfers from 0.6 mm chrome goat garment nappa to 1-2 mm veg-tan cowhide (both are grain-over-corium
+#        collagen networks); the theory check below shows k = 0.24-0.71 is what a beam with a compression modulus
+#        7-43 % of the tension modulus gives (bimodular beam), i.e. a fibrous sheet that buckles more easily than it
+#        stretches, which is why the plate formula E t^3/12 (k = 1) over-predicts.
+PHEBE_2012 = (  # (lot, direction, G mN*mm, ITM N/mm), Table I, means of five leathers per lot
+    ("L1", "parallel", 107.2, 8.0), ("L1", "perpendicular", 115.0, 9.2),
+    ("L2", "parallel", 112.0, 11.5), ("L2", "perpendicular", 124.0, 11.0),
+    ("L3", "parallel", 102.5, 6.9), ("L3", "perpendicular", 96.0, 7.3),
+)
+PHEBE_T_MM = (0.5, 0.6, 0.7)  # 0.6 +- 0.1 mm as printed
+DIETRICH_VEG_E_MPA = (53.0, 24.1, 30.6, 49.4, 38.5, 32.1, 39.9, 28.1, 29.6)  # Table 1, veg-tan L1-L3
+COWHIDE_AREAL_MASS_BAND = (0.78, 1.13)  # kg/m^2: 600 kg/m^3 x 1.3 mm (Compte 2022) .. 1130 g/m^2 (Dietrich 2021 L2 back)
+
+
+def bimodulus_factor(r):
+    """Bending stiffness of a rectangular beam whose compression modulus is r times its tension modulus, over the
+    homogeneous E t^3/12 (neutral axis shifts to the stiff side): k = 4 r / (1 + sqrt r)^2. Derived here: zero net
+    force puts the neutral axis at depth a from the tension face with a^2 = r (t - a)^2, and the moment is
+    (E a^3 + r E (t - a)^3) / 3; the test checks it against a numerical integral."""
+    return 4.0 * r / (1.0 + math.sqrt(r)) ** 2
+
+
+def bimodulus_ratio_for(k):
+    """Inverse of bimodulus_factor: the compression/tension modulus ratio that gives factor k (0 < k <= 1)."""
+    s = math.sqrt(k)
+    q = s / (2.0 - s)  # sqrt(r): 2 sqrt(r) / (1 + sqrt(r)) = sqrt(k)
+    return q * q
+
+
+def leather_bending_factor():
+    """k = G / (ITM t^2 / 12) from Phebe 2012 Table I. Returns the per-row values at the printed mean thickness and the
+    band edges with the +-0.1 mm thickness tolerance (lowest ratio at 0.7 mm, highest at 0.5 mm)."""
+    F = [g * 1e-3 / itm for _, _, g, itm in PHEBE_2012]  # G/ITM in mm^2 (mN*mm / (N/mm))
+    k = lambda f, t: 12.0 * f / t ** 2
+    rows = [dict(lot=l, direction=d, G_mNmm=g, ITM_N_mm=itm, k_at_0_6mm=k(f, 0.6))
+            for (l, d, g, itm), f in zip(PHEBE_2012, F)]
+    return dict(rows=rows, k_lo=k(min(F), PHEBE_T_MM[2]), k_mid=k(float(np.mean(F)), PHEBE_T_MM[1]),
+                k_hi=k(max(F), PHEBE_T_MM[0]), k_rows_lo=k(min(F), 0.6), k_rows_hi=k(max(F), 0.6))
+
+
+def cowhide_G_band(t_mm, E_mpa=None, k=None):
+    """Flexural rigidity per unit width [N*m] of veg-tanned cowhide of thickness t_mm, from sourced E and the
+    derived leather bending factor k, no strips measured. Band = (k_lo E_lo, k_hi E_hi) t^3/12; mid = mean-lot k at
+    0.6 mm times the median veg-tan E. Also returns the homogeneous-plate ceiling E_hi t^3/12 (k = 1), which no
+    leather in the sources reaches. Each input is labelled sourced / derived / ASSUMED."""
+    kb = leather_bending_factor()
+    E = sorted(DIETRICH_VEG_E_MPA) if E_mpa is None else sorted(E_mpa)
+    E_lo, E_hi, E_mid = E[0] * 1e6, E[-1] * 1e6, float(np.median(E)) * 1e6
+    k_lo, k_mid, k_hi = (kb["k_lo"], kb["k_mid"], kb["k_hi"]) if k is None else k
+    I = (t_mm * 1e-3) ** 3 / 12.0
+    return dict(t_mm=t_mm, G_lo=k_lo * E_lo * I, G_mid=k_mid * E_mid * I, G_hi=k_hi * E_hi * I, G_plate_ceiling=E_hi * I,
+                k=(k_lo, k_mid, k_hi), E_MPa=(E_lo / 1e6, E_mid / 1e6, E_hi / 1e6),
+                labels=dict(E="sourced: Dietrich 2021 Table 1, veg-tan bovine 1.56-1.86 mm, ISO 3376 initial slope",
+                            k="derived: Phebe 2012 JALCA 107:78 Table I, G/(ITM t^2/12), t = 0.6 +- 0.1 mm",
+                            transfer="ASSUMED: k of 0.6 mm goat nappa holds for 1-2 mm veg-tan cowhide",
+                            t="input (thickness of the hide)"))
