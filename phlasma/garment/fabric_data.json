@@ -1,7 +1,7 @@
 {
  "schema": "phlasma fabric_data v1: every entry has material, thickness_mm, property, value, units, direction, test_method, source, url, date, table, note",
  "compiled": "2026-12-17",
- "note": "Values copied from the cited tables (checked against the source text). Nothing here is estimated; derived quantities live in fabric_calib.py and docs/benchmarks/fabric_calib.md.",
+ "note": "Values copied from the cited tables (checked against the source text). Nothing here is estimated; derived quantities live in fabric_calib.py and docs/benchmarks/fabric_calib.md. The 'derived' list (21 Dec 2026) holds computed bands, never measurements; each row names its inputs.",
  "entries": [
   {
    "material": "Simmental bovine, vegetable-tanned (metal-free) (L1, back)",
@@ -1038,14 +1038,182 @@
    "value": "20-100",
    "units": "MPa",
    "note": "SECONDARY: a range quoted from other papers, not a measurement"
+  },
+  {
+   "material": "goat nappa garment leather (L1)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 107.2,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L1)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 8.0,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
+  },
+  {
+   "material": "goat nappa garment leather (L1)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 115.0,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L1)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 9.2,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
+  },
+  {
+   "material": "goat nappa garment leather (L2)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 112.0,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L2)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 11.5,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
+  },
+  {
+   "material": "goat nappa garment leather (L2)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 124.0,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L2)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 11.0,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
+  },
+  {
+   "material": "goat nappa garment leather (L3)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 102.5,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L3)",
+   "thickness_mm": 0.6,
+   "direction": "parallel to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 6.9,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
+  },
+  {
+   "material": "goat nappa garment leather (L3)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "IS 6490 cantilever, constant angle, 25 x 120 mm strips, G = W (L/2)^3 (eq. 1, W in mN/mm^2)",
+   "property": "flexural_rigidity",
+   "value": 96.0,
+   "units": "mN*mm (per unit width; = 1e-6 N*m)",
+   "note": "units resolved from eq. 1 (W in mN/mm^2 times mm^3); thickness printed as 0.6 +- 0.1 mm for all lots; goat, not cowhide; used only for the bending factor k (paired with ITM on the same specimens)"
+  },
+  {
+   "material": "goat nappa garment leather (L3)",
+   "thickness_mm": 0.6,
+   "direction": "perpendicular to backbone",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "table": "Table I (mean of five leathers per lot)",
+   "test_method": "Instron 4501, gauge 50 mm, 100 mm/min, ITM = dF/dD x GL / b over 0-2 mm (eq. 2)",
+   "property": "initial_tensile_modulus",
+   "value": 7.3,
+   "units": "N/mm (force per width per unit strain, = E*t)",
+   "note": "E = ITM / t, about 15 MPa at 0.6 mm; same specimens as the flexural rigidity"
   }
  ],
  "gaps": [
   {
    "property": "flexural_rigidity / bending length (Peirce cantilever, ASTM D1388, KES-FB2)",
    "material": "cowhide 1.0-2.0 mm, vegetable- or chrome-tanned",
-   "status": "MISSING",
-   "lead": "Roh E.K. 2020, 'Mechanical properties and preferences of natural and artificial leathers...', J. Engineered Fibers and Fabrics, doi 10.1177/1558925020968825 (CC BY, KES-FB B values); full text not retrievable from this environment (publisher 403)"
+   "status": "MISSING (no measured value; a DERIVED band is in 'derived', 21 Dec 2026)",
+   "lead": "Roh E.K. 2020, 'Mechanical properties and preferences of natural and artificial leathers...', J. Engineered Fibers and Fabrics, doi 10.1177/1558925020968825 (CC BY, KES-FB B values); full text not retrievable from this environment (publisher 403); retried 21 Dec 2026: sagepub PDF and full text 403, Europe PMC has no record, OpenAlex/Semantic Scholar/Unpaywall list only the publisher PDF, CORE has no download, Wayback has no snapshot"
   },
   {
    "property": "Young's modulus parallel vs perpendicular to backbone",
@@ -1070,6 +1238,83 @@
    "material": "the 1.3 mm steerhide in hand",
    "status": "MISSING",
    "lead": "measure: ASTM D1388 option A strip 25 x 200 mm, 4 strips per direction, plus mass of the strip; costs one ruler and a 41.5 deg wedge"
+  }
+ ],
+ "derived": [
+  {
+   "quantity": "leather bending factor k = G / (E t^3 / 12)",
+   "value": [
+    0.2385,
+    0.4162,
+    0.713
+   ],
+   "units": "-",
+   "label": "derived",
+   "method": "Phebe 2012 Table I: 12 (G/ITM) / t^2 per lot and direction; lo = smallest ratio at t = 0.7 mm, mid = mean ratio at 0.6 mm, hi = largest ratio at 0.5 mm",
+   "source": "Phebe K., Thanikaivelan P., Krishnaraj K., Chandrasekaran B., 'Factors Influencing the Seam Efficiency of Goat Nappa Leathers', JALCA 107:78-84 (2012)",
+   "url": "https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858",
+   "date": "2012",
+   "note": "per-row values at the printed 0.6 mm span 0.325-0.495; the thickness tolerance widens it to 0.24-0.71. Equivalent to a bimodular beam with compression/tension modulus 0.10-0.53. ASSUMED to transfer from goat nappa to cowhide"
+  },
+  {
+   "quantity": "flexural rigidity of veg-tanned cowhide, t = 1.0 mm",
+   "value": [
+    0.000479,
+    0.001113,
+    0.003149
+   ],
+   "units": "N*m (per unit width) [lo, mid, hi]",
+   "label": "derived (no measurement)",
+   "method": "G = k E t^3 / 12; band = (k_lo E_lo, k_hi E_hi); mid = k_mid x median E (32.1 MPa)",
+   "source": "E: Dietrich et al. 2021 Materials 14:1894 Table 1 (veg-tan 24.1-53.0 MPa, sourced); k: Phebe 2012 (derived); transfer of k: ASSUMED",
+   "url": "https://doi.org/10.3390/ma14081894",
+   "date": "2026-12-21",
+   "note": "homogeneous-plate ceiling (k = 1, E = 53 MPa) 0.00442 N*m; phlasma.garment.fabric_calib.cowhide_G_band"
+  },
+  {
+   "quantity": "flexural rigidity of veg-tanned cowhide, t = 1.3 mm",
+   "value": [
+    0.001052,
+    0.002446,
+    0.006919
+   ],
+   "units": "N*m (per unit width) [lo, mid, hi]",
+   "label": "derived (no measurement)",
+   "method": "G = k E t^3 / 12; band = (k_lo E_lo, k_hi E_hi); mid = k_mid x median E (32.1 MPa)",
+   "source": "E: Dietrich et al. 2021 Materials 14:1894 Table 1 (veg-tan 24.1-53.0 MPa, sourced); k: Phebe 2012 (derived); transfer of k: ASSUMED",
+   "url": "https://doi.org/10.3390/ma14081894",
+   "date": "2026-12-21",
+   "note": "homogeneous-plate ceiling (k = 1, E = 53 MPa) 0.0097 N*m; phlasma.garment.fabric_calib.cowhide_G_band"
+  },
+  {
+   "quantity": "flexural rigidity of veg-tanned cowhide, t = 1.5 mm",
+   "value": [
+    0.001617,
+    0.003758,
+    0.01063
+   ],
+   "units": "N*m (per unit width) [lo, mid, hi]",
+   "label": "derived (no measurement)",
+   "method": "G = k E t^3 / 12; band = (k_lo E_lo, k_hi E_hi); mid = k_mid x median E (32.1 MPa)",
+   "source": "E: Dietrich et al. 2021 Materials 14:1894 Table 1 (veg-tan 24.1-53.0 MPa, sourced); k: Phebe 2012 (derived); transfer of k: ASSUMED",
+   "url": "https://doi.org/10.3390/ma14081894",
+   "date": "2026-12-21",
+   "note": "homogeneous-plate ceiling (k = 1, E = 53 MPa) 0.0149 N*m; phlasma.garment.fabric_calib.cowhide_G_band"
+  },
+  {
+   "quantity": "flexural rigidity of veg-tanned cowhide, t = 2.0 mm",
+   "value": [
+    0.003832,
+    0.008907,
+    0.02519
+   ],
+   "units": "N*m (per unit width) [lo, mid, hi]",
+   "label": "derived (no measurement)",
+   "method": "G = k E t^3 / 12; band = (k_lo E_lo, k_hi E_hi); mid = k_mid x median E (32.1 MPa)",
+   "source": "E: Dietrich et al. 2021 Materials 14:1894 Table 1 (veg-tan 24.1-53.0 MPa, sourced); k: Phebe 2012 (derived); transfer of k: ASSUMED",
+   "url": "https://doi.org/10.3390/ma14081894",
+   "date": "2026-12-21",
+   "note": "homogeneous-plate ceiling (k = 1, E = 53 MPa) 0.0353 N*m; phlasma.garment.fabric_calib.cowhide_G_band"
   }
  ]
 }
