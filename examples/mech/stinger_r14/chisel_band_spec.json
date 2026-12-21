@@ -1,0 +1,200 @@
+{
+ "_doc": "Stinger design values that make the machine tolerant of the chisel bands in chisel_params.json (no calipers). Read by stinger_chisel_band.py and tests/test_stinger_band.py. 'was' gives the r14b value it replaces. Geometry constants marked 'cad' are the r14b stinger.py constants (u along the blade from the jaw face, tip at u = +38.10). Simulation only, nothing built.",
+ "geometry": {
+  "projection_mm": {
+   "value": 38.1,
+   "source": "cad PROJ (Lie-Nielsen table, 25 deg)"
+  },
+  "hone_pitch_deg": {
+   "value": 25.0,
+   "source": "firmware/poses.json hone"
+  },
+  "micro_pitch_deg": {
+   "value": 30.0,
+   "source": "firmware/poses.json micro"
+  },
+  "reference_face_u_mm": {
+   "value": [
+    -40.0,
+    -4.0
+   ],
+   "source": "cad cartridge(): 0.060 in stainless guide face"
+  },
+  "slot_u_mm": {
+   "value": [
+    -65.0,
+    1.0
+   ],
+   "source": "cad / flat_guide.py blade slot"
+  },
+  "plunger_u_mm": {
+   "value": -20.0,
+   "source": "cad / flat_guide.py spring-plunger bore"
+  },
+  "jaw_top_below_back_mm": {
+   "value": 0.1,
+   "source": "flat_guide.py jaw (z -t-1.4 to -0.1)"
+  },
+  "chamber_centre_below_back_mm": {
+   "value": 2.25,
+   "source": "cad CH_V"
+  },
+  "geneva_front_face_u_mm": {
+   "value": -246.0,
+   "source": "cad U_G1 (Geneva wheel, radius 55, overlaps the end caps radially)"
+  },
+  "rear_plate_u_mm": {
+   "value": [
+    -210.55,
+    -202.6
+   ],
+   "source": "cad U_R0, U_R1"
+  },
+  "laminations_u_mm": {
+   "value": [
+    -202.6,
+    -75.0
+   ],
+   "source": "cad U_B0, U_B1"
+  },
+  "camera_band_half_height_mm": {
+   "value": 2.06,
+   "source": "edge_check() band 0.45-0.55 of the frame; 55 mm field at 4056 x 3040 px (CAMERA_AND_SPLASH.md) gives a 41.2 mm frame height"
+  },
+  "pitch_tol_deg": {
+   "value": 0.05,
+   "source": "firmware PITCH_TOL"
+  },
+  "guide_face_error_deg": {
+   "value": 0.05,
+   "source": "CNC_RFQ.md: guide slot reference faces square to the bore axis 0.05 deg"
+  },
+  "touch_z_step_mm": {
+   "value": 0.02,
+   "source": "firmware press_to step"
+  }
+ },
+ "requirements": {
+  "angle_error_rss_deg": {
+   "value": 0.11,
+   "source": "BUILD_r13_base.md sim v2 budget"
+  },
+  "angle_error_worst_deg": {
+   "value": 0.26,
+   "source": "BUILD_r13_base.md sim v2 worst case"
+  },
+  "wedge_stone_clearance_min_mm": {
+   "value": 0.5,
+   "source": "ASSUMED: stone flatness 0.05 mm + chamfers; the as-designed nominal is 2.0"
+  },
+  "bore_radial_clearance_min_mm": {
+   "value": 0.25,
+   "source": "ASSUMED"
+  },
+  "end_cap_to_geneva_min_mm": {
+   "value": 2.0,
+   "source": "ASSUMED"
+  },
+  "jaw_outward_room_min_mm": {
+   "value": 0.0,
+   "source": "jaw must close on the widest blade"
+  },
+  "plunger_preload_mm": {
+   "value": 0.3,
+   "source": "ASSUMED"
+  }
+ },
+ "design": {
+  "guide_blade_width": {
+   "value": "band hi of width_mm",
+   "was": "nominal width",
+   "why": "the fixed slot wall registers the blade; the jaw only moves inward, so the slot is cut for the widest blade in the band"
+  },
+  "jaw_room_mm": {
+   "value": 0.3,
+   "was": 0.05,
+   "why": "outward jaw travel beyond the widest blade (flat_guide.py jaw_room_mm)"
+  },
+  "jaw_inward_travel_min_mm": {
+   "value": 1.5,
+   "was": "not specified",
+   "why": "covers band spread + side-bevel undercut at the jaw's top edge; the M4 jaw screws must allow it"
+  },
+  "guide_blade_thickness": {
+   "value": "band hi of thickness_shoulder_mm",
+   "was": "interpolated guess 3.6 to 4.6",
+   "why": "the slot must take the thickest blade"
+  },
+  "slot_depth_clearance_mm": {
+   "value": 0.5,
+   "was": 1.5,
+   "why": "below the thickest blade; the plunger takes up the rest"
+  },
+  "plunger_stroke_mm": {
+   "value": 6.0,
+   "was": "M6 ball plunger, about 1 mm (estimate, BOM NOT CHECKED)",
+   "why": "the plunger must reach the thinnest blade in the band; a long-stroke spring plunger or sprung pin in the same 6.1 mm bore, at least 5 N at full extension (part not yet sourced)"
+  },
+  "bore_d_mm": {
+   "value": 36.0,
+   "was": 34.0,
+   "why": "handle hi-corner diameter plus the handle's offset from the chamber centre when the blade is at the thick end of the band; webs left: 3.25 mm to the disc rim (81.5 radius), 3.6 mm to the lightening holes"
+  },
+  "projection_tol_mm": {
+   "value": 1.0,
+   "was": "jig only",
+   "why": "firmware measures the projection by touch-off at the hone pose and refuses to run outside +/-1 mm"
+  },
+  "max_chamber_trim_deg": {
+   "value": 0.5,
+   "was": "manual gauge reading",
+   "why": "firmware back-tilt sweep writes chamber_trim_deg; more than 0.5 deg means a badly seated chisel, so it stops"
+  },
+  "back_sweep": {
+   "value": {
+    "range_deg": 0.5,
+    "step_deg": 0.05,
+    "z_step_mm": 0.01
+   },
+   "was": "digital angle gauge on each guide (Desk fixes step 2)",
+   "why": "pitch sweep at the back pose, touching off at each pitch in 0.01 mm Z steps (Z is 0.000625 mm per microstep: 2 mm lead, 200 x 16); the kink in touch height vs pitch is where the back lies flat on the stone. Resolution about 0.01 mm over the 38.1 mm exposed back = 0.015 deg"
+  }
+ },
+ "wedge_vertices_yz": {
+  "_doc": "filled by stinger_chisel_band.py from flat_guide.build (y along the blade, tip at y = 0; z up from the back): the wedge and jaw vertices nearest the stone, for the clearance check without CAD",
+  "value": [
+   [
+    -58.1,
+    -21.4
+   ],
+   [
+    -58.1,
+    -21.3
+   ],
+   [
+    -58.1,
+    -20.5
+   ],
+   [
+    -58.1,
+    -19.7
+   ],
+   [
+    -58.1,
+    -19.4
+   ],
+   [
+    -54.95,
+    -23.417
+   ],
+   [
+    -51.475,
+    -21.797
+   ],
+   [
+    -38.1,
+    -15.56
+   ]
+  ]
+ }
+}

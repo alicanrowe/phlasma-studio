@@ -146,7 +146,7 @@ def ring(on):
         gcode(f"RING ON={int(on)}")
 
 
-def edge_check(dry):
+def edge_check(dry, shift_mm=0.0):
     """ring light on, picture of the edge from 155 mm at 35 deg. A sharp edge returns no light at this angle;
     flats and rounding glint. Returns bright pixels per mm along the edge line."""
     if dry:
@@ -160,9 +160,67 @@ def edge_check(dry):
         cover("closed")                              # never leave the window open to the next spray
         ring(False)
     h, w = img.shape
-    band = img[int(h * 0.45):int(h * 0.55), int(w * 0.2):int(w * 0.8)]       # edge sits on this band after CALIBRATION step 7
+    c = 0.50 + shift_mm / FRAME_H_MM                                          # band follows the projection error measured at touch-off
+    band = img[int(h * (c - 0.05)):int(h * (c + 0.05)), int(w * 0.2):int(w * 0.8)]       # edge sits on this band after CALIBRATION step 7
     bright = (band > band.mean() + 4 * band.std()).sum(axis=0)
     return float((bright > 0).sum()) / (w * 0.6) * 4.0                       # ~4 px per mm at 155 mm
+
+
+# ---- per-chisel calibration (replaces calipers and the angle gauge on each guide; see MEASURE_ME.md, chisel_band_spec.json)
+FRAME_H_MM = 41.2                        # camera frame height at the edge: 55 mm field, 4056 x 3040 px
+PROJ_TOL = 1.0                           # mm: projection error allowed (wedge clearance and camera band are checked for it)
+MAX_TRIM = 0.5                           # deg: back tilt more than this means a badly seated chisel
+SWEEP = (0.5, 0.05, 0.01)                # back-tilt sweep: +/- range deg, pitch step deg, Z touch step mm
+
+
+def back_parallel_angle(samples):
+    """pitch at which the chisel's back lies flat on the stone, from (pitch_deg, touch_z_mm) pairs of a sweep about the back pose.
+    Off parallel the stone touches one end of the exposed back or the other, so touch height vs pitch is two lines meeting at a kink;
+    fit z = z0 + a (p - k) for p < k and z0 + b (p - k) for p > k by least squares over a grid of k, refined to 0.001 deg. Pure function."""
+    import numpy as np
+    p = np.array([s[0] for s in samples], float); z = np.array([s[1] for s in samples], float)
+    def fit(k):
+        A = np.column_stack([np.ones_like(p), np.minimum(p - k, 0.0), np.maximum(p - k, 0.0)])
+        sol, res, *_ = np.linalg.lstsq(A, z, rcond=None)
+        return float(((A @ sol - z) ** 2).sum())
+    lo, hi = p.min(), p.max()
+    ks = np.linspace(lo, hi, 201)
+    best = ks[int(np.argmin([fit(k) for k in ks]))]
+    fine = np.linspace(best - (hi - lo) / 200, best + (hi - lo) / 200, 41)
+    return round(float(fine[int(np.argmin([fit(k) for k in fine]))]), 3)
+
+
+def projection_error(z_touch, z_cad, pitch_deg):
+    """projection error (mm, + = blade sticks out further) from the hone-pose touch-off height against the CAD height (poses.json):
+    the tip moves along the blade, which runs at pitch_deg to the stone, so a longer blade touches higher by dP sin(pitch)."""
+    return round((z_touch - z_cad) / math.sin(math.radians(pitch_deg)), 3)
+
+
+def calibrate_chamber(k, cal, dry):
+    """after loading chamber k: (1) back-tilt sweep at the back pose -> chamber_trim_deg[k]; (2) touch-off at the hone pose -> projection error.
+    Writes both into cal (save calibration.json after). Stops on a seating or projection error instead of honing a wrong bevel."""
+    rng, step, zs = SWEEP
+    p0, tz, drop, rise, ty = POSES["back"]
+    gcode("SAFE_HEIGHT", dry); gcode(f"G1 X0 Y{ty:.2f} F{X_FEED}", dry)
+    samples, n = [], int(round(2 * rng / step))
+    for j in range(n + 1):
+        p = round(p0 - rng + j * step, 3)
+        gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); trim_pitch(p, cal, dry)
+        samples.append((p - p0, press_to(2.0, dry, step=zs)))
+    trim = 0.0 if dry else back_parallel_angle(samples)
+    if abs(trim) > MAX_TRIM:
+        raise RuntimeError(f"chamber {k}: back is {trim:+.2f} deg off the guide; reseat the chisel (back flat on the face, jaw tight)")
+    cal.setdefault("chamber_trim_deg", [0.0] * 6)[k] = trim
+    p, tz, *_ , ty = POSES["hone"]
+    gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={trimmed(p, 'hone', k, cal)}", dry); trim_pitch(trimmed(p, "hone", k, cal), cal, dry)
+    gcode(f"G1 X0 Y{ty:.2f} F{X_FEED}", dry)
+    dP = 0.0 if dry else projection_error(press_to(2.0, dry), tz, p)
+    gcode("SAFE_HEIGHT", dry)
+    if abs(dP) > PROJ_TOL:
+        raise RuntimeError(f"chamber {k}: projection is {dP:+.2f} mm off 38.10; reset it on the jig")
+    cal.setdefault("projection_err_mm", [0.0] * 6)[k] = dP
+    return {"chamber": k, "trim_deg": trim, "projection_err_mm": dP, "sweep": samples}
+
 
 
 def trimmed(pitch, mode, k, cal):
@@ -207,7 +265,7 @@ def chamber(k, cal, dry):
     p, tz, *_ , ty = POSES["inspect"]
     gcode("SAFE_HEIGHT", dry); gcode(f"SET_PITCH DEG={p}", dry); gcode(f"G1 Y{ty:.2f} F3000", dry); gcode(f"G1 Z{tz:.2f} F600", dry)
     gcode("RINSE_DRY", dry)
-    score = edge_check(dry)
+    score = edge_check(dry, cal.get("projection_err_mm", [0.0] * 6)[k])
     log["edge_score"] = score
     if score > EDGE_LIMIT:                       # one more pass on 3,000 and 10,000, then flag it
         log["rehone"] = True
@@ -246,6 +304,7 @@ def flatten(cal, dry):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chambers", default="0-5"); ap.add_argument("--dry", action="store_true"); ap.add_argument("--flatten", action="store_true")
+    ap.add_argument("--calibrate", action="store_true", help="per-chisel back-tilt sweep and projection touch-off for the chambers, saved to calibration.json")
     a = ap.parse_args()
     cal = json.load(open(Path(__file__).with_name("calibration.json"))) if not a.dry else {"as5600_zero": 0}
     lo, _, hi = a.chambers.partition("-")
@@ -257,6 +316,16 @@ def main():
         print(json.dumps(flatten(cal, a.dry), indent=1)); return
     logs = []
     at = 0
+    if a.calibrate:
+        for k in ks:
+            if k != at:
+                gcode(f"INDEX N={(k - at) % 6}", a.dry); at = k
+            logs.append(calibrate_chamber(k, cal, a.dry))
+        if not a.dry:
+            json.dump(cal, open(Path(__file__).with_name("calibration.json"), "w"))
+        print(json.dumps([{x: v for x, v in r.items() if x != "sweep"} for r in logs]))
+        gcode("SAFE_HEIGHT", a.dry)
+        return
     for k in ks:
         if k != at:
             gcode(f"INDEX N={(k - at) % 6}", a.dry); at = k
