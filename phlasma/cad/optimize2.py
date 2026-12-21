@@ -424,6 +424,9 @@ def run_cmaes(ev, space, rng, opts):
                 if C[j, j] < lo * lo:
                     C[j, j] = lo * lo
             Dsq, B = np.linalg.eigh(C)
+            # eigenvector signs are arbitrary and differ between LAPACK builds/CPUs; fix them (largest-magnitude
+            # component positive) so a seeded run draws the same samples on every machine
+            B = B * np.where(B[np.abs(B).argmax(axis=0), np.arange(B.shape[1])] < 0, -1.0, 1.0)
             D = np.sqrt(np.maximum(Dsq, 1e-20))
             k = so_key(recs[order[0]])
             if k < best:
