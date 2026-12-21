@@ -72,12 +72,21 @@ def test_budget_counts_distinct_designs_and_cache_is_free():
 
 
 @pytest.mark.parametrize("name,method,budget,tol", [
-    ("g06", "cmaes", 1000, 1e-4), ("g08", "cmaes", 1000, 1e-4), ("g09", "cmaes", 1000, 0.01), ("welded_beam", "cmaes", 1000, 0.01),
     ("g06", "bo", 100, 0.01), ("pressure_vessel", "bo", 110, 0.01), ("branin", "bo", 40, 0.01), ("hartmann6", "bo", 80, 0.01)])
 def test_constrained_and_bo_reach_published_optima(name, method, budget, tol):
     d = run(name, method, budget)
     assert d["evaluations"] <= budget
     assert gap(d, name) <= tol, (name, method, d["best"]["objectives"][0], PROBLEMS[name]["f_star"])
+
+
+@pytest.mark.parametrize("name,tol", [("g06", 1e-4), ("g08", 1e-4), ("g09", 0.01), ("welded_beam", 0.01)])
+def test_cmaes_median_of_five_seeds_reaches_published_optima(name, tol):
+    # Judged as in docs/benchmarks/optimize2.md: budget 2000, median of 5 seeds. A single seed at 1000 evaluations
+    # (the old test) sat on the 1 % line (g09 seeds 0-4: 0.13 to 1.6 %; welded beam up to 42 %), so floating-point
+    # differences between CPUs flipped it: g09 seed 0 gave 2.1 % on the CI runner and 0.35 % locally. At 2000 the
+    # median is 10x inside the limit (g09 0.09 %, welded beam 0.2 %, 21 Dec 2026).
+    gaps = sorted(gap(run(name, "cmaes", 2000, seed=s), name) for s in range(5))
+    assert gaps[2] <= tol, (name, gaps)
 
 
 def test_bo_is_more_sample_efficient_than_the_de_baseline():
