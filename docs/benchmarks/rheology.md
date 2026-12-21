@@ -1,6 +1,6 @@
 # Fresh-concrete rheology (`cad pour_flow`, `phlasma/cad/rheology.py`)
 
-Simulation only, nothing poured. Judge: `tests/test_rheology.py` (deterministic, 19 tests, about 10 s on one core). Sources were read on 17 Dec 2026.
+Simulation only, nothing poured. Judge: `tests/test_rheology.py` (deterministic, 25 tests, about 10 s on one core). Sources were read on 17 Dec 2026, and the band sources on 21 Dec 2026.
 
 ## What it computes
 
@@ -31,7 +31,7 @@ Simulation only, nothing poured. Judge: `tests/test_rheology.py` (deterministic,
 
 **Not reproduced:** for the L-box rows in Yan et al. 2017 Table 2, their own Eq. 4 gives 158 Pa against the 212 Pa they print for row 1, and 15 Pa against 69 Pa for row 5. Their table was not used.
 
-## K mold example (`examples/cad/k_mold/k_pour_flow.json`, PLACEHOLDER mix values)
+## K mold example, first run with PLACEHOLDER mix values (superseded by the band section below)
 
 The run uses a placeholder slump flow of 650 mm and a density of 2260 kg/m3 (the density the Trinic sheet implies). That gives tau0 = 33 Pa and a yield length k = 1.5 mm.
 
@@ -41,7 +41,7 @@ The run uses a placeholder slump flow of 650 mm and a density of 2260 kg/m3 (the
 - **Limits of this check:** it is a static bound. It ignores the pour still running and vibration, both of which help.
 - **Form pressure:** at A_thix = 0.2 Pa/s (PLACEHOLDER) and a rise of 4.8 m/h in a 19 mm wall, the thixotropic peak is 0.83 of the full head, a margin of 1.21x. The mold check keeps the full head of 10.8 kPa.
 
-## Cheap site tests to replace the placeholders (one slump cone, a board, a phone)
+## Cheap site tests (one slump cone, a board, a phone; optional, since the band below makes the plan robust without them)
 
 1. **Density.** Weigh a known volume, such as a 1 L or 5 L container struck off level. This gives `density_kg_m3`.
 2. **Slump flow** (EN 12350-8 / ASTM C1611). Fill the cone on a wet, level, non-absorbent board in one go and lift it in about 2 s. Measure two perpendicular diameters and average them. This gives `slump_flow_mm`, and from it tau0.
@@ -50,6 +50,27 @@ The run uses a placeholder slump flow of 650 mm and a density of 2260 kg/m3 (the
 5. **Largest particle and fibre length.** Take these from the premix sheet. The spread is only valid when the pat is at least 5 times thicker than the largest particle.
 6. **Optional, for a slump (not flowing) mix: unyielded height.** Measure the height of the flat-topped cone of material left on top of the slump, h0.
 7. **Repeat** tests 2 to 4 at three times across the pot life (0, 10 and 20 min). The yield stress rises with time, and the rim check should use the last value.
+
+## K pour across the sourced band, 21 Dec 2026
+
+Simulation only, nothing poured. The full report is `examples/cad/k_mold/reports/k_pour_band.md`. The job is `examples/cad/k_mold/k_pour_flow.json`, block `band`, and every source in it carries its URL and date. The code is `band_sweep`, `ring_margin`, `head_needed_mm` and `slump_loss_mm` in `rheology.py`, and it runs when the job has a `band` block.
+
+- **The band (sourced).**
+  - Slump flow is 550 to 850 mm: EN 206-9 classes SF1 to SF3, with 700 mm as typical.
+  - The slump-flow loss is 30/40/70 mm after 20 min and 60/90/230 mm after 40 min (min/median/max). These are fibre SCC mixes in Ghodousian et al. 2024, Table 4, measured under continued mixing.
+  - Density is 2030 to 2283 kg/m3: GRCA 2008 Table 11, plus a value derived from the Trinic TDS.
+  - A_thix is 0.1 to 2.9 Pa/s: El Bitouri & Azéma 2022, and Wilkes et al. 2021 Table 1.
+  - t_final, the pour rate and the ring path stay ASSUMED.
+- **Derived: density cancels out of every fill margin.** tau0 from the spread and the driving head both scale with rho. Density sets only the form pressure, which is 9.7 to 10.9 kPa at the 489 mm head.
+- **Rim, 31.8 mm head, 1 pour point:** margin 0.090 worst / 0.301 typical / 0.794 best at t = 0. It fails in every case in the band.
+- **Rim with 2 points:** 0.180 / 0.602 / 1.588. 29 % of the cases pass.
+- **Base, full head:** 1.39 / 4.63 / 12.2 at t = 0. The worst case drops to 0.997 at 10 min.
+- **Robust plan (every case in the band passes).**
+  - End the pour within 10 min of the end of mixing. Beyond that the worst mix falls below the 500 mm SCC limit at about 14 min.
+  - Keep the existing 31.8 mm head and feed the ring from at least 24 equivalent points, no more than 41 mm apart along the ring: a walking pour or a multi-spout feeder.
+  - Pause no longer than about 18 s at A_thix 2.9 Pa/s.
+  - Alternatives: 12 points with a 50 mm head, 8 with 75 mm, or 4 with 150 mm. Each of these sacrificial collars raises the form pressure by 4 to 24 %.
+- **Vibration (ASSUMED effect, source not read):** 1 point needs a tau0 reduction of 70 % (typical) to 91 % (worst). 2 points need 40 % to 82 %.
 
 ## Leads not read (paywalled or blocked)
 
@@ -61,3 +82,4 @@ These were not used for any number in this module:
 - Perrot et al. 2015 (low casting rates; the abstract says the linear build-up holds for about 1 h at rest)
 - RILEM TC 266-MRP SOTA chapter 6 (empirical tests)
 - "Identifying Bingham parameters from the video of mini-slump flow" (Mater. Struct. 2026). This is the modern route to viscosity from a phone video, and it is worth reading next.
+- Hu & de Larrard (vibrated concrete yield stress roughly halved), seen only as a quote in a 2024 Constr. Build. Mater. CFD-DEM paper (S0950061824010493, paywalled). This is the only lead found for the size of the vibration effect.
