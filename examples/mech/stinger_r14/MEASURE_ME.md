@@ -1,21 +1,11 @@
-# Measuring the six Harold & Saxon chisels (for Stinger)
+# Chisel numbers: calipers no longer needed
 
-Tools: digital calipers (0.01 mm), a straightedge, feeler gauges, and a protractor or the angle gauge you already have. Write numbers in millimetres. Do this for each of the six (1/4, 3/8, 1/2, 5/8, 3/4, 1 in). Measure each dimension twice and write the average. Photo of each chisel on a ruler is a bonus.
+(21 Dec) The six Harold & Saxon chisels no longer need measuring by hand. `chisel_params.json` now gives every dimension as a band [lo, hi], each with a source URL and the date it was read. Each value is published (the Heartwood Tools Ultimax listing), derived from a product photo scaled on the published lengths, or ASSUMED and bounded by published factory specs. `stinger_chisel_band.py` checks the design at every lo/hi corner for all six chisels, and the results are in `reports/chisel_band.md`. The design was changed so that every check passes across the bands:
 
-| # | What | How |
-|---|---|---|
-| 1 | Blade width | across the blade at the edge, then 20 mm back from the edge (sides may taper) |
-| 2 | Thickness at the edge | back face to bevel start, 10 mm behind the tip |
-| 3 | Thickness at the shoulder | where the blade meets the ferrule/neck |
-| 4 | Blade length | tip to the ferrule face |
-| 5 | Overall length | tip to end cap |
-| 6 | Handle length and max diameter | ferrule face to end cap; widest point |
-| 7 | Primary bevel angle | protractor on the bevel against the back face |
-| 8 | Secondary bevel angle and land width | the short second bevel, land measured along the blade |
-| 9 | Side bevels (the sloped long edges) | width of the flat on the back face between the two side bevels |
-| 10 | Back flatness | straightedge on the back near the edge, feeler gauge under it |
-| 11 | Steel | the marking on the blade (Ultimax M2 HSS or Pro PM HSS, 64 to 66 HRC) |
+- **Bevel angle.** Each chisel's back tilt is found automatically, which replaces the angle gauge on each guide. Run `python3 firmware/stinger_run.py --calibrate --chambers 0-5` once after loading. It sweeps the pitch at the back pose, writes `chamber_trim_deg`, and stops if the chisel is badly seated.
+- **Projection.** The same run touches off at the hone pose, measures the real projection and stops if it is more than 1 mm off 38.10. The camera band follows the measured error.
+- **Guide, jaw and slot.** These are sized from the band (widest and thickest blade) in `chisel_band_spec.json`. That also means a long-stroke spring plunger and 36 mm chamber bores.
 
-Why each matters: the Lie-Nielsen guide projection (38.10 mm for 25 degrees) depends on edge thickness and bevel angle, the jaw clamp depends on the side-bevel lands, and the angle error budget (0.11 deg RSS) needs the real back flatness. Put the numbers straight into `chisel_params.json` (value and source) and tell me.
+Still open: the drum cut files (laminations, rear plate, front flange) and the six guides and jaws have to be regenerated with the spec values in the CAD kit. The angle check passes by only 0.003 deg at the worst corner (a 0.1 mm bow on the 1 in chisel). The stone drag and cut rate in `BENCH_TESTS.md` are unrelated to chisel size and are still assumed.
 
-Also measure two things the design only assumes (stone drag on the chisel, and how fast the stone cuts steel): `BENCH_TESTS.md` has the bench protocol and `tools/bench_calc.py` turns the readings into the updated Y drive margin and honing time.
+Simulation only, nothing built.

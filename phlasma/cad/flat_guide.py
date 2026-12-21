@@ -19,6 +19,7 @@ def build(req):
     jw, thick = float(req.get("jaw_width_mm", 10.0)), float(req.get("body_length_mm", 64.0))
     side_clear, depth_clear = float(req.get("slot_side_clearance_mm", 0.05)), float(req.get("slot_depth_clearance_mm", 1.5))
     stone_deg = float(req.get("stone_plane_deg", 25.0))
+    jroom = float(req.get("jaw_room_mm", 0.05))         # gap beyond the jaw's outer face when it is closed on a blade of the design width (jaw travel outward)
 
     def C(u):
         return u - PROJ
@@ -45,7 +46,7 @@ def build(req):
         pass
     stone = Pos(0, C(PROJ), 0) * Rot(stone_deg, 0, 0) * Pos(0, 0, 2.0) * Box(200, 400, 80, align=(Align.CENTER, Align.MAX, Align.MAX))
     body = body - stone
-    body -= bx(-w / 2 - side_clear, w / 2 + jw + 0.25, C(-65), C(1), -t - depth_clear, 0.0)          # blade slot with the jaw's room
+    body -= bx(-w / 2 - side_clear, w / 2 + jw + 0.2 + jroom, C(-65), C(1), -t - depth_clear, 0.0)          # blade slot with the jaw's room
     body -= cyl_y(13.5, 0, -t / 2, C(-42), C(-66))                                                      # relief for the handle neck
     body -= cyl_z(3.05, 0, C(-20), -t - depth_clear, -t - 14)                                           # spring-plunger bore
     xo = RO * math.sin(phi) + 5
@@ -73,12 +74,12 @@ def flat_guide(job, out, log, **opts):
     export_stl(body, os.path.join(out, "guide_wedge.stl"))
     w, t = float(job["blade_width_mm"]), float(job["blade_thickness_mm"])
     gap_side = float(job.get("slot_side_clearance_mm", 0.05))
-    jaw_room = 0.25 - 0.2          # slot room beyond the jaw's outer face
-    rep = {"volume_mm3": round(body.volume, 1), "jaw_volume_mm3": round(jaw.volume, 1), "blade_slot": {"width_mm": round(w + gap_side + 10.0 + 0.25 + 0.0, 2), "depth_mm": round(t + float(job.get("slot_depth_clearance_mm", 1.5)), 2)},
+    jaw_room = float(job.get("jaw_room_mm", 0.05))          # slot room beyond the jaw's outer face
+    rep = {"volume_mm3": round(body.volume, 1), "jaw_volume_mm3": round(jaw.volume, 1), "blade_slot": {"width_mm": round(w + gap_side + float(job.get("jaw_width_mm", 10.0)) + 0.2 + jaw_room, 2), "depth_mm": round(t + float(job.get("slot_depth_clearance_mm", 1.5)), 2)},
            "fits": {"blade_side_clearance_mm": gap_side, "jaw_room_mm": round(jaw_room, 3), "jaw_closes_on_blade_by_mm": 0.05}}
     RC = float(job.get("drum_axis_to_blade_back_mm", 58.0))
     half = RC * math.tan(math.radians(float(job.get("sector_half_angle_deg", 28.5))))          # half width of the sector in the blade-back plane
-    wall = round(half - (w / 2 + float(job.get("jaw_width_mm", 10.0)) + 0.25), 2)              # what is left of the sector wall beside the jaw
+    wall = round(half - (w / 2 + float(job.get("jaw_width_mm", 10.0)) + 0.2 + jaw_room), 2)              # what is left of the sector wall beside the jaw
     rep["wall_beside_jaw_mm"] = wall
     checks = {"jaw_side_wall_at_least_1p5_mm": {"pass": wall >= float(job.get("min_wall_mm", 1.5)), "wall_mm": wall}, "wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
               "jaw_clears_slot": {"pass": jaw_room > 0.0}}

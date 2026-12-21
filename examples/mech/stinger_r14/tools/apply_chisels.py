@@ -7,15 +7,15 @@ usage:  python3 apply_chisels.py [--validate-only] [--skip-clip]
    make_cutfiles.py (STINGER_BLANKS=1) and export_parts.py
 3. re-runs the clash check with every chamber at the firing position (6 poses)
 4. lists which output files changed (md5 before and after)
-What does NOT depend on chisel size, and so is not rebuilt: the drum (chamber bore 17 mm radius takes a handle up to 33 mm), cradle, stages, electronics.
-If the validation says a handle is too big for the bore (> 33 mm) the drum plates must be redrawn: stop and tell the designer.
+What does NOT depend on chisel size, and so is not rebuilt: the drum (chamber bore from chisel_band_spec.json, 36 mm since the band check; the drum cut files need regenerating once for it), cradle, stages, electronics.
+If the validation says a handle is too big for the bore (> bore - 1 mm) the drum plates must be redrawn: stop and tell the designer.
 """
 import sys, os, json, glob, hashlib, subprocess, time
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 os.chdir(HERE)
 SIZES = [0.25, 0.375, 0.5, 0.625, 0.75, 1.0]
-BORE_D = 34.0                      # chamber bore diameter (BORE_R 17)
+BORE_D = json.load(open(HERE.parent / "chisel_band_spec.json"))["design"]["bore_d_mm"]["value"]     # chamber bore diameter: 36 mm since the band check (was 34, BORE_R 17)
 KEYS = ("width_mm", "thickness_shoulder_mm", "overall_length_mm", "handle_length_mm", "handle_max_dia_mm")
 LIM = {"width_mm": lambda nom: (nom - 1.5, nom + 1.5), "thickness_shoulder_mm": lambda nom: (2.0, 6.5),
        "overall_length_mm": lambda nom: (200.0, 330.0), "handle_length_mm": lambda nom: (60.0, 130.0), "handle_max_dia_mm": lambda nom: (20.0, BORE_D - 1.0)}
@@ -75,7 +75,7 @@ if __name__ == "__main__":
     for w in warns: print("WARN", w)
     for e in errs: print("ERROR", e)
     if errs:
-        print("handle too big for the 34 mm chamber bore: redraw the drum plates, do not continue"); sys.exit(2)
+        print(f"handle too big for the {BORE_D:g} mm chamber bore: redraw the drum plates, do not continue"); sys.exit(2)
     if "--validate-only" in sys.argv:
         sys.exit(0)
     before = md5s()
