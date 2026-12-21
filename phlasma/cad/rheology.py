@@ -29,7 +29,7 @@ Form pressure (thixotropic, Ovarlez & Roussel 2006, Mater. Struct. 39:269; as re
 Simulation: an axisymmetric thin-film Bingham spread (lubrication flux q = rho g S Y^2 (3h - Y) / (6 mu), Y = h - tau0/(rho g S), the exact Bingham
   plug law, so no Papanastasiou regularisation is needed in this reduced model) run to stoppage and compared with the closed-form spread.
 job: {"name", "density_kg_m3", "slump_flow_mm" | "tau0_pa", "t_final_s"?, "t500_s"?, "calibration_t500": [[t, mu], ..]?, "rest_spread": {"minutes", "slump_flow_mm"}?,
-      "athix_pa_s"?, "max_particle_mm"?, "fill_height_mm", "rise_rate_m_h" | ("cavity_volume_l", "pour_rate_l_min"), "wall_thickness_mm",
+      "athix_pa_s"?, "max_particle_mm"?, "band"? (sourced ranges + plan search, see band_sweep), "fill_height_mm", "rise_rate_m_h" | ("cavity_volume_l", "pour_rate_l_min"), "wall_thickness_mm",
       "gaps": [{"name", "width_mm", "breadth_mm"?, "path_mm", "head_mm"}], "level_tolerance_mm" (3, MY CHOICE), "simulate": bool}"""
 import json
 import math
@@ -223,6 +223,102 @@ def simulate_spread(tau0, rho, volume_m3=ABRAMS_V, r0=ABRAMS[2], mu=1.0, n=113, 
             "volume_error": abs(vol - volume_m3) / volume_m3, "time_s_at_mu": t}
 
 
+# ---------------------------------------------------------------- sourced band sweep and robust pour plan (added 21 Dec 2026)
+# Static rim criterion for a ring wall fed from n evenly spaced pour points: the farthest point is L = ring/(2n) from a pour point, and the
+# free surface may stand tilted by 2 k L / w (k = tau0/(rho g)). The far side reaches the rim when the head above the rim is at least that tilt:
+#   margin = head w n / (ring k)  (>= 1 fills).  With tau0 from the spread, k = 225 V^2/(128 pi^2 R^5) does NOT depend on density, so the
+# fill margin is the same at every density (derived here). Density still sets the form pressure.
+# The plan search checks the rim only: the base sees the full fill head (>= any head above the rim), so it fills whenever the rim does.
+def yield_length_from_spread_mm(spread_mm, volume_m3=ABRAMS_V):
+    """k = tau0/(rho g) in mm from a slump-flow spread (density cancels)."""
+    return tau0_from_spread(spread_mm, 1.0, volume_m3) / G * 1000.0
+
+
+def ring_margin(spread_mm, width_mm, ring_mm, pour_points, head_mm):
+    k = yield_length_from_spread_mm(spread_mm)
+    return head_mm * width_mm * pour_points / (ring_mm * k)
+
+
+def head_needed_mm(spread_mm, width_mm, ring_mm, pour_points):
+    return ring_mm * yield_length_from_spread_mm(spread_mm) / (width_mm * pour_points)
+
+
+def slump_loss_mm(elapsed_min, table):
+    """Slump-flow loss (best, typical, worst) in mm after elapsed_min, linear between the tabulated times {"min": [best, typ, worst]}.
+    Returns None past the last tabulated time (outside the sourced data: no extrapolation)."""
+    pts = sorted((float(t), [float(x) for x in v]) for t, v in table.items())
+    if elapsed_min < pts[0][0] or elapsed_min > pts[-1][0] + 1e-9:
+        return None
+    for (t0, a), (t1, b) in zip(pts, pts[1:]):
+        if t0 <= elapsed_min <= t1:
+            f = (elapsed_min - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return [x + f * (y - x) for x, y in zip(a, b)]
+    return list(pts[-1][1])
+
+
+def band_sweep(band, gaps, cavity_l=None):
+    """Run the static gap checks over a sourced band: slump flow at mixing x loss level x elapsed time (x density, which cancels in the fill
+    margin; reported for completeness). Then search pour plans (pour points x head above rim x time from mixing to END of pour) that pass
+    every case in the band. All inputs come from the job; nothing here is a measured K value."""
+    sf_grid = [float(s) for s in band["slump_flow_mm"]["grid"]]
+    sf_typ = float(band["slump_flow_mm"]["typical"])
+    rhos = [float(r) for r in band["density_kg_m3"]["grid"]]
+    loss = band["slump_flow_loss_mm"]
+    floor = float(band.get("sf_floor_mm", 500.0))
+    levels = ("best", "typical", "worst")
+    out = {"gap_cases": [], "plan_search": None}
+    for g in gaps:
+        rows = []
+        for t in band["elapsed_min"]:
+            dl = slump_loss_mm(float(t), loss)
+            if dl is None:
+                continue
+            cases = []
+            for sf0 in sf_grid:
+                for li, lvl in enumerate(levels):
+                    sf = sf0 - dl[li]
+                    ok_model = sf >= floor and spread_validity(sf)["valid"]
+                    m = [gap_fill(tau0_from_spread(sf, rho), rho, g["width_mm"], g["path_mm"], g["head_mm"])["margin"] for rho in rhos]
+                    cases.append({"sf0_mm": sf0, "loss_level": lvl, "sf_at_pour_mm": sf, "in_model_range": ok_model, "margin": min(m),
+                                  "margin_spread_over_density": max(m) - min(m)})
+            typ = [c for c in cases if c["sf0_mm"] == sf_typ and c["loss_level"] == "typical"]
+            worst = min(cases, key=lambda c: (c["in_model_range"], c["margin"]))
+            best = max(cases, key=lambda c: c["margin"])
+            rows.append({"elapsed_min": float(t), "worst": worst, "typical": typ[0] if typ else None, "best": best,
+                         "fraction_pass": sum(1 for c in cases if c["in_model_range"] and c["margin"] >= 1.0) / len(cases), "n_cases": len(cases)})
+        out["gap_cases"].append({"name": g.get("name", "gap"), "width_mm": g["width_mm"], "path_mm": g["path_mm"], "head_mm": g["head_mm"], "by_elapsed": rows})
+    ps = band.get("plan_search")
+    if ps:
+        ring, w = float(ps["ring_path_mm"]), float(ps["width_mm"])
+        q = float(ps.get("pour_rate_l_min", 0) or 0)
+        t_pour = (float(cavity_l) / q) if (cavity_l and q > 0) else 0.0
+        sf_worst0 = min(sf_grid)
+        athix_max = max(float(a) for a in band["athix_pa_s"]["grid"])
+        rho_min = min(rhos)
+        table, passing = [], []
+        for t_end in ps["end_of_pour_min"]:
+            dl = slump_loss_mm(float(t_end), loss)
+            sf_end = (sf_worst0 - dl[2]) if dl is not None else None
+            in_range = sf_end is not None and sf_end >= floor and spread_validity(sf_end)["valid"]
+            for n in ps["pour_points"]:
+                need = head_needed_mm(sf_end, w, ring, n) if in_range else float("inf")
+                row = {"end_of_pour_min": float(t_end), "start_delay_max_min": float(t_end) - t_pour, "pour_points": n, "sf_worst_at_end_mm": sf_end,
+                       "in_model_range": in_range, "head_needed_mm": need}
+                ok_heads = [h for h in ps["overfill_head_mm"] if float(h) >= need]
+                row["smallest_listed_head_mm"] = float(min(ok_heads)) if ok_heads else None
+                if row["smallest_listed_head_mm"] is not None:
+                    h = row["smallest_listed_head_mm"]
+                    # pause budget: a stopped plug rebuilds yield stress at A_thix (static); it restarts only if tau0 + A t <= the head can carry
+                    tau_allow = rho_min * G * h / 1000.0 * w / 1000.0 * n / (ring / 1000.0)    # Pa (density-scaled; k form above)
+                    tau_now = tau0_from_spread(sf_end, rho_min)
+                    row["pause_budget_s_at_max_athix"] = max(0.0, (tau_allow - tau_now) / athix_max)
+                    passing.append(row)
+                table.append(row)
+        out["plan_search"] = {"pour_minutes": t_pour, "worst_sf0_mm": sf_worst0, "athix_max_pa_s": athix_max, "table": table,
+                              "passing": passing, "any_pass": bool(passing)}
+    return out
+
+
 # ---------------------------------------------------------------- the verb
 def pour_flow(job, out, log, **opts):
     """phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured."""
@@ -254,7 +350,7 @@ def pour_flow(job, out, log, **opts):
             mu, mu_how = m2, f"T500 x {kk:.2f} Pa s/s from the user's calibration pairs"
         elif mu is None:
             notes.append("T500 recorded but not converted: no trustworthy universal T500-to-viscosity correlation (see module docstring)")
-    athix, athix_how = req.get("athix_pa_s"), "given (PLACEHOLDER unless measured)"
+    athix, athix_how = req.get("athix_pa_s"), "given in the job (see its source label; PLACEHOLDER unless measured or sourced)"
     rs = req.get("rest_spread")
     if rs and "slump_flow_mm" in req:
         athix = athix_from_rest_spread(tau0, tau0_from_spread(float(rs["slump_flow_mm"]), rho), float(rs["minutes"]) * 60.0)
@@ -289,6 +385,18 @@ def pour_flow(job, out, log, **opts):
     summary = {"name": req.get("name", "pour_flow"), "requirements": req, "tau0_pa": tau0, "tau0_source": how, "yield_length_mm": tau0 / (rho * G) * 1000.0,
                "plastic_viscosity_pa_s": mu, "viscosity_source": mu_how, "validity": validity, "gaps": gaps, "form_pressure": fp, "simulation": sim,
                "notes": notes, "placeholder": bool(req.get("_placeholder") or job.get("_placeholder"))}
+    if req.get("band"):
+        bs = band_sweep(req["band"], [{"name": g["name"], "width_mm": g["width_mm"], "path_mm": g["path_mm"], "head_mm": g["head_mm"]} for g in gaps],
+                        req.get("cavity_volume_l"))
+        rhos = [float(r) for r in req["band"]["density_kg_m3"]["grid"]]
+        bs["design_pressure_pa_over_density"] = [min(rhos) * G * H, max(rhos) * G * H] if H > 0 else None
+        bs["note"] = "static bound over the sourced band; ignores the running pour and vibration (both help). Simulation only, nothing poured."
+        bpath = os.path.join(out, "pour_band.json")
+        with open(bpath, "w") as f:
+            json.dump(bs, f, indent=1, default=float)
+        summary["band"] = {"file": bpath, "plan_found": bs["plan_search"]["any_pass"] if bs["plan_search"] else None}
+        if bs["plan_search"]:
+            checks["band_robust_plan_found"] = {"pass": bs["plan_search"]["any_pass"]}
     path = os.path.join(out, "pour_flow.json")
     with open(path, "w") as f:
         json.dump(summary, f, indent=1, default=float)

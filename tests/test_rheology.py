@@ -107,7 +107,66 @@ def test_verb_runs_the_k_example(tmp_path):
     p.write_text(json.dumps(job))
     subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "pour_flow", str(p)], cwd=str(ROOT), capture_output=True, text=True)
     d = json.load(open(tmp_path / "o" / "pour_flow.json"))
-    assert d["placeholder"] is True
-    assert d["form_pressure"]["design_pressure_pa"] == pytest.approx(2260 * R.G * 0.489)
+    assert d["placeholder"] is False                     # mix values are a sourced band now (21 Dec 2026); t_final and pour rate stay ASSUMED
+    assert d["form_pressure"]["design_pressure_pa"] == pytest.approx(job["density_kg_m3"] * R.G * 0.489)
     assert d["form_pressure"]["ratio_to_full"] < 1.0
     assert d["gaps"][0]["fills"] and not d["gaps"][1]["fills"]
+    b = json.load(open(tmp_path / "o" / "pour_band.json"))
+    rim1 = b["gap_cases"][1]["by_elapsed"]
+    assert all(r["fraction_pass"] == 0.0 for r in rim1)   # one pour point, 31.8 mm head: no case in the band fills the rim
+    ps = b["plan_search"]
+    assert ps["any_pass"]
+    # the existing 31.8 mm head is enough only with many points and an early finish; every passing plan ends by 10 min (worst mix leaves SCC range)
+    assert all(r["end_of_pour_min"] <= 10 for r in ps["passing"])
+    assert any(r["pour_points"] == 24 and r["smallest_listed_head_mm"] == 31.8 and r["end_of_pour_min"] == 10 for r in ps["passing"])
+
+
+# ---- sourced band sweep (added 21 Dec 2026). Band values: EN 206-9 slump-flow classes (HK DevB workshop slides, 4 Mar 2010);
+# Ghodousian et al. 2024, J. Build. Pathol. Rehabil. 9:22, Table 4 (slump-flow loss with time, fibre SCC); see examples/cad/k_mold/k_pour_flow.json.
+
+@pytest.mark.parametrize("rho", [2030.0, 2190.0, 2283.0])
+def test_fill_margin_does_not_depend_on_density(rho):
+    # tau0 from the spread is proportional to rho, and so is the driving head: the margin is rho-free (derived)
+    m = R.gap_fill(R.tau0_from_spread(600, rho), rho, 19, 980, 31.8)["margin"]
+    assert m == pytest.approx(R.ring_margin(600, 19, 1960, 1, 31.8), rel=1e-12)
+
+
+def test_head_needed_is_margin_one_and_scales_with_points():
+    h = R.head_needed_mm(550, 19, 1960, 4)
+    assert R.ring_margin(550, 19, 1960, 4, h) == pytest.approx(1.0, rel=1e-12)
+    assert R.head_needed_mm(550, 19, 1960, 8) == pytest.approx(h / 2, rel=1e-12)
+    assert R.head_needed_mm(850, 19, 1960, 4) < h                 # a more fluid mix needs less head
+    assert R.head_needed_mm(1e5, 19, 1960, 1) < 1e-6               # limit: yield stress -> 0, any head levels
+
+
+def test_slump_loss_interpolates_and_does_not_extrapolate():
+    t = {"0": [0, 0, 0], "20": [30, 40, 70], "40": [60, 90, 230]}   # Ghodousian 2024 Table 4, fibre mixes: min / median / max loss (mm)
+    assert R.slump_loss_mm(0, t) == [0, 0, 0]
+    assert R.slump_loss_mm(10, t) == pytest.approx([15, 20, 35])
+    assert R.slump_loss_mm(30, t) == pytest.approx([45, 65, 150])
+    assert R.slump_loss_mm(41, t) is None
+
+
+def test_band_sweep_plan_search_and_pause_budget():
+    band = {"slump_flow_mm": {"typical": 700, "grid": [550, 700, 850]}, "density_kg_m3": {"grid": [2030, 2283]},
+            "athix_pa_s": {"grid": [0.1, 2.9]}, "slump_flow_loss_mm": {"0": [0, 0, 0], "20": [30, 40, 70], "40": [60, 90, 230]},
+            "sf_floor_mm": 500, "elapsed_min": [0, 20],
+            "plan_search": {"ring_path_mm": 1960, "width_mm": 19, "pour_points": [1, 4], "overfill_head_mm": [31.8, 100, 300],
+                            "pour_rate_l_min": 3.0, "end_of_pour_min": [7, 40]}}
+    gaps = [{"name": "rim", "width_mm": 19, "path_mm": 980, "head_mm": 31.8}]
+    a = R.band_sweep(band, gaps, 18.24)
+    assert a == R.band_sweep(band, gaps, 18.24)                    # deterministic
+    rows = a["gap_cases"][0]["by_elapsed"]
+    assert rows[0]["worst"]["sf_at_pour_mm"] == 550 and rows[0]["best"]["sf_at_pour_mm"] == 850
+    assert rows[0]["worst"]["margin"] == pytest.approx(R.ring_margin(550, 19, 1960, 1, 31.8))
+    assert rows[1]["worst"]["in_model_range"] is False             # 550 - 70 = 480 mm: below the 500 mm SCC floor
+    ps = a["plan_search"]
+    assert ps["pour_minutes"] == pytest.approx(18.24 / 3.0)
+    by = {(r["end_of_pour_min"], r["pour_points"]): r for r in ps["table"]}
+    assert by[(7.0, 4)]["smallest_listed_head_mm"] == 300 and by[(7.0, 1)]["smallest_listed_head_mm"] is None
+    assert by[(40.0, 4)]["in_model_range"] is False and by[(40.0, 4)]["smallest_listed_head_mm"] is None
+    # pause budget: (tau the head can carry - tau0 now) / A_thix max, at the lowest density
+    r = by[(7.0, 4)]
+    sf = r["sf_worst_at_end_mm"]
+    tau_allow = 2030 * R.G * 0.3 * 0.019 * 4 / 1.96
+    assert r["pause_budget_s_at_max_athix"] == pytest.approx((tau_allow - R.tau0_from_spread(sf, 2030)) / 2.9)

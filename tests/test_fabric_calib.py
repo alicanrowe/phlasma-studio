@@ -106,3 +106,100 @@ def test_fabric_data_schema():
         assert e["source"] and e["units"], e
     assert all(g["status"].startswith("MISSING") for g in d["gaps"])
     assert any("cowhide" in g["material"] and "flexural" in g["property"] for g in d["gaps"])
+
+
+# ------------------------------------------------------------------ 21 Dec 2026: G band without strips, collar
+# Sources: Dietrich et al. 2021, Materials 14:1894, Table 1 (veg-tan bovine E 24.1-53.0 MPa,
+# https://doi.org/10.3390/ma14081894); Phebe et al. 2012, JALCA 107:78, Table I (goat nappa G mN*mm and initial
+# tensile modulus N/mm on the same strips, t = 0.6 +- 0.1 mm,
+# https://journals.uc.edu/index.php/JALCA/article/download/3387/2638/3858). Greenhill's 7.837 is recomputed, not copied.
+from phlasma.garment import collar_stand as cs
+
+
+def test_leather_bending_factor_and_cowhide_band():
+    kb = fc.leather_bending_factor()
+    # per-row k at the printed 0.6 mm: L2 parallel 12 * (112/11.5e3) / 0.36 = 0.3246, L3 parallel 0.4952
+    assert kb["k_rows_lo"] == pytest.approx(12 * 0.112 / 11.5 / 0.36, rel=1e-9)
+    assert kb["k_rows_hi"] == pytest.approx(12 * 0.1025 / 6.9 / 0.36, rel=1e-9)
+    assert 0.2 < kb["k_lo"] < kb["k_mid"] < kb["k_hi"] < 1.0
+    b1, b2 = fc.cowhide_G_band(1.0), fc.cowhide_G_band(2.0)
+    assert b1["G_lo"] < b1["G_mid"] < b1["G_hi"] < b1["G_plate_ceiling"]
+    assert b2["G_lo"] / b1["G_lo"] == pytest.approx(8.0)  # t^3
+    # hand value: 0.2385 * 24.1 MPa * (1.3 mm)^3 / 12 = 1.052e-3 N*m
+    assert fc.cowhide_G_band(1.3)["G_lo"] == pytest.approx(0.23851 * 24.1e6 * 1.3e-3 ** 3 / 12, rel=1e-3)
+
+
+def test_bimodulus_factor_matches_numerical_beam():
+    t, r = 1.0, 0.2
+    z = np.linspace(0.0, t, 200001)
+    from scipy.optimize import brentq
+    a = brentq(lambda a: np.trapezoid(np.where(z < a, 1.0, r) * (z - a), z), 1e-6, t - 1e-6)  # zero net force
+    k_num = np.trapezoid(np.where(z < a, 1.0, r) * (z - a) ** 2, z) / (t ** 3 / 12)
+    assert fc.bimodulus_factor(r) == pytest.approx(k_num, rel=1e-4)
+    assert fc.bimodulus_factor(fc.bimodulus_ratio_for(0.4)) == pytest.approx(0.4)
+
+
+def test_greenhill_and_leaning_strip():
+    assert cs.greenhill_lambda() == pytest.approx(7.837, abs=1e-3)
+    # small lambda: tip rotation -> lambda sin(lean) / 6 (cantilever under the transverse weight component)
+    r = cs.stand_elastica(0.01, 15.0)
+    assert r["rot_deg"] == pytest.approx(math.degrees(0.01 * math.sin(math.radians(15)) / 6), rel=0.01)
+    # near the buckling load a tiny lean grows: rotation blows up between 0.97 and 1.01 of Greenhill
+    assert cs.stand_elastica(7.6, 0.1)["rot_deg"] < 5 < cs.stand_elastica(7.9, 0.1)["rot_deg"]
+
+
+def test_cloth_step_quadratic_matches_elastica():
+    """The main sim (Cloth(bending='quadratic') + Cloth.step) with the one fixed calibration CLOTH_Q_SCALE (fitted at
+    lambda 8, c = 5 cm) predicts the exact heavy elastica at lambda 8 and 4.6 within 2.5 %; raw G is soft."""
+    m = 0.9
+    for c in (0.05, 0.06):
+        G = fc.flexural_rigidity(c, m)
+        el = fc.tip_drop(G, m, 0.10)
+        d = fc.cloth_cantilever(G * fc.CLOTH_Q_SCALE, areal_mass=m, t_end=1.5)["tip_drop"]
+        assert abs(d / el - 1) < 0.025, (c, d, el)
+    raw = fc.cloth_cantilever(fc.flexural_rigidity(0.06, m), areal_mass=m, t_end=1.5)["tip_drop"]
+    assert raw > 1.1 * fc.tip_drop(fc.flexural_rigidity(0.06, m), m, 0.10)
+    # and it still drapes: a limp strip hangs nearly straight down
+    limp = fc.cloth_cantilever(fc.flexural_rigidity(0.005, m), L=0.10, areal_mass=m, t_end=1.5)
+    assert limp["tip_drop"] > 0.08 and np.isfinite(limp["X"]).all()
+
+
+def test_cloth_default_bending_unchanged():
+    from phlasma.garment.sim_xpbd import Cloth
+    uv, tris, _, _ = fc.strip_mesh(0.05, 0.02, 0.01)
+    X = np.c_[uv, np.zeros(len(uv))]
+    bV = np.array([[0.0, 0.0, -50.0], [1.0, 0.0, -50.0], [0.0, 1.0, -50.0]])
+    cl = Cloth(X, uv, tris, np.zeros(len(uv), int), np.zeros((0, 2), int), bV, np.array([[0, 1, 2]]),
+               log=lambda *a, **k: None, device="cpu")
+    assert cl.bending == "cross" and cl.qbend is None
+    with pytest.raises(ValueError):
+        Cloth(X, uv, tris, np.zeros(len(uv), int), np.zeros((0, 2), int), bV, np.array([[0, 1, 2]]),
+              log=lambda *a, **k: None, device="cpu", bending="quadratic")
+
+
+def test_collar_strip_across_band_and_fix():
+    m_hi = 1.13
+    ok13 = cs.strip_checks(fc.cowhide_G_band(1.3)["G_lo"], m_hi)
+    assert ok13["ok_stand"] and ok13["cf_rot_deg"] < 5.0 and 2.0 <= ok13["cb_buckle_margin"] < 2.3
+    bad10 = cs.strip_checks(fc.cowhide_G_band(1.0)["G_lo"], m_hi)
+    assert not bad10["ok_stand"] and bad10["cb_buckle_margin"] < 1.0
+    lo10 = fc.cowhide_G_band(1.0)["G_lo"]
+    fix = cs.strip_checks(cs.laminate_G(lo10, 2, bonded=True), 2 * m_hi)
+    assert fix["ok_stand"]
+    loose = cs.strip_checks(cs.laminate_G(lo10, 2, bonded=False), 2 * m_hi)
+    assert loose["cb_lam"] == pytest.approx(bad10["cb_lam"])  # stitched-only double layer: no gain
+    assert not cs.strip_checks(cs.laminate_G(fc.cowhide_G_band(2.0)["G_hi"], 2), 2 * 0.78)["ok_soft"]
+
+
+def test_collar_3d_stands_at_G_lo():
+    r = cs.collar_3d(fc.cowhide_G_band(1.3)["G_lo"], 1.13)
+    assert r["top_sink_mm"] < cs.TOP_DROP_LIMIT_MM and r["end_rot_deg"] < cs.FLARE_LIMIT_DEG
+    assert r["stretch_max"] < 0.03
+
+
+def test_fabric_data_derived_rows_are_labelled():
+    with open(os.path.join(HERE, "phlasma", "garment", "fabric_data.json")) as fh:
+        d = json.load(fh)
+    assert any(e["source"].startswith("Phebe") and e["property"] == "flexural_rigidity" for e in d["entries"])
+    for r in d["derived"]:
+        assert r["label"].startswith("derived") and r["url"].startswith("https://") and r["source"], r

@@ -1,310 +1,978 @@
 {
- "_doc": "Chisel geometry table for Stinger. Replace each value with the caliper number and set source to 'measured <date>'. stinger.py chisel_dims(i) and prep_hs.py should read this file; until then they use the guesses below.",
+ "_doc": "Harold & Saxon chisel geometry for Stinger, filled from published sources and photo measurement on 2026-12-21 (no calipers). Every value has a band [lo, hi], a method (published / photo-derived / ASSUMED) and a source URL with the date read. stinger_chisel_band.py checks the design at every band corner; the machine's own touch-off and back-tilt calibration (firmware/stinger_run.py calibrate_chamber) replaces the caliper numbers on the parts that need them. Values are not 'measured', so tools/apply_chisels.py and the kit's chisel_dims() keep their own guesses; the design sizes come from chisel_band_spec.json. Simulation only, nothing built.",
+ "photo_method": {
+  "image": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w",
+  "page": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+  "read": "2026-12-21",
+  "scale_px_per_mm": 2.216,
+  "how": "near-orthographic overhead photo of the whole set on white; pixels classed steel / brass / wood by colour; each chisel's tip-to-end length in px; scale fixed by the published 10 1/4 in (1/4 in chisel) and 10 3/4 in (1 in chisel) overall lengths, which agree to 0.4 %; blade widths read 0.5 to 1.0 mm over nominal (edge blur), so widths are not photo-derived",
+  "uncertainty": "+/-1 px (0.45 mm) on every edge, +/-1 % on scale"
+ },
  "chisels": [
   {
    "nominal_in": 0.25,
    "width_mm": {
     "value": 6.35,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     6.1,
+     6.85
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 2.35,
+    "band": [
+     1.8,
+     2.9
+    ],
+    "method": "photo-derived (interpolated between the 3/8, 5/8 and 1 in chisels)",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 3.6,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 3.85,
+    "band": [
+     2.3,
+     5.4
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 113.72,
+    "band": [
+     111.72,
+     115.72
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 100 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 100.0,
+    "band": [
+     98.0,
+     102.0
+    ],
+    "method": "photo-derived (1/4 and 1/2 in not resolved; ASSUMED equal to the others)",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 260.3,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 260.83,
+    "band": [
+     257.83,
+     263.83
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 85.7,
-    "source": "listing range, interpolated (assumed)"
+    "value": 93.41,
+    "band": [
+     84.72,
+     95.41
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 93.4 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 53.7,
+    "band": [
+     51.7,
+     55.7
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     26.1,
+     28.7
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 26.6 mm (wood-colour mask, under-reads the rounded edge) to 28.4 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   },
   {
    "nominal_in": 0.375,
    "width_mm": {
     "value": 9.52,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     9.27,
+     10.02
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 2.6,
+    "band": [
+     2.0,
+     3.2
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 3.8,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 4.1,
+    "band": [
+     2.5,
+     5.7
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 113.27,
+    "band": [
+     111.27,
+     115.27
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 101 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 101.1,
+    "band": [
+     99.1,
+     103.1
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 262.9,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 263.54,
+    "band": [
+     260.54,
+     266.54
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 88.3,
-    "source": "listing range, interpolated (assumed)"
+    "value": 96.57,
+    "band": [
+     87.27,
+     98.57
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 96.6 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 53.25,
+    "band": [
+     51.25,
+     55.25
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     26.1,
+     29.6
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 26.6 mm (wood-colour mask, under-reads the rounded edge) to 29.3 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   },
   {
    "nominal_in": 0.5,
    "width_mm": {
     "value": 12.7,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     12.45,
+     13.2
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 3.3,
+    "band": [
+     2.6,
+     4.0
+    ],
+    "method": "photo-derived (interpolated between the 3/8, 5/8 and 1 in chisels)",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 4.0,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 4.8,
+    "band": [
+     3.1,
+     6.5
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 113.72,
+    "band": [
+     111.72,
+     115.72
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 100 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 100.0,
+    "band": [
+     98.0,
+     102.0
+    ],
+    "method": "photo-derived (1/4 and 1/2 in not resolved; ASSUMED equal to the others)",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 265.4,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 264.89,
+    "band": [
+     261.89,
+     267.89
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 90.8,
-    "source": "listing range, interpolated (assumed)"
+    "value": 97.47,
+    "band": [
+     89.8,
+     99.47
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 97.5 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 53.7,
+    "band": [
+     51.7,
+     55.7
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     26.6,
+     30.1
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 27.1 mm (wood-colour mask, under-reads the rounded edge) to 29.8 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   },
   {
    "nominal_in": 0.625,
    "width_mm": {
     "value": 15.88,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     15.62,
+     16.38
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 3.95,
+    "band": [
+     3.1,
+     4.8
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 4.2,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 5.45,
+    "band": [
+     3.6,
+     7.3
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 112.82,
+    "band": [
+     110.82,
+     114.82
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 100 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 100.2,
+    "band": [
+     98.2,
+     102.2
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 268.0,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 270.31,
+    "band": [
+     267.31,
+     273.31
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 93.3,
-    "source": "listing range, interpolated (assumed)"
+    "value": 101.53,
+    "band": [
+     92.34,
+     103.53
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 101.5 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 55.96,
+    "band": [
+     53.96,
+     57.96
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     27.0,
+     31.0
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 27.5 mm (wood-colour mask, under-reads the rounded edge) to 30.7 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   },
   {
    "nominal_in": 0.75,
    "width_mm": {
     "value": 19.05,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     18.8,
+     19.55
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 4.05,
+    "band": [
+     3.2,
+     4.9
+    ],
+    "method": "photo-derived (interpolated between the 3/8, 5/8 and 1 in chisels)",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 4.4,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 5.55,
+    "band": [
+     3.7,
+     7.4
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 111.91,
+    "band": [
+     109.91,
+     113.91
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 99 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 99.3,
+    "band": [
+     97.3,
+     101.3
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 270.5,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 268.5,
+    "band": [
+     265.5,
+     271.5
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 95.9,
-    "source": "listing range, interpolated (assumed)"
+    "value": 100.18,
+    "band": [
+     94.88,
+     102.18
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 100.2 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 56.41,
+    "band": [
+     54.41,
+     58.41
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     28.1,
+     31.0
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 29.8 mm (wood-colour mask, under-reads the rounded edge) to 30.7 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   },
   {
    "nominal_in": 1.0,
    "width_mm": {
     "value": 25.4,
-    "source": "nominal x 25.4 (assumed, measure)"
+    "band": [
+     25.15,
+     25.9
+    ],
+    "method": "published (nominal size) + ASSUMED band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: set sizes 1/4, 3/8, 1/2, 5/8, 3/4, 1 in. Band ASSUMED: hand-ground from oversize bar; the photo reads every blade 0.5 to 1.0 mm over nominal, which is the size of the edge blur (1 px = 0.45 mm), so it cannot rule out up to +0.5 mm",
+    "read": "2026-12-21"
    },
    "thickness_edge_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 4.05,
+    "band": [
+     3.2,
+     4.9
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Method: in plan view the primary bevel facet is L = t / tan(primary); L measured on the face-up chisels (3/8: 13-14 px, 5/8: 20-22 px, 1: 20-23 px, +/-1 px), primary 20-25 deg (published, https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six); t taken at the bevel heel, about 10 mm behind the tip",
+    "read": "2026-12-21"
    },
    "thickness_shoulder_mm": {
-    "value": 4.6,
-    "source": "interpolated guess in stinger.py chisel_dims (assumed, measure)"
+    "value": 5.55,
+    "band": [
+     3.7,
+     7.4
+    ],
+    "method": "ASSUMED",
+    "source": "edge thickness + 0.5 to 2.5 mm of taper to the shoulder; no side view of an H&S blade is published. Comparable: Lee Valley lists tapered blades (thinner at the tip) for Veritas PM-V11 and Narex Richter bench chisels (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels) but gives no thickness",
+    "read": "2026-12-21"
    },
    "blade_length_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 111.91,
+    "band": [
+     109.91,
+     113.91
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to ferrule face including the round neck; full-width flat part 98 mm (+/-2)",
+    "read": "2026-12-21"
+   },
+   "blade_flat_length_mm": {
+    "value": 98.4,
+    "band": [
+     96.4,
+     100.4
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six. Tip to where the blade narrows into the neck (width < 80 % of the blade)",
+    "read": "2026-12-21"
    },
    "overall_length_mm": {
-    "value": 273.1,
-    "source": "HNT Gordon listing range, interpolated (assumed, measure)"
+    "value": 272.56,
+    "band": [
+     269.56,
+     275.56
+    ],
+    "method": "photo-derived, scaled on published end values",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'between 10 1/4 to 10 3/4 in long' (260.4 to 273.1 mm); per-chisel value from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; band +/-3 mm (1 % scale + end blur)",
+    "read": "2026-12-21"
    },
    "handle_length_mm": {
-    "value": 98.4,
-    "source": "listing range, interpolated (assumed)"
+    "value": 104.69,
+    "band": [
+     97.42,
+     106.69
+    ],
+    "method": "photo-derived; DISAGREES with published",
+    "source": "photo 104.7 mm (wood, ferrule face to end) from https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six says 3 3/8 to 3 7/8 in (85.7 to 98.4 mm). The band covers both",
+    "read": "2026-12-21",
+    "note": "photo is 7 mm longer than the published range for every size; the published figure may exclude the domed end"
+   },
+   "ferrule_length_mm": {
+    "value": 55.96,
+    "band": [
+     53.96,
+     57.96
+    ],
+    "method": "photo-derived",
+    "source": "https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; brass socket/ferrule, max diameter about 18 to 22 mm",
+    "read": "2026-12-21"
    },
    "handle_max_dia_mm": {
     "value": 28.6,
-    "source": "listing 1-1/8 in (assumed)"
+    "band": [
+     27.5,
+     31.4
+    ],
+    "method": "published + photo-derived band",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'approximately 1 1/8 in at its widest' (28.6 mm). Photo https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 28.0 mm (wood-colour mask, under-reads the rounded edge) to 31.1 mm (outline mask minus 2 px of shadow); hand-turned, so per-chisel spread is expected",
+    "read": "2026-12-21"
    },
    "bevel_primary_deg": {
-    "value": 23,
-    "source": "photo estimate (assumed)"
+    "value": 22.5,
+    "band": [
+     20.0,
+     25.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'primary bevel between 20-25 degrees ... (depending on width of blade)'",
+    "read": "2026-12-21"
    },
    "bevel_secondary_deg": {
-    "value": 33,
-    "source": "photo estimate (assumed)"
+    "value": 33.5,
+    "band": [
+     32.0,
+     35.0
+    ],
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six: 'secondary bevel between 32-35 degrees'",
+    "read": "2026-12-21"
    },
    "secondary_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.1,
+     0.5
+    ],
+    "method": "ASSUMED",
+    "source": "a thin secondary band is visible at the edge in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639025063842-RL748FH4SGMCBK4BGU3A/Harold+and+Saxon+Mulga+Handle+Chisel+Detail.png but the photo has no usable scale there",
+    "read": "2026-12-21"
    },
    "side_bevel_land_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.3,
+    "band": [
+     0.0,
+     1.0
+    ],
+    "method": "ASSUMED",
+    "source": "no published value. https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six shows wide side bevels (the flat of the face is about 40 to 60 % of the width), so the lands are low; comparable: Narex Richter 'narrow lands' (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). Band includes 0 (knife-edge sides)",
+    "read": "2026-12-21"
+   },
+   "side_bevel_angle_deg": {
+    "value": 40.0,
+    "band": [
+     29.0,
+     60.0
+    ],
+    "method": "ASSUMED (photo-bounded)",
+    "source": "angle of the side facet from the back plane, from the facet's plan width (3 to 8 mm on the 1 in chisel) over the blade thickness in https://images.squarespace-cdn.com/content/v1/5b6773b3e17ba36d6933b6c1/1639004521039-ITO5MV1TMHZG9AJ6R9MQ/Harold+and+Saxon+Mulga+Six+Piece+Chisel+Set+Overhead.png?format=1500w (Heartwood Tools Ultimax set, overhead product photo 1125x750 px), scale 2.216 px/mm from the published overall lengths 10 1/4 in (1/4 in chisel, 578 px) and 10 3/4 in (1 in chisel, 604 px) on https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six",
+    "read": "2026-12-21"
    },
    "back_flatness_mm": {
-    "value": null,
-    "source": "not measured"
+    "value": 0.03,
+    "band": [
+     0.005,
+     0.1
+    ],
+    "method": "ASSUMED, bounded by published factory specs",
+    "source": "bow over the blade's flat length. Low end: Veritas PM-V11 bench chisels lapped to +/-0.0127 mm (https://www.axminstertools.com/veritas-pm-v11-bench-chisels-ax887049); high end: Narex Richter ground flat to +/-0.1 mm over the first 2/3 of the blade (https://www.leevalley.com/en-us/shop/tools/hand-tools/chisels/bench/111360-narex-richter-chisels). H&S publish none ('ground by hand to very fine tolerances', https://www.haroldandsaxon.com/about-us/)",
+    "read": "2026-12-21"
+   },
+   "steel": {
+    "value": "Ultimax: Bohler S600 (M2) HSS, cryo, 60-62 HRC (Heartwood listing); Pro Series: PM HSS 64-66 HRC (H&S site)",
+    "method": "published",
+    "source": "https://www.heartwoodtools.com/harold-saxon/ultimax-chisel-set-of-six; https://www.haroldandsaxon.com/product-range/",
+    "read": "2026-12-21",
+    "note": "the two sources disagree on hardness for the Ultimax range; the owner's notes say 64-66 HRC. Not a geometry input"
    }
   }
  ]
