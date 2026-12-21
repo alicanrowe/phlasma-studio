@@ -48,7 +48,11 @@ def build(req):
     body = body - stone
     body -= bx(-w / 2 - side_clear, w / 2 + jw + 0.2 + jroom, C(-65), C(1), -t - depth_clear, 0.0)          # blade slot with the jaw's room
     body -= cyl_y(13.5, 0, -t / 2, C(-42), C(-66))                                                      # relief for the handle neck
-    body -= cyl_z(3.05, 0, C(-20), -t - depth_clear, -t - 14)                                           # spring-plunger bore
+    pl_d = float(req.get("plunger_bore_d_mm", 6.1))                                                    # spring-plunger bore (6.1: the r14b M6 ball plunger)
+    pl_cb_d, pl_cb_depth = float(req.get("plunger_counterbore_d_mm", 0.0)), float(req.get("plunger_counterbore_depth_mm", 0.0))
+    if pl_cb_d > 0 and pl_cb_depth > 0:                                                                 # collar counterbore of a press-in plunger
+        body -= cyl_z(pl_cb_d / 2, 0, C(-20), -t - depth_clear, -t - depth_clear - pl_cb_depth)
+    body -= cyl_z(pl_d / 2, 0, C(-20), -t - depth_clear, -t - float(req.get("plunger_bore_bottom_below_blade_mm", 14.0)))
     xo = RO * math.sin(phi) + 5
     for uu in (-12, -32):
         body -= cyl_x(2.1, C(uu), -t / 2, w / 2, xo)
@@ -56,7 +60,7 @@ def build(req):
     for sx in (-1, 1):                                                                                  # dock screws into the drum face
         body -= cyl_y(2.1, sx * 12, 12.5, C(-66), C(1))
         body -= cyl_y(4.1, sx * 12, 12.5, C(-6), C(1))
-    jaw = bx(w / 2 + 0.05, w / 2 + jw + 0.2, C(-40), C(0), -t - 1.4, -0.1)
+    jaw = bx(w / 2 + 0.05, w / 2 + jw + 0.2, C(-40), C(0), -t - depth_clear + 0.1, -0.1)               # 0.1 above the slot floor (was -t-1.4, which cut into a floor shallower than 1.5)
     for uu in (-12, -32):
         jaw -= cyl_x(2.1, C(uu), -t / 2, w / 2, w / 2 + jw + 1)
     jaw = jaw - stone

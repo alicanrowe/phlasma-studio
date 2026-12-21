@@ -46,8 +46,40 @@ flat_guide.build at the design values: wall beside the jaw 1/4 in 17.57 mm, 3/8 
 
 - **Bevel angle vs back flatness.** The flat guide references the back over its face, 42 to 78 mm behind the edge, so a 0.1 mm bow tilts the edge by 0.28 deg: over the 0.11 deg RSS budget. Projection and thickness do not enter (they would in a Lie-Nielsen roller guide: -0.42 deg per mm of projection, from the ln_fit 9.525 mm roller). Fix, software: `firmware/stinger_run.py --calibrate` sweeps pitch +/-0.5 deg at the back pose, touches off in 0.01 mm steps and fits the kink where the back lies flat (`back_parallel_angle`), writing `chamber_trim_deg`. Residual 0.107 deg RSS / 0.159 deg worst at the worst corner (1 in, 0.1 mm bow): it passes by 0.003 deg, which is thin.
 - **Projection.** Touch-off at the hone pose gives the real projection (`projection_error`); the run stops outside +/-1 mm and the camera band follows the measured error. Wedge stays 1.06 mm off the stone at -1 mm projection and -0.5 deg trim.
-- **Jaw vs width and side lands.** The fixed wall registers the blade, so each slot is now cut for the band's widest blade with 0.3 mm jaw room (`flat_guide.py jaw_room_mm`), and the jaw needs 1.5 mm inward travel. With no land the jaw bears on the side bevel 0.1 mm below the back, which pushes the back onto the face: not sensitive.
-- **Slot depth and plunger vs thickness.** Slot sized for the thickest shoulder in the band + 0.5 mm; the plunger must then reach 4.4 mm: long-stroke (6 mm) plunger in the same bore (BOM line changed, part not sourced).
-- **Chamber bore vs handle.** Hand-turned handles up to 31.4 mm and the handle sitting up to 1.45 mm off the chamber centre on a thick blade leave -0.4 mm in a 34 mm bore. Bore now 36 mm (webs 3.25 mm to the disc rim, 3.6 mm to the lightening holes). The drum cut files (laminations, rear plate, front flange) still have to be regenerated with BORE_R 18 in the CAD kit: not done here.
+- **Jaw vs width and side lands.** The fixed wall registers the blade, so each slot is now cut for the band's widest blade with 0.3 mm jaw room (`flat_guide.py jaw_room_mm`), and the jaw needs 1.5 mm inward travel. As regenerated, M4 x 8 low-head push screws stand 1.7 mm off their counterbore seat at the design width (1.7 mm travel), and the jaw's bottom now follows the 0.5 mm slot floor (0.1 above it; at -t-1.4 it would have cut 0.9 mm into the floor). With no land the jaw bears on the side bevel 0.1 mm below the back, which pushes the back onto the face: not sensitive.
+- **Slot depth and plunger vs thickness.** Slot sized for the thickest shoulder in the band + 0.5 mm; the plunger must then reach 4.4 mm. Sourced (not bought): norelem 03077-08 smooth press-in spring plunger, stroke 6.5 mm, 10.7 N extended / 17 N pushed in, EUR 2.76 list (read 2026-12-21). No 6 mm-bore part with >= 6 mm stroke was found, so the bore is now 8 H7 under an 8.8 x 2.1 collar counterbore (the check still uses the 6 mm requirement). The dimension letters D1/L3 are not defined on the listing: ASSUMED, check the drawing.
+- **Chamber bore vs handle.** Hand-turned handles up to 31.4 mm and the handle sitting up to 1.45 mm off the chamber centre on a thick blade leave -0.4 mm in a 34 mm bore. Bore now 36 mm. Regenerated 2026-12-21 with BORE_R 18 by `tools/regen_band_parts.py` (laminations, rear plate, front flange); measured on the new DXF: 3.25 mm to the disc rim, 3.625 mm to the lightening holes. The flange's M4 dock holes would have kept only 0.99 mm to the bigger bore, so they moved from 12.5 to 14.0 mm above the blade back (wall 2.06 mm), in the wedge as well.
 - **End cap vs Geneva wheel.** The tip is fixed by the projection, so length only moves the end cap: 7.5 mm to the wheel at the longest corner. Not sensitive.
 - **Drive margins vs width.** Firmware sets 30 N per inch of nominal width, so loads, torques and the drive rows do not move (regression baselines unchanged); contact pressure moves -7 % to +4 % (1/4 in).
+
+## Regenerated cut and CNC files (21 Dec 2026, simulation only, nothing built)
+
+`tools/regen_band_parts.py <r13 CAD source> <scratch>` copies the r13/r14b CAD source (not in this repo), patches it to the design values above and
+writes: `scs/drum_lamination_0.250in.dxf`, `scs/drum_lamination_open_0.250in.dxf`, `scs/guide_face_0..5_0.060in.dxf`, `cnc/drum_front_flange.step`,
+`cnc/drum_rear_plate.step`, `cnc/moving_jaw_0..5.step`, their `drawings/*.svg`, and `print/guide_wedge_0..5.stl` (new here; the r13 wedges are in the
+private CAD repo). The unpatched source reproduces the r14b drum plates and jaws to 0.1 mm^3, so only the patched values changed. `cnc/drum_core.step`
+does not carry the chamber bores (68 mm OD vs bores from 42.25 mm radius) and is unchanged. No hole is under the sheet thickness, so `drill_table.csv`
+is unchanged; `nest_guide_faces.job.json` still nests all six faces on the 305 x 152 offcut (cut_nest: all placed, inside, no overlaps, grain kept).
+
+Measured on the new files (wedge numbers probed on the solids at u = -26.5 and on the screw axes):
+
+| Chisel | design w / t | blade slot, fixed wall to closed jaw | jaw room | slot depth (t + clearance) | jaw inward travel | jaw screw head to next wedge |
+|---|---|---|---|---|---|---|
+| 1/4 | 6.85 / 5.4 | 6.95 | 0.30 | 5.9 (0.5) | 1.7 | 9.06 |
+| 3/8 | 10.02 / 5.7 | 10.12 | 0.30 | 6.2 (0.5) | 1.7 | 7.79 |
+| 1/2 | 13.2 / 6.5 | 13.30 | 0.30 | 7.0 (0.5) | 1.7 | 6.64 |
+| 5/8 | 16.38 / 7.3 | 16.48 | 0.30 | 7.8 (0.5) | 1.7 | 5.49 |
+| 3/4 | 19.55 / 7.4 | 19.65 | 0.30 | 7.9 (0.5) | 1.7 | 4.17 |
+| 1 | 25.9 / 7.4 | 26.00 | 0.30 | 7.9 (0.5) | 1.7 | 1.46 |
+
+Drum laminations (DXF): chamber bores 36.0 mm on a 60.25 mm radius; 3.25 mm to the 81.5 mm rim, 3.625 mm to the 17 mm lightening holes (were 4.25
+and 4.625). `tools/audit_dxf.py` flags these webs as under the 6.35 mm sheet thickness, as it already flagged the r14b 4.25 mm webs: ask SendCutSend
+to confirm before ordering. Front flange: M4 dock holes moved to 14.0 mm above the blade back, 2.06 mm wall to the 36 mm bore (0.99 mm if left at 12.5).
+Plunger bore: 8.0 mm, 12.6 mm below the slot floor including the 8.8 x 2.1 collar counterbore; bottom 3.97 mm or more from the stone face.
+Clash check (`check_clip.py`, hone pose, each chamber firing in turn): 0 clashes in all six. The jaw-screw/wedge pairs are exempt in that check, so the
+screw heads were checked against the neighbouring wedges separately (table: 1.46 mm at the 1 in chamber). The mesh check against the photo-matched
+H&S models (`hs_clip.py`) did not run: its model paths point at the original workstation.
+
+Not done or still open: the jaw has 4.2 mm clearance holes on the push-screw axes (r13 geometry, unchanged), so an M4 push screw would enter the jaw
+rather than bear on it; a dog-point screw or blind holes are needed, decide before machining. `flat_guide.py` keeps its own dock-hole layout (x +-12 at
+12.5), which differs from the CAD kit (x +-15, now 14.0). The plunger's D1 / L3 letters are read from the table, not the drawing.
