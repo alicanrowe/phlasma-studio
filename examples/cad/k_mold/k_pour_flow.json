@@ -1,21 +1,50 @@
 {
  "name": "k_pour_flow",
- "_placeholder": true,
- "_note": "PLACEHOLDER MIX VALUES: no K mix test data exists yet. slump_flow_mm 650, t_final_s 20 and athix_pa_s 0.2 are MY CHOICE stand-ins, not measurements; density 2260 is the figure the Trinic SCC premix sheet implies (see k_mold_revd.pour_plan.json note). Geometry: fill 489 mm, rim 457.2 mm, wall 19 mm from k_mold_revd.job.json; cavity 18.24 L and 3 L/min from k_mold_revd.pour_plan.json. The 980 mm path is half the circumference of a 19 mm wall that holds 18.24 L over 489 mm (an upper bound, MY CHOICE). Replace the mix values with the slump-cone tests listed in docs/benchmarks/rheology.md. Simulation only, nothing poured.",
- "density_kg_m3": 2260,
- "slump_flow_mm": 650,
+ "_placeholder": false,
+ "_note": "Mix values are now a SOURCED BAND (block 'band', sources in band._sources, read 21 Dec 2026), not a K measurement. The top-level slump_flow_mm, density_kg_m3 and athix_pa_s are the band's TYPICAL values so the single-case run still works. Still ASSUMED (no source found): t_final_s 20 (only sets viscosity, not the static fill check), pour_rate_l_min 3.0, the 980 mm path (half the 1960 mm mean ring = 18.24 L / (489 mm x 19 mm), an upper bound). Geometry: fill 489 mm, rim 457.2 mm, wall 19 mm from k_mold_revd.job.json; cavity 18.24 L from k_mold_revd.pour_plan.json. Results: examples/cad/k_mold/reports/k_pour_band.md. Simulation only, nothing poured.",
+ "density_kg_m3": 2190,
+ "slump_flow_mm": 700,
  "t_final_s": 20,
+ "_t_final_s": "ASSUMED: no published time-to-final-spread for a GFRC SCC premix was found",
  "max_particle_mm": 2,
- "athix_pa_s": 0.2,
+ "_max_particle_mm": "ASSUMED: fine quartz sand premix (Trinic sheet says graded quartzite sand, no size given)",
+ "athix_pa_s": 0.5,
+ "_athix_pa_s": "typical of the band below (0.5 Pa/s is the 'highly thixotropic' threshold quoted by Wilkes et al. 2021 from Roussel)",
  "fill_height_mm": 489,
  "wall_thickness_mm": 19,
  "cavity_volume_l": 18.24,
  "pour_rate_l_min": 3.0,
+ "_pour_rate_l_min": "ASSUMED: shop pour rate, no source",
  "level_tolerance_mm": 3,
  "gaps": [
   {"name": "wall, far side at the base (full head)", "width_mm": 19, "path_mm": 980, "head_mm": 489},
   {"name": "wall, far side at the rim (32 mm overfill above the 457.2 mm rim)", "width_mm": 19, "path_mm": 980, "head_mm": 31.8},
   {"name": "wall, far side at the rim with two pour points", "width_mm": 19, "path_mm": 490, "head_mm": 31.8}
  ],
+ "band": {
+  "_sources": {
+   "slump_flow": "EN 206-9 slump-flow classes SF1 550-650, SF2 660-750, SF3 760-850 mm (now in EN 206:2013+A2:2021), as listed on slide 'SCCs defined by: EN 206-9: Slump flow classes', HK DevB EN 206 workshop, 4 Mar 2010, https://www.devb.gov.hk/filemanager/en/content_759/RevisionEN206P1.pdf . Cross-check: fibre-reinforced SCC at t = 0 spread 650 to 790 mm (median 720), Ghodousian et al., J. Build. Pathol. Rehabil. 9:22 (2024, accepted 22 Nov 2023), Table 4, open copy https://wrap.warwick.ac.uk/id/eprint/182347/7/s41024-023-00374-3.pdf . No GFRC premix maker sheet (Trinic GFRC SCC TDS, Smooth-On Forton VF-774 / Buddy Rhodes GFRC mix) prints a spread value.",
+   "typical_slump_flow": "DERIVED: 700 mm = middle of SF2, close to the 720 mm median of the 15 fibre mixes in Ghodousian 2024 Table 4",
+   "density": "2030 to 2190 kg/m3 wet density of self-compacting premix GRC without vibration (polymer mixes 2.03-2.04; with antifoam or non-polymer 2.18-2.19), Peter & Che, 'Self-compacting premix', GRCA Congress 2008, Table 11, https://www.grca.org.uk/pdf/congress-2008/009%20-%20Self-compacting%20premix.pdf . 2242 to 2283 kg/m3 DERIVED from the Trinic GFRC SCC premix TDS (PDF dated 29 Sep 2021): 50 lb bucket + 6 to 7 lb water yields about 0.40 ft3, https://cdn.shopify.com/s/files/1/0079/3906/3905/files/GFRC_SCC_TDS.pdf . Density cancels out of the fill margin (derived) and only sets form pressure.",
+   "athix": "0.1 to 1.7 Pa/s order of magnitude of the flocculation (A_thix) rate, El Bitouri & Azema, Eng 3(4) 677 (14 Dec 2022), Sect. 1, https://www.mdpi.com/2673-4117/3/4/46 ; 1.3 / 1.8 / 2.9 Pa/s measured on tremie mixes A/B/C, and A_thix > 0.5 Pa/s called highly thixotropic, Wilkes, Kumar & Biscontin, arXiv 2104.11792 (23 Apr 2021), Table 1 and Sect. 2.2, https://arxiv.org/pdf/2104.11792 . Kept as one band 0.1 to 2.9.",
+   "slump_flow_loss": "loss of slump flow with time from Ghodousian et al. 2024 Table 4, the 15 fibre mixes (PP 0.1 %, steel 1 %, synthetic 1 %): after 20 min loss 30 / 40 / 70 mm (min / median / max), after 40 min 60 / 90 / 230 mm. Measured under continued mixing, not at rest; the binder-rich mixes (450-500 kg/m3, nearest to a GFRC premix) lose fastest. Past 40 min nothing is extrapolated.",
+   "sf_floor": "500 mm: the slump flow down to which Ghodousian 2024 still count a mix as self-compacting (Sect. 3.1.1; they note EFNARC uses 600 mm). Below it the case counts as FAIL (out of model).",
+   "pot_life": "No premix maker sheet read gives a pot life in minutes (Trinic says demold next day; Buddy Rhodes says keep the mix near 15 C, reaction accelerates above 21 C). The end-of-pour time is therefore a design output here, not an input."
+  },
+  "slump_flow_mm": {"worst": 550, "typical": 700, "best": 850, "grid": [550, 600, 650, 700, 750, 800, 850]},
+  "density_kg_m3": {"grid": [2030, 2190, 2242, 2283]},
+  "athix_pa_s": {"grid": [0.1, 0.5, 1.3, 1.8, 2.9]},
+  "slump_flow_loss_mm": {"0": [0, 0, 0], "20": [30, 40, 70], "40": [60, 90, 230]},
+  "sf_floor_mm": 500,
+  "elapsed_min": [0, 10, 20, 30, 40],
+  "plan_search": {
+   "_note": "ring 1960 mm = 18.24 L / (489 mm x 19 mm) (upper bound, as the 980 mm path). n pour points evenly spaced; head = level above the rim at the end of the pour (the existing mold gives 31.8 mm; more needs a sacrificial collar or a ring tundish). end_of_pour_min = time from water addition to the end of the pour.",
+   "ring_path_mm": 1960, "width_mm": 19,
+   "pour_points": [1, 2, 3, 4, 6, 8, 12, 16, 24],
+   "overfill_head_mm": [31.8, 50, 75, 100, 150, 200, 300],
+   "pour_rate_l_min": 3.0,
+   "end_of_pour_min": [7, 10, 15, 20, 25, 30, 40]
+  }
+ },
  "simulate": true
 }
