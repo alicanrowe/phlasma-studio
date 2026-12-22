@@ -18,9 +18,12 @@ Patches (each must match the source exactly once, else the script stops):
     (collar 1.1 thick, sitting 1.0 below the slot floor so the pin, which stays about 0.9 proud when fully pushed in, never stops the
     thickest blade). Sleeve below the collar taken as L3 = 9.5 (L = L1 + L3 + pin projection fits all five 03077 sizes; ASSUMED, not
     read off the drawing); bore 10.5 deep below the collar seat.
+  - jaw push screws: r13 drilled 4.2 mm clearance holes right through the jaw on the push-screw axes, so a screw would pass into the
+    jaw instead of pushing it. Now 2.0 mm deep blind pockets: the M4 tip bears on the pocket floor and stays captured in the pocket over
+    the whole travel, so the loose jaw cannot slide out of the open slot end while the screws are backed off.
   - jaw inward travel: counterbore floor for the M4 jaw-screw head moved in to 6.0 mm from the slot wall (was 6.25) and the heat-set
-    insert pocket to 5.9 deep (was 6.15), so an M4 x 8 low-head screw that touches the jaw at the design width stands 1.7 mm off its
-    seat: 1.7 mm inward travel (spec >= 1.5).
+    insert pocket to 5.9 deep (was 6.15), so an M4 x 10 low-head screw on the 2 mm pocket floor at the design width stands 1.7 mm off its
+    seat: 1.7 mm inward travel (spec >= 1.5), and 0.3 mm of tip stays in the pocket when backed off by the full 1.7 mm.
   - dock holes (wedge and front flange) from 12.5 to 14.0 mm above the blade back: with 36 mm bores the M4 tapped flange holes at 12.5 left
     a 0.99 mm wall to the chamber bore (CNC note asks 2 mm); at 14.0 the wall is 2.06 mm.
 The SendCutSend rule (hole < sheet thickness -> drill table) is applied to the written DXFs. Simulation only, nothing built.
@@ -39,7 +42,8 @@ PL = {"part": "norelem 03077-08", "D": 8.0, "D1": 6.2, "D2": 8.5, "L": 18.0, "L1
 COLLAR_RECESS = 1.0
 SCREW_SEAT = 6.0            # counterbore floor from the slot wall
 INSERT_DEPTH = 5.9
-SCREW_SHANK = 8.0           # M4 x 8 low head
+SCREW_SHANK = 10.0          # M4 x 10 low head
+JAW_POCKET = 2.0            # blind 4.2 mm pocket in the jaw for each push-screw tip (was a 4.2 mm through hole)
 DOCK_V = 14.0
 
 
@@ -80,10 +84,12 @@ def patch(src_text, dims, spec):
     csub("body -= lcyl_u(2.25, sx * 15, 12.5, -66, 1) + lcyl_u(4.1, sx * 15, 12.5, -6, 1)",
          f"body -= lcyl_u(2.25, sx * 15, {DOCK_V}, -66, 1) + lcyl_u(4.1, sx * 15, {DOCK_V}, -6, 1)")
     csub("jaw = lb(w / 2 + 0.05, w / 2 + jw + 0.2, -40, 0, -t - 1.4, -0.1)", "jaw = lb(w / 2 + 0.05, w / 2 + jw + 0.2, -40, 0, -t - DCLR + 0.1, -0.1)")
+    csub("jaw -= Compound([lcyl_x(2.1, uu, -t / 2, w / 2, w / 2 + jw + 1) for uu in (-12, -32)])",
+         f"jaw -= Compound([lcyl_x(2.1, uu, -t / 2, w / 2 + jw + 0.2 - {JAW_POCKET}, w / 2 + jw + 1) for uu in (-12, -32)])          # blind pockets: the screw tip bears on the floor")
     csub("screws = Compound([lcyl_x(2.0, uu, -t / 2, w / 2 + jw + 0.25, w / 2 + jw + 6.5) + lcyl_x(3.5, uu, -t / 2, w / 2 + jw + 6.5, w / 2 + jw + 9.5)\n"
          "                       - lcyl_x(1.3, uu, -t / 2, w / 2 + jw + 8, w / 2 + jw + 10) for uu in (-12, -32)])",
-         f"_xh = w / 2 + jw + 0.2 + {SCREW_SHANK}           # M4 x {SCREW_SHANK:g} touching the jaw at the design width; head {SCREW_SHANK:g} - ROOM - {SCREW_SEAT} off its seat = inward travel\n"
-         "    screws = Compound([lcyl_x(2.0, uu, -t / 2, w / 2 + jw + 0.2, _xh) + lcyl_x(3.5, uu, -t / 2, _xh, _xh + 2.8)\n"
+         f"_xh = w / 2 + jw + 0.2 - {JAW_POCKET} + {SCREW_SHANK}           # M4 x {SCREW_SHANK:g} on the floor of the {JAW_POCKET:g} mm jaw pocket at the design width; head {SCREW_SHANK:g} - {JAW_POCKET:g} - ROOM - {SCREW_SEAT} off its seat = inward travel\n"
+         f"    screws = Compound([lcyl_x(2.0, uu, -t / 2, w / 2 + jw + 0.2 - {JAW_POCKET}, _xh) + lcyl_x(3.5, uu, -t / 2, _xh, _xh + 2.8)\n"
          "                       - lcyl_x(1.3, uu, -t / 2, _xh + 1.0, _xh + 3.0) for uu in (-12, -32)])")
     csub("dock = Compound([lcyl_u(2.0, sx * 15, 12.5, -75 + 0.0, -6) + lcyl_u(4.0, sx * 15, 12.5, -6, -2.5) - lcyl_u(1.5, sx * 15, 12.5, -4, -2) for sx in (-1, 1)])",
          f"dock = Compound([lcyl_u(2.0, sx * 15, {DOCK_V}, -75 + 0.0, -6) + lcyl_u(4.0, sx * 15, {DOCK_V}, -6, -2.5) - lcyl_u(1.5, sx * 15, {DOCK_V}, -4, -2) for sx in (-1, 1)])")

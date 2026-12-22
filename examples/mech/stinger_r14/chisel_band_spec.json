@@ -121,7 +121,7 @@
    "why": "covers band spread + side-bevel undercut at the jaw's top edge; the M4 jaw screws must allow it",
    "as_drawn": {
     "value": 1.7,
-    "how": "M4 x 8 low-head (DIN 7984) push screws in M4 heat-set inserts <= 5.8 mm long (pocket 5.9 deep); counterbore seat 6.0 mm from the slot wall, so the head stands 8 - 0.3 - 6.0 = 1.7 mm off its seat when the jaw touches a design-width blade"
+    "how": "M4 x 10 low-head (DIN 7984) push screws in M4 heat-set inserts <= 5.8 mm long (pocket 5.9 deep), tips bearing on 2.0 mm deep 4.2 mm blind pockets in the jaw; counterbore seat 6.0 mm from the slot wall, so the head stands 10 - 2.0 - 0.3 - 6.0 = 1.7 mm off its seat when the jaw touches a design-width blade"
    }
   },
   "guide_blade_thickness": {
