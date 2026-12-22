@@ -14,4 +14,6 @@ jobs:
       - run: phlasma assure demo --out out/demo
       - run: pip install bandit pip-audit
       - run: bandit -q -r phlasma/assure phlasma/core -ll
-      - run: pip-audit --skip-editable
+      # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (published 22 Dec 2026): Pillow ImageMath integer division crash, no fixed release yet.
+      # PHLASMA never calls ImageMath (grep). Remove this ignore once a fixed Pillow is on PyPI.
+      - run: pip-audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940

@@ -118,7 +118,11 @@
   "jaw_inward_travel_min_mm": {
    "value": 1.5,
    "was": "not specified",
-   "why": "covers band spread + side-bevel undercut at the jaw's top edge; the M4 jaw screws must allow it"
+   "why": "covers band spread + side-bevel undercut at the jaw's top edge; the M4 jaw screws must allow it",
+   "as_drawn": {
+    "value": 1.7,
+    "how": "M4 x 10 low-head (DIN 7984) push screws in M4 heat-set inserts <= 5.8 mm long (pocket 5.9 deep), tips bearing on 2.0 mm deep 4.2 mm blind pockets in the jaw; counterbore seat 6.0 mm from the slot wall, so the head stands 10 - 2.0 - 0.3 - 6.0 = 1.7 mm off its seat when the jaw touches a design-width blade"
+   }
   },
   "guide_blade_thickness": {
    "value": "band hi of thickness_shoulder_mm",
@@ -133,12 +137,35 @@
   "plunger_stroke_mm": {
    "value": 6.0,
    "was": "M6 ball plunger, about 1 mm (estimate, BOM NOT CHECKED)",
-   "why": "the plunger must reach the thinnest blade in the band; a long-stroke spring plunger or sprung pin in the same 6.1 mm bore, at least 5 N at full extension (part not yet sourced)"
+   "why": "the plunger must reach the thinnest blade in the band; at least 5 N at full extension. The check uses 6.0 (the requirement); the sourced part has 6.5",
+   "sourced": {
+    "status": "SOURCED (not bought)",
+    "maker": "norelem",
+    "part": "03077-08",
+    "name": "Spring plunger, smooth version (press-in), stainless steel sleeve, spring and pin",
+    "D_mm": 8,
+    "D1_mm": 6.2,
+    "D2_mm": 8.5,
+    "L_mm": 18,
+    "L1_mm": 1.1,
+    "L2_mm": 2.9,
+    "L3_mm": 9.5,
+    "stroke_H_mm": 6.5,
+    "F1_initial_N": 10.7,
+    "F2_final_N": 17,
+    "receiving_hole": "8 H7 (norelem: 'A H7 tolerance is recommended for the receiving hole with diameter D')",
+    "price": "EUR 2.76 each (list, norelem.com PK site, 1 off)",
+    "url": "https://www.norelem.com/pk/en/Products/Product-overview/Flexible-standard-component-system/03000-Spring-plungers-Indexing-plungers-Stops-Centring-positioning-components-Ball-lock-pins-T-slot-nuts/Spring-plungers/03077-Spring-plungers-smooth-version.html?vn=ViewTableAllArticle",
+    "url_us": "https://www.norelemusa.com/us/en/p/03077-08",
+    "read": "2026-12-21",
+    "caveats": "The table does not define D1, L2, L3 (the drawing is an image that could not be fetched). Taken as: D1 pin dia, D2 collar dia, L1 collar thickness, L3 sleeve below the collar, so L = L1 + L3 + pin projection (fits all five 03077 sizes: pin stays 0.3 to 1.5 mm proud when fully pushed in). ASSUMED; check the drawing before cutting the bore. Pin 6.2 mm is wider than the lower face of the 1/4 in blade (side bevels): it still pushes the blade up. No 6 mm-bore part with >= 6 mm stroke and >= 5 N was found: norelem 03077-06 (6 H7) has 5.5 mm stroke, 6.1 N; Kipp K0333/K0335 and Carr Lane CLM-6 smooth/threaded M6 plungers have under 5 mm; Kipp K0373.1202006 (stroke 6, 5 N) needs an M12 body"
+   }
   },
   "bore_d_mm": {
    "value": 36.0,
    "was": 34.0,
-   "why": "handle hi-corner diameter plus the handle's offset from the chamber centre when the blade is at the thick end of the band; webs left: 3.25 mm to the disc rim (81.5 radius), 3.6 mm to the lightening holes"
+   "why": "handle hi-corner diameter plus the handle's offset from the chamber centre when the blade is at the thick end of the band; webs left: 3.25 mm to the disc rim (81.5 radius), 3.6 mm to the lightening holes",
+   "regenerated": "2026-12-21: scs/drum_lamination*.dxf, cnc/drum_front_flange.step, cnc/drum_rear_plate.step by tools/regen_band_parts.py; measured on the DXF: 3.25 mm to the rim, 3.625 mm to the lightening holes"
   },
   "projection_tol_mm": {
    "value": 1.0,
@@ -158,6 +185,16 @@
    },
    "was": "digital angle gauge on each guide (Desk fixes step 2)",
    "why": "pitch sweep at the back pose, touching off at each pitch in 0.01 mm Z steps (Z is 0.000625 mm per microstep: 2 mm lead, 200 x 16); the kink in touch height vs pitch is where the back lies flat on the stone. Resolution about 0.01 mm over the 38.1 mm exposed back = 0.015 deg"
+  },
+  "plunger_bore_d_mm": {
+   "value": 8.0,
+   "was": 6.1,
+   "why": "norelem 03077-08 press-in: 8 H7 bore 10.5 mm deep below an 8.8 x 2.1 collar counterbore (collar 1.0 below the slot floor); bore bottom 3.97 mm or more from the stone face (1 in and 3/4 in worst)"
+  },
+  "dock_hole_v_mm": {
+   "value": 14.0,
+   "was": 12.5,
+   "why": "with 36 mm bores the M4 tapped dock holes in the front flange at 12.5 mm above the blade back left a 0.99 mm wall to the chamber bore; at 14.0 the wall is 2.06 mm (CNC note: 2 mm). Moved in the wedge and the flange together"
   }
  },
  "wedge_vertices_yz": {
@@ -165,23 +202,23 @@
   "value": [
    [
     -58.1,
-    -21.4
-   ],
-   [
-    -58.1,
-    -21.3
-   ],
-   [
-    -58.1,
     -20.5
    ],
    [
     -58.1,
-    -19.7
+    -20.4
    ],
    [
     -58.1,
-    -19.4
+    -19.6
+   ],
+   [
+    -58.1,
+    -18.8
+   ],
+   [
+    -58.1,
+    -18.5
    ],
    [
     -54.95,

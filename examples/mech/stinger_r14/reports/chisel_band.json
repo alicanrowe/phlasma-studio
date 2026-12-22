@@ -1597,7 +1597,11 @@
     "blade_width_mm": 6.85,
     "blade_thickness_mm": 5.4,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   },
   "0.375": {
@@ -1609,7 +1613,11 @@
     "blade_width_mm": 10.02,
     "blade_thickness_mm": 5.7,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   },
   "0.5": {
@@ -1621,7 +1629,11 @@
     "blade_width_mm": 13.2,
     "blade_thickness_mm": 6.5,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   },
   "0.625": {
@@ -1633,7 +1645,11 @@
     "blade_width_mm": 16.38,
     "blade_thickness_mm": 7.3,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   },
   "0.75": {
@@ -1645,7 +1661,11 @@
     "blade_width_mm": 19.55,
     "blade_thickness_mm": 7.4,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   },
   "1.0": {
@@ -1657,7 +1677,11 @@
     "blade_width_mm": 25.9,
     "blade_thickness_mm": 7.4,
     "jaw_room_mm": 0.3,
-    "slot_depth_clearance_mm": 0.5
+    "slot_depth_clearance_mm": 0.5,
+    "plunger_bore_d_mm": 8.0,
+    "plunger_counterbore_d_mm": 8.8,
+    "plunger_counterbore_depth_mm": 2.1,
+    "plunger_bore_bottom_below_blade_mm": 13.1
    }
   }
  }
