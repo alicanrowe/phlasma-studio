@@ -348,9 +348,21 @@ def drape(job, out, log, **opts):
     glue = glue_pairs(G, X, pid, log)
     if o.get("from_state"):  # re-render a finished drape (new colourway/lighting) without re-simulating
         X = np.load(o["from_state"])["X"]
+    stiff = np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid])
+    bend_kw = {}
+    if o.get("bend_G"):
+        # Real bending: linear hinge model of Bergou 2006 (fabric_calib), flexural rigidity bend_G [N*m] from a measured or
+        # sourced band (e.g. examples/cad/ikiya/reports/collar_band.md). bend_G_collar overrides it on pieces whose spec
+        # has stiff > 1. The old per-piece stiff factor was a stand-in for missing bending, so it is switched off here.
+        from .fabric_calib import CLOTH_Q_SCALE
+        Gv = np.full(len(X), float(o["bend_G"]))
+        if o.get("bend_G_collar"):
+            Gv[stiff > 1.0] = float(o["bend_G_collar"])
+        stiff = np.ones_like(stiff)
+        bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE)
+        log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
-               density=o["density"], device=dev, log=log, glue=glue,
-               stiff=np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid]))
+               density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, **bend_kw)
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
