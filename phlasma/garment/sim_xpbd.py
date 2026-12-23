@@ -189,14 +189,15 @@ def k_vel(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), v: wp.array(d
 
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
-                 glue_gap=0.0045, stiff=None, bending="cross", G=None):
+                 glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False):
         """X (n,3) start positions [m]; uv (n,2) rest pattern coords [m]; tris (m,3); pairs (k,2) seam vertex pairs.
         density kg/m^2 (1.3 mm steerhide ~ 0.9).
         bending: "cross" (default, unchanged: cross-spring distance constraints with step(bend_alpha=...); quartic in
         curvature and unable to hold a cantilever, see docs/benchmarks/fabric_calib.md section 3) or "quadratic": the
         linear hinge bending of Bergou et al. 2006 (fabric_calib.QuadraticBending) with flexural rigidity G [N*m] (scalar
         or per vertex), multiplied per hinge by the smallest `stiff` factor of its four vertices. With "quadratic" the
-        cross springs are inert and step's bend_alpha is ignored."""
+        cross springs are inert and step's bend_alpha is ignored unless keep_cross=True (they then keep running beside the
+        quadratic constraint as before)."""
         self.dev = wp.get_device(device)
         self.log = log
         n = len(X)
@@ -287,7 +288,7 @@ class Cloth:
         self.Cr = W(rest, float)
         self.Cs = W(scale, float)
         self.lam = wp.zeros(len(C), dtype=float, device=self.dev)
-        self.bending, self.qbend = bending, None
+        self.bending, self.qbend, self.keep_cross = bending, None, keep_cross
         if bending == "quadratic":
             from .fabric_calib import QuadraticBending, hinges
             if G is None:
@@ -320,7 +321,7 @@ class Cloth:
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
         a_s = stretch_alpha / dt ** 2
-        a_b = bend_alpha / dt ** 2 if self.qbend is None else 1e30  # quadratic: cross springs inert
+        a_b = bend_alpha / dt ** 2 if (self.qbend is None or self.keep_cross) else 1e30  # quadratic: cross springs inert
         a_m = seam_alpha / dt ** 2
         a_c = compress_alpha / dt ** 2
         self.lam.zero_()
