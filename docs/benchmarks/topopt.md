@@ -2,7 +2,7 @@
 
 Simulation only, nothing built. Every number below was measured on 17 Dec 2026 on this repo's worktree (one Python process,
 `OMP_NUM_THREADS=1`, shared 4-core Linux box, Python 3.13, numpy 2.5, scipy 1.18, pyamg 5.4) unless a source is named.
-Judge: `PYTHONPATH=. python -m pytest tests/test_topopt.py -q` (12 tests, 55 s with other jobs running). Benchmarks: `tools/bench_topopt.py`.
+Judge: `PYTHONPATH=. python -m pytest tests/test_topopt.py -q` (15 tests, 50 s with other jobs running). Benchmarks: `tools/bench_topopt.py`.
 
 ## What the module does (and where each piece comes from)
 
@@ -32,20 +32,55 @@ Judge: `PYTHONPATH=. python -m pytest tests/test_topopt.py -q` (12 tests, 55 s w
 | 5a | speed, 2D MBB 300x100 rmin 4, density filter, 20 it | top99neo 0.231 s/it = 4.33 it/s (Matlab R2018b, i7-5500U, Table 3) | MMA 2.92 it/s (0.34 s/it), OC 2.43 it/s | 1.5x slower | solve is 0.29 s of it (SuperLU LU, no Cholesky in scipy) |
 | 5b | speed, 3D cantilever 48x24x24 (90 000 DOF), 100 it | top3dmgcg 3.19 s/it, top3D125+MGCG 1.79 s/it (Table 4, same laptop); top3D125 direct 17.4 s/it (1741 s / 100 it) | 2.55 s/it (MGCG, mean 24 CG it, rtol 1e-8) | 1.4x slower than top3D125+MGCG, 1.25x faster than top3dmgcg | different machines and languages: indicative only |
 
-## 3D cantilever compliance vs the published 3993.7
+## Ferrari & Sigmund 2020 numbers reproduced with the published loop (`optimize_neo`)
 
-Ferrari & Sigmund 2020, Fig. 8b: 48x24x24, vf 0.12, rmin sqrt(3), ft=3, zero-Neumann filter, 100 redesign steps: **c = 3993.7**.
-The paper does not state penal, move, eta, beta or which axis DOF component 3 is, so this row is NOT matched:
+**Primary sources read on 17 Dec 2026:** the authors' listings in the arXiv source tarballs (https://arxiv.org/e-print/2005.05436v1, dated
+13 May 2020, and https://arxiv.org/e-print/2005.05436 = v2, 29 Jul 2020: files `myTop99.txt`, `myTop125.txt`) and the .m files linked from
+https://www.topopt.mek.dtu.dk/Apps-and-software/New-99-line-topology-optimization-code-written-in-MATLAB (`top99neo.m`, `top3d125.m`). The SMO
+article page was not opened. `optimize_neo` is a reimplementation of that loop (not a transcription; the .m files carry an "all rights reserved"
+note). Common to all versions: E0 1, Emin 1e-9, nu 0.3; Ke is the standard trilinear hex / bilinear quad matrix (the listing's 300 + 300
+coefficients equal `ke_hex(0.3)` to 6e-17, checked); MBB: load -1 in y at the top-left node, x fixed on the left edge, y fixed at the
+bottom-right node; 3D cantilever: all DOFs fixed at x = 0, load -sin(pi j / nely) in z on the free-end nodes at z = 0; OC with move limit,
+lambda bisected on [0, mean(ocP)/volfrac] to 1e-4 against mean(x) of the design variables; eta* by Newton to |f| <= 1e-6 with no
+d(eta*)/dx term in the gradient; stop at ch <= 1e-6 or maxit.
 
-| Reading (all: OC, move 0.2, eta* volume-preserving, beta 2 fixed, 100 it) | c after 100 it | vs 3993.7 |
-|---|---|---|
-| p = 3, load -sin(pi y/24) in z on the free-end edge z = 0 | 7110.6 | +78 % |
-| same, load in y | 2597.0 | -35 % |
-| same, load in x | 399.3 | -90 % |
-| p continuation from 1 (+0.25 every 25 it, top99neo penalCnt; p = 1.75 at it 100), load in z | 2781.5 | -30 % |
+Version differences that matter (all found by diffing the three sources):
 
-Conclusion: the 3D solver, filter and projection are checked by rows 2 and 4; the published 3D number cannot be reproduced without the
-call arguments, which the paper does not print. Not claimed as a match.
+| | arXiv v1 (13 May 2020) | arXiv v2 (29 Jul 2020) | DTU download |
+|---|---|---|---|
+| filter BC | 2D zero padding only; 3D 'symmetric' only | ftBC argument | ftBC argument |
+| 2D filter | xTilde = H(x/Hs), dc = H(dc)/dHs | H(x)/Hs, H(dc/dHs) | as v2 |
+| 3D filter | H(x/Hs), H(dc)/dHs | H(x/Hs), H(dc)/dHs | H(x)/Hs, H(dc/dHs) |
+| dprj in dHs evaluated at | projected field | filtered field | filtered field |
+| penalCnt / betaCnt | {1,3,25,0.25} / {1,2,25,2} | same | {1,1,25,0.25} / {1,1,25,2} (continuation off) |
+| example call | none | none | `top99neo(300,100,0.5,3,8.75,3,'N',0.5,2,0.2,500)`, `top3D125(24,12,12,0.12,3,sqrt(3),1,'N',0.5,1,0.2,100)` |
+
+Consequences, measured: with H(dc)/dHs and H(dV)/dHs, dHs cancels in the OC ratio, so in v1 and in the v2 3D listing the projection
+derivative has no effect on the update (v1 and v2 3D runs are identical to 1e-12; test `test_neo_arxiv_3d_listing_ignores_projection_derivative`).
+H(x/Hs) with zero padding lets xPhys exceed 1 near the edge; `optimize_neo` keeps that (no upper clip), as MATLAB does.
+
+| # | Published (Ferrari & Sigmund 2020) | Call used (source of each setting) | PHLASMA | Error | Time (1 core, shared box) |
+|---|---|---|---|---|---|
+| 6a | Table 5 T1: MBB 300x100, f 0.5, rmin 8.75, p 3, density filter, 2500 it: **c = 252.7**, residual 1.03e-5 | v1 listing (paper's own, same Table in v1), ft 1, zero-padded filter (v1 has no other), move 0.2 (DTU example call), maxit 2500 | **252.683**, residual 1.000e-5 | **-0.007 %** | 269 s |
+| 6b | Table 5 T2: as T1 with eta* projection, beta 2: **c = 246.1** | v1 listing, ft 3, eta 0.5, beta 2, rest as 6a | **246.058** | **-0.017 %** | 293 s |
+| 6c | same rows with the DTU file | T1 / T2 with ftBC 'D': 223.36 / 218.60; with 'N': 224.69 / 218.57 | | -11.6 % / -11.2 % | 280-300 s |
+| 7a | Fig. 8c: 48x24x24, f 0.12, rmin sqrt(3), ft 3, Dirichlet filter, 100 it: **c = 4074.3** | DTU file, penal 3, eta 0.5, beta 2, move 0.2 (DTU 2D example values; the paper prints no 3D call) | **4071.62** | **-0.07 %** | 153 s |
+| 7b | same | v2 listing order, same call | 4088.25 | +0.34 % | 149 s |
+| 7c | Fig. 8b: same, Neumann filter: **c = 3993.7** | DTU file, same call | 4066.72 | **+1.83 %, NOT matched** | 151 s |
+| 7d | same | v1 / v2 listings (identical here), same call | 4077.31 | +2.09 % | 140-159 s |
+| 7e | same | DTU file, beta 1 (the DTU 3D example's value) | 4205.57 | +5.3 % | 169 s |
+| 7f | same | v2 listing, beta 1 -> 3 at it 25 (its betaCnt) | 3644.43 | -8.7 % | 177 s |
+
+Reading: the 2D Table 5 values are reproduced to 0.02 % once the v1 code (the code the paper was written with: zero-padded filter, H(x/Hs)
+normalisation) is used; the DTU file's normalisation H(x)/Hs gives an 11 % stiffer result on the same call, because with rmin = 8.75 the
+filter edge rule changes the optimum a lot. Fig. 8c (Dirichlet) is reproduced to 0.07 % by the DTU file with penal 3 / beta 2 / move 0.2.
+Fig. 8b (Neumann) stays 1.8 % above the paper under every reading tried; the solver is not the cause (CG rtol 1e-8 vs 1e-12: same c to 1e-10),
+nor the element matrix (identical), nor the edge mirror (H symmetric, Hs uniform as for imfilter 'symmetric'). The paper's call arguments
+for Fig. 8 are printed nowhere I could find (paper text, both arXiv versions, DTU page), so penal / beta / move remain the open variables;
+not claimed as a match. MG-CG (rtol 1e-8) replaces the authors' Cholesky in every row (2D: equal to the direct solve to 1e-10 after 20 it).
+Benchmarks: `tools/bench_topopt.py neo3d` and `neo2d`. The earlier `cantilever3d` reading (this module's own OC with physical-volume bisection,
+exact gradient) gave 7110.6 on the same call; that loop differs from the published one in the volume bisection (physical vs design field), the LM bracket and
+the d eta*/dx term; which of these accounts for the gap was not separated.
 
 ## Choices (MY CHOICE unless a source is named)
 
