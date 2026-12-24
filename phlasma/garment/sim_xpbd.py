@@ -327,12 +327,17 @@ class Cloth:
         self.lam.zero_()
         if self.qbend is not None:
             self.qbend.reset(dt)
+        sb = getattr(self, "sbend", None)
+        if sb is not None:
+            sb.reset(dt)
         for it in range(iters):
             for start, cnt in self.colour_ranges:
                 wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b, a_m,
                                            a_c, seam_scale, self.Cs], device=self.dev)
             if self.qbend is not None:
                 self.qbend.project()
+            if sb is not None:
+                sb.project()
             if self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,

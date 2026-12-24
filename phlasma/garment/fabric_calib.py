@@ -372,6 +372,143 @@ class QuadraticBending:
             wp.launch(k, cnt, [self.cl.x, self.cl.w, self.H, self.c, self.alpha, self.lam, start], device=self.cl.dev)
 
 
+def seam_hinges(tris, pid, pairs, flange):
+    """Hinges across seams: for each boundary edge (a, b) of a `flange` piece (e.g. a collar) whose seam partners a2, b2
+    form a boundary edge of one other piece, the stencil (a, b, wing of a's triangle, wing of that other triangle,
+    a2, b2). a, b stand for the seamed edge (the seam ties a2, b2 to them). Returns an (m, 6) int array."""
+    from collections import defaultdict
+    partner = defaultdict(set)
+    for a, b in pairs:
+        partner[int(a)].add(int(b))
+        partner[int(b)].add(int(a))
+    edges = defaultdict(list)
+    for t, tr in enumerate(tris):
+        for i in range(3):
+            a, b = int(tr[i]), int(tr[(i + 1) % 3])
+            edges[(min(a, b), max(a, b))].append(int(tr[(i + 2) % 3]))
+    bnd = {e: v[0] for e, v in edges.items() if len(v) == 1}
+    out = []
+    for (a, b), w1 in bnd.items():
+        if not flange[pid[a]]:
+            continue
+        for a2 in partner[a]:
+            for b2 in partner[b]:
+                e = (min(a2, b2), max(a2, b2))
+                if flange[pid[a2]] or pid[a2] != pid[b2] or e not in bnd:
+                    continue
+                out.append((a, b, w1, bnd[e], a2, b2))
+    return np.array(out, int).reshape(-1, 6)
+
+
+_SEAM_KERNEL = None
+
+
+def _seam_kernel():
+    global _SEAM_KERNEL
+    if _SEAM_KERNEL is None:
+        import warp as wp
+
+        @wp.kernel
+        def k_seam_q(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), H: wp.array(dtype=wp.vec4i),
+                     c: wp.array(dtype=wp.vec4), K0: wp.array(dtype=wp.vec3), alpha: wp.array(dtype=float),
+                     lam: wp.array(dtype=wp.vec3), start: int):
+            k = wp.tid() + start
+            i0 = H[k][0]
+            i1 = H[k][1]
+            i2 = H[k][2]
+            i3 = H[k][3]
+            cc = c[k]
+            C = cc[0] * x[i0] + cc[1] * x[i1] + cc[2] * x[i2] + cc[3] * x[i3] - K0[k]
+            den = (w[i0] * cc[0] * cc[0] + w[i1] * cc[1] * cc[1] + w[i2] * cc[2] * cc[2] + w[i3] * cc[3] * cc[3]
+                   + alpha[k])
+            if den <= 0.0:
+                return
+            dl = (-C - alpha[k] * lam[k]) / den
+            lam[k] = lam[k] + dl
+            x[i0] = x[i0] + dl * (w[i0] * cc[0])
+            x[i1] = x[i1] + dl * (w[i1] * cc[1])
+            x[i2] = x[i2] + dl * (w[i2] * cc[2])
+            x[i3] = x[i3] + dl * (w[i3] * cc[3])
+        _SEAM_KERNEL = k_seam_q
+    return _SEAM_KERNEL
+
+
+class SeamBending:
+    """Quadratic bending across a seam with a REST ANGLE (the junction of a stand collar and its neckline is held by the
+    seam allowance and stitching; plain seam ties are free hinges). Same energy as QuadraticBending, (G/2) k_hat
+    |K - K0|^2, but the rest vector K0 = sum c_i X0_i is taken from the starting (placed) positions X0 of the four
+    particles, with the flange-side wing turned about the seam edge by `dtheta_deg`. c and k_hat come from the flat
+    layout of the two triangles' own rest shapes (uv). K0 is a fixed world-frame vector, so this holds for a garment
+    whose neck region does not rotate (a mannequin that is posed only at the arms). G in N*m, already scaled for the
+    cloth (CLOTH_Q_SCALE) by the caller. The rest angle is ASSUMED from the placed pattern."""
+
+    def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0):
+        import warp as wp
+        self.cl = cloth
+        n = len(H6)
+        P = np.zeros((4 * n, 3))
+        K0 = np.zeros((n, 3))
+        c_all, kh_all = np.zeros((n, 4)), np.zeros(n)
+        self.rest_deg = []
+        for q, (a, b, w1, w2, a2, b2) in enumerate(H6):
+            l = float(np.linalg.norm(uv[b] - uv[a]))
+            d1a, d1b = np.linalg.norm(uv[w1] - uv[a]), np.linalg.norm(uv[w1] - uv[b])
+            d2a, d2b = np.linalg.norm(uv[w2] - uv[a2]), np.linalg.norm(uv[w2] - uv[b2])
+            x1 = (d1a ** 2 - d1b ** 2 + l ** 2) / (2 * l)
+            x2 = (d2a ** 2 - d2b ** 2 + l ** 2) / (2 * l)
+            P[4 * q:4 * q + 4] = [(0, 0, 0), (l, 0, 0), (x1, np.sqrt(max(d1a ** 2 - x1 ** 2, 1e-12)), 0),
+                                  (x2, -np.sqrt(max(d2a ** 2 - x2 ** 2, 1e-12)), 0)]
+            A, B, W1 = X0[a], X0[b], X0[w1].copy()
+            # the placed pattern has gaps at its seams, so bring the other side's edge onto (A, B) rigidly and keep only its angle
+            A2, B2 = X0[a2], X0[b2]
+            e1, e2 = (B - A) / np.linalg.norm(B - A), (B2 - A2) / np.linalg.norm(B2 - A2)
+            v, cs = np.cross(e2, e1), float(e2 @ e1)
+            vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+            Rm = np.eye(3) + vx + vx @ vx / (1 + cs) if cs > -0.999 else -np.eye(3)
+            W2 = A + Rm @ (X0[w2] - A2)
+            # dihedral between the two wings about the edge, for reporting
+            ea = e1
+            n1, n2 = W1 - A, W2 - A
+            n1, n2 = n1 - ea * (n1 @ ea), n2 - ea * (n2 @ ea)
+            self.rest_deg.append(float(np.degrees(np.arccos(np.clip(n1 @ n2 / (np.linalg.norm(n1) * np.linalg.norm(n2) + 1e-12), -1, 1)))))
+            if dtheta_deg:
+                k = (B - A) / np.linalg.norm(B - A)
+                th = np.radians(dtheta_deg)
+                r = W1 - A
+                W1 = A + r * np.cos(th) + np.cross(k, r) * np.sin(th) + k * (k @ r) * (1 - np.cos(th))
+            Hq = np.array([[0, 1, 2, 3]])
+            cq, khq = quadratic_bending(P[4 * q:4 * q + 4], Hq)
+            K0[q] = cq[0, 0] * A + cq[0, 1] * B + cq[0, 2] * W1 + cq[0, 3] * W2
+            c_all[q], kh_all[q] = cq[0], khq[0]
+        Hs = H6[:, :4]
+        col = _colour_stencils(Hs, len(uv))
+        o = np.argsort(col, kind="stable")
+        Hs, c_all, kh_all, K0, col = Hs[o], c_all[o], kh_all[o], K0[o], col[o]
+        self.ranges = [(int(np.nonzero(col == q)[0][0]), int((col == q).sum())) for q in range(col.max() + 1)]
+        dev = cloth.dev
+        self.H = wp.array(Hs.astype(np.int32), dtype=wp.vec4i, device=dev)
+        self.c = wp.array(c_all.astype(np.float32), dtype=wp.vec4, device=dev)
+        self.K0 = wp.array(K0.astype(np.float32), dtype=wp.vec3, device=dev)
+        self.alpha0 = (1.0 / (float(G) * kh_all)).astype(np.float64)
+        self.alpha = wp.zeros(n, dtype=float, device=dev)
+        self.lam = wp.zeros(n, dtype=wp.vec3, device=dev)
+        self._dt = None
+        self.n = n
+
+    def reset(self, dt):
+        if dt != self._dt:
+            self.alpha.assign((self.alpha0 / dt ** 2).astype(np.float32))
+            self._dt = dt
+        self.lam.zero_()
+
+    def project(self):
+        import warp as wp
+        k = _seam_kernel()
+        for start, cnt in self.ranges:
+            wp.launch(k, cnt, [self.cl.x, self.cl.w, self.H, self.c, self.K0, self.alpha, self.lam, start],
+                      device=self.cl.dev)
+
+
 def step_with_bending(cl, bend, dt, iters=20, g=-G_STD, damp=0.99, stretch_alpha=1e-9, compress_alpha=1e-9):
     """One time step built from sim_xpbd's own kernels (predict, stretch Gauss-Seidel, velocity) with the
     quadratic bending constraint in place of the cross springs (their compliance set huge, so they are inert)."""
