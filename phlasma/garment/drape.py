@@ -365,6 +365,17 @@ def drape(job, out, log, **opts):
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
                density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, **bend_kw)
+    if o.get("bend_seam") and o.get("bend_G"):
+        # Stiff junction between a stand collar (a piece with stiff > 1) and the neckline: quadratic bending across the seam
+        # with a REST ANGLE taken from the placed pattern (ASSUMED), turned by bend_seam_dtheta degrees. Plain seam ties are
+        # free hinges, so a stiff collar otherwise hangs from the neckline instead of standing (23 Dec).
+        from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
+        flange = np.array([float(M["piece"].spec.get("stiff", 1.0)) > 1.0 for M in G["meshes"]])
+        H6 = seam_hinges(tris, pid, G["pairs"], flange)
+        Gs = float(o.get("bend_seam_G") or o.get("bend_G_collar") or o["bend_G"])
+        if len(H6):
+            cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
+        log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
