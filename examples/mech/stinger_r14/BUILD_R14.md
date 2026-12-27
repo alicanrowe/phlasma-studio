@@ -8,7 +8,7 @@ File numbering: a chisel's guide face is `guide_face_<i>` where i = 0 for 1/4 in
 
 ## r14 changes to the r13 steps
 1. **Plates (r13 step 1).** Spot and drill the 22 positions in `drill_table.csv` first, with the six xTool acrylic jigs. The other small holes come laser cut (27 Dec). On a drill press: tap M5 in the 4.2 mm holes, which are the four trunnion holes in each cradle cheek and the four carrier holes in the cradle rear plate (moved 27 Dec, so ignore older positions). Counterbores in the flattening carrier and yoke beam follow their laser-cut 5.5 mm holes; the bridge beam ones follow the drilled 3.4 mm holes.
-2. **Guide wedges.** Print the wedge, bond the lasered stainless face to it (CA glue or epoxy), then fit.
+2. **Guide wedges.** Print the wedge, draw the two M4 x 4.0 heat-set inserts in from the slot side with a heated M4 screw (`OPEN_ITEMS.md` item 25), bond the lasered stainless face to it (CA glue or epoxy), then fit.
 3. **Drawers.** Acrylic water and sump drawers from `laser/`, solvent-weld the butt joints.
 4. **Controller box.** The lid has no slots and a drip skirt; the vents are on the rear wall under the printed hood. Mount the box with the vents facing away from the stones. Fit the e-stop in the lid hole (22 mm), glands in the two M16 holes on the right wall. Wiring: put the Pi 5 buck **ahead of the e-stop contactor** so a stop does not reboot the Pi (`POWER_BUDGET.md`).
 5. **Power supply.** Mean Well HLG-150H-24A (IP65), long axis along the base's front-left corner at x -215, y -440. Its ears take four M4 screws into the base.
