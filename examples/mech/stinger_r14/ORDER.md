@@ -3,10 +3,12 @@
 Nothing here has been ordered, built or bench tested. This folder is the r13 design turned into files you can send to a shop, plus honest notes on what is still unconfirmed. Read `OPEN_ITEMS.md` before paying for anything.
 
 ## What changed from r13 (and why)
-r13 had 88 holes smaller than the vendor's minimum laser hole (SendCutSend's material pages give minimum hole = material thickness). The 3 Dec instant quotes did not stop on them, but the order review can. So:
-- `scs/*.dxf`: the r13 cut files with every undersized hole removed. These upload cleanly.
-- `drill_table.csv`: those 88 holes, with X/Y from the plate's lower-left corner, drill diameter, plate thickness.
-- `jigs/*.svg`: xTool P3 files for 1/8 in acrylic spotting jigs, one per affected plate (outline + hole positions at 1:1; the base plate is split in two halves so each fits the 915 x 458 mm bed). Lay the jig flush on the plate edges, clamp, centre-punch through each hole, then drill/tap/countersink per `DRILL_AND_TAP.md` of r13.
+**Use only the cut files dated 27 Dec 2026 or later.** The 12 Dec cradle front plate, cradle rear plate and flattening carrier have windows that cut through the screw joints (`OPEN_ITEMS.md` item 23).
+
+r13 had 88 holes smaller than the sheet is thick, which SendCutSend's general guidance calls the minimum. Their published limits per material are smaller, so since 27 Dec most of them are laser cut again:
+- `scs/*.dxf`: every hole at or above SendCutSend's recommended minimum for that exact sheet, and far enough from an edge, is in the file. Their order review has not seen these files yet.
+- `drill_table.csv`: the 22 hole positions that stay hand drilled, with X/Y from the plate's lower-left corner, drill diameter, plate thickness. Every position on the cheek sheet is drilled in both cheeks; the two M3 encoder bracket holes (2.5 mm) go only in the yoke arm on the encoder side (-X), as in `DRILL_AND_TAP.md`.
+- `jigs/*.svg`: xTool P3 files for 1/8 in acrylic spotting jigs for the six plates still drilled. Lay the jig flush on the plate edges, clamp, centre-punch through each hole, then drill, tap and counterbore per `DRILL_AND_TAP.md` in the private CAD repo. `jigs/superseded/` holds the jigs for plates that no longer need one; do not cut them.
 - `laser/drawers_sheet1_305x610.svg`, `laser/drawers_sheet2_305x610.svg`: water and sump drawers in 1/8 in acrylic (180 x 300 x 46 mm, butt joints, solvent weld). Two 12 x 24 in sheets.
 - `bom_v5.csv`: BOM with a confidence column. Gussets removed (merged into the uprights in r13), CNC wedges replaced by printed wedges plus six laser-cut sheet faces, jig acrylic and a drilling kit added.
 
@@ -55,4 +57,4 @@ Plus `scs/stone_pan_304_0.048in.dxf` (304 stainless 0.048 in, four 90 degree ben
 `firmware/` is Klipper for a Pi 4 (a Pi 5 also works) and a BTT Octopus V1.1: `printer.cfg` (r13), `macros.cfg`, `stinger_run.py` job runner, `poses.json`, `calibration.json`, plus `WIRING.md`. Checked here: the config parses, no pin is used twice, and `stinger_run.py --dry` runs the chamber and flatten sequences. Not checked: any real board (pins untested), the Klipper `[load_cell]` HX711 section needs a Klipper build from 2025 or later.
 
 ## Build guide
-Use `BUILD_R14.md` (with `BUILD_r13_base.md`). Summary of the changes: (1) before assembly, spot and drill the plates with the jigs and `drill_table.csv`; (2) guide wedges are printed, with the lasered sheet face bonded on; (3) the drawers are the acrylic ones in `laser/`.
+Use `BUILD_R14.md` (with `BUILD_r13_base.md`). Summary of the changes: (1) before assembly, spot and drill the 22 positions in `drill_table.csv` with the six jigs; (2) guide wedges are printed, with the lasered sheet face bonded on; (3) the drawers are the acrylic ones in `laser/`.

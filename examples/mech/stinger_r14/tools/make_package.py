@@ -1,4 +1,9 @@
-"""r13 DXFs -> SendCutSend-safe DXFs (no hole below the material's minimum), drill table, xTool acrylic spotting jigs, acrylic drawers."""
+"""CAD DXFs (make_cutfiles.py with STINGER_BLANKS=1) -> SendCutSend-safe DXFs, drill table for the holes the laser should not cut, xTool acrylic spotting
+jigs for those, acrylic drawers.
+usage: make_package.py <cut dir> <out dir>
+A hole stays in the DXF when it is at least SendCutSend's recommended minimum for that sheet (its plain minimum where no recommended one is listed) and
+its edge keeps their hole-to-edge distance. Until 27 Dec 2026 the rule was hole >= sheet thickness, from their general guidance, which sent 88 holes to
+hand drilling."""
 import ezdxf, glob, re, os, csv, math, json, shutil
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
@@ -17,11 +22,36 @@ def outline(m):
             segs.append(LineString(pts))
     ps=list(polygonize(unary_union(segs)))
     return max(ps,key=lambda p:p.area) if ps else None
+# (sheet in): (smallest hole, hole to edge), inches; laser cutting specs per sku from https://app.sendcutsend.com/materials?sku=<sku>&include_datasheet=true
+# (the data behind their material pages), read 2026-12-27
+AL={.080:(.032,.024),.250:(.088,.075),.313:(.090,.094),.500:(.170,.150)}          # 6061 and 5052, the larger of the two
+STEEL={.250:(.100,.075)}                                                        # CRO4130-250: no recommended hole listed, plain minimum
+SST={.060:(.024,.020)}                                                          # SST-060
+def limits(name,inch):
+    return (STEEL if name.startswith(('geneva','back_tongue')) else SST if name.startswith('guide_face') else AL)[inch]
+def cuts(m):
+    """every cut edge as a line, circles included"""
+    out=[]
+    for e in m:
+        k=e.dxftype()
+        if k=='LINE': out.append((e,LineString([(e.dxf.start.x,e.dxf.start.y),(e.dxf.end.x,e.dxf.end.y)])))
+        elif k in('ARC','CIRCLE'):
+            c,r=e.dxf.center,e.dxf.radius;a0,a1=(0,2*math.pi) if k=='CIRCLE' else (math.radians(e.dxf.start_angle),math.radians(e.dxf.end_angle))
+            if a1<=a0:a1+=2*math.pi
+            out.append((e,LineString([(c.x+r*math.cos(a0+(a1-a0)*i/96),c.y+r*math.sin(a0+(a1-a0)*i/96)) for i in range(97)])))
+        else: raise SystemExit(f'unhandled {k}')
+    return out
 rows=[];summary=[]
 for f in sorted(glob.glob(f'{SRC}/*.dxf')):
-    name=os.path.basename(f);t=float(re.search(r'_(\d\.\d+)in',name).group(1))*IN
+    name=os.path.basename(f);inch=float(re.search(r'_(\d\.\d+)in',name).group(1));t=inch*IN;dmin,emin=(v*IN for v in limits(name,inch))
     doc=ezdxf.readfile(f);m=doc.modelspace()
-    small=[(e.dxf.center.x,e.dxf.center.y,e.dxf.radius,e) for e in m if e.dxftype()=='CIRCLE' and 2*e.dxf.radius<t-0.01]
+    small=[]
+    if any(e.dxftype()=='LINE' for e in m):          # a circle-only part has no small holes
+        lines=cuts(m)
+        for e in m:
+            if e.dxftype()!='CIRCLE': continue
+            p=Point(e.dxf.center.x,e.dxf.center.y);d=min(l.distance(p) for q,l in lines if q is not e)-e.dxf.radius
+            if 2*e.dxf.radius<dmin-0.01 or d<emin: small.append((p.x,p.y,e.dxf.radius,e))
     ol=outline(m)
     minx,miny=(ol.bounds[0],ol.bounds[1]) if ol else (0,0)
     keep_holes=sum(1 for e in m if e.dxftype()=='CIRCLE')-len(small)

@@ -126,7 +126,7 @@ def section_dxf(shape, ax, fn):
 
 
 def scs_rule(fn):
-    """tools/make_package.py: holes under the sheet thickness come out of the DXF and go to the drill table"""
+    """holes under the sheet thickness come out of the DXF (stricter than tools/make_package.py since 27 Dec; these parts have none)"""
     import ezdxf
     t = float(re.search(r"_(\d\.\d+)in", fn.name).group(1)) * 25.4
     doc = ezdxf.readfile(fn); m = doc.modelspace()
