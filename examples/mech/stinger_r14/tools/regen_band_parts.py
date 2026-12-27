@@ -14,10 +14,12 @@ Patches (each must match the source exactly once, else the script stops):
   - BORE_R 17 -> 18.
   - cartridge(i): w, t = band hi of width_mm and thickness_shoulder_mm (chisel_params.json); slot to w/2 + jw + 0.2 + jaw_room (0.3) and
     t + slot_depth_clearance (0.5) deep; jaw bottom 0.1 above the slot floor (it was -t-1.4, which would cut into a 0.5 mm-clearance floor).
-  - spring plunger: norelem 03077-08 (smooth press-in, D 8, receiving hole 8 H7, stroke H 6.5). Bore 8.0 below a collar counterbore 8.8 x 2.1
-    (collar 1.1 thick, sitting 1.0 below the slot floor so the pin, which stays about 0.9 proud when fully pushed in, never stops the
-    thickest blade). Sleeve below the collar taken as L3 = 9.5 (L = L1 + L3 + pin projection fits all five 03077 sizes; ASSUMED, not
-    read off the drawing); bore 10.5 deep below the collar seat.
+  - spring plunger: norelem 03077-08 (smooth press-in, D 8, receiving hole 8 H7, stroke H 6.5). Dimensions read off norelem's 03077 datasheet drawing (PDF,
+    27 Dec 2026): L = 18 is the whole body including the L1 = 1.1 collar, the pin stands H = 6.5 above the collar and goes flush with it, and
+    L3 = 9.5 is only the necked part of the sleeve. So the sleeve below the collar is L - L1 = 16.9 (21 Dec took it as L3, 7.4 too short).
+    Bore 8.0, 17.4 deep, below a collar counterbore 8.8 x 1.6 (collar 0.5 under the slot floor: 6.0 of pin reach above the floor).
+  - plunger moved from u = -20 to -34: at -20 the 17.4 bore comes out through the wedge face over the stone; at -34 its floor stays 4.4 mm
+    or more from the stone plane, under the reference face (u -4 to -40), its counterbore 3.6 mm ahead of the neck relief.
   - jaw push screws: r13 drilled 4.2 mm clearance holes right through the jaw on the push-screw axes, so a screw would pass into the
     jaw instead of pushing it. Now 2.0 mm deep blind pockets: the M4 tip bears on the pocket floor and stays captured in the pocket over
     the whole travel, so the loose jaw cannot slide out of the open slot end while the screws are backed off.
@@ -38,8 +40,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent          # examples/mech/stinger_r14
 
-PL = {"part": "norelem 03077-08", "D": 8.0, "D1": 6.2, "D2": 8.5, "L": 18.0, "L1": 1.1, "L3": 9.5, "H": 6.5}
-COLLAR_RECESS = 1.0
+PL = {"part": "norelem 03077-08", "D": 8.0, "D1": 6.2, "D2": 8.5, "L": 18.0, "L1": 1.1, "H": 6.5}          # datasheet drawing: L includes the collar L1, not the pin
+COLLAR_RECESS = 0.5
+PLUNGER_U = -34.0           # was -20: the 16.9 mm sleeve needs the depth
+BORE_EXTRA = 0.5            # bore below the sleeve end
 SCREW_SEAT = 6.0            # counterbore floor from the slot wall
 INSERT_DEPTH = 5.9
 SCREW_SHANK = 10.0          # M4 x 10 low head
@@ -79,7 +83,7 @@ def patch(src_text, dims, spec):
          "X0 = w / 2 + jw + 0.2 + ROOM                     # slot wall beyond the jaw\n    slot = lb(-w / 2 - 0.05, X0, -65, 1, -t - DCLR, 0.0)")
     csub("plunger_hole = cyl(3.05, (0, C(-20), -t - 1.5), (0, C(-20), -t - 14))",
          f"zc = -t - DCLR - {COLLAR_RECESS} - {PL['L1']}          # collar seat of the {PL['part']} plunger\n"
-         f"    plunger_hole = cyl({(PL['D2'] + 0.3) / 2}, (0, C(-20), -t - DCLR + 0.01), (0, C(-20), zc)) + cyl({PL['D'] / 2}, (0, C(-20), zc + 0.01), (0, C(-20), zc - {PL['L3'] + 1.0}))")
+         f"    plunger_hole = cyl({(PL['D2'] + 0.3) / 2}, (0, C({PLUNGER_U}), -t - DCLR + 0.01), (0, C({PLUNGER_U}), zc)) + cyl({PL['D'] / 2}, (0, C({PLUNGER_U}), zc + 0.01), (0, C({PLUNGER_U}), zc - {PL['L'] - PL['L1'] + BORE_EXTRA:.2f}))")
     csub("body -= lcyl_x(3.6, uu, -t / 2, w / 2 + jw + 6.5, xs_out)", f"body -= lcyl_x(3.6, uu, -t / 2, X0 + {SCREW_SEAT}, xs_out)")
     csub("body -= lcyl_u(2.25, sx * 15, 12.5, -66, 1) + lcyl_u(4.1, sx * 15, 12.5, -6, 1)",
          f"body -= lcyl_u(2.25, sx * 15, {DOCK_V}, -66, 1) + lcyl_u(4.1, sx * 15, {DOCK_V}, -6, 1)")
@@ -95,8 +99,9 @@ def patch(src_text, dims, spec):
          f"dock = Compound([lcyl_u(2.0, sx * 15, {DOCK_V}, -75 + 0.0, -6) + lcyl_u(4.0, sx * 15, {DOCK_V}, -6, -2.5) - lcyl_u(1.5, sx * 15, {DOCK_V}, -4, -2) for sx in (-1, 1)])")
     csub("tp = t + 0.75", "tp = chisel_dims(i)[\"t\"] + 0.75          # the modelled blade (kit guess), not the slot design thickness")
     csub("plunger = cyl(3.0, (0, C(-20), -tp), (0, C(-20), -tp - 9.95)) + cyl(2.2, (0, C(-20), -tp - 9.95), (0, C(-20), -tp - 11.95))",
-         f"plunger = cyl({PL['D1'] / 2}, (0, C(-20), min(-tp, zc + {PL['L1']} + {PL['H']} + 0.9)), (0, C(-20), zc + {PL['L1']})) + cyl({PL['D2'] / 2 - 0.05}, (0, C(-20), zc + {PL['L1']}), (0, C(-20), zc + 0.01))"
-         f" + cyl({PL['D'] / 2 - 0.01}, (0, C(-20), zc), (0, C(-20), zc - {PL['L3']}))          # {PL['part']}: pin, collar, sleeve")
+         f"ztop = min(-tp, zc + {PL['L1']} + {PL['H']}); rp = {PL['D1'] / 2}          # {PL['part']}: round-nosed pin, collar, sleeve\n"
+         f"    plunger = cyl(rp, (0, C({PLUNGER_U}), ztop - rp), (0, C({PLUNGER_U}), zc)) + Pos(0, C({PLUNGER_U}), ztop - rp) * Sphere(rp) + cyl({PL['D2'] / 2 - 0.05}, (0, C({PLUNGER_U}), zc + {PL['L1']}), (0, C({PLUNGER_U}), zc + 0.01))"
+         f" + cyl({PL['D'] / 2 - 0.01}, (0, C({PLUNGER_U}), zc), (0, C({PLUNGER_U}), zc - {PL['L'] - PL['L1']:.2f}))")
     csub("body -= lcyl_x(2.8, uu, -t / 2, w / 2 + jw + 0.25, w / 2 + jw + 6.4)", f"body -= lcyl_x(2.8, uu, -t / 2, X0, X0 + {INSERT_DEPTH})")
     t = t[:a] + cart + t[b:]
     sub("fl -= Compound([about_drum(lcyl_u(2.05, sx * 15, 12.5, U_FL0 - 1, U_FL1 + 1), 60 * k)",

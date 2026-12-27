@@ -36,13 +36,15 @@ def design_values(ch, spec, old=False):
     nom_w = ch["nominal_in"] * 25.4
     i = [0.25, 0.375, 0.5, 0.625, 0.75, 1.0].index(ch["nominal_in"])
     if old:
-        return {"w": nom_w, "t": 3.6 + 1.0 * i / 5, "jaw_room": 0.05, "depth_clr": 1.5, "stroke": 1.0, "bore_d": 34.0, "inward": 0.0,
+        return {"w": nom_w, "t": 3.6 + 1.0 * i / 5, "jaw_room": 0.05, "depth_clr": 1.5, "stroke": 1.0, "bore_d": 34.0, "inward": 0.0, "pl_bore": (-20.0, 3.05, 14.0),
                 "proj_tol": 0.5, "max_trim": 0.0, "calibrated": False}
     d = spec["design"]
     return {"w": ch["width_mm"]["band"][1], "t": ch["thickness_shoulder_mm"]["band"][1], "jaw_room": d["jaw_room_mm"]["value"],
             "depth_clr": d["slot_depth_clearance_mm"]["value"], "stroke": d["plunger_stroke_mm"]["value"], "bore_d": d["bore_d_mm"]["value"],
             "inward": d["jaw_inward_travel_min_mm"]["value"], "proj_tol": d["projection_tol_mm"]["value"], "max_trim": d["max_chamber_trim_deg"]["value"],
-            "calibrated": True}
+            "calibrated": True,
+            "pl_bore": (spec["geometry"]["plunger_u_mm"]["value"], d["plunger_bore_d_mm"]["value"] / 2,          # position, radius, bottom below the blade back less the blade
+                        d["slot_depth_clearance_mm"]["value"] + d["plunger_counterbore_depth_mm"]["value"] + d["plunger_bore_depth_mm"]["value"])}
 
 
 def t_at(c, s_behind_tip):
@@ -127,6 +129,12 @@ def checks(ch, spec, old=False):
             worst = (gap, dict(c, gap_mm=gap))
     row("plunger reaches the thinnest blade", D["stroke"] - R("plunger_preload_mm") - worst[0], "mm", worst[1])
 
+    # 8b. the plunger bore stays inside the wedge: its bottom front corner against the stone plane at 25 deg (the wedge face is 2 mm off the stone)
+    u, r, below = D["pl_bore"]
+    a = math.radians(25.0)
+    c_st = (P - u - r) * math.sin(a) - (D["t"] + below) * math.cos(a)
+    row("plunger bore clear of the stone", c_st - R("plunger_bore_to_stone_min_mm"), "mm", {"bore_bottom_below_back_mm": D["t"] + below, "to_stone_plane_mm": c_st})
+
     # 9. the reference face lies on the flat of the blade (not the neck)
     need = P + D["proj_tol"] - G("reference_face_u_mm")[0]
     row("reference face on the blade flat", ch["blade_flat_length_mm"]["band"][0] - need, "mm", {"blade_flat_length_mm": ch["blade_flat_length_mm"]["band"][0], "projection_err_mm": D["proj_tol"]})
@@ -160,8 +168,8 @@ def wedge_from_cad(chs, spec):
     for ch in chs:
         D = design_values(ch, spec)
         req = {"blade_width_mm": D["w"], "blade_thickness_mm": D["t"], "jaw_room_mm": D["jaw_room"], "slot_depth_clearance_mm": D["depth_clr"],
-               "plunger_bore_d_mm": spec["design"]["plunger_bore_d_mm"]["value"], "plunger_counterbore_d_mm": 8.8, "plunger_counterbore_depth_mm": 2.1,
-               "plunger_bore_bottom_below_blade_mm": D["depth_clr"] + 2.1 + 10.5}          # norelem 03077-08 as in tools/regen_band_parts.py
+               "plunger_bore_d_mm": spec["design"]["plunger_bore_d_mm"]["value"], "plunger_counterbore_d_mm": 8.8, "plunger_counterbore_depth_mm": spec["design"]["plunger_counterbore_depth_mm"]["value"],
+               "plunger_u_mm": D["pl_bore"][0], "plunger_bore_bottom_below_blade_mm": D["pl_bore"][2]}          # norelem 03077-08 as in tools/regen_band_parts.py
         body, jaw = FG.build(req)
         for part in (body, jaw):
             for v in part.vertices():
@@ -213,7 +221,7 @@ Margin = value minus requirement (negative fails). r14b = the design before this
 - **Bevel angle vs back flatness.** The flat guide references the back over its face, 42 to 78 mm behind the edge, so a 0.1 mm bow tilts the edge by 0.28 deg: over the 0.11 deg RSS budget. Projection and thickness do not enter (they would in a Lie-Nielsen roller guide: -0.42 deg per mm of projection, from the ln_fit 9.525 mm roller). Fix, software: `firmware/stinger_run.py --calibrate` sweeps pitch +/-0.5 deg at the back pose, touches off in 0.01 mm steps and fits the kink where the back lies flat (`back_parallel_angle`), writing `chamber_trim_deg`. Residual 0.107 deg RSS / 0.159 deg worst at the worst corner (1 in, 0.1 mm bow): it passes by 0.003 deg, which is thin.
 - **Projection.** Touch-off at the hone pose gives the real projection (`projection_error`); the run stops outside +/-1 mm and the camera band follows the measured error. Wedge stays 1.06 mm off the stone at -1 mm projection and -0.5 deg trim.
 - **Jaw vs width and side lands.** The fixed wall registers the blade, so each slot is now cut for the band's widest blade with 0.3 mm jaw room (`flat_guide.py jaw_room_mm`), and the jaw needs 1.5 mm inward travel. As regenerated (22 Dec), M4 x 10 low-head push screws bear on the floor of a 2.0 mm deep, 4.2 mm blind pocket in the jaw and stand 1.7 mm off their counterbore seat at the design width (1.7 mm travel; the tip stays 0.3 mm in the pocket when backed off the full 1.7 mm, so the loose jaw cannot slide out of the open slot end), and the jaw's bottom now follows the 0.5 mm slot floor (0.1 above it; at -t-1.4 it would have cut 0.9 mm into the floor). With no land the jaw bears on the side bevel 0.1 mm below the back, which pushes the back onto the face: not sensitive.
-- **Slot depth and plunger vs thickness.** Slot sized for the thickest shoulder in the band + 0.5 mm; the plunger must then reach 4.4 mm. Sourced (not bought): norelem 03077-08 smooth press-in spring plunger, stroke 6.5 mm, 10.7 N extended / 17 N pushed in, EUR 2.76 list (read 2026-12-21). No 6 mm-bore part with >= 6 mm stroke was found, so the bore is now 8 H7 under an 8.8 x 2.1 collar counterbore (the check still uses the 6 mm requirement). The dimension letters D1/L3 are not defined on the listing: ASSUMED, check the drawing.
+- **Slot depth and plunger vs thickness.** Slot sized for the thickest shoulder in the band + 0.5 mm; the plunger must then reach 4.4 mm. Sourced (not bought): norelem 03077-08 smooth press-in spring plunger, stroke 6.5 mm, 10.7 N extended / 17 N pushed in, USD 6.50 (read 2026-12-27). No 6 mm-bore part with >= 6 mm stroke was found, so the bore is 8 H7 under an 8.8 x 1.6 collar counterbore; the collar sits 0.5 mm under the slot floor, so 6.0 mm of the stroke is usable. Corrected 27 Dec from the datasheet drawing: the sleeve below the collar is L - L1 = 16.9 mm, not L3 = 9.5, so the 21 Dec bore (10.5 deep) was too shallow, and at u = -20 a deep enough one would come out over the stone. The plunger moved to u = -34, still under the reference face.
 - **Chamber bore vs handle.** Hand-turned handles up to 31.4 mm and the handle sitting up to 1.45 mm off the chamber centre on a thick blade leave -0.4 mm in a 34 mm bore. Bore now 36 mm. Regenerated 2026-12-21 with BORE_R 18 by `tools/regen_band_parts.py` (laminations, rear plate, front flange); measured on the new DXF: 3.25 mm to the disc rim, 3.625 mm to the lightening holes. The flange's M4 dock holes would have kept only 0.99 mm to the bigger bore, so they moved from 12.5 to 14.0 mm above the blade back (wall 2.06 mm), in the wedge as well.
 - **End cap vs Geneva wheel.** The tip is fixed by the projection, so length only moves the end cap: 7.5 mm to the wheel at the longest corner. Not sensitive.
 - **Drive margins vs width.** Firmware sets 30 N per inch of nominal width, so loads, torques and the drive rows do not move (regression baselines unchanged); contact pressure moves -7 % to +4 % (1/4 in).
@@ -239,16 +247,19 @@ Measured on the new files (wedge numbers probed on the solids at u = -26.5 and o
 | 1 | 25.9 / 7.4 | 26.00 | 0.30 | 7.9 (0.5) | 1.7 | 1.46 |
 
 Drum laminations (DXF): chamber bores 36.0 mm on a 60.25 mm radius; 3.25 mm to the 81.5 mm rim, 3.625 mm to the 17 mm lightening holes (were 4.25
-and 4.625). `tools/audit_dxf.py` flags these webs as under the 6.35 mm sheet thickness, as it already flagged the r14b 4.25 mm webs: ask SendCutSend
-to confirm before ordering. Front flange: M4 dock holes moved to 14.0 mm above the blade back, 2.06 mm wall to the 36 mm bore (0.99 mm if left at 12.5).
-Plunger bore: 8.0 mm, 12.6 mm below the slot floor including the 8.8 x 2.1 collar counterbore; bottom 3.97 mm or more from the stone face.
-Clash check (`check_clip.py`, hone pose, each chamber firing in turn): 0 clashes in all six. The jaw-screw/wedge pairs are exempt in that check, so the
+and 4.625). `tools/audit_dxf.py` flags them only because they are under the sheet thickness. SendCutSend's published limits for this sheet (5052 H32 .250 in,
+sku ALU-250, https://sendcutsend.com/materials/5052-aluminum/ laser cutting specs, read 27 Dec 2026) are hole to edge 0.075 in (1.91 mm) and bridge 0.095 in (2.41 mm),
+so both webs pass with 0.8 mm or more to spare; no vendor answer is needed. Front flange: M4 dock holes moved to 14.0 mm above the blade back, 2.06 mm wall to the 36 mm bore (0.99 mm if left at 12.5).
+Plunger bore (redone 27 Dec): 8.0 mm at u = -34, 19.0 mm below the slot floor including the 8.8 x 1.6 collar counterbore; bottom 4.4 mm or more from the
+stone plane, 2.7 mm or more of wedge under it (probed on the solids), 4.0 mm of wall to the neck relief behind.
+Clash check (`check_clip.py`, rerun 27 Dec: hone pose with each chamber firing in turn, then back, flatten, lift and swing -45 with chamber 0): 0 clashes in all ten poses. The jaw-screw/wedge pairs are exempt in that check, so the
 screw heads were checked against the neighbouring wedges separately (table: 1.46 mm at the 1 in chamber). The mesh check against the photo-matched
-H&S models (`hs_clip.py`) did not run: its model paths point at the original workstation.
+H&S models (`hs_clip.py` in the CAD repo) ran 27 Dec: hone with each chamber firing, then lift, inspect, back, flatten, micro and swing -45: 0 clashes over 0.5 mm^3 in
+12 poses, 332 to 691 part pairs each, none skipped. Control: chisels pushed 1.5 mm into the guides report 7 clashes. The models are matched to photos, not measured.
 
 Closed 22 Dec: r13 drilled 4.2 mm clearance holes right through the jaw on the push-screw axes, so a push screw would have entered the jaw; they are
 now 2.0 mm blind pockets and the screws are M4 x 10 (0 overlap screw/jaw/wedge in every chamber). Still open: `flat_guide.py` keeps its own dock-hole layout (x +-12 at
-12.5), which differs from the CAD kit (x +-15, now 14.0). The plunger's D1 / L3 letters are read from the table, not the drawing.
+12.5), which differs from the CAD kit (x +-15, now 14.0).
 """
 
 
