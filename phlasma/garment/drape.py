@@ -371,7 +371,7 @@ def drape(job, out, log, **opts):
         # free hinges, so a stiff collar otherwise hangs from the neckline instead of standing (23 Dec).
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
         flange = np.array([float(M["piece"].spec.get("stiff", 1.0)) > 1.0 for M in G["meshes"]])
-        H6 = seam_hinges(tris, pid, G["pairs"], flange)
+        H6 = seam_hinges(tris, pid, G["pairs"], flange, X)
         Gs = float(o.get("bend_seam_G") or o.get("bend_G_collar") or o["bend_G"])
         if len(H6):
             cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))

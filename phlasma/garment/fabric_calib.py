@@ -372,7 +372,7 @@ class QuadraticBending:
             wp.launch(k, cnt, [self.cl.x, self.cl.w, self.H, self.c, self.alpha, self.lam, start], device=self.cl.dev)
 
 
-def seam_hinges(tris, pid, pairs, flange):
+def seam_hinges(tris, pid, pairs, flange, X0=None, min_wing=2e-3):
     """Hinges across seams: for each boundary edge (a, b) of a `flange` piece (e.g. a collar) whose seam partners a2, b2
     form a boundary edge of one other piece, the stencil (a, b, wing of a's triangle, wing of that other triangle,
     a2, b2). a, b stand for the seamed edge (the seam ties a2, b2 to them). Returns an (m, 6) int array."""
@@ -397,7 +397,19 @@ def seam_hinges(tris, pid, pairs, flange):
                 if flange[pid[a2]] or pid[a2] != pid[b2] or e not in bnd:
                     continue
                 out.append((a, b, w1, bnd[e], a2, b2))
-    return np.array(out, int).reshape(-1, 6)
+    H = np.array(out, int).reshape(-1, 6)
+    if X0 is not None and len(H):
+        keep = []
+        for a, b, w1, w2, a2, b2 in H:
+            e, e2 = X0[b] - X0[a], X0[b2] - X0[a2]
+            if np.linalg.norm(e) < 1e-9 or np.linalg.norm(e2) < 1e-9:
+                keep.append(False)
+                continue
+            e, e2 = e / np.linalg.norm(e), e2 / np.linalg.norm(e2)
+            r1, r2 = X0[w1] - X0[a], X0[w2] - X0[a2]
+            keep.append(np.linalg.norm(r1 - e * (r1 @ e)) > min_wing and np.linalg.norm(r2 - e2 * (r2 @ e2)) > min_wing)
+        H = H[np.array(keep, bool)]
+    return H
 
 
 _SEAM_KERNEL = None
@@ -409,89 +421,98 @@ def _seam_kernel():
         import warp as wp
 
         @wp.kernel
-        def k_seam_q(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), H: wp.array(dtype=wp.vec4i),
-                     c: wp.array(dtype=wp.vec4), K0: wp.array(dtype=wp.vec3), alpha: wp.array(dtype=float),
-                     lam: wp.array(dtype=wp.vec3), start: int):
+        def k_seam_angle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), H: wp.array(dtype=wp.vec4i),
+                         phi0: wp.array(dtype=float), alpha: wp.array(dtype=float), lam: wp.array(dtype=float),
+                         start: int):
             k = wp.tid() + start
             i0 = H[k][0]
             i1 = H[k][1]
             i2 = H[k][2]
             i3 = H[k][3]
-            cc = c[k]
-            C = cc[0] * x[i0] + cc[1] * x[i1] + cc[2] * x[i2] + cc[3] * x[i3] - K0[k]
-            den = (w[i0] * cc[0] * cc[0] + w[i1] * cc[1] * cc[1] + w[i2] * cc[2] * cc[2] + w[i3] * cc[3] * cc[3]
+            e = x[i1] - x[i0]
+            le = wp.length(e)
+            if le < 1.0e-9:
+                return
+            eh = e / le
+            d2 = x[i2] - x[i0]
+            d3 = x[i3] - x[i0]
+            t2 = wp.dot(d2, eh) / le
+            t3 = wp.dot(d3, eh) / le
+            r2 = d2 - eh * wp.dot(d2, eh)
+            r3 = d3 - eh * wp.dot(d3, eh)
+            l2 = wp.dot(r2, r2)
+            l3 = wp.dot(r3, r3)
+            if l2 < 1.0e-14 or l3 < 1.0e-14:
+                return
+            phi = wp.atan2(wp.dot(wp.cross(r2, r3), eh), wp.dot(r2, r3))
+            C = phi - phi0[k]
+            if C > 3.14159265:
+                C = C - 6.2831853
+            if C < -3.14159265:
+                C = C + 6.2831853
+            g3 = wp.cross(eh, r3) / l3
+            g2 = -wp.cross(eh, r2) / l2
+            g1 = -(t2 * g2 + t3 * g3)
+            g0 = (t2 - 1.0) * g2 + (t3 - 1.0) * g3
+            den = (w[i0] * wp.dot(g0, g0) + w[i1] * wp.dot(g1, g1) + w[i2] * wp.dot(g2, g2) + w[i3] * wp.dot(g3, g3)
                    + alpha[k])
             if den <= 0.0:
                 return
             dl = (-C - alpha[k] * lam[k]) / den
             lam[k] = lam[k] + dl
-            x[i0] = x[i0] + dl * (w[i0] * cc[0])
-            x[i1] = x[i1] + dl * (w[i1] * cc[1])
-            x[i2] = x[i2] + dl * (w[i2] * cc[2])
-            x[i3] = x[i3] + dl * (w[i3] * cc[3])
-        _SEAM_KERNEL = k_seam_q
+            x[i0] = x[i0] + dl * w[i0] * g0
+            x[i1] = x[i1] + dl * w[i1] * g1
+            x[i2] = x[i2] + dl * w[i2] * g2
+            x[i3] = x[i3] + dl * w[i3] * g3
+        _SEAM_KERNEL = k_seam_angle
     return _SEAM_KERNEL
 
 
 class SeamBending:
-    """Quadratic bending across a seam with a REST ANGLE (the junction of a stand collar and its neckline is held by the
-    seam allowance and stitching; plain seam ties are free hinges). Same energy as QuadraticBending, (G/2) k_hat
-    |K - K0|^2, but the rest vector K0 = sum c_i X0_i is taken from the starting (placed) positions X0 of the four
-    particles, with the flange-side wing turned about the seam edge by `dtheta_deg`. c and k_hat come from the flat
-    layout of the two triangles' own rest shapes (uv). K0 is a fixed world-frame vector, so this holds for a garment
-    whose neck region does not rotate (a mannequin that is posed only at the arms). G in N*m, already scaled for the
-    cloth (CLOTH_Q_SCALE) by the caller. The rest angle is ASSUMED from the placed pattern."""
+    """Bending across a seam with a REST ANGLE, as an XPBD dihedral-angle constraint C = phi - phi0 about the seam edge
+    (the junction of a stand collar and its neckline is held by the seam allowance and stitching; plain seam ties are
+    free hinges). phi is the signed angle between the two wings' projections perpendicular to the edge, so the constraint
+    is invariant to rigid motion of the garment (a first version used a fixed world-frame vector and did not follow the
+    posed shoulders). Energy (k/2)(phi - phi0)^2 with k = 3 G l^2 / (A0 + A1) from the flat layout of the two triangles'
+    own rest shapes (uv), G in N*m already scaled for the cloth (CLOTH_Q_SCALE) by the caller. phi0 is taken from the
+    starting (placed) positions X0 with the other side's edge brought onto (a, b), plus `dtheta_deg`. The rest angle is
+    ASSUMED from the placed pattern."""
 
     def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0):
         import warp as wp
         self.cl = cloth
         n = len(H6)
-        P = np.zeros((4 * n, 3))
-        K0 = np.zeros((n, 3))
-        c_all, kh_all = np.zeros((n, 4)), np.zeros(n)
+        phi0 = np.zeros(n)
+        kk = np.zeros(n)
         self.rest_deg = []
         for q, (a, b, w1, w2, a2, b2) in enumerate(H6):
             l = float(np.linalg.norm(uv[b] - uv[a]))
-            d1a, d1b = np.linalg.norm(uv[w1] - uv[a]), np.linalg.norm(uv[w1] - uv[b])
-            d2a, d2b = np.linalg.norm(uv[w2] - uv[a2]), np.linalg.norm(uv[w2] - uv[b2])
-            x1 = (d1a ** 2 - d1b ** 2 + l ** 2) / (2 * l)
-            x2 = (d2a ** 2 - d2b ** 2 + l ** 2) / (2 * l)
-            P[4 * q:4 * q + 4] = [(0, 0, 0), (l, 0, 0), (x1, np.sqrt(max(d1a ** 2 - x1 ** 2, 1e-12)), 0),
-                                  (x2, -np.sqrt(max(d2a ** 2 - x2 ** 2, 1e-12)), 0)]
-            A, B, W1 = X0[a], X0[b], X0[w1].copy()
-            # the placed pattern has gaps at its seams, so bring the other side's edge onto (A, B) rigidly and keep only its angle
+            A0 = 0.5 * l * np.sqrt(max(np.linalg.norm(uv[w1] - uv[a]) ** 2 - ((np.linalg.norm(uv[w1] - uv[a]) ** 2 - np.linalg.norm(uv[w1] - uv[b]) ** 2 + l * l) / (2 * l)) ** 2, 1e-12))
+            A1 = 0.5 * l * np.sqrt(max(np.linalg.norm(uv[w2] - uv[a2]) ** 2 - ((np.linalg.norm(uv[w2] - uv[a2]) ** 2 - np.linalg.norm(uv[w2] - uv[b2]) ** 2 + l * l) / (2 * l)) ** 2, 1e-12))
+            kk[q] = 3.0 * G * l * l / (A0 + A1)
+            A, B, W1 = X0[a], X0[b], X0[w1]
             A2, B2 = X0[a2], X0[b2]
             e1, e2 = (B - A) / np.linalg.norm(B - A), (B2 - A2) / np.linalg.norm(B2 - A2)
             v, cs = np.cross(e2, e1), float(e2 @ e1)
             vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
             Rm = np.eye(3) + vx + vx @ vx / (1 + cs) if cs > -0.999 else -np.eye(3)
             W2 = A + Rm @ (X0[w2] - A2)
-            # dihedral between the two wings about the edge, for reporting
-            ea = e1
-            n1, n2 = W1 - A, W2 - A
-            n1, n2 = n1 - ea * (n1 @ ea), n2 - ea * (n2 @ ea)
-            self.rest_deg.append(float(np.degrees(np.arccos(np.clip(n1 @ n2 / (np.linalg.norm(n1) * np.linalg.norm(n2) + 1e-12), -1, 1)))))
-            if dtheta_deg:
-                k = (B - A) / np.linalg.norm(B - A)
-                th = np.radians(dtheta_deg)
-                r = W1 - A
-                W1 = A + r * np.cos(th) + np.cross(k, r) * np.sin(th) + k * (k @ r) * (1 - np.cos(th))
-            Hq = np.array([[0, 1, 2, 3]])
-            cq, khq = quadratic_bending(P[4 * q:4 * q + 4], Hq)
-            K0[q] = cq[0, 0] * A + cq[0, 1] * B + cq[0, 2] * W1 + cq[0, 3] * W2
-            c_all[q], kh_all[q] = cq[0], khq[0]
+            r2, r3 = W1 - A, W2 - A
+            r2, r3 = r2 - e1 * (r2 @ e1), r3 - e1 * (r3 @ e1)
+            ph = float(np.arctan2(np.cross(r2, r3) @ e1, r2 @ r3))
+            self.rest_deg.append(abs(np.degrees(ph)))
+            phi0[q] = ph + np.radians(dtheta_deg)
         Hs = H6[:, :4]
         col = _colour_stencils(Hs, len(uv))
         o = np.argsort(col, kind="stable")
-        Hs, c_all, kh_all, K0, col = Hs[o], c_all[o], kh_all[o], K0[o], col[o]
+        Hs, phi0, kk, col = Hs[o], phi0[o], kk[o], col[o]
         self.ranges = [(int(np.nonzero(col == q)[0][0]), int((col == q).sum())) for q in range(col.max() + 1)]
         dev = cloth.dev
         self.H = wp.array(Hs.astype(np.int32), dtype=wp.vec4i, device=dev)
-        self.c = wp.array(c_all.astype(np.float32), dtype=wp.vec4, device=dev)
-        self.K0 = wp.array(K0.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.alpha0 = (1.0 / (float(G) * kh_all)).astype(np.float64)
+        self.phi0 = wp.array(phi0.astype(np.float32), dtype=float, device=dev)
+        self.alpha0 = 1.0 / kk
         self.alpha = wp.zeros(n, dtype=float, device=dev)
-        self.lam = wp.zeros(n, dtype=wp.vec3, device=dev)
+        self.lam = wp.zeros(n, dtype=float, device=dev)
         self._dt = None
         self.n = n
 
@@ -505,7 +526,7 @@ class SeamBending:
         import warp as wp
         k = _seam_kernel()
         for start, cnt in self.ranges:
-            wp.launch(k, cnt, [self.cl.x, self.cl.w, self.H, self.c, self.K0, self.alpha, self.lam, start],
+            wp.launch(k, cnt, [self.cl.x, self.cl.w, self.H, self.phi0, self.alpha, self.lam, start],
                       device=self.cl.dev)
 
 
