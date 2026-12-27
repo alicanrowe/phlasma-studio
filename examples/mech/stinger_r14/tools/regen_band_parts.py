@@ -95,8 +95,8 @@ def patch(src_text, dims, spec):
          f"_xh = w / 2 + jw + 0.2 - {JAW_POCKET} + {SCREW_SHANK}           # M4 x {SCREW_SHANK:g} on the floor of the {JAW_POCKET:g} mm jaw pocket at the design width; head {SCREW_SHANK:g} - {JAW_POCKET:g} - ROOM - {SCREW_SEAT} off its seat = inward travel\n"
          f"    screws = Compound([lcyl_x(2.0, uu, -t / 2, w / 2 + jw + 0.2 - {JAW_POCKET}, _xh) + lcyl_x(3.5, uu, -t / 2, _xh, _xh + 2.8)\n"
          "                       - lcyl_x(1.3, uu, -t / 2, _xh + 1.0, _xh + 3.0) for uu in (-12, -32)])")
-    csub("dock = Compound([lcyl_u(2.0, sx * 15, 12.5, -75 + 0.0, -6) + lcyl_u(4.0, sx * 15, 12.5, -6, -2.5) - lcyl_u(1.5, sx * 15, 12.5, -4, -2) for sx in (-1, 1)])",
-         f"dock = Compound([lcyl_u(2.0, sx * 15, {DOCK_V}, -75 + 0.0, -6) + lcyl_u(4.0, sx * 15, {DOCK_V}, -6, -2.5) - lcyl_u(1.5, sx * 15, {DOCK_V}, -4, -2) for sx in (-1, 1)])")
+    csub("dock = Compound([lcyl_u(1.65, sx * 15, 12.5, -75 + 0.0, U_FL1) + lcyl_u(2.0, sx * 15, 12.5, U_FL1, -6) + lcyl_u(4.0, sx * 15, 12.5, -6, -2.5) - lcyl_u(1.5, sx * 15, 12.5, -4, -2) for sx in (-1, 1)])",
+         f"dock = Compound([lcyl_u(1.65, sx * 15, {DOCK_V}, -75 + 0.0, U_FL1) + lcyl_u(2.0, sx * 15, {DOCK_V}, U_FL1, -6) + lcyl_u(4.0, sx * 15, {DOCK_V}, -6, -2.5) - lcyl_u(1.5, sx * 15, {DOCK_V}, -4, -2) for sx in (-1, 1)])")
     csub("tp = t + 0.75", "tp = chisel_dims(i)[\"t\"] + 0.75          # the modelled blade (kit guess), not the slot design thickness")
     csub("plunger = cyl(3.0, (0, C(-20), -tp), (0, C(-20), -tp - 9.95)) + cyl(2.2, (0, C(-20), -tp - 9.95), (0, C(-20), -tp - 11.95))",
          f"ztop = min(-tp, zc + {PL['L1']} + {PL['H']}); rp = {PL['D1'] / 2}          # {PL['part']}: round-nosed pin, collar, sleeve\n"
@@ -104,8 +104,8 @@ def patch(src_text, dims, spec):
          f" + cyl({PL['D'] / 2 - 0.01}, (0, C({PLUNGER_U}), zc), (0, C({PLUNGER_U}), zc - {PL['L'] - PL['L1']:.2f}))")
     csub("body -= lcyl_x(2.8, uu, -t / 2, w / 2 + jw + 0.25, w / 2 + jw + 6.4)", f"body -= lcyl_x(2.8, uu, -t / 2, X0, X0 + {INSERT_DEPTH})")
     t = t[:a] + cart + t[b:]
-    sub("fl -= Compound([about_drum(lcyl_u(2.05, sx * 15, 12.5, U_FL0 - 1, U_FL1 + 1), 60 * k)",
-        f"fl -= Compound([about_drum(lcyl_u(2.05, sx * 15, {DOCK_V}, U_FL0 - 1, U_FL1 + 1), 60 * k)")
+    sub("fl -= Compound([about_drum(lcyl_u(1.65, sx * 15, 12.5, U_FL0 - 1, U_FL1 + 1), 60 * k)",
+        f"fl -= Compound([about_drum(lcyl_u(1.65, sx * 15, {DOCK_V}, U_FL0 - 1, U_FL1 + 1), 60 * k)")
     return t
 
 
@@ -167,6 +167,9 @@ def main(argv):
     for n in ("drum front flange", "drum rear plate"):
         export_step(dd[n], str(out / "cnc" / f"{n.replace(' ', '_')}.step")); rep["step"][n] = round(dd[n].volume, 1)
     rep["step"]["drum core (not written: does not carry the chamber bores)"] = round(dd["drum core"].volume, 1)
+    world = {q.name: q.shape for q in S.build("hone", 0) if q.name in ("geneva driver hub", "tower top plate")}      # 27 Dec: tap-size holes; the top plate's six M4 holes were missing
+    for n, q in world.items():
+        export_step(q, str(out / "cnc" / f"{n.replace(' ', '_')}.step")); rep["step"][n] = round(q.volume, 1)
     for k in range(6):
         export_step(ch[f"moving jaw {k}"], str(out / "cnc" / f"moving_jaw_{k}.step")); rep["step"][f"moving jaw {k}"] = round(ch[f"moving jaw {k}"].volume, 1)
         export_stl(ch[f"guide wedge {k}"], str(out / "print" / f"guide_wedge_{k}.stl"), tolerance=0.05); rep["stl"][f"guide wedge {k}"] = round(ch[f"guide wedge {k}"].volume, 1)
@@ -176,7 +179,7 @@ def main(argv):
     ns = {}
     exec(compile(code, str(work / "drawings.py"), "exec"), ns)
     (out / "drawings").mkdir(exist_ok=True)
-    for n in ["drum_front_flange", "drum_rear_plate"] + [f"moving_jaw_{k}" for k in range(6)]:
+    for n in ["drum_front_flange", "drum_rear_plate", "geneva_driver_hub", "tower_top_plate", "reducer_flange_plate"] + [f"moving_jaw_{k}" for k in range(6)]:
         ns["draw"](str(out / "cnc" / f"{n}.step"), str(out / "drawings" / f"{n}.svg"))
     json.dump(rep, open(work / "regen_band_parts.json", "w"), indent=1)
     print(json.dumps(rep, indent=1))
