@@ -1,0 +1,93 @@
+{
+ "name": "k_pour_fill",
+ "_note": "Feed plan of the K rev d mold on the real cavity (27 Dec 2026). Worst mix of the sourced band in k_pour_flow.json: slump flow 550 mm, fastest slump-flow loss, density 2283 kg/m3, A_thix 2.9 Pa/s. The walked arcs leave out 18 degrees each side of the x axis, where the 38 mm hold-down bridge HD1 crosses the mouth. min_margin 1.2 and max_sealed_cm3 1.0 are MY CHOICE. Report: reports/k_pour_plan.md. Simulation only, nothing poured.",
+ "mold_job": "k_mold_revd.job.json",
+ "mold": "REPLACED_BY_build_rev_d",
+ "res": 2.0,
+ "floor_z": -400,
+ "feeds": [
+  {
+   "name": "first 4 L at 225 deg, then walk",
+   "first": {
+    "litres": 4.0,
+    "arcs": [
+     [
+      210,
+      240
+     ]
+    ]
+   },
+   "arcs": [
+    [
+     18,
+     162
+    ],
+    [
+     198,
+     342
+    ]
+   ]
+  },
+  {
+   "name": "walk from the start",
+   "arcs": [
+    [
+     18,
+     162
+    ],
+    [
+     198,
+     342
+    ]
+   ]
+  },
+  {
+   "name": "first 4 L at 225 deg, then 6 stations",
+   "first": {
+    "litres": 4.0,
+    "arcs": [
+     [
+      210,
+      240
+     ]
+    ]
+   },
+   "stations": 6,
+   "start_deg": 30
+  }
+ ],
+ "mix": {
+  "slump_flow_mm": 550,
+  "slump_flow_loss_mm": {
+   "0": [
+    0,
+    0,
+    0
+   ],
+   "20": [
+    30,
+    40,
+    70
+   ],
+   "40": [
+    60,
+    90,
+    230
+   ]
+  },
+  "sf_floor_mm": 500,
+  "end_of_pour_min": [
+   7,
+   10,
+   14
+  ],
+  "density_kg_m3": 2283,
+  "athix_pa_s": 2.9
+ },
+ "chosen": {
+  "feed": "first 4 L at 225 deg, then walk",
+  "end_of_pour_min": 10
+ },
+ "min_margin": 1.2,
+ "max_sealed_cm3": 1.0
+}

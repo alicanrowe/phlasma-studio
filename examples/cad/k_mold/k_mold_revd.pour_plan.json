@@ -1,7 +1,7 @@
 {
  "name": "k_mold_revd_pour_plan",
- "_note": "cavity volume and fill height are from the rev d mold check (cast_l_below_rim 18.24 L, fill_level 489 mm). mix_pot_life_min 10 is DERIVED (21 Dec 2026, examples/cad/k_mold/reports/k_pour_band.md): it is the time from the end of mixing by which the pour must be FINISHED so that the worst mix in the sourced band (EN 206 SF1 550 mm, fastest slump-flow loss in Ghodousian et al. 2024 Table 4) still fills the rim; it is a fill window, not a set time. The earlier 20 min stand-in (attributed to a GRCA 2008 congress paper) was not found in the GRCA 2008 'Self-compacting premix' paper re-read on 21 Dec 2026 and is dropped. ASSUMED (no source): pour rate 3 L/min, vent diameters, cure temperature 20 C. demold_after_h 18: Trinic GFRC SCC TDS (29 Sep 2021) says ready to demold the next day; the 16 h at 62 F rule is in pour_plan.py. Density band 2030 to 2283 kg/m3 (see k_pour_flow.json band); at the top of it the rev d mold check fails KB3 deflection (1.97 mm vs 1.9 at 2260). Simulation only, nothing poured.",
- "cavity_volume_l": 18.24,
+ "_note": "27 Dec 2026: follow reports/k_pour_plan.md. 18.79 L = 18.24 below the rim + 0.55 in the collar up to the 489 mm fill (pour_fill.py). mix_pot_life_min 10 is DERIVED (21 Dec 2026, examples/cad/k_mold/reports/k_pour_band.md): it is the time from the end of mixing by which the pour must be FINISHED so that the worst mix in the sourced band (EN 206 SF1 550 mm, fastest slump-flow loss in Ghodousian et al. 2024 Table 4) still fills the rim; it is a fill window, not a set time. The earlier 20 min stand-in (attributed to a GRCA 2008 congress paper) was not found in the GRCA 2008 'Self-compacting premix' paper re-read on 21 Dec 2026 and is dropped. ASSUMED (no source): pour rate 3 L/min, vent diameters, cure temperature 20 C. demold_after_h 18: Trinic GFRC SCC TDS (29 Sep 2021) says ready to demold the next day; the 16 h at 62 F rule is in pour_plan.py. Density is the top of the sourced band; the bolted rev d mold passes there. Simulation only, nothing poured.",
+ "cavity_volume_l": 18.79,
  "fill_height_mm": 489,
  "pour_rate_l_min": 3.0,
  "mix_pot_life_min": 10,
@@ -10,5 +10,7 @@
   20
  ],
  "cure_temperature_c": 20,
- "demold_after_h": 18
+ "demold_after_h": 18,
+ "density_kg_m3": 2283,
+ "_feed": "first 4 L over the D2/D3 seam (225 deg), then walk the stream round the mouth, stop at z 489; no stop longer than 10 s"
 }

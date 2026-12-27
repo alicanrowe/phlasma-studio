@@ -1,5 +1,7 @@
 # K pour across the sourced band (21 Dec 2026)
 
+> **27 Dec 2026:** the plan to follow is [k_pour_plan.md](k_pour_plan.md). The mix band below still stands. The fill margins and the 24-point plan below used an unrolled 1,960 mm ring; the real mouth ring is about 620 mm round.
+
 This is a simulation only. Nothing was poured or measured. The run is `PYTHONPATH=. python3 -m phlasma --out OUT cad pour_flow examples/cad/k_mold/k_pour_flow.json`. It writes `OUT/pour_band.json`. The model is `band_sweep` in `phlasma/cad/rheology.py`. It is a static Bingham bound that leaves out the running pour and vibration.
 
 Each number below carries one of three labels:
