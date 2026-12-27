@@ -6,7 +6,7 @@
   "cg_z": 341.132,
   "rg_mm": 80.0,
   "pitch": 1.61,
-  "zcar": 1.73
+  "zcar": 1.75
  },
  {
   "name": "r14 as published, rg 108 from centroids",
@@ -15,7 +15,7 @@
   "cg_z": 341.132,
   "rg_mm": 108.0,
   "pitch": 1.6,
-  "zcar": 1.73
+  "zcar": 1.75
  },
  {
   "name": "r14b steel core, lightened plates (CAD)",
@@ -24,6 +24,15 @@
   "cg_z": 334.74,
   "rg_mm": 108.6,
   "pitch": 2.13,
-  "zcar": 1.66
+  "zcar": 1.75
+ },
+ {
+  "name": "r14b, 27 Dec plates with whole side rails (CAD)",
+  "mass_kg": 16.16,
+  "cg_y": -154.36,
+  "cg_z": 335.35,
+  "rg_mm": 108.9,
+  "pitch": 2.05,
+  "zcar": 1.75
  }
 ]

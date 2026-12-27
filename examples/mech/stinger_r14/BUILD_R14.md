@@ -7,7 +7,7 @@ No calipers (21 Dec): `chisel_params.json` holds sourced bands and `chisel_band_
 File numbering: a chisel's guide face is `guide_face_<i>` where i = 0 for 1/4 in up to 5 for 1 in, but its guide wedge and moving jaw are `<k>` = 5 - i (chamber 0 holds the 1 in chisel). So the 1/2 in chisel uses `guide_face_2`, `guide_wedge_3`, `moving_jaw_3`.
 
 ## r14 changes to the r13 steps
-1. **Plates (r13 step 1).** Spot and drill the plates first with the xTool acrylic jigs and `drill_table.csv` (88 holes). Use a drill press for the Geneva parts and the M5 taps.
+1. **Plates (r13 step 1).** Spot and drill the 22 positions in `drill_table.csv` first, with the six xTool acrylic jigs. The other small holes come laser cut (27 Dec). On a drill press: tap M5 in the 4.2 mm holes, which are the four trunnion holes in each cradle cheek and the four carrier holes in the cradle rear plate (moved 27 Dec, so ignore older positions). Counterbores in the flattening carrier and yoke beam follow their laser-cut 5.5 mm holes; the bridge beam ones follow the drilled 3.4 mm holes.
 2. **Guide wedges.** Print the wedge, bond the lasered stainless face to it (CA glue or epoxy), then fit.
 3. **Drawers.** Acrylic water and sump drawers from `laser/`, solvent-weld the butt joints.
 4. **Controller box.** The lid has no slots and a drip skirt; the vents are on the rear wall under the printed hood. Mount the box with the vents facing away from the stones. Fit the e-stop in the lid hole (22 mm), glands in the two M16 holes on the right wall. Wiring: put the Pi 5 buck **ahead of the e-stop contactor** so a stop does not reboot the Pi (`POWER_BUDGET.md`).
