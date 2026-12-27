@@ -51,6 +51,20 @@ def test_r14b_design_fails_what_the_bands_exposed():
         assert k in failed, k
 
 
+def test_plunger_fits_its_bore():
+    """norelem 03077-08 datasheet drawing: L is the body with its collar L1, the pin stands H above the collar"""
+    _, spec = BAND.load()
+    d, g = spec["design"], spec["geometry"]
+    p = d["plunger_stroke_mm"]["sourced"]
+    recess = d["plunger_collar_recess_mm"]["value"]
+    assert d["plunger_bore_depth_mm"]["value"] >= p["L_mm"] - p["L1_mm"] + 0.3
+    assert math.isclose(d["plunger_counterbore_depth_mm"]["value"], recess + p["L1_mm"])
+    assert p["stroke_H_mm"] - recess >= d["plunger_stroke_mm"]["value"]          # the reach the band check uses
+    lo, hi = g["reference_face_u_mm"]["value"]
+    r = p["D2_mm"] / 2
+    assert lo <= g["plunger_u_mm"]["value"] - r and g["plunger_u_mm"]["value"] + r <= hi          # pushes under the reference face
+
+
 def test_back_parallel_fit_recovers_the_kink():
     rnd = random.Random(14)
     for true in (-0.31, 0.0, 0.12, 0.27):

@@ -76,14 +76,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -2.339,
+    "margin": -2.263,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 1.8,
      "thickness_shoulder_mm": 2.3,
      "blade_flat_length_mm": 102.0,
-     "gap_mm": 3.039
+     "gap_mm": 2.962
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 3.314,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 17.6,
+     "to_stone_plane_mm": 7.314
     },
     "note": ""
    },
@@ -208,14 +218,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -2.342,
+    "margin": -2.266,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 2.0,
      "thickness_shoulder_mm": 2.5,
      "blade_flat_length_mm": 103.1,
-     "gap_mm": 3.042
+     "gap_mm": 2.966
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 3.133,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 17.8,
+     "to_stone_plane_mm": 7.133
     },
     "note": ""
    },
@@ -340,14 +360,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -1.939,
+    "margin": -1.863,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 2.6,
      "thickness_shoulder_mm": 3.1,
      "blade_flat_length_mm": 102.0,
-     "gap_mm": 2.639
+     "gap_mm": 2.562
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 2.952,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 18.0,
+     "to_stone_plane_mm": 6.952
     },
     "note": ""
    },
@@ -472,14 +502,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -1.639,
+    "margin": -1.563,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 3.1,
      "thickness_shoulder_mm": 3.6,
      "blade_flat_length_mm": 102.2,
-     "gap_mm": 2.339
+     "gap_mm": 2.263
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 2.77,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 18.2,
+     "to_stone_plane_mm": 6.77
     },
     "note": ""
    },
@@ -604,14 +644,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -1.737,
+    "margin": -1.66,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 3.2,
      "thickness_shoulder_mm": 3.7,
      "blade_flat_length_mm": 101.3,
-     "gap_mm": 2.437
+     "gap_mm": 2.36
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 2.589,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 18.4,
+     "to_stone_plane_mm": 6.589
     },
     "note": ""
    },
@@ -736,14 +786,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": -1.934,
+    "margin": -1.857,
     "unit": "mm",
     "pass": false,
     "worst_corner": {
      "thickness_edge_mm": 3.2,
      "thickness_shoulder_mm": 3.7,
      "blade_flat_length_mm": 100.4,
-     "gap_mm": 2.634
+     "gap_mm": 2.557
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 2.408,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 18.6,
+     "to_stone_plane_mm": 6.408
     },
     "note": ""
    },
@@ -870,14 +930,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.861,
+    "margin": 1.937,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 1.8,
      "thickness_shoulder_mm": 2.3,
      "blade_flat_length_mm": 102.0,
-     "gap_mm": 3.839
+     "gap_mm": 3.763
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 2.213,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 24.9,
+     "to_stone_plane_mm": 6.213
     },
     "note": ""
    },
@@ -1002,14 +1072,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.758,
+    "margin": 1.834,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 2.0,
      "thickness_shoulder_mm": 2.5,
      "blade_flat_length_mm": 103.1,
-     "gap_mm": 3.942
+     "gap_mm": 3.866
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 1.941,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 25.2,
+     "to_stone_plane_mm": 5.941
     },
     "note": ""
    },
@@ -1134,14 +1214,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.561,
+    "margin": 1.638,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 2.6,
      "thickness_shoulder_mm": 3.1,
      "blade_flat_length_mm": 102.0,
-     "gap_mm": 4.139
+     "gap_mm": 4.062
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 1.216,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 26.0,
+     "to_stone_plane_mm": 5.216
     },
     "note": ""
    },
@@ -1266,14 +1356,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.261,
+    "margin": 1.337,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 3.1,
      "thickness_shoulder_mm": 3.6,
      "blade_flat_length_mm": 102.2,
-     "gap_mm": 4.439
+     "gap_mm": 4.363
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 0.491,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 26.8,
+     "to_stone_plane_mm": 4.491
     },
     "note": ""
    },
@@ -1398,14 +1498,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.263,
+    "margin": 1.34,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 3.2,
      "thickness_shoulder_mm": 3.7,
      "blade_flat_length_mm": 101.3,
-     "gap_mm": 4.437
+     "gap_mm": 4.36
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 0.401,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 26.9,
+     "to_stone_plane_mm": 4.401
     },
     "note": ""
    },
@@ -1530,14 +1640,24 @@
     "note": ""
    },
    "plunger reaches the thinnest blade": {
-    "margin": 1.266,
+    "margin": 1.343,
     "unit": "mm",
     "pass": true,
     "worst_corner": {
      "thickness_edge_mm": 3.2,
      "thickness_shoulder_mm": 3.7,
      "blade_flat_length_mm": 100.4,
-     "gap_mm": 4.434
+     "gap_mm": 4.357
+    },
+    "note": ""
+   },
+   "plunger bore clear of the stone": {
+    "margin": 0.401,
+    "unit": "mm",
+    "pass": true,
+    "worst_corner": {
+     "bore_bottom_below_back_mm": 26.9,
+     "to_stone_plane_mm": 4.401
     },
     "note": ""
    },
@@ -1600,8 +1720,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   },
   "0.375": {
@@ -1616,8 +1737,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   },
   "0.5": {
@@ -1632,8 +1754,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   },
   "0.625": {
@@ -1648,8 +1771,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   },
   "0.75": {
@@ -1664,8 +1788,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   },
   "1.0": {
@@ -1680,8 +1805,9 @@
     "slot_depth_clearance_mm": 0.5,
     "plunger_bore_d_mm": 8.0,
     "plunger_counterbore_d_mm": 8.8,
-    "plunger_counterbore_depth_mm": 2.1,
-    "plunger_bore_bottom_below_blade_mm": 13.1
+    "plunger_counterbore_depth_mm": 1.6,
+    "plunger_u_mm": -34.0,
+    "plunger_bore_bottom_below_blade_mm": 19.5
    }
   }
  }
