@@ -80,3 +80,49 @@ def test_back_parallel_fit_recovers_the_kink():
 def test_projection_error_sign():
     assert math.isclose(FW.projection_error(329.152 + 0.4226, 329.152, 25.0), 1.0, abs_tol=1e-3)
     assert FW.projection_error(329.152, 329.152, 25.0) == 0.0
+
+
+def test_jaw_inserts_fit_the_printed_wedges():
+    """The jaw screws' M4 heat-set inserts, on the wedge STLs that get printed. Published for a 4.0 mm M4 insert: 5.6 mm hole and 2.1 mm wall
+    (CNC Kitchen M4 Short); 5.6 mm hole and 2.4 mm wall (Bulten Heat-Lok M4), read 27 Dec 2026. Blind hole 1 mm deeper than the insert (PSM catalogue).
+    The jaw pushes the insert outwards, so a shoulder of plastic has to stay between the pocket and the counterbore."""
+    import json
+    np = __import__("pytest").importorskip("numpy")
+    chisels = json.load(open(os.path.join(EX, "chisel_params.json")))["chisels"]
+    room = json.load(open(os.path.join(EX, "chisel_band_spec.json")))["design"]["jaw_room_mm"]["value"]
+    rec = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    for k in range(6):
+        c = chisels[5 - k]          # chamber 0 holds the 1 in chisel
+        w, t = c["width_mm"]["band"][1], c["thickness_shoulder_mm"]["band"][1]
+        tri = np.fromfile(os.path.join(EX, "print", f"guide_wedge_{k}.stl"), dtype=rec, offset=84)["v"].astype(float)
+        a = math.radians(-60 * k)          # back to the firing chamber: turn about the drum axis (x 0, z 58)
+        x, z = tri[..., 0].copy(), tri[..., 2] - 58.0
+
+        def hits(verts, p, d):
+            e1, e2 = verts[:, 1] - verts[:, 0], verts[:, 2] - verts[:, 0]
+            h = np.cross(d, e2); det = (e1 * h).sum(1); ok = abs(det) > 1e-9; inv = 1 / np.where(ok, det, 1)
+            s = p - verts[:, 0]; u = (s * h).sum(1) * inv; q = np.cross(s, e1); v = (q @ d) * inv
+            s = (e2 * q).sum(1) * inv
+            return sorted({round(float(r), 2) for r in s[ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (s > 1e-6)]})
+
+        for sign in (1, -1):          # the sense of the chamber rotation is found, not assumed: the pocket must be where the design puts it
+            ca, sa = math.cos(sign * a), math.sin(sign * a)
+            verts = np.stack([ca * x - sa * z, tri[..., 1], sa * x + ca * z + 58.0], -1)
+            x0 = w / 2 + 10.2 + room
+            y0 = verts[..., 1].max()          # wedge front face, u = 0
+            r = hits(verts, np.array([x0 + 2.5, y0 - 12.0, -t / 2]), np.array([0.0, 0.013, 1.0]))
+            if r and abs(r[0] - 2.8) < 0.03:
+                break
+        else:
+            raise AssertionError(f"wedge {k}: no 5.6 mm insert pocket where the design puts it")
+        for u in (12.0, 32.0):
+            for depth in (0.5, 2.5, 4.5):
+                for deg in range(3, 360, 15):
+                    d = np.array([0.0, math.cos(math.radians(deg)), math.sin(math.radians(deg))])
+                    r = hits(verts, np.array([x0 + depth, y0 - u, -t / 2]), d)
+                    assert abs(r[0] - 2.8) < 0.05 and r[1] - r[0] >= 2.4, (k, u, depth, deg, r[:2])
+            for deg in range(3, 360, 30):
+                p = np.array([x0 + 1.0, y0 - u + 2.75 * math.cos(math.radians(deg)), -t / 2 + 2.75 * math.sin(math.radians(deg))])
+                r = hits(verts, p, np.array([1.0, 0.0, 0.0]))
+                assert len(r) > 1 and r[0] + 1.0 >= 4.0 + 1.0 - 0.02, (k, u, "pocket depth", r)
+                assert r[1] - r[0] >= 0.95, (k, u, "shoulder", r)
