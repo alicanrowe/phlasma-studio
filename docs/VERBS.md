@@ -26,6 +26,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `mech` | `verbs.py` | assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable. |
 | `mech_mates` | `verbs.py` | cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed |
 | `mold` | `mold.py` | ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts, |
+| `mold_fea` | `verbs.py` | phlasma cad mold_fea: voxel FEA of each mold piece on its real shape under the pour (stress, deflection), same limits as `mold`. Simulation only, nothing poured. |
 | `moldcheck` | `verbs.py` | concrete mold geometry + hold-down + shrinkage-grip check (pour path, leaks, air, draft, undercuts, push-off, bolts, bridge, rods; see moldcheck.py) |
 | `nx_check` | `verbs.py` | check any STEP file for NX hand-off without NX: Part 21 syntax and references, AP242, units, names, solids, tolerance, colours. |
 | `nx_export` | `verbs.py` | STEP AP242 assembly for Siemens NX (and any AP242 reader), written and then checked without NX. |
@@ -34,6 +35,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `optimize2` | `verbs.py` | `phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop", |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
+| `pour_fill` | `verbs.py` | phlasma cad pour_fill: shortest-path (eikonal) Bingham fill of the real mold cavity for each feed plan, with sealed-air and pause checks. Simulation only, nothing poured. |
 | `pour_flow` | `verbs.py` | phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured. |
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
 | `pressure_vessel` | `pressure_vessel.py` | Requirements in, a verified pressure tube with two bolted flat end caps out. |

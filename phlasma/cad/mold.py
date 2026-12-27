@@ -197,7 +197,7 @@ def check_panels(job, parts, log):
     for name, m in parts.items():
         if not re.match(job.get("skin_parts", r"^K?[A-D]\d$"), name):
             continue
-        pts, tt, area = skin_samples(m, axis=job.get("skin_axis"), radial_min=job.get("skin_radial_min", 0.5), z_max=job.get("skin_z_max"))
+        pts, tt, area = skin_samples(m, n=int(job.get("skin_samples", 2500)), axis=job.get("skin_axis"), radial_min=job.get("skin_radial_min", 0.5), z_max=job.get("skin_z_max"))
         t = float(np.percentile(tt[tt < 12.0], 10)) if (tt < 12.0).any() else float(np.percentile(tt, 10))   # skin, not flange depth
         t_skin = t
         patches = thin_patches(pts, tt, area, job.get("skin_nominal_mm") or (float(np.median(tt[tt < 12.0])) if (tt < 12.0).any() else t),
@@ -351,11 +351,18 @@ def mold(job, out, log, **opts):
     """ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts,
     hold-down, shrink grip) plus the physics sheet here (panel stress and deflection with the fix per failing panel, hydration
     heat, bolt stack and clamp fit, arm reach if the job lists apertures, fibre vs gap). Same job, one run folder, one report.
+    With "fea": {...} in the job, a panel that fails the flat-plate screen is solved on its real shape (mold_fea.py) and that result decides.
     job: {"mold": dir of STLs, "fill_level": mm, "wall": mm, "apertures": [[x,y,z],..] (optional), ...}; "geometry": false skips moldcheck.
     `phlasma cad moldcheck` is kept as an alias for the geometry half."""
     import json
     parts = load_parts(job)
-    checks = {"panel": check_panels(job, parts, log), "heat": check_heat(job, log), "fasteners": check_fasteners(job, parts, log)}
+    panel = check_panels(job, parts, log)
+    if job.get("fea") and panel["failing"]:       # the rectangle screen failed: solve those pieces on their real shape, against the same limits
+        from . import mold_fea as FE
+        rows = FE.run_parts(job, panel["failing"])
+        still = FE.judge(rows, job)
+        panel.update({"failing_plate_screen": panel["failing"], "fea": rows, "failing": still, "pass": not still})
+    checks = {"panel": panel, "heat": check_heat(job, log), "fasteners": check_fasteners(job, parts, log)}
     if job.get("apertures"):
         checks["reach"] = check_reach(job, parts, log)
     checks["fibre"] = check_fibre(job, log)

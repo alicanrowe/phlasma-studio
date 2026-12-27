@@ -83,3 +83,9 @@ These were not used for any number in this module:
 - RILEM TC 266-MRP SOTA chapter 6 (empirical tests)
 - "Identifying Bingham parameters from the video of mini-slump flow" (Mater. Struct. 2026). This is the modern route to viscosity from a phone video, and it is worth reading next.
 - Hu & de Larrard (vibrated concrete yield stress roughly halved), seen only as a quote in a 2024 Constr. Build. Mater. CFD-DEM paper (S0950061824010493, paywalled). This is the only lead found for the size of the vibration effect.
+
+## K pour on the real cavity, 27 Dec 2026
+
+`cad pour_fill` replaces the unrolled ring with the shortest flow path through the voxelised cavity (Dijkstra on |grad T| = 2/w), and adds a sealed-air check. Closed-form cases in `tests/test_pour_fill.py`: a flat slot matches the plug formula within 2 %, the yield capacity of a slot within 3 %, an evenly fed disc floor seals its middle and a one-sided feed does not. The K result and plan are in `examples/cad/k_mold/reports/k_pour_plan.md`.
+
+`cad mold_fea` (voxel bricks with incompatible modes) gives 0.0762 mm for a clamped 100 x 100 x 5 mm plate against Roark's 0.0736 mm (thin plate, no shear).

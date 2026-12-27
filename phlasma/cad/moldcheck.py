@@ -10,6 +10,9 @@ Physics (closed form, each cited):
                     vibrated, so the fluid assumption is the safe one). Sums to the push-off along every part's pull and the core uplift.
   shell_plate       a mold wall between bolts, as a rectangular plate with fixed edges under uniform pressure (Roark's Formulas
                     for Stress and Strain 8th ed., Table 11.4 case 8a, long-side coefficients), max deflection and stress.
+  bolts_missing     the bolts counted for a piece are not drilled in its STL (through holes from the Euler characteristic).
+  bracing           job "braced_groups": ["core"]: a piece of that group is held by the neighbours the pressure pushes it into, so it needs no
+                    bolts if the contact bearing stress x safety stays under braced_bearing_mpa. Without the key every piece needs bolts.
   bolt_pullout      the pieces' push-off against the 1/4-20 joints (printed-thread pull-out strength is an input, to be
                     calibrated by one pull test).
   holddown          2x bridge bending (simple beam, centre load), rod tension on the tensile stress area (ASME B1.1), washer bearing
@@ -22,7 +25,7 @@ Physics (closed form, each cited):
 
 job: {"mold": "folder of STL" , "units": "mm", "up": "z", "wall": 19.0, "pour": [x, y, z], "fill_level": z, "rim": z,
       "density": 2100, "min_draft": 1.0, "groups": {"core": "^K[A-D]\\\\d"}, "parts": {regex: {"role", "pull"}},
-      "physics": {see DEFAULTS}, "res": 3.0}
+      "physics": {see DEFAULTS}, "res": 3.0, "braced_groups"?: ["core"], "count_holes"?: true}
 """
 import math
 import os
@@ -40,6 +43,7 @@ DEFAULTS = {
     "thread_pullout_n": 450.0,      # one 1/4-20 bolt in a printed boss, to calibrate with one pull test
     "bolts_per_piece": {"shell": 3, "core": 2, "base": 6},
     "safety": 2.0,
+    "braced_bearing_mpa": 10.0,     # MY CHOICE: the panel stress limit of mold.py, a fifth of the PETG flexural strength
     "gfrc_E_mpa": 10000.0,          # young concrete, 1 day
     "shrink_strain": 0.0005,        # 0.05 % in the first days (PCI MNL-128 lower end)
     "restraint": 0.3,               # fraction of the free shrinkage the mold prevents
@@ -100,7 +104,37 @@ def _largest_enclosed(thin, outside):
     return lab == sz.argmax()
 
 
-def analyse(job, log=lambda *a, **k: None):
+def bolt_holes(mesh):
+    """through holes in a closed solid, from the Euler characteristic (each hole adds one to the genus)."""
+    return int(round(mesh.body_count - mesh.euler_number / 2.0))
+
+
+def bracing(mesh, force, others, gap=0.4, n=6000):
+    """how a piece is held against a net force by the pieces it is pushed INTO: contact area facing the force (mm2, projected on it) and the mean
+    bearing stress (MPa). others: the neighbouring meshes. Contact = surface samples within gap mm of a neighbour whose face looks back at it."""
+    import trimesh
+    F = float(np.linalg.norm(force))
+    if F < 1e-6 or not others:
+        return {"area_mm2": 0.0, "bearing_mpa": float("inf")}
+    pts, fi = trimesh.sample.sample_surface(mesh, n, seed=5)
+    nrm = mesh.face_normals[fi]
+    cosf = nrm @ (np.asarray(force, float) / F)
+    k = cosf > 0.3                                           # MY CHOICE: faces within about 70 degrees of the push
+    pts, nrm, cosf = pts[k], nrm[k], cosf[k]
+    hit = np.zeros(len(pts), bool)
+    for m in others:
+        near = np.all((pts > m.bounds[0] - 1) & (pts < m.bounds[1] + 1), 1) & ~hit
+        if near.any():
+            i = np.nonzero(near)[0]
+            _, d, tri = trimesh.proximity.closest_point(m, pts[i])
+            hit[i] = (d < gap) & ((nrm[i] * m.face_normals[tri]).sum(1) < -0.9)
+    area = float(cosf[hit].sum()) * float(mesh.area) / n
+    return {"area_mm2": round(area), "bearing_mpa": F / area if area > 0 else float("inf")}
+
+
+def analyse(job, log=lambda *a, **k: None, keep=None):
+    """keep: an optional dict that receives the voxel fill (cast, solid, grid, izh) for pour_fill.py, and
+    stops there (no draft, thickness or force work)."""
     from scipy import ndimage
     from .assemble import _voxel as vx
     P = _deep(DEFAULTS, job.get("physics"))
@@ -180,6 +214,9 @@ def analyse(job, log=lambda *a, **k: None):
                 if un.sum() * res ** 3 > 2000:
                     flag("unfilled", "cavity", f"{un.sum() * res ** 3 / 1000:.0f} cm3 of wall cavity the pour does not reach")
     cast = fill if fill is not None else cavity
+    if keep is not None:
+        keep.update({"cast": cast, "solid": solid, "grid": grid, "izh": izh, "poured": fill is not None})
+        return rep
     izr = int(np.floor((rim - grid.lo[2]) / res - 0.5)) if rim is not None else nz
     rep["cast_l_below_rim"] = round(float(cast[:izr + 1].sum()) * res ** 3 / 1e6, 2)
     rep["cast_kg"] = round(rep["cast_l_below_rim"] * rho / 1000, 1)
@@ -287,15 +324,25 @@ def analyse(job, log=lambda *a, **k: None):
         for pat, cnt in (P.get("bolts_per_part") or {}).items():       # per-part override, e.g. {"^K[BC][23]$": 3}: the bolts really drilled
             if re.search(pat, n):
                 nb = int(cnt)
+        holes = bolt_holes(parts[n])
+        v["bolt_holes"] = holes
+        grp = next((g for g in job.get("braced_groups", []) if re.search(groups[g], n)), None)
+        if grp:
+            br = bracing(parts[n], v["force_n"], [parts[q] for q in mold_names if q != n])
+            v["braced"] = {k: round(float(x), 3) for k, x in br.items()}
+            if br["bearing_mpa"] * safety <= P["braced_bearing_mpa"]:
+                nb = 0
+        if job.get("count_holes", False) and holes < nb and v.get("push_off_n", 0) > 0:
+            flag("bolts_missing", n, f"{nb} bolts counted, {holes} holes in the STL")
         cap = nb * P["thread_pullout_n"]
         v["bolt_capacity_n"] = cap
-        v["bolt_margin"] = round(cap / max(v.get("push_off_n", 0), 1e-6), 2)
+        v["bolt_margin"] = round(cap / max(v.get("push_off_n", 0), 1e-6), 2) if nb else None      # None: braced, no bolts needed
         plate_rows[n] = pl
         if pl["stress_mpa"] * safety > P["print_flex_mpa"]:
             flag("shell_stress", n, f"mold wall {v['mean_wall_mm']} mm: plate stress {pl['stress_mpa']:.1f} MPa x{safety} over {P['print_flex_mpa']} MPa")
         if pl["deflection_mm"] > 0.5:
             flag("shell_deflection", n, f"mold wall bows {pl['deflection_mm']:.2f} mm under pour: the wall of the pot goes out of thickness")
-        if v.get("push_off_n", 0) * safety > cap:
+        if v.get("push_off_n", 0) * safety > cap and not (grp and nb == 0):
             need = math.ceil(v["push_off_n"] * safety / P["thread_pullout_n"])
             flag("bolt_pullout", n, f"push-off {v['push_off_n']:.0f} N x{safety} over {nb} bolts ({cap:.0f} N); needs {need} bolts or clamps + clay", need_bolts=need)
     # 2. hold-down
@@ -351,7 +398,7 @@ def run(job, out, log, **opts):
     path = os.path.join(out, "mold_report.json")
     with open(path, "w") as f:
         json.dump(rep, f, indent=1, default=float)
-    blocking = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout",
+    blocking = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout", "bolts_missing",
                 "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack"}
     bad = [f for f in rep["flags"] if f["kind"] in blocking]
     return {"outputs": {"report": path},

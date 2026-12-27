@@ -12,7 +12,7 @@
  ],
  "fill_level": 489,
  "rim": 457.2,
- "density": 2100,
+ "density": 2283,
  "min_draft": 1.0,
  "groups": {
   "core": "^K[A-D]\\d",
@@ -62,9 +62,6 @@
    "od_mm": 76.0,
    "id_mm": 9.9,
    "fc_perp_mpa": 2.93
-  },
-  "bolts_per_part": {
-   "^(KA2|KA5|KB2|KB3|KC3|KC4)_": 3
   }
  },
  "skin_axis": [
@@ -81,5 +78,17 @@
   "pitch_mm": 1.27,
   "threads_past": 2
  },
- "skin_nominal_mm": 6.35
+ "skin_nominal_mm": 6.35,
+ "_density": "top of the sourced band in k_pour_flow.json (Trinic SCC premix, 50 lb + 6 lb water in 0.40 ft3); was 2100. The heaviest mix governs every pressure row.",
+ "braced_groups": [
+  "core"
+ ],
+ "count_holes": true,
+ "_bolts": "27 Dec 2026: no core piece has a bolt hole, so the old 3-bolt overrides on core pieces were not real. The core is checked as pieces pressed into each other; shell bolts are counted against the holes in the STLs (seam_bolts.py).",
+ "skin_samples": 20000,
+ "_skin_samples": "the 10th-percentile skin moves by 0.1 mm between seeds at the default 2500; at 20000 it is settled",
+ "fea": {
+  "res": 2.5,
+  "workers": 3
+ }
 }
