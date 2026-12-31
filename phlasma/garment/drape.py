@@ -669,7 +669,8 @@ def drape(job, out, log, **opts):
                 raise RuntimeError(f"clipping gate failed (worst {rep['worst_mm']} mm): {rep['hits'][:4]}")
         WV, WF, okf = weld(Xr, tris, G["pairs"], return_mask=True)
         ftone = np.array([M["piece"].spec.get("tone", "") for M in G["meshes"]], object)[pid[tris[okf, 0]]]
-        items = [{"name": "mannequin", "V": bVp, "F": bF, "mat": "mannequin", "frame": False}]
+        items = [{"name": "mannequin", "V": bVp, "F": bF, "mat": "mannequin", "frame": False,
+                  "color": tuple(o.get("mannequin_color", (0.30, 0.30, 0.31)))}]  # mid grey: white clips to flat on the black ground
         for tn in sorted(set(ftone)):
             Fi = WF[ftone == tn]
             used, Fc = np.unique(Fi, return_inverse=True)
@@ -806,13 +807,13 @@ def drape(job, out, log, **opts):
                     down = down / max(np.linalg.norm(down), 1e-9) if np.linalg.norm(down) > 1e-6 else tg2
                     sz = hw.get("slider", (0.016, 0.011, 0.005))
                     bx = _tmh.creation.box(extents=sz)
-                    T = np.eye(4); T[:3, :3] = np.c_[sl, tg2, en]; bx.apply_transform(T)
+                    Tm = np.eye(4); Tm[:3, :3] = np.c_[sl, tg2, en]; bx.apply_transform(Tm)
                     bx.apply_translation(end + en * (thick + 0.0030 + sz[2] / 2))
                     items.append({"name": f"zip{hi_}_slider", "V": bx.vertices, "F": bx.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
                     tl_ = hw.get("tab", (0.008, 0.030, 0.0022))
-                    tb = _tmh.creation.box(extents=tl_)
-                    T = np.eye(4); T[:3, :3] = np.c_[np.cross(down, en), down, en]; tb.apply_transform(T)
-                    tb.apply_translation(end + en * (thick + 0.0030 + sz[2] + tl_[2] / 2) + down * (tl_[1] / 2 + sz[1] * 0.2))
+                    tb = _pull_tab(tl_)   # rounded tab with a slot, so it reads as a pull, not a floating block
+                    Tm = np.eye(4); Tm[:3, :3] = np.c_[np.cross(down, en), down, en]; tb.apply_transform(Tm)
+                    tb.apply_translation(end + en * (thick + 0.0030 + sz[2] * 0.55 + tl_[2] / 2) + down * (tl_[1] / 2 + sz[1] * 0.2))
                     items.append({"name": f"zip{hi_}_pull", "V": tb.vertices, "F": tb.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
                 elif hw["kind"] == "snap":
                     for q, nq in zip(P3, nrm):
@@ -820,7 +821,7 @@ def drape(job, out, log, **opts):
                         z = nq / max(np.linalg.norm(nq), 1e-9)
                         ax = np.cross([0.0, 0.0, 1.0], z); ax = ax / max(np.linalg.norm(ax), 1e-9) if np.linalg.norm(ax) > 1e-6 else np.array([1.0, 0.0, 0.0])
                         ay = np.cross(z, ax)
-                        T = np.eye(4); T[:3, :3] = np.c_[ax, ay, z]; cy.apply_transform(T)
+                        Tm = np.eye(4); Tm[:3, :3] = np.c_[ax, ay, z]; cy.apply_transform(Tm)
                         cy.apply_translation(q + z * (thick + 0.0016))
                         items.append({"name": f"snap{hi_}", "V": cy.vertices, "F": cy.faces, "mat": "metal", "color": metal_c, "smooth": False, "frame": False})
         for k, ins in enumerate(job.get("inserts") or []):
@@ -900,7 +901,7 @@ def drape(job, out, log, **opts):
             return {"outputs": files, "checks": checks, "metrics": {}, "seams": G["seam_report"]}
         imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"],
                             target=tgt, height=hgt, device=None if dev != "cpu" else "cpu", log=log,
-                            floor=o.get("frame", "garment") == "full")
+                            floor=o.get("frame", "garment") == "full", ground=o.get("ground", "#000000"))
         files["views"] = [os.path.basename(p) for p in imgs]
         T["render"] = time.time() - t
     return {"outputs": files, "checks": checks, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
@@ -990,6 +991,15 @@ def _straighten(P, win=9, corner_deg=25.0):
         sm[0], sm[-1] = seg[0], seg[-1]
         Q[s_:e_ + 1] = sm
     return Q
+
+
+def _pull_tab(ext):
+    """Zip pull: an elliptical ring (w, length, thickness in m), long axis along local y, so it reads as a pull and not a flat block."""
+    import trimesh
+    w, l, t = ext
+    ring = trimesh.creation.annulus(r_min=w * 0.30, r_max=w * 0.5, height=t, sections=36)
+    ring.apply_scale([1.0, l / w, 1.0])
+    return ring
 
 
 def _snap_curves(items, WV, WF, nf, thick, log=print):

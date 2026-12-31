@@ -24,7 +24,7 @@ def _mat(bpy, kind, color):
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
     if kind == "mannequin":
-        bsdf.inputs["Base Color"].default_value = (0.9, 0.9, 0.89, 1)
+        bsdf.inputs["Base Color"].default_value = (*color, 1) if color else (0.9, 0.9, 0.89, 1)
         bsdf.inputs["Roughness"].default_value = 0.6
         return m
     if kind == "clay":
@@ -287,7 +287,7 @@ def _woodlib(ob, spec):
 
 
 def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(1080, 1350), samples=96,
-                 target=None, height=None, device=None, log=print, prefix="view", floor=True, elev=0.0, lens=85):
+                 target=None, height=None, device=None, log=print, prefix="view", floor=True, elev=0.0, lens=85, ground="#ffffff"):
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -373,15 +373,15 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
         sc.render.filepath = raw
         bpy.ops.render.render(write_still=True)
         final = os.path.join(out_dir, f"{prefix}_{v}.png")
-        _on_white(raw, final)
+        _on_white(raw, final, ground)
         os.remove(raw)
         outs.append(final)
         log("render", view=v, file=final)
     return outs
 
 
-def _on_white(src, dst):
-    from PIL import Image
+def _on_white(src, dst, ground="#ffffff"):
+    from PIL import Image, ImageColor
     im = Image.open(src).convert("RGBA")
-    bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    bg = Image.new("RGBA", im.size, (*ImageColor.getrgb(ground), 255))
     Image.alpha_composite(bg, im).convert("RGB").save(dst)
