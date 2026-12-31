@@ -87,11 +87,24 @@ def place(meshes, arm_angle=50.0, clear=0.025, log=print):
         lay = float(spec.get("layer", 0) or 0)
         clear_p = clear + 0.008 * lay  # under-layers (layer -1) start inside their outer piece
         if kind == "body":
+            fold = spec.get("fold")  # a lapel: the flat piece is mirrored across its roll line, then lies on the chest
+            if fold:
+                p0, p1 = (np.asarray(q, float) / 1000.0 for q in fold)
+                u = (p1 - p0) / np.linalg.norm(p1 - p0)
+                nrm = np.array([-u[1], u[0]])
+                d = uv - p0
+                uv = uv - 2.0 * (d @ nrm)[:, None] * nrm  # full mirror image about the roll line
+                x, y = uv[:, 0], uv[:, 1]
             th = np.pi * x / 0.57
             a, b = 0.215, 0.165
             X = np.c_[-a * np.sin(th), -b * np.cos(th) - 0.005, NAPE_Z + y]
             C = np.c_[np.zeros(len(X)), np.full(len(X), -0.005), np.minimum(X[:, 2], 1.30)]
-            X = _clear_along(X, C, clear_p, arm_angle)
+            ramp = spec.get("overlap_ramp_mm")  # an overlapping front: sits this much proud of its under-wrap where it passes centre front
+            if ramp:
+                cl = clear_p + float(ramp) / 1000.0 * _smooth(np.clip((np.abs(x) - 0.49) / 0.08, 0.0, 1.0))
+                X = _clear_along(X, C, cl[:, None], arm_angle)
+            else:
+                X = _clear_along(X, C, clear_p, arm_angle)
         elif kind == "arm":
             s = "L" if side in ("L", "") else "R"
             S = J[f"shoulder_{s}"] / 100.0
@@ -132,7 +145,8 @@ def place(meshes, arm_angle=50.0, clear=0.025, log=print):
             X = np.where(outer[:, None], _clear_along(X, C, cl, arm_angle), X)
         else:  # neck
             top = y >= y.max() - 2.0e-3
-            th = np.pi * x / max(np.abs(x[top]).max(), 1e-6)
+            xm = float(spec["neck_full_mm"]) / 1000.0 if spec.get("neck_full_mm") else max(np.abs(x[top]).max(), 1e-6)
+            th = np.pi * x / xm  # neck_full_mm: a collar cut short at the front (open lapel neckline) still wraps at the full-ring scale
             if "fall" not in spec.get("base", ""):
                 th = np.clip(th, -np.pi, np.pi)
             R = np.full(len(x), 0.082)
