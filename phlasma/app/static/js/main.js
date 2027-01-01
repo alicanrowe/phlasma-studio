@@ -396,11 +396,13 @@ function along(l, now) {
 }
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */
+/** the ends of an axis of sizes, in the unit the opening was typed in */
+const span = (name, lo, hi) => { const q = { unit: 'mm', show_unit: (get().live || get().view)?.inputs?.find((i) => i.key === 'opening_mm')?.show_unit }; return `${name}, ${num(shown(q, lo))} to ${withUnit(shown(q, hi), shownUnit(q) || 'mm')}`; };
 function plot(tries) {
   const W = 420, H = 190, L = 44, B = 34, lo = (k) => Math.min(...tries.map((x) => x[k])), hi = (k) => Math.max(...tries.map((x) => x[k])), pad = (a, b) => [a - (b - a || 2) * 0.08, b + (b - a || 2) * 0.08], [a0, a1] = pad(lo('a'), hi('a')), [t0, t1] = pad(lo('t'), hi('t'));
   const X = (a) => L + ((a - a0) / (a1 - a0)) * (W - L - 10), Y = (t) => H - B - ((t - t0) / (t1 - t0)) * (H - B - 10), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), best = tries.filter((x) => x.ok && x.g).sort((a, b) => a.g - b.g)[0];
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} sizes tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), ...tries.map((q) => svg('circle', { cx: X(q.a), cy: Y(q.t), r: 3.2, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.a), cy: Y(best.t), r: 7.5, class: 'best' }) : null,
-    T(L, H - 8, `Frame width, ${num(lo('a'))} to ${num(hi('a'))}\u2009mm`), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, `Plate, ${num(lo('t'))} to ${num(hi('t'))}\u2009mm`)),
+    T(L, H - 8, span('Frame width', lo('a'), hi('a'))), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, span('Plate', lo('t'), hi('t')))),
   h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${withUnit(best.g, 'g')} as a plain outline; the finished frame is rounded and drilled, so it weighs a little less.` : '.'}` }));
 }
 

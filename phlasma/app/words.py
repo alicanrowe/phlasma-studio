@@ -662,7 +662,6 @@ def dress(v, root):
             charts.lay(units.chart(s, unit))
         elif s.get("note"):
             s["note"] = once(s["note"], s.get("compare"))
-        stress(s, unit)
     if v.get("files"):
         v["files"] = files(v)
         v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
@@ -688,6 +687,8 @@ def dress(v, root):
         for q in v.get("sims") or []:
             for l in q.get("loads") or []:
                 l["label"] = units.say(l.get("label"), unit)
+    for q in v.get("sims") or []:
+        stress(q, unit)
     rank(v.get("checks") or [])
     i = runs.info(v["id"]) if v.get("id") else None
     if i:
