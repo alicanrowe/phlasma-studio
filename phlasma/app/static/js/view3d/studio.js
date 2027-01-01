@@ -39,6 +39,7 @@ export function studioLight(renderer) {
         L += 6.0 * box(n, vec3(1.0, 0.22, 0.12), vec2(0.07, 0.95), 0.05, 0.0);       // rim strip, right
         L += 2.35 * panel(n, vec3(-0.60, -1.0, 0.24), vec2(0.90, 0.95), 0.40, 0.18, vec2(-1.05, 0.90)); // beside the camera, for faces that look at us
         L += 0.16 * box(n, vec3(0.9, -1.0, -0.1), vec2(0.5, 0.9), 0.5, 0.0);         // the far side of the camera: keeps the dark end readable
+        L += 0.17 * box(n, vec3(0.25, -1.0, -0.18), vec2(1.0, 0.75), 0.60, 0.0);     // a white card low in front: fills the lower half of whatever stands up
         L *= mix(0.30, 1.0, smoothstep(-0.98, -0.6, n.z));
         gl_FragColor = vec4(vec3(L), 1.0);
       }`,
@@ -87,11 +88,11 @@ export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
 const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
-  plate: { mode: 1, flat: 0.27, side: 0.42, lay: 0.36, mark: 0.085 },     // brushed along the sheet, its edge cut by a waterjet
+  plate: { mode: 1, flat: 0.29, side: 0.42, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
   ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
-  drawn: { mode: 3, flat: 0.24, side: 0.24, lay: 0.50, mark: 0.10 },     // wire and bar pulled through a die
+  drawn: { mode: 3, flat: 0.20, side: 0.20, lay: 0, mark: 0 },          // wire pulled through a die: smooth and round, one soft line of light along it
   blackoxide: { mode: 2, flat: 0.40, side: 0.38, lay: 0.25, mark: 0.08, color: [0.055, 0.056, 0.060] },
   zinc: { mode: 2, flat: 0.32, side: 0.30, lay: 0.10, mark: 0.03, color: [0.60, 0.61, 0.63] },
   bronze: { mode: 2, flat: 0.23, side: 0.22, lay: 0.55, mark: 0.05, color: [0.60, 0.395, 0.215] },
@@ -119,6 +120,8 @@ export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
   if (!fin) return mat;
+  const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker, cooler-looking of the two and takes a finer grain
+  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.62);
   if (fin.color) mat.color.setRGB(...fin.color);
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
@@ -126,7 +129,7 @@ export function surface(m, cloth = false, fin = null) {
   const lay = fin.lay > 0;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
   const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) } };
-  mat.userData.grain = u.uGrain;
+  mat.userData.grain = u.uGrain; mat.userData.fine = steel ? 1.9 : 1.25;
   mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS });
@@ -167,7 +170,7 @@ export function surface(m, cloth = false, fin = null) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
  float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02); reflectedLight.indirectSpecular *= mix(1.0, 0.34, cutF); reflectedLight.directSpecular *= mix(1.0, 0.3, cutF);
 #endif
-float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.40 + 0.60 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut; { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
+float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.66 + 0.34 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut; { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); // the lamps are for shadows; the softboxes make the shine`);
     sh.fragmentShader = `#define PH_MODE ${fin.mode}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
@@ -231,9 +234,18 @@ export function linen({ mid = [0, 0], waist = 1000 } = {}) {
   return mat;
 }
 /** light on the broken edges (edges.js makes the strips): bright only where a bevel there would catch a lamp */
-export function edgeLight(power = 1, thin = 1) {
-  return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, uniforms: { uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
-    vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
+/** bent: the load and bending of a stressed part (stressSurface), which its edges then follow */
+export function edgeLight(power = 1, thin = 1, bent = null) {
+  return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, defines: bent ? { PH_BENT: '' } : {}, uniforms: { ...(bent && { uLoad: bent.uLoad, uBend: bent.uBend }), uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
+    vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; 
+#ifdef PH_BENT
+attribute vec3 _disp; uniform float uLoad, uBend;
+#endif
+void main(){ vec3 P = position;
+#ifdef PH_BENT
+ P += _disp * uLoad * uBend;
+#endif
+ vec4 w = modelMatrix * vec4(P, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
       float px = length(cameraPosition - w.xyz) * uPx, r = clamp(0.5, 1.7 * px * uThin, 6.0 * px); vec3 to = normalize(cameraPosition - w.xyz); float s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to); O = s1 * s2 < 0.0 ? 1.0 : 0.0; if ((side < 0.0 && s1 < 0.0) || (side > 0.0 && s2 < 0.0)) r = 0.0; else r *= 1.0 + 0.5 * O; w.xyz += (modelMatrix * vec4(into, 0.0)).xyz * r; w.xyz += normalize(cameraPosition - w.xyz) * px * 1.2; W = w.xyz; N = n; S = side; E = abs(side); K = r / px; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `varying vec3 N, W; varying float S, K, O, E; uniform float uRot, uPower;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
@@ -244,30 +256,29 @@ export function edgeLight(power = 1, thin = 1) {
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
 
-/** stress painted on the part: uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
-export function stressSurface(top, yieldMpa) {
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.46, specularIntensity: 0.55 });
+/** stress shown in the metal itself: the same brushed or turned face and the same lights as the finished part, with the metal's own colour turning from plain grey to
+ *  gold to orange where it works harder. uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
+export function stressSurface(top, yieldMpa, m = null, fin = null) {
+  const mat = surface({ color: [1, 1, 1], metalness: 1, roughness: 0.34, ...(m && { roughness: m.roughness }) }, false, fin && { ...fin, color: null, metalness: 1, coat: 0 }), metal = mat.onBeforeCompile, key = fin ? mat.customProgramCacheKey() : '';
   const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: yieldMpa || 1e9 }, uTop: { value: top } };
-  mat.userData.u = u;
+  mat.userData.u = u; mat.metalness = 0.84; mat.specularIntensity = 0.7; mat.customProgramCacheKey = () => `phlasma-stress-${key}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, NEAR);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; attribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
-      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vPhW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad; varying vec3 vPhW; uniform vec3 uMidW; uniform float uInv;
+    if (fin) metal(sh); Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
+      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;
 ${RAMP_GLSL}`)
       .replace('#include <color_fragment>', `vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.5;`)
-      .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''))
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 1.05;');
+        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 1.25;`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.14;'); // a little of its own colour, so the scale can still be read where the metal reflects nothing
   };
   return mat;
 }
-/** Bare steel, then pale, then warm: lightness carries the low half, so a part that is well inside its limit still shows where it works hardest,
- *  and colour only comes in on the way to the limit. Past it, one red. */
-const RAMP = ['#454a51', '#80858b', '#cdccc6', '#f7e1a8', '#f6ae45', '#ec6f1c'], PAST = '#ff2418';
+/** Plain grey metal where little happens, then gold, then orange on the way to the limit. Past it, one red. The grey has no tint of its own, so any colour means stress. */
+const RAMP = ['#9c9c9c', '#a6a39d', '#d3b473', '#f5b541', '#f4922d', '#eb691f', '#df4617'], PAST = '#ff1f14';
 /** how much of the scale is used when it is spread over a part that stays within its limit: none of the warning colours */
-export const CALM = 0.6;
+export const CALM = 0.55;
 function glsl(h) { return `vec3(${[1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(',')})`; }
 const RAMP_GLSL = `
       vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
@@ -331,4 +342,4 @@ export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
 export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
 /** straight edges of the old shape, a hair behind, so that where old and new share a face only the new one shows */
-export const outline = () => new ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); gl_Position.z += 0.00046 * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(vec3(1.0), 0.5); }' });
+export const outline = () => new ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); gl_Position.z += 0.00046 * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(vec3(1.0), 0.92); }' });

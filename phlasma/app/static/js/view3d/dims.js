@@ -41,6 +41,15 @@ export class Dims {
   points() { return this.items.flatMap(({ d }) => (d.path?.length > 1 ? [d.a, d.b] : [d.a, d.b, d.a.map((x, i) => x + d.off[i]), d.b.map((x, i) => x + d.off[i])])); }
   hide(x) { this.visible = !x; this.svg.style.display = this.box.style.display = x ? 'none' : ''; }
 
+  /** a size that is being typed shows on the part at once, before the new shape is drawn */
+  typed(key, value) { for (const it of this.items) if (it.d.input === key) { const q = this.fmt?.({ ...it.d, value }) || { value, unit: it.d.unit }, b = it.lab.querySelector('b'); b.textContent = `${it.d.kind === 'diameter' ? '\u2300\u2009' : ''}${num(q.value)}${q.unit === 'deg' || q.unit === '\u00b0' ? '\u00b0' : `\u2009${q.unit}`}`; this.sized = false; } }
+  /** measured lines that run side by side keep a clear distance: the outer one steps further out */
+  tiers(G) {
+    const L = G.filter((g) => g.off && !g.pin && !g.cloth && g.len > 30), least = 30, out = (g) => { const x = g.m[0] - (g.a[0] + g.b[0]) / 2, y = g.m[1] - (g.a[1] + g.b[1]) / 2, l = Math.hypot(x, y) || 1; return [x / l, y / l, l]; }; L.sort((p, q) => out(p)[2] - out(q)[2]);
+    for (let n = 1; n < L.length; n++) for (let t = 0; t < 4; t++) { const g = L[n], [ox, oy] = out(g); const near = L.slice(0, n).find((o) => { if (Math.abs(o.ux * g.uy - o.uy * g.ux) > 0.12) return false; const e = [g.m[0] - o.m[0], g.m[1] - o.m[1]], across = Math.abs(e[0] * o.uy - e[1] * o.ux), along = Math.abs(e[0] * o.ux + e[1] * o.uy); return across < least && along < (o.len + g.len) / 2; }); if (!near) break;
+      const side = Math.sign((g.m[0] - near.m[0]) * near.uy - (g.m[1] - near.m[1]) * near.ux) || 1, was = Math.abs((g.m[0] - near.m[0]) * near.uy - (g.m[1] - near.m[1]) * near.ux), go = (ox * near.uy - oy * near.ux) || 0.01, need = (side * go > 0 ? least - was : least + was) / Math.max(0.3, Math.abs(go)); for (const p of [g.A, g.B, g.m]) { p[0] += ox * (need + 1); p[1] += oy * (need + 1); } }
+  }
+
   /** how far labels would spill past the stage if each sat in its first place */
   spill(v) {
     const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12; this.size(); const all = v.outlines();
@@ -117,7 +126,7 @@ export class Dims {
   place(v, keepOut = []) {
     if (!this.visible || !v.w || !v.size) return; const turning = v.orbit.busy; this.svg.classList.toggle('away', turning); this.box.classList.toggle('away', turning); if (turning) return; // sizes step back while the part turns and are set out afresh when it stands still
     this.svg.setAttribute('viewBox', `0 0 ${v.w} ${v.h}`); this.size();
-    const Z = v.area; this.svg.style.clipPath = `inset(${Math.max(0, Z.y0)}px ${Math.max(0, v.w - Z.x1)}px ${Math.max(0, v.h - Z.y1)}px ${Math.max(0, Z.x0)}px)`; const side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], cloth = this.items.some((it) => it.d.path);
+    const Z = v.area; this.svg.style.clipPath = `inset(${Math.max(0, Z.y0)}px ${Math.max(0, v.w - Z.x1)}px ${Math.max(0, v.h - Z.y1)}px ${Math.max(0, Z.x0)}px)`; const side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], cloth = this.items.some((it) => it.d.path); this.tiers([...geo.values()]);
     for (const it of this.items) {
       const g = geo.get(it), spots = this.spots(it, v, g), ok = !this.lost(it, v, g) && !(g.a[2] > 1 || g.b[2] > 1) && !(v.closed && /\bwall\b/i.test(`${it.d.id} ${it.d.label}`)) && (inside(g.A) || inside(g.B) || inside(g.m)); g.round = round; g.all = all; g.dark = off_(it, v, g) ? [v.hidden(it.d.a), v.hidden(it.d.b)] : [false, false]; let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
@@ -174,7 +183,7 @@ const within = (x, y, P, grow = 0) => { let s = 0, near = false; if (grow) { let
 /** the point where a line from o to e leaves the turned parts it starts on, so it never runs across their faces */
 function leave(o, e, polys) { let t = 0; for (let k = 20; k >= 0; k--) { const q = k / 20; if (polys.some((P) => within(o[0] + (e[0] - o[0]) * q, o[1] + (e[1] - o[1]) * q, P))) { t = Math.min(1, q + 0.05); break; } } return t ? [o[0] + (e[0] - o[0]) * t, o[1] + (e[1] - o[1]) * t] : o; }
 /** do two straight lines cross, or come within a few pixels of it */
-function cuts(a, b, c, d) { const e = 5 / (Math.hypot(d[0] - c[0], d[1] - c[1]) || 1), C = [c[0] - (d[0] - c[0]) * e, c[1] - (d[1] - c[1]) * e], D = [d[0] + (d[0] - c[0]) * e, d[1] + (d[1] - c[1]) * e], s = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return s(a, b, C) * s(a, b, D) < 0 && s(C, D, a) * s(C, D, b) < 0; }
+export function cuts(a, b, c, d) { const e = 5 / (Math.hypot(d[0] - c[0], d[1] - c[1]) || 1), C = [c[0] - (d[0] - c[0]) * e, c[1] - (d[1] - c[1]) * e], D = [d[0] + (d[0] - c[0]) * e, d[1] + (d[1] - c[1]) * e], s = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return s(a, b, C) * s(a, b, D) < 0 && s(C, D, a) * s(C, D, b) < 0; }
 /** does a straight line pass through the box */
 export function crosses(q, a, b) { for (let k = 0; k <= 16; k++) { const x = a[0] + ((b[0] - a[0]) * k) / 16, y = a[1] + ((b[1] - a[1]) * k) / 16; if (x > q[0] - 3 && x < q[2] + 3 && y > q[1] - 3 && y < q[3] + 3) return true; } return false; }
 /** does the box touch a convex outline (separating lines) */

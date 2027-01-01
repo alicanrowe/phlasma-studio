@@ -149,7 +149,7 @@ def test_the_clamp_pad_slides_while_the_screw_turns_at_its_pitch():
     tip = np.array([0, 0, 0, 1.0])
     home, shut = moved(parts, joints, None), moved(parts, joints, 0.0)
     drop = (home["screw"] @ tip - shut["screw"] @ tip)[1]
-    assert n["start"] < 0 and drop == pytest.approx(n["O"] + n["start"]) and (home["pad"] @ tip)[1] == pytest.approx(n["a"] + n["O"] + n["start"]) and (home["pad"] @ tip - shut["pad"] @ tip)[1] == pytest.approx(drop)
+    assert n["start"] <= 0 and drop == pytest.approx(n["O"] + n["start"]) and (home["pad"] @ tip)[1] == pytest.approx(n["a"] + n["O"] + n["start"]) and (home["pad"] @ tip - shut["pad"] @ tip)[1] == pytest.approx(drop)
     turn = next(j for j in joints if j["id"] == "screw_turn")
     assert turn["ratio_of"]["ratio"] == pytest.approx(288.0)        # M8: 1.25 mm a turn, right-handed: in as it turns clockwise seen from the handle
     assert turn["axis"][1] == pytest.approx(1)

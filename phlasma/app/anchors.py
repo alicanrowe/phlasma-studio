@@ -77,7 +77,7 @@ def shaft_bearing(job, s, n, parts):
     end, k = (L + 2 * B + 10) / 2, s["housing"]
     h, w, low = float(k["R"]), float(k["base_w"]) / 2, -float(k["axis"])
     g = span(L, D)
-    dims = [dim("span", "Between bearings", L, (-L / 2, -w, low), (L / 2, -w, low), (0, -g, 0), "span_mm"), dim("length", "Shaft length", 2 * end, (-end, -d / 2, 0), (end, -d / 2, 0), (0, -2.2 * g - w, 0)),
+    dims = [dim("span", "Between bearings", L, (-L / 2, -w, low), (L / 2, -w, low), (0, -g, 0), "span_mm"), dim("length", "Shaft length", 2 * end, (-end, -d / 2, 0), (end, -d / 2, 0), (0, -2.6 * g - w, low)),
             dim("shaft", "Shaft", d, (-end, -d / 2, 0), (-end, d / 2, 0), (-g, 0, 0), "min_bore_mm", kind="diameter", at_least=True), dim("load", "Bearing to load", a * L, (-L / 2, 0, h), (-L / 2 + a * L, 0, h), (0, 0, g)),
             dim("bearing", "Bearing", D, (L / 2, -D / 2, h), (L / 2, D / 2, h), (0, 0, 2.2 * g), kind="diameter")]
     return dims, [res("Bearings", f"two {s['bearing']}"), res("Bearing life", s["L10h"], "h", -2), res("Sag at the load", s["deflection_mm"], "mm"), res("Load on bearing 1", s["reactions_n"][0], "N"), res("Load on bearing 2", s["reactions_n"][1], "N"), res("Peak bending stress", s["bending_stress_mpa"], "MPa")]
@@ -240,7 +240,7 @@ def _spur_gear_places(job, s, n, P):
         r, turn = w["shaft_mm"] / 2, 0.0 if k == "pinion" else math.pi - math.pi / int(s["gear_teeth"])
         return _p(f"{k}_key" if out else f"{k}_shaft", c - out * r * math.sin(turn), out * r * math.cos(turn), F + w["hub_l"] + past * r)
     return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
-            **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.15)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
+            **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.9)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
             "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
 
 

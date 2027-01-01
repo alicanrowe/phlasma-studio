@@ -412,6 +412,11 @@ def adapter(text):
     ask = {m["key"] for m in missing}
     assumed = [{"key": k, "value": job[k], "why": w} for k, w in notes.items() if k in job]
     assumed += [{"key": i["key"], "value": i["default"], "why": "not in the request; a common starting value"} for i in spec["inputs"] if i["required"] and i["key"] not in job and i["key"] not in ask]
+    if verb == "shaft_key" and job.get("hub_length_mm") and "min_key_length_mm" not in job:          # a key runs most of its hub: the longest stock length with a little of the hub left over (our choice; the strength alone would take a stub)
+        from ..cad.shaft_key import LENGTHS
+        room = [x for x in LENGTHS if x <= 0.95 * job["hub_length_mm"]]
+        if room:
+            assumed.append({"key": "min_key_length_mm", "value": room[-1], "why": "not in the request; most of the hub's length"})
     unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
     units = U.read({k: q for k, q in got.items() if k in job}, spec["inputs"], READS)
     shared = U.Units(units, spec["inputs"])
