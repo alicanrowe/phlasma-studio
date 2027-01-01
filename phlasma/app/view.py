@@ -171,6 +171,58 @@ def _failure(run, failed, status):
     return None
 
 
+SAID = {  # the checks added since working.py was written, as a maker would say how they are worked out: (pattern in the check's name, sentence)
+    r"^Inside corners": "At each rounded corner the frame is worked out as a curved beam, which is stressed harder on its inside than a straight one. The figure is the stress at which the metal stays bent, over the stress there.",
+    r"^Full opening with the pad on": "The gap in the frame, less the pad and the little room the screw needs at the top.",
+    r"guide blocks resist": "The load's weight and its push, times how far they sit from the guides, against what the maker rates the blocks for.",
+    r"^Doesn't ring": "How fast the spring would shake by itself, worked out from its wire, turns and weight, over how fast it is worked.",
+    r"^Survives repeated squeezing": "The stress in the wire swings each time it is squeezed. That swing is compared with what this wire is published to take.",
+    r"^Shaft doesn't sag": "The bend of the shaft is added up along its length, which gives how far it drops under the load.",
+    r"^Shaft step survives": "The stress at the step is raised by its sharp corner. The swing of it, once a turn, is compared with what the metal can take for ever.",
+    r"shaft is strong enough$": "The shaft is worked out as a round bar, twisted by the torque. The figure is the stress the margin allows, over the stress at its surface.",
+    r"key holds$": "The torque tries to slice the key and to crush its sides. The figure is for whichever comes first, with the margin taken off.",
+    r"metal under its teeth$": "The metal between the key's groove and the bottom of the teeth, over the height of a tooth. With too little, the rim bends along with the teeth.",
+    r"^Flanges hold": "The bolts pull at the flange's outer part, and it bends where it meets the tube. The figure is the stress the margin allows, over the stress there."}
+
+
+def plainly(v):
+    """what is a fit and not a strength says what it came to and not "1\u00d7 what's needed", and isn't called the closest to its limit"""
+    from . import words
+    moved = False
+    for c in v.get("checks") or []:
+        raw = (c.get("sealed") or {}).get("method") or ""
+        said = next((s for rx, s in SAID.items() if re.search(rx, c["name"])), None)
+        if said and not (c["name"] in ("Shaft is strong enough",)):
+            c["method"] = said
+        elif re.match(r"[\w(][^ ]* ?[*/(]", c.get("method") or "") and c["method"][:12] == raw[:12]:
+            c["method"] = ""          # a bare formula: it is set below the sentence, so it isn't said twice
+        if c["name"] == "Full opening with the pad on" and c.get("value") is not None and c["kind"] != "match":
+            c.update(kind="match", actual_text=c["value_text"], asked_text="asked " + words.exact(c["limit"]), short=c["value_text"], tight=False)
+            moved = True
+    if moved:
+        v["closest"] = words.closest(v["checks"], v.get("verb"), v.get("job") or {})
+    return v
+
+
+def working(v, root):
+    """each measured check's formula, set as a textbook sets it and with the run's own numbers in it: `working` = [{kind: formula | numbers, html}]. The HTML is typeset.py's: escaped, and only span, i, sub, sup"""
+    from ..assure import typeset as T
+    plainly(v)
+    cs = [c for c in v.get("checks") or [] if (c.get("sealed") or {}).get("method") and not c.get("yes_no")]
+    rec = _read(os.path.join(root, "out", "verify", "seal", "sealed_record.json"), {}) if cs else {}
+    reqs = {r["id"]: r for r in rec.get("requirements") or []}
+    names = T.run_names(os.path.join(root, "out")) if reqs else {}
+    for c in cs:
+        r = reqs.get(c["id"]) or {}
+        res, m = r.get("result") or {}, re.search(r"'([^']+)'", r.get("text", ""))
+        try:
+            got = T.working(r.get("method") or "", names.get(m[1] if m else "", names.get("")), res.get("value"), res.get("unit") or "")
+        except (ValueError, KeyError, TypeError, ArithmeticError):          # a formula that can't be set is left out; the sentence still says how it was worked out
+            continue
+        c["working"] = [{"kind": p["kind"], "html": p["html"]} for p in got["pieces"] if p["kind"] in ("formula", "numbers")]
+    return v
+
+
 def write(root, simulate=False):
     v = build(root, simulate)
     _write(os.path.join(root, "view", "view.json"), v)

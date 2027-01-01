@@ -5,6 +5,7 @@ import { calm, h } from './dom.js';
 import { num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './format.js';
 import { partName } from './plain.js';
 import { Dims } from './view3d/dims.js';
+import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
 const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts', drape: 'Drape', pattern: 'Pattern' };
@@ -48,7 +49,7 @@ export class Stage {
   /** the part's outline box on the page */
   partBox() { if (!this.gl || !this.v.size) return null; const r = this.canvas.getBoundingClientRect(), q = this.v.screenBox(); return [q[0] + r.left, q[1] + r.top, q[2] + r.left, q[3] + r.top]; }
 
-  blank() { this.labels = []; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
+  blank() { this.labels = []; this.notches = null; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
   clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
   /** the words at the top left of a view: one heading, at most one line, the rest folded away */
@@ -197,7 +198,7 @@ export class Stage {
     const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => scale(this.v.scale === 'part' ? 'yield' : 'part') });
     let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'yield'; // the load on show: every number is a straight multiple of the one that was solved
     const words = () => {
-      const top = sim.max_mpa * k, pct = Y ? (100 * top) / Y : null, move = sim.max_disp_mm * k, bend = this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : '', sh = sim.shift, where = sharp ? ', away from the sharp corners' : '';
+      const top = sim.max_mpa * k, pct = Y ? (100 * top) / Y : null, move = sim.max_disp_mm * k, bend = this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : '', sh = sim.disp || sim.shift, where = sharp ? ', away from the sharp corners' : '';
       this.caption(pct == null ? `${withUnit(top, 'MPa')} at the most` : pct > 100 ? `${num(Math.round(pct))}% of what this metal can take, so it stays bent` : `${pct < 1 ? 'Under 1' : num(Math.round(pct))}% of what would bend it for good`,
         `${at ? `${regroup(at.label)}: ` : ''}${withUnit(top, 'MPa')} at the most${where}${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sh?.value != null ? ` ${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? ` The furthest point moves ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(move, 'mm')}${bend}.` : ''}${Y && kind === 'part' ? ' The colours are spread over this small range.' : ''}`,
         off != null || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Compare with the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: regroup(sim.note) }) : null) : null);
@@ -212,7 +213,7 @@ export class Stage {
     const set = (x) => { this.times_ = kind === 'yield' ? 1 : k; this.v.load(x * (kind === 'yield' ? k : 1)); }, go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
     const loads = () => { for (const l of this.labels) if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
     this.setCase = (q) => { if (this.item !== sim.id || this.mode !== 'stress') return; this.pause(); at = q; k = q?.scale ?? 1; pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === q))); scale(kind); loads(); set(1); this.onFrame?.(); };
-    scale(Y && sim.max_mpa * k >= 0.08 * Y ? 'yield' : 'part'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
+    this.v.stressScale('auto'); scale(this.v.scaleLow && k * sim.max_mpa < 0.08 * Y || !Y ? 'part' : 'yield'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
     this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, bar, ends), Y ? sw : null, go].filter(Boolean));
     if (k !== 1) loads(); this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
@@ -227,6 +228,7 @@ export class Stage {
   }
 
   placeTags() {
+    if (this.notches && this.tab === 'pattern') this.notches.path.setAttribute('d', this.notches.at.map((q) => `M${q.map((a) => { const p = this.v.project(a); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join('L')}`).join(''));
     const taken = [], { w: W, h: H } = this.v, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     for (const l of this.labels || []) {
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight; let bx, by;
@@ -250,6 +252,9 @@ export class Stage {
     if (this.view !== view || this.tab !== 'pattern') return;
     const of = view.inputs.find((i) => i.show_unit) || {}, n = (x) => num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit })); this.caption('', `${plural(out.length, 'piece')} to cut, all at the same scale.`);
     this.labels = out.map((o) => { const el = h('div', { class: 'tag piece' }, h('b', { text: o.name }), ` ${n(o.size[0])} × ${withUnit(o.size[1] / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')}`); this.tags.append(el); return { under: o.at, el }; });
+    // the marks that are matched up when it's sewn, drawn over the picture
+    const ns = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(ns.namespaceURI, 'path'); ns.setAttribute('class', 'notches'); ns.setAttribute('aria-hidden', 'true'); ns.append(path); this.tags.append(ns);
+    this.notches = { path, at: view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, n) => { const o = out[n]?.box; if (!o || !p.notches?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.notches.map((q) => q.map(([x, y]) => [x + dx, y + dy, 2])); }) };
     this.pieces = out; this.frame(false); this.v.draw(); this.onFrame?.();
   }
 
@@ -264,8 +269,20 @@ export class Stage {
     const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) this.v.clothFrame(b); };
     r.addEventListener('input', () => { this.pause(); set(Number(r.value)); });
     const go = this.player((t) => { const i = Math.min(n - 1, Math.max(0, Math.floor(t / Math.max(dt, 2.4 / n)))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
-    this.ctl.replaceChildren(go, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r)); r.style.setProperty('--at', '100%');
+    this.ctl.replaceChildren(...[go, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r), sim.strain?.url ? this.stretched(sim.strain, () => { this.pause(); set(n - 1); }) : null].filter(Boolean)); r.style.setProperty('--at', '100%');
     if (!calm.matches) go.click();
+  }
+  /** a switch that colours the finished drape by how far each place is stretched */
+  stretched(q, still) {
+    const top = Math.max(1, Math.ceil(q.p95)), legend = h('div', { class: 'legend', hidden: true }, h('div', { class: 'ramp', style: { '--ramp': this.v.rampCSS() } }), h('div', { class: 'ramp-ends' }, h('span', { style: { left: 0 }, text: 'no stretch' }), h('span', { class: 'end', style: { left: '100%' }, text: `${top}% or more` })));
+    let on = false, own = null; const tint = new Color(), stops = this.v.rampCSS().match(/#[0-9a-f]{6}/gi).map((c) => new Color(c)), view = this.view, b = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', text: 'Show the stretch' });
+    b.onclick = async () => {
+      on = !on; const V = this.v, cloth = V.cloth || [], each = (f) => cloth.forEach((g, i) => { const m = V.parts.get(`cloth${i}`)?.children[0]; if (m) f(m, g, i); });
+      if (on && !own) { const f = await fetch(this.url(q.url)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null); if (!f || this.view !== view || this.tab !== 'drape') return; const all = new Float32Array(f); let at = 0; own = []; each((m, g, i) => { const c = g.getAttribute('position').count, A = g.getAttribute('position').constructor; const rgb = new Float32Array(3 * c); for (let k = 0; k < c; k++) { const t = Math.min(0.9999, Math.max(0, all[at + k] / top)) * (stops.length - 1), j = Math.floor(t); tint.copy(stops[j]).lerp(stops[j + 1], t - j).toArray(rgb, 3 * k); } g.setAttribute('color', new A(rgb, 3)); at += c; own[i] = m.material; }); }
+      if (on) { still(); const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: 2 }); each((m) => { m.material = mat; }); } else each((m, _, i) => { m.material = own[i]; });
+      b.textContent = on ? 'Show the leather' : 'Show the stretch'; if (on && view.sims.find((s) => s.kind === 'drape')?.material?.id === 'cloth') b.textContent = 'Show the cloth'; b.setAttribute('aria-pressed', String(on)); legend.hidden = !on; V.draw();
+    };
+    return h('div', { class: 'stretch' }, b, legend);
   }
   /** the cloth falling while it is being worked out: each frame is the solver's own */
   async liveStart(d, url) {

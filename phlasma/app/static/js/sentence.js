@@ -1,5 +1,6 @@
 // The sentence is the control: every quantity in it can be typed over, dragged or stepped with the arrow keys.
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
+import { api } from './api.js';
 import { h, say } from './dom.js';
 import { exact, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
 import { compose, choiceLabel, means, offWord, unitText } from './templates.js';
@@ -133,12 +134,18 @@ export class Sentence {
   read(k, b, leaving) {
     if (!b.typing) return true;
     const j = judge(this.by.get(k), b.input.value);
-    if (j.msg && !(leaving && j.empty)) { this.reject(k, b.input.value, j.msg); return false; }
+    if (j.msg && !(leaving && j.empty)) { this.reject(k, b.input.value, j.msg); if (!j.v && !j.empty) this.ask(k, b.input.value); return false; }
     b.typing = b.half = false; this.bad(k, b, '');
     if (j.msg) { this.drop(k); return false; }
     this.draft(k, j.v); return true;
   }
   reject(k, text, msg) { const b = this.boxes.get(k); if (!b) return; this.wrong[k] = { text, msg }; delete this.drafts[k]; b.half = true; b.input.value = b.fit.dataset.v = text; this.bad(k, b, msg); this.paint(k, b); this.syncPeek(); this.onDraft?.(k); }
+  /** the server reads more ways of writing a number than the page does; when it can, its reading stands in for the refusal */
+  async ask(k, text) {
+    const i = this.by.get(k), r = await api.value(this.model.verb, k, text, i.show_unit).catch(() => null), v = r?.value;
+    if (typeof v !== 'number' || v < i.min || v > i.max || this.wrong[k]?.text !== text || this.by.get(k) !== i) return;
+    const b = this.boxes.get(k); b.typing = b.half = false; this.bad(k, b, ''); this.draft(k, v); this.reads(`${text.trim()} is ${withUnit(shown(i, v), shownUnit(i))}.`);
+  }
   /** nothing staged for this value while what is being typed can't be used yet */
   stand(k) { if (k in this.drafts) { delete this.drafts[k]; const b = this.boxes.get(k); if (b) this.paint(k, b); this.onDraft?.(k); } }
   reads(text) { if (this.read_) { this.read_.textContent = text; this.read_.hidden = !text; } }
