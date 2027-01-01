@@ -19,8 +19,10 @@ const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 export const api = {
   app: () => ask('/api/app'),
   catalog: () => ask('/api/catalog'),
+  /** the same words, read by the language model this computer has set up */
+  readOut: (text) => ask('/api/parse', { text, reader: true }),
   /** one value typed into its own field, read by the server: for what the page can't read by itself */
-  value: (verb, key, text, unit) => ask('/api/parse', { verb, key, text, unit: unit || null }),
+  value: (verb, key, text, unit, input) => ask('/api/parse', { verb, key, text, unit: unit || null, ...(input ? { input } : {}) }),
   parse: (text, base) => ask('/api/parse', base ? { text, base } : { text }),
   runs: () => ask('/api/runs'),
   info: (id) => ask(run(id)),

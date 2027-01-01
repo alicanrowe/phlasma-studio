@@ -19,7 +19,7 @@ const get = store.get, set = store.set;
 
 // ---- the pieces
 const files = new Files(), wall = new Wall({ onOpen: (id) => go(`/run/${id}`) }), versions = new Versions({ onOpen: (id) => go(`/run/${id}`), onCompare: (id) => compare(id) });
-const home = new Home({ onStart: (body) => start(body), onOpen: (id) => go(`/run/${id}`) });
+const home = new Home({ onStart: (body, inputs) => start(body, inputs), onOpen: (id) => go(`/run/${id}`) });
 const sentence = new Sentence({ onDraft: drafted, onCommit: () => solve(), onRelease: (k) => pin(k, null), onHeld: (x, el) => sizeBox({ label: x.label, unit: x.unit, value: x.value, pin: x.key }, el), onPeek: () => leader(), perch: (el, from) => stand(el, from, sentence.el) });
 const proof = new Proof({ onSelect: (id) => set({ sel: id }) });
 const stage = new Stage({ onPick: (d, el) => sizeBox(d, el), onFrame: () => { leader(); clear_(); } });
@@ -192,14 +192,14 @@ async function told() {
 }
 
 // ---- solving
-async function start(body) {
+async function start(body, own) {
   const info = await api.start(body);
   if (!LIVE.includes(info.status)) { // these numbers have been worked out before: that version is the answer
     if (info.id === get().view?.id) { discard(); set({ live: null }); return go(`/run/${info.id}`); }
     known = info.reused ? { id: info.id, say: body.parent ? `You’ve solved this before. It’s version ${info.version}.` : 'You’ve asked for this before, so here is the same part.' } : null; if (get().live) { stop?.(); stop = null; set({ live: null }); } return go(`/run/${info.id}`);
   }
   const spec = get().catalog.find((c) => c.verb === body.verb), why = body.why || {}, old = new Map((body.parent ? get().view?.inputs || [] : []).map((i) => [i.key, i]));
-  const inputs = (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? lengthUnit(spec, body.request), value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
+  const inputs = own || (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? lengthUnit(spec, body.request), value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
   const base = body.parent ? get().view : null;
   if (!base) { stage.clear(); set({ view: null, prev: null }); }
   follow({ ...info, inputs }, inputs, body); if (base) ahead(info, base, body.job);
@@ -210,15 +210,16 @@ async function start(body) {
 async function run(ch, again = false) {
   const { view, live, job } = get(), from = live || view;
   if (!from) return;
+  if (from.verb === 'make' && !live && !job.spec) { const j = await api.job(from.id).catch(() => null); if (!j || get().view !== view) return; set({ job: j }); return run(ch, again); }
   const inputs = from.inputs, real = Object.fromEntries(Object.entries(ch).filter(([k, v]) => v !== null && inputs.some((i) => i.key === k)));
   const was = live?.body?.job || (Object.keys(job).length ? job : Object.fromEntries(inputs.filter((i) => i.source !== 'default').map((i) => [i.key, i.value])));
   const next = { ...was, ...ch }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
   if (!again && JSON.stringify(next) === JSON.stringify(was)) return discard();
   const stated = [...new Set([...inputs.filter((i) => i.source === 'stated').map((i) => i.key), ...Object.keys(real)])], why = Object.fromEntries(inputs.filter((i) => i.source === 'assumed' && !(i.key in real)).map((i) => [i.key, i.why || 'not in the request']));
-  const now = inputs.map((i) => (i.key in real ? { ...i, value: real[i.key] } : i));
+  const now = inputs.map((i) => (i.key in real ? { ...i, value: real[i.key], ...(from.verb === 'make' ? { source: 'stated' } : {}) } : i));
   if (live) { stop?.(); stop = null; api.cancel(live.id).catch(() => {}); }
   clearTimeout(pt); ++ps;
-  try { await start({ verb: from.verb, job: next, request: plainSentence(from.verb, from.title, now), stated, why, parent: view?.id || undefined, ...(again ? { again: true } : {}) }); sentence.settle(); set({ pins: {} }); } catch (e) { set({ note: e.message }); }
+  try { await start({ verb: from.verb, job: next, request: plainSentence(from.verb, from.title, now), stated, why, parent: view?.id || undefined, ...(again ? { again: true } : {}) }, from.verb === 'make' ? now : undefined); sentence.settle(); set({ pins: {} }); } catch (e) { set({ note: e.message }); }
 }
 
 function follow(info, inputs, body) {
@@ -355,6 +356,7 @@ function leader() {
   line.classList.toggle('fail', c.status === 'fail'); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
 }
 
+const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes one to five minutes, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
 let tick = 0, clock, bar, runBox;
 function running(l, base, n) {
   const key = l.id;
@@ -371,7 +373,7 @@ function running(l, base, n) {
   runBox.head.textContent = l.gone ? 'Phlasma isn’t answering' : wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Working out the sizes';
   const done = l.steps.slice(0, -1).slice(-5), sig = done.map((x) => x.name).join(); if (runBox.sig !== `${key}${sig}`) { runBox.sig = `${key}${sig}`; runBox.steps.replaceChildren(...done.map((x) => h('li', {}, mark('pass'), x.name))); }
   if (l.tries.length > 1 && runBox.n !== l.tries.length) { runBox.n = l.tries.length; runBox.plot.replaceChildren(plot(l.tries)); }
-  runBox.usual.textContent = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${l.detail && !l.tries.length ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : ''}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `About ${seconds(l.usual)}.` : 'Most take less than a minute.'}`;
+  runBox.usual.textContent = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${l.detail && !l.tries.length ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : ''}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `About ${seconds(l.usual)}.` : info_(l)}`;
 }
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */
@@ -426,7 +428,8 @@ function finished(s) {
   const mats = new Map(); for (const p of v.parts || []) if (!p.context && p.shown !== 'context' && p.material?.label && p.material.id !== 'motor' && !/\bmotor\b/i.test(p.name)) mats.set(p.material.label, [...(mats.get(p.material.label) || []), low(partName(p.name))]);
   const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? `Materials: ${[...mats.keys()].join(', ')}` : [...mats].map(([m, names]) => (mats.size === 1 ? `Made of ${m}` : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
-  about.replaceChildren(...[v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: own })) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null, h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Made'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
+  about.replaceChildren(...[v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: own })) : null, v.reader ? h('p', { text: v.reader }) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null, h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Made'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
+    ...(v.notes || []).map((q) => h('details', { class: 'working', open: q.id === 'unmeasured' ? '' : null }, h('summary', { text: q.title }), h('ul', { class: 'notes' }, q.items.map((x) => h('li', { text: regroup(x) }))))),
     (v.uncovered || v.record?.limits)?.length ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), h('ul', { class: 'notes' }, (v.uncovered || v.record.limits).map((x) => h('li', { text: uncovered(x) })))) : null].filter(Boolean));
 }
 

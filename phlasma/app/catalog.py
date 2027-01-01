@@ -92,7 +92,7 @@ CATALOG["skirt"] = {"module": "garment", "title": "A-line skirt", "noun": ["a-li
 
 
 # ---- anything else (phlasma/request): its inputs are the ones its own request gave it, worked out by make_spec.py
-CATALOG["make"] = {"module": "cad", "title": "Made from your words", "noun": [], "blurb": "Brackets, plates, spacers, boxes and holders, shaped to the sizes, holes and load you give.",
+CATALOG["make"] = {"module": "cad", "title": "Bracket, plate or holder", "noun": [], "blurb": "Brackets, plates, spacers, boxes and holders, shaped to the sizes, holes and load you give.",
                    "example": "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts", "slow": True, "free": True, "inputs": []}
 
 

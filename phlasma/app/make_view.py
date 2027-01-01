@@ -13,7 +13,7 @@ from . import anchors, make_spec
 from .make_spec import material
 from .runs import _obj, _read, _write
 
-PATIENCE = 2.5          # times run.py's clock guards: here someone sees it work and can stop it, and other runs may share the machine. MY CHOICE
+PATIENCE = 1.5          # times run.py's clock guards: here someone sees it work and can stop it, and other runs may share the machine. MY CHOICE
 
 
 def ready(root, a):
@@ -497,6 +497,9 @@ def _inputs(a, m):
             p, why = _process(m)
             if p:
                 i.update(value=p, source="assumed", why=why)
+    for i in ins:
+        if i["type"] == "choice" and i["value"] is not None:          # what was left open has been chosen, so "any" is no longer a value
+            i["choices"] = [c for c in i["choices"] if c["value"] is not None]
     return ins
 
 
@@ -692,6 +695,63 @@ def files(root, out, m):
     from . import view
     fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search)/", f["path"])]
     return fs
+
+
+# ---------------------------------------------------------------- the shape before its checks, and what would cure a failure
+def sketch(root, job, sub):
+    """{"parts", "joints", "dims"} of the shape the base run chose, with the new numbers in it. Sizes the search chose stay as they were unless the job holds them; nothing is checked"""
+    from ..request.run import in_numbers
+    from ..request.schema import validate
+    from ..request.run import defaults
+    from . import assembly, view
+    m = _obj(os.path.join(root, "out", "make.json"))
+    r = make_spec.resolve(job)
+    spec = defaults(validate(r["spec"]))
+    spec["material"] = spec.get("material") or (m.get("spec") or {}).get("material") or "6061_T6"
+    d = m.get("diagnosis") or {}
+    c = _candidate({"spec": spec}, m.get("winner") or d.get("candidate"))
+    had = m.get("params") or d.get("params")
+    if not c or had is None:
+        return {"unsupported": True, "why": "This shape can\u2019t be drawn before it is worked out."}
+    params = {}
+    for k, v in c["free"].items():
+        lo, hi = (v["choices"][0], v["choices"][-1]) if isinstance(v, dict) and "choices" in v else (v["low"], v["high"]) if isinstance(v, dict) else v
+        now = had.get(k, (lo + hi) / 2 if isinstance(lo, (int, float)) else lo)
+        params[k] = r["hold"].get(k, min(max(now, lo), hi) if isinstance(now, (int, float)) else now)
+    from ..request.files import build as make
+    solid = make(c, params)
+    parts, joints = view.write_parts([assembly.part("part", make_spec.title(spec), solid, spec["material"])], [], root, sub)
+    spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
+    N = Names(spec, make_spec.inputs(job))
+    return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
+
+
+def cures(root, job):
+    """single changes that were seen to pass while the run looked for them: [{text, set, change}], and a note. A smaller safety margin is never offered"""
+    from .words import value_of
+    m = _obj(os.path.join(root, "out", "make.json"))
+    by, out, note = {i["key"]: i for i in make_spec.inputs(job)}, [], ""
+    d = m.get("diagnosis") or {}
+    say = lambda i, now, to: f"{i['label']} from {value_of(i, now)} to {value_of(i, to)}"
+    for w in d.get("would_pass_with") or []:
+        k = "material" if w["change"] == "material" else f"limit_{w['change']}"
+        if w["change"] == "min_safety_factor":
+            note = "It would pass with a smaller safety margin. That hides the problem and doesn\u2019t cure it, so it isn\u2019t offered."
+        elif w["change"] == "envelope":
+            put = {f"size_{a}_max": s["max"] for a, s in (w.get("to") or {}).items() if f"size_{a}_max" in by and isinstance(s.get("max"), (int, float))}
+            if put:
+                out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v)}" for q, v in put.items()]), "set": put, "change": 0.3, "says": "A design this size passed while it was looked for."})
+        elif k in by:
+            now = m["spec"]["material"] if k == "material" else w["from"]
+            out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "says": "A design with this passed while it was looked for."})
+    bad = [r for r in m.get("rows") or [] if not r.get("ok")]
+    loads = [k for k in by if re.match(r"load\d+$", k)]
+    if bad and len(loads) == 1 and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
+        i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
+        to = math.floor(i["value"] * f / i["step"]) * i["step"]
+        if 0.5 <= f < 1 and to >= i["min"]:
+            out.append({"text": say(i, i["value"], to), "set": {i["key"]: round(to, 6)}, "change": round(1 - f, 4), "says": "Worked out from the closest design, which carries this much."})
+    return sorted(out, key=lambda f: f["change"]), note
 
 
 # ---------------------------------------------------------------- the stress picture

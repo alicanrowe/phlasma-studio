@@ -551,6 +551,7 @@ export function viewFor(verb, ext) {
   const V = { clamp: { az: -Math.PI / 2 - 0.5, elev: 0.2, up: 'y' }, stage: { az: -2.15, elev: 0.48 }, drape: { az: Math.PI / 2 - 0.42, elev: 0.06 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
   if (V) return V;
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
+  if (verb === 'make') return { az: -0.98, elev: flat ? 0.72 : 0.36 }; // its wall stands at x = 0 with the part in front of it, so it is looked at from the free side
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };
 }
 export function webglWorks() {

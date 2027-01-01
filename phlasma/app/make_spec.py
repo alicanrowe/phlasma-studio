@@ -411,11 +411,13 @@ def inputs(job):
         v = ch.get(k, live.get(k, i)["value"])          # a spacing that follows its screw shows what it came to
         a = next((why[p] for p in i["paths"] if p in why), None)
         src = "stated" if k in ch else "assumed" if a or i.get("own") or v is None or v != first else "default" if i.get("plain_default") else "stated"
+        if now and k not in live:          # a change took it away: two holes in a row have no second spacing
+            continue
         row = {x: y for x, y in i.items() if x not in ("paths", "own", "plain_default", "value", "what")}
         out.append({**row, "default": first, "required": k.startswith(("size_", "outside_d", "load", "i")) and i["type"] == "number", "value": v, "source": src,
                     "why": "" if src in ("stated", "default") else plain(a["why"]) if a else "the usual margin for this material" if i.get("own") else "not in the request; chosen while it is worked out" if v is None else ""})
     if out:
-        out[0]["sentence"] = sentence(base, out)
+        out[0]["sentence"] = sentence(now or base, out)
     return out
 
 

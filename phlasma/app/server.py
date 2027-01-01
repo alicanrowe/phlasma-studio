@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, handover, instance, parse, preview, progress, runs, sims, words
+from . import catalog, fixes, handover, instance, parse, preview, progress, reader, runs, sims, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -260,7 +260,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(verb, str) or verb not in catalog.CATALOG or b.get("unit") not in (None, "", *words.MM_IN):
                     raise Problem(400, "send verb, key, text and, for a garment, unit: cm, in or mm")
                 return self._send(200, parse.value(verb, str(b["key"]), text[:200], b.get("unit") or None, b.get("input") if isinstance(b.get("input"), dict) else None))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or parse.parse(text))
+            if b.get("reader") is True:          # asked for by the person, after the built-in reader gave up
+                if not reader.command():
+                    raise Problem(400, "No language model is set up here.")
+                return self._send(200, reader.read(text))
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": bool(reader.command())})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
@@ -279,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
             if old:      # solved before with these numbers: that version is the answer
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
-            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"])
+            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
             self.server.pool.submit(rid)
             return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
         if p == "/api/preview":

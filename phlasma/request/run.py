@@ -735,13 +735,41 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.why = f"its {t.finals} lightest designs failed the final judge"
             continue
         coarse = {r["name"]: r for r in rec["rows"]}
-        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %, and 3 % more for each time it failed here before (MY CHOICE; the limits themselves stay)
+        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %, and 6 % more for each time it failed here before (MY CHOICE; the limits themselves stay)
             c = coarse.get(r["name"])
             if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
-                t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), (1.02 + 0.03 * (t.finals - 1)) * c["margin"] / r["margin"])
+                t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), (1.02 + 0.06 * (t.finals - 1)) * c["margin"] / r["margin"])
+        if any(r["name"].startswith("mesh convergence") for r in bad):          # a stress that still climbs on the finer mesh sits in a corner that is too sharp or a spot that is too thin: more margin takes both away
+            for n, c in coarse.items():
+                if n.startswith("strength") and c.get("margin"):
+                    t.floors[n] = max(t.floors.get(n, 1.0), 1.08 * c["margin"] / (c.get("required") or 1.0) if c["margin"] < 1.5 else 1.0)
         if t.space and "error" not in fin:                        # a short search with the raised need, from the design that just failed: the nearest design that holds is a little heavier
             t.pattern(len(t.seen) + RETRY_BUDGET, start=rec)
         push(t)
+    return _stout(tops, judge, log, fails)
+
+
+STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
+
+
+def _stout(tops, judge, log, fails):
+    """the lightest designs sit right at the limit, where the finer mesh of the final judge can turn each of them down. So before giving up: the lightest design already found that has strength to spare.
+    It meets the same limits under the same judge, and weighs a little more"""
+    if not fails or not all(r["name"].startswith(("strength", "mesh convergence", "deflection")) for f in fails for r in f["rows"]) or any(f.get("error") for f in fails):
+        return None, None, fails
+    for want in STOUT:
+        fit = [(r["mass_g"], t.cand["id"], k, t, r) for t in tops for k, r in t.seen.items() if "error" not in r and not r.get("unjudged") and k not in t.barred and all(w["ok"] for w in r["rows"])
+               and all(w["margin"] >= want * (w.get("required") or 1.0) for w in r["rows"] if w["name"].startswith("strength") and w.get("margin"))]
+        if not fit:
+            continue
+        *_, t, rec = min(fit, key=lambda f: f[:3])
+        fin = judge(t.spec, t.cand, rec["params"], "final")
+        bad = [] if "error" in fin else [r for r in fin["rows"] if not r["ok"]]
+        missing = [] if "error" in fin else [r["name"] for r in rec["rows"] if r["name"] not in {w["name"] for w in fin["rows"]}]
+        log("final_judge", candidate=t.cand["id"], params=rec["params"], mass_g=fin.get("mass_g"), failed=[r["name"] for r in bad], not_checked=missing, error=fin.get("error"), stout=want)
+        if "error" not in fin and not bad and not missing:
+            return t, rec, fin
+        t.barred.add(t.key(rec["params"]))
     return None, None, fails
 
 

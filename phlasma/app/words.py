@@ -510,11 +510,11 @@ def can(first=None):
 def _say_checks(v, job, unit):
     for c in v.get("checks") or []:
         _check(c, job, unit, v.get("verb"))
-    now = {x["key"]: x for x in catalog.inputs(v.get("verb"), job)}
+    now = {x["key"]: x for x in catalog.inputs(v.get("verb"), job)} if v.get("verb") != "make" else {}          # a made part's inputs were written with its own words
     for i in v.get("inputs") or []:          # plain labels, units and hints reach runs saved before they changed
         i.update({k: x for k, x in now.get(i["key"], {}).items() if k in ("label", "hint", "zero", "min", "max", "step", "choices")})
     have = {i["key"] for i in v.get("inputs") or []}
-    if have:          # and so does an input that was added since: at what the generator used
+    if have and now:          # and so does an input that was added since: at what the generator used
         v["inputs"] = [next((i for i in v["inputs"] if i["key"] == k), None) or {**x, "value": job.get(k, x["default"]), "source": "default", "why": ""} for k, x in now.items()] + [i for i in v["inputs"] if i["key"] not in now]
     for i in [*(v.get("inputs") or []), *(v.get("dims") or [])]:
         if unit and i.get("unit") == "mm":

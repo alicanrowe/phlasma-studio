@@ -5,6 +5,7 @@ import { count, lengthUnit, low, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 
 export function inputsFrom(spec, parsed, text) {
+  if (parsed.inputs) return parsed.inputs; // a made part: its values are its own, and the server says what each one is
   const why = new Map((parsed.assumed || []).map((a) => [a.key, a]));
   const unit = lengthUnit(spec, text);
   return spec.inputs.map((q) => {
@@ -31,7 +32,7 @@ export class Home {
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, n ? h('b', { text: `Phlasma makes ${count(n)} kinds of part so far, shown below. ` }) : null, 'Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.'); }
+  hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, n ? h('b', { text: 'Phlasma makes parts out of one piece, like brackets, plates, spacers, boxes and holders, to the sizes and load you give. It also makes the ' + count(n - 1) + ' kinds of machine and garment below. ' }) : null, 'Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.'); }
   size() { this.ta.style.height = 'auto'; this.ta.style.height = `${this.ta.scrollHeight}px`; }
   catalog(cat) { this.cat = cat; this.ex.textContent = 'Open one to start from it'; if (!this.ta.value.trim()) this.got.replaceChildren(this.hint()); this.examples(); }
   /** what this computer can't do yet, said once */
@@ -42,12 +43,20 @@ export class Home {
     const same = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
     const list = this.cat.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), sig = JSON.stringify(list.map((x) => [x.c.verb, x.run?.id])); if (sig === this.sig) return; this.sig = sig;
     this.grid.replaceChildren(...list.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
-      h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
+      h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.free ? 'Makes it now, in a minute or two' : c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
   async use(text, now) { this.ta.value = text; this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   cant(text, p) {
     const names = p.can || [], n = names.length;
-    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
+    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), p.can_read ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.readOut(), text: 'Have your language model read it' }), ' instead. Your words are sent to the program set up on this computer, and nothing else is.') : this.works(), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
+  }
+  /** wording that is read for certain */
+  works() { return h('p', { class: 'can', text: 'This reads best: name the part, give its sizes, then the holes or screws, then the load and where it acts. “A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart.” “A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N.”' }); }
+  /** a request the built-in reader gave up on, read by the language model this computer has set up. Only when it's asked for */
+  async readOut() {
+    const text = this.ta.value.trim(), n = (this.n = (this.n || 0) + 1); clearTimeout(this.t); this.form.classList.remove('ready'); this.go.disabled = true;
+    this.got.replaceChildren(h('p', { class: 'looking', role: 'status', text: 'The language model is reading it, twice and separately. This can take a minute or two.' }));
+    try { const p = await api.readOut(text); if (n === this.n) this.show(text, p); } catch (e) { if (n === this.n) { this.got.replaceChildren(this.hint()); this.err.textContent = e.message; } } finally { this.go.disabled = false; }
   }
   open() { this.size(); this.ta.focus({ preventScroll: true }); }
 
@@ -57,14 +66,18 @@ export class Home {
     let p;
     try { p = await api.parse(text); } catch (e) { if (n === this.n) { this.parsed = null; this.err.textContent = e.message; } return null; }
     if (n !== this.n) return this.parsed;
-    this.parsed = p; this.err.textContent = '';
-    const spec = this.cat?.find((c) => c.verb === p.verb);
+    return this.show(text, p);
+  }
+  /** what was read: the sentence with its values, or why it can't be made */
+  show(text, p) {
+    this.parsed = p; this.last = text; this.err.textContent = '';
+    const kind = this.cat?.find((c) => c.verb === p.verb), spec = kind && p.inputs ? { ...kind, title: p.title, inputs: p.inputs } : kind;
     if (!spec || p.refused) { this.form.classList.remove('ready'); this.got.replaceChildren(this.cant(text, p)); return p; }
     this.sentence.settle();
     this.inputs = inputsFrom(spec, p, text); this.spec = spec;
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
-    this.got.replaceChildren(h('p', { class: 'got-lead', text: 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
+    this.got.replaceChildren(h('p', { class: 'got-lead', text: p.reader ? 'This is how a language model read it. Check it before you solve:' : 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
     if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `I didn’t understand ${p.unread.map((x) => `“${x}”`).join(' or ')}. If that matters, put it into one of the values above.`));
     this.form.classList.add('ready');
     return p;
@@ -78,15 +91,16 @@ export class Home {
     if (!this.parsed || this.last !== text) { await this.parse(); this.last = text; this.sentence.drafts = drafts; }
     const p = this.parsed;
     if (!p) return;
+    if ((!p.verb || p.refused) && p.can_read) return this.readOut();
     if (!p.verb || p.refused) { this.err.textContent = ''; this.ta.focus(); return; }
     const gap = (p.missing || []).find((m) => drafts[m.key] == null);
     if (gap) { this.err.textContent = gap.question; this.sentence.focus(gap.key); return; }
     const job = { ...p.job }, why = {};
-    for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
+    if (!p.inputs) for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
     Object.assign(job, drafts);
     const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
-    const stated = Object.keys(job).filter((k) => !(k in why));
+    const stated = p.inputs ? [] : Object.keys(job).filter((k) => !(k in why));
     this.go.disabled = true;
-    try { await this.onStart({ verb: p.verb, job, request: text, stated, why }); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
+    try { await this.onStart({ verb: p.verb, job, request: text, stated, why }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
   }
 }

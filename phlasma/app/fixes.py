@@ -244,7 +244,7 @@ def read(root):
     got["fixes"] = _told_apart(got["fixes"])
     for f in got["fixes"]:
         f["key"] = next(iter(f["set"]), None)
-        f["says"] = "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
+        f["says"] = f.get("says") or "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
     n, sure = len(got["fixes"]), all(f["result"] == "verified" for f in got["fixes"])
     got["title"] = (("This fixes it" if sure else "This should fix it") if n == 1 else "Any one of these fixes it" if sure else "These should fix it") if n else "No small change fixes it" if got["state"] == "done" else "Looking for a change that fixes it"
     return got
@@ -309,6 +309,13 @@ def search(root):
         found.sort(key=lambda f: (f["change"], f["text"]))
         _write(_path(root), {"state": state, "fixes": found[:SHOW], "tried": tried, "note": note, "others": other, "seconds": round(time.time() - t0, 1)})
     save("searching")
+    if app["verb"] == "make":          # the run itself tried changes that cure it, each through the full check
+        from . import make_view
+        got, note = make_view.cures(root, app["job"])
+        found += [{**f, "result": "buildable", "run": None} for f in got]
+        note = note if found or note else "This kind of part has no search for fixes yet."
+        save("done")
+        return 0
     if app["verb"] not in HELPS:
         note = "This kind of part has no search for fixes yet."
         save("done")
