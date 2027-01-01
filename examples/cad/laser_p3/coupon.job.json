@@ -1,0 +1,2 @@
+{"material": "milled walnut", "thickness_mm": 6.35, "gap_mm": 4.0,
+ "sheet": {"w_mm": 250, "h_mm": 120, "grain": "x", "margin_mm": 6.0}, "generate": [{"coupon": {}}]}
