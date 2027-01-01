@@ -387,6 +387,8 @@ def drape(job, out, log, **opts):
         X = np.load(o["from_state"])["X"]
     stiff = np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid])
     bend_kw = {}
+    if not o.get("bend_G") and (o.get("bend_G_collar") or o.get("bend_G_lapel")):
+        raise ValueError("bend_G_collar / bend_G_lapel only work together with bend_G: without it the cloth has no real bending")
     if o.get("bend_G"):
         # Real bending: linear hinge model of Bergou 2006 (fabric_calib), flexural rigidity bend_G [N*m] from a measured or
         # sourced band (e.g. examples/cad/ikiya/reports/collar_band.md). bend_G_collar overrides it on pieces whose spec
