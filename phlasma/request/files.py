@@ -2,6 +2,7 @@
 that was judged; a file that differs fails the run. Simulation only, nothing built."""
 import json
 import os
+import re
 import time
 
 VOL_TOL = 1e-3        # MY CHOICE: 0.1 % of volume, far under what any geometry change would give, above the STEP writer's rounding
@@ -26,6 +27,67 @@ def build(cand, params):
 def _slug(name):
     s = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(name or "part")).strip("-").lower()
     return s[:60] or "part"
+
+
+def profile_axis(solid):
+    """"x", "y" or "z" when the solid is one outline pushed straight along that axis and is thinner that way than both others, else None: such a part can be cut from sheet, whoever designed it"""
+    bb = solid.bounding_box()
+    size, c = [float(v) for v in bb.size], list(bb.center())
+    i = min(range(3), key=lambda k: size[k])
+    if size[i] >= 0.999 * min(size[k] for k in range(3) if k != i):
+        return None
+    from build123d import Plane, section
+    lo, z = tuple(bb.min)[i], [float(k == i) for k in range(3)]
+    for f in (0.03, 0.5, 0.97):                                   # the same area at three depths, and that area times the thickness is the volume
+        o = list(c)
+        o[i] = lo + f * size[i]
+        a = section(solid, section_by=Plane(origin=tuple(o), x_dir=(0, 1, 0) if i == 0 else (1, 0, 0), z_dir=tuple(z))).area
+        if abs(a * size[i] - solid.volume) > 2e-4 * solid.volume:
+            return None
+    return "xyz"[i]
+
+
+def threads(cand, params):
+    """every threaded hole of the design: [{"thread", "d", "count", "depth"}]. The holes are modelled at tapping-drill size, so the drawing has to say they are threaded"""
+    from ..cad import features as FT
+    from ..cad.design import _num
+    P = {}
+    for k, v in {**cand["design"].get("params", {}), **params}.items():
+        try:
+            P[k] = _num(v, {**P, "pi": 3.141592653589793})
+        except Exception:  # noqa: BLE001 - not a number: no dimension of a hole depends on it
+            continue
+
+    def val(v):
+        try:
+            return round(_num(v[1:] if isinstance(v, str) and v.startswith("$") else v, {**P, "pi": 3.141592653589793}), 4)
+        except Exception:  # noqa: BLE001
+            return None
+    feats, out = {f.get("id"): f for f in cand["design"]["features"]}, {}
+    for f in feats.values():
+        if f.get("thread") and not (f.get("skip_if") is not None and (val(f["skip_if"]) or 0) <= 0):
+            out[f["id"]] = {"thread": str(f["thread"]), "d": val(f["d"]) if f.get("d") is not None else None, "count": 1, "depth": None if f.get("through") else val(f.get("depth"))}
+    for f in feats.values():                                      # a pattern repeats its hole
+        if f.get("of") in out and str(f.get("type", "")).startswith("pattern"):
+            n = (val(f.get("nu", 1)) or 1) * (val(f.get("nv", 1)) or 1) if f["type"] == "pattern_rect" else (val(f.get("count", 1)) or 1)
+            out[f["of"]]["count"] *= int(n)
+    rows = list(out.values())
+    if not rows:
+        for i in (cand.get("interfaces") or {}).values():         # families say it on the interface
+            if i.get("kind") == "bolt_pattern" and i.get("hole") == "tapped" and i.get("screw"):
+                rows.append({"thread": i["screw"], "d": None, "count": int(val(i.get("count", 1)) or 1), "depth": None})
+    drill = getattr(FT, "thread_drill", None)
+    for r in rows:
+        if r["d"] is None and drill:
+            try:
+                r["d"] = float(drill(r["thread"]))
+            except Exception:  # noqa: BLE001 - no drill size known: the callout goes without it
+                pass
+    merged = {}
+    for r in rows:
+        k = (r["thread"], r["d"], r["depth"])
+        merged[k] = {**r, "count": merged.get(k, {}).get("count", 0) + r["count"]}
+    return list(merged.values())
 
 
 def flat_dxf(solid, normal, path):
@@ -70,17 +132,32 @@ def mesh_files(solid, stl, glb, material):
     return m
 
 
-def _chosen_dims(svg, cand, params):
-    """the design's own dimensions by name, listed on the sheet beside the overall sizes and the hole table"""
+def _notes(svg, dxf, cand, params, th):
+    """on the sheet beside the overall sizes and the hole table: the design's own dimensions by name, and the thread callouts (also in the drawing DXF)"""
+    import html
     from ..cad.design import _num
     P = {}
     for k, v in {**cand["design"].get("params", {}), **params}.items():
-        P[k] = _num(v, {**P, "pi": 3.141592653589793})
-    names = [k for k in P if k in params or k in (cand.get("walls") or [])][:16]
-    L = [f'<text class="k" x="290" y="150">DESIGN DIMENSIONS, mm (names as in design.json)</text>'] if names else []
-    L += [f'<text class="t" x="{290 + 50 * (i // 8)}" y="{155 + 4 * (i % 8)}">{k} = {P[k]:.4g}</text>' for i, k in enumerate(names)]
+        try:
+            P[k] = float(_num(v, {**P, "pi": 3.141592653589793}))
+        except Exception:  # noqa: BLE001 - not a dimension
+            continue
+    names = [k for k in P if k in params or k in (cand.get("walls") or []) or cand.get("family") == "described"][:24]
+    L = ['<text class="k" x="290" y="150">DESIGN DIMENSIONS, mm (names as in design.json)</text>'] if names else []
+    L += [f'<text class="t" x="{290 + 42 * (i // 8)}" y="{155 + 4 * (i % 8)}">{html.escape(k)} = {P[k]:.4g}</text>' for i, k in enumerate(names)]
+    calls = [f"{t['count']}x {t['thread']} THREAD" + (f", DRILL DIA {t['d']:.4g}" if t["d"] else "") + (f", {t['depth']:.4g} DEEP" if t["depth"] else " THROUGH" if t["d"] else "") for t in th]
+    L += [f'<text class="w" x="290" y="{194 + 4 * i}">{html.escape(c)}</text>' for i, c in enumerate(["THREADS (modelled as plain holes at drill size):"] + calls)] if calls else []
     s = open(svg).read()
+    for t in th:                                                  # the same words on the hole's own row of the hole table
+        if t["d"]:
+            s = re.sub(rf'(>\d+  hole dia {t["d"]:.2f}[^<]*)(</text>)', lambda m: m[1] + f"  {html.escape(t['thread'])}" + m[2], s)
     open(svg, "w").write(s.replace("</svg>", "\n".join(L) + "\n</svg>"))
+    if calls and dxf:
+        import ezdxf
+        d = ezdxf.readfile(dxf)
+        for i, c in enumerate(calls):
+            d.modelspace().add_text(c, dxfattribs={"layer": "NOTE", "height": 3.0}).set_placement((290, 100 - 5 * i))
+        d.saveas(dxf)
 
 
 def write_all(spec, cand, params, fin, out, log):
@@ -109,7 +186,7 @@ def write_all(spec, cand, params, fin, out, log):
                      "Is the STL a closed mesh of the same part?"))
     files["stl"], files["glb"] = p(".stl"), p(".glb")
 
-    flat = cand.get("flat")
+    flat = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None)
     if flat:
         from ..cad.buildable import dxf_outline
         area = flat_dxf(solid, flat["normal"], p(".dxf"))
@@ -121,7 +198,9 @@ def write_all(spec, cand, params, fin, out, log):
     info = f"{spec.get('material')}   {fin['mass_g']:.1f} g   {spec.get('process') or 'process not stated'}   generated by phlasma from a request; {'simulation only, nothing built'}"
     try:
         dj = DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], name, p(".drawing.svg"), p(".drawing.dxf"), info=info)
-        _chosen_dims(p(".drawing.svg"), cand, params)
+        th = threads(cand, params)
+        _notes(p(".drawing.svg"), p(".drawing.dxf"), cand, params, th)
+        dj["threads"] = th
         with open(p(".drawing.json"), "w") as f:
             json.dump(dj, f, indent=1, default=float)
         files["drawing_svg"], files["drawing_dxf"] = p(".drawing.svg"), p(".drawing.dxf")
@@ -166,7 +245,7 @@ def seal_record(spec, cand, params, fin, extra_rows, files, out):
         if files.get(k):
             shutil.copy(files[k], work)
             names.append(os.path.basename(files[k]))
-    reqs = [{"id": f"R{i + 1}", "text": r["name"], "source": {"stated": "stated in the request", "assumed": "assumed, see spec.json", "rule": "design rule"}.get(r.get("source"), r.get("source")),
+    reqs = [{"id": f"R{i + 1}", "text": r["name"], "source": {"stated": "stated in the request", "assumed": "assumed, see spec.json", "rule": "design rule", "fact": "stated in the request (second, independent reading)"}.get(r.get("source"), r.get("source")),
              "plain": r.get("plain") or r["name"], "verify": _verify_kind(r, src)} for i, (r, src) in enumerate([(r, "judge.json (this run)") for r in fin["rows"]] + [(r, "file_checks.json (this run)") for r in extra_rows])]
     job = {"design": {"name": spec.get("name") or "part", "revision": "r1", "date": time.strftime("%Y-%m-%d"), "note": "simulation only; nothing built, tested or ordered", "request": spec.get("text")},
            "data_class": "public-unclassified", "requirements": reqs, "inputs": names}

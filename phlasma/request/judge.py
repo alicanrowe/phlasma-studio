@@ -1042,8 +1042,8 @@ def _advice(M, W, found, mat, cases, fixed, rows, warn):
 
 
 def fact_rows(solid_or_step, facts, spec=None, cand=None, params=None, result=None):
-    """the second reading of the request against the part: request/facts.py"""
-    from .facts import fact_rows as f
+    """the second reading of the request against the part: request/factcheck.py"""
+    from .factcheck import fact_rows as f
     return f(solid_or_step, facts, spec, cand, params, result)
 
 

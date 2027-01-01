@@ -3,8 +3,6 @@ import copy
 import json
 import os
 import re
-import subprocess
-import sys
 
 import pytest
 
@@ -218,16 +216,12 @@ def test_routes(text, verb, want):
     assert {k: r["job"][k] for k in want} == want
 
 
-# ---------------------------------------------------------------- an outside model's answer
-def test_prompt_is_complete_and_its_examples_hold():
-    p = llm_spec.prompt('a plate called "x"')
-    assert p.rstrip().endswith("Answer:") and '"a plate called \\"x\\""' in p and json.dumps(llm_spec.json_schema()) in p
-    (t1, s1), (t2, s2) = llm_spec.EXAMPLES
-    assert llm_spec.accept(json.dumps(s1), t1)["refused"] is None
-    r = llm_spec.accept(s2, t2)
-    assert "handle" in r["refused"] and "pressure" in r["refused"]
-    mine, theirs = spec(t1), llm_spec.accept(s1, t1)["job"]["spec"]          # both readers agree on the first example
-    assert mine["interfaces"] == theirs["interfaces"] and mine["loads"] == theirs["loads"] and mine["size_mm"] == theirs["size_mm"]
+# ---------------------------------------------------------------- an outside model's answer: see test_describe.py
+def test_both_readers_agree_on_the_bracket_example():
+    t, s = llm_spec.EXAMPLES[0]
+    mine, theirs = spec(t), llm_spec.accept(s, t)["job"]["spec"]
+    bare = lambda f: {k: v for k, v in f.items() if k != "quote"}
+    assert [bare(f) for f in mine["interfaces"]] == [bare(f) for f in theirs["interfaces"]] and [bare(w) for w in mine["loads"]] == [bare(w) for w in theirs["loads"]] and mine["size_mm"] == theirs["size_mm"]
 
 
 def test_a_spec_from_the_parser_is_accepted():
@@ -235,43 +229,8 @@ def test_a_spec_from_the_parser_is_accepted():
         assert llm_spec.accept(spec(t), t)["refused"] is None
 
 
-@pytest.mark.parametrize("change, word", [
-    (lambda s: s["interfaces"][0].update(dx=55), "not in the request"), (lambda s: s.update(loads=[], derived=[]), "8 kg"), (lambda s: s.update(material="A36", assumed=[a for a in s["assumed"] if a["key"] != "material"]), "Aluminium"),
-    (lambda s: s["interfaces"][0].update(hole="tapped"), "tapped"), (lambda s: s["loads"][0].update(force_n=[0, 0, 78.4532]), "down"), (lambda s: s.update(limits={}), "0.3 mm"),
-    (lambda s: (s["loads"].append({"on": "load", "force_n": [0, 500, 0]}), s["assumed"].append({"key": "loads.1.force_n", "value": [0, 500, 0], "why": "to be safe"})), "has to come from the request"),
-    (lambda s: s.update(process="laser", size_mm={}), "60 mm"), (lambda s: s.update(shape="nice"), "shape")])
-def test_a_wrong_answer_is_refused(change, word):
-    t, s = llm_spec.EXAMPLES[0]
-    s = copy.deepcopy(s)
-    change(s)
-    assert word in llm_spec.accept(s, t)["refused"]
-
-
-@pytest.mark.parametrize("answer", ["", "no", "[1]", "{", '{"schema": NaN}', None, 3, "{" * 5000, "x" * 300_000])
-def test_an_answer_that_is_not_a_spec(answer):
-    r = llm_spec.accept(answer, "a plate")
-    assert r["refused"] and r["job"] == {}
-
-
-def test_the_tool_checks_an_answer_and_retries_once(tmp_path):
-    t, s = llm_spec.EXAMPLES[0]
-    (tmp_path / "a.json").write_text("```json\n" + json.dumps(s) + "\n```")
-    tool = os.path.join(ROOT, "tools", "request_llm.py")
-    r = subprocess.run([sys.executable, tool, t, "--answer", str(tmp_path / "a.json"), "--out", str(tmp_path / "job.json")], capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stderr
-    assert json.loads((tmp_path / "job.json").read_text())["spec"]["name"] == "l-bracket"
-    sys.path.insert(0, os.path.join(ROOT, "tools"))
-    import request_llm
-    sent = []
-
-    def call(bid, messages):
-        sent.append(len(messages))
-        return "sorry" if len(sent) == 1 else json.dumps(s)
-    assert request_llm.read(t, "any", call=call)["refused"] is None and sent == [1, 3]
-
-
 def test_the_library_calls_no_model():
-    for f in ("parse", "schema", "llm_spec", "units", "lexicon", "frames"):
+    for f in ("parse", "schema", "llm_spec", "facts", "units", "lexicon", "frames"):
         src = open(os.path.join(ROOT, "phlasma", "request", f + ".py"), encoding="utf-8").read()
         assert not re.search(r"^\s*(?:from|import) .*(?:router|urllib|http|subprocess|socket|requests)", src, re.M)
 

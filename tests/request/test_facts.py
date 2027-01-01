@@ -1,4 +1,4 @@
-"""request/facts.py: the facts a careful reader would take from development requests (devset/dev2.json), held against hand-made parts. The right part passes lying any way round;
+"""request/factcheck.py: the facts a careful reader would take from development requests (devset/dev2.json), held against hand-made parts. The right part passes lying any way round;
 each wrong one fails on the fact it breaks and on no other."""
 import math
 
@@ -9,7 +9,7 @@ pytest.importorskip("build123d")
 from build123d import Box, Cone, Cylinder, Plane, Polyline, Pos, Rot, SlotOverall, export_step, extrude, make_face, RectangleRounded, RegularPolygon  # noqa: E402
 
 from phlasma.request import judge as J, matdb  # noqa: E402
-from phlasma.request.facts import screw_range  # noqa: E402
+from phlasma.request.factcheck import screw_range  # noqa: E402
 
 TURN = Pos(7, -40, 3) * Rot(31, 47, 12)
 

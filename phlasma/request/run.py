@@ -37,11 +37,16 @@ RETRY_BUDGET = 14        # coarse judge calls after a design failed the final ju
 MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
+SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
 CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
 
 
 class Refused(Exception):
-    """the request was not accepted: missing, unsupported, contradictory, or no family for it"""
+    """the request was not accepted: missing, unsupported, contradictory, or no family for it. feedback, facts: sentences for the two readers' next tries; none when there is nothing to read again"""
+
+    def __init__(self, why, feedback=None, facts=None):
+        super().__init__(why)
+        self.feedback, self.facts = list(feedback or []), list(facts or [])
 
 
 # ------------------------------------------------------------------------------------------------------------- stages
@@ -53,7 +58,16 @@ def default_stages():
     def parse(text):
         from .parse import parse as f
         return f(text)
-    return {"parse": parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+    def read(answer, text, facts):
+        from .llm_spec import accept
+        return accept(answer, text, facts)
+    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+
+
+def measure_facts(result, facts, spec, cand, params, level):
+    """the second reading's facts measured on the judge's own solid (at the final level the one from the re-opened STEP file)"""
+    from .judge import fact_rows
+    return fact_rows(result["solid"], facts, spec, cand, params, result=result)
 
 
 def mass_of(spec, cand, params):
@@ -66,11 +80,17 @@ def mass_of(spec, cand, params):
     return b["solid"].volume * MATERIALS[spec["material"]]["rho"] / 1000.0
 
 
-def _judge_call(fn, spec, cand, params, level):
-    """runs in the worker; the solid stays there (it does not pickle)"""
+def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
+    """runs in the worker; the solid stays there (it does not pickle). The facts of the second reading are measured on the same solid as the spec's own rows"""
     try:
         r = fn(spec, cand, params, level=level)
-        return {"rows": r["rows"], "mass_g": r["mass_g"], "detail": r.get("detail")}
+        rows = r["rows"]
+        if facts is not None and r.get("mass_g") is not None:
+            extra = facts_fn(r, facts, spec, cand, params, level)
+            if not extra and facts.get("facts"):
+                raise RuntimeError("the facts of the second reading were not checked")
+            rows = rows + [{**w, "source": "fact"} for w in extra]
+        return {"rows": rows, "mass_g": r["mass_g"], "detail": r.get("detail")}
     except Exception as e:  # noqa: BLE001 - a design the judge cannot build or measure is a failed design that says why
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
@@ -85,8 +105,9 @@ def _mass_call(fn, spec, cand, params):
 class Judge:
     """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run"""
 
-    def __init__(self, fn, log, isolate=True, mass=None):
+    def __init__(self, fn, log, isolate=True, mass=None, facts=None, facts_fn=None):
         self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
+        self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
         self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
 
     def __call__(self, spec, cand, params, level="coarse"):
@@ -94,12 +115,17 @@ class Judge:
         if key not in self.cache:
             self.calls[level] += 1
             t0 = time.time()
-            r = _clean(self._run(level, _judge_call, self.fn, spec, cand, params, level))
+            r = _clean(self._run(level, _judge_call, self.fn, spec, cand, params, level, self.facts, self.facts_fn))
             self.calls[level + "_s"] = round(self.calls[level + "_s"] + time.time() - t0, 1)
             if "error" in r:
                 self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
             self.cache[key] = r
         return self.cache[key]
+
+    def late(self):
+        """True once the search's clock guard has run out. Only a slow machine or a slow mesh gets here; make.json then says so, because such a run may not repeat exactly"""
+        self.stopped = self.stopped or time.time() > self.stop_at
+        return time.time() > self.stop_at
 
     def mass(self, spec, cand, params):
         """grams, or None when it cannot be told without the judge"""
@@ -202,9 +228,27 @@ def _extent_uv(itf):
     return 0.0, 0.0, k
 
 
+def _numbers_only(spec):
+    """the spec with every interface or size value that is still an expression set to null: only stated numbers can contradict each other before the search"""
+    def go(v, k=None):
+        if isinstance(v, dict):
+            return {a: go(b, a) for a, b in v.items()}
+        if isinstance(v, list):
+            return [go(b, k) for b in v]
+        return None if isinstance(v, str) and (k in ("at", "dx", "dy", "min", "max", "eq", "points", "value", "count") or str(k).endswith("_mm")) else v
+    s = {**spec, **{k: go(spec.get(k) or d) for k, d in (("interfaces", []), ("size_mm", {}), ("keepouts", []), ("limits", {}), ("stated_dims", []))}}
+    s["size_mm"] = {a: {k: v for k, v in c.items() if v is not None} for a, c in s["size_mm"].items()}
+    s["keepouts"] = [k for k in s["keepouts"] if None not in k["min"] + k["max"]]
+    s["stated_dims"] = [d for d in s["stated_dims"] if d.get("value") is not None]
+    for i in s["interfaces"]:
+        if i.get("points") and any(None in q for q in i["points"]):
+            i["points"] = None
+    return s
+
+
 def contradictions(spec):
     """stated numbers that cannot all be true, found before any search. One plain sentence each; empty = none found (which does not prove the request can be met)"""
-    out = []
+    out, spec = [], _numbers_only(spec)
     size = spec.get("size_mm") or {}
     top = {}
     for a, s in size.items():
@@ -216,6 +260,8 @@ def contradictions(spec):
             out.append(f"the overall {a} size must be at least {lo:g} mm and at most {hi:g} mm at the same time")
     span = {a: [] for a in AX}                                    # known material extents along each axis
     for itf in spec.get("interfaces") or []:
+        if itf["kind"] == "region" or not itf.get("normal"):      # a box that picks a surface, not a shape of its own
+            continue
         n = itf["normal"][-1]
         ext = _extent_uv(itf)
         for j, e in zip(_FACE_UV[n], ext[:2]):
@@ -335,8 +381,8 @@ def named_shape(spec, cands):
     """(candidates of the family the request names, the ones left out, what it is called); all of them when it names none or that family has no candidate"""
     for pat, fam, what in SHAPES:
         if re.search(pat, spec.get("text") or "", re.I):
-            keep = [c for c in cands if c.get("family") == fam]
-            if keep:
+            keep = [c for c in cands if c.get("family") in (fam, "described")]      # a described solid is the reader's own picture of the named shape
+            if any(c["family"] == fam for c in keep):
                 return keep, [c for c in cands if c not in keep], what
     return cands, [], None
 
@@ -386,6 +432,11 @@ class Topology:
 
     def screen(self):
         """the middle of the box, then towards thin when that holds and towards thick when it does not"""
+        if not self.space:                                        # nothing to choose: its mass orders it, the final judge is its first and only judge
+            m = self.judge.mass(self.spec, self.cand, self.fixed)
+            if m is not None:
+                self.seen[self.key(self.fixed)] = {"params": dict(self.fixed), "free": {}, "rows": [], "mass_g": m, "unjudged": True}
+                return
         r = self.ev(self.point(SCREEN_U[0]))
         if self.space:
             self.ev(self.point(SCREEN_U[2] if self.rank(r)[0] == 0 else SCREEN_U[1]))
@@ -415,6 +466,8 @@ class Topology:
         size = math.prod(s.get("_bins") or 10 ** 6 for s in self.space.specs)
 
         def fn(free):
+            if self.judge.late():
+                raise RuntimeError("out of time")
             r = self.ev(free)
             if "error" in r:
                 raise RuntimeError(r["error"])
@@ -431,7 +484,7 @@ class Topology:
             return b
         bins = {s["name"]: s["_bins"] for s in self.space.specs}
         step = {n: max(1, k // 8) for n, k in bins.items()}
-        while len(self.seen) < stop:
+        while len(self.seen) < stop and not self.judge.late():
             moved = False
             for s in self.space.specs:
                 n = s["name"]
@@ -439,7 +492,7 @@ class Topology:
                     i = self._index(s, b["free"][n]) + sign * step[n]
                     if not 0 <= i < bins[n]:
                         continue
-                    if len(self.seen) >= stop:
+                    if len(self.seen) >= stop or self.judge.late():
                         return b
                     p = {**b["free"], n: self._value(s, i)}
                     if self.heavier(p, b):
@@ -532,8 +585,10 @@ def finalists(tops, judge, log, tries=FINAL_TRIES):
         log("final_judge", candidate=t.cand["id"], params=rec["params"], mass_g=fin.get("mass_g"), failed=[r["name"] for r in bad], not_checked=missing, error=fin.get("error"))
         if "error" not in fin and not bad and not missing:
             return t, rec, fin
+        if rec.get("unjudged"):                                   # its first judgement: what the final judge found is what there is to report
+            t.seen[t.key(rec["params"])] = {**rec, **fin, "unjudged": False}
         t.barred.add(t.key(rec["params"]))
-        fails.append({"candidate": t.cand["id"], "params": rec["params"], "mass_g": rec["mass_g"], "error": fin.get("error"),
+        fails.append({"candidate": t.cand["id"], "params": rec["params"], "mass_g": rec["mass_g"], "error": fin.get("error"), "only": bool(rec.get("unjudged")),
                       "rows": bad + [{"name": m, "plain": f"{m}: judged in the search but not by the final judge", "ok": False} for m in missing]})
         if t.finals >= TRIES_PER_CAND:
             t.why = f"its {t.finals} lightest designs failed the final judge"
@@ -570,7 +625,8 @@ def diagnose(tops, fails):
     for f in fails:                                               # a design that met every row in the search and failed only the final judge is the closest one
         if f["rows"]:
             r = min(f["rows"], key=lambda w: w.get("margin") or 0.0)
-            return {"reason": f"the lightest designs pass the quick check but not the final one. {_say(r)} ({f['candidate']})", "blocking": r, "params": f["params"],
+            quick = "" if f.get("only") else "the lightest designs pass the quick check but not the final one. "
+            return {"reason": f"{quick}{_say(r)} ({f['candidate']})", "blocking": r, "params": f["params"],
                     "candidate": f["candidate"], "others": [_say(w) for w in f["rows"] if w is not r]}
     if fails:
         return {"reason": f"the final judge could not finish on the best designs: {fails[0]['error']}", "blocking": None}
@@ -601,6 +657,8 @@ def _round_up(x, up=True):
 
 
 def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET, keep=1):
+    if judge.late():
+        return None
     try:
         if contradictions(spec):
             return None
@@ -759,18 +817,40 @@ def requirements(spec):
                 add(f"interfaces.{i}.{k}", v, "mm" if k.endswith("_mm") or k in ("dx", "dy", "at", "points") else "", "eq")
     for i, d in enumerate(spec.get("stated_dims") or []):
         add(f"stated_dims.{i}.value", d.get("value"), "mm", d.get("what"))
+    for k, d in (spec.get("dims") or {}).items():
+        if isinstance(d, dict) and "expr" not in d:
+            out.append({"key": f"dims.{k}.{'free' if d.get('free') else 'value'}", "value": d.get("free") or d.get("value"), "unit": "mm", "limit": "range" if d.get("free") else "eq", "editable": True,
+                        "source": "stated" if d.get("quote") else "assumed"})
     for i, f in enumerate(spec.get("features") or []):
         add(f"features.{i}.value_mm", f.get("value_mm"), "mm", f.get("kind"))
     return out
 
 
+MAX_TRIES = 3            # CONTRACT.md section 6: a first answer and at most two retries
+
+
+def read_outside(job, stages):
+    """a spec, and usually a facts reading, from outside readers -> (spec, facts). Form, grounding, the words of the request and the two readings against each other are llm_spec.accept's work;
+    Refused carries its sentences for the next try, or none when a reading itself says that no such part can be made"""
+    text = str(job.get("text") or "")
+    if not text.strip():
+        raise Refused("a facts reading needs the text it was read from")
+    r = stages["read"](job["spec"], text, job.get("facts"))
+    if r.get("refused"):
+        raise Refused(str(r["refused"]), feedback=r.get("feedback"), facts=r.get("feedback_facts"))
+    facts = r["job"].get("facts")
+    if job.get("facts") is not None and facts is None:
+        raise Refused("the facts reading was given and did not come through its check")
+    return r["job"]["spec"], facts
+
+
 def read_request(job, stages):
-    """-> ("make", spec, parse result) or ("route", None, parse result); raises Refused with the reason"""
+    """-> ("make", spec, parse result, facts) or ("route", None, parse result, None); raises Refused with the reason"""
     res = None
+    if job.get("spec") is not None and (job.get("text") or job.get("facts") is not None):
+        return ("make", *(lambda sf: (sf[0], None, sf[1]))(read_outside(job, stages)))
     if job.get("spec") is not None:
-        spec = copy.deepcopy(job["spec"])
-        if job.get("text") and isinstance(spec, dict) and not spec.get("text"):
-            spec["text"] = job["text"]
+        spec = copy.deepcopy(job["spec"])                         # a spec with no request behind it: the spec is the request
     elif str(job.get("text") or "").strip():
         res = stages["parse"](job["text"])
         if res.get("refused"):
@@ -778,7 +858,7 @@ def read_request(job, stages):
         if res.get("missing"):
             raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) if isinstance(m, dict) else str(m) for m in res["missing"]))
         if res.get("verb") != "make":
-            return "route", None, res
+            return "route", None, res, None
         spec = res["job"]["spec"]
     else:
         raise BadJob("make: needs 'text' (the request in plain English) or 'spec' (see phlasma/request/CONTRACT.md)")
@@ -799,7 +879,40 @@ def read_request(job, stages):
             raise Refused(f"these numbers in the spec are not in the request and not listed as assumed: {g['ungrounded']}")
         if isinstance(g, dict) and g.get("unused_numbers"):
             raise Refused(f"the request has numbers nothing uses: {', '.join(map(str, g['unused_numbers']))}. Say what they mean or leave them out")
-    return "make", spec, res
+    return "make", spec, res, None
+
+
+# ------------------------------------------------------------------------------------------------------------- feedback for the reader
+
+def _sentence(x):
+    x = str(x).strip()
+    return x[:1].upper() + x[1:] + ("" if x.endswith((".", "?", "!")) else ".")
+
+
+def feedback(doc, refused=None):
+    """plain sentences for the spec reader's next try, and apart from them those for the facts reader, who must never see the spec: -> (for spec, for facts)"""
+    spec, facts = [], []
+    if refused is not None:
+        return getattr(refused, "feedback", []), getattr(refused, "facts", [])
+    d = doc.get("diagnosis") or {}
+    cands = doc.get("candidates") or []
+    for c in cands:
+        if str(c.get("why_lost") or "").startswith("could not be built"):
+            spec.append(_sentence(f"design {c['id']} {c['why_lost']}"))
+    rows = [r for r in doc.get("rows") or [] if not r["ok"]]
+    for r in rows[:12]:
+        if r.get("source") == "fact":
+            q = f" (words in the request: {r['quote']!r})" if r.get("quote") else ""
+            spec.append(_sentence(f"a separate reading of the request disagrees with the part built from this spec: {_say(r)}{q}"))
+            facts.append(_sentence(f"this fact did not hold on the part made from the other reading; read its words again and correct it only if the words say otherwise: {r.get('fact_plain') or r['name']}{q}"))
+        else:
+            spec.append(_sentence(_say(r) if _say(r) != r["name"] else f"{r['name']}: {r.get('method') or 'not met'}"))
+    if not spec:
+        spec.append(_sentence(doc["reason"]))
+    free = [k for k, v in ((doc.get("spec") or {}).get("dims") or {}).items() if isinstance(v, dict) and v.get("free")]
+    if free and d and any(r.get("source") != "fact" for r in rows):
+        spec.append(f"The search tried these free dimensions over their whole stated ranges: {', '.join(free)}. A wider range or another shape may be needed.")
+    return list(dict.fromkeys(spec)), list(dict.fromkeys(facts))
 
 
 def make(job, out, log, **opts):
@@ -808,26 +921,37 @@ def make(job, out, log, **opts):
     t0 = time.time()
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(v, "1")                             # inherited by the judge worker: one request uses one core
-    doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None}
+    doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None, "feedback": [], "feedback_facts": [], "tries": 1,
+           "readings": {"spec": "outside" if job.get("spec") is not None else "built-in parser", "facts": job.get("facts") is not None}}
     judge = None
     try:
         stages = {**(default_stages() if not opts.get("stages") or len(opts["stages"]) < 6 else {}), **(opts.get("stages") or {})}
-        kind, spec, res = read_request(job, stages)
+        doc["tries"] = int(job.get("try") or 1)
+        if doc["tries"] > MAX_TRIES:
+            raise Refused(f"try {doc['tries']} of at most {MAX_TRIES}")
+        if job.get("facts") is not None and job.get("spec") is None:
+            raise Refused("a facts reading needs a spec reading beside it")
+        kind, spec, res, facts = read_request(job, stages)
+        if facts is not None:
+            doc["facts"] = facts
         doc["parse"] = res
         if kind == "route":
             doc["assumed"] = res.get("assumed") or []
             doc.update(run_generator(res, out, log, opts))
         else:
-            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"))
+            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"), facts=facts, facts_fn=stages.get("facts"))
             _make(spec, doc, out, log, stages, judge, opts)
-    except Refused as e:
+    except (Refused, BadJob) as e:
         doc.update(status="refused", reason=str(e))
-    except BadJob as e:
-        doc.update(status="refused", reason=str(e))
+        doc["feedback"], doc["feedback_facts"] = feedback(doc, e)
     finally:
         if judge is not None:
             doc["judge_calls"] = judge.calls
+            if judge.stopped:
+                doc["stopped_by_clock"] = True
             judge.close()
+    if doc["status"] == "failed":
+        doc["feedback"], doc["feedback_facts"] = feedback(doc)
     doc["seconds"] = round(time.time() - t0, 1)
     try:
         import resource
@@ -853,19 +977,22 @@ def _make(spec, doc, out, log, stages, judge, opts):
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     bad = contradictions(spec)
     if bad:
-        raise Refused("the request contradicts itself: " + "; ".join(bad))
+        raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
     cands = stages["candidates"](spec)
     log("candidates", ids=[c["id"] for c in cands])
     if not cands:
-        raise Refused(f"no part family here can do this: {stages['why_none'](spec)}")
+        why = stages["why_none"](spec)
+        raise Refused(f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
     cands, out_of_shape, what = named_shape(spec, cands)
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
+    judge.stop_at = time.time() + SEARCH_S
     tops = search_all(spec, cands, judge, log, budget, seed)
     win, rec, fin = finalists(tops, judge, log)
     if win is None:
         d = diagnose(tops, fin)
         if str(opts.get("relax", True)).lower() not in ("false", "0"):
+            judge.stop_at = time.time() + RELAX_S
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
             m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)
             if m and (d.get("blocking") or {}).get("name") == "mass":
@@ -919,7 +1046,7 @@ def summaries(tops, win):
         if b is None:
             continue
         g = t.g(b)
-        ok = "error" not in b and max(g.values()) <= 1e-9
+        ok = "error" not in b and max(g.values(), default=0.0) <= 1e-9
         why = None
         if t is not win:
             if "error" in b:

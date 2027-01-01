@@ -14,14 +14,19 @@ of earlier parameters. Solids that need no sketch, all in mm in the part frame (
     box          min [x,y,z], size [a,b,c]
     cylinder     base [x,y,z] = centre of the start face, axis "+x".."-z" = growth direction, d, length
     prism        normal x|y|z, points [[u,v],...], from, depth       (u, v): x -> (y, z), y -> (x, z), z -> (x, y); from `from` to `from`+`depth`
+                 a point [u,v,r] is a corner rounded to r, {"via": [u,v], "to": [u,v]} an arc; "round": r rounds every other corner
     hull_prism   normal, circles [[u,v,d],...], from, depth          convex hull of the circles; d = 0 is a sharp corner
-    revolve      axis x|y|z, at [x,y,z], profile [[r,w],...]         full turn, w along the axis from `at`
-    hole_at      at [x,y,z] on the surface, axis = drilling direction, d, depth or through, cbore {d, depth} or csk {d, angle_deg}
+    revolve      axis x|y|z, at [x,y,z], profile [[r,w],...]         full turn, w along the axis from `at`; points as in prism
+    regular_prism  n, across_flats, at = centre of the start face, axis, length      a flat faces u; turn_deg turns it
+    gear         at, axis, module, teeth, face           involute spur gear, tooth 0 on u
+    hole_at      at [x,y,z] on the surface, axis = drilling direction, d or thread ("M5", "#8-32", "1/8 NPT": tapping drill, see
+                 threads.py), depth or through, cbore {d, depth} or csk {d, angle_deg}
+    "dir": [x,y,z] instead of axis on cylinder, hole_at, regular_prism and gear: any direction
     pattern_rect of, du, dv, nu, nv;  pattern_circular of, axis, at, count (full circle)
     fillet, chamfer   r, edges: "vertical" | "all" | {"parallel": "x"[, "of": id]} | {"between": [id, id]}[, "optional": true]; r = 0 does nothing
 "of" takes edges whose two faces that feature made; "between" takes edges where a face only one feature made meets a face only the other
 made. A pattern's id stands for the original and all its copies. "skip_if": expr leaves a feature out when expr <= 0, and with it whatever
-refers to it. "allow_overlap": true lets an add land wholly inside existing material.
+refers to it. Every copy of a pattern must change the body by as much as the original did; "uneven": true allows copies that differ. "allow_overlap": true lets an add land wholly inside existing material.
 
 Every reference is by feature, sketch or entity NAME, never by a face or edge index, so editing a dimension upstream cannot silently
 re-point a later feature (the topological-naming failure of index-based histories): a missing name stops the rebuild at that feature
@@ -34,6 +39,7 @@ import math
 
 from . import constraints as K
 from . import design as D
+from .threads import tap_drill
 
 
 class FeatureError(Exception):
@@ -41,8 +47,6 @@ class FeatureError(Exception):
 
 
 _PLANES = {"XY", "XZ", "YZ"}
-
-
 def _num(v, params, what):
     """a number, "$name", or an expression string of the parameters -> finite float"""
     if isinstance(v, str):
@@ -92,12 +96,33 @@ def _need(d, key, fid):
 
 _AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 _MODE = {"mode", "allow_overlap"}
-_KEYS = {"box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "d", "length"} | _MODE, "prism": {"normal", "points", "from", "depth"} | _MODE,
+_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "constraints"},
+         "extrude": {"sketch", "outer", "circle", "circles", "depth", "through", "symmetric", "mode", "holes_in_profile", "one_sided"},
+         "hole": {"sketch", "circle", "circles", "depth", "through", "symmetric", "one_sided"},
+         "box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "dir", "d", "length"} | _MODE, "prism": {"normal", "points", "from", "depth", "round"} | _MODE,
          "hull_prism": {"normal", "circles", "from", "depth"} | _MODE, "revolve": {"axis", "at", "profile"} | _MODE,
-         "hole_at": {"at", "axis", "d", "depth", "through", "cbore", "csk"}, "pattern_rect": {"of", "du", "dv", "nu", "nv"},
-         "pattern_circular": {"of", "axis", "at", "count"}, "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
-_BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "hole_at", "pattern_rect", "pattern_circular"}
-_COMMON = {"id", "type", "skip_if", "why", "note"}
+         "regular_prism": {"n", "across_flats", "at", "axis", "dir", "length", "turn_deg"} | _MODE, "gear": {"at", "axis", "dir", "module", "teeth", "face", "pressure_deg"} | _MODE,
+         "hole_at": {"at", "axis", "dir", "d", "thread", "depth", "through", "cbore", "csk"}, "pattern_linear": {"of", "count", "step", "uneven"},
+         "pattern_rect": {"of", "du", "dv", "nu", "nv", "uneven"}, "pattern_circular": {"of", "axis", "at", "count", "uneven"},
+         "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
+_END = object()          # closes the list of features: whatever still waits is applied there
+_BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "regular_prism", "gear", "hole_at", "pattern_rect", "pattern_circular"}
+_COMMON = {"id", "type", "skip_if", "why", "note", "quote"}
+
+
+def _known(f):
+    """a key nothing reads is a request nobody carried out (a counterbore, a misspelt depth): refuse it, never drop it"""
+    t = f.get("type")
+    odd = sorted(k for k in set(f) - _KEYS.get(t, set(f)) - _COMMON if not k.startswith("_"))
+    if odd:
+        raise FeatureError(f"feature {f['id']}: unknown key {odd}: {t} does not know {'it' if len(odd) == 1 else 'them'}; it knows {sorted(_KEYS[t])}")
+    if f.get("mode", "add") not in ("add", "cut"):
+        raise FeatureError(f"feature {f['id']}: mode must be 'add' or 'cut', got {f['mode']!r}")
+
+
+def thread_drill(name):
+    """tapping drill diameter in mm for a thread callout"""
+    return tap_drill(name)["drill_mm"]
 
 
 class _Args:
@@ -135,6 +160,18 @@ class _Args:
             self.fail(f"{key} must be a whole number of at least 1, got {v:g} (use skip_if to leave the feature out)")
         return int(round(v))
 
+    def aim(self):
+        """unit vector from "axis" ("-z") or "dir" ([x, y, z], any length: a hole or cylinder at an angle)"""
+        if "dir" not in self.f:
+            return self.axis()
+        if "axis" in self.f:
+            self.fail("give axis or dir, not both")
+        d = self.vec("dir")
+        n = math.sqrt(sum(c * c for c in d))
+        if n < 1e-9:
+            self.fail("dir must not be zero")
+        return tuple(c / n for c in d)
+
     def axis(self, key="axis", signed=True):
         v = _need(self.f, key, self.id)
         a = v if isinstance(v, str) else ""
@@ -161,6 +198,109 @@ def _ring(pts, a, what):
     if not poly.is_valid or poly.area <= 1e-9:
         a.fail(f"{what} is not a simple closed polygon")
     return out, poly
+
+
+def _arc(p, m, q, a, what):
+    """(centre, radius, start angle, signed sweep) of the arc p -> m -> q"""
+    ax, ay, bx, by = m[0] - p[0], m[1] - p[1], q[0] - p[0], q[1] - p[1]
+    d = 2 * (ax * by - ay * bx)
+    if abs(d) < 1e-9 * (math.hypot(ax, ay) * math.hypot(bx, by) + 1e-12):
+        a.fail(f"{what}: an arc's three points lie on a line")
+    u, v = (by * (ax * ax + ay * ay) - ay * (bx * bx + by * by)) / d, (ax * (bx * bx + by * by) - bx * (ax * ax + ay * ay)) / d
+    c, r = (p[0] + u, p[1] + v), math.hypot(u, v)
+    a0, a1 = (math.atan2(w[1] - c[1], w[0] - c[0]) for w in (p, q))
+    sw = (a1 - a0) % (2 * math.pi)
+    return c, r, a0, sw if d > 0 else sw - 2 * math.pi
+
+
+class _Profile:
+    """a closed outline of lines and arcs: its exact area and first moment, and its face. Entries: [u, v], [u, v, r] (this corner rounded to radius r), or
+    {"via": [u, v], "to": [u, v]} (an arc from the point before, through via); `round` rounds every corner that has no radius of its own"""
+
+    def __init__(self, a, key, round_all=None, clamp=False):
+        from shapely.geometry import Polygon as SPoly
+        raw = _need(a.f, key, a.id)
+        if not isinstance(raw, (list, tuple)):
+            a.fail(f"{key} must be a list")
+        R0 = a.num("round") if round_all else 0.0
+        if R0 < 0:
+            a.fail(f"round must not be negative, got {R0:g}")
+        V = []          # [point, corner radius, via of the arc that arrives here]
+        for q in raw:
+            if isinstance(q, dict):
+                if set(q) != {"via", "to"}:
+                    a.fail(f"{key}: an arc is {{'via': [u, v], 'to': [u, v]}}, got {q!r}")
+                V.append([tuple(a._row(q["to"], key, 2)), None, tuple(a._row(q["via"], key, 2))])
+            else:
+                v = a._row(q, key, 3 if isinstance(q, (list, tuple)) and len(q) == 3 else 2)
+                V.append([tuple(v[:2]), v[2] if len(v) == 3 else None, None])
+                if len(v) == 3 and v[2] < 0:
+                    a.fail(f"{key}: a corner radius must not be negative, got {v[2]:g}")
+        if clamp and min((v[0][0] for v in V), default=0) < -1e-9:
+            a.fail("profile radii must not be negative")
+        if clamp:
+            V = [[(max(p[0], 0.0), p[1]), r, m] for p, r, m in V]
+        if not any(m or r for _, r, m in V) and not R0:
+            ring, self.poly = _ring([p for p, _, _ in V], a, key)
+            self.segs = [(p, None, q) for p, q in zip(ring, ring[1:] + ring[:1])]
+        else:
+            V = [v for i, v in enumerate(V) if v[2] or math.dist(v[0], V[i - 1][0]) > 1e-7]
+            n, cut = len(V), []
+            for i, (q, r, m) in enumerate(V):          # how far each rounding eats into the two edges at its corner
+                p, nx = V[i - 1][0], V[(i + 1) % n]
+                r = R0 if r is None else r
+                if not r:
+                    cut.append((0.0, 0.0))
+                    continue
+                if m or nx[2]:
+                    a.fail(f"{key}: only a corner between two straight edges can be rounded, not the one at {[round(c, 3) for c in q]}")
+                e, g = _unit((p[0] - q[0], p[1] - q[1], 0)), _unit((nx[0][0] - q[0], nx[0][1] - q[1], 0))
+                th = math.acos(max(-1.0, min(1.0, _dot(e, g))))
+                cut.append((r / math.tan(th / 2), th) if 1e-6 < th < math.pi - 1e-6 else (0.0, 0.0))
+            self.segs, ends = [], []
+            for i, (q, _, _) in enumerate(V):
+                t, th = cut[i]
+                p, nx = V[i - 1][0], V[(i + 1) % n][0]
+                if t:
+                    for o, j in ((p, i - 1), (nx, (i + 1) % n)):
+                        if t + cut[j][0] > math.dist(q, o) + 1e-6:
+                            a.fail(f"{key}: the radius at {[round(c, 3) for c in q]} needs {t + cut[j][0]:.3f} mm of an edge {math.dist(q, o):.3f} mm long")
+                    e, g = _unit((p[0] - q[0], p[1] - q[1], 0)), _unit((nx[0] - q[0], nx[1] - q[1], 0))
+                    b, k = _unit((e[0] + g[0], e[1] + g[1], 0)), t / math.cos(th / 2) - t * math.tan(th / 2)          # corner to the middle of the arc
+                    ends.append(((q[0] + t * e[0], q[1] + t * e[1]), (q[0] + k * b[0], q[1] + k * b[1]), (q[0] + t * g[0], q[1] + t * g[1])))
+                else:
+                    ends.append((q, None, q))
+            for i in range(n):
+                p, (q, m, o) = ends[i - 1][2], ends[i]
+                if V[i][2] or math.dist(p, q) > 1e-6:
+                    self.segs.append((p, V[i][2], q))
+                if m:
+                    self.segs.append((self.segs[-1][2] if self.segs and not (V[i][2]) and math.dist(p, q) <= 1e-6 else q, m, o))
+            pts = []
+            for p, m, q in self.segs:
+                pts.append(p)
+                if m:
+                    c, r, a0, sw = _arc(p, m, q, a, key)
+                    pts += [(c[0] + r * math.cos(a0 + sw * j / 16), c[1] + r * math.sin(a0 + sw * j / 16)) for j in range(1, 16)]
+            self.poly = SPoly(pts) if len(pts) > 2 else None
+            if self.poly is None or not self.poly.is_valid or self.poly.area <= 1e-9:
+                a.fail(f"{key} is not a simple closed outline")
+        A = M = 0.0
+        for p, m, q in self.segs:          # area = loop of x dy, first moment = loop of x^2/2 dy; exact for lines, and for an arc from its closed integrals
+            if m:
+                c, r, a0, sw = _arc(p, m, q, a, key)
+                s1, s0, c1, c0 = math.sin(a0 + sw), math.sin(a0), math.cos(a0 + sw), math.cos(a0)
+                I1, I2, I3 = s1 - s0, sw / 2 + (s1 * c1 - s0 * c0) / 2, (s1 - s1 ** 3 / 3) - (s0 - s0 ** 3 / 3)          # integrals of cos, cos^2, cos^3
+                A += r * (c[0] * I1 + r * I2)
+                M += r * (c[0] ** 2 * I1 + 2 * c[0] * r * I2 + r * r * I3) / 2
+            else:
+                A += (p[0] + q[0]) / 2 * (q[1] - p[1])
+                M += (p[0] ** 2 + p[0] * q[0] + q[0] ** 2) / 6 * (q[1] - p[1])
+        self.area, self.moment = abs(A), abs(M)
+
+    def face(self):
+        from build123d import Edge, Face, Wire
+        return Face(Wire([Edge.make_three_point_arc(p, m, q) if m else Edge.make_line(p, q) for p, m, q in self.segs]))
 
 
 def _face_plane(normal, w0, d):
@@ -236,14 +376,67 @@ def _box(a, body):
 def _cylinder(a, body):
     from build123d import Cylinder, Plane, Pos
     r, L = a.num("d", positive=True) / 2, a.num("length", positive=True)
-    return Plane(origin=a.vec("base"), z_dir=a.axis()).location * (Pos(0, 0, L / 2) * Cylinder(r, L)), math.pi * r * r * L
+    return Plane(origin=a.vec("base"), z_dir=a.aim()).location * (Pos(0, 0, L / 2) * Cylinder(r, L)), math.pi * r * r * L
 
 
 def _prism(a, body):
-    from build123d import Polygon as BPoly, extrude
+    from build123d import extrude
     w0, d = a.num("from"), a.num("depth", positive=True)
-    pts, poly = _ring(a.rows("points", 2), a, "points")
-    return _face_plane(a.axis("normal", signed=False), w0, d).location * extrude(BPoly(*pts, align=None), amount=d, dir=(0, 0, 1)), poly.area * d
+    pr = _Profile(a, "points", "round" in a.f)
+    return _face_plane(a.axis("normal", signed=False), w0, d).location * extrude(pr.face(), amount=d, dir=(0, 0, 1)), pr.area * d
+
+
+def _frame(at, ax):
+    """local z along ax, local x along the face axis u of CONTRACT.md where ax is a coordinate axis"""
+    from build123d import Plane
+    x = (1, 0, 0) if abs(ax[0]) < 0.9 else (0, 1, 0)
+    k = _dot(x, ax)
+    return Plane(origin=at, x_dir=tuple(c - k * n for c, n in zip(x, ax)), z_dir=ax)
+
+
+def _regular_prism(a, body):
+    from build123d import Polygon as BPoly, extrude
+    n, ap, L = a.count("n"), a.num("across_flats", positive=True) / 2, a.num("length", positive=True)
+    if n < 3:
+        a.fail(f"n must be at least 3, got {n}")
+    R, t0 = ap / math.cos(math.pi / n), math.pi / n + math.radians(a.num("turn_deg") if "turn_deg" in a.f else 0.0)          # a flat faces u
+    pts = [(R * math.cos(t0 + 2 * math.pi * i / n), R * math.sin(t0 + 2 * math.pi * i / n)) for i in range(n)]
+    return _frame(a.vec("at"), a.aim()).location * extrude(BPoly(*pts, align=None), amount=L, dir=(0, 0, 1)), n * ap * ap * math.tan(math.pi / n) * L
+
+
+def _gear(a, body):
+    """the tooth form of gear_profile.py (20 degrees unless said, addendum m, dedendum 1.25 m, radial below the base circle) with true arcs and a spline per flank"""
+    from build123d import Edge, Face, Wire, extrude
+    from .gear_profile import inv
+    m, N, L = a.num("module", positive=True), a.count("teeth"), a.num("face", positive=True)
+    ph = math.radians(a.num("pressure_deg") if "pressure_deg" in a.f else 20.0)
+    if not 0.1 < ph < 0.8:
+        a.fail("pressure_deg must be between 6 and 45")
+    r = m * N / 2
+    rb, ra, rr = r * math.cos(ph), r + m, r - 1.25 * m
+    if N < 6 or rr <= 0:
+        a.fail(f"teeth must be at least 6, got {N}")
+    ta, ts = math.sqrt((ra / rb) ** 2 - 1), math.sqrt(max(0.0, (rr / rb) ** 2 - 1))          # roll angles at the tip and where the flank starts
+    half = lambda t: math.pi / (2 * N) + inv(ph) - (t - math.atan(t))
+    if half(ta) <= 0 or half(ts) >= math.pi / N:
+        a.fail(f"{N} teeth come to a point or run into each other")
+    P = lambda ro, t: (ro * math.cos(t), ro * math.sin(t))
+    roll = [ts + (ta - ts) * i / 12 for i in range(13)]          # also the spline's parameter: the involute is smooth in it, and is not in arc length at the base circle
+    flank = [(rb * math.sqrt(1 + t * t), half(t)) for t in roll]
+    E = []
+    for k in range(N):
+        c = 2 * math.pi * k / N
+        up, down = [P(ro, c - h) for ro, h in flank], [P(ro, c + h) for ro, h in reversed(flank)]
+        foot, off, nxt = P(rr, c - half(ts)), P(rr, c + half(ts)), c + 2 * math.pi / N - half(ts)
+        if rr < rb - 1e-9:
+            E.append(Edge.make_line(foot, up[0]))
+        E += [Edge.make_spline(up, parameters=roll), Edge.make_three_point_arc(up[-1], P(ra, c), down[0]), Edge.make_spline(down, parameters=[ta - t for t in reversed(roll)])]
+        if rr < rb - 1e-9:
+            E.append(Edge.make_line(down[-1], off))
+        E.append(Edge.make_three_point_arc(off, P(rr, (c + half(ts) + nxt) / 2), P(rr, nxt)))
+    # one involute sweeps rb^2 t^3 / 6 about the centre; tip and root arcs sweep their sectors
+    area = N * (ra * ra * half(ta) + rb * rb * (ta ** 3 - ts ** 3) / 3 + rr * rr * (math.pi / N - half(ts)))
+    return _frame(a.vec("at"), a.aim()).location * extrude(Face(Wire(E)), amount=L, dir=(0, 0, 1)), area * L
 
 
 def _hull_prism(a, body):
@@ -265,56 +458,86 @@ def _spin(rw, at, z_dir):
 
 
 def _revolve(a, body):
-    rw = a.rows("profile", 2)
-    if min((r for r, _ in rw), default=0) < -1e-9:
+    from build123d import Axis, Plane, revolve
+    pr = _Profile(a, "profile", clamp=True)
+    if pr.poly.bounds[0] < -1e-6:
         a.fail("profile radii must not be negative")
-    rw, poly = _ring([(max(r, 0.0), w) for r, w in rw], a, "profile")
-    return _spin(rw, a.vec("at"), a.axis(signed=False)), 2 * math.pi * poly.centroid.x * poly.area      # Pappus
+    return Plane(origin=a.vec("at"), z_dir=a.axis(signed=False)).location * revolve(Plane.XZ.location * pr.face(), axis=Axis.Z), 2 * math.pi * pr.moment      # Pappus
+
+
+def _tilt_at(body, at, ax):
+    """tan of the angle between the drill and the normal of the face `at` lies on (0 when no face is there)"""
+    for fc in body.faces():
+        bb = fc.bounding_box()
+        if all(l - 1e-3 <= p <= h + 1e-3 for l, p, h in zip(bb.min, at, bb.max)) and fc.distance_to(tuple(at)) < 1e-3:
+            c = abs(_dot(tuple(fc.normal_at(tuple(at))), ax))
+            if c > 1e-3:
+                return math.sqrt(max(0.0, 1 - c * c)) / c
+    return 0.0
 
 
 def _hole_at(a, body):
-    f, at, ax, r = a.f, a.vec("at"), a.axis(), a.num("d", positive=True) / 2
+    """-> (tool, V, spare): V is what the hole removes at most, spare the part of the tool that only ever clears air (past the far side, and behind a slanted face)"""
+    from build123d import Cylinder, Pos
+    f, at, ax = a.f, a.vec("at"), a.aim()
+    if ("thread" in f and f["thread"] is not None) == (f.get("d") is not None):
+        a.fail("missing 'd' (or give thread instead)" if f.get("d") is None else "give d or thread, not both (the thread sets its tapping drill)")
+    if f.get("thread"):
+        try:
+            a.thread = tap_drill(f["thread"])
+        except ValueError as e:
+            a.fail(str(e))
+    r = (a.thread["drill_mm"] if f.get("thread") else a.num("d", positive=True)) / 2
     if body is None:
         a.fail("a hole needs a body before it")
     if bool(f.get("through")) == (f.get("depth") is not None):
         a.fail("give either depth or through")
+    over = 0.0
     if f.get("through"):
         bb = body.bounding_box()
-        far = sum(max(c * l, c * h) for c, l, h in zip(ax, bb.min, bb.max))      # how far the body reaches along the drilling direction
-        L = far - sum(c * p for c, p in zip(ax, at))
+        L = sum(max(c * l, c * h) for c, l, h in zip(ax, bb.min, bb.max)) - sum(c * p for c, p in zip(ax, at))      # how far the body reaches along the drilling direction
         if L <= 1e-6:
             a.fail("the hole drills away from the body (axis is the drilling direction, into the part)")
-        L += 0.05      # clear of the far face, and short enough that the closed form stays close
+        over = 0.05      # clear of the far face
     else:
         L = a.num("depth", positive=True)
     cb, cs = f.get("cbore"), f.get("csk")
     if cb and cs:
         a.fail("give cbore or csk, not both")
-    if not cb and not cs:
-        from build123d import Cylinder, Plane, Pos
-        tool, V = Plane(origin=at, z_dir=ax).location * (Pos(0, 0, L / 2) * Cylinder(r, L)), math.pi * r * r * L
-    else:
+    R, prof, V = r, None, math.pi * r * r * L
+    if cb or cs:
         R = a.num("d", cb or cs, positive=True) / 2
         if R <= r:
             a.fail(f"the {'cbore' if cb else 'csk'} diameter {2 * R:g} must be larger than the hole {2 * r:g}")
         if cb:
             h = a.num("depth", cb, positive=True)
-            extra, prof = math.pi * (R * R - r * r) * h, [(0, 0), (R, 0), (R, h), (r, h), (r, L), (0, L)]
+            V, prof = V + math.pi * (R * R - r * r) * h, [(R, h), (r, h)]
         else:
             ang = a.num("angle_deg", cs)
             if not 0 < ang < 180:
                 a.fail(f"csk angle_deg must be between 0 and 180, got {ang:g}")
             h = (R - r) / math.tan(math.radians(ang / 2))
-            extra, prof = math.pi * h * ((R * R + R * r + r * r) / 3 - r * r), [(0, 0), (R, 0), (r, h), (r, L), (0, L)]
+            V, prof = V + math.pi * h * ((R * R + R * r + r * r) / 3 - r * r), [(R, 0), (r, h)]
         if h >= L:
             a.fail(f"the {'cbore' if cb else 'csk'} is {h:g} deep but the hole only {L:g}")
-        tool, V = _spin(prof, at, ax), math.pi * r * r * L + extra
-    if body.solids() and any(s.is_inside(tuple(p - 1e-3 * c for p, c in zip(at, ax)), 1e-6) for s in body.solids()):
+    back = R * _tilt_at(body, at, ax)          # a slanted face: start far enough back that the whole mouth is open
+    back = back + 0.01 if back > 1e-6 else 0.0
+    if back > 20 * R:
+        a.fail("the hole runs along the surface it starts on")
+    if prof:
+        tool = _spin(_ring([(0, -back), (R, -back), *prof, (r, L + over), (0, L + over)], a, "hole")[0], at, ax)
+    else:
+        tool = _frame(at, ax).location * (Pos(0, 0, (L + over - back) / 2) * Cylinder(r, L + over + back))
+    eps = back + 1e-3
+    if any(s.is_inside(tuple(p - eps * c for p, c in zip(at, ax)), 1e-6) for s in body.solids()):
         a.fail("the hole starts inside the material, so no drill can reach it (at must be on the surface)")
-    return tool, V
+    if back:
+        V += math.pi * R * R * back          # at most: how much of the slanted mouth is metal depends on the face
+        return tool, V, math.pi * r * r * over
+    return tool, V, math.pi * r * r * over
 
 
-_SOLID = {"box": _box, "cylinder": _cylinder, "prism": _prism, "hull_prism": _hull_prism, "revolve": _revolve, "hole_at": _hole_at}
+_SOLID = {"box": _box, "cylinder": _cylinder, "prism": _prism, "hull_prism": _hull_prism, "revolve": _revolve, "regular_prism": _regular_prism, "gear": _gear, "hole_at": _hole_at}
 
 
 # ---- named edge selections. OCP directly: build123d's per-point wrappers made one selection cost ten booleans, and an optimizer makes hundreds
@@ -503,14 +726,16 @@ def _body(x):
 
 
 def build(job, params=None, fast=False):
-    """run the history. Returns {"solid", "history": [...], "params", "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks.
+    """run the history. Returns {"solid", "history": [...], "params", "threads": [{"id", "callout", "count", "drill_mm", "major_mm", "depth_mm", "at", "dir"}], "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks.
     fast=True leaves out the per-feature bounding box and validity check (the final solid is still checked); every add/cut/volume check stays."""
     from build123d import Pos, Cylinder, Polygon as BPoly, extrude, fillet, chamfer, Rot, Plane
     from shapely.geometry import Polygon as SPoly
     try:
         P = resolve(job, params)
     except FeatureError as e:
-        return {"solid": None, "history": [], "params": {**job.get("params", {}), **(params or {})}, "ok": False, "error": f"FeatureError: {e}"}
+        return {"solid": None, "history": [], "params": {**job.get("params", {}), **(params or {})}, "threads": [], "ok": False, "error": f"FeatureError: {e}"}
+    uneven, threads = [], {}          # pattern copies that did not do what the patterned feature did; tapped holes
+    patterned = {f.get("of") for f in job.get("features", []) if str(f.get("type")).startswith("pattern")}
     sketches, solid, hist, made, skipped = {}, None, [], {}, set()
     ok, err, volume, pending, at_fault = True, None, 0.0, [], None
 
@@ -533,7 +758,7 @@ def build(job, params=None, fast=False):
 
     def place(f, groups, V, cut, extra=None):
         """add or cut `groups` (one list of tools per copy, closed-form volume V each). No copy can change the body by more than V, so a total
-        above (n - 1) V proves that every copy did something; below that each copy is measured."""
+        above (n - 1) V proves that every copy did something, and a total of n V that each did all of it; otherwise each copy is measured."""
         if pending and (not fast or pending[0][3] != cut):
             flush()
         pending.append((f, groups, V, cut, extra))
@@ -554,10 +779,16 @@ def build(job, params=None, fast=False):
             tools = [tl for _, groups, *_ in todo for g in groups for tl in g]
             strict = [V for f, _, V, *_ in todo if cut or not f.get("allow_overlap")]
             total = sum(V * len(groups) for _, groups, V, *_ in todo)
+            at_fault = todo[-1][0]
             new = boolean(tools, cut)
             vol = new.volume
+            at_fault = None
             d = volume - vol if cut else vol - volume
-            if vol > 1e-6 and total - min(strict, default=total) + 1e-6 < d <= total * (1 + 1e-6) + 1e-6:
+            full = abs(d - total) <= 1e-7 * total + 1e-6
+            need = any(f["id"] in patterned or f["type"].startswith("pattern") for f, *_ in todo)          # these have to be known one by one
+            if vol > 1e-6 and (full or not need and total - min(strict, default=total) + 1e-6 < d <= total * (1 + 1e-6) + 1e-6):
+                for f, groups, V, *_ in todo:
+                    made[f["id"]]["did"] = V * (len(groups) + f["type"].startswith("pattern")) if full else None
                 for f, groups, V, _, extra in todo[:-1]:
                     hist.append({"id": f["id"], "type": f["type"], "expected_mm3": round(V * len(groups), 3), "batched": True, **(extra or {})})
                 f, groups, V, _, extra = todo[-1]
@@ -575,8 +806,9 @@ def build(job, params=None, fast=False):
         nonlocal at_fault
         at_fault = f
         fid, before, want = f["id"], solid, V * len(groups)
+        was_vol = volume
         row = rec(f, boolean([tl for g in groups for tl in g], cut), extra)
-        d = -row["delta_mm3"] if cut else row["delta_mm3"]
+        d = was_vol - volume if cut else volume - was_vol
         row["expected_mm3"] = round(want, 3)
         if d <= 1e-6 and cut:
             raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
@@ -585,25 +817,37 @@ def build(job, params=None, fast=False):
         if d <= 1e-6 and not f.get("allow_overlap"):
             raise FeatureError(f"feature {fid}: the {f['type']} added no material (it lies inside the body; say allow_overlap if that is meant)")
         row["check_removes_material" if cut else "check_adds_material"] = True
-        row["check_closed_form"] = -1e-3 <= d <= want * (1 + 1e-3) + 1e-3
+        row["check_closed_form"] = -1e-3 <= d <= want * (1 + 1e-3) + made[fid].get("spare", 0.0) + 1e-3
         if not row["check_closed_form"]:
-            raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d} mm3, outside the closed-form 0 to {want:.3f}")
-        if len(groups) > 1 and d <= want - V + 2e-3 and not f.get("allow_overlap"):
-            for i, g in enumerate(groups):
-                inside = sum(x.volume for tl in g for x in _solids(before & tl))
-                if (inside if cut else sum(tl.volume for tl in g) - inside) <= 1e-6:
-                    raise FeatureError(f"feature {fid}: copy {i + 2} of {len(groups) + 1} {'removes' if cut else 'adds'} no material")
+            raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d:.3f} mm3, outside the closed-form 0 to {want:.3f}")
+        made[fid]["did"] = d
+        if f["type"].startswith("pattern"):
+            per = made[f["of"]]["did"]
+            made[fid]["did"] = per + d
+            if abs(d - len(groups) * per) > 1e-6 * want + 1e-3 or abs(per - V) > 1e-6 * V + 1e-3:
+                now = was = before
+                for i, g in enumerate(groups):
+                    now = _body(was - g if cut else was + g)
+                    did, was = abs(now.volume - was.volume), now
+                    same = abs(did - per) <= 1e-3 * per
+                    if did < 1e-6 and not f.get("allow_overlap") or not f.get("uneven") and not same:
+                        why = (f"feature {fid}: copy {i + 2} of {len(groups) + 1} {'removes' if cut else 'adds'} " + ("no material" if did < 1e-6 else f"{did:.3f} mm3") +
+                               f" where {f['of']!r} {'removed' if cut else 'added'} {per:.3f}: it misses or runs off the body, or overlaps another copy "
+                               "(uneven: true allows copies that differ, never one that does nothing)")
+                        if f["type"] != "pattern_linear":
+                            raise FeatureError(why)
+                        uneven.append(why)          # a loose body, found at the end, is the better reason
+                        break
         at_fault = None
 
-    for f in [*job.get("features", []), {"id": "end", "type": "end"}]:
+    for f in [*job.get("features", []), {"id": "the end", "type": _END}]:
         fid = f.get("id") or f"f{len(hist)}"
         f = {**f, "id": fid}
         t = f.get("type")
         try:
-            if fid in made or fid in sketches or fid in skipped:
+            if t != _END and (fid in made or fid in sketches or fid in skipped):
                 raise FeatureError(f"feature {fid}: two features have this id")
-            if t in _KEYS and set(f) - _KEYS[t] - _COMMON:
-                raise FeatureError(f"feature {fid}: unknown key {sorted(set(f) - _KEYS[t] - _COMMON)} for {t}")
+            _known(f)
             if f.get("skip_if") is not None and _num(f["skip_if"], P, f"feature {fid} skip_if") <= 0:
                 skip(f, f"skip_if {f['skip_if']} <= 0")
                 continue
@@ -622,7 +866,7 @@ def build(job, params=None, fast=False):
                 continue
             if t not in _BATCH:
                 flush()
-            if t == "end":
+            if t == _END:
                 break
             if t in ("extrude", "hole"):
                 sid = _need(f, "sketch", fid)
@@ -664,11 +908,18 @@ def build(job, params=None, fast=False):
                 else:
                     new = tool if solid is None else solid + tool
                 row = rec(f, new)
-                made[fid] = {"tools": [tool], "cut": cut, "volume": area * depth}
+                made[fid] = {"tools": [tool], "cut": cut, "volume": area * depth, "did": abs(row["delta_mm3"])}
                 if cut:
                     row["check_removes_material"] = row["delta_mm3"] < -1e-6
                     if not row["check_removes_material"]:
                         raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
+                    if f.get("through") and not f.get("symmetric") and not f.get("one_sided"):
+                        back = new & (pl.location * Pos(0, 0, -depth) * pl.location.inverse() * tool)      # the same tool behind the sketch plane
+                        left = sum(s.volume for s in back.solids()) if back else 0.0
+                        row["check_goes_through"] = left <= 1e-6
+                        if not row["check_goes_through"]:
+                            raise FeatureError(f"feature {fid}: marked through, but it is cut on one side of its sketch plane only and {left:.3f} mm3 of the body is still in "
+                                               "its way behind the plane: add symmetric: true, move the sketch to the face, or say one_sided: true")
                 else:
                     row["check_adds_material"] = row["delta_mm3"] > 1e-6
                     if not row["check_adds_material"]:
@@ -682,21 +933,22 @@ def build(job, params=None, fast=False):
             if t in _SOLID:
                 a = _Args(f, P)
                 mode = "cut" if t == "hole_at" else f.get("mode", "add")
-                if mode not in ("add", "cut"):
-                    a.fail(f"mode must be add or cut, got {mode!r}")
                 if pending and pending[0][3] != (mode == "cut"):
                     flush()
                 try:
-                    tool, want = _SOLID[t](a, solid)
+                    tool, want, *spare = _SOLID[t](a, solid)
                 except FeatureError:      # it may depend on a waiting feature (a hole from the floor of a pocket), or a waiting one may be the real fault
                     if not pending:
                         raise
                     flush()
-                    tool, want = _SOLID[t](a, solid)
-                if not fast and abs(tool.volume - want) > 1e-5 * want + 1e-6:
-                    a.fail(f"the {t} came out as {tool.volume:.6g} mm3, not the closed-form {want:.6g}")
+                    tool, want, *spare = _SOLID[t](a, solid)
+                if not fast and abs(tool.volume - want - sum(spare)) > 1e-5 * want + 1e-6:
+                    a.fail(f"the {t} came out as {tool.volume:.6g} mm3, not the closed-form {want + sum(spare):.6g}")
+                made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want, "spare": sum(spare), "overlap": f.get("allow_overlap")}
+                if t == "hole_at" and f.get("thread"):
+                    made[fid]["thread"] = {**a.thread, "depth_mm": None if f.get("through") else a.num("depth"), "dir": list(a.aim()), "at": [a.vec("at")]}
+                    threads[fid] = made[fid]["thread"]
                 place(f, [[tool]], want, mode == "cut")
-                made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want, "overlap": f.get("allow_overlap")}
                 continue
             if t in ("fillet", "chamfer"):
                 if solid is None:
@@ -735,42 +987,33 @@ def build(job, params=None, fast=False):
                     row["expected_mm3"] = round(want, 3)
                 row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True
                 continue
-            if t == "pattern_linear":
-                of = _need(f, "of", fid)
-                if of not in made:
-                    raise FeatureError(f"feature {fid}: no earlier extrude or hole named {of!r}")
-                src = made[of]
-                n = int(_num(_need(f, "count", fid), P, f"feature {fid} count"))
-                step = [_num(v, P, f"feature {fid} step") for v in _need(f, "step", fid)]
-                cutting = src["cut"]
-                copies = [Pos(*[v * i for v in step]) * tl for i in range(1, n) for tl in src["tools"]]
-                new = solid if not copies else solid - copies if cutting else solid + copies
-                row = rec(f, new, {"copies": n})
-                if (cutting and row["delta_mm3"] > 1e-6) or (not cutting and row["delta_mm3"] < -1e-6):
-                    raise FeatureError(f"feature {fid}: the pattern moved material the wrong way")
-                made[fid] = {"tools": src["tools"] + copies, "cut": cutting, "volume": src["volume"] * max(n, 1)}
-                continue
-            if t in ("pattern_rect", "pattern_circular"):
+            if str(t).startswith("pattern_"):
                 a = _Args(f, P)
                 of = _need(f, "of", fid)
                 if of not in made:
-                    a.fail(f"no earlier solid feature named {of!r}")
+                    a.fail(f"no earlier extrude or hole named {of!r}" if t == "pattern_linear" else f"no earlier solid feature named {of!r}")
                 src = made[of]
-                if t == "pattern_rect":
+                if t == "pattern_linear":
+                    n, step = int(a.num("count")), a.vec("step")
+                    locs = [Pos(*[v * i for v in step]) for i in range(1, n)]
+                elif t == "pattern_rect":
                     du, dv, nu, nv = a.vec("du"), a.vec("dv"), a.count("nu"), a.count("nv")
                     locs = [Pos(*[i * p + j * q for p, q in zip(du, dv)]) for i in range(nu) for j in range(nv) if i or j]
-                    n = nu * nv
                 else:
                     n, pl = a.count("count"), Plane(origin=a.vec("at"), z_dir=a.axis(signed=False)).location
                     locs = [pl * Rot(0, 0, 360.0 * i / n) * pl.inverse() for i in range(1, n)]
+                n = len(locs) + 1
                 if n == 1:
+                    flush()
                     made[fid] = src
                     hist.append({"id": fid, "type": t, "copies": 1, "volume_mm3": round(volume, 3), "delta_mm3": 0.0})
                     continue
                 copies = [[lc * tl for tl in src["tools"]] for lc in locs]
-                flat = [tl for c in copies for tl in c]
+                made[fid] = {**{k: v for k, v in src.items() if k != "faces"}, "tools": src["tools"] + [tl for c in copies for tl in c], "volume": src["volume"] * n, "spare": src.get("spare", 0.0) * n}
+                if src.get("thread"):
+                    made[fid]["thread"] = threads[fid] = {**src["thread"], "at": src["thread"]["at"] + [list((lc * Pos(*p)).position) for lc in locs for p in src["thread"]["at"]]}
+                    threads.pop(of, None)          # now counted with its copies
                 place({**f, "allow_overlap": src.get("overlap")}, copies, src["volume"], src["cut"], {"copies": n})
-                made[fid] = {"tools": src["tools"] + flat, "cut": src["cut"], "volume": src["volume"] * n, "overlap": src.get("overlap")}
                 continue
             raise FeatureError(f"feature {fid}: unknown type {t!r}")
         except Exception as e:      # OpenCascade or a malformed field: still a failed history that names its feature, not a crash inside an optimizer
@@ -784,7 +1027,9 @@ def build(job, params=None, fast=False):
         ok, err = False, "the history ends without a valid solid"
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"
-    return {"solid": solid, "history": hist, "params": P, "ok": ok, "error": err}
+    if ok and uneven:
+        ok, err = False, f"FeatureError: {uneven[0]}"
+    return {"solid": solid, "history": hist, "params": P, "threads": [{"id": k, **v, "count": len(v["at"])} for k, v in threads.items()], "ok": ok, "error": err}
 
 
 def rebuild(job, table):

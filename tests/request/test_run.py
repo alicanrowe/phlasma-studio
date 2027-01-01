@@ -208,3 +208,115 @@ def test_a_named_shape_is_kept_even_when_another_family_is_lighter(tmp_path, nof
     d = go(tmp_path / "a", cands=cs, s=spec(text="an L bracket"))
     assert d["winner"] == "ell" and any(c["id"] == "hook" and "L bracket" in c["why_lost"] for c in d["candidates"])
     assert go(tmp_path / "b", cands=cs, s=spec(text="a bracket"))["winner"] == "hook"
+
+
+# ---------------------------------------------------------------- round 2: outside readings
+
+FACTS = {"schema": "phlasma.facts/1", "facts": [{"fact": "thickness", "mm_min": 9, "mm_max": 30, "quote": "at least 9 mm thick"}], "contradictions": [], "vague": [], "not_one_part": None}
+
+
+def fact_rows(result, facts, spec, cand, params, level):
+    t = result["t"]
+    return [{"name": "fact: thickness", "value": t, "limit": 9.0, "op": ">=", "unit": "mm", "ok": t >= 9, "margin": t / 9, "required": 1.0, "plain": "thickness", "quote": "at least 9 mm thick"}]
+
+
+def read(answer, text, facts):
+    """stands in for llm_spec.accept"""
+    if not isinstance(answer, dict):
+        return {"refused": "not one JSON object", "feedback": ["not one JSON object"], "feedback_facts": []}
+    own = facts and (facts["not_one_part"] or facts["contradictions"] or facts["vague"])
+    return {"refused": str(own), "feedback": [], "feedback_facts": []} if own else {"refused": None, "job": {"spec": answer, **({"facts": facts} if facts else {})}}
+
+
+def judge_t(spec, cand, params, level="coarse"):
+    return {**judge(spec, cand, params, level), "t": params["t"]}
+
+
+def two(tmp, facts=FACTS, s=None, **st):
+    return go(tmp, job={"text": "a plate", "spec": s or spec(), "facts": copy.deepcopy(facts), **st.pop("job", {})}, j=judge_t, read=read, facts=fact_rows, **st)
+
+
+def test_facts_are_rows_the_search_has_to_meet(tmp_path, nofiles):
+    d = two(tmp_path)
+    assert d["status"] == "verified" and d["params"]["t"] >= 9 and [r for r in d["rows"] if r["source"] == "fact"]
+    assert d["readings"] == {"spec": "outside", "facts": True} and d["feedback"] == []
+
+
+def test_a_disagreement_between_the_readings_fails_and_names_both(tmp_path, nofiles):
+    d = two(tmp_path, cands=[cand(lo=5, hi=8)])
+    assert d["status"] == "failed" and any("separate reading" in x and "at least 9 mm thick" in x for x in d["feedback"])
+    assert d["feedback_facts"] and not any("plate" in x or "needs" in x for x in d["feedback_facts"])          # the facts reader learns nothing of the spec
+
+
+def test_facts_that_nothing_checked_are_not_a_pass(tmp_path, nofiles):
+    d = go(tmp_path, job={"text": "a plate", "spec": spec(), "facts": FACTS}, j=judge_t, read=read, facts=lambda *a: [])
+    assert d["status"] == "failed" and "not checked" in d["reason"]
+
+
+@pytest.mark.parametrize("key, val", [("contradictions", ["bore larger than the outside"]), ("vague", ["no size"]), ("not_one_part", "a gearbox")])
+def test_a_reading_that_says_no_part_refuses_without_a_retry(tmp_path, key, val):
+    d = two(tmp_path, facts={**FACTS, key: val})
+    assert d["status"] == "refused" and (val if isinstance(val, str) else val[0]) in d["reason"] and not d["feedback"]
+
+
+def test_a_bad_answer_gets_feedback_and_a_fourth_try_is_refused(tmp_path):
+    assert go(tmp_path / "a", job={"text": "a plate", "spec": "sorry, I cannot"}, read=read)["feedback"]
+    d = two(tmp_path / "b", job={"try": 4})
+    assert d["status"] == "refused" and "at most 3" in d["reason"] and not d["feedback"]
+
+
+def test_a_part_with_nothing_free_is_judged_once(tmp_path, nofiles):
+    c = cand()
+    c["free"], c["design"]["params"]["t"] = {}, 10
+    fixed = {**c, "free": {"t": [10, 10], "w": [40, 40]}}
+    d = go(tmp_path, cands=[fixed], mass=lambda s, c, p: 1.0)
+    assert d["status"] == "verified" and d["judge_calls"]["coarse"] == 0 and d["judge_calls"]["final"] == 1
+    d = go(tmp_path / "b", cands=[{**c, "free": {"t": [2, 2], "w": [40, 40]}}], mass=lambda s, c, p: 1.0)
+    assert d["status"] == "failed" and d["judge_calls"]["coarse"] <= 3 and d["rows"] and d["diagnosis"]["blocking"]
+
+
+def test_expressions_do_not_upset_the_contradiction_check():
+    s = spec(size_mm={"x": {"eq": "L"}})
+    s["interfaces"][0]["at"] = ["L/2", 0, "t"]
+    s["interfaces"].append({"id": "r", "kind": "region", "role": "fixed", "min": [0, 0, 0], "max": ["L", 1, 1]})
+    assert R.contradictions(s) == []
+
+
+def test_threads_and_profiles_are_found_from_the_design():
+    from phlasma.request import files as F
+    c = {"design": {"params": {"n": 3, "deep": "4*n"}, "features": [{"id": "h", "type": "hole_at", "d": 4.2, "thread": "M5", "depth": "deep"}, {"id": "p", "type": "pattern_rect", "of": "h", "nu": "n", "nv": 2}]}}
+    assert F.threads(c, {"n": 4}) == [{"thread": "M5", "d": 4.2, "count": 8, "depth": 16.0}]
+    from build123d import Box, Cylinder
+    assert F.profile_axis(Box(40, 30, 4) - Cylinder(3, 10)) == "z" and F.profile_axis(Box(4, 30, 40)) == "x"
+    assert F.profile_axis(Box(40, 30, 4) - Box(10, 10, 2, align=None)) is None
+
+
+def test_runner_reads_answers_and_writes_the_retry(tmp_path):
+    """tools/score_requests.py --reads against a stand-in phlasma that verifies nothing until the answer says so"""
+    import subprocess
+    import sys
+    src = tmp_path / "src" / "phlasma"
+    (src / "request").mkdir(parents=True)
+    (src / "__init__.py").write_text("")
+    (src / "request" / "__init__.py").write_text("")
+    (src / "request" / "llm_spec.py").write_text("prompt_spec = lambda t: 'SPEC PROMPT ' + t\nprompt_facts = lambda t: 'FACTS PROMPT ' + t\nprompt_retry = lambda t, a, f, k: prompt_spec(t) + a + str(f) + k\n")
+    (src / "__main__.py").write_text("import json, sys\nj = json.load(open(sys.argv[-1]))\njson.dump({'status': 'refused', 'reason': 'x', 'seen': j, 'feedback': ['too thin'], 'feedback_facts': []}, open(sys.argv[2] + '/make.json', 'w'))\n")
+    req, reads, out = tmp_path / "r.json", tmp_path / "reads", tmp_path / "out"
+    req.write_text(json.dumps([{"id": "a1", "text": "a thing", "expect": "refuse", "facts": []}]))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    def call(*a):
+        r = subprocess.run([sys.executable, os.path.join(root, "tools", "score_requests.py"), str(req), "--src", str(tmp_path / "src"), *a], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    call("--prompts", str(reads))
+    assert (reads / "a1" / "prompt_facts.md").read_text() == "FACTS PROMPT a thing"
+    (reads / "a1" / "spec.json").write_text('Here it is:\n```json\n{"name": "p"}\n```')
+    (reads / "a1" / "facts.json").write_text('{"facts": []}')
+    call("--reads", str(reads), "--out", str(out))
+    job = json.loads((out / "a1" / "job.json").read_text())
+    assert job == {"text": "a thing", "spec": {"name": "p"}, "facts": {"facts": []}, "try": 1}
+    retry = (reads / "a1" / "retry_spec.md").read_text()
+    assert "SPEC PROMPT a thing" in retry and "too thin" in retry and "Here it is" in retry and not (reads / "a1" / "retry_facts.md").exists()
+    (reads / "a1" / "spec.2.json").write_text('{"name": "q"}')
+    call("--reads", str(reads), "--out", str(out))
+    assert json.loads((out / "a1" / "job.json").read_text())["try"] == 2 and (out / "a1.try1" / "make.json").exists()

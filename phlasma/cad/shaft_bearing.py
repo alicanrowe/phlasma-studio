@@ -14,6 +14,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 # NSK single-row deep groove ball bearings, read from the NSK engineering pages https://www.nsk.com/engineering/<designation>-dgbb-sr.html on 13 Dec 2026.
 # d, D, B in mm; Cr, C0r in N; limiting speed with grease in 1/min. SKF lists a different dynamic rating for the same size (6000: 4.75 kN), so ratings are the maker's own, not interchangeable.
@@ -42,7 +43,7 @@ def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
     for name, b in BEARINGS.items():
         if b["d"] < min_bore or rpm > b["n_grease"]:
             continue
-        r = LC.bearing_life({"name": name, "kind": "ball", "C_n": design_cr(name), "Fr_n": Rmax, "rpm": rpm, "required_h": life_h})
+        r = LC.bearing_life({"name": name, "kind": "ball", "C_n": design_cr(name), "C0_n": b["C0r"], "Fr_n": Rmax, "rpm": rpm, "required_h": life_h})
         if not r["pass"]:
             continue
         life_met = True
@@ -50,7 +51,7 @@ def pick_bearing(Rmax, rpm, life_h, min_bore, shaft_ok=None):
             return name, r
     if life_met:
         raise BadJob(f"shaft_bearing: a bearing meets {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm, but no shaft the size of a listed bore (10 to 20 mm) passes static yield, fatigue and the slope limit; a stepped shaft or a larger bearing is needed")
-    raise BadJob(f"shaft_bearing: no listed bearing (NSK 6000 to 6004) gives {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm")
+    raise BadJob(f"shaft_bearing: no listed bearing (NSK 6000 to 6004) gives {life_h:g} h at {Rmax:.0f} N and {rpm:g} rpm with that load inside its static rating")
 
 
 def shaft_stress(F, a, L, T_nm, d):
@@ -105,6 +106,9 @@ def shaft_bearing(job, out, log, **opts):
     for k in ("radial_load_n", "span_mm", "rpm", "required_life_h"):
         if k not in req:
             raise BadJob(f"shaft_bearing: requirements need {k!r}")
+    GC.check_requirements("shaft_bearing", req, positive=("radial_load_n", "span_mm", "rpm", "required_life_h", "min_bore_mm", "body_diameter_mm", "shoulder_offset_mm", "max_slope_rad", "max_deflection_mm"), zero_ok=("torque_nm", "fillet_radius_mm"))
+    if not 0.0 < float(req.get("load_position", 0.5)) < 1.0:
+        raise BadJob("shaft_bearing: load_position must lie between the bearings (above 0, below 1); an overhung load is not handled")
     os.makedirs(out, exist_ok=True)
     F, L, rpm, life = float(req["radial_load_n"]), float(req["span_mm"]), float(req["rpm"]), float(req["required_life_h"])
     a = float(req.get("load_position", 0.5))
@@ -119,6 +123,8 @@ def shaft_bearing(job, out, log, **opts):
     xs = float(req.get("shoulder_offset_mm", 10.0))                                  # shoulder distance from the bearing centre
     if Db is not None and rf <= 0:
         raise BadJob("shaft_bearing: a stepped shaft (body_diameter_mm) needs fillet_radius_mm")
+    if Db is not None and not xs < min(a, 1 - a) * L:
+        raise BadJob(f"shaft_bearing: the shoulder, {xs:g} mm from the bearing centre, is past the load; the load must sit on the body")
     Rmax_ = max(R1, R2)
     cycles = rpm * 60.0 * life
 
@@ -127,7 +133,7 @@ def shaft_bearing(job, out, log, **opts):
         body = Db if Db is not None else dd
         _, sb_, tau_ = shaft_stress(F, a, L, T, body)
         sa_, sm_ = sb_, math.sqrt(3.0) * tau_
-        specs = [{"name": "shaft at the load point, rotating bending", "material": mat, "diameter_mm": body, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+        specs = [{"name": "shaft at the load point, rotating bending", "material": mat, "diameter_mm": body, "area_mm2": 1.0, "loading": "bending", "required_n": 1.5, "criterion": "goodman",
                   "loads": [{"name": "one revolution", "max_n": sa_ + sm_, "min_n": sm_ - sa_, "cycles": cycles}]}]
         if Db is not None:
             from .stress_concentration import kt_shoulder_bending, kt_shoulder_torsion
@@ -136,7 +142,7 @@ def shaft_bearing(job, out, log, **opts):
             Mf = Rmax_ * xs                                                          # N mm at the shoulder
             saf, tauf = ktb * 32 * Mf / (math.pi * dd ** 3), ktt * 16 * T * 1000.0 / (math.pi * dd ** 3)
             smf = math.sqrt(3.0) * tauf
-            specs.append({"name": f"shaft seat at the shoulder fillet, Kt bending {ktb:.2f}, torsion {ktt:.2f}", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "required_n": 1.5, "criterion": "goodman",
+            specs.append({"name": f"shaft seat at the shoulder fillet, Kt bending {ktb:.2f}, torsion {ktt:.2f}", "material": mat, "diameter_mm": dd, "area_mm2": 1.0, "loading": "bending", "required_n": 1.5, "criterion": "goodman",
                           "loads": [{"name": "one revolution", "max_n": saf + smf, "min_n": smf - saf, "cycles": cycles}]})
         return specs
 
@@ -173,7 +179,7 @@ def shaft_bearing(job, out, log, **opts):
     shaft_desc = f"stepped shaft, body {Db:g} mm" if Db is not None else f"plain rod of the bearing bore {d:g} mm"
     man = {"name": req.get("name", "shaft_bearing"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {
-               "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": design_cr(name), "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
+               "bearing": [{"name": f"bearing {name}", "kind": "ball", "C_n": design_cr(name), "C0_n": b["C0r"], "Fr_n": max(R1, R2), "rpm": rpm, "required_h": life}],
                "fatigue": fatigue_specs(d),
                "formulas": [
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
@@ -189,9 +195,12 @@ def shaft_bearing(job, out, log, **opts):
     try:
         from build123d import Cylinder, Box, Pos, export_step, Align
         shaft = Cylinder(d / 2, L + 2 * b["B"] + 10, align=(Align.CENTER, Align.CENTER, Align.CENTER))
+        if Db is not None:                       # the body between the two shoulders (the fillets are not drawn)
+            shaft = shaft + Cylinder(Db / 2, L - 2 * xs, align=(Align.CENTER, Align.CENTER, Align.CENTER))
         housing = Box(L + 2 * b["B"] + 20, b["D"] + 16, b["D"] + 16)
         for sx in (-L / 2, L / 2):
             housing = housing - Pos(sx, 0, 0) * (Cylinder(b["D"] / 2, b["B"] + 0.0).rotate(__import__("build123d").Axis.Y, 90))
+        housing = housing - Cylinder((Db or d) / 2 + 1.0, L + 2 * b["B"] + 30).rotate(__import__("build123d").Axis.Y, 90)          # 1 mm of air round the shaft; without it the shaft ran through solid metal
         for nm, solid in (("shaft", shaft), ("housing", housing)):
             export_step(solid, os.path.join(out, f"{nm}.step"))
             files[f"{nm}_step"] = os.path.join(out, f"{nm}.step")
