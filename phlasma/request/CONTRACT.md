@@ -92,3 +92,51 @@ writes `make.json`: `{"status": "verified"|"refused"|"failed", "reason", "label"
 "requirements": [{"key","value","unit","limit","editable","source"}], "rows": [Row], "candidates": [summary of each tried, with why it lost], "assumed", "parse"}`.
 "refused" = the request was not accepted (missing, unsupported, contradictory, no family). "failed" = nothing in the search met every row; `reason` names
 the blocking row, the best value reached and the limit.
+
+## 6. Round 2: two outside readings, and parts described by their shape
+
+The first blind run (60 unseen requests, built-in parser only) made 0 of 45 parts: every one was refused at the parse. No fixed grammar covers how people write, so an
+outside LLM does the reading, and the judge holds its reading to account. The LLM still judges nothing. It transcribes; code measures.
+
+Job: `{"text": ..., "spec": {...}, "facts": {...}}`. `spec` and `facts` come from two SEPARATE readings (`llm_spec.prompt_spec(text)`, `llm_spec.prompt_facts(text)`), and the
+facts reading never sees the spec. A part is verified only if it meets its spec AND every fact; a disagreement between the readings is a failure that names both.
+With only `text`, the built-in parser is used as before.
+
+**Described solids.** A spec may carry, besides or instead of interfaces:
+
+    "dims": {"od": {"value": 30, "quote": "30mm OD"},                     stated: must be grounded in the text
+             "t":  {"free": [3, 12], "why": "thickness not given"},        the optimizer chooses it
+             "r":  {"value": 2, "why": "inside corner radius not given"},  assumed: goes to `assumed`
+             "x1": {"expr": "od/2 - t"}},                                  derived
+    "solid": [{"id": "body", "type": <feature tree type>, ..., "quote": "words of the request this element comes from" | "why": "needed because ..."}, ...]
+
+`solid` uses the feature tree types of cad/features.py with fields that are numbers or expressions over `dims`. Interface `at` and sizes may use the same expressions.
+Additional feature types: `dir` [x,y,z] instead of `axis` on cylinder and hole_at (holes at an angle); {"type":"regular_prism","n","across_flats","at","axis","length","mode"} (hex);
+{"type":"gear","at","axis","module","teeth","face","mode"} (involute, from cad/gear_profile.py); {"type":"prism", "round": r} rounds every profile corner; `"thread": "M5"` on hole_at = tapping-drill hole
+with a thread callout (modelled plain, called out on the drawing); `thread` may also be an inch or pipe thread with a sourced tapping-drill table.
+Family `synth/described.py` turns this into a candidate. Where both a described solid and interface families apply, they compete.
+
+**Interface kind `region`**: `{"kind": "region", "min": [x,y,z], "max": [x,y,z], "restraint": "clamped"|"supported"}`: the surface inside that box, for supports and loads on described solids.
+"supported" holds only the direction of `normal` (plus the minimum needed to stop rigid motion).
+
+**Facts** (`{"schema": "phlasma.facts/1", "facts": [Fact], "contradictions": [..], "vague": [..], "not_one_part": null|str}`), all orientation-free, each with its `quote`:
+
+| fact | keys |
+|---|---|
+| size | `mm` (an overall extent of the part along some axis) or `mm_min`/`mm_max`; `which`: "length"\|"width"\|"height"\|"thickness"\|"diameter"\|"any" |
+| thickness | `mm` or range (wall or plate thickness) |
+| holes | `count` or `count_min`, `d_mm` or `d_min`/`d_max` or `screw`; `through`: bool\|null; `thread`: str\|null; `depth_mm` |
+| spacing | `mm`, `d_mm` or `screw` of the holes, `pattern`: "pair"\|"row"\|"rect"\|"circle", `dx`,`dy`,`bcd_mm` |
+| bore | `d_mm`, `depth_mm`\|null |
+| outer_d | `d_mm`, `length_mm`\|null |
+| slot | `count`, `w_mm`, `l_mm`\|null |
+| pocket | `w_mm`,`l_mm` or `d_mm`, `depth_mm` |
+| across_flats | `mm`, `n` |
+| angle | `deg` between two faces, or a hole axis and a face |
+| distance | `mm`, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...) |
+| load | `force_n` or `mass_kg` or `torque_nmm`, `arm_mm`\|null, `direction`: "down"\|"along"\|"across"\|"pull"\|"any" |
+| limit | `deflection_mm` \| `mass_g` \| `safety_factor` |
+| material, process | `name` |
+
+Contradictory, vague or more-than-one-part readings refuse the run with the reading's own reason. When a run fails, `make.json` has `feedback`: a list of plain sentences meant for the reader's next try.
+Retries: a reader may be given `feedback` and try again at most twice; the number of tries is recorded.
