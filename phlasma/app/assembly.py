@@ -63,7 +63,7 @@ def rides(id_, child, lead, ratio=1.0, parent=None, **kw):
     return joint(id_, _nice(id_), kw["kind"], child, kw["origin"], kw["axis"], lo, hi, ratio * lead["value"], parent=parent, ratio_of={"joint": lead["id"], "ratio": ratio})
 
 
-def extra(id_, name, mesh, material, pose=None, **kw):
+def hardware(id_, name, mesh, material, pose=None, **kw):
     """a part drawn so the thing can be recognised: not in the sealed record"""
     return part(id_, name, mesh, material, pose, shown="context", **kw)
 
@@ -132,7 +132,7 @@ def _dress_clamp(parts, joints, n, s):
     screw.update(volume_mm3=float(screw["solid"].volume), solid=H.thread(d, pitch, L), thread={"d": d, "pitch": pitch, "length": L}, finish="blackoxide")
     P["frame"].update(finish="plate", grain=[0, 1, 0] if n["H"] >= n["W"] else [1, 0, 0])
     pad, h = H.swivel_pad(d)
-    parts += [extra("handle", "T-bar handle", H.handle(d, 12 * d), "steel_zinc", at_pose(screw["pose"], z=L), finish="zinc"), extra("pad", "Swivel pad", pad, "steel_zinc", list(screw["pose"]), finish="zinc")]
+    parts += [hardware("handle", "T-bar handle", H.handle(d, 12 * d), "steel_zinc", at_pose(screw["pose"], z=L), finish="zinc"), hardware("pad", "Swivel pad", pad, "steel_zinc", list(screw["pose"]), finish="zinc")]
     slide.update(child="pad", min=-(O - h))
     turn = dict(kind="revolute", origin=slide["origin"], axis=slide["axis"])
     return parts, [slide, rides("screw_turn", "screw", slide, 360.0 / pitch, parent="pad", **turn), rides("handle_turn", "handle", slide, 360.0 / pitch, parent="pad", **turn)]
@@ -185,11 +185,11 @@ def _dress_stage(parts, joints, n, s):
         put = lambda m: H.move(m, end + plate, 0, hc, lie_m)
         nut = H.move(H.polygon([(-hc + 0.5, -12), (hc, -12), (hc, 12), (-hc + 0.5, 12)], 20, hole=4.02, c=0.3), -10, 0, hc, UPRIGHT)
         starts = max(1, round(lead / 2))
-        parts += [extra(f"{a}_rails", f"{A} rails, {size[:-1]}", two(rail), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), extra(f"{a}_rail_screws", f"{A} rail screws", two(screws), "8.8_steel", pose, finish="blackoxide"),
-                  extra(f"{a}_blocks", f"{A} guide blocks, {size}", four(steel), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), extra(f"{a}_block_ends", f"{A} block end caps", four(caps), "black_plastic", pose, finish="painted"),
-                  extra(f"{a}_screw", f"{A} lead screw, 8 mm with {lead:g} mm lead", H.thread(8.0, 2.0, run + plate - 2, "trap", starts, n=20), "304_annealed", at_pose(pose, x=-end + 2, z=hc), finish="turned", thread={"d": 8.0, "pitch": 2.0, "length": run + plate - 2}),
-                  extra(f"{a}_nut", f"{A} nut", nut, "bronze", pose, finish="bronze"), extra(f"{a}_mounts", f"{A} screw supports and motor mount", mount, "6061_T6", pose, finish="ground", grain=[0, 1, 0]),
-                  extra(f"{a}_motor", f"{A} motor, {c['motor']}", put(black), "motor", pose, finish="painted"), extra(f"{a}_motor_ends", f"{A} motor end bells", put(bells), "cast_aluminium", pose, finish="cast")]
+        parts += [hardware(f"{a}_rails", f"{A} rails, {size[:-1]}", two(rail), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), hardware(f"{a}_rail_screws", f"{A} rail screws", two(screws), "8.8_steel", pose, finish="blackoxide"),
+                  hardware(f"{a}_blocks", f"{A} guide blocks, {size}", four(steel), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), hardware(f"{a}_block_ends", f"{A} block end caps", four(caps), "black_plastic", pose, finish="painted"),
+                  hardware(f"{a}_screw", f"{A} lead screw, 8 mm with {lead:g} mm lead", H.thread(8.0, 2.0, run + plate - 2, "trap", starts, n=20), "304_annealed", at_pose(pose, x=-end + 2, z=hc), finish="turned", thread={"d": 8.0, "pitch": 2.0, "length": run + plate - 2}),
+                  hardware(f"{a}_nut", f"{A} nut", nut, "bronze", pose, finish="bronze"), hardware(f"{a}_mounts", f"{A} screw supports and motor mount", mount, "6061_T6", pose, finish="ground", grain=[0, 1, 0]),
+                  hardware(f"{a}_motor", f"{A} motor, {c['motor']}", put(black), "motor", pose, finish="painted"), hardware(f"{a}_motor_ends", f"{A} motor end bells", put(bells), "cast_aluminium", pose, finish="cast")]
         # a part drawn along Z and laid along the stage
         parts[-5]["pose"] = [float(v) for v in _turn(parts[-5]["pose"], Z_TO_X)]
         move = J[a + "move"]
@@ -235,7 +235,7 @@ def shaft_bearing(job, s, man, get):
     lie = lambda x: at(x, rot=Z_TO_X)
     parts = [part("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), lie(0), f1, finish="ground", grain=[0, 0, 1]),
              part("bearing_1", f"Bearing {s['bearing']}, end 1", ring, "bearing_steel", lie(-L / 2), glb="bearing", finish="ground", volume_mm3=full), part("bearing_2", f"Bearing {s['bearing']}, end 2", ring, "bearing_steel", lie(L / 2), glb="bearing", finish="ground", volume_mm3=full),
-             extra("cage_1", "Ball cage, end 1", cage, "steel_zinc", lie(-L / 2), glb="cage", finish="zinc"), extra("cage_2", "Ball cage, end 2", cage, "steel_zinc", lie(L / 2), glb="cage", finish="zinc"),
+             hardware("cage_1", "Ball cage, end 1", cage, "steel_zinc", lie(-L / 2), glb="cage", finish="zinc"), hardware("cage_2", "Ball cage, end 2", cage, "steel_zinc", lie(L / 2), glb="cage", finish="zinc"),
              part("housing", "Housing block", housing, "1018_cold_drawn", None, f2, context=True, finish="ground", grain=[1, 0, 0], cut=lambda: behind(housing))]
     return parts, [joint("turn", "Shaft", "revolute", "shaft", (0, 0, 0), (1, 0, 0), -180, 180)]
 
@@ -259,7 +259,7 @@ def screw_jack(job, s, man, get):
     m = MOTORS.get(s["motor"])
     if m:
         black, bells = H.motor(m["frame_mm"], m["body_mm"], d / 2)
-        parts += [part("motor", f"Motor {s['motor']}", black, "motor", finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), extra("motor_ends", "Motor end bells", bells, "cast_aluminium", finish="cast")]
+        parts += [part("motor", f"Motor {s['motor']}", black, "motor", finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), hardware("motor_ends", "Motor end bells", bells, "cast_aluminium", finish="cast")]
     return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, (long - L) / 2), (0, 0, 1), 0, L), joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})]
 
 
@@ -312,7 +312,7 @@ def spur_gear(job, s, man, get):
         root = m * (n / 2 - 1.25)
         R = min(0.66 * root, root - 1.5 * m) if n == min(n1, n2) else min(0.5 * root, 0.9 * m * (min(n1, n2) / 2 - 1.25))      # the large gear's shaft is a little stouter than the small one's
         name = parts[p]["id"]
-        parts.append(extra(f"{name}_hub", f"{name.capitalize()} hub and shaft", gear_hub(R, F), mat, parts[p]["pose"], finish="turned"))
+        parts.append(hardware(f"{name}_hub", f"{name.capitalize()} hub and shaft", gear_hub(R, F), mat, parts[p]["pose"], finish="turned"))
         turn.append(rides(f"{name}_hub_turn", f"{name}_hub", turn[p]))
     return parts, turn
 
@@ -356,8 +356,8 @@ def pressure_vessel(job, s, man, get):
              *[part(f"bolts_{i}", f"{w} bolts, {n} of M{d:g}", bolts(), "8.8_steel", at(rot=r), glb="bolts", finish="blackoxide", cut=(lambda: bolts(1)) if i == 1 else (lambda: bolts(-1)), cut_key=f"bolts_{i}") for i, w, r in ((1, "Top", None), (2, "Bottom", TURN_OVER))]]
     if lip > 0:
         ring = H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs)
-        parts += [extra(f"flange_{i}", f"Flange the bolts need, {w}", flange(), mat, at(rot=r), glb="flange", finish="turned", cut=(lambda: flange(**half)) if i == 1 else (lambda: flange(a0=math.pi, a1=2 * math.pi)), cut_key=f"flange_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
-        parts += [extra(f"seal_{i}", f"O-ring, {w}", ring, "rubber", at(rot=r), glb="seal", finish="rubber", cut=(lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, **half)) if i == 1 else (lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, a0=math.pi, a1=2 * math.pi)), cut_key=f"seal_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
+        parts += [hardware(f"flange_{i}", f"Flange the bolts need, {w}", flange(), mat, at(rot=r), glb="flange", finish="turned", cut=(lambda: flange(**half)) if i == 1 else (lambda: flange(a0=math.pi, a1=2 * math.pi)), cut_key=f"flange_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
+        parts += [hardware(f"seal_{i}", f"O-ring, {w}", ring, "rubber", at(rot=r), glb="seal", finish="rubber", cut=(lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, **half)) if i == 1 else (lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, a0=math.pi, a1=2 * math.pi)), cut_key=f"seal_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
     return parts, []
 
 
@@ -375,8 +375,8 @@ def shaft_key(job, s, man, get):
     seat = Pos(0, 0, d / 2)                                    # half the key in the shaft and half in the hub, as the crushing check takes it
     shaft = Cylinder(d / 2, stub).rotate(Axis.Y, 90) - seat * Box(L, b, h)
     ring = (Cylinder(ro, hub) - Cylinder(d / 2, hub + 2)).rotate(Axis.Y, 90) - seat * Box(hub + 2, b, h)
-    parts = [part("key", "Key", key, job.get("key_material", "1018_cold_drawn"), at(z=d / 2), f, finish="ground", grain=[1, 0, 0]), extra("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0]),
-             extra("hub", "Hub, outside size not set", ring, job.get("hub_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0], cut=lambda: behind(ring))]
+    parts = [part("key", "Key", key, job.get("key_material", "1018_cold_drawn"), at(z=d / 2), f, finish="ground", grain=[1, 0, 0]), hardware("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0]),
+             hardware("hub", "Hub, outside size not set", ring, job.get("hub_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0], cut=lambda: behind(ring))]
     return parts, []
 
 

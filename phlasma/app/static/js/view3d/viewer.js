@@ -89,7 +89,7 @@ export class Viewer {
   }
 
   /** the finished parts. Resolves false when a newer call overtook it. */
-  async showParts(parts, joints, url, { ghost = false, section = parts.some((p) => p.section_glb) } = {}) {
+  async showParts(parts, joints, url, { ghost = false, section = false } = {}) {
     const n = ++this.seq, cut = (p) => section && p.section_glb;
     const geos = await Promise.all(parts.map((p) => loadGLB(url(cut(p) || p.glb)).catch(() => null)));
     const bends = await Promise.all((joints || []).map((j) => (j.blend ? loadGLB(url(j.blend.glb)).catch(() => null) : null)));
