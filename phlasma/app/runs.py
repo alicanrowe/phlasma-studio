@@ -213,6 +213,7 @@ class Pool:
         self.n = workers or max(1, min(4, (os.cpu_count() or 2) // 2))
         self.lock, self.wake = threading.Lock(), threading.Event()
         self.queue, self.live, self.spare, self.spare_born, self.stopped = [], {}, None, 0.0, False
+        self.again = set()  # runs whose worker died before it began them: they get one more
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -281,6 +282,11 @@ class Pool:
                     if p.poll() is not None:
                         del self.live[rid]
                         kill(p)  # anything it left running
+                        if rid not in self.again and not os.path.exists(os.path.join(runs_dir(), rid, "out", "log.jsonl")) and root_of(rid) and not _view_head(root_of(rid)):
+                            self.again.add(rid)
+                            self.queue.insert(0, rid)
+                            continue
+                        self.again.discard(rid)
                         self._end(rid, state="error", error="The worker stopped before it finished.")
                 while self.queue and len(self.live) < self.n:
                     self._start(self.queue.pop(0))

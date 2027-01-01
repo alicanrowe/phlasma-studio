@@ -5,18 +5,21 @@
 ## Routes
 | Route | What |
 |---|---|
+| `GET /api/app` | `{app: "phlasma", version, instance, unavailable: [sentence]}`: who is answering, and what this install can't do (no CAD kernel, no stress maps) |
 | `GET /api/catalog` | `[{verb, module, title, blurb, example, slow?, inputs: [Input]}]` |
 | `POST /api/parse {text}` | `{verb, module, job, assumed: [{key, value, why}], missing: [{key, question}], refused: null or a reason}` |
 | `POST /api/runs {verb, job, request?, stated?: [keys], why?: {key: reason}, parent?: id}` | starts a run, 201 with Info |
 | `GET /api/runs` | `[Info]`, newest first. Agent runs (MCP, CLI) appear here too, `origin: "agent"` |
-| `GET /api/runs/ID` | Info: `{id, module, verb, title, request, origin, created, parent, status, seconds, headline}` |
-| `GET /api/runs/ID/view` | View (below). While the run is live: Info plus `inputs` |
-| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` `{stage, pct or null, detail}`, `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info) |
-| `POST /api/runs/ID/cancel {}` | stop it |
+| `GET /api/runs/ID` | Info: `{id, module, verb, title, request, origin, created, parent, status, seconds, headline, error}`. `error`: a plain reason when a run ended with no View (stopped, worker died), else null |
+| `GET /api/runs/ID/view` | View (below). While the run is live, or when it ended without one: Info plus `inputs`. A finished run whose view was never made gets it made now (status goes back to `running` until it is there) |
+| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` `{stage, pct or null, detail}`, `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info). Each `log` has an `id`; a reconnect with `Last-Event-ID` gets the rest and nothing twice. Close the EventSource on `done` |
+| `POST /api/runs/ID/cancel {}` | stop it: `{cancelled}`. 409 for a live run an agent started: only the agent can stop it |
 | `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value}, result: "verified" or "buildable", run: id or null}]}`: single changes that were tried and cure a failed or refused run |
 | `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, dims}` or `{unsupported: true}` |
 | `GET /api/runs/ID/files/PATH` | any file named in a View (`glb`, `path`, `url`); add `?download` to save it |
 | `GET /api/runs/ID/export.zip`, `/job.json` | everything to make the part; the job that made it |
+
+Errors are `{error: sentence}` with the HTTP status; 507 means the disk is full.
 
 `status`: `queued running verified failed refused error cancelled done`. `refused` = the generator said no such part exists for these inputs. `failed` = a part was made and a check failed. `done` = finished, but has no checks.
 
@@ -43,3 +46,12 @@ Sim, one of:
 
 ## Look (binding)
 Black ground (`#000`). Real materials under neutral light, no green or other tint on parts. Fonts served from `/fonts`: Space Grotesk (display), DM Sans (text), IBM Plex Mono (figures). Text is HTML over the canvas, never drawn in the render. No debug readouts: no raw keys, ids, hashes, JSON, fps, axis gizmo clutter or log lines on screen; the sealed record's digest is behind a disclosure. Plain English, sentence case. Everything is vendored: the page works with the network unplugged.
+
+## Runs on disk (binding for anything that makes runs)
+`runs.new_run()` makes the folder and holds its `lock` for this process; `runs.release()` (or the process ending) lets go. A run that says `queued` or `running` and is held by nobody has stopped, and every reader shows it so. `Pool` and `agent.run` do this for you. Nothing deletes a run.
+
+## Agents
+`phlasma mcp` without `out`, and the CLI without `--out`, make their runs here (`origin: "agent"`) and return `run_id`. Tools for the window: `app_runs {limit, status}`, `app_view {id, full}`, `app_edit {id, set, request}` (the same as a person's edit: a new run with `parent`; `null` puts an input back to its default), `app_open {id, show}`. A run's address in the window is `/#/runs/ID`.
+
+## Icon
+`/icon/phlasma.svg` and `.png`, `/favicon.ico`.
