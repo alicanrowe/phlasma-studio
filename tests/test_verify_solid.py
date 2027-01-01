@@ -59,7 +59,7 @@ def test_pass_becomes_a_verified_row_with_its_numbers(tmp_path, stub, stage):
     r, rec = go(tmp_path, {stage: [{"name": "p", "maxh_mm": 5}]})
     assert rec["status"] == "verified" and r["checks"]["sealed_and_accepted"]["pass"] and r["checks"]["no_requirement_failed"]["pass"]
     q, = rec["requirements"]
-    assert q["text"] == ROW["text"] and q["plain"] == ROW["plain"] and q["method"] == "stub" and q["status"] == "verified_imported"
+    assert q["text"] == "p: " + ROW["text"] and q["plain"] == ROW["plain"] and q["method"] == "stub" and q["status"] == "verified_imported"
     assert {k: q["result"][k] for k in ("value", "limit", "op", "unit", "assumes", "this_run")} == {"value": 120.0, "limit": 100.0, "op": ">=", "unit": "Hz", "assumes": "stub data", "this_run": True}
     assert stage + ".json" in rec["traceability"]["input_sha256"] and not rec["traceability"]["inputs_missing"]
     assert json.load(open(tmp_path / "o" / "work" / (stage + ".json")))[0]["rows"][0]["value"] == 120.0
@@ -174,3 +174,49 @@ def test_lazy_verbs_reach_the_modules(monkeypatch):
         setattr(mod, "solid_" + s, lambda job, out, log, **o: {"checks": {"stub": {"pass": True}}})
         monkeypatch.setitem(sys.modules, mod.__name__, mod)
         assert VERBS["solid_" + s]({}, "o", None)["checks"]["stub"]["pass"]
+
+
+# ------------------------------------------------------------------ the real modules on real parts (skipped until all three are in the package)
+EX = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "cad", "solid_checks")
+
+
+@pytest.fixture(scope="module")
+def real(tmp_path_factory):
+    """the example's stages on coarser meshes, and the same stages spoiled: {"good": stages, "bad": stages}"""
+    bd = pytest.importorskip("build123d")
+    pytest.importorskip("netgen")
+    for s in STAGES:
+        pytest.importorskip("phlasma.cad.solid_" + s)
+    with open(os.path.join(EX, "solid_checks.verify.json")) as f:
+        good = json.load(f)["stages"]
+    # the tower top plate takes a minute to solve, so a plate of its outline (148 x 110 x 8 mm, no holes, short edges held) stands in for it here
+    d = tmp_path_factory.mktemp("plates")
+    for t in (8.0, 1.0):
+        bd.export_step(bd.Box(148, 110, t), str(d / f"plate_{t:g}.step"))
+    good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 16, "refine": 9, "material": "6061_T6", "modes": 2, "min_hz": good["modal"][0]["min_hz"],
+                      "fixes": [{"select": {"plane": "x", "at": x}} for x in (-74, 74)]}]
+    good["contact"][0]["bodies"]["jaw"]["maxh_mm"] = 3
+    bad = json.loads(json.dumps(good))
+    bad["modal"][0]["geometry"] = str(d / "plate_1.step")                         # thinned from 8 to 1 mm
+    bad["buckling"][0]["loads"][0]["force"] = [0, -100e3, 0]                      # 10 tonnes on the 20 mm axle
+    bad["contact"][0]["bodies"]["jaw"]["loads"].pop()                             # one of the jaw's two screws left loose
+    return {"good": good, "bad": bad}
+
+
+def real_run(tmp_path, stages):
+    r = V.verify({"name": "solid_checks", "no_cache": True, "stages": stages, "_dir": EX}, str(tmp_path / "o"), lambda *a, **k: None)
+    with open(r["outputs"]["sealed_record"]) as f:
+        return r, json.load(f)
+
+
+def test_real_parts_pass_every_stage(tmp_path, real):
+    r, rec = real_run(tmp_path, real["good"])
+    assert rec["status"] == "verified", [q["text"] for q in rec["requirements"] if q["status"] == "failed"]
+
+
+def test_spoiled_parts_are_rejected_by_every_stage_for_the_right_reason(tmp_path, real):
+    r, rec = real_run(tmp_path, real["bad"])
+    assert_rejected(r, rec)
+    failed = {s: [q["text"] for q in rec["requirements"] if q["status"] == "failed" and q["result"]["from"].startswith(f"work/{s}.json")] for s in STAGES}
+    for s, words in (("modal", "lowest natural frequency"), ("buckling", "buckling load factor"), ("contact", "stays in contact")):
+        assert any(words in t for t in failed[s]), (s, failed[s])

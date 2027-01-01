@@ -74,7 +74,8 @@ def _solid_rows(rows, stage, name, res):
         elif not r.get("pass") and (v >= lim if op == ">=" else v <= lim):
             failed(f"the check reports a fail although {v:.4g} {op} {lim:.4g}", r)
         else:
-            _row(rows, r.get("text") or f"{stage} check '{name}'", r.get("plain") or r.get("text") or f"Does {name} pass its {stage} check?", bool(r.get("pass")), src, r.get("method") or method, r.get("assumes"),
+            text = r.get("text") or f"{stage} check"
+            _row(rows, text if name in text else f"{name}: {text}", r.get("plain") or f"Does {name} pass its {stage} check?", bool(r.get("pass")), src, r.get("method") or method, r.get("assumes"),
                  value=v, limit=lim, op=op, unit=r.get("unit") or "")
     if not got:
         failed("the check returned no rows")
