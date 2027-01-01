@@ -15,15 +15,16 @@ def _row(r):
         a, b = f"{_n(r['value'])} {r.get('unit') or ''}".strip(), f"{r.get('op', '')} {_n(r['limit'])} {r.get('unit') or ''}".strip()
     else:
         a, b = ("yes" if r["ok"] else "no") if r.get("unit") in ("pass", None) else _n(r.get("value")), "pass" if r.get("limit") is None or r.get("unit") in ("pass", None) else _n(r["limit"])
-    return f"| {_cell(r.get('name'))} | {_cell(a)} | {_cell(b)} | {'yes' if r['ok'] else '**NO**'} | {_cell(r.get('source') or '')} |"
+    return f"| {_cell(r.get('name'))} | {_cell(a)} | {_cell(b)} | {('yes, warning' if r.get('warning') else 'yes') if r['ok'] else '**NO**'} | {_cell(r.get('source') or '')} |"
 
 
 def _fact(u):
     """one unmeasured fact in words, whatever form it comes in"""
     if not isinstance(u, dict):
         return str(u)
-    what = u.get("fact_plain") or u.get("plain") or u.get("name") or " ".join(str(u[k]) for k in ("fact", "kind") if u.get(k) is not None and not isinstance(u[k], int))
-    return what + (f' (words in the request: "{u["quote"]}")' if u.get("quote") else "") + (f": {u.get('why') or u.get('method')}" if u.get("why") or u.get("method") else "")
+    what = u.get("fact_plain") or u.get("plain") or (f'"{u["quote"]}"' if u.get("quote") else u.get("name")) or "a fact without words"
+    why = u.get("why") or u.get("method")
+    return f"{what}: {why}" if why else what
 
 
 def report(doc, out="."):

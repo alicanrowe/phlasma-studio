@@ -76,13 +76,22 @@ def default_stages():
             return synth.why_none(spec)
         from .synth import described
         return f"described: {described.match(spec)}"
-    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": candidates, "why_none": why_none, "judge": judge.judge, "mass": mass_of}
+    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": candidates, "why_none": why_none, "judge": judge.judge, "mass": mass_of, "quick": quick_facts}
 
 
 def measure_facts(result, facts, spec, cand, params, level):
     """the second reading's facts measured on the judge's own solid (at the final level the one from the re-opened STEP file)"""
     from .judge import fact_rows
     return fact_rows(result["solid"], facts, spec, cand, params, result=result)
+
+
+def quick_facts(facts, spec, cand, params):
+    """the facts on one design without judging it (about 0.3 s, no FEA) -> rows. Rows that need the judge's loads are not to be read from here"""
+    from ..cad import features as FT
+    b = FT.build(cand["design"], params)
+    if not b["ok"]:
+        raise RuntimeError(b["error"])
+    return measure_facts({"solid": b["solid"]}, facts, spec, cand, params, "coarse")
 
 
 def mass_of(spec, cand, params):
@@ -132,10 +141,18 @@ def _mass_call(fn, spec, cand, params):
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
 
+def _quick_call(fn, facts, spec, cand, params):
+    try:
+        return {"rows": [{k: r.get(k) for k in ("name", "ok", "margin", "value")} for r in fn(facts, in_numbers(spec, params), cand, params)]}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+
 class Judge:
     """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run"""
 
-    def __init__(self, fn, log, isolate=True, mass=None, facts=None, facts_fn=None):
+    def __init__(self, fn, log, isolate=True, mass=None, facts=None, facts_fn=None, quick=None):
+        self.quickfn = quick
         self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
         self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
         self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
@@ -160,6 +177,11 @@ class Judge:
     def mass(self, spec, cand, params):
         """grams, or None when it cannot be told without the judge"""
         return self._run("coarse", _mass_call, self.massfn, spec, cand, params).get("mass_g") if self.massfn else None
+
+    def quick(self, spec, cand, params):
+        """{fact row name: margin, at least 1 when it holds} of a design that is only built and measured; {} when that cannot be told"""
+        r = self._run("coarse", _quick_call, self.quickfn, self.facts, spec, cand, params) if self.quickfn and self.facts else {}
+        return {w["name"]: (1.0 if w["ok"] else min(0.999, float(w["margin"] or 0.0))) for w in r.get("rows") or []}
 
     def _run(self, level, call, *args):
         if not self.isolate:
@@ -498,6 +520,34 @@ class Topology:
                 return []
         return sorted(same)
 
+    def out_of_reach(self):
+        """names of facts that fail in every design judged and stay unmet when each free value in turn goes to the end of its range that helps, and then all together. These designs are only
+        built and measured, so this is cheap beside a search that cannot end well. Not a proof: a fact met only inside the box, by values at neither end, is missed by it, so the middle designs count too"""
+        b = self.best()
+        if not self.vars or "error" in b or self.rank(b)[0] == 0:
+            return []
+        out = []
+        done = [r for r in self.seen.values() if "error" not in r]
+        for w in [w for w in b["rows"] if w.get("source") == "fact" and not w["ok"]]:
+            n = w["name"]
+            if any(v["ok"] for r in done for v in r["rows"] if v["name"] == n):
+                continue
+            at, top = dict(b["free"]), {}
+            base = self.judge.quick(self.spec, self.cand, {**self.fixed, **at}).get(n)
+            if base is None or base >= 1:                         # only measurable with the judge's own result
+                continue
+            for s in self.space.specs:
+                ends = {v: self.judge.quick(self.spec, self.cand, {**self.fixed, **at, s["name"]: v}).get(n, -1.0) for v in (self._value(s, 0), self._value(s, s["_bins"] - 1))}
+                v = max(ends, key=ends.get)
+                if ends[v] >= 1:
+                    break
+                if ends[v] > base:
+                    top[s["name"]] = v
+            else:
+                if self.judge.quick(self.spec, self.cand, {**self.fixed, **at, **top}).get(n, 1.0) < 1:
+                    out.append(n)
+        return out
+
     def search(self, budget, seed, beat=math.inf):
         """optimize2 over the grid, then a pattern search from its best design; `budget` counts new judge calls"""
         if not self.space:
@@ -506,6 +556,10 @@ class Topology:
         self.fast = self.stuck()
         if self.fast:
             self.why = f"not searched further: {', '.join(self.fast)} fails by the same amount whatever the free dimensions are"
+            return
+        self.fast = self.out_of_reach()
+        if self.fast:
+            self.why = f"not searched further: {', '.join(self.fast)} is not met at either end of any free dimension, nor at all the better ends together"
             return
         start = len(self.seen)
         self.stop_at = start + budget
@@ -1020,6 +1074,8 @@ def feedback(doc, refused=None):
         if r.get("source") == "fact":
             q = f" (words in the request: {r['quote']!r})" if r.get("quote") else ""
             spec.append(_sentence(f"a separate reading of the request disagrees with the part built from this spec: {_say(r)}{q}. How it was measured: {str(r.get('method') or 'not stated')[:300]}"))
+            if "size" in r["name"] and not (doc.get("spec") or {}).get("solid"):
+                spec.append("With interfaces only, the program is free to end the part beyond a load or a hole. When the words give an overall size, state it in size_mm as eq and keep the interfaces inside it.")
             facts.append(_sentence(f"this fact did not hold on the part made from the other reading; read its words again and correct it only if the words say otherwise: {r.get('fact_plain') or r['name']}{q}"))
         else:
             spec.append(_sentence(f"{_say(r)}. How it was measured: {str(r['method'])[:300]}" if r.get("method") else _say(r)))
@@ -1057,7 +1113,7 @@ def make(job, out, log, **opts):
             doc["assumed"] = res.get("assumed") or []
             doc.update(run_generator(res, out, log, opts))
         else:
-            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"), facts=facts, facts_fn=stages.get("facts"))
+            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"), facts=facts, facts_fn=stages.get("facts"), quick=stages.get("quick"))
             _make(spec, doc, out, log, stages, judge, opts)
     except (Refused, BadJob) as e:
         doc.update(status="refused", reason=str(e))
@@ -1098,7 +1154,8 @@ def make(job, out, log, **opts):
 def _warned(doc, res):
     """what passed with a remark, and the facts no measuring tool could check: both go beside the verdict, so neither is missed in the table"""
     doc["warnings"] = list(dict.fromkeys([str(r["warning"]) for r in res.get("rows") or [] if r.get("warning")] + [str(w) for w in (res.get("detail") or {}).get("warnings") or []]))
-    doc["unmeasured"] = list(res.get("unmeasured") or [])
+    both = [*((doc.get("facts") or {}).get("unmeasured") or []), *(res.get("unmeasured") or [])]
+    doc["unmeasured"] = [u for n, u in enumerate(both) if u not in both[:n]]
 
 
 def _make(spec, doc, out, log, stages, judge, opts):
@@ -1143,11 +1200,11 @@ def _make(spec, doc, out, log, stages, judge, opts):
         b = d.get("blocking") or {}
         if grades[1:]:
             d["reason"] += f", with {spec['material']}, the last of the grades tried ({', '.join(g['material'] for g in grades)}); the request names none"
-        fixed = bool(spec.get("solid")) and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space for t in tops)
+        fixed = (bool(spec.get("solid")) or b.get("source") == "fact") and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space or t.why for t in tops) and any(t.fast or not t.space for t in tops)
         if b.get("name", "").startswith("mesh convergence"):
             d["reason"] += ". The simulation has not settled at a sharp corner or a small contact, so the part is not proved; rounding inside corners helps"
         elif fixed:                                               # the described numbers themselves break a rule: no limit, envelope or material changes that
-            d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it"
+            d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it" if spec.get("solid") else ". No shape tried can meet it, whatever its free dimensions"
         elif str(opts.get("relax", True)).lower() not in ("false", "0"):
             judge.stop_at = time.time() + RELAX_S
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
