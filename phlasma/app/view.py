@@ -4,16 +4,15 @@ import json
 import os
 import re
 
-from . import catalog
+from . import anchors, assembly, catalog, checks as CK
 from .runs import _read, _write
 
 MATERIAL = {  # what each material looks like (real metals, linear base colour) and what to call it
     "6061_T6": ("6061-T6 aluminium", [0.78, 0.79, 0.80], 1.0, 0.34), "aluminium": ("aluminium", [0.78, 0.79, 0.80], 1.0, 0.34),
     "1018_cold_drawn": ("1018 steel", [0.56, 0.57, 0.58], 1.0, 0.30), "304_annealed": ("304 stainless", [0.62, 0.61, 0.59], 1.0, 0.24),
     "8.8_steel": ("class 8.8 steel", [0.20, 0.20, 0.21], 1.0, 0.42), "music_wire": ("music wire", [0.50, 0.50, 0.51], 1.0, 0.22),
-    "bearing_steel": ("bearing steel", [0.66, 0.66, 0.67], 1.0, 0.14)}
-PART_MATERIAL = {"spring": "music_wire", "screw": "8.8_steel", "bolt": "8.8_steel", "bearing": "bearing_steel"}
-
+    "bearing_steel": ("bearing steel", [0.66, 0.66, 0.67], 1.0, 0.14),
+    "bronze": ("bronze", [0.62, 0.40, 0.20], 1.0, 0.30), "motor": ("stepper motor", [0.03, 0.03, 0.03], 0.6, 0.45)}
 
 def _nice(s):
     s = re.sub(r"[_-]+", " ", str(s)).strip()
@@ -21,9 +20,13 @@ def _nice(s):
 
 
 def glb(shape, path, tol=0.08, ang=0.25):
-    """tessellate one CAD solid to a GLB with creased normals (units stay mm, Z up); -> bounding box"""
+    """one CAD solid, or ready (vertices, faces, normals), to a GLB with creased normals (units stay mm, Z up); -> bounding box"""
     import numpy as np
     import trimesh
+    if isinstance(shape, tuple):
+        v, f, n = shape
+        trimesh.Trimesh(v, f, vertex_normals=n, process=False).export(path, include_normals=True)
+        return [v.min(0).tolist(), v.max(0).tolist()]
     v, f = shape.tessellate(tol, ang)
     m = trimesh.Trimesh(np.array([[p.X, p.Y, p.Z] for p in v]), np.array(f), process=True)
     m = trimesh.graph.smooth_shade(m, angle=0.5)
@@ -32,66 +35,46 @@ def glb(shape, path, tol=0.08, ang=0.25):
     return [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]]
 
 
-def _part(name, shape, root, material, pose=None, step=None):
-    key, name = name, _nice(name)
-    look = MATERIAL.get(material, MATERIAL["aluminium"])
-    url = f"view/{key}.glb"
-    bb = glb(shape, os.path.join(root, url))
-    return {"id": key, "name": name, "glb": url, "material": {"id": material, "label": look[0], "color": look[1], "metalness": look[2], "roughness": look[3]},
-            "bbox": bb, "pose": pose or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "step": step, "volume_mm3": round(float(shape.volume), 2)}
+def look(material):
+    label, color, metalness, roughness = MATERIAL.get(material, MATERIAL["aluminium"])
+    return {"id": material, "label": label, "color": color, "metalness": metalness, "roughness": roughness}
 
 
-def _design_parts(root, out, summary):
-    """parts and joints of a run that wrote a parametric design: poses come from the mate model, not from guesses"""
-    from ..cad import design as DS
+def write_parts(specs, joints, root, sub="view"):
+    """assembly.py's parts -> the contract's parts, with their meshes in <root>/<sub>/; parts that share a shape share a file"""
+    os.makedirs(os.path.join(root, sub), exist_ok=True)
+    parts, done = [], {}
+    for p in specs:
+        key = p.get("glb") or p["id"]
+        url = f"{sub}/{key}.glb"
+        if key not in done:
+            done[key] = glb(p["solid"], os.path.join(root, url))
+        vol = p.get("volume_mm3") or float(p["solid"].volume)
+        parts.append({"id": p["id"], "name": p["name"], "glb": url, "material": look(p["material"]), "bbox": done[key], "pose": p["pose"], "step": p["step"], "volume_mm3": round(vol, 2), **({"context": True} if p.get("context") else {})})
+        if p.get("blend") is not None:
+            url = f"{sub}/{key}_moved.glb"
+            glb(p["blend"], os.path.join(root, url))
+            for j in joints:
+                if (j.get("blend") or {}).get("part") == p["id"]:
+                    j["blend"]["glb"] = url
+    return parts, joints
+
+
+def assemble(verb, job, summary, out):
+    """a finished run's parts and joints, and the named sizes of a parametric design"""
     f = next((x for x in sorted(os.listdir(out)) if x.endswith(".design.json")), None)
-    if not f:
-        return None
-    job = _read(os.path.join(out, f))
-    man = _read(os.path.join(out, f.replace(".design.", ".verify.")), {})
-    mech, built = DS.build_design(job, man.get("params"))
-    W = mech.pose()
-    parts = [_part(n, built[n]["solid"], root, job["parts"][n].get("material", "aluminium"), [float(x) for x in W[n].reshape(-1)], f"{n}.step" if os.path.exists(os.path.join(out, f"{n}.step")) else None) for n in built]
-    joints = []
-    for j in mech.joints.values() if isinstance(mech.joints, dict) else mech.joints:
-        if j.kind == "fixed":
-            continue
-        M = W[j.parent] @ j.origin
-        joints.append({"id": j.name, "name": _nice(j.name), "kind": j.kind, "parent": j.parent, "child": j.child, "origin": [float(x) for x in M[:3, 3]], "axis": [float(x) for x in M[:3, :3] @ j.axis],
-                       "min": float(j.limits[0]) if j.limits else -180.0, "max": float(j.limits[1]) if j.limits else 180.0, "value": float(j.home or 0.0)})
-    return parts, joints, dict(mech._design_names)
-
-
-def _step_parts(root, out, run):
-    from build123d import import_step
+    man = next((x for x in sorted(os.listdir(out)) if x.endswith(".verify.json")), None)
+    man = _read(os.path.join(out, man), {}) if man else {}
+    if f:
+        return assembly.from_design(_read(os.path.join(out, f)), man.get("params"), out)
+    if verb in assembly.PLACED:
+        return (*assembly.PLACED[verb](job, summary, man, assembly.Files(out)), {})
     parts = []
-    for k, p in (run.get("outputs") or {}).items():
-        if isinstance(p, str) and p.endswith(".step") and os.path.exists(p):
-            sh = import_step(p)
-            n = os.path.splitext(os.path.basename(p))[0]
-            mat = PART_MATERIAL.get(n.split("_")[0]) or (run.get("_job") or {}).get("material") or (run.get("_job") or {}).get("shaft_material") or "1018_cold_drawn"
-            parts.append(_part(n, sh, root, mat, step=os.path.relpath(p, out)))
-    return parts
-
-
-def _checks(out):
-    rec = _read(os.path.join(out, "verify", "seal", "sealed_record.json"))
-    if not rec:
-        return [], None
-    rows = []
-    for r in rec["requirements"]:
-        res, st = r.get("result") or {}, r["status"]
-        src = re.search(r"\((.+)\)\s*$", r.get("method") or "", re.S)
-        rows.append({"id": r["id"], "name": _check_name(r), "question": r.get("plain", ""), "status": "pass" if st.startswith("verified") else ("fail" if st == "failed" else "open"),
-                     "value": res.get("value"), "limit": res.get("limit"), "op": res.get("op"), "unit": res.get("unit", ""), "margin": (r.get("safety") or {}).get("margin"),
-                     "yes_no": res.get("unit") == "pass", "method": r.get("method", ""), "source": src[1] if src else "", "assumes": res.get("assumes", ""), "inputs": []})
-    return rows, {"status": rec["status"], "digest": rec["seal"]["digest"], "sealed_at": rec["seal"]["sealed_at"], "limits": rec.get("limits_of_this_record", [])}
-
-
-def _check_name(r):
-    m = re.search(r"'([^']+)' passes", r.get("text", ""))
-    return _nice({"constraints": "parts are connected", "mobility": "moves only where it should", "motion": "nothing collides through the travel", "limits": "reaches both ends of travel", "function": "does its job at both ends",
-                  "fits": "fits have the right clearance", "walls": "no wall too thin", "purchasable": "parts can be bought or made"}.get(m[1], m[1]) if m else re.sub(r"\s*\(.*$", "", r.get("text", r["id"])))
+    for f in sorted(x for x in os.listdir(out) if x.endswith(".step")):
+        from build123d import import_step
+        n = f[:-5]
+        parts.append(assembly.part(n, _nice(n), import_step(os.path.join(out, f)), job.get("material", "1018_cold_drawn"), step=f))
+    return parts, [], {}
 
 
 LABEL = {".step": "STEP solid", ".dxf": "DXF outline", ".svg": "Drawing", ".stl": "STL mesh", ".glb": "GLB model", ".nc": "Toolpath", ".html": "Report"}
@@ -119,18 +102,14 @@ def build(root):
     os.makedirs(os.path.join(root, "view"), exist_ok=True)
     spec = catalog.CATALOG.get(a["verb"], {})
     summary = _read(os.path.join(out, a["verb"] + ".json"), {})
-    checks, record = _checks(out)
+    checks, record = CK.load(out, a["verb"], summary)
     failed = [c for c in checks if c["status"] == "fail"]
     status = {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] == "check_failed" or failed else "verified" if checks else "done")
-    parts, joints, names, dims, results = [], [], {}, [], []
+    parts, joints, dims, results = [], [], [], []
     if status not in ("refused", "error"):
         try:
-            d = _design_parts(root, out, summary)
-            if d:
-                parts, joints, names = d
-            else:
-                parts = _step_parts(root, out, run)
-            from . import anchors
+            specs, joints, names = assemble(a["verb"], a["job"], summary, out)
+            parts, joints = write_parts(specs, joints, root)
             dims, results = anchors.describe(a["verb"], a["job"], summary, names, parts)
         except Exception as e:  # noqa: BLE001 - a part that cannot be drawn must not hide its checks
             run["view_error"] = repr(e)
@@ -142,9 +121,20 @@ def build(root):
     return v
 
 
+def plain(msg, verb=None):
+    """a generator's refusal without its own name in front, with inputs and materials called what the window calls them"""
+    msg = re.sub(r"^[a-z_]+: ", "", msg)
+    for i in catalog.CATALOG.get(verb, {}).get("inputs", []):
+        msg = re.sub(rf"'?\b{i['key']}\b'?", i["label"].lower(), msg)
+    for k, v in CK.LABELS.items():
+        msg = msg.replace(k, v)
+    msg = re.sub(r"; see [^;]*\.json", "", msg.replace("requirements need ", "This needs a value for "))
+    return msg[:1].upper() + msg[1:] + ("" if msg.endswith((".", "?")) else ".") if msg else ""
+
+
 def _failure(run, failed, status):
     if status == "refused":
-        return {"title": "Can't be built as asked", "reason": re.sub(r"^[a-z_]+: ", "", run.get("error", "")), "checks": [], "fixes": []}
+        return {"title": "Can't be built as asked", "reason": plain(run.get("error", ""), run.get("verb")), "checks": [], "fixes": []}
     if status == "error":
         return {"title": "Something broke", "reason": run.get("error", ""), "checks": [], "fixes": []}
     if status == "failed":

@@ -6,7 +6,7 @@
 | Route | What |
 |---|---|
 | `GET /api/catalog` | `[{verb, module, title, blurb, example, slow?, inputs: [Input]}]` |
-| `POST /api/parse {text}` | `{verb, module, job, assumed: [{key, value, why}], missing: [{key, question}], refused: null or a reason}` |
+| `POST /api/parse {text}` | `{verb, module, job, assumed: [{key, value, why}], missing: [{key, question}], unread: [text], refused: null or a reason}`. A key can be in both `job` and `assumed`: `job` holds the value, `assumed` says how it was read. `unread` are numbers in the text that no input took |
 | `POST /api/runs {verb, job, request?, stated?: [keys], why?: {key: reason}, parent?: id}` | starts a run, 201 with Info |
 | `GET /api/runs` | `[Info]`, newest first. Agent runs (MCP, CLI) appear here too, `origin: "agent"` |
 | `GET /api/runs/ID` | Info: `{id, module, verb, title, request, origin, created, parent, status, seconds, headline}` |
@@ -14,7 +14,7 @@
 | `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` `{stage, pct or null, detail}`, `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info) |
 | `POST /api/runs/ID/cancel {}` | stop it |
 | `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value}, result: "verified" or "buildable", run: id or null}]}`: single changes that were tried and cure a failed or refused run |
-| `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, dims}` or `{unsupported: true}` |
+| `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, joints, dims}`, or `{unsupported: true, why}`, or `{superseded: true}` when a newer request for the same run overtook it (ignore it). See Preview |
 | `GET /api/runs/ID/files/PATH` | any file named in a View (`glb`, `path`, `url`); add `?download` to save it |
 | `GET /api/runs/ID/export.zip`, `/job.json` | everything to make the part; the job that made it |
 
@@ -23,18 +23,27 @@
 ## View
 ```
 {id, title, module, verb, status, seconds, created, parent, origin, request, headline, note,
- inputs:  [{key, label, unit, type: "number"|"choice", default, min, max, step, choices?, required, value, source: "stated"|"assumed"|"set"|"default", why}],
- parts:   [{id, name, glb, material: {id, label, color: linear rgb, metalness, roughness}, bbox, pose: row-major 4x4, step, volume_mm3}],
- joints:  [{id, name, kind: "prismatic"|"revolute", parent, child, origin, axis, min, max, value}],   world frame; move the child by (value - home)
- dims:    [{id, label, value, unit, a, b, off, input: input key or null, pin?: job key, kind: "linear"|"diameter"|"angle"}],
+ inputs:  [{key, label, unit, type: "number"|"choice", default, min, max, step, choices?, zero?, required, value, source: "stated"|"assumed"|"set"|"default", why}],
+ parts:   [{id, name, glb, material: {id, label, color: linear rgb, metalness, roughness}, bbox, pose: row-major 4x4, step, volume_mm3, context?: true}],
+ joints:  [{id, name, kind: "prismatic"|"revolute", parent: id or null, child, origin, axis, min, max, value, ratio_of?: {joint, ratio}, blend?: {part, glb}}],   world frame; move the child by (value - home)
+ dims:    [{id, label, value, unit, a, b, off, input: input key or null, pin?: job key, step?, at_least?: true, kind: "linear"|"diameter"|"angle"}],
  results: [{label, value, unit}],
  checks:  [{id, name, question, status: "pass"|"fail"|"open", value, limit, op, unit, margin, yes_no, method, source, assumes, inputs: [keys that move it]}],
  failure: null or {title, reason, checks: [ids], fixes: []},
  sims:    [Sim], files: [{name, label, path, size, group: "make"|"drawing"|"proof"}],
  pattern: null or {pieces: [{name, outline: [[x, y]], grain?: [[x, y], [x, y]], seam?: [[x, y]]}], unit: "mm"},
- record:  {status, digest, sealed_at, limits: [text]}, view_error}
+ record:  {status, digest, sealed_at, limits: [text], skipped: [name]}, view_error}
 ```
 Geometry is millimetres, Z up, right-handed. A dim with `input` edits that input. A dim with `pin` is a size the solver chose: editing it sends `{[pin]: [v, v]}` in the job, which holds it.
+
+Optional keys:
+- Input `zero`: the words to show instead of 0 ("none", "not set"). An input's `default` is what the generator uses when the job leaves it out.
+- Part `context: true`: drawn to show where the rest sits, not something this run designed or checked. Draw it see-through. Several parts may share one `glb`, each with its own pose. `step` is null for a part that is bought or only sized.
+- Joint `parent: null`: it turns or slides against the fixed world. `ratio_of`: no slider of its own; its value is `ratio` times the named joint's (degrees for revolute, mm for prismatic). `blend`: don't move the part, bend it: `blend.glb` is the same mesh (same vertex order) at `max`, and the shape between is linear from `min` to `max`.
+- Dim `step`: the smallest change the generator keeps. `at_least: true`: the input is a floor, so a smaller value may not make the part smaller.
+- Record `skipped`: checks that ran but had nothing to look at in this part, left out of `checks`. Say so near the seal.
+
+Preview: one helper process keeps the CAD kernel loaded and is started when a finished run is opened. The sizes the solver chose in the base run are held unless the job pins them, so the run that follows may choose others, or refuse. Nothing in a preview has been checked: say so, and never show the base run's verdict beside it. Its meshes are in `<run>/preview/`, the last three are kept.
 
 Sim, one of:
 - `{id, kind: "stress", title, part, glb, max_mpa, yield_mpa, max_disp_mm, loads: [{at, vec, label}], fixed: [{at, label}], note}`. The GLB carries per-vertex `_VON_MISES` (MPa) and `_DISP` (mm, vec3), which three's GLTFLoader gives as `_von_mises` and `_disp`.

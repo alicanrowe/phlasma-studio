@@ -61,15 +61,16 @@ def build(job, params=None):
     P = {**job.get("params", {}), **(params or {})}
     sketches, solid, hist, made = {}, None, [], {}
     ok, err = True, None
+    volume, valid = 0.0, False          # of the solid so far
 
     def rec(f, new, extra=None):
-        nonlocal solid
-        old = solid.volume if solid is not None else 0.0
+        nonlocal solid, volume, valid
+        old = volume
         solid_new = new
-        vol = solid_new.volume
+        vol = volume = solid_new.volume
+        size, valid = solid_new.bounding_box().size, bool(solid_new.is_valid)
         row = {"id": f["id"], "type": f["type"], "volume_mm3": round(vol, 3), "delta_mm3": round(vol - old, 3),
-               "bbox_mm": [round(v, 3) for v in (solid_new.bounding_box().size.X, solid_new.bounding_box().size.Y, solid_new.bounding_box().size.Z)],
-               "valid": bool(solid_new.is_valid)}
+               "bbox_mm": [round(v, 3) for v in (size.X, size.Y, size.Z)], "valid": valid}
         row.update(extra or {})
         solid = solid_new
         hist.append(row)
@@ -180,7 +181,7 @@ def build(job, params=None):
             ok, err = False, f"{type(e).__name__}: {e}"
             hist.append({"id": fid, "type": t, "error": str(e)})
             break
-    if ok and (solid is None or not solid.is_valid):
+    if ok and (solid is None or not valid):
         ok, err = False, "the history ends without a valid solid"
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"
