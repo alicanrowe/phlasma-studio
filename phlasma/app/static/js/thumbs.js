@@ -27,7 +27,7 @@ async function take(id) {
   const ok = await cam.showParts(v.section?.on ? v.parts.map((q) => (q.section_glb ? { ...q, glb: q.section_glb, context: false } : q)) : v.parts, v.joints, (p) => api.file(id, p)); if (!ok) return null;
   for (let k = 0; k < 20 && !cam.w; k++) { cam.resize(); await new Promise((r) => setTimeout(r, 20)); }
   if (v.parts.some((p) => p.material?.normal_map)) await new Promise((r) => setTimeout(r, 350)); // the leather's grain loads by itself
-  cam.pad = { l: 34, r: 34, t: 26, b: 30 }; cam.fit([], viewFor(v.verb, cam.ext), false); cam.paint();
+  cam.pad = { l: 34, r: 34, t: 26, b: 30 }; cam.fit([], viewFor(v.verb, cam.ext, v.low), false); cam.paint();
   return new Promise((r) => cam.canvas.toBlob(r, 'image/webp', 0.86)); // straight after paint, while the drawing is still there
 }
 

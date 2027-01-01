@@ -431,7 +431,7 @@ def sentence(spec, ins):
     by = {i["key"]: i for i in ins}
     name = title(spec)
     low = name if re.match(r"[A-Z] |NEMA|[A-Z]{2}", name) else name[:1].lower() + name[1:]
-    an = "An" if re.match(r"[aeiou]|[LMNSFHRX] |NEMA", low, re.I) and not re.match(r"u |uni|one", low, re.I) else "A"
+    an = "An" if re.match(r"[aeiou]|[lmnsfhrx] ", low, re.I) and not re.match(r"u |uni|one", low, re.I) else "A"
     parts, tail, used = [], [], set()
 
     def has(*ks):

@@ -354,6 +354,18 @@ def boxes(design, params):
     return out
 
 
+def under(spec, design, params):
+    """does the part reach out above its screws, so that they are seen only from below?"""
+    bs = [b for b in boxes(design, params) if b["size"][0] > 0]
+    far = max(bs, key=lambda b: b["min"][0] + b["size"][0], default=None)
+    for f in spec.get("interfaces") or []:
+        if far and f.get("kind") == "bolt_pattern" and f.get("role") == "fixed" and str(f.get("normal")) == "-x":
+            _, holes, *_ = _world(f)
+            if holes and max(h[2] for h in holes) < far["min"][2] + 0.01 and far["size"][0] > 20:
+                return True
+    return False
+
+
 def dims(spec, design, params, box, N, holds):
     """the sizes drawn on the part: overall, the holes, the reach and the thicknesses the search chose"""
     import numpy as np
@@ -564,7 +576,7 @@ def build(root, a, run):
     job = a.get("job") or {}
     spec, error, parts, ds, cs, results, sims = m.get("spec") or job.get("spec") or {}, None, [], [], [], [], []
     name = make_spec.title(spec or job.get("spec") or {})
-    N = Names(spec, ins)
+    N, low = Names(spec, ins), False
     params = m.get("params") if status == "verified" else (m.get("diagnosis") or {}).get("params")
     if status in ("verified", "failed"):
         places, design, free = {}, {}, {}
@@ -583,6 +595,7 @@ def build(root, a, run):
                 N.holds = [f"{make_spec.HOLD}{k}" for k, v in free.items() if _searched(v) and k in make_spec.PARAM and isinstance((params or {}).get(k), (int, float))]
                 places = spots(spec, design, params, parts[0]["bbox"])
                 ds = dims(spec, design, params, parts[0]["bbox"], N, [k[len(make_spec.HOLD):] for k in N.holds])
+                low = under(spec, design, params)
                 if step:
                     from . import handover
                     handover.deliver(root, specs, name, out)
@@ -598,7 +611,7 @@ def build(root, a, run):
         open(os.path.join(out, "report.html"), "a").close()          # view.write fills it
     n = len(cs)
     v = {"id": a["id"], "title": name, "module": a["module"], "verb": "make", "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request") or job.get("text"),
-         "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error,
+         "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
          "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
          "headline": {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
     if status == "failed" and parts:
