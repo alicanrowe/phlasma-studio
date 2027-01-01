@@ -132,13 +132,12 @@ class Assembly(Sketch):
     def coaxial(self, b1, a1, b2, a2, name=None):
         p1, d1 = self._f(b1, a1, "axis")
         p2, d2 = self._f(b2, a2, "axis")
-        u, w = _perp(d2)
+        uw = np.column_stack(_perp(d2))
 
-        def f(v):
-            D1, D2 = self._wd(v, b1, d1), self._wd(v, b2, d2)
-            U, W = self._wd(v, b2, u), self._wd(v, b2, w)
-            dp = self._wp(v, b1, p1) - self._wp(v, b2, p2)
-            return [float(np.dot(D1, U)), float(np.dot(D1, W)), float(np.dot(dp, U)), float(np.dot(dp, W))]
+        def f(v):          # asked for thousands of times per solve: both sideways directions in one product
+            (t1, R1), (t2, R2) = self._T(v, b1), self._T(v, b2)
+            UW = R2 @ uw
+            return [*((R1 @ d1) @ UW).tolist(), *((t1 + R1 @ p1 - t2 - R2 @ p2) @ UW).tolist()]
         return self._row("coaxial", [b1, a1, b2, a2], f, 4, name)
 
     def axial_stop(self, b1, a1, b2, a2, offset=0.0, name=None):
