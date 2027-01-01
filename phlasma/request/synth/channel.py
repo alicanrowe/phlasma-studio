@@ -1,9 +1,9 @@
 """Plates joined by upright walls: clevises and U brackets (a base with two facing ears), Z and C offset brackets (two parallel faces at different heights) and hat saddles (a raised face
 between two feet)."""
-from ._build import AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, through
+from ._build import AX, bend, CLR, hole_to_bend, K, MAX, MIN, N, No, Part, S, THICK, UV, family, faces, process_ok, sheet_r, stated_feature, thick, through
 
 GAP = {"gap", "ear_gap", "clevis_gap", "fork_gap", "slot_width", "inside_width", "jaw_width", "opening", "inner_width", "ears_gap"}
-EAR = {"ear_thickness", "wall_thickness", "wall", "thickness", "arm_thickness", "web_thickness"}
+EAR = {"ear_thickness", "wall_thickness", "wall", "thickness", "arm_thickness", "web_thickness", "plate_thickness", "side_thickness"}
 
 
 def _split(p, spec):
@@ -19,7 +19,10 @@ def _split(p, spec):
 
 def _variants(spec):
     p = Part(spec, "channel")
-    process_ok(spec)
+    process_ok(spec, sheet=True)
+    sheet = spec.get("process") == "sheet"
+    if sheet and any(f["kind"] in ("rib", "fillet") for f in spec.get("features") or []):
+        raise No("a bent sheet part has bends, not ribs or milled fillets")
     F, first = _split(p, spec)
     axes = {f.k for f in F}
     if len(axes) > 2:
@@ -28,25 +31,33 @@ def _variants(spec):
     if side:
         if len(side) == 1 and side[0].kind != "bore":
             raise No("one face square to the base is an L, not a U")
+        if sheet and any(f.kind == "bore" for f in side):
+            raise No("the ring around a pin bore is not made here in bent sheet; say cnc, or give the ears as flat faces")
         if all(f.kind == "bore" for f in side):
             _ears_of_bores(p, side)
             return [("channel_clevis", "a base with two tapered ears that hold the pin in double shear", lambda p: _u(p, spec))]
-        if {f.s for f in side if f.kind != "bore"} != {1, -1}:
+        if {f.s for f in side if f.kind != "bore"} != {1, -1} and not _gap_stated(spec):
             raise No("the faces square to the base all look the same way, so there is no second wall")
         return [("channel_u", "a base with a wall for each of the two facing sides", lambda p: _u(p, spec))]
+    if _gap_stated(spec) and all(f.s == first.s or f.f is None for f in F if f.kind != "bore"):
+        return [("channel_u", "a base with a wall on each side of the stated gap", lambda p: _u(p, spec))]
     planes = {round(f.f, 4) if f.f is not None else None for f in F if f.kind != "bore"}
     if None in planes and len(planes) > 1:
         raise No("the offset between the two parallel faces is not stated")
     if len(planes) != 2:
         raise No("all faces lie in one plane" if len(planes) == 1 else "the parallel faces lie at more than two heights")
     rib = any(f["kind"] == "rib" for f in spec.get("features") or [])
-    return ([] if rib else [("channel_offset", "two parallel plates joined by an upright wall", lambda p: _z(p, spec, False))]) + [
-        ("channel_offset_gussets", "two parallel plates and a wall, stiffened by gussets along both sides", lambda p: _z(p, spec, True))]
+    return ([] if rib else [("channel_offset", "two parallel plates joined by an upright wall", lambda p: _z(p, spec, False))]) + ([] if sheet else [
+        ("channel_offset_gussets", "two parallel plates and a wall, stiffened by gussets along both sides", lambda p: _z(p, spec, True))])
+
+
+def _gap_stated(spec):
+    return any(d["what"] in GAP for d in spec.get("stated_dims") or [])
 
 
 def _ears_of_bores(p, B):
     """-> "one" (a bore through both ears, the gap is stated) or "two" (a bore interface per ear)"""
-    gap = any(d["what"] in GAP for d in p.spec.get("stated_dims") or [])
+    gap = _gap_stated(p.spec)
     if len(B) == 1:
         if not gap:
             raise No(f"{B[0].id} is one bore and no gap between two ears is stated")
@@ -61,13 +72,30 @@ def _ears_of_bores(p, B):
     return "two"
 
 
+def _one_sheet(p, drop, names, ids, low):
+    """the single thickness of a bent part, in place of the separate ones"""
+    for n in drop:
+        p.params.pop(n, None)
+        p.free.pop(n, None)
+        p.walls.remove(n)
+    p.used_dims.clear() if drop else None          # read again under the one name
+    p.dim(GAP, ids)
+    return p.var("t", low, max(6.0, low), names, ids, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
+
+
 def _u(p, spec):
     F, first = _split(p, spec)
     k = first.k
     base, side = [f for f in F if f.k == k], [f for f in F if f.k != k]
-    c = side[0].k
+    size = spec.get("size_mm") or {}
+    # which way the walls face when no interface says so: across the face axis the request gives no length for, else the second
+    c = side[0].k if side else next((a for a in first.uv[::-1] if AX[a] not in size), first.uv[1])
     m = 3 - k - c
     pa, up = first.f, -first.s
+    floor = [f for f in base if f.kind != "bore" and f.s != first.s]          # what sits on the inside of the base
+    if any(f.f is not None for f in floor):
+        raise No(f"{floor[0].id} is at a stated height over the base, which the base's thickness would have to meet")
+    base = [f for f in base if f not in floor]
     for f in base:
         if f.kind != "bore" and (f.s != first.s or f.f not in (None, pa)):
             raise No(f"{f.id} is not in the plane of the base, {first.id}")
@@ -76,16 +104,21 @@ def _u(p, spec):
         for a in (c, m):
             if a != f.k and f.coord(a) is None:
                 f.set(a, first.coord(a) or 0.0, "position not stated; centred on the base")
-    bores = all(f.kind == "bore" for f in side)
+    bores = bool(side) and all(f.kind == "bore" for f in side)
     ids = [f.id for f in base]
-    reach = max([abs(f.coord(k) - pa) for f in side if f.coord(k) is not None] + [20.0])
+    gap = p.dim(GAP, [f.id for f in F])
+    reach = max([abs(f.coord(k) - pa) for f in side if f.coord(k) is not None] + [20.0, *([gap[0] / 2] if gap else [])])
     hi = thick(spec, reach, max(f.span(m)[1] - f.span(m)[0] for f in F), p.tmin)
     lowb = max([p.tmin] + [f.tneed for f in base])
-    gap = p.dim(GAP, [f.id for f in F])
     te = p.var("t_ear", p.tmin, max(hi, 0.8 * side[0].d if bores else 0), EAR, [f.id for f in side], wall=True)
-    tb = p.var("t_base", lowb, max(hi, 1.5 * lowb), THICK, ids, wall=True)
-    r = p.var("r", 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
-    fix = stated_feature(p, "fillet", r, [f.id for f in F])
+    sheet = spec.get("process") == "sheet"
+    if sheet:
+        tb = _one_sheet(p, [te], THICK | EAR, [f.id for f in F], max([lowb] + [f.tneed for f in side]))
+        te, r, fix = tb, sheet_r(p, tb, [f.id for f in F]), False
+    else:
+        tb = p.var("t_base", lowb, max(hi, 1.5 * lowb), THICK, ids, wall=True)
+        r = p.var("r", 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
+        fix = stated_feature(p, "fillet", r, [f.id for f in F])
     top = S(pa, K(up, tb))          # inner face of the base
     ears = []          # (id, [lo, hi] along c, faces)
     if bores:
@@ -135,12 +168,41 @@ def _u(p, spec):
             ears.append((f"ear_{n + 1}", iv, lo, hi_))
     else:
         e = p.var("e_ear", 0.0, max(6.0, 0.3 * reach))
+        if gap and gap[1] != "eq":
+            raise No(f"the gap between the walls is only limited ({gap[1]} {gap[0]:g}), not stated")
+        cc = first.coord(c)
+        for f in floor:
+            f.set(k, top, "height not stated; on the inside of the base")
         for s in (-1, 1):
             G = [f for f in side if f.kind != "bore" and f.s == s]
-            if len({f.f for f in G if f.f is not None}) != 1:
-                raise No(f"the faces looking {'+' if s > 0 else '-'}{AX[c]} are not in one plane" if any(f.f is not None for f in G) else f"where the wall with {G[0].id} stands is not stated")
-            x = next(f.f for f in G if f.f is not None)
-            G += [f for f in side if f.kind == "bore" and f.f is not None and abs(f.f - x) < abs(f.f - next(o.f for o in side if o.kind != "bore" and o.s == -s and o.f is not None))]
+            at = {f.f for f in G if f.f is not None}
+            if len(at) > 1:
+                raise No(f"the faces looking {'+' if s > 0 else '-'}{AX[c]} are not in one plane")
+            if gap:
+                x = S(cc, s * gap[0] / 2, K(s, te))
+                if at:
+                    p.keep_clear(f"the stated gap of {gap[0]:g} mm: {G[0].id} sits elsewhere", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": f"abs({S(x, -at.pop())}) + -0.001"})
+                for f in G:
+                    f.set(c, x, "the outside of its wall, set by the gap and the wall's thickness")
+            elif not at:
+                raise No(f"where the wall with {G[0].id} stands is not stated" if G else "only one wall has a place")
+            else:
+                x = at.pop()
+                G += [f for f in side if f.kind == "bore" and f.f is not None and abs(f.f - x) < abs(f.f - next(o.f for o in side if o.kind != "bore" and o.s == -s and o.f is not None))]
+            if not G:          # a bare wall: as high as the stated size, else half the gap
+                hz = size.get(AX[k], {})
+                v = hz.get("eq") or hz.get("max") or hz.get("min") or gap[0] / 2
+                if not hz:
+                    p.assume("wall_height", v, "how high the walls are is not stated; MY CHOICE half the gap")
+                far = S(pa, up * v)
+                iv = [S(x, N(te)), x] if s > 0 else [x, S(x, te)]
+                lo, hi_ = MIN(*[S(f.coord(m), f.span(m)[0]) for f in base]), MAX(*[S(f.coord(m), f.span(m)[1]) for f in base])
+                a, b = [0] * 3, [0] * 3
+                a[c], b[c], a[m], b[m] = iv[0], iv[1], lo, hi_
+                a[k], b[k] = (pa, far) if up > 0 else (far, pa)
+                p.box(f"ear_{len(ears) + 1}", a, b)
+                ears.append((f"ear_{len(ears) + 1}", iv, lo, hi_))
+                continue
             low = max(f.tneed for f in G)
             if p.now(te) < low or te in p.free and p.free[te][0] < low:
                 if te not in p.free:
@@ -149,7 +211,7 @@ def _u(p, spec):
             for f in G:
                 f.f = x
                 if f.coord(k) is None:
-                    f.set(k, S(top, K(up, S(r, CLR, max(-f.span(k)[0], f.head / 2)))), "height not stated; just clear of the base")
+                    f.set(k, S(top, K(up, S(r, K(1, S(r, K(2.5, tb))) if sheet else CLR, max(-f.span(k)[0], f.head / 2)))), "height not stated; just clear of the base")
             iv = [S(x, N(te)), x] if s > 0 else [x, S(x, te)]
             far = (MAX if up > 0 else MIN)(*[S(f.coord(k), f.span(k)[1 if up > 0 else 0]) for f in G])
             far = S(far, K(up, e))
@@ -165,12 +227,31 @@ def _u(p, spec):
     a, b = [0] * 3, [0] * 3
     a[c] = S(MIN(*[S(f.coord(c), f.span(c)[0]) for f in base], *[x[1][0] for x in ears]), N(ec))
     b[c] = S(MAX(*[S(f.coord(c), f.span(c)[1]) for f in base], *[x[1][1] for x in ears]), ec)
-    a[m] = S(MIN(*[S(f.coord(m), f.span(m)[0]) for f in base], *[x[2] for x in ears]), N(em))
-    b[m] = S(MAX(*[S(f.coord(m), f.span(m)[1]) for f in base], *[x[3] for x in ears]), em)
+    a[m] = S(MIN(*[S(f.coord(m), f.span(m)[0]) for f in base + floor], *[x[2] for x in ears]), N(em))
+    b[m] = S(MAX(*[S(f.coord(m), f.span(m)[1]) for f in base + floor], *[x[3] for x in ears]), em)
     a[k], b[k] = (pa, top) if up > 0 else (top, pa)
+    if sheet:          # one strip: the base ends at the walls, and all three share one width
+        need = a[c], b[c]
+        a[c], b[c] = ears[0][1][0], ears[1][1][1]
+        for e, x in enumerate((a[c], b[c])):
+            p.keep_clear("the bend: the base faces reach past the walls", p._spill(c, e, x, S(need[e], ec if e == 0 else N(ec))))
+        p.free.pop(ec, None)
+        p.params[ec] = 0.0
+        for q in p.adds:
+            if q["id"].startswith("ear_"):
+                i = UV[q["ax"]].index(m) if m != q["ax"] else None
+                for e, x in enumerate((a[m], b[m])):
+                    if i is None:
+                        q["w"][e] = x
+                    else:
+                        q["pts"][e][i] = x
+        ears = [(x[0], x[1], a[m], b[m]) for x in ears]
     p.box("base", a, b)
     p.corner_of.append(("base", k, ids))
-    p.stretch = {c: ("both", ("base",)), m: ("both", ("base",))}
+    p.stretch = {c: ("both", ("base",)), m: ("both", ("base",) if side else ("base", "ear_1", "ear_2"))}
+    if sheet:
+        p.stretch.pop(c)
+        p.stretch[m] = ("both", ("base", "ear_1", "ear_2"))
     if not bores:
         p.stretch[k] = ("hi" if up > 0 else "lo", ("ear_1", "ear_2"))
     # root fillets stop short of the screw heads
@@ -181,9 +262,19 @@ def _u(p, spec):
                 y = S(f.coord(c), q[f.uv.index(c)])
                 room.append(S(iv[0], N(y), -f.head / 2) if p.now(y) < p.now(iv[0]) else S(y, N(iv[1]), -f.head / 2))
     rr = r if fix or r not in p.free or not room else p.let("r_in", MAX(0, MIN(r, *room)))
-    for id, *_ in ears:
-        p.fillet("base", id, rr, optional=not fix)
-    for f in base:
+    for n, (id, iv, *_) in enumerate(ears):
+        if sheet:
+            c0, c1 = list(a), list(b)
+            c0[c], c1[c] = iv
+            bend(p, "base", id, c0, c1, m, tb, r)
+            for f in base:
+                hole_to_bend(p, f, c, iv[n], tb, r)
+            for f in side:
+                if (f.s > 0) == bool(n):
+                    hole_to_bend(p, f, k, pa, tb, r)
+        else:
+            p.fillet("base", id, rr, optional=not fix)
+    for f in base + floor:
         f.make(tb, others=F)
     if bores:          # the pin passes both ears
         for f in side:
@@ -246,11 +337,16 @@ def _z(p, spec, gussets):
     hi = thick(spec, reach, width, p.tmin)
     lA, lB = (max([p.tmin] + [f.tneed for f in L]) for L in (A, B))
     idA, idB = [f.id for f in A], [f.id for f in B]
-    tA = p.var("t_fixed", lA, min(max(hi, 1.5 * lA), max(lA, 0.45 * off)), THICK, idA, wall=True)
-    tB = p.var("t_load", lB, min(max(hi, 1.5 * lB), max(lB, 0.45 * off)), THICK, idB, wall=True)
-    tw = p.var("t_web", p.tmin, hi, {"web_thickness", "wall_thickness", "thickness"}, idA + idB, wall=True)
-    r = p.var("r", 1.0, max(2.0, min(8.0, 0.25 * off)), {"fillet_r", "fillet", "inside_radius"}, idA + idB)
-    fix = stated_feature(p, "fillet", r, [f.id for f in F])
+    sheet = spec.get("process") == "sheet"
+    if sheet:
+        tA = tB = tw = _one_sheet(p, [], THICK | {"web_thickness"}, idA + idB, max(lA, lB))
+        r, fix = sheet_r(p, tA, idA + idB), False
+    tA = tA if sheet else p.var("t_fixed", lA, min(max(hi, 1.5 * lA), max(lA, 0.45 * off)), THICK, idA, wall=True)
+    tB = tB if sheet else p.var("t_load", lB, min(max(hi, 1.5 * lB), max(lB, 0.45 * off)), THICK, idB, wall=True)
+    tw = tw if sheet else p.var("t_web", p.tmin, hi, {"web_thickness", "wall_thickness", "thickness"}, idA + idB, wall=True)
+    if not sheet:
+        r = p.var("r", 1.0, max(2.0, min(8.0, 0.25 * off)), {"fillet_r", "fillet", "inside_radius"}, idA + idB)
+        fix = stated_feature(p, "fillet", r, [f.id for f in F])
     rr = r
     ew, ef = p.var("e_width", 0.0, max(8.0, 0.4 * width)), p.var("e_end", 0.0, 8.0)
     tg = None
@@ -318,7 +414,15 @@ def _z(p, spec, gussets):
                 room += [S(lo, N(y), -f.head / 2) if p.now(y) < p.now(lo) else S(y, N(hi_), -f.head / 2) for _, lo, hi_, *_x in webs]
     if not fix and r in p.free:
         rr = p.let("r_in", MAX(0, MIN(r, *room)))
-    for x in webs:
+    for x in webs if sheet else ():
+        for plate, iv, L, out in ((f"foot_{x[0]}", A_, A, pa), ("top", B_, B, pb)):
+            c0, c1 = [0] * 3, [0] * 3
+            c0[m], c1[m], c0[k], c1[k], c0[w], c1[w] = x[1], x[2], iv[0], iv[1], w0, w1
+            bend(p, plate, f"wall_{x[0]}", c0, c1, w, tA, r)
+            for f in L:          # the web's outer face at this bend is the one away from the plate
+                y = p.now(f.coord(m))
+                hole_to_bend(p, f, m, x[2] if y < p.now(x[1]) else x[1], tA, r)
+    for x in () if sheet else webs:
         p.fillet(f"foot_{x[0]}", f"wall_{x[0]}", rr, optional=not fix)
         p.fillet("top", f"wall_{x[0]}", rr, optional=not fix)
     if gussets:
