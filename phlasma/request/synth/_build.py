@@ -722,6 +722,33 @@ def thick(spec, span, width, tmin):
 
 
 # ---------------------------------------------------------------- family plumbing
+SLIVER = 0.15          # mm. MY CHOICE: no feature here has an edge this short on purpose, and one of 0.01 mm has kept the mesher busy for minutes
+
+
+def _no_slivers(c):
+    """the ranges end where something just touches something else, which can leave an edge of a few microns there: move such an end (and, for the middle, the upper end) 4 % further in, up to
+    four times. When that does not get rid of it the range stays as it was"""
+    from ...cad.features import build
+    free, D = c["free"], c["design"]
+    at = lambda e: {k: v[0] + e * (v[1] - v[0]) if isinstance(v, list) else round(v["low"] + e * (v["high"] - v["low"])) for k, v in free.items()}
+    for e in (0, 1, 0.5):
+        was = dict(free)
+        for _ in range(5):
+            got = build(D, at(e), fast=True)
+            if not got["ok"] or min(x.length for x in got["solid"].edges()) >= SLIVER:
+                break
+            for k, v in free.items():
+                if isinstance(v, list):
+                    d = 0.04 * (v[1] - v[0])
+                    free[k] = [_f(v[0] + d), v[1]] if e == 0 else [v[0], _f(v[1] - d)]
+        else:
+            free.update(was)
+    for k, v in free.items():
+        if isinstance(v, list):
+            D["params"][k] = min(max(D["params"][k], v[0]), v[1])
+    return c
+
+
 def family(name, variants):
     """(match, make) from variants(spec) -> [(id, why, build(Part) -> flat|None)]; it raises No when the interfaces are not this family's"""
     @functools.lru_cache(64)
@@ -752,8 +779,12 @@ def family(name, variants):
         out, why = go(spec)
         return None if out else why or "nothing to build"
 
+    @functools.lru_cache(64)
+    def tidy(js):
+        return json.dumps([_no_slivers(c) for c in json.loads(js)])
+
     def make(spec):
-        return json.loads(json.dumps(go(spec)[0]))
+        return json.loads(tidy(json.dumps(go(spec)[0])))
     return match, make
 
 
