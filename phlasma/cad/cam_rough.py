@@ -18,10 +18,14 @@ Limits
 - The target is known at its pixel centres, so steep walls keep up to about two pixels more stock than `leave`.
 - Nothing outside the target's grid exists for the planner: no vise, clamps or table. Moves run up to about r + 2 mm outside the block.
 - Engagement is the in-plane angle on the front half of the cutter, not a force. Flat cutters: exact at the tip level. Bull and ball: held at the heights
-  0.6 mm apart or less that are sampled, so a thin web between them can exceed the limit for a moment (see the tests for how often).
+  from `cusp` up, RING (0.15 mm) apart or less, so a thin web in between can still exceed the limit for a moment. Limit 80 deg, 101 random parts, most of them
+  with rounded cutters, replayed in between (tools/fuzz_cam3d.py engage --n 110 --seed 34 --kinds flat,bull,ball): 9 went over 84 deg, 4 over 90, worst 96;
+  with heights 0.6 mm apart it was 29, 21 and 116. (Worst seen in any seed: 108 now, 134 before.) Below `cusp` nothing is held: ridges of that height stay.
 - Entry moves (helix, ramp, slot) exceed the limit by nature and carry their own tags. Helix, ramp and slot assume a cutter that may ramp at ramp_deg;
   there is no model of a dead centre, and no straight plunge is ever planned into material: a pocket too small to ramp into is left and reported.
-  A crumb smaller than a pixel can still sit under a start (2 of 40 random parts, one 0.125 mm replay pixel each).
+  A sliver thinner than a pixel can still stand under the rim where the cutter comes down: 2 of 318 random parts (seeds 32 to 34), once 0.2 mm high, once 0.004.
+- A shank as wide as the cutter keeps body_clear off everything higher than the flutes: walls taller than flute_len are not finished in this operation.
+- A wall thinner than a planner pixel can fall between the samples of the target and be cut: choose the pixel under the thinnest wall.
 - Wall skins thinner than a pixel can stay from an earlier tool and be cut later over more than one stepdown.
 - Shank and holder are judged against the stock at the start of each level, which is on the safe side.
 Roughing defaults (ramp 3 deg, slot layers 0.1 d, stepover 0.25 d, margins) are this module's choices, not a maker's recommendation."""
@@ -38,6 +42,7 @@ from .cam import engagement_deg, ae_for_engagement, fit_arcs
 NOTE = K.NOTE
 BIG = 1.0e6
 AIR = -1.0e6
+RING = 0.15                                                         # mm between the heights at which a rounded cutter's engagement is held
 EPS = 3e-3                                                          # mm: thinner than this is not material
 NA = 61                                                             # engagement samples on the front half: 3 deg apart, crossings interpolated
 _A = np.linspace(-0.5 * math.pi, 0.5 * math.pi, NA)
@@ -286,7 +291,7 @@ def _ring_free(x, y, S0, Ds, Ns, rr, rho, g):
     for m in range(rho.shape[0]):
         R = rho[m] - 0.02
         while R > 0:
-            n = int(2 * math.pi * R / (0.4 * g[2])) + 4
+            n = int(2 * math.pi * R / ((0.1 if R > rho[m] - 0.1 else 0.4) * g[2])) + 4      # the rim closer: slivers left there are the thinnest
             for k in range(n):
                 px, py = x + R * math.cos(2 * math.pi * k / n), y + R * math.sin(2 * math.pi * k / n)
                 s = _bil(S0[m], px, py, g)
@@ -519,7 +524,20 @@ class _Rough:
     def _free(self, q, z):
         """the cutter can stand at q, z without material under it (ridges up to cusp allowed: see go)"""
         return not self._ridge(q, z + self.o["cusp"], 1e-6, 0.5 * self.px if self.tool.corner_r else 0.0) and \
+            not self._crumb(q, z + self.o["cusp"]) and \
             _ring_free(q[0], q[1], self.B0, self.Ds, self.Ns, self.rr, self.rho, self.g)
+
+    def _crumb(self, q, z):
+        """stock over z on a pixel well inside the cutter at q that was never cut whole (a sliver may stand between the pixel centres), or the corner of
+        an untouched pixel under its rim"""
+        rho = np.hypot(self.X - q[0], self.Y - q[1])
+        m = rho <= self.tool.r - 0.75 * self.px
+        if (self.Hc[m] > z + self.tool.profile(rho[m]) + 1e-6).any():
+            return True
+        h = 0.5 * self.px                                           # a pixel this level has not touched is solid to its corners
+        rho = np.hypot(np.maximum(np.abs(self.X - q[0]) - h, 0.0), np.maximum(np.abs(self.Y - q[1]) - h, 0.0))
+        m = (rho < self.tool.r - 0.02) & (self.D - self.rho[0] > 1.5 * h)
+        return bool((self.H[m] > z + self.tool.profile(rho[m]) + 1e-6).any())
 
     def _ridge(self, q, z, tol, side):
         """stock higher than tol into the cutter at q, z, with the cutter grown sideways by `side`"""
@@ -753,7 +771,7 @@ class _Rough:
         t, px = self.tool, self.px
         cusp, self.z = self.o["cusp"], z
         top = max(cusp, min(t.corner_r, ap))
-        hc = [cusp] if t.corner_r == 0 else list(np.linspace(cusp, top, 2 + int((top - cusp) / 0.6)))
+        hc = [cusp] if t.corner_r == 0 else list(np.linspace(cusp, top, 2 + int((top - cusp) / RING)))
         self.rho = np.array([_rad_at(t, h) for h in hc])
         H0 = group["H"]
         self.B0 = np.ascontiguousarray(np.stack([_sdf(H0 > z + h + 0.01, px) for h in hc]))        # the stock this group started from
@@ -777,9 +795,10 @@ class _Rough:
         over -= z + ap + cusp + 0.02                                # more than a stepdown of stock under the cutter: a level above could not finish
         body = np.full(self.H.shape, -BIG)
         for zl, R, _ in t.body():
-            m = self.H > z + zl + 1e-6
+            m = self.Hc > z + zl + 1e-6                             # Hc: a sliver between two passes, thinner than a pixel, still stands in a holder's way
             if m.any():
-                body = np.maximum(body, (R + self.o["body_clear"] if R > t.r + 1e-9 else R - px) + _sdf(m, px))
+                # a shank as wide as the cutter rubs on a wall taller than the flutes: it needs the same clearance as a holder; a relieved one may pass the wall
+                body = np.maximum(body, (R + self.o["body_clear"] if R > t.r - px else min(R + self.o["body_clear"], t.r - px)) + _sdf(m, px))
         regs = self._cut_back(tip, np.maximum(over, body))
         if kind == "level":
             group["regs"] = regs
