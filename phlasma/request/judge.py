@@ -18,7 +18,7 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
   pad                   Load: linear traction over the stated outline with exactly the asked resultant at the pad's centre. Fixed: the outline is held almost rigidly (a glued or welded face).
   slot, window          Sideways force on the wall that faces it; force along the normal on a ring half a slot width wide around it. Fixed: that ring is held.
-  cavity                Force along the normal on the floor; sideways on the wall that faces it; pressure on floor and walls.
+  cavity                Without a floor (an opening as deep as the plate is thick): as a window. Otherwise force along the normal on the floor; sideways on the wall that faces it; pressure on floor and walls.
   `mate` and `free` interfaces carry nothing.
 Not modelled: contact, friction slip, preload stress, self weight (reported in detail when it exceeds 5 % of the load), buckling, fatigue, impact, creep.
 
@@ -30,7 +30,12 @@ STRESS NEAR AN IDEALISED SUPPORT. The FEA number there depends on the idealisati
                         yields locally and sheds the peak. For brittle or repeatedly loaded parts it matters: give the corner a radius. `detail` counts these edges.
 The zone sizes are MY CHOICE. The strength row is factor = strength / highest node-averaged von Mises outside the zones, their borders included.
 
-Measured against closed forms (tests/request/test_judge.py prints and pins them); errors of this idealisation, 1 Jan 2027, in docs of that test."""
+Measured against closed forms, 1 Jan 2027 (`python tests/request/test_judge.py` prints them again). Error of the judge, coarse / final:
+  cantilever plate      tip deflection -1.4 / -1.1 %     bending stress -0.7 / +1.3 %     fixed-face row 0
+  plate with a hole     peak stress +1.7 / -0.7 %        Kt 2.347
+  L bracket             tip deflection -5.5 / -5.1 %     fixed-face row 0. The centre-line theory knows neither the root fillet nor the stiff corner; no closed form for the peak
+  pin-loaded lug        peak stress -13 / -6.4 %         Kt 2.852      bearing and tear-out rows 0
+So a coarse strength factor can be about 15 % too good at a pin-loaded hole. Accept a part on `final`."""
 import math
 import os
 import tempfile
@@ -272,6 +277,16 @@ def _slot(M, w, iid):
 
 def _cavity(M, w, iid):
     r = M.cavity_at(w["n"], w["at"])
+    if w.get("d_mm"):                                    # a round one is a hole with a floor or a shoulder, so that a bearing seat with a smaller hole on through is found too
+        p = float(w["at"] @ w["n"])
+        hs = []
+        for e, h in M.holes_near(w["n"], w["at"], 2.0):
+            s = float(h["axis"] @ w["n"])
+            if abs(max(s * h["lo"], s * h["hi"]) - p) < TOL and set(h["ends"]) & {"closed", "step"}:
+                hs.append((abs(h["d"] - w["d_mm"]), e, h))
+        if hs:
+            _, e, h = min(hs, key=lambda x: x[:2])
+            r = {"u": h["d"], "v": h["d"], "d": h["d"], "depth": h["length"], "closed": True, "off_mm": e}
     rows, dims = [], [("d", w.get("d_mm"), "diameter")] if w.get("d_mm") else [("u", w.get("w_mm"), "width"), ("v", w.get("l_mm"), "length")]
     if r and not w.get("d_mm") and w.get("w_mm") and w.get("l_mm") and abs(r["u"] - w["w_mm"]) + abs(r["v"] - w["l_mm"]) > abs(r["v"] - w["w_mm"]) + abs(r["u"] - w["l_mm"]):
         r = {**r, "u": r["v"], "v": r["u"]}              # w and l are not tied to an axis by the contract: take the better match
@@ -280,8 +295,9 @@ def _cavity(M, w, iid):
             got = (r or {}).get(k)
             rows.append(row(f"{iid}: cavity {nm} error", abs(got - want) if got else want, TOL, "<=", "mm", "stated", f"measured {got:.3f} mm at half depth" if got else "no such pocket there", "", f"Is the pocket the right {nm}?"))
     if w.get("depth_mm"):
-        rows.append(row(f"{iid}: cavity depth error", abs(r["depth"] - w["depth_mm"]) if r else w["depth_mm"], TOL, "<=", "mm", "stated", f"measured {r['depth']:.3f} mm to the floor" if r else "no floor below that point", "",
+        rows.append(row(f"{iid}: cavity depth error", abs(r["depth"] - w["depth_mm"]) if r else w["depth_mm"], TOL, "<=", "mm", "stated", f"measured {r['depth']:.3f} mm {'right through' if r.get('through') else 'to the floor'}" if r else "no floor below that point", "",
                         "Is the pocket the right depth?"))
+    rows.append(row(f"{iid}: cavity position error", r["off_mm"] if r else 1e3, TOL, "<=", "mm", "stated", "centre of the opening against the asked centre", "", "Is the pocket where it should be?"))
     return rows, r
 
 
@@ -454,7 +470,9 @@ def _process(M, mat, process, spec, cand):
         sharp = [e for e in M.concave_edges() if e["straight"] and e["length"] > 2 * T]
         K, why = BEND_T.get(mat["key"], (1.0, "fictiv.com sheet metal table, cold rolled steel and 5052 0.5 to 1.0 t (extract); the cautious end, and MY CHOICE for metals it does not list"))
         even = sum(x["area"] for x in w if abs(x["t"] - T) < 0.02) * 2
-        edge = sum(p["area"] for p in M.planes if p["poly"].minimum_rotated_rectangle.length / 2 - p["area"] / max(T, 1e-9) < max(T, 1e-9) * 1.1 and p["poly"].area > 0)
+        from shapely.geometry import Polygon
+        # a sheet edge is a strip T wide, straight or L-shaped: L T / (L + T) < T. Holes are ignored, or a perforated face would look like a strip
+        edge = sum(p["area"] for p in M.planes if 2 * Polygon(p["poly"].exterior).area / p["poly"].exterior.length < T)
         big = sum(p["area"] for p in M.planes) - edge
         out.append(_rule("one thickness", min(1.0, even / big) if big > 0 else 0.0, 0.98, ">=", "", f"share of the flat faces (sheet edges left out) that have the sheet's thickness, {T:.2f} mm, behind them", "Is it one thickness of sheet throughout?"))
         r = 0.0 if sharp else min((c["d"] / 2 for c in bends), default=math.inf)
@@ -545,8 +563,8 @@ class _Parts:
         void = self.M.gap_at(n, float(w["at"] @ n) - 0.05, w["at"])["void"]
         if void is None:
             raise ValueError(f"{iid}: an opening without closed sides cannot carry a load here")
-        if k in ("slot", "window"):
-            zone = void.buffer((w["w_mm"] if k == "slot" else min(w["w_mm"], w["h_mm"])) / 2)
+        if k in ("slot", "window") or got.get("through"):
+            zone = void.buffer(w["w_mm"] / 2 if k == "slot" else min(void.bounds[2] - void.bounds[0], void.bounds[3] - void.bounds[1]) / 2)
             return f.flat(n, float(w["at"] @ n), lambda x: contains_xy(zone, x @ u, x @ v), tol=TOL)
         return f.flat(n, float(w["at"] @ n) - got["depth"], lambda x: contains_xy(void.buffer(0.01), x @ u, x @ v), tol=TOL)
 
@@ -571,8 +589,9 @@ class _Parts:
         w, got = self.W[iid], self.found[iid]
         k, n = w["kind"], w["n"]
         if L.get("pressure_mpa") is not None:
-            r = self.whole(iid)
-            v = f.pressure(r, L["pressure_mpa"])
+            if k == "cavity" and got.get("through"):          # no floor to press on
+                return f.pressure(self.sides(iid), L["pressure_mpa"])
+            v = f.pressure(self.whole(iid), L["pressure_mpa"])
             return v + (f.pressure(self.sides(iid), L["pressure_mpa"]) if k == "cavity" else 0)
         F, Mo = np.array(L.get("force_n") or (0, 0, 0), float), np.array(L.get("moment_nmm") or (0, 0, 0), float)
         ax = n * (F @ n)
