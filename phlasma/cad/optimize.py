@@ -219,7 +219,7 @@ def free_search(job, out, log, **opts):
     keys = list(free)
     floor = float(job.get("margin_floor", 1.0))
     budget = int(job.get("max_evaluations", 200))
-    cache, nev = {}, [0]
+    cache, nev, seen = {}, [0], {"calls": 0, "planned": None, "best": None}          # `seen` only feeds the log
 
     def build(x):
         params = {**man.get("params", {}), **{k: float(v) for k, v in zip(keys, x)}}
@@ -243,16 +243,24 @@ def free_search(job, out, log, **opts):
         except Exception as e:          # a parameter set the feature tree cannot build is infeasible, and says why
             res = {"mass_kg": math.inf, "rows": [], "bad": [("build", 0.0, 1.0)], "violation": 10.0, "params": dict(zip(keys, key)), "ok": False, "error": str(e)[:160]}
         cache[key] = res
+        if res["ok"] and not res["bad"] and (seen["best"] is None or res["mass_kg"] < seen["best"]["mass_kg"]):
+            seen["best"] = res
+        b = seen["best"]
+        log("search", tried=nev[0], calls=seen["calls"], planned=seen["planned"], params=res["params"], mass_kg=round(res["mass_kg"], 5) if res["ok"] else None, passes=bool(res["ok"] and not res["bad"]),
+            best=b["params"] if b else None, best_mass_kg=round(b["mass_kg"], 5) if b else None)
         return res
 
     def f(x):
+        seen["calls"] += 1
         r = judge(x)
         return r["mass_kg"] + 1e3 * r["violation"] if r["ok"] and r["mass_kg"] != math.inf else 1e6 + 1e3 * r["violation"]
     t0 = time.time()
     seed = int(job.get("seed", 0))
     popsize = max(6, int(job.get("popsize", 8)))
     maxiter = max(1, budget // (popsize * len(keys)) - 1)
+    seen["planned"] = (maxiter + 1) * 2 ** math.ceil(math.log2(max(5, popsize * len(keys))))          # scipy rounds a Sobol start up to a power of two
     de = differential_evolution(f, [tuple(free[k]) for k in keys], seed=seed, popsize=popsize, maxiter=maxiter, tol=1e-6, polish=False, init="sobol")
+    seen["planned"] = None
     best = judge(de.x)
     x = np.array(de.x, float)
     step = {k: (free[k][1] - free[k][0]) * 0.05 for k in keys}
