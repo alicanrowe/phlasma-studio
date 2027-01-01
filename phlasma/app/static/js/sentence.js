@@ -1,7 +1,7 @@
 // The sentence is the control: every quantity in it can be typed over, dragged or stepped with the arrow keys.
 import { h, say } from './dom.js';
 import { exact, num } from './format.js';
-import { compose, choiceLabel, unitText } from './templates.js';
+import { compose, choiceLabel, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 let uid = 0;
@@ -57,7 +57,8 @@ export class Sentence {
     }
     b.input.addEventListener('focus', () => this.open(i.key));
     b.input.addEventListener('click', () => this.open(i.key));
-    b.input.addEventListener('blur', (e) => this.maybeClose(e));
+    b.input.addEventListener('blur', (e) => { this.maybeClose(e); setTimeout(() => this.boxes.get(i.key) === b && this.paint(i.key, b), 0); });
+    b.input.addEventListener('focus', () => this.paint(i.key, b));
     b.fit = h('span', { class: 'fit' }, b.input);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
     b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit);
@@ -68,7 +69,8 @@ export class Sentence {
   paint(k, b) {
     const i = this.by.get(k), was = this.model.was?.[k], d = this.drafts[k];
     const v = d ?? i.value, editing = document.activeElement === b.input && b.typing;
-    const text = i.type === 'choice' ? choiceLabel(i, v) : exact(v);
+    const text = i.type === 'choice' ? choiceLabel(i, v) : exact(v), none = offWord(i, v);
+    b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', i.min); b.input.setAttribute('aria-valuemax', i.max); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);

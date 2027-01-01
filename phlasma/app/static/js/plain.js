@@ -11,64 +11,64 @@ const R = [
   [/^does its job at both ends/i, 'Works at both ends of its travel', 'It still does what it’s for when fully open and fully closed.'],
   [/^fits have/i, 'Sliding and tight fits are right', 'Parts that slide have room to slide, and parts that grip do grip.'],
   [/^no wall too thin/i, 'No wall is too thin', 'Every wall is thick enough to make and to last.'],
-  [/^parts can be bought/i, 'Everything can be made or bought', 'Each part is a stock size or can be cut and machined.'],
+  [/^parts can be bought|^bought parts are/i, 'Everything can be made or bought', 'Each part is a stock size or can be cut and machined.'],
   // clamp
-  [/spine bending/i, 'The back of the frame', 'Squeezing tries to bend the frame open, and its back takes most of that. This asks how many times the load it could take before bending for good.'],
-  [/(top )?arm bending/i, 'The arm that holds the screw', 'The screw pushes this arm away from the other one. This asks how many times the load it could take before bending for good.'],
+  [/spine bending|frame spine/i, 'The back of the frame', 'Squeezing tries to bend the frame open, and its back takes most of that. This asks how many times the load it could take before bending for good.'],
+  [/(top )?arm bending|top arm holds/i, 'The arm that holds the screw', 'The screw pushes this arm away from the other one. This asks how many times the load it could take before bending for good.'],
   [/hand torque makes the force/i, 'Your hand can make the force', 'Turning the screw by hand has to produce at least the squeeze you asked for.'],
-  [/screw proof load/i, 'The screw survives a hard turn', 'If someone tightens it as hard as they can, the screw must not stretch for good.'],
-  [/thread stripping/i, 'The thread holds in the frame', 'The screw’s thread must not tear out of the softer frame when it’s fully tightened.'],
-  [/wall beside the screw/i, 'Metal beside the screw hole', 'There has to be enough metal left on each side of the hole for the screw.'],
-  [/arm wide enough to cut/i, 'The arm is wide enough to cut', 'A strip narrower than the plate is thick can’t be cut cleanly.'],
+  [/screw proof load|survives a hard twist/i, 'The screw survives a hard turn', 'If someone tightens it as hard as they can, the screw must not stretch for good.'],
+  [/thread stripping|threads don.t strip/i, 'The thread holds in the frame', 'The screw’s thread must not tear out of the softer frame when it’s fully tightened.'],
+  [/wall beside the screw|metal beside the screw/i, 'Metal beside the screw hole', 'There has to be enough metal left on each side of the hole for the screw.'],
+  [/arm wide enough to cut|frame wide enough/i, 'The arm is wide enough to cut', 'A strip narrower than the plate is thick can’t be cut cleanly.'],
   [/screw reaches the full/i, 'The screw reaches all the way', 'The screw must be long enough to close the whole opening.'],
-  [/clamp screw, 0 to rated/i, 'The screw lasts through repeated use', 'Tightening and loosening it again and again must not crack it.'],
+  [/clamp screw, 0 to rated|screw survives repeated/i, 'The screw lasts through repeated use', 'Tightening and loosening it again and again must not crack it.'],
   // stage
-  [/^x axis: the motor/i, 'The X motor is strong enough', 'The motor has to start, move and stop the load at the speed you asked for.'],
-  [/^y axis: the motor/i, 'The Y motor is strong enough', 'The motor has to start, move and stop the load at the speed you asked for.'],
-  [/^([xy]) step resolution/i, (m) => `${m[1].toUpperCase()} moves in fine enough steps`, 'The smallest movement the motor and screw can make.'],
-  [/^([xy]) carriage plate sag/i, (m) => `The ${m[1].toUpperCase()} plate stays flat`, 'How far the moving plate bends under the load at its middle.'],
-  [/^base plate sag/i, 'The base stays flat', 'How far the base bends under everything it carries.'],
-  [/^([xy]) guide block/i, (m) => `The ${m[1].toUpperCase()} guides carry the load`, 'How much of what the sliding guides are rated for is being used.'],
-  [/([xy]) motor winding/i, (m) => `The ${m[1].toUpperCase()} motor stays cool enough`, 'How hot the motor gets when it’s held on for a long time.'],
+  [/^x axis: the motor|^x motor is strong/i, 'The X motor is strong enough', 'The motor has to start, move and stop the load at the speed you asked for.'],
+  [/^y axis: the motor|^y motor is strong/i, 'The Y motor is strong enough', 'The motor has to start, move and stop the load at the speed you asked for.'],
+  [/^([xy]) step(?: resolution|s are fine)/i, (m) => `${m[1].toUpperCase()} moves in fine enough steps`, 'The smallest movement the motor and screw can make.'],
+  [/^([xy]) carriage (?:plate sag|stays flat)/i, (m) => `The ${m[1].toUpperCase()} plate stays flat`, 'How far the moving plate bends under the load at its middle.'],
+  [/^base plate (sag|stays)/i, 'The base stays flat', 'How far the base bends under everything it carries.'],
+  [/^([xy]) guide blocks? (?!resist)/i, (m) => `The ${m[1].toUpperCase()} guides carry the load`, 'How much of what the sliding guides are rated for is being used.'],
+  [/([xy]) motor (?:winding|stays cool)/i, (m) => `The ${m[1].toUpperCase()} motor stays cool enough`, 'How hot the motor gets when it’s held on for a long time.'],
   // spring
-  [/shear stress at solid/i, 'Survives being squeezed flat', 'Even pressed until its coils touch, the wire must spring back to its full length.'],
-  [/absolute stability/i, 'Doesn’t bow sideways', 'A spring that’s too long for its width buckles when it’s squeezed.'],
-  [/outside diameter within/i, 'Fits in the hole', 'The spring’s outside must be smaller than the space it goes in.'],
-  [/soft end of the modulus/i, 'Pushes hard enough with soft wire', 'Real wire varies. Even the softest batch must push about as hard as you asked.'],
-  [/stiff end of the modulus/i, 'Doesn’t push too hard with stiff wire', 'Real wire varies. Even the stiffest batch must not push much harder than you asked.'],
+  [/shear stress at solid|squeezed shut/i, 'Survives being squeezed flat', 'Even pressed until its coils touch, the wire must spring back to its full length.'],
+  [/absolute stability|^doesn.t buckle/i, 'Doesn’t bow sideways', 'A spring that’s too long for its width buckles when it’s squeezed.'],
+  [/outside diameter within|^fits the hole/i, 'Fits in the hole', 'The spring’s outside must be smaller than the space it goes in.'],
+  [/soft end of the modulus|softest wire/i, 'Pushes hard enough with soft wire', 'Real wire varies. Even the softest batch must push about as hard as you asked.'],
+  [/stiff end of the modulus|stiffest wire/i, 'Doesn’t push too hard with stiff wire', 'Real wire varies. Even the stiffest batch must not push much harder than you asked.'],
   // shaft
-  [/^bearing '.*L10h|basic rating life/i, 'The bearings last', 'How long nine bearings in ten would run at this load and speed.'],
-  [/static yield factor/i, 'The shaft doesn’t bend for good', 'How many times the load it could take before staying bent.'],
-  [/shaft slope/i, 'The shaft stays straight in its bearings', 'A shaft that tilts too much inside its bearings wears them out.'],
-  [/grease limit/i, 'The bearings aren’t spun too fast', 'How far below the fastest safe speed for greased bearings it runs.'],
-  [/rotating bending/i, 'The shaft lasts as it turns', 'Each turn bends the shaft back and forth. It must not crack over its life.'],
+  [/^bearing '.*L10h|basic rating life|^bearings last/i, 'The bearings last', 'How long nine bearings in ten would run at this load and speed.'],
+  [/static yield factor|^shaft is strong/i, 'The shaft doesn’t bend for good', 'How many times the load it could take before staying bent.'],
+  [/shaft slope|^shaft stays straight/i, 'The shaft stays straight in its bearings', 'A shaft that tilts too much inside its bearings wears them out.'],
+  [/grease limit|^bearings can run/i, 'The bearings aren’t spun too fast', 'How far below the fastest safe speed for greased bearings it runs.'],
+  [/rotating bending|^shaft survives turning/i, 'The shaft lasts as it turns', 'Each turn bends the shaft back and forth. It must not crack over its life.'],
   // jack
-  [/screw root/i, 'The screw is strong enough', 'The thinnest part of the screw carries the whole load and the twist that turns it.'],
-  [/euler|column buckling/i, 'The screw doesn’t bow under load', 'A long thin screw pushed from its end can suddenly bend sideways.'],
-  [/pull.?out torque/i, 'The motor can lift the load', 'The motor’s turning force at this speed against what lifting needs.'],
-  [/self.?locks?/i, 'The load stays up when power is off', 'Friction in the thread must stop the load from driving the screw backwards.'],
+  [/screw root|^screw is strong/i, 'The screw is strong enough', 'The thinnest part of the screw carries the whole load and the twist that turns it.'],
+  [/euler|column buckling|^screw doesn.t buckle/i, 'The screw doesn’t bow under load', 'A long thin screw pushed from its end can suddenly bend sideways.'],
+  [/pull.?out torque|^motor is strong/i, 'The motor can lift the load', 'The motor’s turning force at this speed against what lifting needs.'],
+  [/self.?locks?|power off/i, 'The load stays up when power is off', 'Friction in the thread must stop the load from driving the screw backwards.'],
   // gears
-  [/pinion lewis/i, 'The small gear’s teeth are strong enough', 'One tooth can carry the whole load. It must not bend for good.'],
-  [/gear lewis/i, 'The large gear’s teeth are strong enough', 'One tooth can carry the whole load. It must not bend for good.'],
-  [/contact ratio/i, 'A tooth is always touching', 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
-  [/outlines do not overlap/i, 'The teeth mesh without jamming', 'The gears were turned through a full tooth and their shapes never cut into each other.'],
-  [/tooth thickness/i, 'The teeth are the right thickness', 'Measured where the two gears roll on each other.'],
-  [/at least 17 teeth/i, 'The small gear has enough teeth', 'Fewer than 17 teeth weakens each tooth at its root.'],
-  [/at least 3 circular/i, 'The gears are wide enough', 'Gears that are too narrow wear quickly.'],
-  [/at most 5 circular/i, 'The gears aren’t too wide', 'Gears that are too wide carry the load on one edge.'],
-  [/tooth ratio within/i, 'The ratio is what you asked for', 'The number of teeth on each gear sets the ratio.'],
+  [/pinion lewis|^pinion teeth/i, 'The small gear’s teeth are strong enough', 'One tooth can carry the whole load. It must not bend for good.'],
+  [/gear lewis|^gear teeth/i, 'The large gear’s teeth are strong enough', 'One tooth can carry the whole load. It must not bend for good.'],
+  [/contact ratio|teeth hand over/i, 'A tooth is always touching', 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
+  [/outlines do not overlap|mesh without clash/i, 'The teeth mesh without jamming', 'The gears were turned through a full tooth and their shapes never cut into each other.'],
+  [/tooth thickness|right thickness/i, 'The teeth are the right thickness', 'Measured where the two gears roll on each other.'],
+  [/at least 17 teeth|has enough teeth/i, 'The small gear has enough teeth', 'Fewer than 17 teeth weakens each tooth at its root.'],
+  [/at least 3 circular|gears are wide enough/i, 'The gears are wide enough', 'Gears that are too narrow wear quickly.'],
+  [/at most 5 circular|gears are not too wide/i, 'The gears aren’t too wide', 'Gears that are too wide carry the load on one edge.'],
+  [/tooth ratio within|^ratio is what/i, 'The ratio is what you asked for', 'The number of teeth on each gear sets the ratio.'],
   // vessel
-  [/^bolted joint .*proof/i, 'The bolts don’t stretch', 'Tightened up and under pressure, the bolts must spring back when they’re undone.'],
-  [/^bolted joint .*separation/i, 'The caps stay pressed on', 'The pressure pushes the caps away. The bolts must hold them shut.'],
-  [/^bolted joint .*slip/i, 'The joint doesn’t slide', 'The bolts must press hard enough to stop the parts slipping.'],
-  [/von mises stress at the bore|tube.*bore/i, 'The tube holds the pressure', 'The inside of the wall is stretched hardest. It must not stretch for good.'],
-  [/flat cap bending/i, 'The caps don’t bulge', 'The pressure bends each flat cap outwards. It must not stay bent.'],
-  [/bolt count fits/i, 'There’s room for the bolts', 'Each bolt needs space around it for a spanner.'],
+  [/^bolted joint .*proof|^bolts hold the caps/i, 'The bolts don’t stretch', 'Tightened up and under pressure, the bolts must spring back when they’re undone.'],
+  [/^bolted joint .*separation|^caps stay shut/i, 'The caps stay pressed on', 'The pressure pushes the caps away. The bolts must hold them shut.'],
+  [/^bolted joint .*slip|^caps don.t slide/i, 'The joint doesn’t slide', 'The bolts must press hard enough to stop the parts slipping.'],
+  [/von mises stress at the bore|tube.*bore|^tube wall holds/i, 'The tube holds the pressure', 'The inside of the wall is stretched hardest. It must not stretch for good.'],
+  [/flat cap bending|^end caps hold/i, 'The caps don’t bulge', 'The pressure bends each flat cap outwards. It must not stay bent.'],
+  [/bolt count fits|^bolts have room/i, 'There’s room for the bolts', 'Each bolt needs space around it for a spanner.'],
   // key
-  [/key shear|shear .*key/i, 'The key doesn’t shear', 'The turning force tries to cut the key in half along its length.'],
+  [/key shear|shear .*key|key doesn.t shear/i, 'The key doesn’t shear', 'The turning force tries to cut the key in half along its length.'],
   [/crush|bearing stress/i, 'The key doesn’t get crushed', 'The turning force presses the key’s side into the shaft and the hub.'],
   [/hub wall/i, 'The hub is thick enough', 'The groove for the key must leave enough metal in the hub.'],
-  [/key length/i, 'The key fits in the hub', 'The key can’t be longer than the hub it sits in.'],
+  [/key length|^key fits/i, 'The key fits in the hub', 'The key can’t be longer than the hub it sits in.'],
 ];
 
 const tidy = (name) => nice(String(name)
@@ -76,10 +76,12 @@ const tidy = (name) => nice(String(name)
   .replace(/:\s*(stress|safety factor|[-\d.]).*$/i, '')
   .replace(/\s*(<=|>=|<|>).*$/, ''));
 
+/** names straight from the sealed record carry figures and quotes; the plain ones don't, and are kept */
+const RAW = /[:'<>=]\s*[\d'"a-z]|_|modulus|Lewis|von Mises|static yield|pitch-?circle|circular pitch|plate sag|parts can be bought/;
 export function checkWords(c) {
   for (const [re, name, why] of R) {
     const m = re.exec(c.name || '');
-    if (m) return { name: typeof name === 'function' ? name(m) : name, why };
+    if (m) return { name: RAW.test(c.name) ? (typeof name === 'function' ? name(m) : name) : c.name, why };
   }
   return { name: tidy(c.name || c.id), why: /^Is .* within its limit\?$|^Does the mechanism pass/.test(c.question || '') ? '' : (c.question || '') };
 }

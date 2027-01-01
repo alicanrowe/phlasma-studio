@@ -22,7 +22,7 @@ export class Stage {
     this.gl = webglWorks();
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick });
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.orbit.moved || this.mode === 'chart'; }, onFit: () => this.frame(false) });
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.orbit.moved || this.mode === 'chart' || this.mode === 'trial'; }, onFit: () => this.mode !== 'trial' && this.view && this.frame(false) });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.el);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
@@ -37,7 +37,7 @@ export class Stage {
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], tabs = [];
     if (view.parts?.length) tabs.push({ id: 'part', label: view.parts.length > 1 ? 'The parts' : 'The part' });
-    for (const s of sims) tabs.push({ id: s.id, label: s.title, sim: s });
+    for (const s of sims) tabs.push({ id: s.id, label: s.title, sim: s, wait: s.state === 'running' });
     if (view.joints?.length && !sims.some((s) => s.kind === 'motion')) tabs.push({ id: 'motion', label: 'Motion' });
     if (view.pattern?.pieces?.length) tabs.push({ id: 'pattern', label: 'Flat pattern' });
     this.list = tabs;
@@ -46,19 +46,29 @@ export class Stage {
   }
 
   renderTabs() {
-    this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label })) : []));
+    this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label.split(':')[0], class: t.wait ? 'waiting' : null, title: t.wait ? 'Still being worked out' : null })) : []));
+  }
+  /** a simulation landed after the verdict */
+  arrived(sim) {
+    const t = this.list?.find((x) => x.id === sim.id); if (!t) return;
+    t.sim = sim; t.wait = false; this.view.sims = this.view.sims.map((s) => (s.id === sim.id ? sim : s)); this.renderTabs(); if (this.tab === sim.id) { this.message(); this.pick(sim.id); }
   }
   url = (p) => api.file(this.view.id, p);
 
   async pick(id, keep = false) {
     const t = this.list.find((x) => x.id === id), view = this.view;
     if (!t) return;
-    const was = this.tab; this.pause(); this.tab = id; this.renderTabs(); this.ctl.replaceChildren(); this.tags.replaceChildren(); this.labels = []; this.fig = null; this.figure.hidden = true;
+    const was = this.tab; this.pause(); this.message(); this.tab = id; this.renderTabs(); this.ctl.replaceChildren(); this.tags.replaceChildren(); this.labels = []; this.fig = null; this.figure.hidden = true;
     const kind = t.sim?.kind || id; this.mode = kind;
     if (kind === 'chart' || kind === 'pattern') {
       this.fig = t.sim || 'pattern'; this.canvas.style.visibility = 'hidden'; this.dims?.hide(true); this.back.hidden = true; this.figure.hidden = false; this.drawFigure(); return;
     }
     if (!this.gl) { this.message(h('p', { class: 'msg-main', text: 'This browser can’t show 3D.' }), h('p', { text: 'The checks, charts and files are all still here. Turning on graphics acceleration in the browser’s settings usually brings the picture back.' })); return; }
+    this.message();
+    if (t.sim?.state === 'running' || t.sim?.state === 'failed') {
+      this.canvas.style.visibility = 'hidden'; this.dims.hide(true); this.shown = null; const on = t.sim.state === 'running';
+      this.message(h('p', { class: 'msg-main', text: on ? 'Working out where the stress goes.' : 'This simulation didn’t finish.' }), h('p', { class: 'msg-why', text: on ? 'The checks are already done. This picture is a second, slower look at the same part, and it will appear here when it’s ready.' : t.sim.note || 'The checks don’t depend on it.' }), on ? h('div', { class: 'run-bar', 'aria-hidden': 'true' }) : null); return;
+    }
     this.canvas.style.visibility = '';
     if (kind === 'stress') return this.stress(t.sim);
     if (kind === 'drape') return this.drape(t.sim);
@@ -82,7 +92,7 @@ export class Stage {
   frame(glide) {
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.el.clientWidth;
-    this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : this.mode === 'stress' ? { l: 90, r: Math.min(360, w * 0.3), t: 40, b: 84 } : { l: 64, r: 64, t: 22, b: 84 };
+    this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : this.mode === 'stress' ? { l: 90, r: Math.min(360, w * 0.3), t: 40, b: 84 } : { l: 64, r: 64, t: 22, b: Math.max(84, this.tabs.offsetHeight + 46) };
     const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : this.view.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
     this.v.fit(pts, view, false);
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -94,14 +104,13 @@ export class Stage {
   }
 
   caption(view) {
-    const mats = new Map(); for (const p of view.parts) { const k = p.material?.label; if (k) mats.set(k, [...(mats.get(k) || []), partName(p.name).toLowerCase()]); }
-    const bits = [...mats].map(([m, names]) => (mats.size === 1 ? m : `${names.slice(0, 2).join(' and ')} in ${m}`)).slice(0, 3);
-    const c = bits.join(', '); this.ctl.replaceChildren(h('p', { class: 'cap' }, c.charAt(0).toUpperCase() + c.slice(1), this.v.spread ? '. Shown side by side, not assembled.' : ''));
+    const t = this.v.spread ? 'Shown side by side, not assembled.' : view.parts.some((p) => p.context) ? 'See-through parts only show where it fits.' : '';
+    this.ctl.replaceChildren(t ? h('p', { class: 'cap', text: t }) : '');
   }
 
   // ---- motion: the travel the checks were run over
   motion(view) {
-    const rows = view.joints.map((j) => {
+    const rows = view.joints.filter((j) => !j.ratio_of).map((j) => {
       const u = j.kind === 'revolute' ? '°' : ' mm', out = h('output', { text: `${num(j.value)}${u}` });
       const r = h('input', { type: 'range', min: j.min, max: j.max, step: (j.max - j.min) / 400, value: j.value, 'aria-label': partName(j.name) });
       const set = (v) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min)}%`); out.textContent = `${num(Math.round(v * 10) / 10)}${u}`; this.v.setJoint(j.id, Number(v)); };
@@ -130,14 +139,15 @@ export class Stage {
     if (ok === false || this.view !== view || this.tab !== sim.id) return;
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
     this.shown = null; this.dims.set([]); this.dims.hide(true); this.frame(false);
-    this.labels = [...(sim.loads || []).map((l) => ({ at: l.at, vec: l.vec, text: l.label, kind: 'load' })), ...(sim.fixed || []).map((l) => ({ at: l.at, text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, l.text); this.tags.append(el); return { ...l, el }; });
+    const P = part?.pose, at = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2] + P[r + 3]) : p), dir = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2]) : p);
+    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, l.text); this.tags.append(el); return { ...l, el }; });
     const pct = sim.yield_mpa ? Math.round((100 * sim.max_mpa) / sim.yield_mpa) : null;
     const out = h('output', {}), r = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'How much of the load is on' });
     const set = (k) => { r.value = k * 100; r.style.setProperty('--at', `${k * 100}%`); out.textContent = `${Math.round(k * 100)}%`; this.v.load(k); };
     r.addEventListener('input', () => { this.pause(); set(r.value / 100); });
     const go = this.player((t) => { set(Math.min(1, 1 - (1 - Math.min(1, t / 1.6)) ** 3)); return t < 1.6; }, ['Load it again', 'Stop']);
     this.ctl.replaceChildren(h('div', { class: 'stack' }, h('div', { class: 'legend' }, h('div', { class: 'ramp', style: { background: RAMP_CSS } }), h('div', { class: 'ramp-ends' }, h('span', { text: 'No stress' }), h('span', { text: `${num(sim.max_mpa)} MPa` })),
-      h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `The highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') })),
+      h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `The highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') }), beside(sim)),
     h('div', { class: 'slide' }, h('span', { text: 'Load' }), r, out), go));
     if (calm.matches) set(1); else { set(0); go.click(); }
   }
@@ -176,17 +186,30 @@ export class Stage {
 
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;
-    if (this.fig === 'pattern') { this.figure.replaceChildren(pattern(this.view.pattern, W, H)); this.ctl.replaceChildren(h('p', { class: 'cap', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` })); } else this.figure.replaceChildren(h('h2', { class: 'fig-title', text: this.fig.title }), chart(this.fig, Math.min(W - 80, 1100), Math.min(H - 190, 560)));
+    if (this.fig === 'pattern') { this.figure.replaceChildren(pattern(this.view.pattern, W, H)); this.ctl.replaceChildren(h('p', { class: 'cap', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` })); } else this.figure.replaceChildren(h('h2', { class: 'fig-title', text: this.fig.title }), this.fig.note ? h('p', { class: 'fig-note', text: this.fig.note }) : '', chart(this.fig, Math.min(W - 80, 1100), Math.min(H - (this.fig.note ? 210 : 170), 620)));
   }
 
   /** a quick rebuild while a number is moving: shape only, no checks */
   async preview(p) {
     if (!this.gl || this.tab !== 'part' || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
-    const ok = await this.v.showParts(parts, base.joints, this.url);
+    const ok = await this.v.showParts(parts, p.joints || base.joints, this.url);
     if (ok && this.view === base) { this.shown = null; this.dims.set(p.dims || [], new Map((base.dims || []).map((d) => [d.id, d.value]))); this.dims.hide(false); this.v.draw(); }
   }
+  /** the frame the search is trying, drawn from the sizes it reports */
+  trial(sizes, label) {
+    if (!this.gl) return;
+    this.canvas.style.visibility = ''; this.mode = 'trial'; this.dims.hide(true);
+    if (this.v.showFrame(sizes)) { this.v.pad = { l: 80, r: 80, t: 40, b: 90 }; this.v.resize(); this.v.fit([], viewFor('clamp', this.v.ext), false); }
+    this.ctl.replaceChildren(h('p', { class: 'cap', text: label }));
+  }
   light(keys) { this.lit = keys; if (this.gl) { this.dims.light(keys); } }
+}
+
+/** the simulation set beside the record's own hand calculation */
+function beside(sim) {
+  const c = sim.compare; if (!c || c.simulated == null || c.formula == null) return null;
+  return h('p', { title: c.label || null, text: `The formula used in the checks gives ${num(c.formula)} ${c.unit}. This simulation gives ${num(c.simulated)}.` });
 }
 
 /** sizes of each part on its own, for parts shown side by side */

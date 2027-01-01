@@ -5,15 +5,19 @@ import { exact, unit } from './format.js';
 const T = {
   clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n}', tail: 'Tightened by hand with {hand_torque_nm} of torque, and cut from {frame_material}' },
   stage: { main: 'A two-axis stage with {x_travel_mm} by {y_travel_mm} of travel, carrying {payload_kg} at {max_speed_mm_s}',
-    tail: 'Speeding up at {accel_mm_s2}, pushed back by {process_force_n}, moving in steps of {resolution_mm} or finer, with motors {required_margin} as strong as they need to be' },
-  spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },
+    tail: 'Speeding up at {accel_mm_s2}, pushed back by {process_force_n}, in steps of {resolution_mm}, with motors {required_margin} as strong as needed' },
+  spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, leaving {min_id_mm} clear inside for a rod' },
   shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} at {rpm} for {required_life_h}',
-    tail: 'Turning against {torque_nm} of torque, loaded {load_position} of the way along, at least {min_bore_mm} thick, in {shaft_material}' },
+    tail: 'Turning against {torque_nm}, loaded {load_position} of the way along, at least {min_bore_mm} thick, in {shaft_material}' },
   screw_jack: { main: 'A screw jack that lifts {load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition}, and its thread {lubrication}' },
   spur_gear: { main: 'A {ratio} gear pair for {torque_nm} at {pinion_rpm}', tail: 'Built for {design_factor} the load, in {material}' },
-  pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, in {material}' },
-  shaft_key: { main: 'A key for a {shaft_diameter_mm} shaft, carrying {torque_nm} in a {hub_length_mm} hub', tail: 'Built for {safety_factor} the load' },
+  pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
+  shaft_key: { main: 'A key for a {shaft_diameter_mm} shaft, carrying {torque_nm} in a {hub_length_mm} hub', tail: 'Built for {safety_factor} the load, with a key at least {min_key_length_mm} long' },
 };
+
+/** what a quantity says when 0 means it isn't there */
+const OFF = { process_force_n: 'nothing', resolution_mm: 'any size', min_id_mm: 'nothing', torque_nm: 'nothing', min_key_length_mm: 'any length' };
+export const offWord = (i, v) => (v === 0 && i.zero ? OFF[i.key] || i.zero : '');
 
 const split = (text) => text.split(/(\{\w+\})/).filter(Boolean).map((t) => (t[0] === '{' ? { key: t.slice(1, -1) } : { text: t }));
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
@@ -41,8 +45,15 @@ export function compose(verb, title, inputs) {
   if (!ok(main)) return compose(null, title, inputs);
   const shown = new Set([...main, ...tail].map((k) => k.key));
   const extra = inputs.filter((i) => !shown.has(i.key));
-  const good = ok(tail) ? tail : listed(tail.filter((k) => by.has(k.key)).map((k) => by.get(k.key)), 'With ');
+  const good = drop(tail, by);
   return { main, tail: [...good, ...listed(extra, good.length ? ', with ' : 'With ')] };
+}
+
+/** leave out the clauses whose input this version of the catalog doesn't have */
+function drop(toks, by) {
+  const out = [];
+  for (const t of toks) { if (t.key && !by.has(t.key)) { out.pop(); continue; } out.push(out.length || !t.text ? t : { text: t.text.replace(/^[\s,]*(?:and\s)?(.)/, (_, c) => c.toUpperCase()) }); }
+  return out;
 }
 
 /** the words after a number */
@@ -58,6 +69,6 @@ export function choiceLabel(input, v) {
 /** the sentence as plain text, kept as the request of an edited run */
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
-  const say = (t) => { if (t.text) return t.text; const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : [exact(i.value), unitText(i)].filter(Boolean).join(' '); };
+  const say = (t) => { if (t.text) return t.text; const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(i.value), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('');
 }

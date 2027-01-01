@@ -2,9 +2,9 @@
 import { api } from './api.js';
 import { Files, History, family } from './dialogs.js';
 import { h, mark, say } from './dom.js';
-import { exact, num, plural, seconds, unit, when } from './format.js';
+import { clockWords, exact, low, num, plural, seconds, unit, when } from './format.js';
 import { Home } from './home.js';
-import { checkWords, namedIn, reason, stageWords } from './plain.js';
+import { checkWords, namedIn, partName, reason, stageWords } from './plain.js';
 import { Proof, summary } from './proof.js';
 import { Sentence } from './sentence.js';
 import { Stage } from './stage.js';
@@ -67,11 +67,12 @@ async function route() {
 async function land(v, prev) {
   sentence.settle(); sentence.el.hidden = side.hidden = false;
   const fails = (v.checks || []).filter((c) => c.status === 'fail');
-  set({ view: v, prev, live: null, sel: fails[0]?.id || null, fixes: null, job: {}, held: [], note: '' });
+  set({ view: v, prev, live: null, sel: fails[0]?.id || null, fixes: null, job: {}, held: [], note: '', sketch: false });
   document.title = `${v.title}: ${v.headline || ''} | Phlasma`;
   api.job(v.id).then((job) => { if (get().view === v) set({ job, held: heldIn(job, v) }); }).catch(() => {});
   refresh();
   if (v.status === 'failed' || v.status === 'refused') watchFixes(v.id);
+  awaitSims(v);
   say(`${v.headline || v.status}. ${v.title}.`);
   await stage.show(v, prev);
   if (!v.parts?.length) blank(v);
@@ -107,11 +108,11 @@ async function start(body) {
 async function edit(ch, release = [], again = false) {
   const { view, live, job } = get(), from = live || view;
   if (!from) return;
-  const inputs = from.inputs, real = Object.fromEntries(Object.entries(ch).filter(([k, v]) => inputs.find((i) => i.key === k)?.value !== v));
+  const inputs = from.inputs, real = Object.fromEntries(Object.entries(ch).filter(([k, v]) => v !== null && inputs.some((i) => i.key === k && i.value !== v)));
   const pins = Object.keys(ch).some((k) => !inputs.some((i) => i.key === k));
   if (!Object.keys(real).length && !pins && !release.length && !again) { sentence.settle(); paint(); return; }
   const was = live?.body?.job || (Object.keys(job).length ? job : Object.fromEntries(inputs.filter((i) => i.source !== 'default').map((i) => [i.key, i.value])));
-  const next = { ...was, ...ch }; for (const k of release) delete next[k];
+  const next = { ...was, ...ch }; for (const k of [...release, ...Object.keys(ch).filter((k) => ch[k] === null)]) delete next[k];
   const stated = [...new Set([...inputs.filter((i) => i.source === 'stated').map((i) => i.key), ...Object.keys(real)])], why = Object.fromEntries(inputs.filter((i) => i.source === 'assumed' && !(i.key in real)).map((i) => [i.key, i.why || 'not in the request']));
   const now = inputs.map((i) => (i.key in real ? { ...i, value: real[i.key] } : i));
   if (live) { stop?.(); stop = null; api.cancel(live.id).catch(() => {}); }
@@ -132,17 +133,25 @@ function follow(info, inputs, body) {
     for (let k = 0; k < 20; k++) {
       const v = await api.view(info.id).catch(() => null);
       if (get().live?.id !== info.id) return;
-      if (v && !LIVE.includes(v.status)) { stop = null; return land(v, base?.verb === v.verb ? base : null); }
+      if (v && !LIVE.includes(v.status)) return land(v, base?.verb === v.verb ? base : null);
       await new Promise((r) => setTimeout(r, 400));
     }
     set({ note: 'This run stopped answering. Reload the page to see where it got to.' });
   });
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
-    progress: mine((d) => { const l = get().live, name = stageWords(d.stage), last = l.steps.at(-1), now = performance.now(); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
-    frame: mine((d) => live.cloth?.(d)),
-    done: finish, lost: () => setTimeout(finish, 800),
+    progress: mine((d) => { const l = get().live, name = stageWords(d.stage), last = l.steps.at(-1), now = performance.now(); if (d.current || d.best) trial(d, inputs); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
+    done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800),
   });
+}
+
+/** simulations that land after the verdict go straight into the page */
+const late = (id) => (sim) => { const v = get().view; if (v?.id !== id) { early.set(id, [...(early.get(id) || []), sim]); return; } stage.arrived(sim); };
+const early = new Map();
+function awaitSims(v) {
+  for (const s of early.get(v.id) || []) v.sims = v.sims.map((x) => (x.id === s.id ? s : x));
+  early.delete(v.id);
+  if (!stop && v.sims?.some((s) => s.state === 'running')) stop = api.events(v.id, { sim: late(v.id) });
 }
 
 async function halt() {
@@ -154,14 +163,23 @@ async function halt() {
   refresh();
 }
 
+/** the clamp's size search, watched: each frame it tries is drawn from the sizes it reports */
+function trial(d, inputs) {
+  if (get().view) return;
+  const q = d.current || d.best, v = (k) => inputs.find((i) => i.key === k)?.value; if (!q?.set?.a_mm || !v('opening_mm') || !v('throat_mm')) return;
+  if (!get().live?.watch) set({ live: { ...get().live, watch: true } });
+  stage.trial({ O: v('opening_mm'), T: v('throat_mm'), a: q.set.a_mm, t: q.set.t_mm }, `Trying a frame ${num(q.set.a_mm)} mm wide and ${num(q.set.t_mm)} mm thick, ${num(q.mass_g)} g. ${q.passes === false ? 'Not strong enough.' : 'Strong enough.'}`);
+}
+
 let previewOff = new Set(), pt;
 function draft() {
   paint(); clearTimeout(pt);
+  if (!Object.keys(sentence.drafts).length && get().sketch) { const v = get().view; set({ sketch: false }); stage.shown = null; stage.show(v, get().prev); }
   const { view, job } = get();
   if (!view?.parts?.length || previewOff.has(view.verb) || get().live) return;
   pt = setTimeout(async () => {
     if (!Object.keys(sentence.drafts).length) return;
-    try { const p = await api.preview({ verb: view.verb, job: { ...job, ...sentence.drafts }, base: view.id }); if (p.unsupported) previewOff.add(view.verb); else if (p.parts && get().view === view && !get().live) stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) previewOff.add(view.verb); }
+    try { const p = await api.preview({ verb: view.verb, job: { ...job, ...sentence.drafts }, base: view.id }); if (p.unsupported || p.superseded) return; if (p.parts && get().view === view && !get().live && Object.keys(sentence.drafts).length) { set({ sketch: true }); stage.preview(p); } } catch (e) { if (e.code === 404 || e.code === 405) previewOff.add(view.verb); }
   }, 160);
 }
 
@@ -185,7 +203,6 @@ function watchFixes(id) {
   look();
 }
 async function applyFix(f) {
-  if (f.run) { const v = await api.view(f.run).catch(() => null); if (v && !LIVE.includes(v.status)) { const was = get().view; history.pushState(null, '', `/run/${f.run}`); seq++; return land(v, was); } }
   edit(f.set);
 }
 const refresh = () => api.runs().then((runs) => set({ runs })).catch(() => {});
@@ -204,29 +221,31 @@ function draw() {
   const lit = new Set(blame ? namedIn(view.failure?.reason, inputs) : check?.inputs || []);
   sentence.render({ verb: now.verb, title: now.title, inputs, held: live ? [] : s.held, was, lit, blame: blame || check?.status === 'fail' });
   stage.light(lit); stage.el.classList.toggle('busy', !!live && !!view); stage.el.classList.toggle('wait', !!live && !view);
-  side.classList.toggle('busy', !!live);
+  side.classList.toggle('busy', !!live); side.classList.toggle('sketch', !!s.sketch && !live);
   if (live) running(live, view); else { clearInterval(tick); tick = 0; finished(s); }
   if (view && (!live || view.checks?.length)) { proof.el.hidden = false; const k = [view.id, prev?.id, s.sel, !!live].join(); if (k !== proof.key) { proof.key = k; proof.render(view, live ? null : prev, live ? null : s.sel, { tell: (key) => sentence.focus(key) }); } } else { proof.el.hidden = true; proof.key = ''; }
 }
 
 let tick = 0, clock, bar, runBox;
 function running(l, base) {
-  if (panel.dataset.run !== l.id) {
-    panel.dataset.run = l.id; clock = h('span', { class: 'clock', 'aria-hidden': 'true' }); bar = h('div', { class: 'run-bar', 'aria-hidden': 'true' }, h('i'));
+  const beside = !!base || !!l.watch, key = `${l.id}${beside ? '' : ' alone'}`; // once there's something to look at, the progress moves to the side
+  if (panel.dataset.run !== key) {
+    panel.dataset.run = key; clock = h('span', { class: 'clock', 'aria-hidden': 'true' }); bar = h('div', { class: 'run-bar', 'aria-hidden': 'true' }, h('i'));
     runBox = { head: h('h2', {}), steps: h('ol', { class: 'steps' }), usual: h('p', { class: 'dim-text' }) };
     const box = h('div', { class: 'run' }, h('div', { class: 'run-head' }, runBox.head, clock), bar, runBox.steps, runBox.usual, h('button', { type: 'button', class: 'line', onclick: halt, text: base ? 'Stop and keep the last version' : 'Stop' }));
-    if (base) { panel.replaceChildren(box); stage.message(); } else { panel.replaceChildren(); stage.message(box); } about.replaceChildren(); foot.replaceChildren();
-    clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = seconds(t); const q = c?.pct != null ? c.pct / (c.pct > 1 ? 100 : 1) : l.usual ? 0.94 * (1 - Math.exp((-1.9 * t) / l.usual)) : 1 - Math.exp(-t / 30); bar.firstChild.style.transform = `scaleX(${Math.min(1, q)})`; }; beat(); tick = setInterval(beat, 250);
+    if (beside) { panel.replaceChildren(box); stage.message(); } else { panel.replaceChildren(); stage.message(box); } about.replaceChildren(); foot.replaceChildren();
+    clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = clockWords(t); const late_ = t > Math.max(60, (c?.usual || 45) * 1.4); if (late_ !== runBox.late) { runBox.late = late_; set({}); } const q = c?.pct != null ? c.pct / (c.pct > 1 ? 100 : 1) : l.usual ? 0.94 * (1 - Math.exp((-1.9 * t) / l.usual)) : 1 - Math.exp(-t / 30); bar.firstChild.style.transform = `scaleX(${Math.min(1, q)})`; }; beat(); tick = setInterval(beat, 250);
   }
   const wait = l.status === 'queued', cur = l.steps.at(-1);
   runBox.head.textContent = wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Designing it and checking it';
   runBox.steps.replaceChildren(...l.steps.slice(0, -1).slice(-5).map((x) => h('li', {}, mark('pass'), x.name, h('span', { text: seconds(Math.max(1, (x.end - x.at) / 1000)) }))));
   const d = l.detail ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : '';
-  runBox.usual.textContent = `${d}${l.usual ? `Ones like this usually take about ${seconds(l.usual)}.` : 'This can take up to a minute.'}`;
+  runBox.usual.textContent = `${d}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `Ones like this usually take about ${seconds(l.usual)}.` : 'Most take less than a minute.'}`;
 }
 
 function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run;
+  if (s.sketch) { panel.replaceChildren(h('h2', { class: 'verdict', text: 'Not checked yet' }), h('p', { class: 'sub', text: 'This is only the shape the new value would give. Let go, or press Enter, to work it out and check it.' })); foot.replaceChildren(); return; }
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, openN = (v.checks || []).filter((c) => c.status === 'open').length;
   const head = { verified: openN ? `${n - openN} of ${n} checks pass, ${openN} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks fail${bad === 1 ? 's' : ''}` : 'A check failed', refused: 'It can’t be built as asked', error: 'Something broke', cancelled: 'Stopped', done: 'Finished' }[v.status];
   const kids = [h('h2', { class: `verdict ${v.status}` }, ['failed', 'refused', 'error'].includes(v.status) ? mark('fail') : v.status === 'verified' ? mark('pass') : null, head)];
@@ -242,9 +261,11 @@ function finished(s) {
   if (row && !late) kids.push(row);
   panel.replaceChildren(...kids); foot.replaceChildren(...(row && late ? [row] : []));
 
+  const mats = new Map(); for (const p of v.parts || []) if (!p.context && p.material?.label) mats.set(p.material.label, [...(mats.get(p.material.label) || []), low(partName(p.name))]);
+  const made = [...mats].map(([m, names]) => (mats.size === 1 ? m.charAt(0).toUpperCase() + m.slice(1) : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
-  about.replaceChildren(own ? h('p', {}, 'Your words: ', h('q', { text: own })) : '', h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Started'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `. It took ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
-    v.record ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), ...(v.record.limits || []).map((t) => h('p', { text: t })), h('p', {}, 'The results are sealed, so any later change to them shows. Seal: ', h('code', { text: v.record.digest }))) : '');
+  about.replaceChildren(own ? h('p', {}, 'Your words: ', h('q', { text: own })) : '', made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.` }) : '', h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Started'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `. It took ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
+    v.record ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), ...(v.record.limits || []).map((t) => h('p', { text: t })), v.record.skipped?.length ? h('p', { text: `Nothing in this part to look at for: ${v.record.skipped.map((x) => x.charAt(0).toLowerCase() + x.slice(1)).join(', ')}.` }) : '', h('p', {}, 'The results are sealed, so any later change to them shows. Seal: ', h('code', { text: v.record.digest }))) : '');
 }
 
 function fixList(v, f) {

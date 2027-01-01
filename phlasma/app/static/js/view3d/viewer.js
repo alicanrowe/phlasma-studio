@@ -1,6 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, EdgesGeometry, ExtrudeGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
 import { Orbit } from './orbit.js';
@@ -85,18 +85,31 @@ export class Viewer {
   async showParts(parts, joints, url) {
     const n = ++this.seq;
     const geos = await Promise.all(parts.map((p) => loadGLB(url(p.glb)).catch(() => null)));
+    const bends = await Promise.all((joints || []).map((j) => (j.blend ? loadGLB(url(j.blend.glb)).catch(() => null) : null)));
     if (n !== this.seq) return false;
     this.clear(); this.spread = spread(parts, joints);
     parts.forEach((p, i) => {
       if (!geos[i]) return;
       const pose = [...p.pose];
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
-      this.add(p.id, geos[i], surface(p.material, p.material?.metalness === 0), pose);
+      const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
+      const mat = surface(p.material, p.material?.metalness === 0), g = this.add(p.id, own, mat, pose, p.context ? { edges: 0.13 } : k >= 0 ? { edges: 0 } : {});
+      if (p.context) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
+      if (k >= 0) { g.children.forEach((x) => { if (x.isMesh) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.joints = joints || [];
     for (const j of this.joints) this.values[j.id] = j.value;
     this.move(); this.measure();
     return geos.some(Boolean);
+  }
+
+  /** a clamp frame at the sizes the search is trying right now, so the search can be watched */
+  showFrame({ O, T, a, t }) {
+    const key = [O, T, a, t].join(); if (key === this.frameKey && this.parts.has('trial')) return;
+    this.seq++; const fresh = !this.parts.has('trial'); this.clear(); this.frameKey = key; this.spread = null;
+    const W = T + 2 * a, H = O + 2 * a, s = new Shape(); s.moveTo(0, 0); for (const [x, y] of [[W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]) s.lineTo(x, y); s.closePath();
+    const g = new ExtrudeGeometry(s, { depth: t, bevelEnabled: false }); const grp = this.add('trial', [g], surface({ color: [0.78, 0.79, 0.8], metalness: 1, roughness: 0.34 })); grp.children[0].userData.own = true;
+    this.move(); this.measure(); if (fresh) return true; this.draw();
   }
 
   /** stress on one part, its unbent outline kept as a faint line */
@@ -128,7 +141,7 @@ export class Viewer {
     if (!cloth) return null;
     this.clear();
     if (body) { const g = this.add('body', body, surface({ color: [0.16, 0.16, 0.165], metalness: 0, roughness: 0.62 }), null, { edges: 0 }); g.userData.body = true; }
-    const own = cloth.map((g) => { const c = new BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) c.setAttribute(k, a.clone()); c.setIndex(g.index); return c; });
+    const own = cloth.map(copy);
     this.cloth = own;
     own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], surface({ color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), null, { edges: 0 }); grp.children[0].userData.own = true; });
     this.move(); this.measure();
@@ -151,14 +164,22 @@ export class Viewer {
       if (memo.has(id)) return memo.get(id);
       const j = by.get(id), m = new Matrix4();
       if (j && depth < 20) {
-        const a = new Vector3(...j.axis).normalize(), d = (this.values[j.id] ?? j.value) - j.value;
+        if (j.blend) return m;
+        const a = new Vector3(...j.axis).normalize(), d = this.valueOf_(j) - j.value;
         if (j.kind === 'prismatic') m.makeTranslation(a.x * d, a.y * d, a.z * d);
         else { const o = new Vector3(...j.origin); m.makeTranslation(o.x, o.y, o.z).multiply(new Matrix4().makeRotationAxis(a, (d * Math.PI) / 180)).multiply(new Matrix4().makeTranslation(-o.x, -o.y, -o.z)); }
-        m.premultiply(motion(j.parent, depth + 1));
+        if (j.parent) m.premultiply(motion(j.parent, depth + 1));
       }
       memo.set(id, m); return m;
     };
-    for (const [id, g] of this.parts) { g.matrix.multiplyMatrices(motion(id), g.userData.base); g.matrixWorldNeedsUpdate = true; }
+    for (const [id, g] of this.parts) { g.matrix.multiplyMatrices(motion(id), g.userData.base); g.matrixWorldNeedsUpdate = true; this.flex(g); }
+  }
+  valueOf_(j) { if (!j.ratio_of) return this.values[j.id] ?? j.value; const q = this.joints.find((x) => x.id === j.ratio_of.joint); return q ? j.value + (this.valueOf_(q) - q.value) * j.ratio_of.ratio : j.value; }
+  /** a part that bends rather than moves: its solved shape at one end of the travel, blended towards the other */
+  flex(g) {
+    const f = g.userData.bend; if (!f) return;
+    const j = f.joint, k = (this.valueOf_(j) - j.min) / (j.max - j.min || 1); if (f.at === k) return; f.at = k;
+    g.children.filter((x) => x.isMesh).forEach((m, i) => { const p = m.geometry.getAttribute('position'), a = f.a[i], b = f.b[i]; if (!b || b.length !== a.length) return; for (let n = 0; n < a.length; n++) p.array[n] = a[n] + (b[n] - a[n]) * k; p.needsUpdate = true; m.geometry.computeVertexNormals(); });
   }
 
   measure() {
@@ -213,6 +234,8 @@ export class Viewer {
     return [x0, y0, x1, y1];
   }
 }
+
+const copy = (g) => { const c = new BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) c.setAttribute(k, a.clone()); c.setIndex(g.index); return c; };
 
 /** Parts the run wrote without an assembly all sit on the same spot. Stand them side by side instead of inside each other. */
 function spread(parts, joints) {

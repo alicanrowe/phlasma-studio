@@ -1,6 +1,6 @@
 // The proof: every measured check as a bar against one shared limit line, so a failure is a bar that stops short.
 import { calm, h, mark } from './dom.js';
-import { num, plural } from './format.js';
+import { low, num, plural } from './format.js';
 import { checkWords, figures, ratio, verdict } from './plain.js';
 
 const LINE = 0.36; // where the limit sits across the bars
@@ -67,6 +67,6 @@ export class Proof {
 export function summary(view) {
   const m = (view.checks || []).filter((c) => !c.yes_no && c.status === 'pass').map((c) => ({ c, r: ratio(c) })).filter((x) => x.r != null).sort((a, b) => a.r - b.r)[0];
   if (!m) return '';
-  const n = checkWords(m.c).name; const low = n.charAt(0).toLowerCase() + n.slice(1);
-  return m.r < 1.005 ? `The closest call is “${low}”, right at its limit.` : `The closest call is “${low}”, ${m.r < 2 ? `${Math.round((m.r - 1) * 100)}% past its limit` : `${num(m.r)} times its limit`}.`;
+  const n = low(checkWords(m.c).name);
+  return m.r < 1.005 ? `The closest call is “${n}”, right at its limit.` : `The closest call is “${n}”, ${m.r < 2 ? `${Math.round((m.r - 1) * 100)}% past its limit` : `${num(m.r)} times its limit`}.`;
 }

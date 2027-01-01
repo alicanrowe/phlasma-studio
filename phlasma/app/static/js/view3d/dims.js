@@ -54,21 +54,21 @@ export class Dims {
     if (!this.visible || !v.w || !v.size) return;
     this.svg.setAttribute('viewBox', `0 0 ${v.w} ${v.h}`);
     if (!this.sized) { for (const it of this.items) { it.w = it.lab.offsetWidth; it.hh = it.lab.offsetHeight; } this.sized = true; }
-    const taken = [...keepOut], segs = [];
+    const taken = [...keepOut], lines = new Map(this.items.map((it) => { const g = this.spots(it, v).geo; return [it, [g.A[0], g.A[1], g.B[0], g.B[1]]]; }));
     for (const it of this.items) {
       const { w, hh } = it, all = this.spots(it, v), { a, b, A, B, off, reach } = all.geo;
       let best = null, over_ = null;
       const front = a[2] < 1 && b[2] < 1;
       if (front) for (const { p } of all) {
         const q = [p[0] - w / 2, p[1] - hh / 2, p[0] + w / 2, p[1] + hh / 2];
-        if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > v.h - 4 || taken.some((z) => hit(q, z)) || segs.some((z) => crosses(q, z))) continue;
+        if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > v.h - 4 || taken.some((z) => hit(q, z)) || this.items.some((o) => o !== it && o.lab.style.visibility !== 'hidden' && crosses(q, lines.get(o)))) continue;
         if (v.covers(q)) { over_ ||= { p, q }; continue; } // rather beside the part than on it
         best = { p, q }; break;
       }
       best ||= over_;
       it.lab.style.visibility = best ? '' : 'hidden'; it.g.style.visibility = best ? '' : 'hidden';
       if (!best) continue;
-      taken.push(best.q); segs.push([A[0], A[1], B[0], B[1]]);
+      taken.push(best.q);
       it.lab.style.transform = `translate(${Math.round(best.q[0])}px,${Math.round(best.q[1])}px)`;
       const [ext, run, ticks, lead] = it.g.children, f = (x) => x.toFixed(1), L = (x0, y0, x1, y1) => `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
       const over = (p, P) => { const l = Math.hypot(P[0] - p[0], P[1] - p[1]) || 1; return [P[0] + ((P[0] - p[0]) / l) * 6, P[1] + ((P[1] - p[1]) / l) * 6, p[0] + ((P[0] - p[0]) / l) * 3, p[1] + ((P[1] - p[1]) / l) * 3]; };

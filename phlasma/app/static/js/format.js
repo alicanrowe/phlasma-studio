@@ -23,6 +23,8 @@ export function seconds(t) {
   return `${m} minute${m === 1 ? '' : 's'}${r ? ` ${r} seconds` : ''}`;
 }
 
+export const clockWords = (t) => { const n = Math.floor(t); return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${String(n % 60).padStart(2, '0')} s`; };
+
 export function bytes(n) {
   if (n < 1000) return `${n} B`;
   if (n < 1e6) return `${Math.round(n / 1000)} KB`;
@@ -38,4 +40,6 @@ export function when(t) {
 }
 
 export const nice = (x) => { const t = String(x ?? '').replace(/[_-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** lower-case the first word, unless it's a name like X or M6 */
+export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

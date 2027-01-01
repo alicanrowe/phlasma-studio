@@ -52,6 +52,7 @@ export class Home {
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
     this.got.replaceChildren(h('p', { class: 'got-lead', text: 'Here is what will be designed:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
+    if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `Not used: ${p.unread.join(', ')}. If that matters, put it into one of the values above.`));
     this.form.classList.add('ready');
     return p;
   }
