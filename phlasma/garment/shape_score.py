@@ -360,8 +360,9 @@ def _hem_facts(line):
 
 
 # ---------------------------------------------------------------- scoring
-def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
+def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, through=()):
     """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}.
+    through: pieces found passing through each other, each a fault.
     pattern_length: length of a worn coat's own flat pattern, back-neck seam to lowest hem, mm (see "Scale of a worn coat").
     posed: a dict to fill with the candidate layout as it was compared, after the pose and width steps (for the overlay)."""
     check(ref)
@@ -508,6 +509,9 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
     top = lambda d: float(np.mean(sorted(d.values(), reverse=True)[:4])) if d else 0.0     # the four worst parts: one ragged lapel is seen
     parts["edges"] = {"score": min(grade(top(rough), "rough"), grade(top(wiggle), "wiggle")), "worst4_rough": top(rough), "worst4_wiggle": top(wiggle),
                       "rough": rough, "wiggle": wiggle}
+    if through:                            # cloth inside cloth is not a clean coat however smooth its outline is
+        faults += list(through)
+        parts["edges"]["score"] = min(parts["edges"]["score"], 5.0)
     # groups
     groups = {}
     for grp, (_, names) in GROUPS.items():
@@ -534,10 +538,7 @@ def score_both(ref, flat, worn, posed=None, judges=(), through=()):
     judges: overall marks (0..10) of blind judges who saw the reference and the coat; through: pieces found passing through each other (`crossing_faults`)."""
     a = score(ref, flat)
     b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed,
-              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]))
-    if through:
-        b["faults"] += list(through)
-        b["pass"] = False
+              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]), through=through)
     n, med = len(judges), float(np.median(judges)) if len(judges) else None
     num = a["pass"] and b["pass"]
     why = [] if num else ["numbers"]
