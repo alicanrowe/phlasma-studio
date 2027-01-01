@@ -2,7 +2,7 @@
 
 `phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
 stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
-(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 60 tests, 48-50 s). All sources read 1 Jan 2027.
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 67 tests, about a minute). All sources read 1 Jan 2027.
 
 ## Results
 
@@ -97,17 +97,20 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
   Peaks at holes count in full, which is strict: lower the key if local yield is acceptable there.
 - **Constant-load row**, when there is a constant load: that load alone must be the same factor away from buckling.
 - **Small-strain row**, only when it fails: typical stress / E at the required load above 5 % (rubber) is outside what this method means.
-- **Symmetry row**, only when it fails: a flat face (square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
+- **Symmetry row**, only when it fails: a flat face (within 10 degrees of square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
   every combination of the planes is also solved antisymmetric and the lowest mode is judged. A rigid motion this frees is pinned at single nodes (with
-  a warning), which can only stiffen. false = a real frictionless guide. Cut faces at other angles are not detected.
+  a warning), which can only stiffen. false = a real two-sided guide, and the elastic row then says that the spec claims it. `buckling_fixes` answers the question only
+  when it lets go of that normal; the supports as modelled are then solved too. A turned cut face cannot be solved antisymmetric (supports hold only x, y, z;
+  at 1 degree the factor came out 15 % too high), so `symmetry`: true is refused there: turn the part.
 - **Pressure on a face with a free rim** is not conservative. When the dropped part exceeds 5 %, the dead-load answer is solved too and the lower is judged;
   flutter cannot be found by an eigenvalue solve of this kind.
 - Several solids in one file need `bonded`: true. Unknown or mistyped keys at any level are refused.
-- **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %.
+- **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %, at most 30 %, and the row
+  says so when the spec loosens it. `min_load_factor` and `min_peak_yield_factor` below 1 are bad input; so are E outside 0.001 to 1.5e6 MPa and yield above 1e4 MPa.
 - **Solver row**: bound on the relative eigenvalue error <= 1e-4.
-- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the end of the search, if lower). It is proved by a symmetric factorisation of K + lambda Ks without row exchanges: all pivots positive there, and positive definite at
+- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the end of the search, if lower). It is proved by a Cholesky factorisation of K + lambda Ks: all pivots positive there, and positive definite at
   lambda = 0, so positive definite in between (the lowest eigenvalue is concave in lambda). The test confirms it with a dense eigenvalue solve. The
-  same pivot count just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
+  same test just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
   factorisation, so the bound rests on the converged eigensolve, and the row says so. Yield is judged as usual.
 - **Shell row**, only when it fails: a thin curved wall and no `knockdown` in the spec. 1.0 is accepted when given on purpose.
 - Solver failure, NaN or an unsettled mesh = fail.
@@ -134,12 +137,17 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 | half model of a 20 x 10 x 300 strut | 1.50 (full strut) | 5.99, pass | fails without `symmetry`; 1.505 with it |
 | `"constant": "false"` | | read as true | bad input |
 | two loose blocks in one file | | welded, pass | bad input without `bonded` |
+| half model turned 1 degree, or `buckling_fixes` the same as `fixes` | 1.52 | 23.3, pass | fails without `symmetry` |
+| E or yield typed in Pa; `min_load_factor` 0.1 | | pass | bad input |
+| any JSON job file through the stand-alone verb | | refused | runs |
 
 ## Solvers
 
-SuperLU with geometric nested dissection (26 580-dof cube: 5 s against 25 s with MMD ordering). Above 3 500 dofs in the largest separator:
+Own multifrontal Cholesky (numpy + LAPACK) with geometric nested dissection; on pieces over 1 000 nodes nine cut directions are tried and the smallest
+separator kept, because a cut across the longest side can run along the inside of a bent sheet. Same answers as SuperLU, used until 1 Jan 2027, to all
+printed digits. Check of a 40 x 40 x 150 x 2 mm bent angle (91 788 dofs on the finer mesh): 184 s before, 35 s now. Above 3 500 dofs in the largest separator:
 LOBPCG with a pyamg cycle as preconditioner. Same factor as the direct route (test: 1e-6; 551.34 both on a 39 690-dof block); a 183 750-dof
-block took 187 s. Slender parts stay on the direct route (91 476-dof cantilever: 26 s). If neither works: BucklingError, and the check fails.
+block took 187 s. Slender parts stay on the direct route. If neither works: BucklingError, and the check fails.
 
 ## Known limits
 
