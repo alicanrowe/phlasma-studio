@@ -379,3 +379,174 @@ def test_folder_of_stls_loads(tmp_path):
     assert sorted(a.by) == ["block", "plate"]
     assert run(a, [3])["rules"][3]["status"] == "PASS"
     assert run(a, [1])["rules"][1]["status"] == "FAIL"                                     # the screw is not in the folder
+
+
+# ------------------------------------------------------------------ joints that no screw makes
+def seat(z, **j):
+    """a block over a plate with a lid above it"""
+    ps = [P("plate", "made", box(-20, 20, -20, 20, -6, 0)), P("pad", "bought", box(-5, 5, -5, 5, z, z + 5)), P("lid", "made", box(-20, 20, -20, 20, 5, 9))]
+    return Assembly(ps, joints=[{"a": "pad", "b": "plate", **j}, {"a": "lid", "b": "pad", "type": "bond", "note": "test"}])
+
+
+def test_gravity_and_clamped_seats_need_a_reason_and_are_measured():
+    with pytest.raises(BadJob):
+        run(seat(0, type="gravity"), [1])
+    check(seat(0, type="gravity", note="lies in the tray"), 1)
+    check(seat(0.1, type="clamped", note="between plate and lid"), 1)
+    floats = [P("plate", "made", box(-20, 20, -20, 20, -6, 0)), P("pad", "bought", box(20.05, 30, -5, 5, -5, 0))]              # beside the plate, nothing below it
+    check(Assembly(floats, joints=[{"a": "pad", "b": "plate", "type": "gravity", "note": "lies on it"}]), 1, "the way down is free")
+    check(Assembly([P("plate", "made", box(-20, 20, -20, 20, -6, 0)), P("pad", "bought", box(-5, 5, -5, 5, 0, 5))], joints=[{"a": "pad", "b": "plate", "type": "clamped", "note": "squeezed"}]), 1, "declared clamped")
+
+
+def test_gravity_seat_does_not_hold_a_rotating_part():
+    a = Assembly([P("disc", "made", cyl((0, 0, 0), Z, 20, 5), group="w"), P("weight", "bought", box(-3, 3, -3, 3, 5, 9), group="w")], joints=[{"a": "weight", "b": "disc", "type": "gravity", "note": "lies there"}],
+                 rotating=[{"name": "wheel", "ids": ["weight"], "axis": Z}])
+    check(a, 5, "no stop")
+
+
+def test_declared_thread_needs_a_round_seat():
+    def port(d, long=8):
+        return Assembly([P("block", "made", box(-10, 10, -10, 10, 0, 20) - cyl((0, 0, 20 - long), Z, d / 2, 30)), P("barb", "bought", cyl((0, 0, 20 - long + 0.5), Z, 4.5, long + 8))], joints=[{"a": "barb", "b": "block", "type": "thread", "note": "10-32, tapped"}])
+    check(port(9.0), 1)
+    check(port(12.0), 1, "declared thread")
+
+
+def test_press_in_part_whose_maker_names_only_the_hole():
+    def fit(tol, **j):
+        return Assembly([P("wedge", "printed", box(-10, 10, -10, 10, 0, 20) - cyl((0, 0, -1), Z, 4.0, 30), tol={"hole": tol}), P("plunger", "bought", cyl((0, 0, 1), Z, 3.99, 16))], joints=[{"a": "plunger", "b": "wedge", "type": "press", "note": "press in", **j}])
+    maker = {"hole": [8.0, 8.015], "source": "maker's page"}
+    check(fit([0, 0.015]), 1, "loose")
+    check(fit([0, 0.015], **maker), 1)
+    check(fit([-0.2, 0.2], **maker), 1, "the maker asks for")                       # a printed hole that nobody reams
+    with pytest.raises(BadJob):
+        run(fit([0, 0.015], hole=[8.0, 8.015]), [1])
+
+
+def test_same_fault_on_twenty_parts_is_one_finding_with_every_place():
+    r = check(Assembly([P("plate", "made", box(-200, 200, -20, 20, -6, 0), ground=True)] + [Part("foot", "bought", man=box(20 * i, 20 * i + 9, 30, 39, 0, 9), id=f"foot #{i}") for i in range(8)]), 1, "no joint")
+    f = [f for f in r["findings"] if f["part"].startswith("foot")]
+    assert len(f) == 1 and f[0]["n"] == 8 and len(f[0]["more"]) == 7
+
+
+# ------------------------------------------------------------------ 4, 7, 8, 12, 13, 15: fewer false alarms, same faults
+def test_rule_4_gap_carried_by_a_washer():
+    ps = plates(gap=1.0, L=12)
+    check(Assembly(ps), 4, "open gap of 1.00")
+    r = check(Assembly(ps + [P("shim", "bought", cyl((0, 0, 20), Z, 7, 1.0, 1.7))]), 4)
+    assert not any("open gap" in f["msg"] for f in r["findings"])
+
+
+def test_rule_7_heat_set_insert_forms_its_own_hole():
+    def ins(**j):
+        return Assembly([P("print", "printed", box(-10, 10, -10, 10, 0, 20) - cyl((0, 0, 10), Z, 2.8, 30)), P("insert", "bought", cyl((0, 0, 12), Z, 2.8, 8))], joints=[{"a": "insert", "b": "print", "type": "bond", "note": "melted in", **j}])
+    check(ins(), 7, "worst-case")
+    assert run(ins(formed=True), [7])["rules"][7]["status"] == "PASS"
+
+
+def test_rule_12_measures_the_cut_file(tmp_path):
+    ezdxf = pytest.importorskip("ezdxf")
+
+    def job(holes):
+        doc = ezdxf.new()
+        m = doc.modelspace()
+        m.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True)
+        for x, r in holes:
+            m.add_circle((x, 20), r)
+        doc.saveas(tmp_path / "p.dxf")
+        solid = box(0, 60, 0, 40, 0, 12.7) - cyl((20, 20, -1), Z, 10, 20) - cyl((34, 20, -1), Z, 1.25, 20)
+        return Assembly([P("plate", "made", solid, process="laser", t=12.7, min_bridge=4.83, file="p.dxf")], base=str(tmp_path))
+    check(job([(20, 10), (34, 1.25)]), 12, "narrowest about 2.75")
+    check(job([(20, 10)]), 12)                                  # the small hole is drilled later, it is not in the cut file
+
+
+def test_rule_13_a_ray_does_not_see_the_next_ray():
+    """a tube open at one end: its bottom must not count as an obstacle for the way out at the top"""
+    cup = box(-40, 40, -40, 40, 0, 60) - box(-20, 20, -20, 20, 5, 61)
+    ps = [P("cup", "made", cup), P("roof", "made", box(-40, -21, -40, 40, 300, 310)), P("core", "made", box(-19, 19, -19, 19, 6, 40))]
+    check(Assembly(ps, build_order=[{"step": "1", "add": ["cup", "roof"]}, {"step": "2", "add": ["core"]}]), 13)
+    ps[1] = P("roof", "made", box(-40, 40, -40, 40, 61, 70))
+    check(Assembly(ps, build_order=[{"step": "1", "add": ["cup", "roof"]}, {"step": "2", "add": ["core"]}]), 13, "stopped by roof")
+
+
+def test_rule_13_pin_drawn_with_the_diameter_of_its_bore():
+    def press(slot):
+        """a plunger that goes up into the slot before it can go down its bore"""
+        b = box(-20, 20, -20, 20, 0, 60) - cyl((0, 0, 5), Z, 4, 30) - box(-12, 12, -21, 21, 30, 30 + slot)
+        return Assembly([P("wedge", "made", b), P("plunger", "bought", cyl((0, 0, 10), Z, 4, 20))], build_order=[{"step": "1", "add": ["wedge"]}, {"step": "2", "add": ["plunger"]}])
+    check(press(40), 13)
+    check(press(10), 13, "stopped by wedge")
+
+
+def test_rule_13_back_off_then_sideways():
+    wall = P("wall", "made", box(-5, 5, -40, 40, 0, 80) - box(-6, 6, -5, 5, 20, 30))
+    plug = P("plug", "bought", box(-4, 12, -4, 4, 21, 29) + box(5.1, 12, -8, 8, 18, 32))
+    far = P("rack", "made", box(60, 66, -40, 40, 0, 80))
+    order = [{"step": "1", "add": ["wall", "rack"]}, {"step": "2", "add": ["plug"]}]
+    check(Assembly([wall, plug, far], build_order=order), 13)
+    near = P("rack", "made", box(13, 20, -40, 40, 0, 80))
+    check(Assembly([wall, plug, near], build_order=order), 13, "no straight way in")
+
+
+# ------------------------------------------------------------------ 17 to 21
+def test_rule_17_block_runs_off_its_rail():
+    def rail(t, margin=0):
+        return Assembly([P("rail", "bought", box(0, 200, 0, 12, 0, 8)), P("block", "bought", box(80, 125, -8, 20, 3, 13))], slides=[{"name": "X", "rail": "rail", "ids": ["block"], "axis": X, "travel": t, "margin": margin}])
+    r = check(rail([-60, 90]), 17, "15.0 mm past the end")
+    assert r["findings"][0]["room_mm"] == -15.0
+    check(rail([-60, 70]), 17)
+    check(rail([-60, 70], 10), 17, "only 5.0 mm")
+    a = rail([-60, 70])
+    a.slides[0]["ids"] = ["nobody"]
+    check(a, 17, "not in the model")
+
+
+def test_rule_18_index_lock_play():
+    def lock(w, limit=0.5):
+        slot = cyl((0, 0, 0), Z, 40, 6) - box(30, 41, -5, 5, -1, 7)
+        return Assembly([P("wheel", "made", slot), P("pawl", "made", box(32, 50, -w / 2, w / 2, 0, 6))], locks=[{"name": "index", "turn": ["wheel"], "against": ["pawl"], "axis": Z, "point": [0, 0, 0], "limit": limit, "why": "edge moves 0.3 mm"}])
+    r = check(lock(9.0), 18, "rocks")
+    assert r["findings"][0]["play_deg"] == pytest.approx(2 * np.degrees(0.5 / 40), rel=0.1)       # 0.5 mm each side at the 40 mm rim
+    check(lock(9.9), 18)
+    check(lock(10.4), 18, "already run into each other")
+
+
+def test_rule_19_bought_length():
+    def rod(L, **k):
+        return Assembly([P("lead screw", "bought", cyl((0, 0, 0), X, 4, 375))], bom=[{"item": "Tr8x2 x " + str(L), "qty": 1, "match": "^lead screw", "length": L, **k}])
+    check(rod(350), 19, "375.0 mm long in the model")
+    check(rod(375), 19)
+    check(rod(500, cut=True), 19)
+    check(rod(350, cut=True), 19, "too short")
+    check(Assembly([P("M4x25", "fastener", cap((0, 0, 0), Z, 4, 20), m=4)]), 19, "called M4x25")
+    check(Assembly([P("M4x20", "fastener", cap((0, 0, 0), Z, 4, 20), m=4)]), 19)
+
+
+def test_rule_20_sensor_named_but_not_modelled():
+    def has(ps, **k):
+        return Assembly(ps, named=[{"name": "float switch", "source": "printer.cfg [gcode_button sump]", "match": "float switch", "per": 2, **k}])
+    one, two = P("water float switch", "bought", box(0, 9, 0, 9, 0, 9)), P("sump float switch", "bought", box(20, 29, 0, 9, 0, 9))
+    check(has([one]), 20, "1 of 2 in the model")
+    check(has([one, two]), 20)
+    assert check(has([one], absent="in the hose, no mount"), 20)["listed"]
+    check(Assembly([one], named=[{"name": "buzzer", "source": "wiring"}]), 20, "nobody says")
+
+
+def test_rule_21_notes_against_the_holes():
+    def flange(text, pcd=55, n=4, depth=7):
+        b = cyl((0, 0, 0), Z, 40, 7)
+        for k in range(n):
+            a = 2 * np.pi * k / n
+            b -= cyl((pcd / 2 * np.cos(a), pcd / 2 * np.sin(a), 7 - depth), Z, 1.65, 9)
+        return Assembly([P("flange", "made", b)], notes=[{"part": "flange", "text": text, "source": "flange.svg"}])
+    say = "4 x dia 3.3 through, TAP M4 through on 55 PCD"
+    check(flange(say), 21)
+    check(flange(say, pcd=52), 21, "not 55")
+    check(flange(say, n=3), 21, "3 hole(s)")
+    check(flange("4 x dia 4.2 through on 55 PCD"), 21, "0 hole(s)")
+    check(flange("4 x dia 3.3 x 5 deep"), 21, "depth is 7.00")
+    check(flange("4 x dia 4.2, TAP M4 through"), 21, "M4 needs a")
+
+
+def test_new_rules_without_data_are_not_a_pass():
+    r = run(Assembly([P("a", "made", box(0, 9, 0, 9, 0, 9))]), [17, 18, 19, 20, 21])
+    assert r["not_checked"] == [17, 18, 19, 20, 21] and not r["ready"]

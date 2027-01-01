@@ -19,7 +19,8 @@ from ..core.jobs import BadJob
 TITLES = {1: "every part is joined", 2: "bolt patterns have partner holes", 3: "one file per part, all instances alike", 4: "fasteners", 5: "rotating parts held both ways",
           6: "rings slide onto their seats", 7: "slip fits clear at worst case", 8: "sleeve shorter than its stack", 9: "springs, collars, nuts land on material", 10: "bought parts match vendor size",
           11: "fluid parts have an open path", 12: "sheet bridges and bend relief", 13: "written build order has an insertion path", 14: "moves are clear", 15: "BOM equals model",
-          16: "overlaps and exemptions"}
+          16: "overlaps and exemptions", 17: "carriages and nuts stay on their rail or screw", 18: "index lock play", 19: "bought lengths match the model", 20: "parts named in the build order or firmware exist",
+          21: "drawing notes match the holes"}
 # ISO metric coarse pitch (ISO 261), read from en.wikipedia.org/wiki/ISO_metric_screw_thread, 1 Jan 2027
 COARSE = {2.0: 0.4, 2.5: 0.45, 3.0: 0.5, 4.0: 0.7, 5.0: 0.8, 6.0: 1.0, 8.0: 1.25, 10.0: 1.5, 12.0: 1.75}
 # hex key across flats per screw: ISO 4762 values and M3/M4 of ISO 10642 from search extracts of fasten.it/norms/norm/din_en_iso_4762 and accu-components.com (1 Jan 2027).
@@ -31,8 +32,9 @@ KEY_ARMS = {1.5: (15.5, 46.5), 2: (18, 52), 2.5: (20.5, 58.5), 3: (23, 66), 4: (
 # +- on a diameter when the part states no tolerance. laser: sendcutsend.com/faq/what-is-your-cut-tolerance (+-0.005 in, search extract). The others are ASSUMED.
 TOL_DIA = {"laser": 0.127, "cnc": 0.05, "print": 0.2}
 TOL_BOUGHT = {"hole": (-0.01, 0.01), "shaft": (-0.02, 0.0)}                  # ASSUMED: sold shafts, pins and bearing rings are on or under nominal
-JOINTS = ("press", "bond", "clip", "captive", "insert", "runs_on")
-FIXED = ("screw", "press", "bond", "clip", "insert")
+JOINTS = ("press", "bond", "clip", "captive", "insert", "runs_on", "thread", "clamped", "gravity")
+# thread: a fitting screwed into a tapped port. clamped: squeezed between two parts by a screw elsewhere. gravity: only rests on b (said so, with a reason; rule 5 does not count it as held)
+FIXED = ("screw", "press", "bond", "clip", "insert", "thread", "clamped")
 
 
 # ------------------------------------------------------------------ geometry
@@ -138,8 +140,9 @@ class Part:
     """one solid. kind: made | printed | bought | fastener. Optional keyword data, all used by rules:
     id, file, process (laser|cnc|print), material, unit (solids of one BOUGHT thing), group (moves together), t (sheet stock thickness), tol {"hole": [lo, hi], "shaft": [lo, hi]} on diameter,
     min_bridge, bends, patterns [{"holes", "out", "dia", "type": "tapped|through", "depth"}], role (spring, or work: a tool or workpiece the machine handles, only used in the overlap and move rules), vendor (sizes), fluid {"ports": [...]}, ring,
+    flexible (a hose, belt or cable: it bends round things, so rule 13 does not ask for a straight way in),
     fasteners: type (screw|csk|grub|rod|nut|washer|collar), m (nominal), pitch, L"""
-    KEYS = "id file process material unit group t tol min_bridge bends patterns role vendor fluid ring type m pitch L ground drill".split()
+    KEYS = "id file process material unit group t tol min_bridge bends patterns role vendor fluid ring type m pitch L ground drill flexible".split()
 
     def __init__(self, name, kind, V=None, F=None, shape=None, cyl=None, man=None, **kw):
         bad = set(kw) - set(self.KEYS)
@@ -177,8 +180,9 @@ class Part:
 class Assembly:
     def __init__(self, parts, name="assembly", **kw):
         self.name, self.parts = name, list(parts)
-        for k in ("joints", "exempt", "rotating", "cavities", "moves", "build_order", "bom", "files", "frames", "blind_ok"):
+        for k in ("joints", "exempt", "rotating", "cavities", "moves", "build_order", "bom", "files", "frames", "blind_ok", "slides", "locks", "named", "notes"):
             setattr(self, k, kw.pop(k, None))
+        self.down = _unit(kw.pop("down", None) or (0, 0, -1))
         self.pair_area = kw.pop("pair_area", None)      # mm2: contacts larger than this need their own joint
         self.gap_limit = kw.pop("gap_limit", 1.0)
         self.na = {str(k): v for k, v in (kw.pop("not_applicable", None) or {}).items()}
@@ -358,7 +362,8 @@ def fastener_table(asm):
                     row["thread"].append((q, a, b, blind))
                 elif hs:
                     h = min(hs)
-                    row["clear" if 2 * h[0] >= m + 0.05 else "wrong"].append((q, 2 * h[0], h[2]))
+                    # a screw is never over its nominal size (ISO 965 6g), so the maker's own m mm hole in a bought part passes it; a hole we cut needs room for our tolerance
+                    row["clear" if 2 * h[0] >= m + (-0.01 if q.kind == "bought" else 0.05) else "wrong"].append((q, 2 * h[0], h[2]))
                 elif asm.vol(p, q) > 0.5:
                     row["through"].append((q, asm.vol(p, q), 0))
                 elif asm.gap(p, q) < 0.35:
@@ -400,11 +405,11 @@ def joint_graph(asm):
                 continue
             g = asm.gap(a, b)
             if j["type"] == "press":
-                f = press_holds(asm, a, b)
+                f = press_holds(asm, a, b) if not j.get("hole") else maker_hole(asm, a, b, j)
                 if f is not True:
                     bad.append(_f(a, "declared press fit, but " + f, other=b))
                     continue
-            elif g > {"bond": 0.3, "clip": 0.3, "runs_on": 0.5, "captive": 0.5}[j["type"]] - 1e-9:
+            elif g > {"bond": 0.3, "clip": 0.3, "runs_on": 0.5, "captive": 0.5, "thread": 0.3, "clamped": 0.15, "gravity": 0.15}[j["type"]] - 1e-9:
                 bad.append(_f(a, f"declared {j['type']} joint, but the parts are {'over ' if g >= 0.5 else ''}{g:.2f} mm apart", other=b))
                 continue
             if j["type"] == "captive":
@@ -412,18 +417,62 @@ def joint_graph(asm):
                 if out:
                     bad.append(_f(a, f"declared captive, but it moves 3 mm free along {out[0]}", other=b))
                     continue
+            why = seat_holds(asm, a, b, j["type"])
+            if why:
+                bad.append(_f(a, f"declared {j['type']} joint, but {why}", other=b))
+                continue
             E.append((a.id, b.id, j["type"]))
         return E, bad
     return asm.memo("graph", make)
 
 
+def _blocks(asm, a, v, among=None, base={}):
+    """parts that a small move v of a runs into (more than it overlaps already)"""
+    m, out = a.man.translate(tuple(float(x) for x in v)), []
+    for q in asm.around(a, float(np.linalg.norm(v)) + 0.05):
+        if (among is None or q.id in among) and (m ^ q.man).volume() > asm.vol(a, q) + 0.05:
+            out.append(q.id)
+    return out
+
+
+def seat_holds(asm, a, b, ty):
+    """what the geometry says against a declared thread, clamped or gravity seat, or None. A 0.3 mm push has to run into something:
+    gravity: down, into b. clamped: both ways along one axis, one way into b and the other into some other part. thread: a round outside of a in a round hole of b, 3 mm or more long"""
+    if ty == "gravity":
+        if b.id not in _blocks(asm, a, np.asarray(asm.down) * 0.3):
+            return f"it does not rest on {b.id}: the way down is free"
+    elif ty == "clamped":
+        ax = list(np.eye(3)) + [c[1] for c in a.cyl[:6]] + [flat_axis(a)]
+        for d in ax:
+            n, p = _blocks(asm, a, d * 0.3), _blocks(asm, a, -d * 0.3)
+            if (b.id in n and set(p) - {b.id}) or (b.id in p and set(n) - {b.id}):
+                return None
+        return "nothing stands against it on the other side, so nothing clamps it"
+    elif ty == "thread":
+        # thread depth of pipe and machine threads up to M24 is under 1.7 mm on the radius; a CAD usually draws the two sides at different radii
+        if not any(h[3] and min(t1, h[4]) - max(t0, 0) >= 2.9 and abs(h[2] - r) < 1.7 for x, y in ((a, b), (b, a)) for h in x.cyl for r, _, t0, t1 in coax(h[0], h[1], y.cyl, False, 0.3)):
+            return "no round outside stands 3 mm deep in a round hole"
+
+
 def press_holds(asm, a, b):
     """True if some round pair still interferes with the largest hole and the smallest shaft, else the reason"""
-    f = [(x["gap"] + _tol(x["hole"], "hole")[1] - _tol(x["shaft"], "shaft")[0], x) for x in fit_pairs(asm, a, b)]
+    f = [(x["gap"] + _tol(x["hole"], "hole", x["d_hole"])[1] - _tol(x["shaft"], "shaft", x["d_shaft"])[0], x) for x in fit_pairs(asm, a, b)]
     if not f:
         return "no round hole and shaft within 0.5 mm of each other"
     w, x = min(f, key=lambda t: t[0])
     return True if w <= 1e-6 else f"{x['d_hole']:.2f} hole on {x['d_shaft']:.2f} shaft can be {w:.3f} mm loose at worst-case tolerance"
+
+
+def maker_hole(asm, a, b, j):
+    """a press-in part whose maker gives no size for its outside but says which hole holds it: "hole": [smallest, largest], "source". True if the drawn hole with its tolerance stays inside"""
+    if not str(j.get("source", "")).strip():
+        raise BadJob(f"press joint {j['a']}: a maker's hole needs a source")
+    f = [x for x in fit_pairs(asm, a, b) if x["hole"] is b]
+    if not f:
+        return "no round hole and shaft within 0.5 mm of each other"
+    x = min(f, key=lambda x: abs(x["gap"]))
+    lo, hi = (x["d_hole"] + t for t in _tol(b, "hole", x["d_hole"]))
+    return True if lo >= j["hole"][0] - 2e-3 and hi <= j["hole"][1] + 2e-3 else f"the hole is {lo:.3f} to {hi:.3f} mm, the maker asks for {j['hole'][0]:.3f} to {j['hole'][1]:.3f}"
 
 
 def free_ways(asm, a, dist=3.0):
@@ -471,10 +520,12 @@ def rule_1(asm):
     for p in asm.body:
         if p.vol > rep[p.unit].vol:
             rep[p.unit] = p
-    lone = set()
+    lone, said = set(), {units[f["part"]] for f in bad if f["part"] in units}           # a declared joint the geometry denies is the cause: say it once
     for u, p in rep.items():
         if not have[u]:
             lone.add(u)
+            if u in said:
+                continue
             t = sorted({q.id for r in asm.body if r.unit == u for q in asm.around(r) if q.unit != u and asm.gap(r, q) <= 0.15})
             out.append(_f(p, "no joint: no screw with a thread or nut, press, bond, clip or captive seat. " + (f"Touches {', '.join(t[:5])}" if t else "Touches nothing within 0.15 mm"), other=t[0] if t else None))
     us = list(rep) + [p.id for p in asm.parts if p.kind == "fastener"]
@@ -509,6 +560,9 @@ def contact_area(p, q, e=0.1):
 def rule_2(asm):
     """a bolt hole in a bought part (vendor pattern or modelled), or any screw-size hole that opens onto a neighbour, continues in that neighbour"""
     out, n = [], 0
+    for b in asm.blind_ok or []:
+        if not str(b.get("note", "")).strip():
+            raise BadJob(f"blind_ok {b}: it needs a note that says what the hole is for")
     ok = {(b["part"], b["with"]) for b in asm.blind_ok or []}
     for p in asm.body:
         for pt in p.patterns or []:
@@ -534,6 +588,10 @@ def rule_2(asm):
         miss = defaultdict(list)
         for c, d, r, hole, L in p.cyl:
             if not hole or not 1.0 <= r <= 4.5:
+                continue
+            # the hole's screw is in the model: rule 4 follows that screw to its thread, so a blind end is no fault
+            if any((q.kind == "fastener" or q.unit == p.unit) and any(min(x[3], L) - max(x[2], 0) > 0.3 and x[0] <= r + 0.05 for x in coax(c, d, q.cyl, False, 0.3)) for q in asm.near(np.minimum(c, c + d * L), np.maximum(c, c + d * L), 0.5, (p.id,))):
+                n += 2
                 continue
             for e, s in ((c, -d), (c + d * L, d)):
                 n += 1
@@ -598,12 +656,17 @@ def _dxf_diff(p, path, drill):
     poly = dxf_outline(path)
     if poly is None:
         return "no closed outline in the file"
-    sec, up = section(p)
+    sec, up = section(p, True)
     if sec is None or sec.is_empty:
         return "no section at mid thickness"
-    dia = lambda h: math.sqrt(4 * Polygon(h).area / math.pi)
+    ax = flat_axis(p)
+
+    def dia(h, at=None):
+        """a counterbore is milled after cutting, so a stepped hole counts with its smallest step"""
+        d = math.sqrt(4 * Polygon(h).area / math.pi)
+        return d if at is None else min([2 * x[0] for x in coax(at, ax, p.cyl, True, 0.05)] + [d])
     used = sorted([dia(h) for h in poly.interiors if _round(h)] + [float(x) for x in drill or []])
-    want = sorted((dia(h), i, up(Polygon(h).centroid)) for i, h in enumerate(x for g in getattr(sec, "geoms", [sec]) for x in g.interiors if _round(x)))
+    want = sorted((dia(h, up(Polygon(h).centroid)), i, up(Polygon(h).centroid)) for i, h in enumerate(x for g in getattr(sec, "geoms", [sec]) for x in g.interiors if _round(x)))
     n, miss = len(used), []
     for a in want:
         k = next((x for x in used if abs(x - a[0]) < 0.15), None)
@@ -621,7 +684,8 @@ def _dxf_diff(p, path, drill):
     e, g = size(sec), size(poly)
     if max(abs(e[0] - g[0]), abs(e[1] - g[1])) > 0.3:
         return f"outline {g[0]:.2f} x {g[1]:.2f} in the file, {e[0]:.2f} x {e[1]:.2f} in the model"
-    if abs(sec.area - poly.area) > 0.01 * poly.area + sum(math.pi / 4 * float(x) ** 2 for x in drill or []):
+    step = sum(Polygon(h).area - math.pi / 4 * dia(h, up(Polygon(h).centroid)) ** 2 for g in getattr(sec, "geoms", [sec]) for h in g.interiors if _round(h))
+    if abs(sec.area + step - poly.area) > 0.01 * poly.area + sum(math.pi / 4 * float(x) ** 2 for x in drill or []):
         return f"outline area {poly.area:.0f} mm2 in the file, {sec.area:.0f} in the model"
 
 
@@ -679,7 +743,11 @@ def rule_3(asm):
                 out.append(_f(p, f"file {f} is not this part: {why}"))
                 break
     for f in asm.files or []:
-        if f not in by:
+        if isinstance(f, dict):                              # {"file", "reason"}: a jig or an alternate that is meant to be there without a part
+            if not str(f.get("reason", "")).strip():
+                raise BadJob(f"files entry {f} needs a reason")
+            listed.append(_f(f["file"], f"no part in the model: {f['reason']}"))
+        elif f not in by:
             out.append(_f(f, "file has no part in the model"))
     return _res(out, len(mk), listed)
 
@@ -701,10 +769,12 @@ def tool_ok(asm, s, skip, among):
     blk = Counter()
     r, modes = _key_modes(s)
     bit = tube(top + out * 0.05, out, 0, 3.2, 50, 16) + tube(top + out * 50, out, 0, 12, 90, 24)
-    h = asm.probe(bit, skip, among)
-    if not h:
-        return True, []
-    blk.update(p.id for p, _ in h)
+    slim = tube(top + out * 0.05, out, 0, r + 0.2, 75, 16) + tube(top + out * 75, out, 0, 9, 90, 24)        # a hex screwdriver: 75 mm blade, 18 mm handle (ASSUMED, common for 2 to 4 mm)
+    for t in (bit, slim):
+        h = asm.probe(t, skip, among)
+        if not h:
+            return True, []
+        blk.update(p.id for p, _ in h)
     U = _frame(out)
     for ax, arm, _ in modes:
         h = asm.probe(tube(top + out * 0.05, out, 0, r, ax, 12), skip, among)
@@ -730,22 +800,25 @@ def _open_gaps(asm, r):
     """stretches of a screw between its head and its thread or nut where nothing surrounds it"""
     s = r["s"]
     end = min([x[1] for x in r["thread"] + r["nut"]], default=0)
-    if end <= 0.2:
+    top = s["head_h"] if s["type"] == "csk" else 0.0          # a countersunk head fills its own cone
+    if end - top <= 0.2:
         return []
     R = max([h[0] for q, *_ in r["clear"] for h in coax(s["p"], s["d"], q.cyl, True, 0.3) if h[0] < 1.5 * s["m"] / 2] + [s["m"] / 2]) + 0.05
-    N = max(4, int(math.ceil(end / 0.5)))
-    h, ids = end / N, {r["part"].id}
+    N = max(4, int(math.ceil((end - top) / 0.5)))
+    h, ids = (end - top) / N, {r["part"].id}
+    whole = tube(s["p"] + s["d"] * top, s["d"], R, R + 1.5, end - top, 16)
+    bits = [m for q in asm.near(*np.array(whole.bounding_box()).reshape(2, 3), 0.0, ids) if q.role != "work" for m in [whole ^ q.man] if not m.is_empty()]
     fill = []
     for i in range(N):
-        t = tube(s["p"] + s["d"] * (i * h + 0.02), s["d"], R, R + 1.5, h - 0.04, 16)
-        fill.append(sum(v for _, v in asm.probe(t, ids, tol=0.001)) > 0.15 * t.volume())
+        t = tube(s["p"] + s["d"] * (top + i * h + 0.02), s["d"], R - 0.1, R + 1.6, h - 0.04, 16)
+        fill.append(sum((t ^ m).volume() for m in bits) > 0.15 * math.pi * ((R + 1.5) ** 2 - R ** 2) * (h - 0.04))
     out, a = [], None
     for i, f in enumerate(fill + [True]):
         if not f and a is None:
             a = i
         elif f and a is not None:
             if (i - a) * h > 0.45:
-                out.append((a * h, i * h))
+                out.append((top + a * h, top + i * h))
             a = None
     return out
 
@@ -773,7 +846,7 @@ def rule_4(asm):
     """screws, grubs, threaded rods and nuts"""
     rows, sc = fastener_table(asm)
     present = order_state(asm)["present"]
-    out, done = [], set()
+    out, listed, done = [], [], set()
     fs = [p for p in asm.parts if p.kind == "fastener"]
     for r in rows:
         p, s = r["part"], r["s"]
@@ -804,6 +877,12 @@ def rule_4(asm):
             if len({q.id for q, *_ in r["thread"]}) > 1 and s["type"] not in ("grub",):
                 out.append(_f(p, "threads into two parts at once, so it cannot pull them together: " + ", ".join(q.id for q, *_ in r["thread"]), other=q))
         for g0, g1 in _open_gaps(asm, r) if s["type"] in ("screw", "csk") else []:
+            # a washer or spacer beside the screw can carry the clamp: then the part on the head side cannot move along the screw
+            up_ = [q for q, *_ in r["clear"] if q.kind != "fastener" and q.span(o, d)[0] < g0 + 0.05]
+            via = [b for q in up_[-1:] for b in _blocks(asm, max(up_, key=lambda q: min(q.span(o, d)[1], g0 + 0.1)), d * 0.3) if b not in {x.id for x in up_}]
+            if via and g1 - g0 < 2.0:
+                listed.append(_f(p, f"gap of {g1 - g0:.2f} mm round the screw; the clamp goes through {', '.join(via[:3])}", o + d * g0))
+                continue
             out.append(_f(p, f"pulls across an open gap of {g1 - g0:.2f} mm: the bolted faces do not touch", o + d * g0))
         for q, a, b in r["nut"]:
             if b > L + 0.05 and s["type"] != "rod":
@@ -843,7 +922,7 @@ def rule_4(asm):
                 v = asm.vol(p, q)
                 if v > 0.05 and not (sc[q.id]["type"] in ("collar", "washer")):
                     out.append(_f(p, f"hits fastener {q.id} ({v:.1f} mm3)", other=q))
-    return _res(out, len(fs))
+    return _res(out, len(fs), listed)
 
 
 def rule_5(asm, dist=3.0):
@@ -922,7 +1001,7 @@ def rule_6(asm):
         o, d, ri, ro, L = g
         n += 1
         for q in asm.around(p, 0.3):
-            if q.unit == p.unit or (q.kind == "fastener" and q.type not in ("collar",)) or is_ring(q):
+            if q.unit == p.unit or (q.kind == "fastener" and q.type not in ("collar",)) or is_ring(q) or asm.declared(p, q, ("clip",)):
                 continue
             on = any(min(t1, L) - max(t0, 0) > 0.3 * L and ri - 0.6 < r <= ri + 0.06 for r, h, t0, t1 in coax(o, d, q.cyl, False, 0.3))
             inn = any(min(t1, L) - max(t0, 0) > 0.3 * L and ro - 0.06 <= r < ro + 0.6 for r, h, t0, t1 in coax(o, d, q.cyl, True, 0.3))
@@ -950,12 +1029,17 @@ def fit_pairs(asm, a, b):
                 for r2, _, t0, t1 in coax(p, d, s.cyl, False, 0.15):
                     ov = min(t1, L) - max(t0, 0)
                     if ov > 0.5 and abs(2 * (r - r2)) <= 0.5:
-                        out.append({"hole": h, "shaft": s, "d_hole": 2 * r, "d_shaft": 2 * r2, "gap": 2 * (r - r2), "len": ov, "at": p + d * max(t0, 0)})
+                        out.append({"hole": h, "shaft": s, "d_hole": 2 * r, "d_shaft": 2 * r2, "gap": 2 * (r - r2), "len": ov, "at": p + d * max(t0, 0), "axis": d})
         return out
     return asm.memo(("fit", a.id, b.id), make)
 
 
-def _tol(p, which):
+def _tol(p, which, d=None):
+    """tolerance on a diameter. tol {"hole 8": [0, 0.015]} is for the 8 mm holes only (within 0.06), "hole" for the rest"""
+    for k, v in (p.tol or {}).items():
+        w = k.split()
+        if len(w) == 2 and w[0] == which and d is not None and abs(float(w[1]) - d) < 0.06:
+            return v
     if p.tol and which in p.tol:
         return p.tol[which]
     if p.kind in ("bought", "fastener"):
@@ -969,14 +1053,16 @@ def rule_7(asm):
     out, n = [], 0
     for p in asm.parts:
         for q in asm.around(p, 0.05):
-            if q.id <= p.id or p.unit == q.unit or (asm.declared(p, q, ("press",)) and press_holds(asm, p, q) is True) or any(x.kind == "fastener" and x.type != "collar" for x in (p, q)):
+            if q.id <= p.id or p.unit == q.unit or asm.declared(p, q, ("thread", "clip")) or (asm.declared(p, q, ("bond",)) or {}).get("formed") or (asm.declared(p, q, ("press",)) and press_holds(asm, p, q) is True) or any(x.kind == "fastener" and x.type != "collar" for x in (p, q)):
                 continue
             worst = None
             for f in fit_pairs(asm, p, q):
                 n += 1
-                w = f["gap"] + _tol(f["hole"], "hole")[0] - _tol(f["shaft"], "shaft")[1]
+                w = f["gap"] + _tol(f["hole"], "hole", f["d_hole"])[0] - _tol(f["shaft"], "shaft", f["d_shaft"])[1]
                 if p.kind in ("bought", "fastener") and q.kind in ("bought", "fastener") and f["gap"] > -1e-3:
                     continue                           # both bought for each other: nominal sizes have to agree, the makers keep the tolerance
+                if (asm.declared(p, q, ("press",)) or {}).get("hole") and maker_hole(asm, *((p, q) if f["shaft"] is p else (q, p)), asm.declared(p, q, ("press",))) is True:
+                    continue
                 if w < -1e-6 and (worst is None or w < worst[0]):
                     worst = (w, f)
             if worst:
@@ -994,17 +1080,23 @@ def rule_8(asm):
             continue
         o, d, R, _, _ = max(ex, key=lambda c: c[2])
         L0, L1 = p.span(o, d)
+        if sum(h[3] - h[2] for h in coax(o, d, p.cyl, True, 0.3)) < 0.9 * (L1 - L0):         # a rod with tapped ends is no sleeve
+            continue
         mem, ends = [], [None, None]
-        for q in asm.around(p, 0.3):
-            if q.kind == "fastener":
-                continue
+        ring = [q for q in asm.around(p, 0.3) if q.kind != "fastener"]
+        for q in ring:                                       # round the sleeve, most of it beside the sleeve
             a, b = q.span(o, d)
-            if a >= L1 - 0.05 and a < L1 + 0.3:
-                ends[1] = q
-            elif b <= L0 + 0.05 and b > L0 - 0.3:
-                ends[0] = q
-            elif a > L0 - 0.3 and b < L1 + 0.3 and any(R - 0.05 <= h[0] < R + 1.0 for h in coax(o, d, q.cyl, True, 0.3)):
+            if min(b, L1) - max(a, L0) > 0.5 * (b - a) and any(R - 0.05 <= h[0] < R + 1.0 for h in coax(o, d, q.cyl, True, 0.3)):
                 mem.append(q)
+        if mem:
+            m0, m1 = min(q.span(o, d)[0] for q in mem), max(q.span(o, d)[1] for q in mem)
+            ids = {p.id, *(q.id for q in mem)}
+            for q in {x.id: x for m in [p, *mem] for x in asm.around(m, 0.3) if x.kind != "fastener" and x.id not in ids and x.span(o, d)[1] - x.span(o, d)[0] > 1}.values():
+                a, b = q.span(o, d)
+                if min(abs(a - m1), abs(a - L1)) < 0.3:          # the end plate lands on the stack or, in the fault, on the sleeve
+                    ends[1] = q
+                elif min(abs(b - m0), abs(b - L0)) < 0.3:
+                    ends[0] = q
         if not mem or None in ends:
             continue
         n += 1
@@ -1049,7 +1141,14 @@ def rule_10(asm):
     for p in asm.body:
         if p.vendor and p.vendor.get("size"):
             n += 1
-            e = np.sort(p.man.bounding_box()[3:] - np.array(p.man.bounding_box()[:3]))
+            # "with": pattern on names of the same unit that belong to the size (a case and its ears). "turn": degrees about x that square a tilted part up
+            m = p.man
+            for q in asm.parts:
+                if p.vendor.get("with") and q is not p and q.unit == p.unit and re.search(p.vendor["with"], q.name):
+                    m += q.man
+            if p.vendor.get("turn"):
+                m = m.rotate((float(p.vendor["turn"]), 0, 0))
+            e = np.sort(m.bounding_box()[3:] - np.array(m.bounding_box()[:3]))
             w = np.sort(np.asarray(p.vendor["size"], float))
             if np.abs(e - w).max() > p.vendor.get("tol", 0.5):
                 out.append(_f(p, f"modelled {' x '.join(f'{x:.1f}' for x in e)}, vendor {' x '.join(f'{x:.1f}' for x in w)} mm ({p.vendor.get('source', 'no source given')})"))
@@ -1091,12 +1190,20 @@ def rule_11(asm):
     return _res(out, len(ps))
 
 
-def section(p):
-    """mid-thickness outline of a sheet part: (shapely polygon, function from 2D back to 3D)"""
+def section(p, as_cut=False):
+    """mid-thickness outline of a sheet part: (shapely polygon, function from 2D back to 3D). as_cut: holes drilled into its edges afterwards are filled first"""
     import trimesh
     from shapely.ops import unary_union
     d = flat_axis(p)
-    s = trimesh.Trimesh(p.V, p.F, process=True).section(plane_origin=d * sum(p.span(np.zeros(3), d)) / 2, plane_normal=d)
+    V, F = p.V, p.F
+    side = [c for c in p.cyl if c[3] and abs(np.dot(c[1], d)) < 0.02 and c[2] < 5] if as_cut else []
+    if side:
+        m = p.man
+        for c in side:
+            m += tube(c[0], c[1], 0, c[2] * 1.02, c[4], 48)
+        g = m.to_mesh64()
+        V, F = np.array(g.vert_properties)[:, :3], np.array(g.tri_verts).astype(int)
+    s = trimesh.Trimesh(V, F, process=True).section(plane_origin=d * sum(p.span(np.zeros(3), d)) / 2, plane_normal=d)
     if s is None:
         return None, None
     pl, T = s.to_2D()
@@ -1114,9 +1221,15 @@ def rule_12(asm):
     for p in ps:
         if p.min_bridge:
             n += 1
-            poly, up = section(p)
+            path = os.path.join(asm.base, p.file or "")
+            flat = bool(p.file) and p.file.lower().endswith(".dxf") and os.path.exists(path)
+            if flat:                                         # what the laser cuts: holes drilled later do not count. Places are in the file's own x, y
+                from .buildable import dxf_outline
+                poly, up = dxf_outline(path), lambda q: (q.x, q.y, 0.0)
+            else:
+                poly, up = section(p, True)
             if poly is None or poly.is_empty:
-                out.append(_f(p, "no section at mid thickness"))
+                out.append(_f(p, "no outline to measure"))
                 continue
             w, bad, at2 = p.min_bridge, [], []
             for g in getattr(poly, "geoms", [poly]):
@@ -1133,7 +1246,7 @@ def rule_12(asm):
                         bad.append((2 * k.area / max(k.length, 1e-9) if k.length else 0, up(k.representative_point())))
             if bad:
                 bad.sort(key=lambda x: x[0])
-                out.append(_f(p, f"{len(bad)} bridge(s) under {w:g} mm, narrowest about {bad[0][0]:.2f}", bad[0][1], bridges=[[round(float(x), 2) for x in (b, *q)] for b, q in bad]))
+                out.append(_f(p, f"{len(bad)} bridge(s) under {w:g} mm, narrowest about {bad[0][0]:.2f}" + (f" at ({bad[0][1][0]:.1f}, {bad[0][1][1]:.1f}) in {p.file}" if flat else ""), None if flat else bad[0][1], bridges=[[round(float(x), 2) for x in (b, *q)] for b, q in bad]))
         if p.bends:
             n += 1
             # {"lines": [[[x, y], [x, y]], ...], "r": inside radius, "k": K factor, "outline": [[x, y], ...]} in the flat file's own coordinates, 90 degree bends
@@ -1238,6 +1351,7 @@ def order_state(asm, h=1.0, tol=0.3):
         def get(s):
             return space.setdefault(s, {"ids": [], "top": [np.full(g[2], -np.inf) for g in grid], "bot": [np.full(g[2], np.inf) for g in grid]})
         seen = set()
+        snap = {j["a"] for j in asm.joints or [] if j["type"] == "clip"}
         for step in asm.build_order:
             sp = get(step.get("space", "main"))
             todo = []
@@ -1254,9 +1368,9 @@ def order_state(asm, h=1.0, tol=0.3):
                 st["n"] += 1
                 for i in ids:
                     st["present"].setdefault(i, set(sp["ids"]) | set(ids))
-                fast = all(asm.by[i].kind == "fastener" for i in ids)
+                # screws: rule 4 looks at their way in. Hoses bend, and a split ring that is clipped on is opened to get over the shaft
+                fast = all(asm.by[i].kind == "fastener" or asm.by[i].flexible or asm.by[i].role == "work" or (i in snap and is_ring(asm.by[i])) for i in ids)
                 free = not sp["ids"]
-                blk = Counter()
                 for k in range(len(axes)):
                     if free or fast:
                         break
@@ -1266,23 +1380,44 @@ def order_state(asm, h=1.0, tol=0.3):
                         up += int((sp["top"][k][f] > a + tol).sum())
                         dn += int((sp["bot"][k][f] < b - tol).sum())
                     free = up < 3 or dn < 3
-                if not free and not fast:              # something far off stands in the way: is there room for the travel that sets it free of its neighbours?
-                    ps = [asm.by[i] for i in ids]
-                    bb = np.array([np.min([p.bb[0] for p in ps], 0), np.max([p.bb[1] for p in ps], 0)])
-                    here = set(sp["ids"])
-                    for d in (s * w for w in way for s in (1, -1)):
-                        v = d * (max(np.ptp(np.concatenate([p.V for p in ps]) @ d) + 20, TRAVEL))
-                        sta = [q for q in asm.near(np.minimum(bb[0], bb[0] + v), np.maximum(bb[1], bb[1] + v), 0, set(ids)) if q.id in here]
-                        if not any(px >= 3 for _, _, px in _leg(asm, ps, sta, {}, v).values()):
-                            free = True
-                            break
                 if not free and not fast:
-                    for i in ids:
-                        for q in asm.near(asm.by[i].bb[0], asm.by[i].bb[1], 1.0, set(ids)):
-                            if q.id in sp["ids"]:
-                                blk[q.id] += 1
+                    # something far off stands in the way: is there room for the travel that sets it free of its neighbours? If not at once, then after backing off a little (a plug out of its socket)
+                    ps, here = [asm.by[i] for i in ids], set(sp["ids"])
+                    bb = np.array([np.min([p.bb[0] for p in ps], 0), np.max([p.bb[1] for p in ps], 0)])
+                    pts = np.concatenate([p.V for p in ps])
+
+                    own = {p.unit for p in ps}             # pieces of one bought unit were made to go together
+
+                    def stops(v, off=None):
+                        q0 = np.zeros(3) if off is None else off
+                        sta = [q for q in asm.near(np.minimum(bb[0], bb[0] + v) + q0, np.maximum(bb[1], bb[1] + v) + q0, 0, set(ids)) if q.id in here]
+                        c = Counter()
+                        for (_, q), (_, _, px) in _leg(asm, ps, sta, {}, v, off=off, fits=True).items():
+                            c[asm.parts[q].id] += px if px >= 3 and asm.by[asm.parts[q].id].unit not in own else 0
+                        return +c
+                    dirs, first = [s * w for w in way for s in (1, -1)], []
+                    far = lambda d: max(np.ptp(pts @ d) + 20, TRAVEL)
+                    for d in dirs:
+                        c = stops(d * 8.0)
+                        first.append((1, sum(c.values()), d, c))
+                        if not c:
+                            c = stops(d * far(d))
+                            first[-1] = (0, sum(c.values()), d, c)          # clear of its neighbours, then stopped further on: the more useful thing to say
+                            if not c:
+                                free = True
+                                break
+                    if not free:
+                        out_ = [d for _, _, d, _ in first if not stops(d * 8.0)]
+                        for d, e in ((d, e) for d in out_ for e in dirs if abs(e @ d) < 0.9):
+                            for k in (8.0, 15.0, float(np.ptp(pts @ d)) + 5):
+                                if not free and (k == 8.0 or not stops(d * k)) and not stops(e * far(e), d * k):
+                                    free = True
+                            if free:
+                                break
+                if not free and not fast:
+                    _, _, d, blk = min(first, key=lambda x: x[:2])
                     p = asm.by[max(ids, key=lambda i: asm.by[i].vol)]
-                    st["findings"].append(_f(p, f"step {step['step']}: {label or p.name} has no straight way in past what is already there; next to it: {', '.join(list(blk)[:5])}", step=step["step"]))
+                    st["findings"].append(_f(p, f"step {step['step']}: {label or p.name} has no straight way in past what is already there; the best way out, along ({', '.join(f'{x:.2f}' for x in d)}), is stopped by {', '.join(i for i, _ in blk.most_common(4))}", step=step["step"]))
                 for k in range(len(axes)):
                     for i in ids:
                         f, a, b = depth(i, k)
@@ -1290,7 +1425,7 @@ def order_state(asm, h=1.0, tol=0.3):
                         sp["top"][k][f] = np.maximum(sp["top"][k][f], b)
                 sp["ids"] += ids
                 seen |= set(ids)
-        st["missing"] = [p for p in asm.parts if p.id not in seen]
+        st["missing"] = [p for p in asm.parts if p.id not in seen and p.role != "work"]
         for s, v in space.items():
             if s != "main" and v["ids"]:
                 st["findings"].append(_f(s, f"sub-assembly with {len(v['ids'])} parts is never joined to the machine"))
@@ -1305,15 +1440,20 @@ def rule_13(asm):
     return _res(st["findings"] + [_f(p, "in the model but in no build step") for p in st["missing"]], st["n"])
 
 
-def _leg(asm, mov, sta, T, v, h=1.0):
-    """first contact on a straight move v of the parts mov (each at its start pose T[group]): {(moving, standing): (travel, xyz)}"""
+def _leg(asm, mov, sta, T, v, h=1.0, off=None, fits=False):
+    """first contact on a straight move v of the parts mov (each at its start pose T[group]): {(moving, standing): (travel, xyz)}.
+    fits: a part drawn with the same diameter as its bore slides along that bore: facets that touch at the fit's own radius do not count, and neither does a declared thread that screws out that way"""
     L = float(np.linalg.norm(v))
     R = _frame(v)
+    if off is not None:                                    # whole cells sideways, so the same rays serve every start
+        o = R @ np.asarray(off, float)
+        o[:2] = np.round(o[:2] / h) * h
+        off = o @ R
 
     def at(p):
         M = T.get(p.group)
         return p.V if M is None else p.V @ np.asarray(M)[:3, :3].T + np.asarray(M)[:3, 3]
-    mv = [(p, at(p)) for p in mov]
+    mv = [(p, at(p) if off is None else at(p) + off) for p in mov]
     st = [(p, at(p)) for p in sta]
     lo = np.min([x.min(0) for _, x in mv], 0)
     hi = np.max([x.max(0) for _, x in mv], 0)
@@ -1321,10 +1461,15 @@ def _leg(asm, mov, sta, T, v, h=1.0):
     st = [(p, x) for p, x in st if np.all(x.min(0) < hi) and np.all(x.max(0) > lo)]
     E = []
     W = [x @ R.T for _, x in mv]
-    box = np.min([x.min(0) for x in W], 0), np.max([x.max(0) for x in W], 0)
+    cell = np.floor(np.min([x.min(0) for x in W], 0)[:2] / h) - 1, np.ceil(np.max([x.max(0) for x in W], 0)[:2] / h) + 1
     for side, grp in ((0, mv), (1, st)):
         for p, x in grp:
-            r = raster(x, p.F, R, h, box)
+            M = T.get(p.group)
+            key = ("rays", p.id, tuple(np.round(R[2], 6)), h, None if M is None else np.round(np.asarray(M, float), 6).tobytes())
+            r = asm.memo(key, lambda: raster(at(p), p.F, R, h))
+            if side == 0 and off is not None:
+                r = r + np.r_[np.round(o[:2] / h), o[2], 0]
+            r = r[(r[:, 0] >= cell[0][0]) & (r[:, 0] <= cell[1][0]) & (r[:, 1] >= cell[0][1]) & (r[:, 1] <= cell[1][1])]
             E.append(np.column_stack([r, np.full(len(r), side), np.full(len(r), asm.ix[p.id])]))
     E = np.concatenate(E) if E else np.zeros((0, 6))
     found = {}
@@ -1334,7 +1479,7 @@ def _leg(asm, mov, sta, T, v, h=1.0):
     if not len(ex) or not len(en):
         return found
     key = lambda a: (a[:, 0] + 1e5) * 2e5 + a[:, 1] + 1e5
-    span = np.ptp(E[:, 2]) + 10.0
+    span = np.ptp(E[:, 2]) + L + 10.0                    # the next ray starts out of reach of the move
     z0 = E[:, 2].min()
     ke, kx = np.unique(key(en)), None
     ci = {c: i for i, c in enumerate(ke)}
@@ -1352,6 +1497,14 @@ def _leg(asm, mov, sta, T, v, h=1.0):
         g[ok] = a[jj[ok]] - b[ok]
         for i in np.flatnonzero(g < L - 1e-6):
             m, q = int(ex[i, 5]), int(en[jj[i], 5])
+            if fits:
+                a_, b_ = asm.parts[m], asm.parts[q]
+                near = asm.memo(("slide", a_.id, b_.id, tuple(np.round(R[2], 4))), lambda: [(f["at"], f["d_hole"] / 2, f["d_shaft"] / 2) for f in fit_pairs(asm, a_, b_) if abs(f["axis"] @ R[2]) > 0.9998 and f["gap"] > -0.12] + (
+                    [(c[0], np.inf, 0.0) for c in a_.cyl if abs(c[1] @ R[2]) > 0.9998][:1] if asm.declared(a_, b_, ("thread",)) else []))
+                if near:
+                    c = np.array([(ex[i, 0] + 0.3719) * h, (ex[i, 1] + 0.4337) * h, 0.0]) @ R - (0 if off is None else off)
+                    if any(rs - 0.12 <= np.linalg.norm(np.cross(c - at_, R[2])) <= rh + 0.12 for at_, rh, rs in near):
+                        continue
             if (m, q) not in found or g[i] < found[m, q][0]:
                 c = np.array([(ex[i, 0] + 0.3719) * h, (ex[i, 1] + 0.4337) * h, en[jj[i], 2]]) @ R
                 found[m, q] = (max(0.0, float(g[i])), c, found.get((m, q), (0, 0, 0))[2] + 1)
@@ -1454,7 +1607,8 @@ def rule_15(asm):
             continue
         ps = [p for p in asm.parts if p.id in r.get("ids", ()) or (r.get("match") and re.search(r["match"], p.name))]
         seen |= {p.id for p in ps}
-        n = len(ps) if r.get("per") == "solid" else len({p.unit for p in ps})
+        # "kit": one row buys a set (belt with its pulleys), so it only has to be there
+        n = len(ps) if r.get("per") == "solid" else (r["qty"] if ps else 0) if r.get("per") == "kit" else len({p.unit for p in ps})
         if n != r["qty"]:
             out.append(_f(r["item"], f"BOM {r['qty']}, model {n}", ps[0].c if ps else None))
     for u, ps in _groupby([p for p in asm.parts if p.kind in ("bought", "fastener") and p.role != "work"], lambda p: p.unit).items():
@@ -1509,7 +1663,207 @@ def rule_16(asm, lim=0.5):
     return _res(out, len(asm.parts))
 
 
-RULES = {i: globals()[f"rule_{i}"] for i in range(1, 17)}
+def rule_17(asm):
+    """slides: [{"name", "rail": id, "ids": [parts of one carriage or nut], "axis", "travel": [least, most] move from the modelled place, "margin": mm}]. At both ends of the travel the whole carriage is still on the rail (or the nut on the screw)"""
+    if not asm.slides:
+        return _none("no slides given (rail, carriage, travel)")
+    out, listed = [], []
+    for s in asm.slides:
+        rail, ids = asm.by.get(s["rail"]), [asm.by[i] for i in s["ids"] if i in asm.by]
+        if rail is None or not ids:
+            out.append(_f(s["name"], f"rail {s['rail']} or its carriage is not in the model"))
+            continue
+        d, o = _unit(s["axis"]), np.zeros(3)
+        r0, r1 = rail.span(o, d)
+        a, b = min(p.span(o, d)[0] for p in ids), max(p.span(o, d)[1] for p in ids)
+        room = (a + min(s["travel"]) - r0, r1 - b - max(s["travel"]))
+        for k, (m, t) in enumerate(zip(room, (min(s["travel"]), max(s["travel"])))):
+            at = ids[0].c + d * t
+            if m < s.get("margin", 0) - 1e-6:
+                out.append(_f(ids[0], f"{s['name']}: at travel {t:+.1f} it runs {-m:.1f} mm past the end of {rail.id}" if m < 0 else f"{s['name']}: at travel {t:+.1f} only {m:.1f} mm of {rail.id} is left, {s['margin']:g} is asked", at, rail, room_mm=round(m, 2)))
+            else:
+                listed.append(_f(ids[0], f"{s['name']}: {m:.1f} mm left at travel {t:+.1f}", at, rail))
+    return _res(out, len(asm.slides), listed)
+
+
+def rule_18(asm):
+    """locks: [{"name", "turn": [ids], "against": [ids], "axis", "point", "limit": degrees in all, "why"}]. How far the turning parts can rock, both ways, before they touch what locks them"""
+    if not asm.locks:
+        return _none("no index locks given")
+    out, listed = [], []
+    for k in asm.locks:
+        A, Bs = [asm.by[i] for i in k["turn"] if i in asm.by], [asm.by[i] for i in k["against"] if i in asm.by]
+        if not A or not Bs:
+            out.append(_f(k["name"], "lock parts are not in the model"))
+            continue
+
+        def hit(deg):
+            M = _mat({"rot": {"axis": k["axis"], "point": k["point"], "deg": deg}})[:3]
+            return sum((p.man.transform(M) ^ q.man).volume() for p in A for q in Bs) > 0.02
+        if hit(0.0):
+            out.append(_f(A[0], f"{k['name']}: the lock parts already run into each other as drawn", other=Bs[0]))
+            continue
+        free = []
+        for s in (1, -1):
+            lo, hi = 0.0, 10.0
+            if not any(hit(s * x) for x in np.arange(0.25, 10.01, 0.25)):
+                free.append(None)
+                continue
+            hi = next(x for x in np.arange(0.25, 10.01, 0.25) if hit(s * x))
+            lo = hi - 0.25
+            for _ in range(8):
+                m = (lo + hi) / 2
+                lo, hi = (lo, m) if hit(s * m) else (m, hi)
+            free.append(hi)
+        if None in free:
+            out.append(_f(A[0], f"{k['name']}: turns 10 degrees without meeting the lock", other=Bs[0]))
+            continue
+        row = _f(A[0], f"{k['name']}: rocks {sum(free):.2f} degrees in all (+{free[0]:.2f} / -{free[1]:.2f}), limit {k['limit']:g} ({k.get('why', 'no reason given')})", other=Bs[0], play_deg=round(sum(free), 3))
+        (out if sum(free) > k["limit"] else listed).append(row)
+    return _res(out, len(asm.locks), listed)
+
+
+def length(p):
+    """what a shop calls its length: a screw from under the head, anything else its longest side"""
+    if p.kind == "fastener":
+        s = screw(p)
+        if s.get("L"):
+            return s["L"]
+    g = is_ring(p)
+    if g:
+        return g[4]
+    e = np.ptp(p.V, 0)
+    for _, d, _, _, _ in p.cyl[:4]:
+        e = np.append(e, np.ptp(p.span(p.c, d)))
+    return float(e.max())
+
+
+def rule_19(asm):
+    """a BOM row with "length" (mm) against the longest side of the solids it stands for; "cut": true means stock that is cut, so it only has to be long enough. A screw called M4x25 is 25 long"""
+    out, n = [], 0
+    for r in asm.bom or []:
+        if not r.get("length"):
+            continue
+        ps = [p for p in asm.parts if p.id in r.get("ids", ()) or (r.get("match") and re.search(r["match"], p.name))]
+        big = {}
+        for p in ps:
+            if p.unit not in big or length(p) > length(big[p.unit]):
+                big[p.unit] = p
+        for p in big.values():
+            n += 1
+            L, w, t = length(p), float(r["length"]), r.get("tol", 0.6)
+            if (L > w + t) if r.get("cut") else abs(L - w) > t:
+                out.append(_f(p, f"is {L:.1f} mm long in the model, '{r['item']}' buys {w:g}" + (" mm stock: too short" if r.get("cut") else "")))
+    for p in asm.parts:
+        m = re.match(r"M[\d.]+x(\d+)\b", p.name) if p.kind == "fastener" else None
+        if m:
+            n += 1
+            if abs(length(p) - int(m[1])) > 0.6:
+                out.append(_f(p, f"is called {m[0]} but is {length(p):.1f} mm long in the model"))
+    return _res(out, n) if n else _none("no BOM row gives a length")
+
+
+def rule_20(asm):
+    """named: [{"name", "source", "match": regex on part names, "per": least count (1), "absent": written reason}]: whatever the build order, the wiring table or the firmware names has to be in the model"""
+    if not asm.named:
+        return _none("no list of parts named in the build order or the firmware")
+    out, listed = [], []
+    for r in asm.named:
+        n = len({p.unit for p in asm.parts if r.get("match") and re.search(r["match"], p.name)})
+        if n >= r.get("per", 1):
+            continue
+        if str(r.get("absent", "")).strip():
+            listed.append(_f(r["name"], f"not in the model, {r['source']}: {r['absent']}"))
+        else:
+            out.append(_f(r["name"], f"named in {r['source']}, " + (f"{n} of {r.get('per', 1)} in the model" if r.get("match") else "but nobody says which part of the model it is")))
+    return _res(out, len(asm.named), listed)
+
+
+def hole_notes(text):
+    """[{"n", "dia", "tap", "depth", "pcd", "text"}] from drawing notes such as '4 x dia 3.3 through, TAP M4 through on 55 PCD', '2 x dia 5 H7 x 5.5 deep' or '3 x M3 tapped'. A note that gives no number of holes is left out"""
+    out = []
+    for whole in re.split(r"[;\n]", text.replace("\u2300", "dia ")):
+        tapped = re.search(r"\btapped\b", whole)
+        for line in re.split(r"(?<=\S) and (?=\d+ x )", whole):
+            m = re.match(r"\s*(?:.*\bwith )?(\d+) x (?:dia )?(M)?(\d+(?:\.\d+)?)(?![\d.]*\s*(?:wide|deg))", line)
+            if not m or re.search(r"\bslots?\b|\barcs?\b|\bc-?bor|\bcounterbor|\bflats?\b|\bDIN\b", line[: m.end() + 12]):
+                continue
+            t = re.search(r"\btap\b\s*M?(\d+(?:\.\d+)?)", line, re.I)
+            tap = float(m[3]) if m[2] and tapped else float(t[1]) if t else None
+            q = re.search(r"x (\d+(?:\.\d+)?) (?:deep|blind)", line)
+            pcd = re.search(r"on (?:a )?(\d+(?:\.\d+)?) (?:mm )?(?:PCD|circle)", line)
+            alt = [float(x) for x in re.findall(r"(?:dia|drill|ream|from|cut|a)\s+(\d+(?:\.\d+)?)", line)]
+            out.append(dict(n=int(m[1]), dia=None if m[2] else float(m[3]), tap=tap, thread=float(m[3]) if m[2] else None, alt=alt, depth=float(q[1]) if q else None, pcd=float(pcd[1]) if pcd else None, text=line.strip()))
+    return out
+
+
+def rule_21(asm):
+    """notes: [{"part": id, "text": drawing or order notes, "source", "file": STEP to measure instead of the model}]: number, diameter, depth and pitch circle of every counted hole"""
+    if not asm.notes:
+        return _none("no drawing notes given")
+    out, n = [], 0
+    for r in asm.notes:
+        p = asm.by.get(r["part"])
+        if p is None:
+            out.append(_f(r["part"], f"{r['source']} describes a part that is not in the model"))
+            continue
+        cyls = p.cyl
+        if r.get("file"):
+            V, F, c = read_shape(os.path.join(asm.base, r["file"]))
+            cyls = mesh_cylinders(V, F) if c is None else c
+        ho, used = [c for c in cyls if c[3]], Counter()
+        rows = hole_notes(r["text"])
+        for h in rows:
+            m = h["tap"] or h["thread"]
+            lo, hi = (h["dia"] - 0.06, h["dia"] + 0.06) if h["dia"] else minor_range(m, COARSE.get(m, 0.2 * m)) if h["tap"] else (m + 0.05, 1.25 * m + 0.1)
+            h["lo"], h["hi"] = lo, hi
+            if h["dia"] and h["tap"]:
+                a, b = minor_range(h["tap"], COARSE.get(h["tap"], 0.2 * h["tap"]))
+                if not any(a <= x <= b for x in [h["dia"], *h["alt"]]):
+                    out.append(_f(p, f"{r['source']}: '{h['text'][:90]}': M{h['tap']:g} needs a {a + 0.1:.2f} hole, {h['dia']:g} is called for"))
+        for h in rows:
+            n += 1
+            same = [k for k in rows if k["lo"] < h["hi"] and h["lo"] < k["hi"]]                       # two notes can share a diameter
+            hit = [c for c in ho if h["lo"] <= 2 * c[2] <= h["hi"]]
+            deep = [c for c in hit if h["depth"] is None or abs(c[4] - h["depth"]) < 0.15]
+            want = sum(k["n"] for k in same)
+            if len(hit) != want and len(same) == 1 or len(hit) < want:
+                out.append(_f(p, f"{r['source']}: '{h['text'][:90]}': the part has {len(hit)} hole(s) of {h['lo']:.2f} to {h['hi']:.2f} mm" + (f", the notes ask {want}" if len(same) > 1 else ""), hit[0][0] if hit else None))
+                continue
+            if len(deep) < h["n"]:
+                out.append(_f(p, f"{r['source']}: '{h['text'][:90]}': depth is {', '.join(sorted({f'{c[4]:.2f}' for c in hit}))} in the part", hit[0][0]))
+                continue
+            if h["pcd"] and h["n"] > 1 and len(same) == 1:
+                big = max(cyls, key=lambda c: c[2])
+                d = hit[0][1]
+                mid = big[0] if h["n"] == 2 or abs(np.dot(big[1], d)) > 0.999 else np.mean([c[0] for c in hit], 0)
+                P = [2 * np.linalg.norm(np.cross(c[0] - mid, d)) for c in hit]
+                P2 = [2 * np.linalg.norm(np.cross(c[0] - np.mean([x[0] for x in hit], 0), d)) for c in hit]
+                if min(max(abs(x - h["pcd"]) for x in P), max(abs(x - h["pcd"]) for x in P2)) > 0.15:
+                    out.append(_f(p, f"{r['source']}: '{h['text'][:90]}': the holes sit on {np.mean(P):.2f}, not {h['pcd']:g}", hit[0][0]))
+    return _res(out, n) if n else _none("the notes give no counted hole")
+
+
+def grouped(asm, fs):
+    """findings that say the same about instances of one design (same name, same partner, same words) become one, with a count and every place: one drum fault is one finding, not twenty. Nothing is dropped"""
+    nm = {p.id: p.name for p in asm.parts}
+
+    def plain(t):
+        return re.sub(r" #\d+( \[[^\]]*\])?", "", str(t))
+    out = {}
+    for f in fs:
+        txt = f["msg"]
+        k = (plain(nm.get(f["part"], f["part"])), plain(nm.get(f.get("with"), f.get("with"))), plain(txt), f.get("stage"), f.get("step"))
+        if k in out:
+            g = out[k]
+            g["n"] = g.get("n", 1) + 1
+            g.setdefault("more", []).append({"part": f["part"], **({"at": f["at"]} if f.get("at") else {})})
+        else:
+            out[k] = f
+    return list(out.values())
+
+
+RULES = {i: globals()[f"rule_{i}"] for i in TITLES}
 
 
 # ------------------------------------------------------------------ run, load, verb
@@ -1524,6 +1878,7 @@ def run(asm, rules=None):
             r = {"status": "NOT_APPLICABLE", "checked": 0, "findings": [], "listed": [], "why": asm.na[str(i)]}
         else:
             r = RULES[i](asm)
+            r["findings"] = grouped(asm, r["findings"])
         rep["rules"][i] = {"title": TITLES[i], **r, "seconds": round(time.time() - t, 2)}
     rep["failed"] = [i for i, r in rep["rules"].items() if r["status"] == "FAIL"]
     rep["not_checked"] = [i for i, r in rep["rules"].items() if r["status"] == "NOT_CHECKED"]
@@ -1539,8 +1894,8 @@ def text(rep, most=None):
         out.append(f"{r['status']:<14} {i:>2} {r['title']}: {len(r['findings'])} finding(s), {r['checked']} checked" + (f" ({r['why']})" if r.get("why") else ""))
         same = _groupby(r["findings"], lambda f: re.sub(r"#?\d+(\.\d+)?|[+-]", "", f["part"] + f["msg"]))
         for fs in list(same.values())[:most]:
-            f = fs[0]
-            out.append("      " + (f"[x{len(fs)}] " if len(fs) > 1 else "") + f["part"] + (f" @ ({', '.join(f'{x:g}' for x in f['at'])})" if f.get("at") else "") + ": " + f["msg"])
+            f, k = fs[0], sum(f.get("n", 1) for f in fs)
+            out.append("      " + (f"[x{k}] " if k > 1 else "") + f["part"] + (f" @ ({', '.join(f'{x:g}' for x in f['at'])})" if f.get("at") else "") + ": " + f["msg"])
         if most and len(same) > most:
             out.append(f"      ... {len(same) - most} more kinds in the report")
     return "\n".join(out)
@@ -1586,7 +1941,7 @@ def save(asm, folder, **extra):
         fn = f"{i:04d}.npz"
         np.savez_compressed(os.path.join(folder, fn), V=p.V, F=p.F, cyl=np.array([[*c[0], *c[1], c[2], c[3], c[4]] for c in p.cyl]).reshape(-1, 9))
         sol.append({"name": p.name, "kind": p.kind, "shape": fn, **{k: getattr(p, k) for k in Part.KEYS if getattr(p, k) is not None}})
-    kw = {k: getattr(asm, k) for k in ("name", "joints", "exempt", "rotating", "cavities", "moves", "build_order", "bom", "files", "frames", "blind_ok", "pair_area", "gap_limit") if getattr(asm, k) is not None}
+    kw = {k: getattr(asm, k) for k in ("name", "joints", "exempt", "rotating", "cavities", "moves", "build_order", "bom", "files", "frames", "blind_ok", "slides", "locks", "named", "notes", "pair_area", "gap_limit") if getattr(asm, k) is not None}
     enc = lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
     for s in sol:
         if s.get("file") and asm.base != ".":

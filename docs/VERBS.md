@@ -7,7 +7,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `assemble` | `assemble.py` | build the assembly/disassembly clips from real geometry, verify every clip for collisions, export GLB + MP4 |
 | `assembly_mates` | `verbs.py` | solve 3D assembly mates (mates.py): bodies with features, joints (revolute, prismatic, cylindrical, spherical, planar, rigid) and |
 | `build` | `verbs.py` | build a model, run every check, write the exports and a preview |
-| `build_ready` | `verbs.py` | can this assembly be built from these files: 16 rules from the part list (joints, bolt patterns, files, fasteners, retention, insertion, moves, BOM, overlaps), PASS / FAIL with coordinates (phlasma.cad.build_ready) |
+| `build_ready` | `verbs.py` | can this assembly be built from these files: 21 rules from the part list (joints, bolt patterns, files, fasteners, retention, insertion, moves, BOM, overlaps, travel, lock play, lengths, named parts, drawing notes), PASS / FAIL with coordinates (phlasma.cad.build_ready) |
 | `buildable` | `verbs.py` | will a shop accept these files and will the parts survive: walls, stock, counterbores, units, vendors. |
 | `calibrate` | `verbs.py` | a real-world result disagrees with the simulator: move the parameter, do not add a rule. |
 | `cam` | `verbs.py` | verb: {"part": "demo_bracket" / {"polygon", "holes"} / {"dxf"}, "pocket", "holes", "tools", "ops": [drill / adaptive / pocket_offset / profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only) |
