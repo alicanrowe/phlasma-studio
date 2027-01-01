@@ -1,4 +1,4 @@
-"""Scores tools/garment_truth_check.py beside PHLASMA's own verdict on the garment cases of tests/breakit. Each simulated case is run with drape's public checkpoint
+"""Scores phlasma/garment/truth_check.py beside PHLASMA's own verdict on the garment cases of tests/breakit. Each simulated case is run with drape's public checkpoint
 option, then resumed for 0.25 s more, so the settled check has a second state. Planted states get the good run's own later movement added.
 
     PYTHONPATH=. python3 tools/bench_garment_truth.py --split dev [--only id ...] [--out rows.json]"""
@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.breakit import cases_garment as C  # noqa: E402
 from tests.breakit import garments as g  # noqa: E402
-from tools import garment_truth_check as G  # noqa: E402
+from phlasma.garment import truth_check as G  # noqa: E402
 
 MORE = 0.25
 _LATER = {}

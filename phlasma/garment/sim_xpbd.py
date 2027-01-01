@@ -355,6 +355,16 @@ class Cloth:
     def positions(self):
         return self.x.numpy().astype(np.float64)
 
+    def _signed(self, x, n):
+        d = wp.zeros(n, dtype=float, device=self.dev)
+        wp.launch(k_depth, n, [x, self.mesh.id, d], device=self.dev)
+        return d.numpy()
+
+    def depth(self, P):
+        """Depth (m) of any points inside the body the cloth collides with, 0 outside."""
+        P = np.asarray(P, np.float32)
+        return np.maximum(-self._signed(wp.array(P, dtype=wp.vec3, device=self.dev), len(P)), 0.0)
+
     def metrics(self, body_V=None, body_F=None):
         X = self.positions()
         E = self.E.numpy()
@@ -366,9 +376,7 @@ class Cloth:
         out = dict(stretch_p95=float(np.percentile(strain, 95)), stretch_max=float(strain.max()),
                    seam_gap_max_mm=float(gap.max() * 1000), seam_gap_p95_mm=float(np.percentile(gap, 95) * 1000))
         # penetration into the body
-        d = wp.zeros(self.n, dtype=float, device=self.dev)
-        wp.launch(k_depth, self.n, [self.x, self.mesh.id, d], device=self.dev)
-        dd = d.numpy()
+        dd = self._signed(self.x, self.n)
         out["penetrating_pct"] = float((dd < -0.0005).mean() * 100)
         out["penetration_max_mm"] = float(max(0.0, -dd.min()) * 1000)
         return out
