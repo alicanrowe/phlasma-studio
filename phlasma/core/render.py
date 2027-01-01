@@ -399,6 +399,22 @@ def _woodlib(ob, spec):
     WB.apply(ob, sp, **spec)
 
 
+def frame_box(P, view, target, height, size, lens=85, pad=0.0):
+    """Where points P land in a render_views frame (elev 0): (x0, y0, x1, y1) fractions, origin top left, grown by `pad` of the
+    larger side each way and kept inside the frame. Feed it to `crop` for a close-up of those points."""
+    a = math.radians(VIEWS.get(view, float(view) if str(view).replace(".", "").isdigit() else 0))
+    W, H = size
+    fh = height / 0.84 if H > W else height / 0.84 * H / W
+    sensor = 36.0 * H / W if H > W else 36.0
+    dist = (height / 0.84) / 2 / (sensor / 2 / lens)
+    d = np.asarray(P, float) - np.asarray(target, float)
+    k = dist / (dist - d @ np.array([math.sin(a), math.cos(a), 0.0]))
+    u = 0.5 + d @ np.array([-math.cos(a), math.sin(a), 0.0]) * k / (fh * W / H)
+    v = 0.5 - d[:, 2] * k / fh
+    g = pad * max((u.max() - u.min()) * W, (v.max() - v.min()) * H)
+    return tuple(float(np.clip(q, 0, 1)) for q in (u.min() - g / W, v.min() - g / H, u.max() + g / W, v.max() + g / H))
+
+
 def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(1080, 1350), samples=96,
                  target=None, height=None, device=None, log=print, prefix="view", floor=None, elev=0.0, lens=85, ground=None,
                  style="studio", exposure=0.0, mats=None, mask=False, crop=None):

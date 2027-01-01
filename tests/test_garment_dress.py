@@ -77,3 +77,48 @@ def test_a_tie_is_not_taken_for_a_seam_between_outlines():
                ties=[dict(a=0, la=1, a0=0.0, a1=1.0, b=1, pts=[[40, 5], [40, 195]])])
     _, sk = flat(job)
     assert sk.seams == [] and sk.report["seams"]["open_pct"] == 0
+
+
+def test_stitch_rows_round_a_zip_are_not_drawn_as_a_pocket_mouth():
+    line = dict(piece="front_main", side="L", pts=[[100, 100], [100, 300]], rows=[-0.003, 0.003])
+    names = lambda n: " ".join(flat(dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], lines=[dict(line, name=n)]), stitch=(0, 0.1, 0.1))[0])
+    assert "welt" not in names("stitch_zip_front") and "lstitch" in names("stitch_zip_front") and "welt" in names("slit")
+
+
+def test_closeup_follows_the_piece():
+    from phlasma.garment.drape import _closeup
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[])
+    _, sk = flat(job)
+    G = pattern.build(job, h=0.012, log=lambda *a, **k: None)
+    box, size = _closeup(dict(pieces=["pocket"], pad=0), G["meshes"], sk, (0.15, 0.1, 0.2), 0.42, (800, 1000), 85, 900)
+    # 0.5 m frame height, 0.4 m wide; the camera looks from +Y, so pattern x runs right to left
+    assert box == pytest.approx((0.5 - 0.04 / 0.4, 0.5 + 0.01 / 0.5, 0.5 + 0.05 / 0.4, 0.5 + 0.10 / 0.5), abs=2e-3)
+    assert max((box[2] - box[0]) * size[0], (box[3] - box[1]) * size[1]) == pytest.approx(900, abs=2)
+
+
+def test_edge_shorter_than_the_inset_has_no_row():
+    clip = dict(rect("front_L", "front_main", 0, 0, 300, 400), points=[[0, 0, 0], [300, 0, 0], [300, 398, 0], [298, 400, 0], [0, 400, 0]])
+    got, _ = flat(dict(patterns=[clip], seams=[], finish=dict(edges=dict(front_main=dict(bead=5, rows=[6.5, 11])))), stitch=(0, 0.1, 0.1))
+    assert len([k for k in got if k.startswith("edgestitch")]) >= 8
+
+
+def test_loose_stitch_sides_round_a_zip_become_closed_boxes():
+    zp = [[100, 100], [100, 300]]
+    side = lambda n, a, b: dict(piece="front_main", side="L", name=f"stitch_dz_{n}", pts=[a, b], rows=[-0.003, 0.003])
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], hardware=[dict(kind="zip", piece="front_main", side="L", pts=zp, name="dz")],
+               lines=[side("left", [88, 93], [88, 307]), side("top", [88, 307], [112, 307]), side("right", [112, 307], [112, 93])])
+    got, _ = flat(job, stitch=(0, 0.1, 0.1))
+    box = [np.asarray(v["V"]) for k, v in got.items() if k.startswith("zip0") and "_stitch" in k]
+    assert len(box) == 2 and not any(k.startswith("lstitch") for k in got)
+    (a, b) = sorted(box, key=lambda v: np.ptp(v[:, 0]))
+    assert (a.min(0)[[0, 2]] > b.min(0)[[0, 2]] + 0.002).all() and (a.max(0)[[0, 2]] < b.max(0)[[0, 2]] - 0.002).all()  # one inside the other
+
+
+def test_a_coat_is_drawn_finished_without_asking_and_the_job_wins():
+    from phlasma.garment.looks import look
+    job = dict(kind="coat", patterns=[dict(name="front_L", base="front_main")])
+    L = look(job, dict(gpu=True))
+    assert L["finish"]["stitch"] and L["fit"] and list(L["closeups"]) == ["hem"]
+    assert look(job, {})["closeups"] == {} and "finish" not in look(dict(job, finish={}, ), dict(material="denim"))
+    assert "finish" not in look(dict(job, finish=dict(stitch="#fff")), {}) and "fit" not in look(job, dict(frame="full"))
+    assert look(dict(job, kind="glove"), {}) == {}
