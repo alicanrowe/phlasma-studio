@@ -463,7 +463,7 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
             notes.append(f"T{i}: drill point modelled flat")
         core = 0.0
         if i in non_center_cutting or not getattr(t, "center_cutting", True):
-            core = max(float(getattr(t, "core_r", 0.3 * t.r)), 0.75 * px)
+            core = max(float(0.3 * t.r if getattr(t, "core_r", None) is None else t.core_r), 0.75 * px)
         tl[k] = t.r, t.r - t.corner_r, t.corner_r, t.flute_len, core, math.tan(math.radians(plunge_deg))
         for b, (zl, r, name) in enumerate(t.body()):
             rub = name == "shank" and r >= t.r - contact_tol

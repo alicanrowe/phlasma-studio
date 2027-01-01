@@ -24,6 +24,8 @@ class Tool3(Tool):
     flute_len: float = 20.0
     shank_d: float = 0.0            # 0 = same as d
     holder: list = field(default_factory=list)
+    center_cutting: bool = True     # False: must not plunge straight into material
+    core_r: float | None = None     # radius of the dead centre when not centre cutting (None: the judge's 0.3 r, its own choice)
 
     def __post_init__(self):
         if self.kind == "ball":

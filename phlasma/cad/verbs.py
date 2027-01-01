@@ -985,6 +985,8 @@ _mold_fea = _lazy('mold_fea', 'mold_fea', 'phlasma cad mold_fea: voxel FEA of ea
 _pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
+_cam3d = _lazy('cam3d', 'cam3d', 'mesh, stock, tools and ops (rough | finish | raster | waterline | rest | pencil) -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
+_laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut)')
 _solid_contact = _lazy("solid_contact", "solid_contact", "frictionless contact between two or more linear-elastic solid parts: mortar segment-to-segment, P2 tets / P1 pressure, exact primal-dual active set; contact pressure, gap, penetration, von Mises, reactions (phlasma.cad.solid_contact)")
 _solid_modal = _lazy("solid_fea_eigen", "solid_modal", "natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only)")
 _solid_buckling = _lazy("solid_fea_eigen", "solid_buckling", "linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only)")
@@ -996,6 +998,7 @@ VERBS = {
     "buildable": buildable,
     "calibrate": calibrate,
     "cam": _cam,
+    "cam3d": _cam3d,
     "check": check,
     "check_mesh": check_mesh,
     "clamp": _clamp,
@@ -1008,6 +1011,7 @@ VERBS = {
     "flat_guide": _flat_guide,
     "honing_guide": _honing_guide,
     "judge": judge,
+    "laser_p3": _laser_p3,
     "linkage": linkage,
     "mech": mech,
     "mech_mates": mech_mates,
