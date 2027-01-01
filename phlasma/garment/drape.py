@@ -173,6 +173,10 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
             continue
         own = np.nonzero(pid == i)[0]
         other = np.nonzero(pid != i)[0]
+        gt = M["piece"].spec.get("glue_to")  # optional: glue only to pieces whose name starts with one of these (a chest pocket to the front, not the sleeve beside it)
+        if gt:
+            keep = np.array([any(G["meshes"][k]["name"].startswith(t) for t in gt) for k in range(len(G["meshes"]))])
+            other = other[keep[pid[other]]]
         tree = cKDTree(X[other])
         idx = own[::every] if lay != 0 else own  # outside patches (pockets) are stitched flat all over
         d, j = tree.query(X[idx])
