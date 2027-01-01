@@ -113,7 +113,7 @@ def _vec(v, key, null=False):
 
 
 # what the words say about the surface behind a held face: on posts, bolts or rails or over a gap; else a surface it lies on
-STANDS = re.compile(r"\b(?:(?:sits?|sitting|stands?|standing|rests?|resting|supported|held up|raised|perched) (?:up )?(?:on|by|off|over|between) (?:\S+ ){0,4}?(?:bolts?|screws?|studs?|posts?|rails?|stand-?offs?|spacers?|feet|legs?|pillars?|columns?|blocks?|beams?|joists?|pins?|tubes?|pipes?)"
+STANDS = re.compile(r"\b(?:(?:sits?|sitting|stands?|standing|rests?|resting|supported|held up|raised|perched) (?:up )?(?:on|by|off|between) (?:\S+ ){0,4}?(?:bolts?|screws?|studs?|posts?|rails?|stand-?offs?|spacers?|feet|legs?|pillars?|columns?|blocks?|beams?|joists?|pins?|tubes?|pipes?)"
                     r"|stand-?offs?|spans?|spanning|bridg(?:e|es|ing)|(?:over|across) (?:a|the) (?:gap|hole|opening|pit|void)|between two|stands? (?:clear )?off|off the (?:wall|floor|bench|deck|ground))\b", re.I)
 SURFACE = re.compile(r"\b(?:flat (?:on|against|to)|flush|against|walls?|floors?|bench(?:es|top)?|ceilings?|table(?:top)?|desk|worktop|counter(?:top)?|ground|concrete|masonry|brick\w*|deck|drywall|plasterboard|(?:machine|mounting|motor|gearbox|engine|cast) (?:face|bed|block|base|table)|"
                      r"surface|panel|door|cabinet|cupboard|bulkhead|fence|hull|chassis|slab)\b", re.I)
@@ -122,7 +122,7 @@ SURFACE = re.compile(r"\b(?:flat (?:on|against|to)|flush|against|walls?|floors?|
 def backed(text):
     """True, False or None (the words do not say) for a face screwed down, from the words alone. Anything that hints at a gap wins: a wrong True puts ground behind a part that has none"""
     return False if STANDS.search(text) else True if re.search(r"\bflat (?:on|against|to)\b|\bflush (?:on|against|to|with)\b|\b(?:on|to|onto|into|in|against|from|under) (?:(?:a|an|the|my|our|its|solid|brick|concrete|stud|wooden|garage|workshop|shop|machine) ){1,3}(?:walls?|floors?|bench|ceilings?|"
-                                                                     r"worktop|desk|table|ground|slab|machine (?:bed|face|table))\b|\b(?:wall|floor|ceiling|bench)[- ]mount\w*", text, re.I) else None
+                                                                     r"worktop|desk|table|ground|slab|machine (?:bed|face|table))\b(?! plate)|\b(?:wall|floor|ceiling|bench)[- ]mount\w*", text, re.I) else None
 
 
 def _interface(raw, n):
