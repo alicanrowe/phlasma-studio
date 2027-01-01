@@ -3,7 +3,7 @@
     PYTHONPATH=. python tools/solid_sanity.py [words from the names, to run only those]
 
 A check that rejects good parts is soon switched off, so this is the counterpart of the tests that bad parts are rejected. Parts, loads and mesh sizes are those of the independent
-review of 1 Jan 2027: steel (E 200 GPa, nu 0.3, yield 250 MPa), generous margins, no tuned settings. Takes minutes, so it is not in the test run. Exit code 1 if any part is rejected."""
+review of 1 Jan 2027: steel (E 200 GPa, nu 0.3, yield 250 MPa), generous margins, no tuned settings. Takes two minutes, so it is not in the test run. Exit code 1 if any part is rejected."""
 import math
 import os
 import sys
