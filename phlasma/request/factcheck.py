@@ -816,7 +816,7 @@ class _Checker:
                 m = sum(np.linalg.norm(x[0]) for x in g)
                 at = sum(np.linalg.norm(x[0]) * x[2] for x in g) / m if m > 1e-9 else g[0][2]
                 T = sum(x[1] for x in g) + (sum(np.cross(x[2] - c0, x[0]) for x in g) if c0 is not None else 0)
-                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "on": "+".join(x[3] for x in g)})
+                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "around": max((float(np.linalg.norm(w["at"] - c0)) + (float(w["bcd_mm"]) / 2 if w.get("bcd_mm") and int(w.get("count") or 1) > 2 else 0.0) for w in fix), default=0.0), "on": "+".join(x[3] for x in g)})
         return out
 
     def f_load(self, f):
@@ -881,7 +881,7 @@ class _Checker:
         c = [float(e @ a) for a in ax]
         if way == "pull":
             return bool(max(c) > math.cos(math.radians(25)))
-        return bool(max(map(abs, c)) > math.cos(math.radians(25))) if way == "along" else bool(abs(c[0]) < math.cos(math.radians(65)) or len(ax) == 1 and abs(c[0]) > math.cos(math.radians(25)))          # held all round the load: no line from one to the other, so square to the held face is across the part too
+        return bool(max(map(abs, c)) > math.cos(math.radians(25))) if way == "along" else bool(abs(c[0]) < math.cos(math.radians(65)) or (len(ax) == 1 or L.get("around", 0) > np.linalg.norm(L["r"]) and abs(ax[0] @ ax[1]) > 0.9) and abs(c[-1]) > math.cos(math.radians(25)))          # held all round the load: the part lies between the two, so square to the held face is across it
 
     def f_limit(self, f):
         lim = self.spec.get("limits") or {}
@@ -937,7 +937,7 @@ class _Checker:
         self.add(f, f"process {name}", used in hit, used in hit, 1, ">=", "", f"the judge used the rules of {used}", "Is it made the right way?")
 
 
-PROCESS_WORDS = ((r"laser|water ?jet|plasma|cut", ("laser",)), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
+PROCESS_WORDS = ((r"laser|water ?jet|plasma", ("laser",)), (r"^(?!.*(?:laser|water|plasma)).*cut", ("laser", "cnc")), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
 KEYS = {"size": ("mm", "mm_min", "mm_max", "which"), "thickness": ("mm", "mm_min", "mm_max"), "holes": ("count", "count_min", "d_mm", "d_min", "d_max", "screw", "through", "thread", "depth_mm", "countersunk", "counterbored"),
         "spacing": ("mm", "d_mm", "d_min", "d_max", "screw", "thread", "pattern", "dx", "dy", "bcd_mm"), "bore": ("d_mm", "d_min", "d_max", "depth_mm"), "outer_d": ("d_mm", "d_min", "d_max", "length_mm"),
         "slot": ("count", "count_min", "w_mm", "l_mm", "screw"), "edge": ("mm", "mm_min", "mm_max"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"),

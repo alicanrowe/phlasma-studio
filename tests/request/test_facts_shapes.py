@@ -68,6 +68,8 @@ def test_load_directions():
     assert way([3, 3, 0], [0, 0, 40], [0, 0, -1], "horizontal") and not way([0, 0, 5], [0, 0, 40], [0, 0, -1], "horizontal") and not way([3, 0, 3], [0, 0, 40], [0, 0, -1], "horizontal")
     assert way([0, 0, -5], [0, 0, 0], [0, 0, -1], "across")          # bolted down all round the load
     assert way([0, 0, -5], [0, 0, 40], [0, 0, -1], "across") is False          # along a post: still wrong
+    arms = {"F": np.array([0, 0, -5.0]), "r": np.array([0, 0, 4.0]), "n": np.array([0, 0, -1.0])}
+    assert C._way({**arms, "around": 80.0}, "across") and not C._way({**arms, "around": 2.0}, "across")          # a star held at its tips, and a stud
     assert set(F.DIRECTIONS) == {"down", "up", "horizontal", "along", "across", "pull", "any"}
 
 
@@ -84,3 +86,10 @@ def test_components_of_a_slanted_load_need_no_source():
     assert S._component(s, "loads.0.force_n", q)
     assert not S._component(s, "loads.1.force_n", q)          # its size is 4118 N, which nobody asked for
     assert not S._component(s, "loads.2.force_n", q) and not S._component(s, "limits.max_mass_g", q)
+
+
+@pytest.mark.parametrize("name,used,ok", [("cut from sheet stock", "laser", True), ("cut out of plate", "cnc", True), ("cut out of plate", "fdm", False), ("laser cut", "cnc", False), ("waterjet cut", "laser", True)])
+def test_cut_without_saying_how(name, used, ok):
+    from phlasma.request.factcheck import PROCESS_WORDS
+    import re
+    assert (used in [p for pat, ps in PROCESS_WORDS for p in ps if re.search(pat, name)]) == ok
