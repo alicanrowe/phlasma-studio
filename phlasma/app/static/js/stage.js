@@ -45,7 +45,7 @@ export class Stage {
 
   async show(view, prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
-    this.pause(); this.cmp = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false;
+    this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
@@ -237,6 +237,7 @@ export class Stage {
 
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;
+    if (this.fig === 'pattern' && !this.view?.pattern?.pieces) return;
     if (this.fig === 'pattern') { const cm = this.view.inputs?.some((i) => i.show_unit === 'cm'); this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, cm)); return; }
     const one = this.el.classList.contains('lead'), note = this.fig.note;
     this.figure.replaceChildren(h('div', { class: 'fig-head' }, h('h2', { class: one ? 'fig-title quiet-title' : 'fig-title', text: this.fig.title }), note ? h('p', { class: 'fig-note', text: note }) : ''));

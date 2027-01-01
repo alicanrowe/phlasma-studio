@@ -38,7 +38,7 @@ export class Proof {
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: w.name }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
       h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: short(c) })),
       bar ? h('span', { class: 'track', 'aria-hidden': 'true' },
-        h('span', { class: 'bar', style: { '--to': x, '--from': old ? at(ratio(old)) : 0 } }),
+        h('span', { class: 'bar', style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
         fail ? h('span', { class: 'gap', style: { left: `${x * 100}%`, width: `${Math.max(0, LINE - x) * 100}%` } }) : null,
         r != null && r > 10 ? h('span', { class: 'off' }) : null) : null);
     const li = h('li', { class: `check ${c.status}${open ? ' open' : ''}${bar ? ' has-bar' : ''}`, data: { check: c.id } }, btn);

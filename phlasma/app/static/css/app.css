@@ -216,7 +216,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .check.fail .check-name,.check.fail .check-fig b{color:var(--fail)}
 .track{grid-column:1/-1;position:relative;height:5px;margin-top:6px}
 .bar{position:absolute;inset:0;background:#dcdcdc;transform-origin:left;transform:scaleX(var(--from))}
-.in .bar{transform:scaleX(var(--to));transition:transform .8s cubic-bezier(.2,.7,.2,1)}
+.in .bar{transform:scaleX(var(--to));transition:transform .4s cubic-bezier(.2,.7,.2,1)}
 .fail .bar{background:var(--fail)}
 .gap{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(90deg,#ff6a45 0 1px,#0000 1px 5px);opacity:.75}
 .off{position:absolute;right:0;top:-1px;bottom:-1px;width:9px;background:linear-gradient(115deg,#0000 30%,#000 30% 48%,#0000 48% 60%,#000 60% 78%,#0000 78%)}

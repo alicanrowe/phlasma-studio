@@ -16,7 +16,7 @@ export function inputsFrom(spec, parsed) {
 export class Home {
   constructor({ onStart, onOpen }) {
     this.onStart = onStart; this.onOpen = onOpen; this.runs = []; this.parsed = null;
-    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N' });
+    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2,000 N' });
     this.sentence = new Sentence({ small: true, auto: false, onDraft: () => {}, onCommit: () => this.go.focus(), onRelease: () => {} });
     this.go = h('button', { class: 'solid', type: 'submit', text: 'Design it' });
     this.got = h('div', { class: 'got', 'aria-live': 'polite' });
