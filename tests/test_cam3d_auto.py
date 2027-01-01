@@ -201,6 +201,17 @@ def test_repair_adds_what_was_taken_away(tmp_path):
     assert A.solve(P, str(tmp_path / "out2"), rounds=0)["result"] == "fail"                            # no repairs allowed: a fail, not "impossible"
 
 
+def test_a_cavity_is_impossible_without_a_trial(tmp_path):
+    hollow = trimesh.boolean.difference([trimesh.creation.box((12, 12, 12)), trimesh.creation.box((6, 6, 6))], engine="manifold")
+    r = A.solve(save(hollow, tmp_path), str(tmp_path / "out"), stock=SAWN)
+    assert r["result"] == "impossible" and r["report"] is None and not any(c["possible"] for c in r["causes"])
+    assert all(max(map(abs, np.array(c["at"]) + [0, 0, 6])) < 3 for c in r["causes"]) and "no straight line" in A.explain(r)[1]
+    P = A.make_plan(save(pocket(1.5), tmp_path), stock=SAWN)
+    assert A.proofs(P) == []
+    P.cover["hidden"][:] = True                                      # the cover's word is not enough: every place is tested again, exactly, and here all can be reached
+    assert A.proofs(P) == []
+
+
 def test_second_opinion_can_say_no(sharp):
     import fuzz_cam3d as Z
     m, at = sharp["plan"].mesh, [3.5 - 0.0575, 3 - 0.0575, -0.5]

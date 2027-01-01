@@ -878,13 +878,42 @@ def run(job, out, log=None):
     return rep
 
 
-def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rounds=4, log=None, **opts):
+def proofs(P, share=0.05, most=8):
+    """[cause] of places that no cutter of the crib gets at from any direction, found without cutting anything; [] unless more than `share` of the part's surface is hidden.
+    The places stand far apart from each other, deepest inside the hidden area first; each is put to the same exact test as a leftover"""
+    S, C, L = P.S, P.cover, 1.15 * P.opts["lim"]
+    h = C["hidden"] & ~S["edge"]
+    if not S["w"][h].sum() > share * S["w"].sum():
+        return []
+    q, n = S["q"][h] + 0.15 * P.opts["lim"] * S["n"][h], S["n"][h]
+    solid = S3.Solid(P.mesh, np.concatenate(P.mesh.bounds + [[-1], [1]]))
+    ok = (solid.dist(q, 1.0) > P.opts["lim"] * 1.02) & ~solid.inside(q)
+    q, n, out = q[ok], n[ok], []
+    o = S["q"][~C["hidden"]]
+    far = np.array([np.linalg.norm(o - x, axis=1).min() for x in q]) if len(o) else np.ones(len(q))
+    for _ in range(min(most, len(q))):
+        i = int(far.argmax())
+        c = _trace(P, q[i], n[i])
+        if not c["possible"]:
+            out.append({**c, "at": [round(float(v), 3) for v in q[i]], "spot": [round(float(v), 4) for v in q[i]], "normal": [float(v) for v in n[i]], "depth_mm": round(L, 4),
+                        "area_mm2": None, "box": None})
+        far = np.minimum(far, np.linalg.norm(q - q[i], axis=1))
+    return out
+
+
+def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rounds=4, log=None, trial=False, **opts):
     """plan a part, try it, add what is missing, try again (at most `rounds` repairs). -> dict(result: "pass" | "impossible" | "fail", job, report, causes, rounds).
     "impossible": every check but leftover passes and at least one place left is one that nothing in the crib gets at from any direction tried (others that the planner
-    left are in causes with possible = True). "fail": anything else, with the reason."""
+    left are in causes with possible = True). "fail": anything else, with the reason.
+    A part of which over 5 % of the surface is out of reach (a cavity, a bore too deep) is called impossible on that proof alone, with no program tried and report None;
+    trial=True cuts what can be cut all the same."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
     tried, hist, orders = set(), [], set()
+    if not trial and (no := proofs(P)):
+        say("cam3d_auto_proof", places=len(no))
+        return {"result": "impossible", "job": P.job(), "report": None, "causes": no, "failed_checks": [], "rounds": [], "tools": {i: n for n, i in P.ids.items()}, "note": NOTE,
+                "crib": CRIB_NOTE, "plan": P}
     for r in range(rounds + 1):
         job = P.job()
         rep = run(job, out)
@@ -1001,6 +1030,8 @@ def explain(res):
         t = c.get("text") or "feature at (%.2f, %.2f, %.2f): " % tuple(c["at"]) + (
             f"{c['tool']['name']} gets there from setup {c['setup'] + 1}, the planner did not" if c["setup"] is not None else
             f"{c['tool']['name']} gets there from ({', '.join(f'{v:.2f}' for v in c['up'])}), which is not among the setups")
-        out.append(f"{t} [{c['cause']}; {c['depth_mm']:.3f} mm left]")
-    more = res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
+        out.append(f"{t} [{c['cause']}; {'at least ' * (res['report'] is None)}{c['depth_mm']:.3f} mm left]")
+    if res["report"] is None:
+        out.append("no program was tried: over 5 % of the surface is out of reach")
+    more = 0 if res["report"] is None else res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
     return [f"{res['result']}:"] + [f"check failed: {k}" for k in res["failed_checks"]] + out + ([f"and {more} more places"] if more > 0 else [])
