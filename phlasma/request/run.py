@@ -31,13 +31,13 @@ from ..core.jobs import BadJob
 
 LABEL = "simulation only, nothing built"
 # the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
-BUDGET = 54              # coarse judge calls over all topologies, screening included
+BUDGET = 42              # coarse judge calls over all topologies, screening included
 BUDGET_ONE = 22          # the same when every topology has one free value at most: bisection and a pattern search need no more
 SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its range, then at the high or the low fraction
 KEEP = 3                 # topologies that get search budget
 SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
 GIVE_UP = 2.0            # a topology whose first passing designs weigh this many times the best part so far is dropped (the searches measured here took 0.5 to 0.8 off a first design)
-MODEL_PART = 0.7         # of a topology's budget for the fitted model, the rest for the pattern search
+MODEL_PART = 0.75        # of a topology's budget for the fitted model, the rest for the pattern search
 ROUND = (1.0, 1.04, 1.1, 1.2)          # how much more than needed each design of a round should have by the fit. MY CHOICE
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
@@ -194,6 +194,16 @@ class Lanes:
             self.cv.notify()
         return f
 
+    def forget(self, fs):
+        """take designs that were sent ahead, and that nobody waits for, out of the queue -> those that had not begun"""
+        with self.cv:
+            idle = {id(g) for a, _, g in self.heap if a and not g.running() and not g.done()} - {id(g) for a, _, g in self.heap if not a}
+            out = [f for f in fs if id(f) in idle]
+            gone = {id(f) for f in out}
+            self.heap = [h for h in self.heap if id(h[2]) not in gone]
+            heapq.heapify(self.heap)
+        return out
+
     def hurry(self, f):
         """someone waits for it now"""
         with self.cv:
@@ -271,7 +281,7 @@ class Judge:
         self.quickfn = quick
         self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
         self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
-        self.lanes, self.sent, self.cache, self.calls = None, {}, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
+        self.lanes, self.sent, self.early, self.cache, self.calls = None, {}, {}, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
         self.jobs, self.lock = (jobs or lanes()) if isolate else 1, threading.RLock()
         self.watch = False          # True: one log line for each design judged, for a window that shows the work
 
@@ -291,10 +301,22 @@ class Judge:
             return self.sent[key]
 
     def ahead(self, spec, cand, many, level="coarse"):
-        """start judging designs that will probably be asked for. Nothing is counted or logged until they are"""
-        if self.jobs > 1:
-            for p in many:
-                self._send(spec, cand, p, level, True)
+        """start judging designs that will probably be asked for. Nothing is counted or logged until they are. The ones sent ahead before for the same shape are no longer wanted unless they are in here"""
+        if self.jobs < 2:
+            return
+        with self.lock:
+            keys = {self._key(spec, cand, p, level): p for p in many}
+            if level == "coarse" and self.lanes is not None:
+                old = {k: f for k, (w, f) in self.early.items() if w == cand["id"] and k not in keys}
+                gone = {id(f) for f in self.lanes.forget(list(old.values()))}
+                for k, f in old.items():
+                    self.early.pop(k)
+                    if id(f) in gone:
+                        self.sent.pop(k, None)
+            for k, p in keys.items():
+                f = self._send(spec, cand, p, level, True)
+                if level == "coarse":
+                    self.early[k] = (cand["id"], f)
 
     def __call__(self, spec, cand, params, level="coarse"):
         key = self._key(spec, cand, params, level)
@@ -341,7 +363,7 @@ class Judge:
     def close(self):
         if self.lanes is not None:
             self.lanes.close()
-            self.lanes, self.sent = None, {}
+            self.lanes, self.sent, self.early = None, {}, {}
 
 
 def _clean(r):
@@ -633,7 +655,7 @@ class Topology:
                 self.seen[self.key(self.fixed)] = {"params": dict(self.fixed), "free": {}, "rows": [], "mass_g": m, "unjudged": True}
                 return
         if self.space:
-            self.ahead([self.point(u) for u in SCREEN_U])
+            self.ahead([self.point(SCREEN_U[0]), self.point(SCREEN_U[2])])
         r = self.ev(self.point(SCREEN_U[0]))
         if self.space:
             self.ev(self.point(SCREEN_U[2] if self.rank(r)[0] == 0 else SCREEN_U[1]))
@@ -750,6 +772,8 @@ class Topology:
             P = np.unique(np.clip(np.where(free, P, u0), 0, 1), axis=0)
             pred = np.column_stack([np.ones(len(P)), P - u0]) @ coef
             slack, mass = (pred[:, :-1].min(1) if names else np.zeros(len(P))), pred[:, -1]
+            can = np.ones(len(P), bool) if self.rank(b)[0] else (mass < math.log(b["mass_g"] * 0.998)) & (slack > math.log(0.97))          # once one holds, only a lighter one that may hold is worth judging
+            P, slack, mass = P[can], slack[can], mass[can]
             pick, seen = [], {tuple(np.round(unit(r["free"]), 9)) for r in self.seen.values()}
             for more in ROUND:
                 for i in np.argsort(np.where(slack >= math.log(more), mass, 10 + mass - slack)):
