@@ -157,7 +157,7 @@ class Ask:
 
     def dim(self, *names, of=None):
         """the stated dimension with one of these names (of = interface id to restrict to), or None; two different values are a contradiction"""
-        hit = [(i, d) for i, d in enumerate(self.dims) if d["what"] in names and (of is None or d.get("of") == of)]
+        hit = [(i, d) for i, d in enumerate(self.dims) if d["what"] in names and d.get("op", "eq") == "eq" and (of is None or d.get("of") == of)]
         if not hit:
             return None
         vals = {round(float(d["value"]), 6) for _, d in hit}
@@ -165,6 +165,15 @@ class Ask:
             raise No(f"{' and '.join(sorted({d['what'] for _, d in hit}))} are stated as {' and '.join(f'{v:g}' for v in sorted(vals))} mm; this family has one such dimension")
         self._used |= {("dim", i) for i, _ in hit}
         return float(hit[0][1]["value"])
+
+    def bounds(self, *names, of=None):
+        """(low, high) from stated dimensions given as "at least" or "at most\""""
+        lo, hi = 0.0, math.inf
+        for i, d in enumerate(self.dims):
+            if d["what"] in names and d.get("op", "eq") != "eq" and (of is None or d.get("of") == of):
+                self._used.add(("dim", i))
+                lo, hi = (max(lo, d["value"]), hi) if d["op"] == "min" else (lo, min(hi, d["value"]))
+        return lo, hi
 
     def feature(self, *kinds, many=False):
         hit = [(i, f) for i, f in enumerate(self.feats) if f.get("kind") in kinds]
@@ -406,7 +415,7 @@ class Stack:
             gap = (q, i["id"])
         self.gap = gap
         self.items = []
-        st = ask.dim(*thick_names)
+        st, lim = ask.dim(*thick_names), ask.bounds(*thick_names)
         self.t_stated = st is not None
         self.boss_len = {True: 0.0, False: 0.0}         # material standing out of the same (True) and the opposite face
         for i in ask.ifaces:
@@ -434,10 +443,10 @@ class Stack:
             if t <= 0:
                 raise No(f"the overall {AXES[k]} size of {self.total:g} mm leaves nothing after {extra:g} mm of bosses")
         self.t_pin, self.extra = t, extra
-        self.t_max = sz.get("max", math.inf) - extra
-        self.t_min = sz.get("min", 0.0) - extra
+        self.t_max = min(sz.get("max", math.inf) - extra, lim[1])
+        self.t_min = max(sz.get("min", 0.0) - extra, lim[0])
         if t is not None and (t > self.t_max + EPS or t < self.t_min - EPS):
-            raise No(f"a thickness of {t:g} mm{f' plus {extra:g} mm of bosses' if extra else ''} breaks the overall {AXES[k]} limit {sz}")
+            raise No(f"a thickness of {t:g} mm{f' plus {extra:g} mm of bosses' if extra else ''} is outside what is allowed ({max(self.t_min, 0):g} to {self.t_max:g} mm)")
         self._resolve(keep_null)
 
     @staticmethod
@@ -606,7 +615,7 @@ class Stack:
             if it.get("tapped") and it.get("screw"):
                 lo = max(lo, 0.8 * SCREWS[it["screw"]]["d"])      # MY CHOICE: 0.8 d of thread, about the height of a plain nut
             if it.get("depth"):
-                lo = max(lo, it["depth"] + (ask.wall if it["kind"] == "cavity" else 0.0))
+                lo = max(lo, it["depth"] + ask.wall)
         if not ask.loads and self.t_pin is None:
             h = round(span / 50, 2)
             if h > lo:
@@ -625,14 +634,20 @@ class Stack:
             if it.get("depth") and it["depth"] > t + EPS:
                 raise No(f"{it['id']}: {it['depth']:g} mm deep does not fit in {t:g} mm")
 
-    def cuts(self, t, total_q=None, drop=()):
+    def cuts(self, t, total_q=None, layer=None):
         """hole_at, slot and pocket features for everything that is cut, with t the thickness (number or expression). total_q(item) gives the far
-        end of a hub at a hole's own centre when it is thicker than the part."""
+        end of a hub at a hole's own centre when it is thicker than the part; layer(hole, item) the (q, thickness) of the flange a hole goes through
+        when that is not the whole part."""
         F, out = self.frame, []
         for h in self.holes:
             it, top = h["it"], (total_q(h) if total_q else t)
             sunk = [x for x in [it] + h["others"] if x["head_h"]]
             hid = f"{it['id']}_{h['n']}"
+            if layer and not h["depth"] and layer(h, it):
+                for x in {id(x): x for x in [it] + h["others"]}.values():
+                    lo, dq = layer(h, x)
+                    out.append(F.hole(hid if x is it else f"{x['id']}_{h['n']}", h["u"], h["v"], h["d"], add(lo, dq) if x["same"] else lo, -1 if x["same"] else 1, dq, x["head"]))
+                continue
             if h["depth"]:
                 out.append(F.hole(hid, h["u"], h["v"], h["d"], 0.0 if it["same"] else top, 1 if it["same"] else -1, h["depth"]))
             elif h.get("stacked") and it["tapped"]:           # two threads meeting on one axis: each goes half way, less a wall
@@ -652,7 +667,7 @@ class Stack:
                 if "d" in it:
                     out.append(F.hull(it["id"], [[*it["uv"], it["d"]]], q0, dp, "cut"))
                 else:
-                    r = 0.0 if it["depth"] is None or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
+                    r = 0.0 if it["depth"] is None or it["depth"] == t and self.ask.process != "cnc" or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
                     if r:
                         self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled pocket")
                     out.append(F.rrect(it["id"], *it["uv"], it["w"], it["l"], r, q0, dp, "cut"))

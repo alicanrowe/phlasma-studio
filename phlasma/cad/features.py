@@ -96,6 +96,7 @@ _KEYS = {"box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "d", "leng
          "hull_prism": {"normal", "circles", "from", "depth"} | _MODE, "revolve": {"axis", "at", "profile"} | _MODE,
          "hole_at": {"at", "axis", "d", "depth", "through", "cbore", "csk"}, "pattern_rect": {"of", "du", "dv", "nu", "nv"},
          "pattern_circular": {"of", "axis", "at", "count"}, "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
+_BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "hole_at", "pattern_rect", "pattern_circular"}
 _COMMON = {"id", "type", "skip_if", "why", "note"}
 
 
@@ -283,7 +284,7 @@ def _hole_at(a, body):
         L = far - sum(c * p for c, p in zip(ax, at))
         if L <= 1e-6:
             a.fail("the hole drills away from the body (axis is the drilling direction, into the part)")
-        L += 1.0
+        L += 0.05      # clear of the far face, and short enough that the closed form stays close
     else:
         L = a.num("depth", positive=True)
     cb, cs = f.get("cbore"), f.get("csk")
@@ -316,63 +317,159 @@ def _hole_at(a, body):
 _SOLID = {"box": _box, "cylinder": _cylinder, "prism": _prism, "hull_prism": _hull_prism, "revolve": _revolve, "hole_at": _hole_at}
 
 
-# ---- named edge selections
+# ---- named edge selections. OCP directly: build123d's per-point wrappers made one selection cost ten booleans, and an optimizer makes hundreds
 
-def _edge_faces(solid):
-    """[(edge, face, face)] for every edge where two different faces meet"""
+_dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+_cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(v):
+    n = math.sqrt(_dot(v, v))
+    return (v[0] / n, v[1] / n, v[2] / n) if n > 1e-14 else (0.0, 0.0, 0.0)
+
+
+def _normal(surf, u, v):
+    from OCP.gp import gp_Pnt, gp_Vec
+    p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    surf.D1(u, v, p, du, dv)
+    return _unit(_cross((du.X(), du.Y(), du.Z()), (dv.X(), dv.Y(), dv.Z())))
+
+
+class _Side:
+    """one face of an edge: outward normal and the in-face direction away from the edge, at a curve parameter"""
+
+    def __init__(self, edge, face):
+        from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
+        from OCP.TopAbs import TopAbs_REVERSED
+        self.face, self.c2, self.surf = face, BRepAdaptor_Curve2d(edge, face), BRepAdaptor_Surface(face)
+        self.fs = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
+        self.es = -1.0 if edge.Orientation() == TopAbs_REVERSED else 1.0
+
+    def at(self, t, tangent):
+        q = self.c2.Value(t)
+        n = _normal(self.surf, q.X(), q.Y())
+        n = (n[0] * self.fs, n[1] * self.fs, n[2] * self.fs)
+        d = _unit(_cross(n, tangent))      # the face lies to the left of its oriented boundary, seen from outside
+        return n, (d[0] * self.es, d[1] * self.es, d[2] * self.es)
+
+
+def _edge_sides(solid):
+    """{edge: (TopoDS edge, side, side)} for every edge where two different faces meet"""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
     m = {}
     for fc in solid.faces():
-        for e in fc.edges():
-            m.setdefault(e, []).append(fc)
-    return [(e, fs[0], fs[1]) for e, fs in m.items() if len(fs) == 2 and not fs[0].is_same(fs[1])]
+        ex = TopExp_Explorer(fc.wrapped, TopAbs_EDGE)
+        while ex.More():
+            e = TopoDS.Edge_s(ex.Current()) if hasattr(TopoDS, "Edge_s") else TopoDS.Edge(ex.Current())
+            if not BRep_Tool.Degenerated_s(e):
+                m.setdefault(hash(e), []).append((e, fc.wrapped))
+            ex.Next()
+    out = []
+    for e in solid.edges():
+        fs = m.get(hash(e.wrapped), [])
+        if len(fs) == 2 and not fs[0][1].IsSame(fs[1][1]):
+            out.append((e, _Side(*fs[0]), _Side(*fs[1])))
+    return out
 
 
-def _samples(e, f1, f2, ts=(0.5, 0.04, 0.96, 0.27, 0.73)):
-    """points a hair inside each face beside the edge, with the face normals: [((p1, n1), (p2, n2), turn)], turn < 0 convex, > 0 concave, 0 smooth"""
-    eps = min(0.01, e.length * 0.02)
+def _samples(x, ts=(0.5, 0.04, 0.96, 0.27, 0.73)):
+    """points a hair inside each face beside the edge, with the face normals: ((p1, n1), (p2, n2), turn), turn < 0 convex, > 0 concave, 0 smooth"""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.gp import gp_Pnt, gp_Vec
+    e, s1, s2 = x
+    c = BRepAdaptor_Curve(e.wrapped)
+    a, b = c.FirstParameter(), c.LastParameter()
     for t in ts:
-        m, tg, out = e.position_at(t), e.tangent_at(t), []
-        for fc in (f1, f2):
-            n = fc.normal_at(m)
-            d = n.cross(tg).normalized() * eps
-            p = min((m + d, m - d), key=fc.distance_to)
-            out.append((p, n, (p - m) / eps))
-        yield out[0][:2], out[1][:2], out[0][2].dot(out[1][1])
+        t, p, v = a + (b - a) * t, gp_Pnt(), gp_Vec()
+        c.D1(t, p, v)
+        m, tg = (p.X(), p.Y(), p.Z()), _unit((v.X(), v.Y(), v.Z()))
+        eps = min(0.01, v.Magnitude() * (b - a) * 0.02)
+        (n1, d1), (n2, d2) = s1.at(t, tg), s2.at(t, tg)
+        yield (tuple(q + eps * d for q, d in zip(m, d1)), n1), (tuple(q + eps * d for q, d in zip(m, d2)), n2), _dot(d1, n2)
 
 
-def _on(tools, p, n):
-    """does any face of these tools pass through p with normal +-n"""
-    for tl in tools:
-        for fc in tl.faces():
-            if fc.distance_to(p) < 1e-3 and abs(fc.normal_at(p).dot(n)) > 1 - 1e-4:
+def _tool_faces(entry):
+    """a feature's tool faces prepared for many point queries (kept with the feature)"""
+    if "faces" not in entry:
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+        from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+        entry["faces"] = []
+        for tl in entry["tools"]:
+            for fc in tl.faces():
+                bb = fc.bounding_box()
+                entry["faces"].append((tuple(v - 2e-3 for v in bb.min), tuple(v + 2e-3 for v in bb.max), ShapeAnalysis_Surface(BRep_Tool.Surface_s(fc.wrapped)),
+                                       BRepAdaptor_Surface(fc.wrapped), BRepTopAdaptor_FClass2d(fc.wrapped, 1e-6)))
+    return entry["faces"]
+
+
+def _on(entry, p, n):
+    """does any face this feature's tools made pass through p with normal +-n"""
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_OUT
+    for lo, hi, sas, surf, cls in _tool_faces(entry):
+        if all(l <= c <= h for l, c, h in zip(lo, p, hi)):
+            uv = sas.ValueOfUV(gp_Pnt(*p), 1e-6)
+            if sas.Gap() < 1e-3 and abs(_dot(_normal(surf, uv.X(), uv.Y()), n)) > 1 - 1e-4 and cls.Perform(uv) != TopAbs_OUT:
                 return True
     return False
 
 
-def select_edges(solid, which, made, fail):
-    """edges of `solid` for a named selection; smooth edges and seams are never selected by the dict forms or "all" """
-    from build123d import Axis
+def _edge_spec(which, fail):
+    """a selection in dict form ("vertical" is {"parallel": "z"}), or a loud error before anything is tried"""
     if which == "vertical":
-        return list(solid.edges().filter_by(Axis.Z))
-    ef = _edge_faces(solid)
-    sharp = lambda e, a, b: abs(next(_samples(e, a, b, (0.5,)))[2]) > 1e-3
+        return {"parallel": "z"}
     if which == "all":
-        return [e for e, a, b in ef if sharp(e, a, b)]
-    if isinstance(which, dict) and set(which) in ({"parallel"}, {"parallel", "of"}) and which["parallel"] in _AXES:
-        ax = {"x": Axis.X, "y": Axis.Y, "z": Axis.Z}[which["parallel"]]
-        keep = set(solid.edges().filter_by(ax))
-        ef = [x for x in ef if x[0] in keep and sharp(*x)]
-        if "of" in which:
-            tl = made[which["of"]]["tools"]
-            ef = [x for x in ef if any(_on(tl, *p) and _on(tl, *q) for p, q, _ in _samples(*x))]
-        return [x[0] for x in ef]
-    if isinstance(which, dict) and set(which) == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2:
-        A, B = (made[i]["tools"] for i in which["between"])
+        return {}
+    form = set(which) if isinstance(which, dict) else None
+    if form in ({"parallel"}, {"parallel", "of"}) and which["parallel"] in _AXES and isinstance(which.get("of", ""), str):
+        return which
+    if form == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2 and all(isinstance(x, str) for x in which["between"]):
+        return which
+    fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]} (named selections, not indices)")
+
+
+def select_edges(solid, spec, made):
+    """[(edge, side, side)] of `solid` for a selection from _edge_spec; smooth edges and the seams of round faces are never selected"""
+    from build123d import Axis
+    xs = _edge_sides(solid)
+    if "parallel" in spec:
+        keep = set(solid.edges().filter_by({"x": Axis.X, "y": Axis.Y, "z": Axis.Z}[spec["parallel"]]))
+        xs = [x for x in xs if x[0] in keep]
+    xs = [x for x in xs if abs(next(_samples(x, (0.5,)))[2]) > 1e-3]
+    if "of" in spec:
+        o = made[spec["of"]]
+        xs = [x for x in xs if any(_on(o, *p) and _on(o, *q) for p, q, _ in _samples(x))]
+    if "between" in spec:
+        A, B = (made[i] for i in spec["between"])
+
         def owner(p, n):
             a, b = _on(A, p, n), _on(B, p, n)
             return None if a == b else "A" if a else "B"
-        return [x[0] for x in ef if sharp(*x) and any({owner(*p), owner(*q)} == {"A", "B"} for p, q, _ in _samples(*x))]
-    fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]} (named selections, not indices)")
+        xs = [x for x in xs if any({owner(*p), owner(*q)} == {"A", "B"} for p, q, _ in _samples(x))]
+    return xs
+
+
+def _blend_volume(xs, r, kind):
+    """(signs of the edges as a set, closed-form volume change or None): a fillet on a straight edge between planes meeting at angle q changes
+    r^2 (cot(q/2) - (pi - q)/2) per mm, a chamfer r^2 sin(q)/2; less on an outside edge, more on an inside one. Exact for an edge with square
+    ends and no selected neighbour, so it is recorded, not enforced. None when an edge is curved."""
+    from build123d import GeomType
+    signs, total = set(), 0.0
+    for x in xs:
+        (p1, n1), (p2, n2), turn = next(_samples(x, (0.5,)))
+        signs.add(1 if turn > 0 else -1)
+        if total is None or x[0].geom_type != GeomType.LINE or any(sd.surf.GetType().name != "GeomAbs_Plane" for sd in x[1:]):
+            total = None
+            continue
+        q = math.pi - math.acos(max(-1.0, min(1.0, _dot(n1, n2))))
+        per = r * r * (1 / math.tan(q / 2) - (math.pi - q) / 2) if kind == "fillet" else r * r * math.sin(q) / 2
+        total += math.copysign(per * x[0].length, turn)
+    return signs, total
 
 
 def _refs(f):
@@ -414,12 +511,12 @@ def build(job, params=None, fast=False):
     except FeatureError as e:
         return {"solid": None, "history": [], "params": {**job.get("params", {}), **(params or {})}, "ok": False, "error": f"FeatureError: {e}"}
     sketches, solid, hist, made, skipped = {}, None, [], {}, set()
-    ok, err, volume = True, None, 0.0
+    ok, err, volume, pending, at_fault = True, None, 0.0, [], None
 
-    def rec(f, new, extra=None):
+    def rec(f, new, extra=None, vol=None):
         nonlocal solid, volume
         new = _body(new)
-        vol, old = new.volume, volume
+        vol, old = new.volume if vol is None else vol, volume
         row = {"id": f["id"], "type": f["type"], "volume_mm3": round(vol, 3), "delta_mm3": round(vol - old, 3)}
         if not fast:
             sz = new.bounding_box().size
@@ -433,18 +530,51 @@ def build(job, params=None, fast=False):
         skipped.add(f["id"])
         hist.append({"id": f["id"], "type": f.get("type"), "skipped": why})
 
-    def place(f, tools, want, cut, extra=None):
-        """add or cut tools whose closed-form total volume is `want`; an add adds at most that, a cut removes at most that, and neither may do nothing"""
-        fid = f["id"]
+    def place(f, groups, V, cut, extra=None):
+        """add or cut `groups` (one list of tools per copy, closed-form volume V each). No copy can change the body by more than V, so a total
+        above (n - 1) V proves that every copy did something; below that each copy is measured."""
+        if pending and (not fast or pending[0][3] != cut):
+            flush()
+        pending.append((f, groups, V, cut, extra))
+        if not fast:
+            flush()
+
+    def flush():
+        """apply the waiting same-sign features in one boolean; when the volumes do not prove every one of them good, apply them one by one"""
+        todo, pending[:] = list(pending), []
+        nonlocal at_fault
+        if not todo:
+            return
+        cut = todo[0][3]
         if cut and solid is None:
-            raise FeatureError(f"feature {fid}: a cut needs a body before it")
+            at_fault = todo[0][0]
+            raise FeatureError(f"feature {at_fault['id']}: a cut needs a body before it")
+        if len(todo) > 1:
+            tools = [tl for _, groups, *_ in todo for g in groups for tl in g]
+            strict = [V for f, _, V, *_ in todo if cut or not f.get("allow_overlap")]
+            total = sum(V * len(groups) for _, groups, V, *_ in todo)
+            new = boolean(tools, cut)
+            vol = new.volume
+            d = volume - vol if cut else vol - volume
+            if vol > 1e-6 and total - min(strict, default=total) + 1e-6 < d <= total * (1 + 1e-6) + 1e-6:
+                for f, groups, V, _, extra in todo[:-1]:
+                    hist.append({"id": f["id"], "type": f["type"], "expected_mm3": round(V * len(groups), 3), "batched": True, **(extra or {})})
+                f, groups, V, _, extra = todo[-1]
+                rec(f, new, {"expected_mm3": round(V * len(groups), 3), "batched": True, **(extra or {})}, vol)
+                return
+        for item in todo:
+            apply(*item)
+
+    def boolean(tools, cut):
         if solid is None:
-            new, tools = tools[0], tools[1:]
-        else:
-            new = solid
-        if tools:
-            new = new - tools if cut else new + tools
-        row = rec(f, new, extra)
+            return _body(tools[0] + tools[1:] if tools[1:] else tools[0])
+        return _body(solid - tools if cut else solid + tools)
+
+    def apply(f, groups, V, cut, extra):
+        nonlocal at_fault
+        at_fault = f
+        fid, before, want = f["id"], solid, V * len(groups)
+        row = rec(f, boolean([tl for g in groups for tl in g], cut), extra)
         d = -row["delta_mm3"] if cut else row["delta_mm3"]
         row["expected_mm3"] = round(want, 3)
         if d <= 1e-6 and cut:
@@ -457,9 +587,14 @@ def build(job, params=None, fast=False):
         row["check_closed_form"] = -1e-3 <= d <= want * (1 + 1e-3) + 1e-3
         if not row["check_closed_form"]:
             raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d} mm3, outside the closed-form 0 to {want:.3f}")
-        return row
+        if len(groups) > 1 and d <= want - V + 2e-3 and not f.get("allow_overlap"):
+            for i, g in enumerate(groups):
+                inside = sum(x.volume for tl in g for x in _solids(before & tl))
+                if (inside if cut else sum(tl.volume for tl in g) - inside) <= 1e-6:
+                    raise FeatureError(f"feature {fid}: copy {i + 2} of {len(groups) + 1} {'removes' if cut else 'adds'} no material")
+        at_fault = None
 
-    for f in job["features"]:
+    for f in [*job.get("features", []), {"id": "end", "type": "end"}]:
         fid = f.get("id") or f"f{len(hist)}"
         f = {**f, "id": fid}
         t = f.get("type")
@@ -484,6 +619,10 @@ def build(job, params=None, fast=False):
                 sketches[fid] = (s, _plane(f, P))
                 hist.append({"id": fid, "type": "sketch", "status": rep["status"], "dof": rep.get("dof"), "plane": f.get("plane", "XY")})
                 continue
+            if t not in _BATCH:
+                flush()
+            if t == "end":
+                break
             if t in ("extrude", "hole"):
                 sid = _need(f, "sketch", fid)
                 if sid not in sketches:
@@ -544,11 +683,19 @@ def build(job, params=None, fast=False):
                 mode = "cut" if t == "hole_at" else f.get("mode", "add")
                 if mode not in ("add", "cut"):
                     a.fail(f"mode must be add or cut, got {mode!r}")
-                tool, want = _SOLID[t](a, solid)
+                if pending and pending[0][3] != (mode == "cut"):
+                    flush()
+                try:
+                    tool, want = _SOLID[t](a, solid)
+                except FeatureError:      # it may depend on a waiting feature (a hole from the floor of a pocket), or a waiting one may be the real fault
+                    if not pending:
+                        raise
+                    flush()
+                    tool, want = _SOLID[t](a, solid)
                 if not fast and abs(tool.volume - want) > 1e-5 * want + 1e-6:
                     a.fail(f"the {t} came out as {tool.volume:.6g} mm3, not the closed-form {want:.6g}")
-                place(f, [tool], want, mode == "cut")
-                made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want}
+                place(f, [[tool]], want, mode == "cut")
+                made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want, "overlap": f.get("allow_overlap")}
                 continue
             if t in ("fillet", "chamfer"):
                 if solid is None:
@@ -560,28 +707,32 @@ def build(job, params=None, fast=False):
                 if r == 0:
                     skip(f, "r = 0")
                     continue
-                which = f.get("edges", "vertical")
+                spec = _edge_spec(f.get("edges", "vertical"), a.fail)
                 for x in _refs(f):
                     if x not in made:
                         a.fail(f"no earlier solid feature named {x!r}")
                 try:
-                    edges = select_edges(solid, which, made, a.fail)
+                    xs = select_edges(solid, spec, made)
+                    edges = [x[0] for x in xs]
                     if not edges:
-                        a.fail(f"no edge matches {which!r}")
+                        a.fail(f"no edge matches {f.get('edges', 'vertical')!r}")
                     try:
                         new = _body(fillet(edges, r) if t == "fillet" else chamfer(edges, r))
-                        good = new.is_valid and abs(new.volume - volume) > 1e-9
+                        vol, (signs, want) = new.volume, _blend_volume(xs, r, t)
+                        good = new.is_valid and (vol - volume) * (sum(signs) or vol - volume) > 0      # outside edges only lose material, inside edges only gain
                     except Exception as e:      # OpenCascade refuses a radius larger than the geometry allows
                         raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:80]})")
                     if not good:
                         a.fail(f"{t} r={r:g} failed (the result is not a valid changed solid)")
                 except FeatureError as e:
-                    if f.get("optional") and isinstance(which, (str, dict)):
+                    if f.get("optional"):
                         skip(f, f"optional: {e}")
                         continue
                     raise
-                row = rec(f, new, {"edges": len(edges)})
-                row["check_removes_material"] = row["delta_mm3"] < 0
+                row = rec(f, new, {"edges": len(edges)}, vol)
+                if want is not None:
+                    row["expected_mm3"] = round(want, 3)
+                row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True
                 continue
             if t == "pattern_linear":
                 of = _need(f, "of", fid)
@@ -617,19 +768,16 @@ def build(job, params=None, fast=False):
                     continue
                 copies = [[lc * tl for tl in src["tools"]] for lc in locs]
                 flat = [tl for c in copies for tl in c]
-                before = solid
-                row = place(f, flat, src["volume"] * (n - 1), src["cut"], {"copies": n})
-                if abs(abs(row["delta_mm3"]) - src["volume"] * (n - 1)) > 1e-3:      # some copy is partly outside or overlapping: each must still do something
-                    for i, c in enumerate(copies):
-                        inside = sum(s.volume for tl in c for s in _solids(before & tl))
-                        if (inside if src["cut"] else sum(tl.volume for tl in c) - inside) <= 1e-6:
-                            a.fail(f"copy {i + 2} of {n} {'removes' if src['cut'] else 'adds'} no material")
-                made[fid] = {"tools": src["tools"] + flat, "cut": src["cut"], "volume": src["volume"] * n}
+                place({**f, "allow_overlap": src.get("overlap")}, copies, src["volume"], src["cut"], {"copies": n})
+                made[fid] = {"tools": src["tools"] + flat, "cut": src["cut"], "volume": src["volume"] * n, "overlap": src.get("overlap")}
                 continue
             raise FeatureError(f"feature {fid}: unknown type {t!r}")
-        except (FeatureError, K.SketchError) as e:
+        except Exception as e:      # OpenCascade or a malformed field: still a failed history that names its feature, not a crash inside an optimizer
+            bad = at_fault or f
+            if not isinstance(e, (FeatureError, K.SketchError)):
+                e = FeatureError(f"feature {bad['id']}: {type(e).__name__}: {str(e)[:120]}")
             ok, err = False, f"{type(e).__name__}: {e}"
-            hist.append({"id": fid, "type": t, "error": str(e)})
+            hist.append({"id": bad["id"], "type": bad.get("type"), "error": str(e)})
             break
     if ok and (solid is None or not solid.is_valid):
         ok, err = False, "the history ends without a valid solid"
