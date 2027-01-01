@@ -44,10 +44,10 @@
     "peak_a": 0.002
    },
    {
-    "net": "V24",
+    "net": "V24_PI",
     "load": "PI.5V_IN",
-    "typ_a": 0.378,
-    "peak_a": 0.708
+    "typ_a": 0.29,
+    "peak_a": 0.724
    },
    {
     "net": "ENC_3V3",
@@ -62,25 +62,25 @@
     "peak_a": 0.0
    },
    {
-    "net": "V24",
+    "net": "V24_CAM",
     "load": "ZERO.5V_IN",
-    "typ_a": 0.081,
-    "peak_a": 0.139
-   },
-   {
-    "net": "V24",
-    "load": "RING.5V",
     "typ_a": 0.083,
-    "peak_a": 0.333
+    "peak_a": 0.142
    },
    {
-    "net": "V24",
+    "net": "V24_CAM",
+    "load": "RING.5V",
+    "typ_a": 0.085,
+    "peak_a": 0.341
+   },
+   {
+    "net": "V24_CAM",
     "load": "SERVO.5V",
-    "typ_a": 0.023,
-    "peak_a": 0.116
+    "typ_a": 0.024,
+    "peak_a": 0.118
    },
    {
-    "net": "V24",
+    "net": "V24_CAM",
     "load": "LS.VCC",
     "typ_a": 0.0,
     "peak_a": 0.0
@@ -94,14 +94,14 @@
    {
     "net": "V24_SW",
     "load": "M_Y on U1.M1",
-    "typ_a": 0.261,
-    "peak_a": 0.653
+    "typ_a": 0.432,
+    "peak_a": 1.08
    },
    {
     "net": "V24_SW",
     "load": "M_Z on U1.M2",
-    "typ_a": 0.261,
-    "peak_a": 0.653
+    "typ_a": 0.432,
+    "peak_a": 1.08
    },
    {
     "net": "V24_SW",
@@ -118,29 +118,58 @@
   ],
   "nets": {
    "V24": {
-    "typ_a": 4.092,
-    "peak_a": 7.36
+    "typ_a": 4.349,
+    "peak_a": 8.243
    },
    "V24_ESTOP": {
     "typ_a": 0.1,
     "peak_a": 0.15
    },
    "V24_SW": {
-    "typ_a": 3.426,
-    "peak_a": 5.914
+    "typ_a": 3.767,
+    "peak_a": 6.767
+   },
+   "V24_PI": {
+    "typ_a": 0.29,
+    "peak_a": 0.724
+   },
+   "V24_CAM": {
+    "typ_a": 0.192,
+    "peak_a": 0.602
    }
   },
   "psu": {
    "ref": "PSU",
-   "max_a": 6.5,
-   "typ_a": 4.09,
-   "peak_sum_a": 7.36,
-   "typ_pct": 63,
-   "peak_pct": 113,
+   "max_a": 6.3,
+   "typ_a": 4.35,
+   "peak_sum_a": 8.24,
+   "typ_pct": 69,
+   "peak_pct": 131,
    "margin_rule": 0.8,
-   "watts_typ": 98.2,
-   "ac_a_115": 0.96
+   "watts_typ": 104.4,
+   "ac_a_115": 0.98
   }
  },
- "lengths": {}
+ "lengths": {
+  "X stepper": 1.2,
+  "Y stepper": 1.2,
+  "Z stepper": 1.05,
+  "Pitch stepper": 1.05,
+  "Geneva stepper": 1.3,
+  "Geneva hall": 1.2,
+  "AS5600": 1.3,
+  "Load cell HX711": 0.75,
+  "Camera node supply": 2.15,
+  "Pi buck feed": 0.5,
+  "X end stop": 1.2,
+  "Y end stop": 1.2,
+  "Z end stop": 1.05,
+  "Water float": 0.75,
+  "Sump float": 1.25,
+  "E-stop sense": 0.3,
+  "Mist pump": 1.2,
+  "Rinse pump": 1.1,
+  "Air pump": 1.0,
+  "Driver fan": 0.3
+ }
 }
