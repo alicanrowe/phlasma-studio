@@ -552,6 +552,12 @@ def holes(spec):
     return out
 
 
+def at_params(spec, params=None):
+    """the spec with every expression worked out at one design's params: for a judge or a checker that needs numbers"""
+    v = env(spec, **{k: x for k, x in (params or {}).items() if k in (spec.get("dims") or {}) and "free" in spec["dims"][k]})
+    return {**spec, **{k: _plug(spec[k], k, spec["dims"], v, {}) for k in ("interfaces", "size_mm", "limits", "stated_dims") if k in spec and spec.get("dims")}}
+
+
 def doubts(spec):
     """sentences about the ends of the free ranges: the search copes with a design that cannot be built, but it is usually a slip in the bounds"""
     out, dims = [], spec.get("dims") or {}

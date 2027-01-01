@@ -159,7 +159,7 @@ Edges:
   fillet, chamfer   r, edges: "vertical" (parallel to z), "all", {{"parallel": "x", "of": id}}, or {{"between": [id, id]}} (where two elements meet). "optional": true for cosmetic ones. Put fillets BEFORE the holes unless the holes are meant
 "skip_if": expression: the element is left out when it is 0 or less. "allow_overlap": true on an add that may lie inside what is there.
 The first element adds. Every add must touch the body and add something; every cut must remove something, and should overshoot by 1 mm at open faces (start at -1, length t + 2). The result is ONE body. Words like rib, lip, notch, keyway are boxes or prisms; a keyway in a bore is a box cut from the centre.
-It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
+It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
 Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
@@ -246,7 +246,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
   spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
-  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width
+  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width. A gap between prongs counts as a slot: three prongs, two slots
   pocket         an open recess or the inside of a box
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
@@ -259,7 +259,7 @@ RULES
 - One fact may not repeat another. Do not list a number twice in two kinds.
 - A size that follows only by arithmetic is not a fact. A standard the request names (a bearing number, VESA, NEMA) may give facts you know for certain: quote the name and add "why": "the standard".
 - "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". Where a kind has no range keys, give the number.
-- A hole for a part of a given size ("for a 1/2 in shaft", "takes a 12.5 mm cuvette") has that nominal size.
+- An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 12.5 mm cuvette", "for a 36 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("38.5 mm hole", "12 mm bore") gets exactly that size.
 - Holes named only by a screw size get screw, not d_mm.
 - notes: words copied from the request that hold a number no fact uses (what the part is for, a speed, a model number, a keyway depth).
 - contradictions: only when two statements cannot both be true of any part (a bore larger than the outside, holes closer than their own size, a feature outside the stated outline), or a material cannot exist in the stated conditions. Say which two in one sentence. A weak or heavy design is NOT a contradiction; the check finds that out.

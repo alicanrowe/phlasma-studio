@@ -98,6 +98,11 @@ def test_expressions_in_interfaces():
         S.validate({**s, "interfaces": [{**s["interfaces"][0], "max": [-1, 1, 1]}, s["interfaces"][1]]})
 
 
+def test_a_spec_at_one_design_is_all_numbers():
+    s = S.validate({"dims": {"t": {"free": [2, 9], "why": "w"}}, "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": [20, 20, "t"], "why": "body"}], "interfaces": [{"id": "top", "kind": "pad", "normal": "+z", "at": [10, 10, "t + 0"]}]})
+    assert S.at_params(s, {"t": 7})["interfaces"][0]["at"] == [10, 10, 7.0] and s["interfaces"][0]["at"][2] == "t + 0"
+
+
 def test_the_ends_of_a_free_range_are_looked_at():
     s = {"dims": {"t": {"free": [2, 9], "why": "w"}}, "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": [20, 20, "t - 4"], "why": "body"}]}
     assert any("with t at its lowest value 2" in d for d in S.doubts(S.validate(s)))
