@@ -130,19 +130,18 @@ def mesh_cylinders(V, F):
 
 def brep_cylinders(shape):
     """the same from a build123d shape, exact"""
-    from build123d import GeomType
     from .step_mates import _cylinders
-    area = [f.area for f in shape.faces() if f.geom_type == GeomType.CYLINDER]
-    return _merge_cyl([(p, d, r, h, t[0], t[1], a) for (p, d, r, h, t), a in zip(_cylinders(shape), area)])
+    return _merge_cyl([(p, d, r, h, t[0], t[1], a) for p, d, r, h, t, a in _cylinders(shape, area=True)])
 
 
 class Part:
     """one solid. kind: made | printed | bought | fastener. Optional keyword data, all used by rules:
     id, file, process (laser|cnc|print), material, unit (solids of one BOUGHT thing), group (moves together), t (sheet stock thickness), tol {"hole": [lo, hi], "shaft": [lo, hi]} on diameter,
     min_bridge, bends, patterns [{"holes", "out", "dia", "type": "tapped|through", "depth"}], role (spring, or work: a tool or workpiece the machine handles, only used in the overlap and move rules), vendor (sizes), fluid {"ports": [...]}, ring,
+    drill [diameters drilled after cutting, not in the file], ream [[diameter in the cut file, finished diameter], ...]: holes the laser leaves small and a reamer or drill opens, one entry per hole,
     flexible (a hose, belt or cable: it bends round things, so rule 13 does not ask for a straight way in),
     fasteners: type (screw|csk|grub|rod|nut|washer|collar), m (nominal), pitch, L"""
-    KEYS = "id file process material unit group t tol min_bridge bends patterns role vendor fluid ring type m pitch L ground drill flexible".split()
+    KEYS = "id file process material unit group t tol min_bridge bends patterns role vendor fluid ring type m pitch L ground drill ream flexible".split()
 
     def __init__(self, name, kind, V=None, F=None, shape=None, cyl=None, man=None, **kw):
         bad = set(kw) - set(self.KEYS)
@@ -636,6 +635,8 @@ def same_shape(a, b, vtol=0.002):
 
 def read_shape(path):
     """(V, F, cylinders or None) of a STEP, STL or npz file"""
+    if not path.lower().endswith((".step", ".stp", ".stl", ".npz")):
+        raise BadJob(f"{path}: not a solid (STEP, STL or npz)")          # a mesh reader takes a DXF and finds no hole in it
     if path.endswith(".npz"):
         z = np.load(path)
         return z["V"], z["F"], [(c[:3], c[3:6], c[6], c[7] > 0.5, c[8]) for c in z["cyl"]] if "cyl" in z else None
@@ -649,8 +650,11 @@ def read_shape(path):
     return np.asarray(m.vertices), np.asarray(m.faces), None
 
 
-def _dxf_diff(p, path, drill):
-    """compare a flat part with its cut file: outline size and every round hole at mid thickness (the file's own plus the drill list)"""
+def _dxf_diff(p, path, drill, ream=None):
+    """compare a flat part with its cut file: outline size and every round hole at mid thickness (the file's own, opened as the ream list says, plus the drill list)"""
+    for a, b in ream or []:
+        if not 0.05 <= b - a <= 1.0:
+            raise BadJob(f"part {p.id}: ream {a:g} to {b:g}: a finished hole is 0.05 to 1 mm larger than the cut one")
     from shapely.geometry import Polygon
     from .buildable import dxf_outline
     poly = dxf_outline(path)
@@ -666,6 +670,12 @@ def _dxf_diff(p, path, drill):
         d = math.sqrt(4 * Polygon(h).area / math.pi)
         return d if at is None else min([2 * x[0] for x in coax(at, ax, p.cyl, True, 0.05)] + [d])
     used = sorted([dia(h) for h in poly.interiors if _round(h)] + [float(x) for x in drill or []])
+    for a, b in ream or []:
+        k = next((x for x in used if abs(x - a) < 0.03), None)
+        if k is None:
+            return f"the {a:g} hole that is to be opened to {b:g} is not in the file"
+        used[used.index(k)] = float(b)
+    used.sort()
     want = sorted((dia(h, up(Polygon(h).centroid)), i, up(Polygon(h).centroid)) for i, h in enumerate(x for g in getattr(sec, "geoms", [sec]) for x in g.interiors if _round(x)))
     n, miss = len(used), []
     for a in want:
@@ -730,7 +740,7 @@ def rule_3(asm):
             continue
         for p in ps if f.lower().endswith(".dxf") else ps[:1]:
             if f.lower().endswith(".dxf"):
-                why = _dxf_diff(p, path, p.drill)
+                why = _dxf_diff(p, path, p.drill, p.ream)
             else:
                 V, F, _ = read_shape(path)
                 if len(ps) > 1:                          # all instances may be printed from one file with as many bodies

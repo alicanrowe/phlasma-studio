@@ -22,12 +22,13 @@ import numpy as np
 AXIS_TOL_MM, AXIS_TOL_DEG, CLEARANCE_MAX_MM, PRESS_MAX_MM, THREAD_MAX_MM = 0.05, 0.5, 0.6, 0.02, 0.5
 
 
-def _cylinders(shape):
-    """[(point on axis, unit axis, radius, is_hole, (t0, t1) extent along the axis)] for the cylindrical faces of a shape in world coordinates"""
+def _cylinders(shape, area=False):
+    """[(point on axis, unit axis, radius, is_hole, (t0, t1) extent along the axis)] for the cylindrical faces of a shape in world coordinates.
+    area: one more entry with the area of that face (rounded corners are left out, so the list is shorter than the shape's cylindrical faces)"""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Cylinder
     from OCP.TopAbs import TopAbs_REVERSED
-    out = []
+    out, ar = [], []
     for f in shape.faces():
         s = BRepAdaptor_Surface(f.wrapped)
         if s.GetType() != GeomAbs_Cylinder:
@@ -45,7 +46,8 @@ def _cylinders(shape):
         x = cyl.XAxis().Direction()
         out.append((p, d, float(cyl.Radius()), f.wrapped.Orientation() == TopAbs_REVERSED, (min(t), max(t)),
                     (np.array([x.X(), x.Y(), x.Z()]), float(s.FirstUParameter()), float(s.LastUParameter()), 1.0 if cyl.Direct() else -1.0)))
-    return [c[:5] for c in out if _wrap_deg(c, out) >= 170.0]
+        ar.append(f.area if area else None)
+    return [c[:5] + ((a,) if area else ()) for c, a in zip(out, ar) if _wrap_deg(c, out) >= 170.0]
 
 
 def _wrap_deg(c, cyls):

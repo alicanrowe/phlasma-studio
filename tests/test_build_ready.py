@@ -61,6 +61,20 @@ def test_cylinders_from_a_mesh():
     assert pin[0][2] == pytest.approx(3, abs=0.01) and pin[0][4] == pytest.approx(5)
 
 
+def test_cylinders_from_a_cad_solid_with_rounded_corners():
+    """a rounded corner is no pin and no hole; leaving it out must not give the next hole some other face's area (holes behind it got lost on a real part)"""
+    bd = pytest.importorskip("build123d")
+    b = bd.Box(60, 40, 10)
+    b = bd.fillet(b.edges().filter_by(bd.Axis.Z), 8)
+    want = []
+    for i, (x, r) in enumerate([(-20, 4.0), (-8, 1.25), (4, 2.25), (16, 2.25)]):
+        b -= bd.Pos(x, 0, 0) * bd.Cylinder(r, 30)
+        want.append((x, r))
+    got = B.brep_cylinders(b)
+    assert sorted((round(float(c[0][0]), 3), round(c[2], 3)) for c in got) == sorted(want)
+    assert all(c[3] and c[4] == pytest.approx(10) for c in got)
+
+
 def test_rule_1_belt_clamp_with_no_screw():
     ps = plates()
     clamp = box(15, 27, -10, 10, 26, 34)
@@ -148,6 +162,23 @@ def test_rule_3_cut_file_misses_four_holes(tmp_path):
     check(Assembly([p], base=str(tmp_path)), 3, "holes differ")
     p.file = "new.dxf"
     check(Assembly([p], base=str(tmp_path)), 3)
+
+
+def test_rule_3_hole_that_is_reamed_after_cutting(tmp_path):
+    import ezdxf
+    d = ezdxf.new()
+    d.modelspace().add_lwpolyline([(0, 0), (80, 0), (80, 40), (0, 40)], close=True)
+    d.modelspace().add_circle((20, 20), 7.8)
+    for z in (4, 36):
+        d.modelspace().add_circle((50, z), 2.75)
+    d.saveas(tmp_path / "small.dxf")
+    p = lambda ream: Assembly([P("right arm", "made", arm(0, True), file="small.dxf", process="laser", t=12, ream=ream)], base=str(tmp_path))
+    check(p(None), 3, "holes differ")                           # 15.6 in the file, 16 in the model, and nobody says it is reamed
+    check(p([[15.6, 16.0]]), 3)
+    check(p([[15.6, 16.5]]), 3, "holes differ")                 # opened to the wrong size
+    check(p([[15.0, 16.0]]), 3, "not in the file")
+    with pytest.raises(BadJob):
+        check(p([[16.0, 15.6]]), 3)
 
 
 def tie(d, L=26.0):
@@ -545,6 +576,12 @@ def test_rule_21_notes_against_the_holes():
     check(flange("4 x dia 4.2 through on 55 PCD"), 21, "0 hole(s)")
     check(flange("4 x dia 3.3 x 5 deep"), 21, "depth is 7.00")
     check(flange("4 x dia 4.2, TAP M4 through"), 21, "M4 needs a")
+
+
+def test_rule_21_does_not_take_a_dxf_for_a_solid(tmp_path):
+    (tmp_path / "a.dxf").write_text("")
+    with pytest.raises(BadJob):
+        run(Assembly([P("a", "made", box(0, 9, 0, 9, 0, 9))], notes=[{"part": "a", "text": "2 x dia 3.3", "source": "a.svg", "file": "a.dxf"}], base=str(tmp_path)), [21])
 
 
 def test_new_rules_without_data_are_not_a_pass():
