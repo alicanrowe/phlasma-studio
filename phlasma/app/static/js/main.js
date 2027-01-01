@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { h, mark, s as svg, say } from './dom.js';
-import { clockWords, exact, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, typed, unit, when, withUnit } from './format.js';
+import { clockWords, exact, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, typed, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { partName, stageWords } from './plain.js';
 import { Proof, summary, tightest } from './proof.js';
@@ -118,11 +118,12 @@ function solve() { if (staged()) run(waiting()); }
 let noShape = new Set(), pt, ps = 0;
 function drafted() {
   paint(); clearTimeout(pt); const n = ++ps, { view, job, live } = get();
-  if (!staged()) { stage.unsketch(); return; }
+  if (!staged()) { stage.before(false); stage.unsketch(); return; }
+  if (view?.parts?.length && noShape.has(view.verb) && !live) stage.before(true);
   if (!view?.parts?.length || noShape.has(view.verb) || live || get().cmp) return;
   pt = setTimeout(async () => {
     const next = { ...job, ...waiting() }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
-    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
+    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) stage.before(true); return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
   }, 140);
 }
 
@@ -165,7 +166,7 @@ async function told() {
 async function start(body) {
   const info = await api.start(body);
   const spec = get().catalog.find((c) => c.verb === body.verb), why = body.why || {}, old = new Map((body.parent ? get().view?.inputs || [] : []).map((i) => [i.key, i]));
-  const inputs = (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? i.show_unit, value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
+  const inputs = (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? lengthUnit(spec, body.request), value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
   const base = body.parent ? get().view : null;
   if (!base) { stage.clear(); set({ view: null, prev: null }); }
   follow({ ...info, inputs }, inputs, body);

@@ -10,7 +10,7 @@ const ticks = (a, b, n) => {
 const withU = (v, u) => withUnit(v, u);
 
 export function chart(sim, W, H) {
-  const X = sim.x.values, [x0, x1] = sim.range.x, [y0, y1] = sim.range.y, L = 64, R = 14, T = 34, B = 54, px = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), py = (v) => H - B - ((v - y0) / (y1 - y0)) * (H - T - B);
+  const X = sim.x.values, [x0, x1] = sim.range.x, [y0, y1] = sim.range.y, L = 64, R = 30, T = 34, B = 54, px = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), py = (v) => H - B - ((v - y0) / (y1 - y0)) * (H - T - B);
   const svg = s('svg', { class: `chart${sim.limit?.met === false ? ' miss' : ''}`, viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${sim.title}. ${sim.y.label} against ${sim.x.label}.` });
   const t = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: cls, 'text-anchor': anchor }, text), names = [];
   const name = (q, cls, gap = 9) => { const a = q.at; if (!a) return; const end = a.align === 'end' ? 'end' : a.align === 'middle' ? 'middle' : 'start', dx = { start: gap - 1, end: 1 - gap, middle: 0 }[end]; names.push(t(px(a.x) + dx, py(a.y) + (a.side === 'below' ? gap + 12 : -gap), regroup(q.label), cls, end)); };

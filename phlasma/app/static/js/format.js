@@ -27,6 +27,8 @@ export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n
 
 /** lengths a person gave in centimetres or inches are shown that way; the job keeps millimetres */
 export const scaleOf = (i) => (i?.unit === 'mm' ? { cm: 10, in: 25.4 }[i.show_unit] || 1 : 1);
+/** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
+export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
 export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 25.4 ? Number((v / 25.4).toFixed(2)) : Number((v / scaleOf(i)).toPrecision(10)));
 

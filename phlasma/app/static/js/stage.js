@@ -29,7 +29,7 @@ export class Stage {
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.main);
@@ -45,7 +45,7 @@ export class Stage {
 
   async show(view, prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
-    this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false;
+    this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
@@ -73,7 +73,7 @@ export class Stage {
     const t = this.list.find((x) => x.id === id), view = this.view;
     if (!t || this.sketching) return;
     const was = this.tab, sim = t.sims?.find((s) => s.id === (item || this.item)) || t.sims?.[0];
-    this.pause(); this.message(); this.tab = this.mode = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true; this.cut.hidden = true;
+    this.pause(); this.message(); this.tab = this.mode = id; this.el.dataset.tab = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true; this.cut.hidden = true;
     if (id === 'pattern' && this.gl) return this.cloth(view);
     if (id === 'chart' || id === 'pattern') {
       this.fig = sim || 'pattern'; this.canvas.style.visibility = 'hidden'; this.dims?.hide(true); this.back.hidden = true; this.figure.hidden = false; this.ctl.replaceChildren(...[this.picker(t)].filter(Boolean)); this.drawFigure(); this.onFrame?.(); return;
@@ -105,6 +105,8 @@ export class Stage {
   }
 
   // ---- sizes on the part
+  /** the switches at the top right, which sizes stay clear of */
+  keep() { const o = this.canvas.getBoundingClientRect(); return [this.back, this.old, this.cut, ...this.say.children].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect()).map((r) => [r.left - o.left - 8, r.top - o.top - 4, r.right - o.left + 8, r.bottom - o.top + 4]); }
   /** held sizes marked; sizes only the solver can settle are left off a part that isn't solved */
   local(view, dims, settled = true) {
     const held = (d) => !!d.pin && !!(this.pins[d.pin] || (this.held.has(d.pin) && this.pins[d.pin] !== null));
@@ -186,16 +188,15 @@ export class Stage {
       off != null || sharp || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Against the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: sim.note }) : null) : null);
 
     // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
-    const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('div', { class: 'picker', role: 'group', 'aria-label': 'Colour scale' });
+    const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', text: 'Show small differences', onclick: () => scale(this.v.scale === 'part' ? 'yield' : 'part') });
     const scale = (k) => {
       this.v.stressScale(k); const y = this.v.yieldAt, top = this.v.scaleTop, mark = (x, text, cls = '') => h('span', { class: cls, style: { left: `${x * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
       bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), k === 'yield' && y ? mark(y, `${withUnit(Y, 'MPa')}, stays bent`, 'mid') : mark(1, `${withUnit(top, 'MPa')}, the most here`, 'end'));
-      for (const b of sw.children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
+      sw.setAttribute('aria-pressed', String(k === 'part')); sw.textContent = k === 'part' ? 'Colour up to where it bends' : 'Show small differences';
     };
-    if (Y) sw.append(h('button', { type: 'button', data: { k: 'yield' }, onclick: () => scale('yield'), text: 'Up to where it bends' }), h('button', { type: 'button', data: { k: 'part' }, onclick: () => scale('part'), text: 'Up to the most here' }));
     scale(Y ? 'yield' : 'part');
     const set = (k) => this.v.load(k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
-    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, bar, ends), sw.childNodes.length ? sw : null, go].filter(Boolean));
+    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, bar, ends), Y ? sw : null, go].filter(Boolean));
     this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
   /** the stress under the pointer */
@@ -278,6 +279,9 @@ export class Stage {
   }
   /** back to the solved part */
   async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
+
+  /** a part whose new shape can't be drawn ahead of its checks keeps the old one, and says so */
+  before(on) { if (this.old_ === on || (this.tab !== 'part' && on)) return; this.old_ = on; if (this.tab === 'part') this.caption('', on ? 'The shape from before your change. It’s drawn again when you solve.' : ''); this.v.draw(); }
 
   async toggleOld() {
     const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;
