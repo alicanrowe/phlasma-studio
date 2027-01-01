@@ -120,6 +120,11 @@ def _known(f):
         raise FeatureError(f"feature {f['id']}: mode must be 'add' or 'cut', got {f['mode']!r}")
 
 
+def thread_drill(name):
+    """tapping drill diameter in mm for a thread callout"""
+    return tap_drill(name)["drill_mm"]
+
+
 class _Args:
     """reads one feature's fields: every number may be an expression and every error names the feature"""
 
