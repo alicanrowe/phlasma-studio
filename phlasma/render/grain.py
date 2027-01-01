@@ -1,6 +1,6 @@
 """Steerhide relief as one seamless height tile (metres), used by core.render (Cycles bump) and the Warp tracer, so preview
 and final show the same hide. Baked because a procedural Voronoi inside a bump costs Cycles about as much as the rest of
-the shot. Flat-topped pebbles of ~2.4 mm cut by creases, grain strength wandering over the hide, 0.6 mm pores.
+the shot. Flat-topped pebbles of ~1.9 mm cut by creases, grain strength wandering over the hide, 0.6 mm pores.
 The sizes are read off the reference photo and set by eye, not measured on a skin."""
 from functools import lru_cache
 
@@ -22,7 +22,7 @@ def _smooth(x):
 
 
 @lru_cache(maxsize=2)
-def height(n=1280, cell=0.0024, amp=(0.5e-4, 1.3e-4), pore=0.0006, pore_h=0.06e-4, seed=7):
+def height(n=1280, cell=0.0019, amp=(0.5e-4, 1.3e-4), pore=0.0006, pore_h=0.06e-4, seed=7):
     """(n,n) float32 heights in metres, periodic both ways."""
     from scipy.spatial import cKDTree
     rng = np.random.default_rng(seed)
