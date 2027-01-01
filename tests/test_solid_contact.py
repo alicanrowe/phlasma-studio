@@ -514,7 +514,11 @@ def test_failure_paths(ball_tmp, monkeypatch):
     # the mesh is so coarse that BOTH runs miss the contact and agree on zero pressure: that must not read as a pass
     assert not res["pass"] and res["result"]["fine"]["contacts"][0]["closed_nodes"] == 0
     assert [r["pass"] for r in res["rows"][1:3]] == [False, False] and "nodes carry pressure" in res["rows"][1]["text"]
-    monkeypatch.setattr(SC, "MAX_ITER", 1)
+    coarse["bodies"]["block"]["refine_at"] = [{"near": [0, 0, 0], "radius": 0.67, "maxh_mm": 0.18}]
+    res = SC.contact_check(coarse, str(ball_tmp))
+    row = rows_with(res, "refining the mesh")[0]
+    assert not res["pass"] and not row["pass"] and "peak pressure" in row["text"].split(";")[0]  # a contact that is found, with a peak that has not settled
+    monkeypatch.setattr(SC, "MAX_ITER", 0)
     res = SC.contact_check(two_blocks([{"select": {"box": [[5, 0, 18], [10, 10, 18]]}, "force": [0, 0, -1000.0]}]))
     assert not res["pass"] and "NOT CONVERGED" in res["rows"][0]["text"]
 
@@ -593,7 +597,7 @@ Z = lambda v: {"plane": "z", "at": v}  # noqa: E731
 def test_block_slid_off_its_support_is_refused():
     """moved 12 mm off a 10 mm support, every node still found its first partner and carried 20 MPa."""
     roll = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xyz"]
-    s = {"min_factor_of_safety": 1.5, "max_mesh_change": 0.1, "bodies": {
+    s = {"min_factor_of_safety": 1.2, "max_mesh_change": 0.1, "bodies": {
         "top": cube(10, 10, 10, 18, fixes=[{"select": Z(18.0), "dofs": "xy", "value_mm": [12, 0, 0]}], loads=[{"select": Z(18.0), "pressure": 20}]),
         "bottom": cube(10, 10, 0, 10, fixes=roll)},
         "contacts": [{"a": "top", "select_a": Z(10.0), "b": "bottom", "select_b": Z(10.0), "must_stay_closed": 0.9, "max_pressure_mpa": 50}]}
@@ -834,3 +838,79 @@ def test_a_finer_mesh_at_the_peak_settles_a_narrow_margin():
     res = check(1.12 * 84.5)  # true factor 1.12; below it the judged value is on the safe side
     row = rows_with(res, "factor of safety")[0]
     assert res["pass"] and res["result"]["meshes"] > 2 and "Judged on mesh" in row["text"] and 1 < row["value"] < 1.12, [r["text"] for r in res["rows"]]
+
+
+# ---------------------------------------------------------------- bodies that start clear of their support
+FLOOR = {"plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}}
+
+
+def on_floor(gap, force, mu=0.0, rigid=FLOOR, held="", **kw):
+    """a 10 mm aluminium cube `gap` above a rigid floor, pushed on top. 10 N bends it by 1e-5 mm, so any gap is large."""
+    guide = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in held or ("" if mu else "xy")]
+    return {"bodies": {"b": cube(10, 10, gap, 10 + gap, h=4, E_mpa=69e3, fixes=guide, loads=[{"select": Z(10.0 + gap), "force": force}])},
+            "contacts": [{"name": "floor", "a": "b", "select_a": Z(gap), "rigid": rigid, "friction": mu, "must_stay_closed": 0.9, "search_mm": 1}], **kw}
+
+
+def no_spring_left(res):
+    """recomputed from the pressures: what the contact carries is the load, so nothing else holds the body."""
+    for r in (res["result"]["coarse"], res["result"]["fine"]):
+        assert r["kkt"]["artificial_hold_rel"] < 1e-9 and r["kkt"]["body_force_moment_error_rel"] < 1e-9
+        assert np.linalg.norm(np.sum([r["applied_force_n"], r["rigid_surface_force_n"], r["fix_reaction_n"]], axis=0)) < 1e-6
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.001, 0.02, 0.5])
+def test_a_gap_closes_before_the_contact_is_judged(gap):
+    """the start-up spring let 10 N move the cube 0.015 mm, so it never met a floor 0.02 mm away and was called lifted off."""
+    res = SC.contact_check(on_floor(gap, [0, 0, -10], note="bought-in cube"))
+    assert res["pass"], [r["text"] for r in res["rows"] if not r["pass"]]
+    assert res["result"]["note"] == "bought-in cube"
+    no_spring_left(res)
+    res = SC.contact_check(on_floor(gap, [1, 0, -10], mu=0.3))  # nothing but the floor holds it: friction against the side load
+    assert res["pass"], [r["text"] for r in res["rows"] if not r["pass"]]
+    no_spring_left(res)
+    assert abs(res["result"]["fine"]["rigid_surface_force_n"][0]) == pytest.approx(1, rel=1e-6)
+
+
+def test_gaps_in_a_stack_and_under_a_tilted_face_close():
+    s = on_floor(0.02, [0, 0, 0])
+    s["bodies"]["b"]["loads"] = []
+    s["bodies"]["top"] = on_floor(10.05, [0, 0, -10])["bodies"]["b"]
+    s["contacts"].append({"name": "joint", "a": "top", "select_a": Z(10.05), "b": "b", "select_b": Z(10.02), "search_mm": 1})
+    res = SC.contact_check(s)
+    assert res["pass"] and [c["normal_force_n"] for c in res["result"]["fine"]["contacts"]] == pytest.approx([10, 10]), [r["text"] for r in res["rows"] if not r["pass"]]
+    no_spring_left(res)
+    tilted = {"plane": {"point": [0, 0, -0.02], "normal": [math.sin(0.002), 0, math.cos(0.002)]}}  # the cube has to turn as well; that is not sliding
+    res = SC.contact_check(on_floor(0.0, [0, 0, -10], mu=0.3, rigid=tilted, held="y"))
+    assert res["pass"] and res["result"]["fine"]["contacts"][0]["peak_pressure_mpa"] < 0.2, [r["text"] for r in res["rows"] if not r["pass"]]
+    no_spring_left(res)
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.02])
+def test_bodies_that_leave_their_support_still_fail(gap):
+    def leaves(s):
+        res = SC.contact_check(s)
+        assert not res["pass"] and not res["rows"][0]["pass"] and "slides or lifts off" in res["rows"][0]["text"], res["rows"][0]["text"]
+        assert res["result"]["fine"]["kkt"]["artificial_hold_rel"] > 0.01
+
+    def on_ledge(width):  # the load acts at x = 5
+        s = on_floor(gap, [0, 0, -10], mu=0.3)
+        s["bodies"]["ledge"] = cube(width, 10, -10, 0, h=3, fixes=[{"select": Z(-10.0)}])
+        c = s["contacts"][0]
+        del c["rigid"]
+        c.update(a="ledge", select_a=Z(0.0), b="b", select_b=Z(gap), must_stay_closed=0.3)
+        return s
+    leaves(on_floor(gap, [0, 0, 10]))           # pushed away
+    leaves(on_floor(gap, [0, 0, 10], mu=0.3))
+    leaves(on_floor(gap, [4, 0, -10], mu=0.3))  # slid: friction holds 3 N
+    leaves(on_ledge(4))                    # tips off
+    leaves(on_ledge(5))                    # balanced on the edge
+    assert SC.contact_check(on_ledge(8))["pass"]
+    with pytest.raises(BadJob, match="direction that contact cannot resist"):
+        SC.contact_check(on_floor(gap, [1, 0, -10], held="y"))
+
+
+def test_gap_wider_than_the_search_and_odd_notes_are_refused():
+    with pytest.raises(BadJob, match="within search_mm"):
+        SC.contact_check(on_floor(1.5, [0, 0, -10]))
+    with pytest.raises(BadJob, match="note must be text"):
+        SC.contact_check(on_floor(0.0, [0, 0, -10], note=3))

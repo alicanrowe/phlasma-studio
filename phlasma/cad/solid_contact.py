@@ -12,7 +12,8 @@ solved by a primal-dual active set (semismooth Newton). K of each body is factor
 compliance B K^-1 B^T, whose columns are computed only for nodes that ever touch.
 
 Bodies held only by contact are handled exactly, not with leftover springs: their rigid modes are separate unknowns whose equations are
-force and moment balance. A soft spring (1e-3 E L) is used only to start the active set and is absent from the final solve. A mode that
+force and moment balance. A soft spring (1e-3 E L) is used only to start the active set, made softer until a body that starts clear of its support
+has reached it, and is absent from the final solve: `kkt.artificial_hold_rel` is the force left over on those modes, and is judged. A mode that
 contact cannot hold (sliding on a frictionless plane) is left at zero if no load drives it and is an error if a load does.
 
 Friction (`friction`: mu) is Coulomb with the same P1 field for the two tangential tractions, solved by semismooth Newton over `load_steps`
@@ -44,8 +45,8 @@ judged. The second mesh is made finer everywhere, at curved faces, and where the
 its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
 
 Even a settled peak is known to come out low (docs/benchmarks/solid_contact.md), so every peak is also raised by an error band before it meets its
-limit: 20 % for von Mises and 5 % for pressure, or 4 x and 2 x for a peak at the edge of a contact that the mesh does not resolve. When only that
-band, or an unsettled peak, stands in the way, up to two more meshes are solved, finer at the peaks alone (bands 5 % and 2.5 x for von Mises).
+limit: 20 % for von Mises and 5 % for pressure, or 8 x and 5 x for a peak at the edge of a contact that the mesh does not resolve. When only that
+band, or an unsettled peak, stands in the way, up to two more meshes are solved, finer at the peaks alone (von Mises band 5 % once the mesh resolves the peak).
 
 Besides the requirements the check refuses what this small-sliding, small-strain method cannot answer: surfaces that slide more than 5 % of the
 contact patch, bodies that end up inside each other away from any declared contact, strain above 5 % or rotation above 0.1 rad, and a second
@@ -61,7 +62,8 @@ Spec (mm, N, MPa), selectors / fixes / loads / materials as in solid_fea:
       "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu (at most 1.5), "may_stay_open": true if never touching is fine,
       "max_pressure_mpa", "must_stay_closed": minimum closed fraction of the WHOLE face select_a}],
   "stress_error_band" (0.2), "pressure_error_band" (0.05): known error of the peaks, may only be raised,
-  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction)}"""
+  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction),
+  "note": any text, copied to the result}"""
 import json
 import math
 import os
@@ -95,9 +97,10 @@ FAR_MARGIN = 10.0        # MY CHOICE: by this many times when the change is abov
 STRESS_BAND = 0.20       # von Mises, two meshes: worst 13.9 % low (0.4 mm web, both meshes at 140 MPa, true 162.5), true / judged 1.16, + 4 points allowance
 STRESS_BAND_LOCAL = 0.05  # the same after a local mesh: worst 0.8 % low (small hole); the rest is allowance, the references are good to about 2 %
 PRESSURE_BAND = 0.05     # peak pressure inside a patch: never low after the mesh change (Hertz ball and roller, Lame: 0 to +45 %); all allowance
-EDGE_STRESS_BAND = 3.0   # von Mises beside a contact whose elements disagree: worst 73.5 % low (NAFEMS punch edge, CAD wedge), true / judged 3.8; x 4 used
-EDGE_STRESS_BAND_LOCAL = 1.5  # the same after local meshes: worst 56.7 % low (same edge), true / judged 2.3; x 2.5 used
-EDGE_PRESSURE_BAND = 1.0  # pressure that falls to nothing within one facet of its peak: worst 42.6 % low (same edge), true / judged 1.74; x 2 used
+EDGE_STRESS_BAND = 7.0   # von Mises beside a contact whose elements disagree: true / judged up to 7.67 (flat punch, edge radius 0.3 on 2 mm facets; NAFEMS punch 3.8); x 8 used.
+#                          It grows about as sqrt(facet size / width of the edge zone), so a still sharper edge on such facets is NOT covered
+EDGE_STRESS_BAND_LOCAL = 7.0  # the same after local meshes: up to 7.63 (same punch; NAFEMS punch 2.3), so they earn nothing at an edge until the elements agree
+EDGE_PRESSURE_BAND = 4.0  # pressure that falls to nothing within one facet of its peak: up to 4.50 (edge radius 1; NAFEMS punch 1.74); x 5 used
 ROUGH_STRESS = 0.10      # MY CHOICE: "elements disagree" = largest single-element stress above the averaged peak by this; the bad edge runs had 0.16 or more
 ROUGH_PRESSURE = 0.55    # MY CHOICE: "falls to nothing" = neighbours of the peak node carry this much less on average; bad edge runs 0.59-1, Hertz up to 0.53
 NEAR_CONTACT = 3.0       # MY CHOICE: "beside a contact" = within this many element sizes of a loaded point
@@ -108,6 +111,11 @@ LOCAL_MIN = 1.5          # MY CHOICE: counted only if the elements there came ou
 LOCAL_MAX_DOFS = 100000  # MY CHOICE: and given up above this many dofs in all
 MAX_FRICTION = 1.5       # above it the number is a percentage or a slip of the decimal point
 CURVATURE_SAFETY = 2.0   # Netgen's default; divided by the size scale, so the second mesh is finer at curved faces as well
+START_SOFTER = 0.1       # MY CHOICE: the start-up spring is made this many times softer at a time,
+START_SPRINGS = 12       # MY CHOICE: at most this often; it stops far earlier, when the contacts hold the load or a body has left the searched distance
+FREE_TRAVEL_LOAD = 1e-3  # MY CHOICE: this fraction of the first load step closes the gaps with next to no elastic give,
+FREE_TRAVEL = 0.1        # MY CHOICE: and its motion counts as free travel if it is at least this much of the motion under the full step; else there was no gap
+SLIP_TOL = 1e-8          # largest change of a traction in the last friction step, of the peak pressure (so relative to the load)
 MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
 MAX_BODY_DOFS = 200000   # MY CHOICE: SuperLU fill is about 1.3 GB at 66 k dofs (measured 1 Jan 2027); above this refuse loudly
 
@@ -955,14 +963,30 @@ class ContactModel:
         act[self._start()] = True
         self.iterations = 0
         conv = True
+
+        def run(lf, k, p, al, act, fr=friction):
+            for c in (1.0, 0.1, 0.01) if fr else (1.0,):  # the switching weight changes the path, never the converged answer
+                res = self._newton(lf, k, p, al, act, h_prev, self.cs * c, fr)
+                if res[-1]:
+                    break
+            return res
+        self.start_springs = 0
         for st in range(1, steps + 1):
             lf = st / steps
-            for k in ([self.k0, 0.0] if (nk and st == 1) else [0.0]):
-                for c in (1.0, 0.1, 0.01) if friction else (1.0,):  # the switching weight changes the path, never the converged answer
-                    res = self._newton(lf, k, p, al, act, h_prev, self.cs * c)
-                    if res[-1]:
+            if nk and st == 1:
+                for fr in (False, True) if friction else (False,):  # with friction: close the gaps without it first; if that leads nowhere, with it
+                    guess = self._close_gaps(run, lf, p, al, act, fr)
+                    if friction and not fr:  # free travel before the parts touch is not sliding: count slip from there. Found with next to no load
+                        t = self._close_gaps(run, FREE_TRAVEL_LOAD * lf, p, al, act, False)
+                        travel = [self.G @ x[1] for x in (t, guess)]
+                        if t[-1] and guess[-1] and np.abs(travel[0][:n] / self.w).max() > FREE_TRAVEL * np.abs(travel[1][:n] / self.w).max():
+                            h_prev[n:] = travel[0][n:]
+                    res = run(lf, 0.0, *guess[:3]) if friction and not fr else guess
+                    if res[-1] and self._held_by(res[2], lf, friction):
                         break
                 p, al, act, h, conv = res
+            else:
+                p, al, act, h, conv = run(lf, 0.0, p, al, act)
             if not conv:
                 break
             h_prev = h
@@ -971,10 +995,32 @@ class ContactModel:
         self._recover()
         return self
 
-    def _newton(self, lf, k, p, al, act, h_prev, c):
-        """primal-dual active set / semismooth Newton at load factor lf with start-up spring k on the rigid modes."""
+    def _close_gaps(self, run, lf, p, al, act, fr):
+        """the state at load factor lf with no spring, found from one with a spring. A body that starts clear of its support has to travel first, and a spring may
+        stop it short: soften the spring until the contacts that close hold the load by themselves. Given up when a body has gone further than was searched."""
+        reach = max(p.search for p in self.pairs)
+        for j in range(START_SPRINGS):
+            self.start_springs += 1
+            p, al, act, h, conv = run(lf, self.k0 * START_SOFTER ** j, p, al, act, fr)
+            gone = float(np.abs(self.G @ al / np.tile(self.w, len(self.blocks)))[: len(p) if fr else self.n].max())
+            last = gone > reach or j == START_SPRINGS - 1 or (fr and not conv)
+            if last or self._held_by(act, lf, fr):
+                res = run(lf, 0.0, p, al, act, fr)
+                if last or (res[-1] and self._held_by(res[2], lf, fr)):
+                    break
+        return res
+
+    def _held_by(self, act, lf, fr):
+        """do the closed nodes, by themselves, resist every direction the loads push a body in? Without fr: every direction that pressure alone could resist."""
+        def rows(a):
+            return np.concatenate([a] + [k * self.n + a[self.mu[a] > 0] for k in range(1, len(self.blocks) if fr else 1)])
+        Z, H = self._held(rows(np.nonzero(act)[0]))[1], self._held(rows(np.arange(self.n)))[0]
+        drive = H @ (H.T @ (lf * self.r0))
+        return float(np.abs(Z @ (Z.T @ drive)).max(initial=0.0)) <= KKT_TOL * lf * max(max(np.abs(b.f).sum() for b in self.bodies.values()), 1e-300)
+
+    def _newton(self, lf, k, p, al, act, h_prev, c, fr):
+        """primal-dual active set / semismooth Newton at load factor lf with start-up spring k on the rigid modes; fr: with friction."""
         n, nk = self.n, self.G.shape[1]
-        fr = len(self.blocks) > 1
         seen = {}
         single = False
         gconst = self.gq + lf * self.h0
@@ -1061,7 +1107,7 @@ class ContactModel:
                 th = np.linalg.norm(np.stack([q[n + fa], q[2 * n + fa]]) - c * s, axis=0)
                 ns[fa] = np.where(th <= self.mu[fa] * np.maximum(pn[fa], 0) * (1 + 1e-10), 1, 2)
             same = np.array_equal(ns, status)
-            if same and (not fr or not np.any(ns == 2) or dq <= 1e-10 * pref) and creep <= 1e-9 * max(lf * np.abs(self.r0).max(initial=0.0), 1e-300):
+            if same and (not fr or not np.any(ns == 2) or dq <= SLIP_TOL * pref) and creep <= 1e-9 * max(lf * np.abs(self.r0).max(initial=0.0), 1e-300):
                 return q, al, ns > 0, h, True
             key = ns.tobytes()
             if not same:
@@ -1087,7 +1133,7 @@ class ContactModel:
                 T = [b.R @ Z[self.mode_off[i]: self.mode_off[i + 1]] for i, b in enumerate(self.bodies.values())]
                 c = np.linalg.solve(sum(t.T @ t for t in T), sum(t.T @ v for t, v in zip(T, u)))
                 self.alpha = self.alpha - Z @ c
-        worst, react, applied = 0.0, np.zeros(3), np.zeros(3)
+        spring, worst, react, applied = 0.0, 0.0, np.zeros(3), np.zeros(3)
         scale = 0.0
         mom = {}
         for i, (bn, b) in enumerate(self.bodies.items()):
@@ -1104,6 +1150,7 @@ class ContactModel:
             X = b.basis.doflocs[:, ::3].T
             tot = (b.f + fc + Fr).reshape(-1, 3)
             mom[bn] = (float(np.linalg.norm(tot.sum(axis=0))), float(np.linalg.norm(np.cross(X - b.center, tot).sum(axis=0)) / b.scale))
+            spring = max(spring, float(np.abs(b.R.T @ (b.f + fc)).max(initial=0.0)))  # what a hold that is not in the spec would have to carry
             scale = max(scale, np.abs(fc).sum(), np.abs(b.f).sum(), np.abs(Fr).sum())
             worst = max(worst, float(np.abs(r[~b.is_fixed]).sum()))
         self.force_scale = max(scale, 1e-300)
@@ -1134,6 +1181,7 @@ class ContactModel:
                     "out_of_balance_rel": worst / self.force_scale,
                     "global_force_error_rel": float(np.linalg.norm(applied + react + rigid) / self.force_scale),
                     "body_force_moment_error_rel": float(max(max(v) for v in mom.values()) / self.force_scale),
+                    "artificial_hold_rel": spring / self.force_scale,
                     "max_tension_rel": float(max(-pn.min(), 0.0) / ref),
                     "max_mean_penetration_rel": float(max(-g.min(), 0.0) / disp),
                     "complementarity_rel": float(np.abs(pn * g).max() / (ref * disp))}
@@ -1329,7 +1377,7 @@ class ContactModel:
 
 # ---------------------------------------------------------------- spec -> model
 SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
-             "stress_error_band", "pressure_error_band", "load_steps", "_dir"}
+             "stress_error_band", "pressure_error_band", "load_steps", "note", "_dir"}
 BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "bonded", "fixes", "loads"}
 PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
              "max_pressure_mpa", "must_stay_closed"}
@@ -1415,6 +1463,8 @@ def _strict_shape(d, where, extra=(), shapes=("plane", "sphere", "cylinder")):
 def _strict(spec):
     """refuse anything the check would otherwise ignore or misread, at every level."""
     CM.known_keys(spec, SPEC_KEYS, "solid_contact")
+    if not isinstance(spec.get("note", ""), str):
+        raise ValueError("note must be text")
     _num(spec, "search_mm", "spec", above=0)
     _num(spec, "max_penetration_mm", "spec", above=0)
     _num(spec, "min_factor_of_safety", "spec", lo=1)
@@ -1755,6 +1805,8 @@ def _judge(spec, base, need_requirement=True):
         if "error band" in r["text"]:
             r["text"] += why
     res["result"].update(first=r1, meshes=meshes)
+    if spec.get("note"):
+        res["result"]["note"] = spec["note"]  # recorded, never judged
     return res, cm
 
 
