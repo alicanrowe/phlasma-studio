@@ -19,8 +19,9 @@ Friction (`friction`: mu) is Coulomb with the same P1 field for the two tangenti
 proportional steps.
 
 Small displacement and small sliding: the gap is measured once, on the unloaded shape, along the slave normal; facets never change
-partner. Straight-sided tets facet a curved face, which spoils a Hertz gap by the sagitta h^2/8R; give `surface_a` / `surface_b` (sphere
-or cylinder) and the gap and normal are measured to the exact surface instead. Refine locally with `refine_at`.
+partner. Meshes made from CAD have their mid-edge nodes on the true curved faces, also where they touch; an STL or a given mesh is
+straight-sided, and its facets spoil a Hertz gap by the sagitta h^2/8R. `surface_a` / `surface_b` (sphere or cylinder) measure the gap and
+normal to the exact surface. Refine locally with `refine_at`.
 
 `"contacts": "auto"` finds the facing surfaces of different bodies within `search_mm`; the finer mesh is the slave. Such pairs may stay open (at
 least one must touch); `auto_contact` holds the settings every pair gets, e.g. {"friction": 0.1, "max_pressure_mpa": 200}. Name the pair yourself
@@ -37,6 +38,11 @@ Every key is read strictly: an unknown or misspelt key, a selector with two shap
 states no requirement (`min_factor_of_safety`, `max_pressure_mpa`, `must_stay_closed`) is BadJob in `contact_check`. The stand-alone verb still
 solves such a job and says that nothing was judged. A file with several solids needs "bonded": true in its body (they are welded where they touch).
 
+Where a yield strength is known the check always asks for a factor of at least 1 against it; where none is given a row says that strength was not
+judged. The second mesh is made finer everywhere, at curved faces, and where the first one holds most strain energy or stress. A local peak
+(pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
+its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
+
 Besides the requirements the check refuses what this small-sliding, small-strain method cannot answer: surfaces that slide more than 5 % of the
 contact patch, bodies that end up inside each other away from any declared contact, strain above 5 % or rotation above 0.1 rad, and a second
 mesh that is not really finer. A limit is judged on the finer value moved to the unsafe side by the change between the two meshes.
@@ -48,9 +54,9 @@ Spec (mm, N, MPa), selectors / fixes / loads / materials as in solid_fea:
   "contacts": [{"name", "a": "<id>", "select_a": sel, "b": "<id>", "select_b": sel   or   "rigid": {"plane": {"point","normal"}} |
       {"sphere": {"center","radius"}} | {"cylinder": {"point","axis","radius"}} [+ "inside": true for a bore] [+ "move_mm": [dx,dy,dz]],
       "slave": "a"|"b" (default: the smaller face, then the finer mesh), "surface_a"/"surface_b": {"sphere"|"cylinder": ...},
-      "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu, "may_stay_open": true if never touching is fine,
+      "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu (at most 1.5), "may_stay_open": true if never touching is fine,
       "max_pressure_mpa", "must_stay_closed": minimum closed fraction of the WHOLE face select_a}],
-  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5), "max_mesh_change" (0.05, at most 0.5), "load_steps" (8 with friction)}"""
+  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction)}"""
 import json
 import math
 import os
@@ -74,7 +80,12 @@ MAX_STRAIN = 0.05        # MY CHOICE: linear strain is wrong by about the strain
 MAX_ROTATION = 0.1       # MY CHOICE, rad: a linear rotation stretches a part by half its square, 0.5 % here
 MIN_DOF_RATIO = 1.3      # second mesh: at least this many times the dofs in every body (reviewer's figure, 1 Jan 2027)
 MIN_FACET_RATIO = 1.05   # MY CHOICE: and contact facets at least this much smaller (facets come in whole numbers, so 1.3x can show as 1.1x)
-MIN_REFINE = 1.2         # MY CHOICE: smallest refine_factor accepted
+MIN_REFINE = 1.5         # MY CHOICE: smallest refine_factor accepted; a small step makes a small change, which says nothing about the error
+HOT_SHARE = 0.5          # MY CHOICE: the densest elements that hold this share of a body's strain energy are made finer on mesh 2, whatever maxh says
+HOT_PEAK = 0.9           # MY CHOICE: and so are elements whose von Mises stress reaches this fraction of the body's peak
+PEAK_MARGIN = 2.0        # a local peak whose value moved by this many times its mesh change still clears its limit need not settle (coordinator's rule, round 4)
+FAR_MARGIN = 10.0        # MY CHOICE: by this many times when the change is above solid_common.MAX_MESH_CHANGE, where neither mesh tells the value
+MAX_FRICTION = 1.5       # above it the number is a percentage or a slip of the decimal point
 CURVATURE_SAFETY = 2.0   # Netgen's default; divided by the size scale, so the second mesh is finer at curved faces as well
 MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
 MAX_BODY_DOFS = 200000   # MY CHOICE: SuperLU fill is about 1.3 GB at 66 k dofs (measured 1 Jan 2027); above this refuse loudly
@@ -138,25 +149,52 @@ def _refine_points(refine_at):
             raise ValueError(f"refine_at needs near or line: {r!r}")
 
 
-def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0):
-    """solid_fea.mesh_geometry, plus primitives and local element size: refine_at = [{"near": [x,y,z], "radius": r, "maxh_mm": h} |
-    {"line": [[..],[..]], "maxh_mm": h}]. scale < 1 (the second mesh) also asks Netgen for finer elements at curved faces."""
+def _mid_nodes(ngm, tets):
+    """{(i, j): point} of the mid-edge nodes that Netgen puts off the chord, on a curved CAD face (as solid_common.mesh_curved, for a mesh made here)."""
+    ngm.SecondOrder()
+    P = np.asarray(ngm.Coordinates(), float)
+    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
+    mid = {}
+    for k, (a, b) in enumerate(CM._NG_EDGES):
+        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
+        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
+        for e in np.nonzero(off)[0]:
+            i, j = sorted((int(tets[e, a]), int(tets[e, b])))
+            mid[i, j] = pm[e]
+    return mid
+
+
+def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
+    """tets from a CAD file, a shape or a primitive, with local element size: refine_at = [{"near": [x,y,z], "radius": r, "maxh_mm": h} |
+    {"line": [[..],[..]], "maxh_mm": h}], hot = [((x, y, z), h)]. CAD meshes carry `mid`, mid-edge nodes on the true curved faces. scale < 1
+    (the second mesh) also asks Netgen for finer elements at curved faces. A curved mesh whose volume is off the CAD volume by more than
+    solid_common.MAX_VOLUME_ERROR is another part: it is made again finer."""
+    tried = []
+    for k in range(6):
+        c = 0.75 ** k
+        m = _mesh_once(src, maxh * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in refine_at], grading, scale * c, [(q, h * c) for q, h in hot])
+        err = CM.volume_error(m) if m.get("mid") else 0.0
+        if err <= CM.MAX_VOLUME_ERROR:
+            return m
+        tried.append(f"{100 * err:.2g} % at {maxh * c:.3g} mm")
+    raise ValueError(f"the mesh does not fill the part to {100 * CM.MAX_VOLUME_ERROR:g} % of its volume ({', '.join(tried)}): use a smaller maxh_mm")
+
+
+def _mesh_once(src, maxh, refine_at, grading, scale, hot):
     prim = isinstance(src, dict)
-    if not refine_at and not prim and scale == 1:
-        return SF.mesh_geometry(src, maxh, grading=grading)
     if hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: through a STEP file, as solid_fea does
         import tempfile
         from build123d import export_step
         with tempfile.TemporaryDirectory() as d:
             export_step(src, os.path.join(d, "shape.step"))
-            return mesh_body(os.path.join(d, "shape.step"), maxh, refine_at, grading, scale)
+            return _mesh_once(os.path.join(d, "shape.step"), maxh, refine_at, grading, scale, hot)
     try:
         import build123d  # noqa: F401  load build123d's OpenCASCADE before Netgen's (see solid_fea.mesh_geometry)
     except ImportError:
         pass
     from netgen.meshing import MeshingParameters
     from netgen.occ import OCCGeometry
-    slab = prim and "slab" in src
+    slab, stl = prim and "slab" in src, False
     if slab:
         geo = OCCGeometry(_slab_face(src["slab"]), dim=2)
     elif prim:
@@ -165,7 +203,7 @@ def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0):
         ext = os.path.splitext(str(src))[1].lower()
         if ext == ".stl":
             from netgen.stl import STLGeometry
-            geo = STLGeometry(str(src))
+            geo, stl = STLGeometry(str(src)), True
         elif ext in (".step", ".stp", ".brep", ".iges", ".igs"):
             geo = SF._glued(OCCGeometry(str(src)))
         else:
@@ -173,8 +211,8 @@ def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0):
     else:
         geo = SF._glued(OCCGeometry(src))
     mp = MeshingParameters(maxh=float(maxh), grading=float(grading), curvaturesafety=CURVATURE_SAFETY / scale)
-    for q, h in _refine_points(refine_at):
-        mp.RestrictH(float(q[0]), float(q[1]), float(q[2]), h)
+    for q, h in [*_refine_points(refine_at), *hot]:
+        mp.RestrictH(float(q[0]), float(q[1]), float(q[2]), float(h))
     ngm = geo.GenerateMesh(mp=mp)
     if slab:
         return extrude(np.asarray(ngm.Coordinates(), float)[:, :2], np.asarray(ngm.Elements2D().NumPy()["nodes"], np.int64)[:, :3] - 1,
@@ -182,7 +220,8 @@ def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0):
     p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
     if len(t) == 0:
         raise ValueError("the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid}
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": {} if stl else _mid_nodes(ngm, t),
+            "cad_volume": None if stl else float(sum(q.mass for q in geo.shape.solids))}
 
 
 # ---------------------------------------------------------------- linear solver: geometric nested dissection + SuperLU
@@ -240,9 +279,75 @@ class Body(SF.Model):
         from skfem.models.elasticity import lame_parameters
         self.name, self.E, self.nu, self.sy = name, float(E), float(nu), sy
         self.normal_fixes = []
+        self.curved, self.straightened = bool(mesh.get("mid")), 0
+        if self.curved:
+            from skfem import Basis
+            self.flat = self.mesh
+            self.mesh, self.straightened = CM.curve_mesh(self.mesh, mesh["mid"])
+            self.basis = Basis(self.mesh, self.elem, intorder=4)
         self.lam, self.mu = lame_parameters(self.E, self.nu)
         if self.basis.N > MAX_BODY_DOFS:
             raise ValueError(f"body {name!r} has {self.basis.N} dofs, more than {MAX_BODY_DOFS}: use a coarser maxh with refine_at near the contact")
+
+    def facet_area(self, fac):
+        """true area of each facet; the flat triangle's where the facet is flat."""
+        flat = self.facet_geometry(fac)[2]
+        if not self.curved or not len(fac):
+            return flat
+        L, W = _tri_rule()
+        i = np.repeat(np.arange(len(fac)), len(W))
+        return flat * np.bincount(i, np.tile(W, len(fac)) * self.on_facets(fac, i, np.tile(L, (len(fac), 1)))[2])
+
+    def area(self, fac):
+        return float(self.facet_area(fac).sum())
+
+    def bulge(self, fac):
+        """how far the mid-side nodes of edges 01, 12, 20 sit off the chord: (n, 3, 3)."""
+        six, X = self.facet_nodes(fac), self.basis.doflocs[:, ::3].T
+        return X[six[:, 3:]] - 0.5 * (X[six[:, :3]] + X[six[:, [1, 2, 0]]])
+
+    def on_facets(self, fac, i, L):
+        """points at barycentric coordinates L of facets fac[i], on the curved surface: (position, outward unit normal, true area per flat area)."""
+        P, n, A = self.facet_geometry(fac)
+        x = np.einsum("qk,qkd->qd", L, P[i])
+        if not self.curved:
+            return x, n[i], np.ones(len(x))
+        o = self.bulge(fac)[i]
+        a, b, c = L[:, :1], L[:, 1:2], L[:, 2:]
+        x = x + 4 * (a * b * o[:, 0] + b * c * o[:, 1] + c * a * o[:, 2])
+        d1 = P[i, 1] - P[i, 0] + 4 * ((a - b) * o[:, 0] + c * o[:, 1] - c * o[:, 2])
+        d2 = P[i, 2] - P[i, 0] + 4 * (-b * o[:, 0] + b * o[:, 1] + (a - c) * o[:, 2])
+        m = np.cross(d1, d2)
+        s = np.linalg.norm(m, axis=1)
+        m /= np.where(np.sum(m * n[i], axis=1) < 0, -s, s)[:, None]
+        bent = np.any(o != 0, axis=(1, 2))
+        return x, np.where(bent[:, None], m, n[i]), np.where(bent, s / (2 * A[i]), 1.0)
+
+    def meet(self, fac, i, L, x, n):
+        """where the lines x + t n meet the curved facets fac[i], from the first guess L: (barycentric coordinates, t). They may end a little outside
+        a facet: its curved edge is not the chord the facets were cut with."""
+        P, nf, _ = self.facet_geometry(fac)
+        o = self.bulge(fac)[i] if self.curved else np.zeros((len(L), 3, 3))
+        for _ in range(8):
+            a, b, c = L[:, :1], L[:, 1:2], L[:, 2:]
+            y = x - 4 * (a * b * o[:, 0] + b * c * o[:, 1] + c * a * o[:, 2])
+            t = np.sum((P[i, 0] - y) * nf[i], axis=1) / np.sum(n * nf[i], axis=1)
+            d, e1, e2 = y + t[:, None] * n - P[i, 0], P[i, 1] - P[i, 0], P[i, 2] - P[i, 0]
+            g11, g12, g22 = np.sum(e1 * e1, axis=1), np.sum(e1 * e2, axis=1), np.sum(e2 * e2, axis=1)
+            r1, r2, det = np.sum(d * e1, axis=1), np.sum(d * e2, axis=1), g11 * g22 - g12 * g12
+            u, v = (g22 * r1 - g12 * r2) / det, (g11 * r2 - g12 * r1) / det
+            L = np.stack([1 - u - v, u, v], -1)
+        return L, t
+
+    def write(self, out, name="solid_fea"):
+        """as solid_fea, on the corner nodes (the viewer files hold straight-sided tets)."""
+        self.nodal_stress()
+        keep = self.mesh
+        self.mesh = self.flat if self.curved else keep
+        try:
+            return super().write(out, name=name)
+        finally:
+            self.mesh = keep
 
     def fix(self, select, dofs="xyz", on="faces", value_mm=0.0):
         """as solid_fea, plus value_mm, plus dofs="n": no motion normal to the selected flat face, at any angle (a symmetry plane)."""
@@ -472,8 +577,8 @@ class Pair:
     def __init__(self, spec, bodies, name):
         self.spec, self.name = spec, name
         self.mu = float(spec.get("friction", 0.0))
-        if self.mu < 0:
-            raise ValueError(f"contact {name!r}: friction must be >= 0")
+        if not 0 <= self.mu <= MAX_FRICTION:
+            raise ValueError(f"contact {name!r}: friction must be from 0 to {MAX_FRICTION:g}; {self.mu:g} is not a friction coefficient (is it in percent?)")
         self.rigid = spec.get("rigid")
         A = self._side(spec, bodies, "a")
         if self.rigid is not None:
@@ -517,23 +622,26 @@ class Pair:
             fi = np.repeat(np.arange(len(sf)), len(W))
             Ls = np.tile(L0, (len(sf), 1))
             w = (As[:, None] * W).ravel()
-            x = np.einsum("qk,qkd->qd", Ls, Ps[fi])
+            x, out, J = sb.on_facets(sf, fi, Ls)
             g, n = _rigid_gap(self.rigid, x)
-            ok = (np.abs(g) <= self.search) & (np.sum(n * ns[fi], axis=1) > 0.1)
+            ok = (np.abs(g) <= self.search) & (np.sum(n * out, axis=1) > 0.1)
             Lm = None
         else:
             fi, mi, Ls, Lm, w, g = self._segments(Ps, ns, M[0], M[1], L0, W)
-            x = np.einsum("qk,qkd->qd", Ls, Ps[fi])
-            n = ns[fi]
+            x, out, J = sb.on_facets(sf, fi, Ls)
+            n = out
+            if len(w) and (sb.curved or M[0].curved):  # facets were cut as flat triangles; now measure between the curved ones
+                Lm, g = M[0].meet(M[1], mi, Lm, x, n)
             ok = np.abs(g) <= self.search
+        flat_w, w = w, w * J
         if len(w) and ssurf:
-            d, nx = _exact(ssurf, x, ns[fi])
+            d, nx = _exact(ssurf, x, out)
             g = g - d
             if M is not None:
                 n = nx
         if len(w) and M is not None and M[2]:
-            Pm, nm, _ = M[0].facet_geometry(M[1])
-            d, nx = _exact(M[2], np.einsum("qk,qkd->qd", Lm, Pm[mi]), nm[mi])
+            y, nm, _ = M[0].on_facets(M[1], mi, Lm)
+            d, nx = _exact(M[2], y, nm)
             g = g - d
             if not ssurf:
                 n = -nx
@@ -549,7 +657,7 @@ class Pair:
         self.first = self.spec["a"]  # body whose face must stay closed
         self.area_a = (sb if sb.name == self.first else M[0]).area(self.sel[self.first])
         if M is not None:
-            cover = np.bincount(fi, w, minlength=len(sf))
+            cover = np.bincount(fi, flat_w[ok], minlength=len(sf))
             if np.any(cover > As * (1 + 1e-6)):
                 raise ValueError(f"contact {self.name!r}: the master selection covers the slave more than once; select only the facing surface")
         g = g + float(self.spec.get("clearance_mm", 0.0))
@@ -568,7 +676,7 @@ class Pair:
         self.qw, self.qx, self.qn, self.qg = w, x, n, g
         self.qh = self.size[sb.name]
         nv = np.unique(np.round(ns[np.unique(fi)], 6), axis=0)
-        self.faceted = bool(len(nv) > 3 and not ssurf and not (M is not None and M[2]))  # a curved face without its exact surface
+        self.faceted = bool(len(nv) > 3 and not sb.curved and not ssurf and not (M is not None and M[2]))  # a curved face known only by its facets
         # nodal frame for friction
         nav = self.Phi.T @ (w[:, None] * n)
         nav /= np.linalg.norm(nav, axis=1)[:, None]
@@ -704,8 +812,8 @@ def _depth(x, V, tri, body):
     if not len(near):
         return out
     P = V[tri]
-    flip = np.sum(np.cross(body.mesh.p.T[tri[:, 1]] - body.mesh.p.T[tri[:, 0]], body.mesh.p.T[tri[:, 2]] - body.mesh.p.T[tri[:, 0]])
-                  * body.facet_geometry(body.bfacets)[1], axis=1) < 0
+    X = body.basis.doflocs[:, ::3].T
+    flip = np.sum(np.cross(X[tri[:, 1]] - X[tri[:, 0]], X[tri[:, 2]] - X[tri[:, 0]]) * np.repeat(body.facet_geometry(body.bfacets)[1], 4, axis=0), axis=1) < 0
     P[flip] = P[flip][:, [0, 2, 1]]
     for s in range(0, len(near), 200):
         k = near[s: s + 200]
@@ -1052,6 +1160,24 @@ class ContactModel:
         W = 0.5 * (G - G.transpose(1, 0, 2))
         return float(np.abs(np.linalg.eigvalsh(eps)).max()), float(np.sqrt(W[0, 1] ** 2 + W[0, 2] ** 2 + W[1, 2] ** 2).max())
 
+    def hot(self, b):
+        """where this body needs smaller elements on the next mesh: (centroids, sizes) of the elements that hold half its strain energy most
+        densely, and of those near its peak von Mises stress. A thin web keeps its element size when only maxh goes down."""
+        S = b.nodal_stress()
+        vol = b.basis.dx.sum(axis=1)
+        G = np.asarray(b.basis.interpolate(b.u).grad)
+        eps = 0.5 * (G + np.transpose(G, (1, 0, 2, 3)))
+        e = np.sum((b.mu * np.sum(eps ** 2, axis=(0, 1)) + 0.5 * b.lam * (eps[0, 0] + eps[1, 1] + eps[2, 2]) ** 2) * b.basis.dx, axis=1)
+        if not e.sum() > 0:
+            return np.zeros((0, 3)), np.zeros(0)
+        o = np.argsort(-e / vol, kind="stable")
+        pick = np.zeros(len(vol), dtype=bool)
+        pick[o[: int(np.searchsorted(np.cumsum(e[o]), HOT_SHARE * e.sum())) + 1]] = True
+        vm = b.von_mises(S)
+        pick |= vm[b.mesh.t].max(axis=0) >= HOT_PEAK * vm.max()
+        k = np.nonzero(pick)[0]
+        return b.mesh.p[:, b.mesh.t[:, k]].mean(axis=1).T, (6 * math.sqrt(2) * vol[k]) ** (1 / 3)  # edge of a regular tet of that volume
+
     def _closed_twice(self):
         """a facet loaded by two contacts at the same spot shares one force between them and halves the pressure of each."""
         tot = {}
@@ -1061,7 +1187,7 @@ class ContactModel:
                 tot[bn] += np.bincount(f, p.qw * (p.q_p > 0), minlength=len(tot[bn]))
         for bn, t in tot.items():
             f = np.nonzero(t)[0]
-            if len(f) and np.any(t[f] > 1.05 * self.bodies[bn].facet_geometry(f)[2]):
+            if len(f) and np.any(t[f] > 1.05 * self.bodies[bn].facet_area(f)):
                 raise ValueError(f"two contacts carry load on the same part of body {bn!r}; list each contact once")
 
     def collisions(self):
@@ -1088,7 +1214,7 @@ class ContactModel:
                         watched[np.array([node[a][k] for k in f.tolist()])] = True
                         tol = max(tol, _overlap_limit(p, float(p.nodal_p.max())))
                 nodes = geo[a][3][~watched[geo[a][3]]]
-                tri = geo[c][0][:, :3]
+                tri = geo[c][0][:, [0, 3, 5, 3, 1, 4, 5, 4, 2, 3, 4, 5]].reshape(-1, 3)  # four triangles per facet follow a curved face more closely
                 d1 = _depth(geo[a][2][nodes], geo[c][2], tri, C)
                 hit = d1 > tol
                 if not hit.any():
@@ -1236,9 +1362,9 @@ def _strict(spec):
     CM.known_keys(spec, SPEC_KEYS, "solid_contact")
     _num(spec, "search_mm", "spec", above=0)
     _num(spec, "max_penetration_mm", "spec", above=0)
-    _num(spec, "min_factor_of_safety", "spec", above=0)
+    _num(spec, "min_factor_of_safety", "spec", lo=1)
     _num(spec, "refine_factor", "spec", lo=MIN_REFINE)
-    _num(spec, "max_mesh_change", "spec", above=0, hi=0.5)
+    _num(spec, "max_mesh_change", "spec", above=0, hi=CM.MAX_MESH_CHANGE)
     _num(spec, "load_steps", "spec", lo=1)
     if not isinstance(spec.get("bodies"), dict) or not spec["bodies"]:
         raise ValueError("spec needs bodies: {id: {geometry, maxh_mm, ...}}")
@@ -1312,7 +1438,7 @@ def _strict(spec):
         for k in ("max_pressure_mpa", "search_mm"):
             _num(c, k, v, above=0)
         _num(c, "must_stay_closed", v, above=0, hi=1)
-        _num(c, "friction", v, lo=0)
+        _num(c, "friction", v, lo=0, hi=MAX_FRICTION)
         _num(c, "clearance_mm", v)
         for k in ("select_a", "select_b"):
             if k in c:
@@ -1340,7 +1466,7 @@ def _normalise(spec):
     """accept the vocabulary of the 17 Dec 2026 version (see the module docstring); refuse a mix of old and new keys by name, and any unknown key."""
     if not isinstance(spec, dict):
         raise ValueError("the spec must be an object")
-    spec = dict(spec)
+    spec = CM.without_private(spec)
 
     def rename(d, old, new, what):
         if old in d:
@@ -1397,8 +1523,9 @@ def _normalise(spec):
     return spec
 
 
-def _build(spec, base, scale=1.0):
-    """scale < 1 refines every size in the spec."""
+def _build(spec, base, scale=1.0, hot=None):
+    """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
+    elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
     spec = _normalise(spec)
     bodies, src = {}, []
     bl = spec["bodies"]
@@ -1409,6 +1536,7 @@ def _build(spec, base, scale=1.0):
             raise ValueError(f"body {bn!r}: unknown material {e}")
         if not (E > 0 and -1 < nu < 0.5):
             raise ValueError(f"body {bn!r}: E must be > 0 and -1 < nu < 0.5")
+        CM.check_material(E, sy, f"body {bn!r}")
         src += [f"{bn}: {t}" for t in s]
         if "mesh" in d:  # Python API: a mesh dict, or a function of the size scale returning one
             mesh = d["mesh"](scale) if callable(d["mesh"]) else d["mesh"]
@@ -1424,9 +1552,21 @@ def _build(spec, base, scale=1.0):
             else:
                 shape = getattr(geo, "shape", geo)
                 solids = 1 if isinstance(geo, dict) else len(shape.solids() if callable(getattr(shape, "solids", None)) else getattr(shape, "solids", [0]))
+            if solids > 1 and d.get("bonded"):
+                src.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
             CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
-            loc = [{**r, "maxh_mm": float(r["maxh_mm"]) * scale} for r in d.get("refine_at") or ()]
-            mesh = mesh_body(geo, float(d["maxh_mm"]) * scale, loc, float(d.get("grading", 0.3)), scale)
+            loc = [{**r, "maxh_mm": float(r["maxh_mm"])} for r in d.get("refine_at") or ()]
+            points, sizes, b1 = hot[bn] if hot else ((), (), None)
+            faces = [c[f"select_{x}"] for c in spec["contacts"] if isinstance(c, dict) for x in "ab" if c.get(x) == bn and f"select_{x}" in c]
+            for k in range(7):  # a maxh above the size of the part, or of its features, says nothing: go on until the mesh really is finer
+                c = scale * 0.8 ** k
+                mesh = mesh_body(geo, float(d["maxh_mm"]) * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in loc], float(d.get("grading", 0.3)), c,
+                                 [(q, 1.2 * h * c) for q, h in zip(points, sizes)])  # Netgen's elements come out at about 0.8 x the size asked for
+                if b1 is None:
+                    break
+                b = Body(bn, mesh, E, nu, sy)
+                if b.basis.N >= MIN_DOF_RATIO * b1.basis.N and all(len(b.facets(q)) >= 1.2 * len(b1.facets(q)) for q in faces):
+                    break
         b = bodies[bn] = Body(bn, mesh, E, nu, sy)
         for fx in d.get("fixes") or ():
             fx = dict(fx)
@@ -1451,14 +1591,14 @@ def _build(spec, base, scale=1.0):
             t = seen.setdefault((frozenset(p.qf), bn), np.zeros(b.mesh.facets.shape[1]))
             t += np.bincount(f, p.qw, minlength=len(t))
             k = np.unique(f)
-            if np.any(t[k] > 1.05 * b.facet_geometry(k)[2] ) and any(q is not p and set(q.qf) == set(p.qf) for q in pairs[: pairs.index(p)]):
+            if np.any(t[k] > 1.05 * b.facet_area(k)) and any(q is not p and set(q.qf) == set(p.qf) for q in pairs[: pairs.index(p)]):
                 raise ValueError(f"contact {p.name!r} repeats faces of {bn!r} that another contact between the same bodies already has; list each contact once")
     return bodies, pairs, src
 
 
-def solve_spec(spec, base=".", scale=1.0):
+def solve_spec(spec, base=".", scale=1.0, hot=None):
     """mesh, assemble and solve one contact spec; returns (ContactModel, result dict)."""
-    bodies, pairs, src = _build(spec, base, scale)
+    bodies, pairs, src = _build(spec, base, scale, hot)
     cm = ContactModel(bodies, pairs)
     cm.check_held()
     cm.solve(spec.get("load_steps"))
@@ -1471,6 +1611,7 @@ def solve_spec(spec, base=".", scale=1.0):
         U = np.linalg.norm(b.u.reshape(-1, 3), axis=1)
         k = int(vm.argmax())
         d = {"dofs": int(b.basis.N), "tets": int(b.mesh.nelements), "E_mpa": b.E, "nu": b.nu, "rigid_modes_held_by_contact": int(b.R.shape[1]),
+             "curved": b.curved, "elements_left_straight": int(b.straightened),
              "max_von_mises_mpa": float(vm[k]), "max_von_mises_at": b.mesh.p[:, k].tolist(),
              "max_von_mises_unaveraged_mpa": float(b.von_mises(b._corner).max()), "max_displacement_mm": float(U.max())}
         d["max_strain"], d["max_rotation_rad"] = cm.strain(b)
@@ -1526,8 +1667,8 @@ def _judge(spec, base, need_requirement=True):
             raise ValueError(f"body {fixed[0]!r}: a fixed mesh cannot be refined, so it cannot be checked; give geometry or a function of the size scale")
         fac = float(spec.get("refine_factor", REFINE_FACTOR))
         want_fos = spec.get("min_factor_of_safety")
-        _, r1 = solve_spec(spec, base, 1.0)
-        cm, r2 = solve_spec(spec, base, 1.0 / fac)
+        cm, r1 = solve_spec(spec, base, 1.0)
+        cm, r2 = solve_spec(spec, base, 1.0 / fac, {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()})
         if want_fos is not None and not all("yield_mpa" in b for b in r2["bodies"].values()):
             raise ValueError("min_factor_of_safety needs a yield strength (material or yield_mpa) on every body")
     except (ValueError, KeyError, TypeError) as e:
@@ -1536,7 +1677,8 @@ def _judge(spec, base, need_requirement=True):
     how = "P2 tets, segment-to-segment mortar contact with linear pressure, primal-dual active set"
     asm = ("linear elastic, small displacement, small sliding, " + ("Coulomb friction" if any(p.mu > 0 for p in cm.pairs) else "no friction")
            + "; " + LABEL + ("; " + "; ".join(r2["material_source"]) if r2["material_source"] else ""))
-    rows, track = [], []
+    rows, track = [], []  # track: (what, coarse, fine, excused): a local peak far from its limit is excused from the mesh limit
+    far = lambda a, b, clears: bool(_fin(a, b) and clears(b + (PEAK_MARGIN if abs(b - a) <= CM.MAX_MESH_CHANGE * abs(a) else FAR_MARGIN) * abs(b - a)))  # noqa: E731
     row = lambda *a: rows.append(_row(*a, asm, how))  # noqa: E731
     k = r2["kkt"]
     solved = bool(r1["kkt"]["converged"] and k["converged"])
@@ -1552,7 +1694,7 @@ def _judge(spec, base, need_requirement=True):
         v = sum(c["closed_nodes"] > 0 for c in r2["contacts"])
         row(f"{name}: {v} of the {len(cm.pairs)} facing pairs found touch; at least 1 must.", "Do any of the parts touch?", solved and v >= 1, v, 1, ">=", "pairs")
         for nm in set(first) ^ {p.name for p in cm.pairs}:
-            track.append((f"pair {nm} found on one mesh only", 1.0, math.inf))
+            track.append((f"pair {nm} found on one mesh only", 1.0, math.inf, False))
     for p, c in zip(cm.pairs, r2["contacts"]):
         c1 = first.get(p.name, c)
         s, nm = p.spec, f"{name}/{p.name}"
@@ -1563,7 +1705,7 @@ def _judge(spec, base, need_requirement=True):
                 "Do the parts touch, over an area the mesh can see?", solved and (v >= MIN_PATCH_NODES or (v > 0 and full)), v, MIN_PATCH_NODES, ">=", "nodes")
         lim = float(spec["max_penetration_mm"]) if spec.get("max_penetration_mm") is not None else _overlap_limit(p, c["peak_pressure_mpa"])
         v = c["max_penetration_mm"]
-        row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.", "Do the parts stay out of each other?",
+        row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.{CM.loosened(lim, _overlap_limit(p, c['peak_pressure_mpa']), 'overlap')}", "Do the parts stay out of each other?",
             solved and _fin(v) and v <= lim, v, lim, "<=", "mm")
         sl, ln = cm.slide(p)
         if ln != math.inf:  # inf: no loaded patch, or no sliding
@@ -1576,47 +1718,55 @@ def _judge(spec, base, need_requirement=True):
             v = _unsafe(c1["peak_pressure_mpa"], raw, 1)
             row(f"{nm}: peak contact pressure {v:.4g} MPa ({raw:.4g} on the finer mesh, raised by the mesh change) must be at most {lim:g} MPa.",
                 "Is the surface pressure where the parts touch low enough?", solved and _fin(v) and v <= lim, v, lim, "<=", "MPa")
-            track.append((f"{p.name} peak pressure", c1["peak_pressure_mpa"], raw))
+            track.append((f"{p.name} peak pressure", c1["peak_pressure_mpa"], raw, far(c1["peak_pressure_mpa"], raw, lambda q: q <= lim)))
         if s.get("must_stay_closed") is not None:
             raw, lim = c["closed_fraction"], float(s["must_stay_closed"])
             v = _unsafe(c1["closed_fraction"], raw, -1)
             row(f"{nm}: {100 * v:.1f} % of the whole selected face of {p.first!r} stays in contact ({100 * raw:.1f} % on the finer mesh, lowered by the mesh change); "
                 f"at least {100 * lim:g} % is required.", "Do the faces stay pressed together?",
                 solved and _fin(v) and v >= lim, v, lim, ">=", "fraction")
-            track.append((f"{p.name} closed fraction", c1["closed_fraction"], raw))
+            track.append((f"{p.name} closed fraction", c1["closed_fraction"], raw, False))
         over = float(np.abs(p.q_gap - p.qg).max())
         if over > p.search:
             row(f"{nm}: the gap changes by {over:.3g} mm, more than the {p.search:.3g} mm searched for contact; raise search_mm.",
                 "Was the contact search wide enough?", False, over, p.search, "<=", "mm")
     deep, lim, what = cm.collisions()
-    row(f"{name}: {what + '; declare that contact or raise search_mm' if what else 'no body ends up inside another away from the declared contacts'}.",
-        "Do the parts run into each other anywhere else?", not what, deep, lim, "<=", "mm")
+    what = what + "; declare that contact or raise search_mm" if what else ("no body ends up inside another away from the declared contacts. "
+                                                                            "A body folding onto itself is NOT checked")
+    row(f"{name}: {what}.", "Do the parts run into each other anywhere else?", deep <= lim, deep, lim, "<=", "mm")
     for key, lim, unit, word in (("max_strain", MAX_STRAIN, "strain", "strain"), ("max_rotation_rad", MAX_ROTATION, "rad", "rotation")):
         worst = max(r2["bodies"], key=lambda b: r2["bodies"][b][key])
         v = r2["bodies"][worst][key]
-        row(f"{name}: largest {word} {v:.3g} {'rad ' if unit == 'rad' else ''}in {worst!r} must stay under {lim:g}, or this small-deformation answer does not hold.",
+        row(f"{name}: largest {word} {v:.3g} {'rad ' if unit == 'rad' else ''}in {worst!r} must stay under {lim:g}, or this small-deformation answer does not hold."
+            + (" Strength was NOT judged: no yield strength given for any body." if word == "strain" and not any(d.get("yield_mpa") for d in r2["bodies"].values()) else ""),
             "Are the deformations small enough for this kind of calculation?", _fin(v) and v <= lim, v, lim, "<=", unit)
-    if want_fos is not None:
-        fos = {}
-        for b, d in r2["bodies"].items():
-            vm = _unsafe(r1["bodies"][b]["max_von_mises_mpa"], d["max_von_mises_mpa"], 1)
-            fos[b] = d["yield_mpa"] / vm if vm > 0 else (math.inf if vm == 0 else math.nan)
+    known = [b for b, d in r2["bodies"].items() if d.get("yield_mpa")]
+    unknown = [b for b in r2["bodies"] if b not in known]
+    if known:  # asked for or not: a part that yields is not the elastic part solved here
+        lim = float(want_fos or 1.0)
+        stress = {b: (r1["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["yield_mpa"]) for b in known}
+        fos = {b: y / _unsafe(a, f, 1) if _unsafe(a, f, 1) > 0 else (math.inf if f == 0 else math.nan) for b, (a, f, y) in stress.items()}
         worst = min(fos, key=lambda b: -math.inf if math.isnan(fos[b]) else fos[b])
-        v, lim = fos[worst], float(want_fos)
-        row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({r2['bodies'][worst]['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change; "
-            f"von Mises {r2['bodies'][worst]['max_von_mises_mpa']:.4g} MPa, surface and interior) must be at least {lim:g}.",
+        v, d = fos[worst], r2["bodies"][worst]
+        row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({d['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change; "
+            f"von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior) must be at least {lim:g}"
+            + (" (not asked for, but this elastic answer does not hold in a part that yields)" if want_fos is None else "") + "."
+            + (f" Strength was NOT judged for {', '.join(map(repr, unknown))}: no yield strength given." if unknown else ""),
             "Is the material far enough from permanent denting?", solved and not math.isnan(v) and v >= lim, v, lim, ">=", "")
-        for b in r2["bodies"]:
-            if r2["bodies"][b]["max_von_mises_mpa"] >= 0.2 * r2["bodies"][worst]["max_von_mises_mpa"]:
-                track.append((f"{b} max von Mises", r1["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["max_von_mises_mpa"]))
+        for b, (a, f, y) in stress.items():
+            if f >= 0.2 * stress[worst][1]:
+                track.append((f"{b} max von Mises", a, f, far(a, f, lambda q, y=y: q * lim <= y)))
     big = max(r2["bodies"], key=lambda b: r2["bodies"][b]["max_displacement_mm"])
-    track.append((f"{big} max displacement", r1["bodies"][big]["max_displacement_mm"], r2["bodies"][big]["max_displacement_mm"]))
-    change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf)) for t, a, b in track]
-    w = max(change, key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
+    track.append((f"{big} max displacement", r1["bodies"][big]["max_displacement_mm"], r2["bodies"][big]["max_displacement_mm"], False))
+    change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf), x) for t, a, b, x in track]
+    w = max((t for t in change if not t[2]), key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
     lim = float(spec.get("max_mesh_change", MAX_MESH_CHANGE))
+    spared = [f"{t} ({100 * v:.2g} %)" for t, v, x in change if x and v > lim]
+    spared = (f" Not counted: {', '.join(spared)}. A peak at a sharp edge need not settle, and moved by {PEAK_MARGIN:g}x that change ({FAR_MARGIN:g}x if it is above {100 * CM.MAX_MESH_CHANGE:g} %) it still clears its limit."
+              if spared else "") + CM.loosened(lim, MAX_MESH_CHANGE, "mesh-change")
     hint = [p.name for p in cm.pairs if p.faceted and p.act.sum() > 3 and np.std(p.nodal_p[p.act]) > 0.3 * np.mean(p.nodal_p[p.act])]
     hint = f" Contact {hint[0]!r} has curved faces and uneven pressure: give surface_a / surface_b so the gap is measured to the true surface." if hint else ""
-    row(f"{name}: refining the mesh {fac:g}x changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{hint}",
+    row(f"{name}: refining the mesh {fac:g}x changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{hint}",
         "Is the mesh fine enough to trust these numbers?", solved and _fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
     dof = {b: d["dofs"] / r1["bodies"][b]["dofs"] for b, d in r2["bodies"].items()}
     b = min(dof, key=dof.get)
@@ -1626,7 +1776,7 @@ def _judge(spec, base, need_requirement=True):
         f"at least {MIN_FACET_RATIO:g}x), or comparing the two proves nothing.", "Was the second mesh really finer?",
         dof[b] >= MIN_DOF_RATIO and facet >= MIN_FACET_RATIO, dof[b], MIN_DOF_RATIO, ">=", "ratio")
     return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows,
-            "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v in change}}}, cm
+            "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v, _ in change}}}, cm
 
 
 def solid_contact(job, out, log, **opts):
@@ -1651,9 +1801,11 @@ def solid_contact(job, out, log, **opts):
     checks.update({"equilibrium": {"pass": err < 1e-6, "rel_error": err},
                    "penetration": {"pass": all(r["pass"] for r in over), "max_mm": worst["value"], "tol_mm": worst["limit"]},
                    "no_tensile_contact": {"pass": k["converged"] and k["max_tension_rel"] <= KKT_TOL}})
+    asked = _requirements(_normalise(job))
+    checks["requirement_given"] = {"pass": asked, "text": "the job states what it must hold: min_factor_of_safety, max_pressure_mpa or must_stay_closed"}
     return {"outputs": {"summary": path, **files}, "checks": checks,
             "metrics": {"max_contact_pressure_mpa": max(c["peak_pressure_mpa"] for c in fine["contacts"]),  # name used by the 17 Dec 2026 version
                         "peak_pressure_mpa": max(c["peak_pressure_mpa"] for c in fine["contacts"]),
                         "min_closed_fraction": min(c["closed_fraction"] for c in fine["contacts"]),
                         "max_von_mises_mpa": max(b["max_von_mises_mpa"] for b in fine["bodies"].values()),
-                        "requirement_given": _requirements(_normalise(job)), "label": LABEL}}
+                        "requirement_given": asked, "label": LABEL}}

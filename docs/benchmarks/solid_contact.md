@@ -3,7 +3,7 @@
 `phlasma.cad.solid_contact`: each body its own Netgen mesh of 10-node tetrahedra, joined by segment-to-segment mortar contact with a
 continuous piecewise-linear pressure on the slave face, solved by a primal-dual active set. No penalty stiffness. Small displacement,
 small sliding, frictionless or Coulomb. Numbers come from `tests/test_solid_contact.py` unless marked (not in the test); 1 Jan 2027,
-Python 3.13; the whole test file (32 tests) took 47-50 s on a 4-core machine shared with other jobs (load 3-4).
+Python 3.13; the whole test file (41 tests) took 58 s on a 4-core machine shared with other jobs (load 3-4).
 
 ## Summary
 
@@ -159,16 +159,34 @@ Comparisons with published numbers above use the raw value. The check fails on:
 | gap change larger than `search_mm` | `search_mm` | |
 | bodies that end up inside each other away from a declared contact | 1e-5 of the body size, or the pair's overlap limit | mine |
 | strain / rotation | 0.05 / 0.1 rad | mine |
-| change between the two meshes | 5 % (a spec may set up to 50 %) | lane brief |
+| change between the two meshes | 5 % (a spec may set up to 30 %, and the row says so); sharp peaks: see below | lane brief |
+| factor against yield, whenever a yield strength is given | 1, or `min_factor_of_safety` if that is asked | coordinator |
 | second mesh not really finer | 1.3x the unknowns in every body, contact facets 1.05x smaller | reviewer / mine |
 
-It refuses to run (BadJob) on an unknown or misspelt key at any level, no requirement at all, the same contact listed twice, `refine_factor` below 1.2, and
-a file with several solids that is not marked `"bonded": true`.
+It refuses to run (BadJob) on an unknown or misspelt key at any level, no requirement at all, the same contact listed twice, `refine_factor` below 1.5,
+friction above 1.5, E or yield in the wrong unit, a safety factor below 1, and a file with several solids that is not marked `"bonded": true`.
 
 The node count matters: with 2-3 mm elements on a 0.5 mm Hertz patch BOTH meshes missed the contact and agreed on zero pressure, and an earlier
 version passed that part. An independent reviewer then got more bad parts through (1 Jan 2027): a block slid 12 mm off a 10 mm support, a cantilever
 tip pushed 2 mm into a ledge outside the search distance, a pad hanging half off its support and called closed, a misspelt limit that was never
-checked, and `refine_factor` 1.0001. Each now fails or is refused, and each has a test.
+checked, and `refine_factor` 1.0001. A second one found 1200 MPa on a 250 MPa yield passing because only `must_stay_closed` was asked. Each now fails or is refused, and each has a test.
+
+**Peaks at sharp edges.** The elastic stress at a sharp edge grows without end as the mesh is refined, so a 5 % limit on it refused every ordinary part. A peak
+pressure or peak von Mises stress is now excused when its value, moved by twice the change between the meshes, still clears its limit (ten times if
+the change is above 30 %). The row names each excused peak and its change. Force, closed area and displacement are never excused. At default settings (not in
+the test, except the first):
+
+| part | elements (mm) | judged factor / asked | mesh change of the peaks | verdict |
+|---|---|---|---|---|
+| pad on a jaw, 10 MPa | 6 / 8 | 11.6 / 2 | 15 % | pass |
+| block on a block | 5 / 8 | 14.1 / 1.5 | 11 % | pass |
+| lug on a 10 mm pin, 1 kN | 3.5 / 2.1 | 5.0 / 1.5 | 19 % | pass |
+| same lug | 5 / 3 | 3.5 / 1.5 | 60 % | fail: 8 nodes in contact, peak unsettled |
+
+**Thin web away from the contact.** A 0.4 mm web between two r 9.6 holes carries 167 MPa nominal. Straight-sided tets reported 100 MPa. With curved meshes
+and a second mesh that follows the strain energy, 18 settings (nine element sizes from 20 to 2 mm, `refine_factor` 1.5 and 2, mesh limit loosened to 30 %) all
+reject it at a yield of 130 MPa. The judged stress was 140-338 MPa. At 3 mm both meshes gave 140 where the finest gives 157, so a peak that looks settled can still be
+about 11 % low: do not run a part at a factor near 1.
 
 **Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
 d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
@@ -180,7 +198,7 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 | closed clamped faces | 0.01 | accepted |
 | NAFEMS roller, 1.0 / 0.25 mm | 0.09 / 0.04 | accepted |
 | Hertz balls, size 0.5 a to 0.12 a | 0.10-0.20 | accepted here; the coarse ones fail on node count or mesh change |
-| jaw in `examples/cad/solid_checks` | 0.17 | accepted (4.5e-6 mm against 6.6e-6) |
+| jaw in `examples/cad/solid_checks` | 0.16 | accepted (4.3e-6 mm against 6.9e-6) |
 | punch, edge size 1.0 / 0.25 mm | 0.83 / 0.06 | rejected / accepted |
 | contact missed by the mesh | no pressure, so no allowance | rejected |
 
@@ -189,11 +207,10 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 - Small displacement and small sliding; the gap and partner facets come from the unloaded shape. No self-contact. Linear elastic.
 - The sliding, strain and rotation rows refuse what this method cannot answer; they do not correct for it. Nothing is searched again after the parts move.
 - The undeclared-overlap row tests mesh nodes only, so a feature that passes between nodes can be missed. It sees overlap, not touching.
-- Straight-sided tets. Curved contact faces need `surface_a` / `surface_b`, which covers spheres and cylinders only. Without them an uneven curved
-  contact usually fails the mesh-change row, which then names these keys.
-- Stress away from the contact, at small holes and fillets, is only as good as the flat-sided mesh there. Netgen's curvature rule is tightened along with
-  the size on the second mesh, so the mesh-change row can see a coarse hole. That is a warning, not a cure: use `refine_at`.
-- Sharp punch edges have infinite pressure in theory: a pressure limit there fails the mesh-change row, which is the right answer.
+- CAD meshes are curved (quadratic), and refused if their volume is more than 0.5 % off the CAD volume. An STL or a mesh given in Python stays straight-sided; its
+  curved contact faces need `surface_a` / `surface_b`, spheres and cylinders only. The shrink fit gives Lame's 75 MPa within 1 % with and without them.
+- A body folding onto itself is not checked; the overlap row says so.
+- Sharp punch edges have infinite pressure in theory: a pressure limit near the computed peak fails the mesh-change row, which is the right answer.
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
 - With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
 - Friction has no published check where a body slips as a whole; only benchmark 1 is checked to better than 1 %.
