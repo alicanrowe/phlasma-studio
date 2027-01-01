@@ -288,7 +288,7 @@ class Cloth:
         cross springs are inert and step's bend_alpha is ignored unless keep_cross=True (they then keep running beside the
         quadratic constraint as before).
         graph: record the iterations of step() once and replay them (Warp graph capture) instead of launching every kernel
-        from Python. None = on CUDA only; False = never; True also records on the CPU (used by the tests)."""
+        from Python. Off unless asked for; also works on the CPU (used by the tests)."""
         self.dev = wp.get_device(device)
         self.graph = bool(graph)  # opt-in until tests/test_cloth_graph.py has passed on a GPU
         self._graphs, self._graph_key, self._seam_scale = {}, None, None
