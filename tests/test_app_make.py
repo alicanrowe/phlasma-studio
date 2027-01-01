@@ -166,7 +166,7 @@ def test_a_corner_the_quick_mesh_reads_low_is_rounded_more_and_the_limits_stay()
         m = (1 + 0.15 * r) * (1 if not final else 0.95 if r >= 3 else 0.7)
         tried.extend([r] if final else [])
         return {"rows": [{"name": "strength (main)", "ok": m >= 1, "value": m, "limit": 1.0, "op": ">=", "unit": "x", "margin": m, "required": 1.0}], "mass_g": 50.0 + r, "solid": None, "detail": {}}
-    judge.late = lambda: False
+    judge = R.Judge(judge, lambda *a, **k: None, isolate=False)
     t = R.Topology({"id": "a", "free": {"r": [1.0, 6.0]}, "design": {}}, spec, judge, lambda *a, **k: None)
     for r in (1.0, 2.0, 3.0, 4.0, 6.0):
         t.ev({"r": r})

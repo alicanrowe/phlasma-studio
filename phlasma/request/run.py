@@ -283,7 +283,8 @@ class Judge:
         self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
         self.lanes, self.sent, self.early, self.cache, self.calls = None, {}, {}, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
         self.jobs, self.lock = (jobs or lanes()) if isolate else 1, threading.RLock()
-        self.watch = False          # True: one log line for each design judged, for a window that shows the work
+        self.watch, self.show, self.top = False, None, None          # watch: one log line for each design judged, for a window that shows the work. show: called with each new best design, to draw it
+        self.plan = 0
 
     @staticmethod
     def _key(spec, cand, params, level):
@@ -330,8 +331,13 @@ class Judge:
                 if "error" in r:
                     self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
                 if self.watch:
-                    self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"))
+                    self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), of=self.plan or None, mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"))
                 self.cache[key] = r
+                if self.show and level == "coarse" and "error" not in r:
+                    new = (any(not w["ok"] for w in r["rows"]), r["mass_g"])          # what passes before what does not, then the lighter
+                    if self.top is None or not new[0] and new < self.top:
+                        self.top = new
+                        self.show(self.log, spec, cand, params, r["mass_g"], not new[0])
         return self.cache[key]
 
     def late(self):
@@ -1357,10 +1363,20 @@ def feedback(doc, refused=None):
     return list(dict.fromkeys(spec)), list(dict.fromkeys(facts))
 
 
+def _whole_lines(log):
+    """several shapes are searched side by side: one line at a time"""
+    one = threading.Lock()
+
+    def say(*a, **k):
+        with one:
+            return log(*a, **k)
+    return say
+
+
 def make(job, out, log, **opts):
     """`phlasma cad make job.json`: {"text": "a plain request for one part"} or {"spec": {...}} -> STEP, STL, GLB, DXF (flat parts), drawing, sealed record, report.md and make.json, or the reason why not"""
     os.makedirs(out, exist_ok=True)
-    t0 = time.time()
+    t0, log = time.time(), _whole_lines(log)
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(v, "1")                             # inherited by the judge worker: one request uses one core
     doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None, "warnings": [], "unmeasured": [], "feedback": [], "feedback_facts": [], "tries": 1,
@@ -1475,7 +1491,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
     cands = _held(cands, opts.get("hold") or {})
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
-    search_s, grade_s, judge.watch = more * SEARCH_S, more * GRADE_S, bool(opts.get("watch"))
+    search_s, grade_s, judge.watch, judge.show, judge.plan = more * SEARCH_S, more * GRADE_S, bool(opts.get("watch")), opts.get("show"), budget
     t0, grades, others = time.time(), [], open_grades(spec)
     while True:
         judge.stop_at = time.time() + (search_s if not grades else max(0.0, t0 + search_s + grade_s - time.time()))
@@ -1488,7 +1504,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         if nxt is None:
             break
         others = others[others.index(nxt) + 1:]
-        spec = {**spec, "material": nxt}
+        spec, judge.top = {**spec, "material": nxt}, None
     if win is None and grades[1:]:                                # none of them will do: the report is about the strongest, and says which were tried
         doc["grades"] = grades
     elif grades[1:]:
@@ -1499,6 +1515,9 @@ def _make(spec, doc, out, log, stages, judge, opts):
     if grades[1:]:
         doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     left_out += [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": "not judged: the time limit was reached, or it could not be set up (see the log)", "best_mass_g": None, "designs_judged": 0} for c in cands if c["id"] not in {t.cand["id"] for t in tops}]
+    judge.show = None
+    if opts.get("show"):
+        opts["show"].close()
     if win is None:
         d = diagnose(tops, fin)
         b = d.get("blocking") or {}

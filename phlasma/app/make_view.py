@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import threading
 
 from . import anchors, make_spec
 from .make_spec import material
@@ -19,7 +20,7 @@ PATIENCE = 1.5          # times run.py's clock guards: here someone sees it work
 def ready(root, a):
     """-> (job, options, error or None) for run_verb. An edited spec is the person's own, so it is not held against the sentence it started from"""
     from ..core.jobs import BadJob
-    job, opts = a.get("job") or {}, {"watch": True, "patience": PATIENCE, **(a.get("opts") or {})}
+    job, opts = a.get("job") or {}, {"watch": True, "patience": PATIENCE, **(a.get("opts") or {}), "show": Tries(root, job)}
     top = os.path.join(root, "stress")
     os.makedirs(top, exist_ok=True)
     os.environ["PHLASMA_STRESS_DIR"] = top
@@ -750,10 +751,8 @@ def files(root, out, m):
 # ---------------------------------------------------------------- the shape before its checks, and what would cure a failure
 def sketch(root, job, sub):
     """{"parts", "joints", "dims"} of the shape the base run chose, with the new numbers in it. Sizes the search chose stay as they were unless the job holds them; nothing is checked"""
-    from ..request.run import in_numbers
-    from ..request.schema import validate
     from ..request.run import defaults
-    from . import assembly, view
+    from ..request.schema import validate
     m = _obj(os.path.join(root, "out", "make.json"))
     r = make_spec.resolve(job)
     spec = defaults(validate(r["spec"]))
@@ -768,12 +767,56 @@ def sketch(root, job, sub):
         lo, hi = (v["choices"][0], v["choices"][-1]) if isinstance(v, dict) and "choices" in v else (v["low"], v["high"]) if isinstance(v, dict) else v
         now = had.get(k, (lo + hi) / 2 if isinstance(lo, (int, float)) else lo)
         params[k] = r["hold"].get(k, min(max(now, lo), hi) if isinstance(now, (int, float)) else now)
+    return _drawn(root, spec, c, params, sub, make_spec.inputs(job))
+
+
+class Tries:
+    """the best design so far, drawn while the search goes on: one thread, the newest design wins, and what it draws is a picture only. Called by request/run.py with each new best; `log` sends it to the window"""
+
+    def __init__(self, root, job):
+        self.root, self.job, self.n, self.next, self.thread, self.lock = root, job, 0, None, None, threading.Lock()
+
+    def __repr__(self):          # run.json lists the options of a run
+        return "draws the best design so far"
+
+    def __call__(self, log, spec, cand, params, mass, passes):
+        with self.lock:
+            self.next = (log, spec, cand, params, mass, passes)
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+
+    def _run(self):
+        while True:
+            with self.lock:
+                if self.next is None:
+                    self.thread = None
+                    return
+                (log, spec, cand, params, mass, passes), self.next, self.n = self.next, None, self.n + 1
+            try:
+                d = _drawn(self.root, spec, cand, params, f"tries/{self.n}", make_spec.inputs({**self.job, "spec": self.job.get("spec") or spec}))
+                log("shape", mass_g=mass, passes=passes, **d)
+            except Exception:  # noqa: BLE001 - a picture that can't be drawn is left out; the search doesn't need it
+                continue
+
+    def close(self):
+        """the search is over: the file writer needs the CAD kernel for itself"""
+        with self.lock:
+            self.next, t = None, self.thread
+        if t is not None:
+            t.join(20)
+
+
+def _drawn(root, spec, c, params, sub, ins):
+    """{"parts", "joints", "dims"} of one design, with nothing checked"""
     from ..request.files import build as make
+    from ..request.run import in_numbers
+    from . import assembly, view
     solid = make(c, params)
     parts, joints = view.write_parts([assembly.part("part", make_spec.title(spec), solid, spec["material"])], [], root, sub)
     spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
     spec = settle(spec, solid)
-    N = Names(spec, make_spec.inputs(job))
+    N = Names(spec, ins)
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
 
 

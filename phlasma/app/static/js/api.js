@@ -38,7 +38,7 @@ export const api = {
   events(id, on) {
     const es = new EventSource(`${run(id)}/events`);
     let over = false, quiet; // after `done` only late simulations follow; then the server hangs up
-    for (const name of ['state', 'progress', 'drape_start', 'frame', 'done', 'sim', 'end']) {
+    for (const name of ['state', 'progress', 'drape_start', 'shape', 'frame', 'done', 'sim', 'end']) {
       es.addEventListener(name, (e) => {
         let data;
         try { data = JSON.parse(e.data); } catch { return; }

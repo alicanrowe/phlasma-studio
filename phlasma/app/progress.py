@@ -31,6 +31,7 @@ def _picked(e):
 class Progress:
     def __init__(self, verb):
         self.verb, self.tried = verb, 0
+        self.pct, self.finals = 0, 0
         self.best, self.grades, self.shapes, self.relaxing = None, 0, set(), False          # of a made part
 
     def start(self):
@@ -70,8 +71,10 @@ class Progress:
         return None
 
     def _make(self, ev, e):
-        """a made part: shapes are tried, then sizes of the promising ones, then the lightest goes through the full check. How many it will take isn't known beforehand, so there is no percentage"""
-        say = lambda stage, detail="", **kw: {"stage": stage, "pct": None, "detail": detail, **kw}
+        """a made part: shapes are tried, then sizes of the promising ones, then the lightest goes through the full check. How many it will take isn't known beforehand, only the most it may take: the search is the first 60 %, the finer check the next 30 %"""
+        def say(stage, detail="", pct=None, **kw):
+            self.pct = max(self.pct, pct or 0)
+            return {"stage": stage, "pct": self.pct or None, "detail": detail, **kw}
         if ev == "candidates":
             n = len(e.get("ids") or [])
             return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
@@ -79,13 +82,15 @@ class Progress:
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))
             m = e.get("mass_g")
+            at = min(60, 5 + int(55 * self.tried / e["of"])) if e.get("of") and not self.relaxing else None
             if e.get("level") == "final":
-                return say("Checking the lightest on a finer mesh", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", tried=self.tried)
+                self.finals += 1
+                return say("Checking the lightest on a finer mesh", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried)
             if m and not e.get("failed") and not e.get("error") and not self.relaxing:
                 self.best = min(m, self.best or m)
             if self.relaxing:
                 return say("Looking for what would make it pass", f"{self.tried} designs tried", tried=self.tried)
-            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), tried=self.tried)
+            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), at, tried=self.tried)
         if ev == "grade" and not e.get("passes"):
             self.best = None
             return say("Trying a stronger grade", "The more common one doesn't hold")
@@ -94,7 +99,7 @@ class Progress:
         if ev == "relaxations":
             return say("Writing up why", "")
         if ev == "files" or ev == "verify_stage":
-            return say("Writing the files and the record", "")
+            return say("Writing the files and the record", "", 96)
         return None
 
 

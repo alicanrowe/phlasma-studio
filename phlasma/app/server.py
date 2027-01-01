@@ -346,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
                     p = told and told.feed(line)
                     if p:
                         self._ev("progress", p)
-                    if line.find('"ev": "drape_start"') > 0 or line.find('"ev": "frame"') > 0 or line.find('"ev": "progress"') > 0:  # the live drape (garment/block_skin.py)
+                    if line.find('"ev": "drape_start"') > 0 or line.find('"ev": "frame"') > 0 or line.find('"ev": "progress"') > 0 or line.find('"ev": "shape"') > 0:  # the live drape (garment/block_skin.py)
                         r = json.loads(line)
                         ev = r.pop("ev")
                         if ev == "drape_start":          # what the cloth looks like, so it falls as leather and not as a white sheet
