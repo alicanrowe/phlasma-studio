@@ -1023,6 +1023,8 @@ def _():
     f = os.path.join(tempfile.mkdtemp(), "p.stl")
     m.export(f)
     r = shape_check({"name": "p", "mesh": f})
+    if r["pass"] and r.get("not_checked"):           # read since 1 Jan 2027, when shape_check began to say so; not a detection (docs/benchmarks/false_passes.md)
+        return "refused", "stated not checked: " + r["not_checked"]
     return ("pass" if r["pass"] else "fail"), f"R95 {r['r95_mm']:.1f}, tightest {r['r_min_mm']:.2f}"
 
 
