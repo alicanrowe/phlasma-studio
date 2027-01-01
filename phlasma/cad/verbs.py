@@ -835,7 +835,7 @@ def part_from_sketch(job, out, log, **opts):
 
 def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
-    parameters, every reference by name. Checks: every sketch fully constrained, every add adds material and every cut removes some,
+    parameters, every reference by name. Arc outlines, tilted sketch planes, draft, revolve, loft, fillets and chamfers on named edges: features_ext.py. Checks: every sketch fully constrained, every add adds material and every cut removes some,
     closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
     rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
     part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
@@ -1067,6 +1067,8 @@ _solid_buckling = _lazy('solid_buckling', 'solid_buckling', 'phlasma cad solid_b
 _solid_contact = _lazy('solid_contact', 'solid_contact', 'phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
+_cam3d = _lazy('cam3d', 'cam3d', 'mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
+_laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut)')
 
 from .part_check import part_check as _part_check  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
@@ -1078,6 +1080,7 @@ VERBS = {
     "buildable": buildable,
     "calibrate": calibrate,
     "cam": _cam,
+    "cam3d": _cam3d,
     "check": check,
     "check_mesh": check_mesh,
     "clamp": _clamp,
@@ -1090,6 +1093,7 @@ VERBS = {
     "flat_guide": _flat_guide,
     "honing_guide": _honing_guide,
     "judge": judge,
+    "laser_p3": _laser_p3,
     "linkage": linkage,
     "mech": mech,
     "mech_mates": mech_mates,
