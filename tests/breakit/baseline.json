@@ -1,0 +1,938 @@
+{
+ "verifier/bearing-axial-ignored": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bearing-negative-roller": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"'>=' not supported between instances of 'complex' and 'float'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/bearing-past-static": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/belt-ignores-gravity": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-min-preload": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-negative-shear": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-required-below-one": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-shank-stiffness-good": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/brown-out": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-data-outside-folder": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-model-outside-folder": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-same-size-same-mtime": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-max-gap": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-min-gap": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-negative-tol": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-no-limit": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/clash-open-misspelled": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/clash-open-untraced": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-over-current": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-past-chart": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-percent-efficiency": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-rounding": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-weak": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/driver-negative-current": {
+  "area": "elec.checks.drivers",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/factor-below-one": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-axial-published": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-compressive-yield": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-default-untraced": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-no-loads": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError('min() iterable argument is empty')",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-unknown-finish": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: KeyError('polished')",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-yields-first-cycle": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/forged-this-run": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/formula-op-lt": {
+  "area": "lifecycle.eval_formulas",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/gear-factor-below-one": {
+  "area": "spur_gear",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/gear-negative-torque": {
+  "area": "spur_gear",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-bolt": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-cache-replay": {
+  "area": "verify.cache",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-chain": {
+  "area": "gdt.chain_stack",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-drive": {
+  "area": "drives.check_drive",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-elec": {
+  "area": "elec.checks",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-fatigue-published": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-jack": {
+  "area": "screw_jack",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-joint-tol": {
+  "area": "tolerance.stack",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-key": {
+  "area": "shaft_key",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-koyo-life": {
+  "area": "lifecycle.bearing_life",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-minimal": {
+  "area": "verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-motor": {
+  "area": "judge.drive_judge",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-plate": {
+  "area": "judge.plate_judge",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-recorded": {
+  "area": "evidence",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-rod": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-seal": {
+  "area": "assure.verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-section": {
+  "area": "lifecycle.section_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-slider": {
+  "area": "verify.clash",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-spring": {
+  "area": "spring",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-statics": {
+  "area": "verify.statics",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-thermal": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-vessel": {
+  "area": "pressure_vessel",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/halfplane-no-planes": {
+  "area": "lifecycle.halfplane_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/jack-factor-below-one": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "screw_jack: no listed motor delivers 0.2x of the raising torque on any screw that passes the strength rows (last tried Tr24x5: 7.825 N m at 240 rpm); lower the speed or add a reducer",
+  "commit": "6dedb0c"
+ },
+ "verifier/jack-zero-speed": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/joint-tol-dead-centre": {
+  "area": "tolerance.stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/joint-tol-second-output": {
+  "area": "tolerance.stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/key-nan-torque": {
+  "area": "shaft_key",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "shaft_key: no key of 6 x 6 mm up to the hub length 40 mm carries nan N m at factor 2 (shear on 1018_cold_drawn, crushing on the weakest part, key); use a longer hub, a stronger material, two keys or a",
+  "commit": "6dedb0c"
+ },
+ "verifier/koyo-life-short": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/motor-derate-above-one": {
+  "area": "judge.drive_judge",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/motor-negative-need": {
+  "area": "judge.drive_judge",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/no-supply": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: AttributeError(\"'NoneType' object has no attribute 'ref'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/plate-mm-as-inch": {
+  "area": "judge.plate_judge",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/plate-no-loads": {
+  "area": "judge.plate_judge",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-limit-inf": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-nan": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed', 'sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-op-lt": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/required-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/run-open-hides-failure": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/run-stage-no-checks": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/screw-jams": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-edited": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['record_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-input-changed": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['record_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-number-polished": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-row-added": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-status-contradicts-number": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/section-arm-sign": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/section-zero-load": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-load-outside-span": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: IndexError('list index out of range')",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-past-static-rating": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-step-not-drawn": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "drawn shaft is 12.00 mm across; 18 mm was verified",
+  "commit": "6dedb0c"
+ },
+ "verifier/slider-hits": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/spring-cycles-ignored": {
+  "area": "spring",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "independent Gerber factor 0.62",
+  "commit": "6dedb0c"
+ },
+ "verifier/stage-empty-list": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/stage-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/statics-misspelled-joint": {
+  "area": "verify.statics",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/statics-no-rating": {
+  "area": "verify.statics",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-cooling": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-key-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-unknown-kind": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError(\"unknown thermal check kind 'meltdown'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/toplevel-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-gpa-for-mpa": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-mm2-for-m2": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-pa-for-mpa": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unpowered-board": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/vessel-cap-span": {
+  "area": "pressure_vessel",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "independent yield factor of the cap 1.93",
+  "commit": "6dedb0c"
+ },
+ "verifier/vessel-negative-pressure": {
+  "area": "pressure_vessel",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/worm-rotor-inertia": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/zero-stages": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ }
+}
