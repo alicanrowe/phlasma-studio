@@ -370,7 +370,7 @@ def test_check_rejects_a_loose_part_and_an_unsettled_mesh(plate_dir, monkeypatch
     ({"masses": [{"select": TIP, "mass_kg": 1, "att": [0, 0, 0]}]}, "att"), ({"fixes": [{"select": {"plane": "x", "at": 0.0, "tolerance": 1}}]}, "tolerance"),
     ({"fixes": [{"select": {"plane": "x", "at": 0.0, "box": [[0, 0, 0], [1, 1, 1]]}}]}, "exactly one"), ({"fixes": [{"select": {"plane": "x", "at": 0.0}, "on": "point"}]}, "points"),
     ({"fixes": [{"select": {"plane": {"point": [0, 0, 0], "norm": [1, 0, 0]}}}]}, "norm"), ({"avoid": [{"hz": 250, "margn": 0.5}]}, "margn"),
-    ({"avoid": [{"hz": 250, "margin": 0}]}, "judges nothing"), ({"rho_kg_m3": 7.85}, "kg/m3"), ({"rho_kg_m3": 7.85e-9}, "kg/m3"), ({"E_mpa": 2e11}, "MPa"),
+    ({"avoid": [{"hz": 250, "margin": 0}]}, "judges nothing"), ({"rho_kg_m3": 7.85}, "kg/m3"), ({"rho_kg_m3": 7.85e-9}, "kg/m3"), ({"E_mpa": 2e11}, "MPa"), ({"convergence_max": 50}, "0.3"), ({"convergence_max": 0.31}, "0.3"),
     ({"allow_rigid_modes": -1}, "allow_rigid_modes")])
 def test_misread_specs_are_refused(plate_dir, change, say):
     d = {k: v for k, v in spec(**{"min_hz": 10.0, **change}).items() if v is not None}
@@ -423,9 +423,43 @@ def test_symmetry_cut_must_be_acknowledged(plate_dir):
     s = spec(min_hz=10.0, masses=[], fixes=BAR["fixes"] + [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"}])
     with pytest.raises(BadJob, match="symmetry"):
         SM.modal_check(s, plate_dir)
-    r = SM.modal_check({**s, "symmetry": True}, plate_dir)
-    assert r["pass"] and "antisymmetric" in r["result"]["warnings"][0] and "NOT seen" in r["rows"][2]["assumes"]
-    assert SM.modal_check({**s, "symmetry": False}, plate_dir)["result"]["warnings"] == []
+    r = SM.modal_check({**s, "symmetry": False}, plate_dir)
+    assert r["pass"] and "The spec states that face y = 0 is a real two-sided guide, not a symmetry plane." in r["rows"][1]["text"]
+    with pytest.raises(BadJob, match="no flat face"):  # an answer to a question nobody asked is a mistake too
+        SM.modal_check(spec(min_hz=10.0, symmetry=True), plate_dir)
+
+
+def thin_plate(tmp_path, width, name, deg=0):
+    bd.export_step(bd.Rotation(deg, 0, 0) * bd.Box(200, width, 40, align=MIN3), str(tmp_path / name))
+    return {"geometry": name, "maxh_mm": 12.0, "modes": 3, "min_hz": 400.0, **SPEC_STEEL, "rho_kg_m3": 7850.0}
+
+
+def test_half_model_finds_the_antisymmetric_modes(tmp_path):
+    # 200 x 10 x 40 plate clamped at one end: 206 Hz bending across its thickness. Cut at mid-thickness, the symmetric half alone starts at 795 Hz
+    whole = SM.modal_check({**thin_plate(tmp_path, 10, "whole.step"), "fixes": BAR["fixes"]}, str(tmp_path))
+    half = {**thin_plate(tmp_path, 5, "half.step"), "fixes": BAR["fixes"] + [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"}]}
+    r = SM.modal_check({**half, "symmetry": True}, str(tmp_path))
+    assert not whole["pass"] and not r["pass"]
+    assert r["result"]["elastic_hz"][:3] == pytest.approx(whole["result"]["elastic_hz"][:3], rel=0.01)
+    assert "antisymmetric across y = 0" in [x["text"] for x in r["rows"] if not x["pass"]][0] and len(r["result"]["solver"]["combinations"]) == 2
+
+
+def test_a_cut_turned_by_a_degree_is_still_asked_about(tmp_path):
+    t = math.radians(1)
+    cut = {"select": {"plane": {"point": [0, 0, 0], "normal": [0, math.cos(t), math.sin(t)]}}, "dofs": "y"}
+    half = {**thin_plate(tmp_path, 5, "turned.step", 1), "fixes": BAR["fixes"] + [cut]}
+    with pytest.raises(BadJob, match="held only along its normal"):
+        SM.modal_check(half, str(tmp_path))
+    with pytest.raises(BadJob, match="square to an axis"):  # supports act along x, y, z: solving it as it lies would be 3 % too stiff
+        SM.modal_check({**half, "symmetry": True}, str(tmp_path))
+    assert "real two-sided guide" in SM.modal_check({**half, "symmetry": False}, str(tmp_path))["rows"][1]["text"]
+
+
+def test_eighth_of_a_free_block_has_all_modes_of_the_block():
+    fx = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xyz"]
+    M, s = SM.run_modal(bd.Box(50, 50, 25, align=MIN3), 12.0, fixes=fx, modes=5, symmetry=True, **STEEL)
+    assert s["rigid_body_modes"] == 6 and len(s["solver"]["combinations"]) == 8 and s["solver"]["complete"] == "proved"
+    assert np.abs(err(omega(M.f_hz[6:11]), FREE)).max() < 0.005
 
 
 def test_solver_failures_fail_the_part(plate_dir, monkeypatch):
@@ -484,3 +518,46 @@ def test_guide_planes_sees_a_turned_symmetry_cut(deg, found):
     assert len(g) == found
     if g:
         assert g[0]["axis"] == 1 and g[0]["normal"] == pytest.approx([0, math.cos(t), math.sin(t)]) and ("y = 0" in g[0]["label"]) == (deg == 0)
+
+
+def test_loosened_mesh_limit_is_said(plate_dir):
+    assert "loosened by the spec: 0.2 instead of 0.05" in SM.modal_check(spec(min_hz=10.0, convergence_max=0.2), plate_dir)["rows"][-1]["text"]
+    assert "loosened" not in SM.modal_check(spec(min_hz=10.0), plate_dir)["rows"][-1]["text"]
+
+
+def run_cli(job, folder):
+    """the job as a file, through the command line entry, as a person or verify's `run` stage starts it"""
+    from phlasma.core import cli
+    path = os.path.join(folder, "job.json")
+    with open(path, "w") as f:
+        json.dump(job, f)
+    out = os.path.join(folder, "out")
+    try:
+        code = cli.main(["cad", "solid_modal", path, "--out", out])
+    except SystemExit as e:
+        code = e.code
+    return code, json.load(open(os.path.join(out, "run.json")))
+
+
+def test_job_file_through_the_command_line(tmp_path):
+    bd.export_step(bar(), str(tmp_path / "arm.step"))
+    job = spec(min_hz=100.0)
+    code, run = run_cli(job, str(tmp_path))
+    assert run["status"] == "ok" and not code, run
+    assert run["metrics"]["first_elastic_hz"] > 100.0
+    _, run = run_cli({k: v for k, v in job.items() if k != "min_hz"}, str(tmp_path))  # solved, but nothing was asked: never a pass
+    assert run["status"] == "check_failed" and run["failed_checks"] == ["requirement_given"] and os.path.exists(run["outputs"]["summary"])
+    _, run = run_cli({**job, "fixes": []}, str(tmp_path))
+    assert run["status"] == "check_failed" and run["failed_checks"] == ["free_declared"]
+    _, run = run_cli({**job, "fixes": job["fixes"] + [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"}]}, str(tmp_path))
+    assert run["status"] == "check_failed" and run["failed_checks"] == ["symmetry_answered"]
+    _, run = run_cli({**job, "fixs": []}, str(tmp_path))
+    assert run["status"] == "bad_job" and "fixs" in run["error"]
+
+
+def test_bent_sheet_stays_on_the_direct_solver(tmp_path):
+    # a 2 mm sheet bent to an L: many unknowns, small separators. The count of unknowns alone sent its big brother (47 k) to an iterative solve that stalled
+    s = bd.Box(40, 60, 2, align=MIN3) + bd.Box(2, 60, 40, align=MIN3)
+    M, r = SM.run_modal(s, 3.0, fixes=[{"select": {"plane": "z", "at": 0.0}}], modes=3, **STEEL)
+    assert r["solver"]["complete"] == "proved" and "fell_back_because" not in r["solver"]
+    assert r["solver"]["largest_separator_dofs"] < 0.1 * M.basis.N

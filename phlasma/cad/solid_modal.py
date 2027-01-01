@@ -3,10 +3,10 @@
 K phi = w^2 M phi on 10-node tetrahedra whose mid-edge nodes lie on the CAD surface (solid_common.py); an STL stays faceted. The consistent
 mass matrix is integrated exactly: order 4 for P2 x P2 on straight tets, 7 on curved ones, where the volume factor is cubic. K: order 2 and 4. Undamped, small vibration, no preload, no contact.
 
-Eigensolver, small systems (<= DIRECT_MAX_DOFS free dofs): shift-invert Lanczos (ARPACK through scipy eigsh) on K - sM with a NEGATIVE
-shift s, so the factored matrix is positive definite also for a free or half-held part. SuperLU runs in symmetric mode (minimum degree
-on A+A^T, diagonal pivots), which halves the time of the default column ordering and makes the signs of U's diagonal the inertia of the
-matrix. That gives the Sturm check: a second factorisation at a shift between two computed modes counts ALL modes below it
+Eigensolver, direct route (whenever the largest separator of a nested dissection, which sets the cost, is small enough): shift-invert Lanczos (ARPACK through scipy eigsh) on K - sM with a NEGATIVE
+shift s, so the factored matrix is positive definite also for a free or half-held part. SuperLU runs in symmetric mode (minimum
+degree order for thin parts, geometric nested dissection for bulky ones, diagonal pivots), which is several times faster than its default and makes the signs of U's diagonal the inertia of
+the matrix. That gives the Sturm check: a second factorisation at a shift between two computed modes counts ALL modes below it
 (Sylvester's law of inertia); the count must equal the number of modes found, or the solve is repeated with more modes and then fails.
 Large systems: LOBPCG (Knyazev 2001; scipy) with pyamg smoothed aggregation, rigid-body modes as near-null space and deflated exactly.
 There the Sturm check is not affordable; instead every residual is checked and a second LOBPCG run, kept orthogonal to all modes found,
@@ -26,6 +26,7 @@ Finite element frequencies converge from ABOVE, so a coarse mesh looks safer tha
 also made finer where the first one's modes store their strain energy (a thin web keeps its element size when only maxh is lowered, so the
 row would compare a wrong answer with itself), and it must be measurably finer there. The judged frequency is the finer one moved DOWN by
 the change between the meshes; a mesh-convergence row limits that change. A mode inside an `avoid` band always fails, whatever the margin. Units mm, N, MPa; density and masses in kg/m3 and kg (tonne internally)."""
+import itertools
 import json
 import math
 import os
@@ -36,11 +37,15 @@ from scipy.sparse.linalg import LinearOperator, eigsh, lobpcg, splu
 from . import solid_common as SC
 from .solid_fea import LABEL, Model, material_props
 
-DIRECT_MAX_DOFS = 45000   # MY CHOICE: bulky parts fill in fast; see docs/benchmarks/solid_modal.md for measured times
+DIRECT_MAX_SEPARATOR = 2500  # MY CHOICE: dofs in the largest separator; measured times in docs/benchmarks/solid_modal.md, section 6
+THIN_SEPARATOR = 1200     # sheets and bars: below this minimum degree fills less than nested dissection (a third, measured), above it up to 3 x more time
+DIRECT_MAX_DOFS = 300000  # MY CHOICE: memory guard for the direct route
+FALLBACK_SEPARATOR = 6000 # a stalled iterative solve may still go direct up to here: slow but possible
 RESIDUAL_MAX = 1e-4       # MY CHOICE: |K phi - w^2 M phi| in the diag(M)^-1 norm over w^2; about the worst relative error of w^2
 RIGID_RATIO = 1e-2        # MY CHOICE: a rigid-body mode must be below 1 % of the first elastic frequency (measured: below 1e-3)
 MAX_MODES = 120           # MY CHOICE: cap when a high `avoid` band asks for many modes
 LOBPCG_ROUNDS, LOBPCG_ITERS = 20, 15  # MY CHOICE: restarts, each checked against our own residual measure
+MAX_SYMMETRY_PLANES = 3   # 8 combinations
 GUARD = 4                 # extra modes computed above the ones reported
 OLD_KEYS = {"n_modes": "modes", "min_first_hz": "min_hz"}  # job files written for the 17 Dec 2026 solid_modal verb
 HOT_SHARE = 0.5           # MY CHOICE: the elements with the densest strain energy that together hold half of a mode's energy are refined on mesh 2
@@ -49,7 +54,7 @@ MAX_MESHES = 5            # MY CHOICE: while the frequencies still move too much
 MAX_ADAPT_DOFS = 60000    # no further mesh once one is this big
 MIN_MORE_TETS = 1.5       # and have at least 1.5 x the elements (same rule as solid_buckling)
 DENSITY_RANGE = (10.0, 25000.0)  # kg/m3: light foam to above osmium (22 590)
-E_MAX_MPA = 1.5e6         # above diamond (about 1.1e6 MPa): a modulus typed in Pa
+CONVERGENCE_MAX = 0.05     # brief: 5 % between the last two meshes
 SPEC_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "rho_kg_m3", "fixes", "masses", "modes", "min_hz", "avoid",
              "convergence_max", "allow_rigid_modes", "solver", "grading", "why",
              "free", "bonded", "symmetry", "_dir", "note"}
@@ -103,6 +108,8 @@ class ModalModel(Model):
         self.M = (self.rho * mass.assemble(Basis(self.mesh, self.elem, intorder=7 if self.curved else 4))).tocsr()
         self.U = np.zeros((self.basis.N, 0))  # attached rigid bodies: full mass matrix = M + U U^T
         self.masses = []
+        self._nd = None
+        self.fix_sets = []  # the dofs held by each fix entry on its own
         self.X = self.basis.doflocs
         t = np.zeros(self.basis.N)
         t[0::3] = 1.0
@@ -169,23 +176,68 @@ class ModalModel(Model):
         self.bodies = nb
         return np.hstack(cols)
 
-    def symmetry_planes(self):
-        """flat boundary patches held along their normal and free along both tangents: what a symmetry cut looks like (and a greased guide)."""
-        m = self.mesh
-        D = np.zeros(self.basis.N, dtype=bool)
-        D[sorted(self.fixed)] = True
-        out = []
-        P = m.p[:, m.facets[:, self.bfacets]]
-        n = np.cross((P[:, 1] - P[:, 0]).T, (P[:, 2] - P[:, 0]).T)
-        n = np.abs(n / np.linalg.norm(n, axis=1)[:, None])
-        nodes = np.vstack([self.basis.nodal_dofs[0][m.facets[:, self.bfacets]]] + [self.basis.edge_dofs[0][m.f2e[:, self.bfacets]]]) if hasattr(m, "f2e") else \
-            self.basis.nodal_dofs[0][m.facets[:, self.bfacets]]
-        for a in range(3):
-            b, c = (a + 1) % 3, (a + 2) % 3
-            hit = (n[:, a] > 0.9999) & D[nodes + a].all(axis=0) & ~D[nodes + b].all(axis=0) & ~D[nodes + c].all(axis=0)
-            for v in np.unique(np.round(P[a, 0, hit] / (1e-6 * self.scale))) * 1e-6 * self.scale:
-                out.append(f"{'xyz'[a]} = {v:.6g}")
-        return out
+    def fix(self, select, dofs="xyz", on="faces"):
+        before, self.fixed = self.fixed, {}
+        try:
+            return super().fix(select, dofs, on)
+        finally:
+            self.fix_sets.append(set(self.fixed))
+            self.fixed = {**before, **self.fixed}
+
+    def _antisymmetric(self, planes):
+        """the supports with each of `planes` turned from symmetric to antisymmetric: its normal released (unless another support that is not
+        itself a guide holds it there), its two in-plane directions held"""
+        fixed = set(self.fixed)  # no planes: the supports as they are
+        for p in planes:
+            a = p["axis"]
+            for nd in p["nodes"]:
+                d = 3 * int(nd)
+                if not any(d + a in e and (d + (a + 1) % 3 in e or d + (a + 2) % 3 in e) for e in self.fix_sets):
+                    fixed.discard(d + a)
+        for p in planes:
+            fixed |= {3 * int(nd) + (p["axis"] + k) % 3 for nd in p["nodes"] for k in (1, 2)}
+        return dict.fromkeys(fixed, 0.0)
+
+    def solve_all(self, n, symmetry=False, solver="auto", cover_hz=0.0):
+        """modes() for the supports as given; with symmetry=True also for every symmetric / antisymmetric combination of the planes found by
+        guide_planes (None: only if they lie square to the axes). Together those are the modes of the whole part, rigid-body motions included. n grows until the modes reach cover_hz."""
+        self.planes = SC.guide_planes(self.mesh, self.basis, self.fixed)
+        sets = [()]
+        tilted = [p["label"] for p in self.planes if abs(p["normal"][p["axis"]]) < 1 - 1e-8]
+        if symmetry and tilted:
+            raise ValueError(f"solid_modal: the symmetry cut {', '.join(tilted)} is turned away from the x, y, z axes, along which supports hold: the answer would be "
+                             "too stiff. Turn the part so that the cut lies square to an axis")
+        if symmetry is None:
+            symmetry = not tilted
+        if symmetry:
+            if len(self.planes) > MAX_SYMMETRY_PLANES:
+                raise ValueError(f"solid_modal: {len(self.planes)} symmetry planes ({', '.join(p['label'] for p in self.planes)}); at most {MAX_SYMMETRY_PLANES} are supported")
+            sets = [c for k in range(len(self.planes) + 1) for c in itertools.combinations(self.planes, k)]
+        given, parts = self.fixed, []
+        try:
+            for c in sets:
+                self.fixed = given
+                self.fixed = self._antisymmetric(c)
+                m = int(n)
+                f = self.modes(m, solver=solver)
+                while f[-1] < cover_hz and m < MAX_MODES:
+                    m = min(2 * m, MAX_MODES)
+                    f = self.modes(m, solver=solver)
+                parts.append((self.n_rigid, self.f_hz, self.phi, self.info, self._n, "antisymmetric across " + " and ".join(p["label"] for p in c) if c else "symmetric" if symmetry and self.planes else ""))
+        finally:
+            self.fixed = given
+        self._n = parts[0][4]
+        top = min(p[1][-1] for p in parts)  # above this some combination has no modes yet
+        rig = [(p[1][i], p[2][:, i], p[5]) for p in parts for i in range(p[0])]
+        el = sorted(((p[1][i], p[2][:, i], p[5]) for p in parts for i in range(p[0], len(p[1])) if p[1][i] <= top), key=lambda q: q[0])
+        self.n_rigid, every = len(rig), rig + el
+        self.f_hz, self.phi, self.family = np.array([q[0] for q in every]), np.column_stack([q[1] for q in every]), [q[2] for q in every]
+        infos = [p[3] for p in parts]
+        self.info = {**infos[0], "max_rel_residual": max(i["max_rel_residual"] for i in infos), "rigid_ratio": max(i["rigid_ratio"] for i in infos),
+                     "complete": next(c for c in ("not checked", "probed", "proved") if any(i["complete"] == c for i in infos))}
+        if len(parts) > 1:
+            self.info["combinations"] = [{"supports": p[5], "first_hz": float(p[1][p[0]]), "rigid_body_modes": p[0], **p[3]} for p in parts]
+        return self.f_hz[self.n_rigid:]
 
     def hot_spots(self, n_elastic):
         """where the first n elastic modes store their strain energy: (centroids, element sizes, energy weights) of the densest half of each mode."""
@@ -205,16 +257,58 @@ class ModalModel(Model):
         return c, element_size(vol[h]), keep[h]
 
     # ------------------------------------------------------------ eigenproblem
+    def _nested_dissection(self):
+        """fill-reducing node order by recursive coordinate bisection (George 1973, here with the node graph's own separators) and the dofs in the
+        largest separator; once per mesh."""
+        if self._nd is not None:
+            return self._nd
+        N, t = self.basis.N // 3, self.basis.element_dofs[::3] // 3
+        from scipy.sparse import csr_matrix
+        E = csr_matrix((np.ones(t.size, np.int32), (t.ravel(), np.tile(np.arange(t.shape[1]), t.shape[0]))), shape=(N, t.shape[1]))
+        G, X = (E @ E.T).tocsr(), self.X[:, ::3].T
+        out, biggest, right_side = [], 0, np.zeros(N, bool)
+        stack = [np.arange(N)]  # post-order: pop, push the separator first so that it is numbered last
+        while stack:
+            idx = stack.pop()
+            if isinstance(idx, tuple) or len(idx) <= 60:
+                out.append(idx[0] if isinstance(idx, tuple) else idx)
+                continue
+            best = None
+            for x in X[idx].T:  # try all three directions: on a bent sheet the widest one can cut along the sheet
+                o = np.argsort(x, kind="stable")
+                left, right = idx[o[:len(o) // 2]], idx[o[len(o) // 2:]]
+                right_side[right] = True
+                sub = G[left]
+                cut = np.add.reduceat(right_side[sub.indices].astype(np.int64), sub.indptr[:-1]) > 0  # no empty rows: every node is its own neighbour
+                right_side[right] = False
+                if best is None or cut.sum() < best[2].sum():
+                    best = left, right, cut
+            left, right, touch = best
+            biggest = max(biggest, int(touch.sum()))
+            stack += [(left[touch],), right, left[~touch]]
+        self._nd = np.concatenate(out), 3 * biggest
+        return self._nd
+
     def _factor(self, s):
-        """LU of K - s M0 on the free dofs, symmetric mode. Returns (lu, number of negative pivots or None when pivoting broke symmetry)."""
-        lu = splu((self._Kc - s * self._Mc).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
+        """factorisation of K - s M0 on the free dofs. Returns (solve, number of negative pivots or None when pivoting broke symmetry)."""
+        q = self._q
+        A = self._Kc - s * self._Mc
+        thin = self._sep <= THIN_SEPARATOR
+        lu = splu(A.tocsc() if thin else A.tocsr()[q][:, q].tocsc(), permc_spec="MMD_AT_PLUS_A" if thin else "NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
         neg = int((lu.U.diagonal() < 0).sum()) if np.array_equal(lu.perm_r, lu.perm_c) else None
-        return lu, neg
+
+        def solve(b):
+            if thin:
+                return lu.solve(b)
+            x = np.empty_like(b)
+            x[q] = lu.solve(b[q])
+            return x
+        return solve, neg
 
     def _count_below(self, s):
         """number of modes with w^2 < s, s > 0, by Sylvester's law of inertia; None when it cannot be told."""
         try:
-            lu, neg = self._factor(s)
+            solve, neg = self._factor(s)
         except (RuntimeError, MemoryError):  # exactly singular (s hit an eigenvalue) or too big
             return None
         if neg is None:
@@ -222,12 +316,12 @@ class ModalModel(Model):
         Uc = self._Uc
         # the factorisation ran without pivoting on an indefinite matrix: only trust its signs when it also solves accurately
         b = np.random.default_rng(1).standard_normal(self._n)
-        x = lu.solve(b)
+        x = solve(b)
         r = self._Kc @ x - s * (self._Mc @ x) - b
         if not np.linalg.norm(r) <= 1e-5 * np.linalg.norm(b):
             return None
         if Uc.shape[1]:  # K - s(M0 + UU^T): inertia additivity on [[K - sM0, U], [U^T, I/s]]
-            S = np.eye(Uc.shape[1]) / s - Uc.T @ lu.solve(Uc)
+            S = np.eye(Uc.shape[1]) / s - Uc.T @ solve(Uc)
             neg += int((np.linalg.eigvalsh(0.5 * (S + S.T)) < 0).sum())
         return neg
 
@@ -239,16 +333,16 @@ class ModalModel(Model):
 
     def _lanczos(self, k, s):
         n, Uc = self._n, self._Uc
-        lu, _ = self._factor(s)
+        solve, _ = self._factor(s)
         if Uc.shape[1]:  # Woodbury for the attached rigid bodies
-            Z = lu.solve(Uc)
+            Z = solve(Uc)
             C = np.linalg.inv(np.eye(Uc.shape[1]) / (-s) + Uc.T @ Z)
 
             def inv(b):
-                y = lu.solve(b)
+                y = solve(b)
                 return y - Z @ (C @ (Uc.T @ y))
         else:
-            inv = lu.solve
+            inv = solve
         Mop = LinearOperator((n, n), matvec=lambda v: self._Mc @ v + Uc @ (Uc.T @ v), dtype=float)
         v0 = np.random.default_rng(0).standard_normal(n)
         lam, V = eigsh(self._Kc, k=k, M=Mop, sigma=s, OPinv=LinearOperator((n, n), matvec=inv, dtype=float), which="LM", v0=v0, tol=1e-10)
@@ -318,7 +412,12 @@ class ModalModel(Model):
             raise ModalError(f"mesh too coarse: {self._n} free dofs for {k} modes")
         size = float(np.linalg.norm(np.ptp(self.mesh.p, axis=1)))
         s = -(2 * math.pi * 0.01 * math.sqrt(self.E / self.rho) / size) ** 2  # shift at 1 % of bar-wave speed / size: near the first bending mode of a 1:20 beam
-        direct = solver == "direct" or (solver == "auto" and self._n <= DIRECT_MAX_DOFS)
+        order, sep = self._nested_dissection()
+        place = np.full(self.basis.N, -1, dtype=np.int64)
+        place[I] = np.arange(len(I))
+        q = place[(3 * order[:, None] + np.arange(3)).ravel()]
+        self._q, self._sep = q[q >= 0], sep
+        direct = solver == "direct" or (solver == "auto" and sep <= DIRECT_MAX_SEPARATOR and self._n <= DIRECT_MAX_DOFS)
         if not direct:
             try:
                 Y = Rb
@@ -333,7 +432,7 @@ class ModalModel(Model):
                     raise ModalError(f"LOBPCG residual {bad:.1e}, probe found {info['probe_found_below_top_mode']} missed modes")
                 info["complete"] = "probed"
             except (ModalError, ValueError, np.linalg.LinAlgError) as e:
-                if self._n > 3 * DIRECT_MAX_DOFS:
+                if sep > FALLBACK_SEPARATOR or self._n > DIRECT_MAX_DOFS:
                     raise ModalError(f"iterative eigensolver failed and the system is too large for the direct one: {e}") from None
                 direct, why = True, str(e)
             else:
@@ -376,6 +475,7 @@ class ModalModel(Model):
         info["rigid_ratio"] = float(f[:nr].max() / f[nr]) if nr else 0.0
         if info["rigid_ratio"] > RIGID_RATIO:
             raise ModalError(f"{nr} rigid-body modes expected from the supports, but mode {nr} is at {f[:nr].max():.4g} Hz against {f[nr]:.4g} Hz")
+        info["largest_separator_dofs"] = sep
         self.info, self.f_hz = info, f
         self.phi = np.zeros((self.basis.N, V.shape[1]))
         self.phi[I] = V
@@ -396,13 +496,14 @@ class ModalModel(Model):
         g, me, tot = self.participation()
         out = {"label": LABEL, "nodes": int(self.mesh.nvertices), "tets": int(self.mesh.nelements), "dofs": int(self.basis.N), "free_dofs": self._n,
                "element": "10-node tetrahedron (P2), consistent mass", "E_mpa": self.E, "nu": self.nu, "rho_kg_m3": self.rho * 1e12,
-               "bodies": self.bodies, "curved_elements": self.curved, "straightened_elements": self.straightened, "symmetry_like_planes": self.symmetry_planes(), "part_mass_kg": self.part_mass * 1e3, "attached_masses": self.masses, "total_mass_kg": float(tot[0]),
+               "bodies": self.bodies, "curved_elements": self.curved, "straightened_elements": self.straightened, "symmetry_like_planes": [p["label"] for p in self.planes], "part_mass_kg": self.part_mass * 1e3, "attached_masses": self.masses, "total_mass_kg": float(tot[0]),
                "rigid_body_modes": self.n_rigid, "rigid_body_hz": self.f_hz[:self.n_rigid].tolist(), "solver": self.info, "modes": []}
         for i in range(self.n_rigid, len(self.f_hz)):
             U = np.linalg.norm(self.phi[:, i].reshape(-1, 3), axis=1)
             j = int(U.argmax())
             out["modes"].append({"mode": i - self.n_rigid + 1, "hz": float(self.f_hz[i]), "participation_factor_sqrt_tonne": g[i].tolist(),
                                  "effective_mass_fraction": (me[i] / tot).tolist(), "moves_most_at": self.X[:, 3 * j].tolist(),
+                                 **({"family": self.family[i]} if self.family[i] else {}),
                                  "direction_there": (self.phi[3 * j:3 * j + 3, i] / U[j]).tolist()})
         out["effective_mass_fraction_sum"] = (me.sum(axis=0) / tot).tolist()
         return out
@@ -427,8 +528,8 @@ class ModalModel(Model):
 
 
 def run_modal(geometry=None, maxh=None, fixes=(), masses=(), material=None, E=None, nu=None, rho=None, modes=6, cover_hz=0.0, mesh=None,
-              grading=0.3, solver="auto"):
-    """mesh, constrain, attach masses, solve. cover_hz: keep adding modes until one lies above it (or MAX_MODES). Returns (ModalModel, summary)."""
+              grading=0.3, solver="auto", symmetry=False):
+    """mesh, constrain, attach masses, solve. symmetry: see ModalModel.solve_all. cover_hz: keep adding modes until one lies above it (or MAX_MODES). Returns (ModalModel, summary)."""
     E, nu, _, src = material_props(material, E, nu)
     if rho is None:
         if not material:
@@ -447,11 +548,7 @@ def run_modal(geometry=None, maxh=None, fixes=(), masses=(), material=None, E=No
     for ms in masses:
         ms = dict(ms)
         M.add_mass(ms.pop("select"), **ms)
-    n = int(modes)
-    f = M.modes(n, solver=solver)
-    while f[-1] < cover_hz and n < MAX_MODES:
-        n = min(2 * n, MAX_MODES)
-        f = M.modes(n, solver=solver)
+    M.solve_all(modes, symmetry=symmetry, solver=solver, cover_hz=cover_hz)
     s = M.summary()
     s["material_source"], s["maxh_mm"] = src, maxh
     return M, s
@@ -463,7 +560,7 @@ def _modern(spec):
     from phlasma.core.jobs import BadJob
     if not isinstance(spec, dict):
         raise BadJob("solid_modal: the spec must be a dict")
-    spec = dict(spec)
+    spec = SC.without_private(spec)
     for old, new in OLD_KEYS.items():
         if old in spec:
             v = spec.pop(old)
@@ -503,16 +600,11 @@ def _bands(spec):
 
 
 def _check_select(sel, where):
-    """one kind of selector, with the keys that belong to it: solid_fea would use the first kind it knows and drop the rest"""
-    from phlasma.core.jobs import BadJob
+    """the keys that belong to the one kind of selector given: solid_fea would silently drop an `at` beside a box"""
     SC.check_select(sel, where)
     if callable(sel):
         return
-    kinds = {"plane": {"at"}, "box": set(), "near": {"radius"}, "cad_face": set()}
-    kind = [k for k in kinds if k in sel]
-    if len(kind) != 1:
-        raise BadJob(f"{where} select: give exactly one of {sorted(kinds)}, got {sorted(sel)}")
-    allowed = {kind[0], "tol"} | kinds[kind[0]]
+    allowed = {"tol"} | next({k} | more for k, more in (("plane", {"at"}), ("box", set()), ("near", {"radius"}), ("cad_face", set())) if k in sel)
     if isinstance(sel.get("plane"), dict):
         SC.known_keys(sel["plane"], {"point", "normal"}, where + " select plane")
         allowed.discard("at")
@@ -591,7 +683,9 @@ def _solve_spec(spec, base, standalone=False):  # standalone: the verb, which al
     h2 = _num(spec.get("refine") or h1 / 1.5, "refine")
     if h2 >= h1:
         raise BadJob(f"solid_modal: refine ({h2:g} mm) must be finer than maxh_mm ({h1:g} mm)")
-    tol = _num(spec.get("convergence_max", 0.05), "convergence_max")
+    tol = _num(spec.get("convergence_max", CONVERGENCE_MAX), "convergence_max")
+    if tol > SC.MAX_MESH_CHANGE:
+        raise BadJob(f"solid_modal: convergence_max {tol:g} is above {SC.MAX_MESH_CHANGE:g}: a mesh that moves the answer more than that shows nothing")
     n = spec.get("modes", 6)
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_MODES:
         raise BadJob(f"solid_modal: modes must be a whole number from 1 to {MAX_MODES}")
@@ -604,8 +698,8 @@ def _solve_spec(spec, base, standalone=False):  # standalone: the verb, which al
         rho, (lo, hi) = _num(spec["rho_kg_m3"], "rho_kg_m3"), DENSITY_RANGE
         if not lo <= rho <= hi:
             raise BadJob(f"solid_modal: rho_kg_m3 {rho:g} is outside {lo:g} to {hi:g}: the unit is kg/m3 (steel 7850, not 7.85)")
-    if spec.get("E_mpa") is not None and _num(spec["E_mpa"], "E_mpa") > E_MAX_MPA:
-        raise BadJob(f"solid_modal: E_mpa {spec['E_mpa']:g} is stiffer than diamond: the unit is MPa (steel 200000)")
+    if spec.get("E_mpa") is not None:
+        SC.check_material(_num(spec["E_mpa"], "E_mpa"), None, "solid_modal")
     grading = _num(spec.get("grading", 0.3), "grading")
     geo = spec["geometry"]
     if isinstance(geo, (str, os.PathLike)):
@@ -614,7 +708,8 @@ def _solve_spec(spec, base, standalone=False):  # standalone: the verb, which al
             raise BadJob(f"solid_modal: no such geometry file: {geo}")
     cover = max([hi * (1 + m) for _, hi, m, _ in bands], default=0.0)
     kw = dict(fixes=spec.get("fixes") or (), masses=spec.get("masses") or (), material=spec.get("material"), E=spec.get("E_mpa"), nu=spec.get("nu"),
-              rho=spec.get("rho_kg_m3"), modes=n, cover_hz=1.05 * cover, solver=spec.get("solver", "auto"))  # 5 % over: the judged value sits below the computed one
+              rho=spec.get("rho_kg_m3"), modes=n, cover_hz=1.05 * cover, solver=spec.get("solver", "auto"),
+              symmetry=spec.get("symmetry", None if standalone else False))  # unanswered, the verb takes the safe reading (and fails its symmetry_answered check); 5 % over: the judged value sits below the computed one
     runs, err, h = [], None, h1
     try:
         mesh = SC.mesh_curved(geo, h1, grading=grading)
@@ -622,8 +717,10 @@ def _solve_spec(spec, base, standalone=False):  # standalone: the verb, which al
         runs.append(run_modal(mesh=mesh, maxh=h1, **kw))
         planes = runs[0][1]["symmetry_like_planes"]
         if planes and "symmetry" not in spec and not standalone:
-            raise BadJob(f"solid_modal: the face {', '.join(planes)} is held only along its normal, as at a symmetry cut. Say \"symmetry\": true if it is one (modes that "
-                         "bend the other way across it are then NOT found), or \"symmetry\": false if a real guide holds it from both sides")
+            raise BadJob(f"solid_modal: the face {', '.join(planes)} is held only along its normal, as at a symmetry cut. Say \"symmetry\": true if the part goes on "
+                         "behind it (the modes that bend the other way across it are then solved too), or \"symmetry\": false if a real guide holds it from both sides")
+        if spec.get("symmetry") and not planes:
+            raise BadJob("solid_modal: symmetry is true, but no flat face is held along its normal only (within 10 degrees), so there is no symmetry cut to treat")
         h, ratio = h2, h2 / h1
         while True:
             mesh, h, got = _finer_mesh(geo, h1, h, ratio, grading, len(mesh["tets"]), runs[-1][0].hot_spots(n))
@@ -663,11 +760,18 @@ def _judge(spec, runs, err, q):
             + ("; a point or edge support on a solid has no mesh-independent stiffness, so the frequency keeps creeping down as the mesh is refined"
                if any(isinstance(x, dict) and x.get("on") == "points" for x in spec.get("fixes") or ()) else "")
             + ("; " + "; ".join(nu_src) if nu_src else "") + ". Simulation only, nothing built.")
-    planes, warn = s2["symmetry_like_planes"], []
-    if planes and spec.get("symmetry") is not False:
-        warn.append(f"face {', '.join(planes)} is held only along its normal (symmetry): modes that are antisymmetric across it are NOT seen and may be lower; "
-                    "run the whole part, or a second spec holding that face along its two tangents instead")
-        base = "WARNING: " + warn[0] + ". " + base
+    planes, warn = ", ".join(s2["symmetry_like_planes"]), []
+    cut = "combinations" in s2["solver"]
+    if cut:
+        base = f"The part continues as a mirror image behind {planes}; symmetric and antisymmetric modes were both solved. " + base
+    elif planes and "symmetry" not in spec:
+        warn.append(f"modes antisymmetric across face {planes}, which is held only along its normal, were NOT looked for")
+    elif planes:
+        warn.append(f"the spec states that face {planes} is a real two-sided guide, not a symmetry plane")
+    fam = [m.get("family", "") for m in s2["modes"]]
+
+    def kind(i):
+        return f", {fam[i]}" if fam[i] else ""
     # the change between the meshes, mode by mode (modes only the finer run has: the worst change of the others)
     m = min(len(f1), len(f2))
     gap = np.abs(f2[:m] - f1[:m])
@@ -682,12 +786,12 @@ def _judge(spec, runs, err, q):
         "Did the solver really find the vibration modes, and all of them?", worst <= RESIDUAL_MAX and state != "not checked", worst, RESIDUAL_MAX, "<=", "", base)
     nr = s2["rigid_body_modes"]
     lim = spec.get("allow_rigid_modes", 0 if held else 6 * s2["bodies"])
-    row(f"The supports may leave at most {lim} ways to move without bending: {nr} found.",
+    row(f"The supports may leave at most {lim} ways to move without bending: {nr} found{' in the whole mirrored part' if cut else ''}." + "".join(f" {w[0].upper()}{w[1:]}." for w in warn),
         "Is the part held firmly, with no way to slide or spin?" if held else "Does the free-floating part have only its natural free motions?",
         nr <= lim and s1["rigid_body_modes"] == nr, nr, lim, "<=", "modes", "Counted from the supports and confirmed by near-zero computed frequencies.")
     if q["min_hz"] is not None:
         i = int(low.argmin())
-        row(f"The lowest natural frequency must be at least {q['min_hz']:g} Hz: {low[i]:.4g} Hz ({f2[i]:.4g} Hz computed, less the {gap[i]:.2g} Hz it moved between the meshes).",
+        row(f"The lowest natural frequency must be at least {q['min_hz']:g} Hz: {low[i]:.4g} Hz ({f2[i]:.4g} Hz computed{kind(i)}, less the {gap[i]:.2g} Hz it moved between the meshes).",
             "Is the part stiff enough not to ring at low speed?",
             low[i] >= q["min_hz"], float(low[i]), q["min_hz"], ">=", "Hz", base)
     for lo, hi, m, why in q["bands"]:
@@ -695,7 +799,7 @@ def _judge(spec, runs, err, q):
         i = int(sep.argmin())
         covered = low[-1] >= hi * (1 + m)
         name = f"{lo:g} Hz" if lo == hi else f"{lo:g} to {hi:g} Hz"
-        t = f"No natural frequency may lie within {100 * m:g} % of {name}{' (' + why + ')' if why else ''}: nearest is mode {i + 1} at {f2[i]:.4g} Hz, " + \
+        t = f"No natural frequency may lie within {100 * m:g} % of {name}{' (' + why + ')' if why else ''}: nearest is mode {i + 1} at {f2[i]:.4g} Hz{kind(i)}, " + \
             (f"{100 * sep[i]:.3g} % away after allowing for the {gap[i]:.2g} Hz it moved between the meshes" if sep[i] > 0 else "in the band")
         row(t + ("." if covered else f"; only searched up to {f2[-1]:.4g} Hz, which is not enough."),
             f"Does the part stay out of resonance with {why or name}?", covered and sep[i] > 0 and sep[i] >= m, float(sep[i]), m, ">=", "fraction", base)
@@ -705,7 +809,7 @@ def _judge(spec, runs, err, q):
     hot = s2["hot_size_ratio"]
     finer = s2["dofs"] >= 1.3 * s1["dofs"]
     row(f"The frequencies must settle when the mesh is refined: at most {100 * q['tol']:g} % change, got {100 * ch[i]:.3g} % (mode {i + 1} of {n}, "
-        f"{s1['dofs']} to {s2['dofs']} unknowns, elements {hot:.2f} x the size where it bends most)" + ("." if finer else "; the second mesh is barely finer, so this proves nothing."),
+        f"{s1['dofs']} to {s2['dofs']} unknowns, elements {hot:.2f} x the size where it bends most)" + ("." if finer else "; the second mesh is barely finer, so this proves nothing.") + SC.loosened(q["tol"], CONVERGENCE_MAX, "mesh-change"),
         "Is the computer model fine enough to trust the answer?", finer and ch[i] <= q["tol"], float(ch[i]), q["tol"], "<=", "fraction",
         f"{len(runs)} meshes, the last two at most {s1['maxh_mm']:.3g} and {s2['maxh_mm']:.3g} mm, finer where the modes store energy; the finer one is judged, moved by this change to the unsafe side. Coarse meshes overestimate frequency.")
     res = {**s2, "elastic_hz": f2.tolist(), "judged_hz": low.tolist(), "warnings": warn, "meshes": [{"maxh_mm": s["maxh_mm"], "dofs": s["dofs"], "elastic_hz": [x["hz"] for x in s["modes"]]} for _, s in runs],
@@ -717,8 +821,9 @@ def modal_check(spec, base=""):
     """judge one manifest spec. Keys: geometry, maxh_mm, refine?, material | E_mpa + nu + rho_kg_m3, fixes (or "free": true for a floating part),
     masses?, modes? (6), min_hz? and/or avoid? [{hz: f | [lo, hi], margin: 0.2, why}], convergence_max? (0.05), allow_rigid_modes?, solver?,
     bonded? (true: several touching solids in the file really are one part), symmetry? (true / false, required when a flat face is held only
-    along its normal: a symmetry cut or a real two-sided guide), why?, note?. Any other key is an error."""
+    along its normal: true = a symmetry cut, the antisymmetric modes are solved as well; false = a real two-sided guide), why?, note?. Any other key is an error."""
     spec = _modern(spec)
+    spec.pop("_dir", None)
     runs, err, q = _solve_spec(spec, base)
     rows, res = _judge(spec, runs, err, q)
     return {"name": spec.get("name") or "natural frequencies", "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}
@@ -744,5 +849,10 @@ def solid_modal(job, out, log, **opts):
     if not err:
         names += ["rigid_body_modes"] + ["first_frequency"] * (q["min_hz"] is not None) + [f"avoid_{i + 1}" for i in range(len(q["bands"]))] + ["mesh_convergence"]
     checks = {n: {k: r[k] for k in ("pass", "text", "value", "limit", "op", "unit")} for n, r in zip(names, rows, strict=True)}
+    for name, ok, text in (("requirement_given", q["min_hz"] is not None or bool(q["bands"]), "the job must say what the frequencies have to satisfy: min_hz and/or avoid"),
+                           ("free_declared", bool(job.get("fixes")) or job.get("free") is True, 'a part without fixes needs "free": true'),
+                           ("symmetry_answered", bool(err) or "symmetry" in job or not res["symmetry_like_planes"],
+                            'a flat face is held only along its normal: say "symmetry": true (a cut, solved as such here) or false (a real guide)')):
+        checks[name] = {"pass": ok, "text": text}
     return {"outputs": {"summary": path, **files}, "checks": checks,
             "metrics": {"first_elastic_hz": hz[0], "elastic_hz": hz, "frequencies_hz": (res.get("rigid_body_hz") or []) + [f for f in hz if f is not None], "rigid_body_modes": res.get("rigid_body_modes"), "label": LABEL}}
