@@ -65,10 +65,11 @@ def mesh_polygon(poly, h, min_angle_deg=12.0):
     return P[used], remap[T]
 
 
-def mesh_ring(B, h):
+def mesh_ring(B, h, extra=None):
     """Mesh the polygon whose boundary is the closed point list B exactly as given. Returns (V, F) with V[:len(B)] == B in the
     same order (no points are added on the boundary), interior points on a hex lattice 0.6 h clear of it. Raises ValueError
-    if a boundary edge is not an edge of the triangulation (the outline is too jagged for h)."""
+    if a boundary edge is not an edge of the triangulation (the outline is too jagged for h).
+    `extra`: points strictly inside that must be vertices; the lattice keeps 0.6 h clear of them too."""
     from shapely.geometry import Polygon
     B = np.asarray(B, float)
     nb = len(B)
@@ -82,6 +83,12 @@ def mesh_ring(B, h):
     G = np.array([(x + (h / 2 if i % 2 else 0.0), y) for i, y in enumerate(ys) for x in xs])
     inner = poly.buffer(-0.6 * h)
     G = G[shapely.contains_xy(inner, G[:, 0], G[:, 1])] if not inner.is_empty else G[:0]
+    if extra is not None and len(extra):
+        from scipy.spatial import cKDTree
+        extra = np.asarray(extra, float)
+        if len(G):
+            G = G[cKDTree(extra).query(G)[0] > 0.6 * h]
+        G = np.vstack([extra, G])
     P = np.vstack([B, G])
     T = Delaunay(P).simplices
     c = P[T].mean(axis=1)
