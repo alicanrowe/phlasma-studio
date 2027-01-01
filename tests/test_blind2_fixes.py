@@ -122,3 +122,10 @@ def test_check_and_design_do_not_drop_what_the_job_states(tmp_path):
     assert ask(5)["bbox_1"]["pass"] and not ask(6)["bbox_1"]["pass"]
     with pytest.raises(BadJob, match="tolerence"):
         VB.design({"parts": {}, "tolerence": {}}, str(tmp_path), quiet)
+
+
+def test_a_negative_nominal_states_the_direction_of_a_link():
+    from phlasma.cad import gdt
+    links = [{"name": "housing", "nominal": 50, "tol": .1}, {"name": "spacer", "nominal": -49.5, "tol": .1}]
+    r = gdt.chain_stack({"name": "g", "min_gap": 0.2, "links": links})
+    assert r["pass"] and abs(r["nominal_gap"] - 0.5) < 1e-9
