@@ -17,6 +17,7 @@ import operator
 import re
 
 from ..cad import design as D
+from ..cad.threads import tap_drill
 from ..core.jobs import BadJob
 from .units import G0, LB, SCREWS, quantities
 
@@ -322,18 +323,18 @@ def _unplug(v, path, got):
 # ---------------------------------------------------------------- solid: the feature tree of cad/features.py with expressions over dims
 # field -> how it is checked: v3 three numbers, n number, p more than 0, i whole number of at least 1, uv/uvd/rw list of pairs or triples, ax signed axis, a axis, id an earlier feature, others by name
 _M = {"mode": "mode", "allow_overlap": "flag"}
+_AIM = {"axis": "ax", "dir": "v3"}
 SOLID = {          # type -> (needed, optional)
-    "box": ({"min": "v3", "size": "p3"}, _M), "cylinder": ({"base": "v3", "d": "p", "length": "p"}, {"axis": "ax", "dir": "v3", **_M}),
+    "box": ({"min": "v3", "size": "p3"}, _M), "cylinder": ({"base": "v3", "d": "p", "length": "p"}, {**_AIM, **_M}),
     "prism": ({"normal": "a", "points": "uv", "from": "n", "depth": "p"}, {"round": "n", **_M}), "hull_prism": ({"normal": "a", "circles": "uvd", "from": "n", "depth": "p"}, _M),
-    "regular_prism": ({"n": "i", "across_flats": "p", "at": "v3", "axis": "ax", "length": "p"}, _M), "revolve": ({"axis": "a", "at": "v3", "profile": "rw"}, _M),
-    "gear": ({"at": "v3", "axis": "ax", "module": "p", "teeth": "i", "face": "p"}, _M),
-    "hole_at": ({"at": "v3"}, {"axis": "ax", "dir": "v3", "d": "p", "thread": "thread", "depth": "p", "through": "flag", "cbore": "cbore", "csk": "csk"}),
-    "pattern_linear": ({"of": "id", "count": "i", "step": "v3"}, {}), "pattern_rect": ({"of": "id", "du": "v3", "dv": "v3", "nu": "i", "nv": "i"}, {}),
-    "pattern_circular": ({"of": "id", "axis": "a", "at": "v3", "count": "i"}, {}),
+    "regular_prism": ({"n": "i", "across_flats": "p", "at": "v3", "length": "p"}, {**_AIM, "turn_deg": "n", **_M}), "revolve": ({"axis": "a", "at": "v3", "profile": "rw"}, _M),
+    "gear": ({"at": "v3", "module": "p", "teeth": "i", "face": "p"}, {**_AIM, "pressure_deg": "p", **_M}),
+    "hole_at": ({"at": "v3"}, {**_AIM, "d": "p", "thread": "thread", "depth": "p", "through": "flag", "cbore": "cbore", "csk": "csk"}),
+    "pattern_linear": ({"of": "id", "count": "i", "step": "v3"}, {"uneven": "flag"}), "pattern_rect": ({"of": "id", "du": "v3", "dv": "v3", "nu": "i", "nv": "i"}, {"uneven": "flag"}),
+    "pattern_circular": ({"of": "id", "axis": "a", "at": "v3", "count": "i"}, {"uneven": "flag"}),
     "fillet": ({"r": "n", "edges": "edges"}, {"optional": "flag"}), "chamfer": ({"r": "n", "edges": "edges"}, {"optional": "flag"}),
 }
 _ALSO = ("id", "type", "skip_if", "quote", "why", "note")
-_THREAD = re.compile(r"M\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)?|#\d+-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?(?:-\d+)? ?NPTF?|(?:G|Rp|Rc) ?\d+(?:/\d+)?", re.I)
 
 
 def _rows(v, n, key):
@@ -381,17 +382,14 @@ def _feature(f, n, vals, earlier):
                 x = [val(w, f"{k}.{i}", 0 if how == "p3" else None) for i, w in enumerate(v)]
                 if k == "dir" and not any(abs(a) > 1e-9 for a in x):
                     raise BadJob(f"{key}.dir has no direction")
-            elif how in ("uv", "rw", "uvd"):
-                _rows(v, 3 if how == "uvd" else 2, f"{key}.{k}")
-                x = [[val(w, f"{k}.{i}.{j}") for j, w in enumerate(r)] for i, r in enumerate(v)]
-                if how != "uvd" and len(x) < 3:
-                    raise BadJob(f"{key}.{k} needs at least 3 corners")
+            elif how == "uvd":
+                _rows(v, 3, f"{key}.{k}")
+                if min([val(w, f"{k}.{i}.{j}") for j, w in enumerate(r)][2] for i, r in enumerate(v)) < 0:
+                    raise BadJob(f"{key}.{k} has a negative diameter")
+            elif how in ("uv", "rw"):
+                x = _outline(v, k, f"{key}.{k}", val)
                 if how == "rw" and min(r for r, _ in x) < -1e-9:
                     raise BadJob(f"{key}.{k} has a negative radius (the first number of each pair is the distance from the axis)")
-                if how == "uvd" and min(r[2] for r in x) < 0:
-                    raise BadJob(f"{key}.{k} has a negative diameter")
-                if how != "uvd":
-                    _simple(x, f"{key}.{k}")
             elif how == "ax":
                 _pick(v, ("+x", "-x", "+y", "-y", "+z", "-z"), f"{key}.{k}")
             elif how == "a":
@@ -407,8 +405,10 @@ def _feature(f, n, vals, earlier):
                 if earlier[v] in ("fillet", "chamfer"):
                     raise BadJob(f"{key}.of names the {earlier[v]} {v!r}; only solids, holes and patterns can be repeated")
             elif how == "thread":
-                if not isinstance(v, str) or not _THREAD.fullmatch(v.strip()):
-                    raise BadJob(f"{key}.thread must read like \"M5\", \"M10x1\", \"1/4-20\", \"#8-32\", \"1/8 NPT\" or \"G 1/4\", got {v!r}")
+                try:
+                    num["drill"] = tap_drill(v)["drill_mm"]
+                except ValueError as e:
+                    raise BadJob(f"{key}: {e}") from None
             elif how in ("cbore", "csk"):
                 two = ("d", "depth") if how == "cbore" else ("d", "angle_deg")
                 _keys(v, two, f"{key}.{k}")
@@ -417,7 +417,7 @@ def _feature(f, n, vals, earlier):
             elif how == "edges":
                 _edges(v, key, earlier)
     with c:
-        if t in ("cylinder", "hole_at") and (f.get("axis") is None) == (f.get("dir") is None):
+        if "dir" in opt and (f.get("axis") is None) == (f.get("dir") is None):
             raise BadJob(f"{key}: give axis or dir, one of them")
         if t == "hole_at":
             if (f.get("d") is None) == (f.get("thread") is None):
@@ -457,6 +457,30 @@ def _edges(v, key, earlier):
     for i in names:
         if i not in earlier:
             raise BadJob(f"{key}.edges names {i!r}, which is not an earlier element of solid")
+
+
+def _outline(v, k, key, val):
+    """a profile of [u, v], [u, v, corner radius] or {"via": [u, v], "to": [u, v]} (an arc) -> its corners and arc middles"""
+    if not isinstance(v, (list, tuple)) or not v:
+        raise BadJob(f"{key} must be a list of points, got {v!r}")
+    out, arcs = [], 0
+    for i, q in enumerate(v):
+        rows = [(f"{k}.{i}", q)]
+        if isinstance(q, dict):
+            if set(q) != {"via", "to"}:
+                raise BadJob(f"{key}[{i}]: an arc is {{\"via\": [u, v], \"to\": [u, v]}}, got {q!r}")
+            rows, arcs = [(f"{k}.{i}.via", q["via"]), (f"{k}.{i}.to", q["to"])], arcs + 1
+        for path, r in rows:
+            if not isinstance(r, (list, tuple)) or len(r) not in ((2,) if isinstance(q, dict) else (2, 3)):
+                raise BadJob(f"{key}[{i}] must be [u, v], [u, v, corner radius] or an arc, got {q!r}")
+            x = [val(w, f"{path}.{j}") for j, w in enumerate(r)]
+            if len(x) == 3 and x[2] < 0:
+                raise BadJob(f"{key}[{i}] has a negative corner radius")
+            out.append(x[:2])
+    if len(out) < 3:
+        raise BadJob(f"{key} needs at least 3 corners")
+    _simple(out, key)
+    return out
 
 
 def _simple(pts, key):
@@ -500,7 +524,7 @@ def nominal(spec):
 
 
 def holes(spec):
-    """[{"id", "d" (None when tapped), "thread", "through", "count"}] of every round hole the spec names, interfaces and solid, counted through the patterns"""
+    """[{"id", "d" (of a tapped hole: its drill), "thread", "through", "count"}] of every round hole the spec names, interfaces and solid, counted through the patterns"""
     num, out, mult = numbers(spec), [], {}
     for f in spec.get("solid") or []:
         v, t = num[f["id"]], f["type"]
@@ -511,7 +535,7 @@ def holes(spec):
                 src["count"] += src["each"].get(f["of"], src["count"]) * (k - 1)
                 src["each"][f["id"]], mult[f["id"]] = src["each"].get(f["of"], 1) * k, src
         elif t == "hole_at" or t == "cylinder" and f.get("mode") == "cut":
-            h = {"id": f["id"], "d": v.get("d"), "thread": f.get("thread"), "through": bool(f.get("through")) if t == "hole_at" else None, "count": 1, "each": {f["id"]: 1}}
+            h = {"id": f["id"], "d": v.get("d", v.get("drill")), "thread": f.get("thread"), "through": bool(f.get("through")) if t == "hole_at" else None, "count": 1, "each": {f["id"]: 1}}
             out.append(h)
             mult[f["id"]] = h
     for h in out:
@@ -520,7 +544,7 @@ def holes(spec):
     for f in spec.get("interfaces") or []:
         if f["kind"] == "bolt_pattern":
             m = f["screw"] and float(f["screw"][1:])
-            if any(h["count"] == f["count"] and (h["thread"] == f["screw"] if f["hole"] == "tapped" else h["d"] and (_close(h["d"], _value(f["d_mm"], vals, "d_mm")) if f["d_mm"] else m <= h["d"] <= 1.25 * m + 0.5)) for h in out):
+            if any(h["count"] == f["count"] and ((h["thread"] or "").upper().split("X")[0] == f["screw"] if f["hole"] == "tapped" else h["d"] and (_close(h["d"], _value(f["d_mm"], vals, "d_mm")) if f["d_mm"] else m <= h["d"] <= 1.25 * m + 0.5)) for h in out):
                 continue          # the interface names holes the solid already has
             out.append({"id": f["id"], "d": _value(f["d_mm"], vals, "d_mm") if f["d_mm"] else None, "thread": f["screw"] if f["hole"] == "tapped" else None, "screw": f["screw"], "through": None, "count": f["count"]})
         elif f["kind"] == "bore" and not any(h["d"] and _close(h["d"], _value(f["d_mm"], vals, "d_mm")) for h in out):
@@ -735,7 +759,7 @@ def _leaves(s):
             for i, w in enumerate(v):
                 walk(w, f"{path}.{i}", key)
     for f in s["interfaces"]:
-        walk({k: v for k, v in f.items() if k not in ("id", "role", "kind", "normal")}, f"interfaces.{f['id']}", None)
+        walk({k: v for k, v in f.items() if k not in ("id", "role", "kind", "normal") and not (f["kind"] == "region" and k in ("at", "min", "max"))}, f"interfaces.{f['id']}", None)
     for part in ("loads", "size_mm", "features", "limits", "stated_dims", "keepouts"):
         walk(s[part], part, None)
     return out
@@ -788,30 +812,246 @@ def _holds(value, v):
     return value == v if isinstance(v, str) or isinstance(value, (str, type(None), bool)) else _close(value, v)
 
 
+# ---------------------------------------------------------------- where the words are
+_SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "″": '"', "–": "-", "—": "-", "−": "-", "×": "x", "\u00a0": " ", "Ø": "ø", "⌀": "ø"})
+
+
+def _plain(t):
+    t = t.translate(_SAME)
+    return "".join(ch.lower() if len(ch.lower()) == 1 else ch for ch in t)
+
+
+def spans(quote, text):
+    """[(start, end)] of every place `quote` stands in `text`, whatever the case and the spaces; "..." in a quote skips words. [] when it is not there"""
+    parts, t = [p.split() for p in re.split(r"\.\.\.|…", _plain(quote)) if p.strip(" .,;:")], _plain(text)
+    if not parts:
+        return []
+
+    def pat(ws):
+        a, b = (r"(?<![\d.])" if ws[0][0].isdigit() else ""), (r"(?![\d]|\.\d)" if ws[-1][-1].isdigit() else "")
+        return a + r"\s+".join(re.escape(w) for w in ws) + b
+    first = []
+    for ws in parts:          # quotation marks round the quote, or its last full stop, are not part of the request
+        ws[0], ws[-1] = ws[0].lstrip("'") or ws[0], (ws[-1].rstrip(".,;:'") or ws[-1])
+    for m in re.finditer(pat(parts[0]), t):
+        got, at = [(m.start(), m.end())], m.end()
+        for ws in parts[1:]:
+            n = re.compile(pat(ws)).search(t, at)
+            if not n:
+                break
+            got.append((n.start(), n.end()))
+            at = n.end()
+        else:
+            first += got
+    return first
+
+
+_COUNT = {1: r"\b(?:a|an|one|single|once|1)\b", 2: r"\b(?:two|pair|both|double|twin|twice|each (?:end|side)|either (?:end|side))\b", 3: r"\b(?:three|triple|triangle|triangular)\b", 4: r"\b(?:four|quad|each corner|(?:the |all )?corners)\b"}
+_LENGTHS = (25.4, 10.0, 1000.0, 304.8)
+_NOUN = r"(?:\W+[\w./-]+){0,3}?\W+(?:hole|bolt|screw|slot|pin|rib|leg|port|magnet|tooth|teeth|spoke|arm|notch|finger|prong|hook|stud|groove|fin|lug|boss|peg|pocket|compartment|foot|feet)"
+
+
+def readings(text):
+    """the numbers of a text with what an outside reader may fairly make of each: {"k", "raw", "a", "b", "vals": {...}, "code": part of a name such as C45, "soft": a number word that need not be a count}"""
+    out = quantities(text)
+    units = {u for u in _LENGTHS if any(t["k"] == "L" and t.get("n") and _close(t["v"], t["n"] * u) for t in out)}
+    for t in out:
+        a, b = t["a"], max(t["b"], t["a"] + 1)
+        m = re.match(r"[A-Za-z]+|\d+(?:\.\d+)?(?:[- ]\d+)?(?:/\d+)?", text[a:])
+        t["raw"] = text[a:b] if t["b"] > a else m[0] if m else t["raw"]
+        v, n = t["v"], t.get("n", t["v"])
+        t["vals"] = {v} if isinstance(v, (int, float)) else set()
+        frac = "/" in t["raw"]
+        if t["k"] == "C":
+            t["vals"] = {v * u for u in units} | ({v} if not frac or 25.4 not in units else set())
+            if frac:
+                t["vals"].add(v * 25.4)
+        elif t["k"] == "L" and t["u"] in ("foot", "feet", "in") and isinstance(n, (int, float)):          # "a 40 x 40 foot": the noun, not the unit
+            t["vals"] |= {n} if t["u"] != "in" else set()
+        elif t["k"] == "J":
+            t["vals"] |= {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t["raw"])}
+        elif t["k"] == "E":
+            t["vals"] |= {v / 100}
+        elif t["k"] in "SU":
+            t["vals"] = {float(t["v"][1:])} if t["k"] == "S" else set()
+            if t.get("len"):
+                t["vals"].add(float(t["len"]))
+        left, right = text[max(0, a - 2):a], text[b:b + 2]
+        t["code"] = t["raw"][:1].isdigit() and (t["k"] == "O" and left[-1:].isalpha() or t["k"] == "C" and (
+            re.search(r"[A-Za-z]-?$", left) is not None and not re.search(r"(?:^|[\d\s])[xX]$", left) or right[:1].isalpha() and not re.match(r"[xX](?:\W|\d|$)", right)))
+        t["soft"] = t["k"] == "C" and t["raw"].isalpha() and not re.match(_NOUN, text[a + len(t["raw"]):], re.I)
+    return out
+
+
+def _say(t):
+    return f"{t['raw']!r}" + (f" ({t['v']:g} mm)" if t["k"] == "L" and t["u"] not in ("mm", None) else "")
+
+
+def _literals(f):
+    """bare numbers and the numbers inside expressions of one solid element -> [(path, value, inside an expression)]"""
+    out = []
+
+    def walk(v, path):
+        if isinstance(v, bool) or v is None:
+            return
+        if isinstance(v, (int, float)):
+            out.append((path, float(v), False))
+        elif isinstance(v, str):
+            if path.split(".")[0] not in ("id", "type", "axis", "normal", "mode", "of", "edges", "thread", "quote", "why", "note"):
+                try:
+                    out.extend((path, float(n.value), True) for n in ast.walk(ast.parse(v.replace("$", "").strip(), mode="eval")) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)))
+                except SyntaxError:
+                    pass
+        elif isinstance(v, dict):
+            for k, w in v.items():
+                walk(w, f"{path}.{k}" if path else k)
+        else:
+            for i, w in enumerate(v):
+                walk(w, f"{path}.{i}")
+    walk(f, "")
+    return out
+
+
+# numbers an expression may contain without a source: halves, small multiples, clearances of a cut, whole angles. MY CHOICE
+_FREE_IN_EXPR = {0.0, 0.01, 0.1, 0.2, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 8.0, 10.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 270.0, 360.0}
+_FREE_ALONE = {0.0, 1.0, 2.0}
+
+
+def _items(s, text, q):
+    """everything in the spec that quotes the request -> ([item], [sentence]); an item covers a number of the text when its quote does and its values include it"""
+    items, bad = [], []
+    vals, num = env(s), numbers(s)
+
+    def where(quote, key):
+        at = spans(quote, text)
+        if not at:
+            bad.append(f"{key}: the quote {quote!r} is not in the request; copy the words exactly")
+        return at
+    inside = lambda at: [t for t in q if any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
+    for n, d in s.get("dims", {}).items():
+        if not d.get("quote"):
+            continue
+        at, key = where(d["quote"], f"dims.{n}"), f"dims.{n}"
+        mine = inside(at)
+        if at and "value" in d and not d.get("why"):
+            v = d["value"]
+            if not any(_close(v, x) for t in mine for x in t["vals"]) and not any(_close(v, k) and re.search(p, _plain(d["quote"])) for k, p in _COUNT.items()):
+                says = ", ".join(_say(t) for t in mine if t["vals"])
+                bad.append(f"{key} is {v:g}, but its quote {d['quote']!r} says {says or 'no number'}; give the number as stated (in mm), use expr for arithmetic, or add a why")
+        elif at and "free" in d and mine:
+            lo, hi = d["free"]
+            ls = [x for t in mine if t["k"] in "LCA" for x in t["vals"]]
+            if ls and not d.get("why") and not any(lo - 1e-6 <= x <= hi + 1e-6 for x in ls):
+                bad.append(f"{key}.free is {lo:g} to {hi:g}, but its quote {d['quote']!r} says {', '.join(_say(t) for t in mine if t['vals'])}")
+        rng = d.get("free")
+        items.append({"key": key, "at": at, "vals": [vals[n]], "range": rng, "names": bool(d.get("why"))})
+    each = {}
+    for f in s.get("solid", []):
+        v = list(num[f["id"]].values())
+        each.setdefault(_plain(f.get("quote", "")), []).append(f["id"])
+        if f["type"] == "pattern_rect":
+            v.append(num[f["id"]]["nu"] * num[f["id"]]["nv"])
+        v += [abs(x) for x in v] + [2 * abs(x) for k, x in num[f["id"]].items() if k.startswith(("r", "profile"))]
+        v += [vals[k] for k in set().union(*(_names(e) for e in _strings(f))) if k in vals]
+        for path, x, in_expr in _literals(f):
+            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr else _FREE_ALONE):
+                continue
+            if f.get("why"):
+                continue
+            bad.append(f"solid.{f['id']}.{path} uses {x:g}, which is not in the request; make it a dim with a why")
+        if f.get("quote"):
+            items.append({"key": f"solid.{f['id']}", "at": where(f["quote"], f"solid.{f['id']}"), "vals": v, "text": str(f.get("thread", "")), "names": True, "shared": _plain(f["quote"])})
+    for it in items:
+        if "shared" in it:          # "four holes" given as four elements with one quote
+            it["vals"] = [*it["vals"], len(each[it["shared"]])]
+    for f in s["interfaces"]:
+        if f.get("quote"):
+            v = [x for _, _, x in _leaves({**s, "interfaces": [f], "loads": [], "size_mm": {}, "features": [], "limits": {}, "stated_dims": [], "keepouts": []}) if isinstance(x, (int, float))]
+            items.append({"key": f"interfaces.{f['id']}", "at": where(f["quote"], f"interfaces.{f['id']}"), "vals": v, "names": True})
+    for i, w in enumerate(s["loads"]):
+        if w.get("quote"):
+            items.append({"key": f"loads.{i}", "at": where(w["quote"], f"loads[{i}]"), "vals": [], "names": False})
+    for i, n in enumerate(s.get("notes", [])):
+        at = where(n["quote"], f"notes[{i}]")
+        for t in inside(at):
+            if t["k"] in "FKTP":
+                bad.append(f"notes[{i}] sets {t['raw']!r} aside, but a load or a mass limit may not be dropped; give it in loads or limits, or in unsupported")
+        items.append({"key": f"notes.{i}", "at": at, "all": True})
+    return items, bad
+
+
+def _strings(f):
+    out = []
+
+    def walk(v, k):
+        if isinstance(v, str) and k not in ("id", "type", "axis", "normal", "mode", "of", "edges", "thread", "quote", "why", "note"):
+            out.append(v)
+        elif isinstance(v, dict) and k != "edges":
+            for a, b in v.items():
+                walk(b, a)
+        elif isinstance(v, (list, tuple)):
+            for b in v:
+                walk(b, k)
+    walk(f, None)
+    return out
+
+
+def _covers(it, t):
+    if not any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in it["at"]):
+        return False
+    if it.get("all"):
+        return True
+    if t["k"] in "SUNBHI" and (it["names"] or t["k"] == "S"):          # a standard's name: what it stands for is in the value and its why
+        return True
+    if it.get("text") and t["raw"].strip('"') in it["text"]:
+        return True
+    if it.get("range") and any(it["range"][0] - 1e-6 <= x <= it["range"][1] + 1e-6 for x in t["vals"]):
+        return True
+    if t["k"] == "C" and it["names"] and it["key"].startswith("dims."):          # "VESA 100", "pi 4"
+        return True
+    return any(_close(x, v) for x in t["vals"] for v in it["vals"])
+
+
 def ground(spec, text=None):
+    """every number of the spec has a source and every number of the text has a use. BadSpec for the first; `unused_numbers` (the caller refuses) for the second; `doubts` are for the reader's next try only"""
     s = validate(spec)
     text = s["text"] if text is None else text
-    q = quantities(text)
+    outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes") or any(w.get("quote") for w in s["interfaces"] + s["loads"]))
+    q = readings(text) if outside else quantities(text)
     hits = {i: set() for i in range(len(q))}          # text number -> places that use it
-    loose = []
+    loose, bad, items, inter = [], [], [], s.get("exprs", {})
+    if outside:
+        items, bad = _items(s, text, q)
+        for i, t in enumerate(q):
+            hits[i] |= {it["key"] for it in items if _covers(it, t)}
+    known = list(env(s).values())
+    norms = [[x for w in s["loads"] for k in ("force_n", "moment_nmm") if w.get(k) for x in [math.hypot(*w[k])]]] if outside else [[]]
     for path, key, v in _leaves(s):
         top = path.split(".")[0]
         if v == 0 and (key in ("at", "force_n", "moment_nmm", "points", "min", "max") or top == "keepouts"):
+            continue
+        if path in inter:
             continue
         der = [d for d in s["derived"] if _under(path, d["key"]) and _holds(d["value"], v)]
         if any(_under(path, a["key"]) and _holds(a["value"], v) for a in s["assumed"]):
             continue
         found = False
         for d in der:
-            val, nums = _eval(d["expr"])
+            try:
+                val, nums = _eval(d["expr"])
+            except BadJob as e:
+                bad.append(str(e))
+                found = True
+                continue
             if not _holds(d["value"], val):
-                raise BadJob(f"derived: {d['key']} says {d['value']}, but {d['expr']} is {val:g}")
+                bad.append(f"derived: {d['key']} says {d['value']}, but {d['expr']} is {val:g}")
             for n in nums:
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_close(n, t["v"]) or t["k"] == "K" and _close(n, t["v"] / 1000) or _close(n, t.get("n", t["v"])))
                         or t["k"] == "S" and _close(n, float(t["v"][1:]))]
                 mine = [i for i in mine if q[i]["k"] != "K" or "force_n" in path or "mass" in path or "moment" in path]
-                if not mine and not any(_close(n, c) for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)):
-                    raise BadJob(f"derived: {d['key']} uses {n:g}, which is not in the request")
+                if not mine and not any(_close(n, c) for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)) \
+                        and not (outside and any(_close(n, c) for c in known)):
+                    bad.append(f"derived: {d['key']} uses {n:g}, which is not in the request")
                 for i in mine:
                     hits[i].add(path)
             found = True
@@ -821,33 +1061,50 @@ def ground(spec, text=None):
             mine = [i for i, t in enumerate(q) if t["k"] == "S" and t["v"] == v]
         else:
             kinds = _KIND_OF.get(key, "L")
-            mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and _from_text(t, kinds, v)]
-            if key == "count" and v == 1 and not mine:          # "a hole"
+            mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_from_text(t, kinds, v) or outside and kinds in "LC" and t["k"] in "LC" and any(_close(v, x) for x in t["vals"]))]
+            if outside and not mine and key in ("force_n", "moment_nmm"):          # a slanted load: its size is in the text, its components are not
+                mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and any(_from_text(t, kinds, n) for n in norms[0] if abs(v) <= n * (1 + 1e-6))]
+            if key == "count" and not mine and (v == 1 or outside and v in _COUNT and re.search(_COUNT[v], _plain(text))):          # "a hole"
                 continue
+        if not mine and outside and (key == "at" and s.get("solid") or any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out
+            continue
         if not mine:
             loose.append(f"{path} = {v if isinstance(v, str) else format(v, 'g')}")
         for i in mine:
             hits[i].add(path)
     if loose:
-        raise BadJob(f"not in the request and not listed in assumed or derived: {', '.join(loose)}")
+        bad.append(f"not in the request and not listed in assumed or derived: {', '.join(loose)}" + ("; make each a dim with a why and use the dim's name, or correct it" if outside else ""))
+    if bad:
+        raise BadSpec(bad)
     spoken = " ".join(s["unsupported"] + [m["question"] for m in s["missing"]]).lower()          # a refusal that quotes the number has not dropped it
     notes = [a for a in s["assumed"] if str(a["key"]).split(".")[0] in ("quantity", "context", "names")]
     kinds = [f["kind"] for f in s["interfaces"]]
-    free = []
+    free, soft = [], []
     for i, t in enumerate(q):
-        if t["k"] == "C" and (t["v"] == 1 or any(kinds.count(k) == t["v"] for k in kinds)):          # "one hole"; "5 slots" given as five interfaces
+        if t["k"] == "C" and (t["v"] == 1 or any(kinds.count(k) == t["v"] for k in kinds)) or t.get("code"):          # "one hole"; "5 slots" given as five interfaces; the 45 of C45
             continue
         if hits[i] or t["raw"].lower() in spoken:
             continue
         if any(_holds(a["value"], t["v"]) or t["raw"].lower() in str(a["value"]).lower() for a in notes) or t["k"] in "NB" and any(t["raw"].lower() in str(a["why"]).lower() for a in s["assumed"]):
             continue
-        free.append(i)
+        if outside and (t["soft"] or any(hits[j] and o["k"] == t["k"] and o["v"] == t["v"] for j, o in enumerate(q))):          # a number word, or a length the spec uses where the text says it elsewhere
+            soft.append(i)
+        else:
+            free.append(i)
     # the same length written n times must be used in n places, unless one of the n is a restatement the spec lists under context
     for i, t in enumerate(q):
-        if t["k"] not in "LFKTP" or i in free or not hits[i]:
+        if outside or t["k"] not in "LFKTP" or i in free or not hits[i]:
             continue
         same = [j for j, o in enumerate(q) if o["k"] == t["k"] and _close(o["v"], t["v"])]
         told = sum(1 for a in notes if _holds(a["value"], t["v"]))
         if same.index(i) >= len(hits[i]) + told:
             free.append(i)
-    return {"unused_numbers": [q[i]["raw"] for i in sorted(free)], "leaves": len(_leaves(s)), "used": {q[i]["raw"]: sorted(h) for i, h in hits.items() if h}}
+    return {"unused_numbers": [_near(q[i], text) if outside else q[i]["raw"] for i in sorted(free)], "leaves": len(_leaves(s)), "used": {q[i]["raw"]: sorted(h) for i, h in hits.items() if h},
+            "doubts": [f"{_near(q[i], text)} is in the request and no quote covers it" for i in soft] + doubts(s)}
+
+
+def _near(t, text):
+    """the number with a few words round it, so that a reader finds it"""
+    a, b = max(0, t["a"] - 14), min(len(text), max(t["b"], t["a"] + len(t["raw"])) + 14)
+    a, b = a if a == 0 else text.find(" ", a) + 1, b if b == len(text) else max(text.rfind(" ", 0, b), t["a"] + len(t["raw"]))
+    return f"{t['raw']} (in {' '.join(text[min(a, t['a']):b].split())!r})"
