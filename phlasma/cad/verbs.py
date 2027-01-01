@@ -835,7 +835,7 @@ def part_from_sketch(job, out, log, **opts):
 
 def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
-    parameters, every reference by name. Checks: every sketch fully constrained, every add adds material and every cut removes some,
+    parameters, every reference by name. Arc outlines, tilted sketch planes, draft, revolve, loft, fillets and chamfers on named edges: features_ext.py. Checks: every sketch fully constrained, every add adds material and every cut removes some,
     closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
     rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
     part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
