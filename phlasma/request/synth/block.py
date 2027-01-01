@@ -76,6 +76,10 @@ def _base_span(base, a, e):
     return S(MIN(*[S(f.coord(a), f.span(a)[0]) for f in base]), N(e)), S(MAX(*[S(f.coord(a), f.span(a)[1]) for f in base]), e)
 
 
+def _skirt(p, first, front, up, span, r):
+    p.skirt("the root fillet", front, up, first.k, [span[a][0] for a in first.uv], [span[a][1] for a in first.uv], r)
+
+
 def _par(p, spec, solid):
     first, base, bores, k, c, m, pa, up = _common(p, spec)
     _place(first, base + bores, (c, m))
@@ -134,6 +138,7 @@ def _par(p, spec, solid):
         r = p.var("r", 0.5, max(2.0, 0.15 * d), {"fillet_r", "fillet"}, ids + bids)
         fix = stated_feature(p, "fillet", r, ids + bids)
         p.fillet("foot", "ring", r, optional=not fix)
+        _skirt(p, first, S(pa, K(up, tb)), up, {m: (S(mid, N(half)), S(mid, half)), c: (c0, c1)}, r)
         for f in base:
             if f.tap:          # the thread may run up into the web, but not into a bore
                 f.make(None, others=base + bores, depth=MAX(tb, f.tneed))
@@ -188,6 +193,7 @@ def _saddle(p, spec):
     r = p.var("r", 0.5, max(2.0, 0.12 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
     fix = stated_feature(p, "fillet", r, ids + [f.id])
     p.fillet("feet", "arch", r, optional=not fix)
+    _skirt(p, first, S(pa, K(up, tb)), up, {m: (S(q, K(-0.5, D)), S(q, K(0.5, D))), c: (lo, hi)}, r)
     for g in base:
         g.make(tb, others=base + bores)
     _bore(p, f)
@@ -228,6 +234,7 @@ def _hub(p, spec):
     r = p.var("r", 0.5, max(2.0, 0.1 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
     fix = stated_feature(p, "fillet", r, ids + [f.id])
     p.fillet("foot", "hub", r, optional=not fix)
+    _skirt(p, first, S(pa, K(up, tb)), up, {a: (S(x, K(-0.5, D)), S(x, K(0.5, D))) for a, x in zip((u, v), f.c)}, r)
     rib = any(x["kind"] == "rib" for x in spec.get("features") or [])
     on = p.var("ribs", 1 if rib else 0, 1, whole=True)
     tr = p.var("t_rib", p.tmin, max(3 * p.tmin, 0.3 * f.d), {"rib_thickness", "gusset_thickness"}, ids + [f.id], wall=True)

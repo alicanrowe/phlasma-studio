@@ -139,7 +139,7 @@ class Part:
     def __init__(self, spec, family):
         self.spec, self.family = spec, family
         self.params, self.free, self.walls, self.assumed, self.ifs = {}, {}, [], [], {}
-        self.adds, self.cuts, self.blends, self.space = [], [], [], []
+        self.adds, self.cuts, self.blends, self.space, self.ghosts = [], [], [], [], []
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
@@ -226,6 +226,12 @@ class Part:
         # made right after the solids so far: a rib added later lands on the fillet, and there are fewer edges to search
         self.blends.append({"after": len(self.adds), "type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
 
+    def skirt(self, name, front, up, k, lo, hi, r):
+        """the ring a root fillet of radius r covers on a plate whose free side is at `front` (growing along up): checked against screw heads, never built"""
+        u, v = UV[k]
+        w = [S(front, K(up, 0.05)), S(front, K(up, 0.3))]
+        self.ghosts.append({"id": name, "kind": "box", "ax": k, "pts": [[S(lo[0], N(r)), S(lo[1], N(r))], [S(hi[0], r), S(hi[1], r)]], "w": w if up > 0 else w[::-1]})
+
     # ---- interfaces
     def register(self, i, at, **filled):
         self.ifs[i["id"]] = {**i, **filled, "at": list(at)}
@@ -252,9 +258,10 @@ class Part:
             if s[3] - s[2] < 0.2 or s[1].area < 0.04 or not s[1].is_valid:
                 return f"{p['id']} has no thickness left"
             A[p["id"]] = s
+        G = {g["id"]: solid2d(g, P) for g in self.ghosts}
         for o in self.space:
             s = solid2d(o["prism"], P)
-            for k, a in A.items():
+            for k, a in [*A.items(), *(G.items() if "screw head" in o["name"] else ())]:
                 if s and k not in o["but"] and overlap(a, s):
                     return f"{k} runs into {o['name']}"
         C = [(c, solid2d(c["prism"], P)) for c in self.cuts if c["prism"] is not None and c["web"]]
