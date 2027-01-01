@@ -998,15 +998,17 @@ def fair(v, quote, at, q):
         return "error", says
     if any(_close(v, x) for t in q for x in t["vals"]):
         return "doubt", says + ", though the request has the number elsewhere"
-    if any(t["k"] in "SUNB" for t in mine):
-        return "doubt", f"{', '.join(t['raw'] for t in mine if t['k'] in 'SUNB')}: taken as what that standard size means"
     if re.search(r"\b(?:at least|min(?:imum)?|or more|more than|over|above|no less)\b", low) and any(x <= v <= 2 * x for x in near) or re.search(r"\b(?:at most|max(?:imum)?|or less|less than|under|below|no more|up to|within)\b", low) and any(x / 2 <= v <= x for x in near):
         return "doubt", says + ", a limit that it keeps"
-    if re.search(r"\b(?:bolts?|screws?|studs?|nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= 1.2 * x for x in near):          # MY CHOICE: the play round a thing of that size
+    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
         return "doubt", says + ", so this is that size with some play"
+    if any(t["k"] == "L" and 0 < abs(v - x) <= 0.12 * x for t in mine for x in t["vals"]):          # a length of the quote, not quite: a slip, whatever standard the quote names as well. MY CHOICE
+        return "error", says
+    if any(t["k"] in "UNB" or t["k"] == "S" and 0.7 * float(t["v"][1:]) <= v <= 2.5 * float(t["v"][1:]) for t in mine):          # from a tapping drill to a head or washer. MY CHOICE
+        return "doubt", f"{', '.join(t['raw'] for t in mine if t['k'] in 'SUNB')}: taken as what that standard size means"
     if re.search(r"#\s?\d|\b(?:ga|gauge|no\.?|number|schedule|dn|nps|iso|din|ansi|type|size|lumber|timber|extrusion|profile)\b", low) or any(t.get("code") for t in mine):
         return "doubt", says + ", a name whose size a standard gives"
-    few = near[:8]
+    few = [x for t in mine if t["k"] in "LC" for x in t["vals"]][:8]
     if any(_close(v, y) for x in few for y in (x / 2, 2 * x)) or any(_close(v, y) for a, b in itertools.permutations(few, 2) for y in (a + b, a - b, a * b, a / b if b else 0) if y > 0):
         return "doubt", says + ", from which it follows by arithmetic"
     return "error", says

@@ -81,7 +81,7 @@ def _fact(f, n, text, q):
             continue
         else:
             how, says = S.fair(v, out["quote"], at, q) if at or k != "count" else ("doubt", says)
-        if how == "error":
+        if how == "error" or k.endswith(("_min", "_max")) and "a limit that it keeps" in says:          # the fact is the limit itself
             raise BadJob(f"{key}.{k} is {v:g}, but the quote {out['quote']!r} {'says ' + says if at else 'is not in the request and neither is the number'}; correct one of them, or add a why that names the standard it comes from")
         if how:
             odd.append(f"{key}.{k} is {v:g} and its quote {out['quote']!r} says {says}")

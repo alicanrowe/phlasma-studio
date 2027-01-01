@@ -276,3 +276,13 @@ def test_the_tool_checks_answers_and_retries(tmp_path):
     assert len([1 for s in sent if "list the facts" in s]) == 1          # the facts were fine, so they are not read again
     n = []
     assert request_llm.read(T, "any", call=lambda b, m: n.append(1) or "no")["refused"] and len(n) == 6          # three tries of two readings, then it gives up
+
+
+def test_wrong_numbers_are_still_caught():
+    """the other side of letting honest answers pass: every stated number of the worked examples, changed, is refused"""
+    for text, spec in L.EXAMPLES:
+        for n, d in spec.get("dims", {}).items():
+            if "value" in d and d.get("quote") and not d.get("why"):
+                for f in (1.1, 1 / 25.4, 7.3):
+                    r = ac(lambda s: s["dims"][n].update(value=d["value"] * f), text, spec)
+                    assert any(n in x for x in r["feedback"]), (text, n, f)
