@@ -11,7 +11,8 @@ are returned failed with a margin that follows the worst geometry margin, so tha
 HOW INTERFACES BECOME SUPPORTS AND LOADS
   bolt pattern, fixed   Each screw clamps a washer-sized ring of the contact face: outside diameter ISO 7089 (2 d where the table stops), inside the hole. The ring is held by springs in all three
                         directions whose total stiffness is the clamped members' of Shigley eq. 8-20 (30 degree frusta, as in lifecycle.bolted_joint), grip = twice the local thickness: the part and an
-                        equal wall of the same material. Outside the rings the wall is assumed to give NO help (no contact), which makes the part look softer and more stressed than it is.
+                        equal wall of the same material. The springs (and a load's traction) fall to nothing at the washer's rim as 1 - (r / R)^2, MY CHOICE: a clamp's pressure does fade outwards, and a
+                        step there would be a singularity of its own. Outside the rings the wall is assumed to give NO help (no contact), which makes the part look softer and more stressed than it is.
   bolt pattern, loaded  The force and its moment about the pattern's centre act on the same rings as one linear traction field with exactly that resultant.
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
@@ -27,7 +28,7 @@ STRESS NEAR AN IDEALISED SUPPORT. The FEA number there depends on the idealisati
   a fixed bore or boss  within 10 % of its diameter of the wall               -> covered by "bearing" (force / (d L))
   a sharp inside corner within CORNER of the local wall, 0.5 to 2 mm          -> NOT covered by a hand row. An elastic sharp corner has no finite stress; for a ductile metal under a steady load it
                         yields locally and sheds the peak. For brittle or repeatedly loaded parts it matters: give the corner a radius. `detail` counts these edges.
-The zone sizes are MY CHOICE. The strength row is factor = strength / highest node-averaged von Mises outside the zones.
+The zone sizes are MY CHOICE. The strength row is factor = strength / highest node-averaged von Mises outside the zones, their borders included.
 
 Measured against closed forms (tests/request/test_judge.py prints and pins them); errors of this idealisation, 1 Jan 2027, in docs of that test."""
 import math
@@ -44,7 +45,7 @@ from .measure import Measured, basis, normal
 LABEL = "simulation only, nothing built"
 TOL = 0.05                # mm: how far a measured size or position may be from a stated one. MY CHOICE: half of the +-0.1 mm a general machine shop holds, so a nominal model always passes and a wrong one never does
 SKIP_BELOW = 0.8          # geometry margin under which the FEA is skipped. MY CHOICE
-TETS = {"coarse": (1500,), "final": (3000, 9000)}           # target tets. MY CHOICE: coarse for speed
+MESH = {"coarse": ((1300, 1.0, None),), "final": ((3000, 1.5, 0.35), (7000, 2.3, 0.22))}      # (target tets, Netgen curvature safety, element size at a washer's rim over its radius). MY CHOICE: coarse for speed
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
@@ -504,8 +505,10 @@ class _Parts:
         n = w["n"]
         plane = float(w["at"] @ n)
         R = washer_d(w, h["d"]) / 2
-        r = self.f.flat(n, plane, lambda x: np.linalg.norm(np.cross(x - h["at"], n), axis=1) <= R, tol=TOL)
-        return r, R
+        r = self.f.flat(n, plane, lambda x: np.linalg.norm(np.cross(x - h["at"], n), axis=1) < R, tol=TOL)
+        if not len(r.w):
+            raise ValueError(f"{w['id']}: no flat face under a washer")
+        return r.taper(lambda x: 1.0 - (np.linalg.norm(np.cross(x - h["at"], n), axis=1) / R) ** 2), R
 
     def whole(self, iid, pull=None):
         """the one region that takes a force or a moment (bolt rings together, pad outline, round wall, slot ring, cavity floor)"""
@@ -515,8 +518,7 @@ class _Parts:
         u, v = basis(n)
         k = w["kind"]
         if k == "bolt_pattern":
-            Rs = [(h, washer_d(w, h["d"]) / 2) for h in got]
-            return f.flat(n, float(w["at"] @ n), lambda x: np.any([np.linalg.norm(np.cross(x - h["at"], n), axis=1) <= R for h, R in Rs], axis=0), tol=TOL)
+            return _join([self.ring(w, h)[0] for h in got])
         if k == "pad":
             sh = _pad_shape(w)
             sh = got["outline"] if sh is None else sh
@@ -572,7 +574,7 @@ class _Parts:
 def _join(rs):
     a = rs[0]
     for b in rs[1:]:
-        for k in ("x", "n", "w", "nodes", "N"):
+        for k in ("x", "n", "w", "nodes", "N", "s"):
             setattr(a, k, np.concatenate([getattr(a, k), getattr(b, k)]))
     a.area = float(a.w.sum())
     return a
@@ -603,11 +605,20 @@ def _zones(M, W, found, fixed, loads, tw):
 
 
 def _fea(src, M, W, found, mat, cases, fixed, target):
-    from ..cad.solid_fea import mesh_geometry
     from . import fem as F
     t0 = time.time()
-    h = F.mesh_size(M.volume, M.area, target)
-    f = F.Fem(mesh_geometry(src, h, grading=0.35))
+    h = F.mesh_size(M.volume, M.area, target[0])
+    near = []
+    if target[2]:
+        for iid in {*fixed, *(l["on"] for ls in cases.values() for l in ls)}:
+            w = W[iid]
+            if w["kind"] == "bolt_pattern":
+                u, v = basis(w["n"])
+                for hl in found[iid]:
+                    Rw = washer_d(w, hl["d"]) / 2
+                    c = hl["at"] + w["n"] * (w["at"] @ w["n"] - hl["at"] @ w["n"])
+                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v), target[2] * Rw) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
+    f = F.Fem(F.mesh_part(src, h, target[1], near=near))
     t1 = time.time()
     R = _Parts(f, M, W, found)
     for iid in fixed:
@@ -615,8 +626,6 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
         if w["kind"] == "bolt_pattern":
             for i, hl in enumerate(found[iid]):
                 r, Rw = R.ring(w, hl)
-                if not len(r.w):
-                    raise ValueError(f"{iid}: no flat face under the washer of hole {i + 1}")
                 f.support(r, _member_k(mat["E"], hl["d"], 2 * Rw, hl["length"]) / r.area, (iid, i))
         else:
             r = R.whole(iid)
@@ -626,20 +635,33 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
     vecs = [sum(R.load(L) for L in ls) for ls in cases.values()]
     U = f.solve(mat["E"], mat["nu"], vecs)
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
-    out = np.zeros(f.nv, bool)
-    for z in Z:
-        out |= z(f.p)
+    inz = lambda p: np.any([z(p) for z in Z], axis=0) if Z else np.zeros(len(p), bool)
+    out = inz(f.p)
+    ea, eb = f.mesh.edges                                # edges that leave a zone: the stress where they cross its border counts too, so the answer does not hang on where nodes fall
+    cross = out[ea] != out[eb]
+    ei, eo = np.where(out[ea], ea, eb)[cross], np.where(out[ea], eb, ea)[cross]
+    lo, hi = np.zeros(len(ei)), np.ones(len(ei))         # bisect for the border, 0 = inside end
+    for _ in range(12):
+        m = (lo + hi) / 2
+        q = inz(f.p[ei] + m[:, None] * (f.p[eo] - f.p[ei]))
+        lo, hi = np.where(q, m, lo), np.where(q, hi, m)
     res = {}
     for name, u, ap in zip(cases, U, f.applied):
         vm, raw = f.von_mises(u)
         keep = np.where(out, 0.0, vm)
         i, d = int(keep.argmax()), np.linalg.norm(u, axis=1)
+        peak, where = float(keep[i]), f.p[i]
+        if len(ei):
+            b = vm[ei] + hi * (vm[eo] - vm[ei])
+            j = int(b.argmax())
+            if b[j] > peak:
+                peak, where = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]])
         rc = f.reactions(u)
-        res[name] = {"von_mises_mpa": float(keep[i]), "at": f.p[i].tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
+        res[name] = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
                      "deflection_mm": float(d.max()), "deflection_at": f.X[int(d.argmax())].tolist(), "reactions": rc, "applied_n": ap.tolist(),
                      "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
     sec = {n: _section_props(r) for r, _, n in f.springs if W[n[0]]["kind"] == "pad"}
-    return res, {"tets": len(f.conn), "unknowns": 3 * f.nn, "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "sharp_inside_edges": nsharp,
+    return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "sharp_inside_edges": nsharp,
                  "nodes_left_out": int(out.sum())}, sec
 
 
@@ -762,7 +784,7 @@ def judge(spec, cand, params=None, level="coarse"):
 
 def judge_solid(solid, spec, cand, P, level="coarse"):
     """judge a solid that is already built; `cand` needs only "interfaces" (and "design" for a rib asked without a thickness)"""
-    if level not in TETS:
+    if level not in MESH:
         raise ValueError("level is coarse or final")
     t0 = time.time()
     tmp = None
@@ -846,7 +868,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
 
 def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail):
     runs = []
-    for target in TETS[level]:
+    for target in MESH[level]:
         res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target)
         runs.append((res, info, sec))
     res, info, sec = runs[-1]
