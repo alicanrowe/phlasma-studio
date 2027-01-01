@@ -2,19 +2,19 @@
 import { api } from './api.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
-const W = 480, H = 360, STORE = 'phlasma-pictures-3', mem = new Map(), want = new Map(), line = [];
+const W = 480, H = 360, STORE = 'phlasma-pictures-3', mem = new Map(), want = new Map(), has = new Map(), line = [];
 let cam, box, busy = false, rest, off = false;
 const key = (id) => `/picture/${id}`;
 
 let shelf = true; // false once the server has said it can't keep pictures
 const thumb = (id) => `/api/runs/${encodeURIComponent(id)}/thumb`;
-async function kept(id) {
+async function kept(id, has) {
   try { const r = await (await caches.open(STORE)).match(key(id)); if (r) return URL.createObjectURL(await r.blob()); } catch { /* no cache here */ }
-  if (shelf) try { const r = await fetch(thumb(id)); if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) return URL.createObjectURL(await r.blob()); } catch { /* taken again */ }
+  if (shelf && has) try { const r = await fetch(thumb(id)); if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) return URL.createObjectURL(await r.blob()); } catch { /* taken again */ }
   return null;
 }
 async function keep(id, blob) {
-  if (shelf) try { const r = await fetch(thumb(id), { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob }); if (r.ok) return; if ([404, 405, 501].includes(r.status)) shelf = false; } catch { /* kept in the browser */ }
+  if (shelf) try { const image = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); }), r = await fetch(thumb(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) }); if (r.ok) return; if ([404, 405, 501].includes(r.status)) shelf = false; } catch { /* kept in the browser */ }
   try { await (await caches.open(STORE)).put(key(id), new Response(blob)); } catch { /* only kept until the page closes */ }
 }
 
@@ -31,12 +31,12 @@ async function take(id) {
 async function pump() {
   if (busy || !line.length) return; busy = true; clearTimeout(rest);
   const id = line.shift();
-  try { let u = await kept(id); if (!u) { await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 900 }) : setTimeout(r, 60))); const b = await take(id); if (b) { keep(id, b); u = URL.createObjectURL(b); } } mem.set(id, u); want.get(id)?.forEach((f) => f(u)); } catch { if (!cam) off = true; want.get(id)?.forEach((f) => f(null)); }
+  try { let u = await kept(id, has.get(id)); if (!u) { await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 900 }) : setTimeout(r, 60))); const b = await take(id); if (b) { keep(id, b); u = URL.createObjectURL(b); } } mem.set(id, u); want.get(id)?.forEach((f) => f(u)); } catch { if (!cam) off = true; want.get(id)?.forEach((f) => f(null)); }
   want.delete(id); busy = false;
   if (line.length) pump(); else rest = setTimeout(() => { if (cam) { cam.clear(); cam.r.dispose(); cam.r.forceContextLoss?.(); box.remove(); cam = null; } }, 5000);
 }
-/** calls back with a picture's address, or null when there is none to take */
-export function picture(id, done) {
+/** calls back with a picture's address, or null when there is none to take. saved: the server has one already */
+export function picture(id, done, saved = false) {
   if (mem.has(id)) return done(mem.get(id)); if (off || !webglWorks()) return done(null);
-  if (want.has(id)) { want.get(id).push(done); return; } want.set(id, [done]); line.push(id); pump();
+  if (want.has(id)) { want.get(id).push(done); return; } want.set(id, [done]); has.set(id, saved); line.push(id); pump();
 }

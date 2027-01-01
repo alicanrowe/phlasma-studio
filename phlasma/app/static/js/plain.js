@@ -98,13 +98,14 @@ export const typeset = (x) => String(x || '').replace(/\b(sigma|tau|alpha|mu|nu|
 const ADDRESS = /https?:\/\/[^\s),;]+/g;
 /** -> {lines: [text], link}: how a check was worked out, without the notes its makers left themselves */
 export function working(c) {
+  if (c.sources) return { lines: [c.method, c.assumes].filter(Boolean).flatMap((x) => typeset(regroup(x)).split('\n')).map((x) => x.trim()).filter(Boolean), sources: c.sources };
   const link = ((c.source_url && [c.source_url]) || String(`${c.method || ''} ${c.source || ''}`).match(ADDRESS) || [])[0], given = String(c.assumes || '');
   let how = String(c.method || '').replace(/;\s*material data:[\s\S]*$/, '').replace(ADDRESS, '').replace(/,?\s*(?:as printed in|not in that sheet’?'?s search excerpt|as quoted|table not read|as summarised in a study guide)\b/g, '').replace(/\s+\(\s*\)/g, '').replace(/^(?:[A-Za-z_0-9.]+ )(?=\* )/, (x) => x);
   const code = /^([\s\S]*?): (?=[a-z])/.exec(how); // "formula: what it says" reads better the other way round
   if (code && /[*/]/.test(code[1])) how = `${how.slice(code[0].length)}\n${code[1]}`;
   const take = given.replace(/^inputs are the manifest's$/, '').replace(/; taken by default because the manifest does not give it: [\s\S]*$/, '').replace(/are the manifest's/g, 'are as entered').replace(/the manifest's/g, 'as entered').replace(/in the manifest/g, 'as entered').replace(/\bmanifest\b/g, 'design').replace(/^the geometry.*$/i, '').trim();
   const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1), end = (x) => (/[.!?]$/.test(x) ? x : `${x}.`);
-  return { lines: [...how.split('\n').map((x) => typeset(x).trim()).filter(Boolean).map((x, n) => (n || /^[a-zA-Zσττ]\w? ?=/.test(x) ? x : end(cap(x)))), take ? end(`Taken as given: ${typeset(take)}`) : ''].filter(Boolean), source: String(c.source || '').replace(ADDRESS, '').trim(), link };
+  return { lines: [...how.split('\n').map((x) => typeset(x).trim()).filter(Boolean).map((x, n) => (n || /^[a-zA-Zσττ]\w? ?=/.test(x) ? x : end(cap(x)))), take ? end(`Taken as given: ${typeset(take)}`) : ''].filter(Boolean), source: String(c.source || '').replace(ADDRESS, '').trim(), link, sources: c.source ? [{ title: String(c.source).replace(ADDRESS, '').trim(), url: link }] : [] };
 }
 
 /** what the sealed record says it leaves out, in plain words */

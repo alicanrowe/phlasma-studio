@@ -19,7 +19,7 @@ const T = {
 
 /** what a quantity says when 0 means it isn't there */
 const OFF = { process_force_n: 'no opposing force', resolution_mm: 'any size', min_id_mm: 'nothing', torque_nm: 'nothing', min_key_length_mm: 'of any length', flare_mm: 'nothing' };
-export const offWord = (i, v) => (i.key === 'load_position' && v === 0.5 ? 'halfway' : v === 0 && (i.zero || i.key === 'flare_mm') ? OFF[i.key] || i.zero : '');
+export const offWord = (i, v) => (v === 0 && i.zero_say ? i.zero_say : i.key === 'load_position' && v === 0.5 ? 'halfway' : v === 0 && (i.zero || i.key === 'flare_mm') ? OFF[i.key] || i.zero : '');
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 

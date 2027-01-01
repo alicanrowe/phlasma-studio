@@ -173,9 +173,9 @@ async function told() {
   if (!p.edit && p.verb && !p.refused) { no('That reads as a different part. ', h('button', { type: 'button', class: 'link', text: 'Make it as a new one', onclick: () => { tellIn.value = ''; tellSay.replaceChildren(); go('/'); home.use(text); } })); return; }
   const list = (l) => l.map((x) => `“${String(x).replace(/^["“']|["”']$/g, '')}”`).join(' or '), lost = p.unread?.length ? `I didn’t understand ${list(p.unread)}` : '';
   const out = Object.entries(p.set || {}).map(([k, x]) => [v.inputs.find((q) => q.key === k), x]).find(([i, x]) => i && typeof x === 'number' && (x < i.min || x > i.max)), ask = out ? judge(out[0], exact(shown(out[0], out[1]))).msg : p.missing?.[0]?.question;
-  if (p.refused || !p.edit || ask || !Object.keys(p.set || {}).length) { no(regroup(ask || p.refused || (lost && `${lost}. Nothing was changed.`) || 'I don’t see a change to this part in that. Name a size and its new value.')); return; }
+  if (p.refused || !p.edit || ask || !Object.keys(p.set || {}).length) { no(regroup(ask || p.refused || regroup(p.unread_say) || (lost && `${lost}. Nothing was changed.`) || 'I don’t see a change to this part in that. Name a size and its new value.')); return; }
   for (const [k, x] of Object.entries(p.set)) { const i = v.inputs.find((q) => q.key === k); if (i) sentence.draft(k, x ?? i.default); else pin(k, Array.isArray(x) ? x[0] : x); }
-  tellIn.value = ''; tellIn.removeAttribute('aria-invalid'); ready(); tellSay.textContent = lost ? `${regroup(p.understood)} ${lost}, so that part was left out.` : regroup(p.note || ''); say(`${regroup(p.understood)} Press Enter again to solve.`);
+  tellIn.value = ''; tellIn.removeAttribute('aria-invalid'); ready(); tellSay.textContent = [regroup(p.understood), ...(p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => regroup(`${a.why.charAt(0).toUpperCase()}${a.why.slice(1).replace(/\.$/, '')}.`)), regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : '')].filter((x, n) => x && (n || lost || p.assumed?.length)).join(' '); say(`${regroup(p.understood)} Press Enter again to solve.`);
 }
 
 // ---- solving
@@ -379,16 +379,16 @@ function roomier(v, c) {
 function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run; const broken = ['failed', 'refused', 'error'].includes(v.status);
   const kids = [h('h2', { class: `verdict ${v.status}` }, broken ? mark('fail') : v.status === 'verified' ? mark('pass') : null, headline(v))], top = tightest(v);
-  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.03, more = thin && roomier(v, top.c);
+  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.03, easy = v.closest?.more, more = thin && (easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
   if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Get the report' }));
-  else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v), text: 'Get the files' }));
+  else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: v.files_say || 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = fam.findIndex((r) => r.id === v.id);
   if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, v.id) }, `Version ${at + 1} of ${fam.length}`));
-  if (report) acts.push(h('button', { type: 'button', class: 'link', onclick: () => files.open(v), text: 'Files' }));
+  if (report) acts.push(h('button', { type: 'button', class: 'link', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: 'Files' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
   panel.replaceChildren(...kids);
   const ch = changes(prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
@@ -397,7 +397,7 @@ function finished(s) {
   const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? `Materials: ${[...mats.keys()].join(', ')}` : [...mats].map(([m, names]) => (mats.size === 1 ? `Made of ${m}` : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
   about.replaceChildren(...[v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: own })) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null, h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Made'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
-    v.record?.limits?.length ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), h('ul', { class: 'notes' }, v.record.limits.map((x) => h('li', { text: uncovered(x) })))) : null].filter(Boolean));
+    (v.uncovered || v.record?.limits)?.length ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), h('ul', { class: 'notes' }, (v.uncovered || v.record.limits).map((x) => h('li', { text: uncovered(x) })))) : null].filter(Boolean));
 }
 
 /** only what differs, older on the left */
@@ -421,11 +421,12 @@ function fixList(v, f) {
   const box = h('section', { class: 'fixes', 'aria-label': 'Ways to fix it' }); const name = (k) => v.inputs.find((i) => i.key === k);
   if (!f) { box.append(h('p', { class: 'dim-text', text: 'Change a value in the sentence and it will be worked out again.' })); return box; }
   const searching = f.state !== 'done', sure = (f.fixes || []).every((x) => x.result === 'verified');
-  box.append(h('h3', { text: f.fixes?.length ? (sure ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : f.fixes.length === 1 ? 'This should fix it' : 'Any one of these should fix it') : searching ? 'Looking for a change that fixes it' : 'No single change was found that fixes it' }));
-  const tried = (x) => (x.result === 'verified' ? 'Every check passes' : 'It can be built. Its checks run when you apply it.'), mixed = new Set((f.fixes || []).map(tried)).size > 1;
+  box.append(h('h3', { text: f.fixes?.length && f.title ? f.title : f.fixes?.length ? (sure ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : f.fixes.length === 1 ? 'This should fix it' : 'Any one of these should fix it') : searching ? 'Looking for a change that fixes it' : 'No single change was found that fixes it' }));
+  const tried = (x) => (x.says ? regroup(x.says) : x.result === 'verified' ? 'Every check passes' : 'It can be built. Its checks run when you apply it.'), mixed = new Set((f.fixes || []).map(tried)).size > 1;
   if (f.fixes?.length && !mixed) box.append(h('p', { class: 'dim-text', text: f.fixes[0].result === 'verified' ? 'Each was tried, and every check passes.' : 'It can be built this way. Its checks run when you apply it.' }));
   if (f.fixes?.length) { const li = f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => run(x.set) }, h('span', { class: 'fix-say', text: (x.text && regroup(x.text).replace(/\bPHLASMA\b/g, 'Phlasma')) || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), mixed ? h('span', { class: 'fix-how', text: tried(x) }) : null, h('span', { class: 'fix-go', text: 'Apply' })))); box.append(h('ul', {}, li.slice(0, 3))); if (li.length > 3) box.append(h('details', { class: 'working' }, h('summary', { text: li.length === 4 ? 'One other way' : `${li.length - 3} other ways` }), h('ul', {}, li.slice(3)))); }
   if (searching) box.append(h('p', { class: 'dim-text looking', text: 'Trying one change at a time…' })); else if (!f.fixes?.length) box.append(h('p', { class: 'dim-text', text: 'Try changing two values at once, or ask for less.' }));
+  if (f.note) box.append(h('p', { class: 'dim-text', text: regroup(f.note) }));
   return box;
 }
 
