@@ -87,12 +87,12 @@ def nofiles(monkeypatch):
     monkeypatch.setattr(files, "write_all", lambda *a, **k: ({"step": "x.step"}, {"rows": [], "record_ok": True, "record_why": ""}))
 
 
-def brute():
+def brute(k=1.0):
     ok = []
     for i in range(37):
         for j in range(61):
             t, w = 2 + i / 2, 30 + j / 2
-            rows, m = _rows(spec(), t, w)
+            rows, m = _rows(spec(), t, w, k)
             if all(r["ok"] for r in rows):
                 ok.append(m)
     return min(ok)
@@ -116,7 +116,7 @@ def test_a_laser_part_gets_a_stock_thickness(tmp_path, nofiles):
 def test_final_judge_harsher_than_coarse_raises_the_need(tmp_path, nofiles):
     d = go(tmp_path, j=judge_final_is_worse)
     assert d["status"] == "verified" and all(r["ok"] for r in d["rows"])
-    assert d["judge_calls"]["final"] >= 2
+    assert d["judge_calls"]["final"] >= 2 and d["mass_g"] <= 1.06 * brute(1.3)
 
 
 def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):

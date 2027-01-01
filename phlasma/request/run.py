@@ -32,6 +32,7 @@ GIVE_UP = 2.0            # a topology whose first passing designs weigh this man
 GLOBAL_PART = 0.4        # of a topology's budget for optimize2, the rest for the pattern search
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
+RETRY_BUDGET = 14        # coarse judge calls after a design failed the final judge
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
 CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
@@ -526,8 +527,8 @@ def finalists(tops, judge, log, tries=FINAL_TRIES):
             c = coarse.get(r["name"])
             if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
                 t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), 1.02 * c["margin"] / r["margin"])
-        if t.space and t.seen:                                    # a short search with the raised need, from the best design known
-            t.pattern(len(t.seen) + 8)
+        if t.space and "error" not in fin:                        # a short search with the raised need, from the design that just failed: the nearest design that holds is a little heavier
+            t.pattern(len(t.seen) + RETRY_BUDGET, start=rec)
         push(t)
     return None, None, fails
 
@@ -615,7 +616,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
             vals = [w["value"] for w in r["rows"] if w["name"] in bad]
             s2 = copy.deepcopy(spec)
             up = key.startswith("max")
-            s2["limits"][key] = _round_up((max(vals) * 1.03) if up else (min(vals) * 0.97), up)      # 3 % room for the final judge's finer mesh
+            s2["limits"][key] = _round_up(max(vals) * (1.0 if key == "max_mass_g" else 1.03) if up else min(vals) * 0.97, up)      # 3 % room for the finer mesh of the final judge; a mass needs none
             fin = judge(s2, t.cand, r["params"], "final")
             if "error" not in fin and all(w["ok"] for w in fin["rows"]):
                 out.append({"change": key, "from": spec["limits"][key], "to": s2["limits"][key], "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"],
@@ -804,6 +805,12 @@ def make(job, out, log, **opts):
             doc["judge_calls"] = judge.calls
             judge.close()
     doc["seconds"] = round(time.time() - t0, 1)
+    try:
+        import resource
+        use = [resource.getrusage(w) for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
+        doc["cpu_seconds"] = round(sum(u.ru_utime + u.ru_stime for u in use), 1)      # of this process so far; on a shared machine the clock time says little
+    except ImportError:                                           # no such module on Windows
+        pass
     doc["verified"] = doc["status"] == "verified"                 # the flag the generator contract reads
     from .report import write_report
     doc["files"]["report"] = write_report(doc, os.path.join(out, "report.md"))
@@ -839,7 +846,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
             else:
                 d["reason"] += ". No single change tried (a stated limit, a larger envelope, a stronger material) gave a design that passes"
         doc.update(status="failed", reason=d["reason"], diagnosis=d, candidates=summaries(tops, None))
-        b = d.get("params") and next((r for t in tops if t.cand["id"] == d["candidate"] for r in t.seen.values() if r["params"] == d["params"]), None)
+        b = None if d.get("params") is None else next((r for t in tops if t.cand["id"] == d["candidate"] for r in t.seen.values() if r["params"] == d["params"]), None)
         doc["rows"] = b["rows"] if b else []
         doc["rows_are"] = "the closest design tried; it does NOT meet the request and no part files were written"
         return
