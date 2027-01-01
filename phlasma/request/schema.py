@@ -26,10 +26,10 @@ PROCESSES = ("cnc", "laser", "sheet", "fdm")
 ROLES = ("fixed", "load", "mate", "free")
 NORMALS = ("+x", "-x", "+y", "-y", "+z", "-z")
 KINDS = {          # kind -> its extra keys with defaults
-    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False},
+    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False, "backed": None},
     "bore": {"d_mm": None, "fit": "plain", "min_length_mm": None},
     "boss": {"d_mm": None, "length_mm": None},
-    "pad": {"w_mm": None, "h_mm": None, "d_mm": None},
+    "pad": {"w_mm": None, "h_mm": None, "d_mm": None, "backed": None},
     "slot": {"w_mm": None, "l_mm": None, "along": "u"},
     "cavity": {"w_mm": None, "l_mm": None, "depth_mm": None, "d_mm": None},
     "region": {"min": None, "max": None, "restraint": None},
@@ -112,12 +112,25 @@ def _vec(v, key, null=False):
     return [_num(c, f"{key}[{i}]", null=null) for i, c in enumerate(v)]
 
 
+# what the words say about the surface behind a held face: on posts, bolts or rails or over a gap; else a surface it lies on
+STANDS = re.compile(r"\b(?:(?:sits?|sitting|stands?|standing|rests?|resting|supported|held up|raised|perched) (?:up )?(?:on|by|off|over|between) (?:\S+ ){0,4}?(?:bolts?|screws?|studs?|posts?|rails?|stand-?offs?|spacers?|feet|legs?|pillars?|columns?|blocks?|beams?|joists?|pins?|tubes?|pipes?)"
+                    r"|stand-?offs?|spans?|spanning|bridg(?:e|es|ing)|(?:over|across) (?:a|the) (?:gap|hole|opening|pit|void)|between two|stands? (?:clear )?off|off the (?:wall|floor|bench|deck|ground))\b", re.I)
+SURFACE = re.compile(r"\b(?:flat (?:on|against|to)|flush|against|walls?|floors?|bench(?:es|top)?|ceilings?|table(?:top)?|desk|worktop|counter(?:top)?|ground|concrete|masonry|brick\w*|deck|drywall|plasterboard|(?:machine|mounting|motor|gearbox|engine|cast) (?:face|bed|block|base|table)|"
+                     r"surface|panel|door|cabinet|cupboard|bulkhead|fence|hull|chassis|slab)\b", re.I)
+
+
+def backed(text):
+    """True, False or None (the words do not say) for a face screwed down, from the words alone. Anything that hints at a gap wins: a wrong True puts ground behind a part that has none"""
+    return False if STANDS.search(text) else True if re.search(r"\bflat (?:on|against|to)\b|\bflush (?:on|against|to|with)\b|\b(?:on|to|onto|into|in|against|from|under) (?:(?:a|an|the|my|our|its|solid|brick|concrete|stud|wooden|garage|workshop|shop|machine) ){1,3}(?:walls?|floors?|bench|ceilings?|"
+                                                                     r"worktop|desk|table|ground|slab|machine (?:bed|face|table))\b|\b(?:wall|floor|ceiling|bench)[- ]mount\w*", text, re.I) else None
+
+
 def _interface(raw, n):
     key = f"interfaces[{n}]"
     if not isinstance(raw, dict):
         raise BadJob(f"{key} must be an object, got {raw!r}")
     kind = _pick(raw.get("kind"), tuple(KINDS), key + ".kind")
-    _keys(raw, ("id", "role", "kind", "normal", "at", "quote", "why", *KINDS[kind]), key)
+    _keys(raw, ("id", "role", "kind", "normal", "at", "quote", "why", "backed", *KINDS[kind]), key)
     f = {"id": raw.get("id") or f"i{n}", "role": _pick(raw.get("role", "free"), ROLES, key + ".role"), "kind": kind, "normal": _pick(raw.get("normal"), NORMALS, key + ".normal"),
          "at": _vec(raw.get("at") or [None] * 3, key + ".at", null=True)}
     if not isinstance(f["id"], str):
@@ -133,6 +146,10 @@ def _interface(raw, n):
             raise BadJob(f"{key}.restraint is only for an interface with role fixed")
         if f["role"] == "fixed" and not f["restraint"]:
             f["restraint"] = "clamped"
+    if raw.get("backed") is not None and not isinstance(raw["backed"], bool):
+        raise BadJob(f"{key}.backed must be true, false or null, got {raw['backed']!r}")
+    if "backed" in f and f["role"] != "fixed":          # only what holds the part can lie behind it
+        f["backed"] = None
     if kind == "bolt_pattern":          # a line along u has no spacing along v
         f.update({k: None for k in ("dx", "dy") if f[k] == 0 and not isinstance(f[k], bool)})
     for k in f:

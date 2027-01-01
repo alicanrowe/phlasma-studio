@@ -36,7 +36,7 @@ def _obj(req=(), **props):
 def json_schema():
     """JSON Schema of a spec, for servers that constrain output. schema.validate() is what decides"""
     special = {"screw": {"type": ["string", "null"]}, "hole": {"enum": list(S.HOLES)}, "count": {"type": "integer"}, "layout": {"enum": [*S.LAYOUTS, None]}, "fit": {"enum": list(S.FITS)}, "along": {"enum": ["u", "v"]},
-               "points": {"type": ["array", "null"], "items": {"type": "array", "items": _N}}, "countersunk": {"type": "boolean"}, "counterbored": {"type": "boolean"}, "min": _V3, "max": _V3, "restraint": {"enum": [*S.RESTRAINTS, None]}}
+               "points": {"type": ["array", "null"], "items": {"type": "array", "items": _N}}, "backed": {"type": ["boolean", "null"]}, "countersunk": {"type": "boolean"}, "counterbored": {"type": "boolean"}, "min": _V3, "max": _V3, "restraint": {"enum": [*S.RESTRAINTS, None]}}
     words = {"type": "string"}
     faces = [_obj(("id", "role", "kind", "normal"), id=words, role={"enum": list(S.ROLES)}, kind={"const": kind}, normal={"enum": list(S.NORMALS)}, at=_V3, quote=words, why=words, **{k: special.get(k, _N) for k in keys}) for kind, keys in S.KINDS.items()]
     item, size = {"key": words, "why": words}, _obj(eq=_N, max=_N, min=_N)
@@ -60,7 +60,7 @@ _E = lambda e: {"expr": e}
 EXAMPLES = [
     ("Aluminium L bracket: two M6 screws 50 mm apart into the wall, carries 8 kg 90 mm out from the wall, 60 mm wide, sags no more than 0.3 mm.",
      {"schema": S.SCHEMA, "name": "l-bracket", "material": "6061_T6", "process": None,
-      "interfaces": [{"id": "mount", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M6", "hole": "clearance", "count": 2, "layout": "line", "dx": 50, "quote": "two M6 screws 50 mm apart"},
+      "interfaces": [{"id": "mount", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M6", "hole": "clearance", "count": 2, "layout": "line", "dx": 50, "backed": True, "quote": "two M6 screws 50 mm apart into the wall"},
                      {"id": "load", "role": "load", "kind": "pad", "normal": "+z", "at": [90, 0, None], "quote": "90 mm out from the wall"}],
       "loads": [{"on": "load", "force_n": [0, 0, -78.4532], "quote": "carries 8 kg"}], "size_mm": {"y": {"eq": 60}}, "limits": {"max_deflection_mm": 0.3},
       "derived": [{"key": "loads.0.force_n", "value": -78.4532, "expr": "-8*9.80665", "why": "weight of 8 kg"}],
@@ -91,7 +91,7 @@ EXAMPLES = [
       "dims": {"w": _Q(30, "30 mm wide"), "d": _Q(9, "two 9 mm holes"), "L": _Q(200, "200 mm apart"), "t": {"free": [3, 15], "why": "thickness not given; the load decides"}},
       "solid": [{"id": "strap", "type": "hull_prism", "normal": "z", "circles": [[0, 0, "w"], ["L", 0, "w"]], "from": 0, "depth": "t", "quote": "30 mm wide with rounded ends"},
                 {"id": "h1", "type": "hole_at", "at": [0, 0, "t"], "axis": "-z", "d": "d", "through": True, "quote": "two 9 mm holes 200 mm apart"}, {"id": "h2", "type": "hole_at", "at": ["L", 0, "t"], "axis": "-z", "d": "d", "through": True, "quote": "two 9 mm holes 200 mm apart"}],
-      "interfaces": [{"id": "held", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "hole": "plain", "d_mm": "d", "count": 1, "quote": "One end is bolted down"},
+      "interfaces": [{"id": "held", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "hole": "plain", "d_mm": "d", "count": 1, "backed": None, "quote": "One end is bolted down"},
                      {"id": "pushed", "role": "load", "kind": "bore", "normal": "+z", "at": ["L", 0, "t"], "d_mm": "d", "quote": "the other gets pushed"}],
       "loads": [{"on": "pushed", "force_n": [0, 200, 0], "quote": "pushed edgeways with 200 N"}], "limits": {"min_safety_factor": 2}, "assumed": [{"key": "material", "value": "A36", "why": "mild steel without a grade"}]}),
     ("Flat PETG arm, 120 mm long and 20 mm wide, clamped over its first 25 mm, with a small tray load of 600 g resting on the last 30 mm",
@@ -159,13 +159,15 @@ Edges:
   fillet, chamfer   r, edges: "vertical" (parallel to z), "all", {{"parallel": "x", "of": id}}, or {{"between": [id, id]}} (where two elements meet). "optional": true for cosmetic ones. Put fillets BEFORE the holes unless the holes are meant
 "skip_if": expression: the element is left out when it is 0 or less. "allow_overlap": true on an add that may lie inside what is there.
 The first element adds. Every add must touch the body and add something; every cut must remove something, and should overshoot by 1 mm at open faces (start at -1, length t + 2). The result is ONE body. Words like rib, lip, notch, keyway are boxes or prisms; a keyway in a bore is a box cut from the centre.
-It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), except a turned shoulder that something seats against, such as under the flange of a bushing: leave that sharp, walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
+It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), except a turned shoulder that something seats against, such as under the flange of a bushing: leave that sharp. A blend the request does not ask for must not shorten or thin a stated dimension: a stated length, diameter, width or thickness still has to measure in full beside it, so put the blend where nothing is stated, keep it small, or leave it out. List every such blend in assumed: {{"key": "solid.<id>", "value": "fillet 2 mm", "why": "..."}}. Further, walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
 Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
   bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
   bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis. Optional fit "H7"|"clearance"|"press"|"plain", min_length_mm
   boss           d_mm, length_mm: a round peg.   pad: a flat face, w_mm h_mm or d_mm, or none of them
+  backed         on a fixed bolt_pattern or pad: is there a solid surface behind the whole face? The check lets that surface carry load only when this is true, so decide it from the words alone.
+                 true: the words say the face lies flat on a wall, floor, bench or machine face ("screwed to the wall", "flat on the bench"). false: it stands on bolts, posts, feet or rails, or spans a gap ("sits on four bolts", "between two beams"). null: the words do not say ("bolted at both ends", "four M6 holes"). When in doubt, null. Never true because it would be usual
   slot           w_mm, l_mm, along "u"|"v".   cavity: open pocket, w_mm l_mm or d_mm, and depth_mm
   region         min [x,y,z], max [x,y,z], and for a fixed one restraint "clamped" or "supported" (resting: held only along normal): all the surface inside that box. Use it for an edge, an end or a patch of a described solid. Make the box reach 0.1 past the surface
 In (u,v): x faces (y,z), y faces (x,z), z faces (x,y).
@@ -448,6 +450,11 @@ def accept(answer, text, facts=None):
         res["refused"] = "the reading was not accepted: " + "; ".join([*res["feedback"], *(f"facts: {f}" for f in res["feedback_facts"])])
         return res
     spec["assumed"].append({"key": "context.reader", "value": "language model", "why": "this spec was read from the sentence by an outside model, then checked against it"})
+    for f in spec["interfaces"]:
+        if f.get("backed") and (S.STANDS.search(text) or not S.SURFACE.search(text)):          # the cautious side: null only makes the check harder
+            why = "the words speak of standing on something or of a gap" if S.STANDS.search(text) else "the request names no surface behind it"
+            f["backed"] = None
+            spec["assumed"].append({"key": f"interfaces.{f['id']}.backed", "value": None, "why": f"the reader said true, but {why}"})
     lost = (res["facts"] or {}).get("unmeasured")
     if lost:
         spec["assumed"].append({"key": "context.unmeasured", "value": "; ".join(f"{u['quote']!r} ({u['why']})" for u in lost), "why": "the second reading found this in the request and no measurement holds the part to it: look at it yourself"})

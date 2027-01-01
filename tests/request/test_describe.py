@@ -329,3 +329,42 @@ def test_a_line_of_holes_with_a_zero_across():
     assert v["interfaces"][0]["dx"] == 10 and v["interfaces"][0]["dy"] is None
     with pytest.raises(BadJob, match="exactly one of dx, dy"):
         S.validate({"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M3", "count": 2, "layout": "line", "dx": 0, "dy": 0}]})
+
+
+# ---------------------------------------------------------------- what is behind a held face
+@pytest.mark.parametrize("text, want", [
+    ("sits on four M8 bolts at 180 x 180", False), ("bracket screwed to the wall, 5 kg", True), ("plate flat on the bench", True), ("strap bolted at both ends", None), ("four M6 holes, 5 kg", None), ("shelf that spans 600 mm between two walls", False),
+    ("plate stands on four posts on the floor", False), ("hook into a brick wall", True), ("mounting plate with standoffs on the wall", False)])
+def test_backed_from_the_words(text, want):
+    assert S.backed(text) is want
+
+
+def test_backed_in_a_spec():
+    def b(change, text=LT):
+        r = ac(change, text, LS)
+        return r["refused"], r["job"] and r["job"]["spec"]["interfaces"][0]["backed"], r["job"] and r["job"]["spec"]["interfaces"][1]["backed"]
+    assert b(None) == (None, True, None)
+    assert b(lambda s: s["interfaces"][0].pop("backed")) == (None, None, None)
+    assert b(lambda s: s["interfaces"][0].update(backed=False)) == (None, False, None)
+    assert b(None, LT + " It stands on two posts.") == (None, None, None) and b(None, LT.replace("the wall", "it")) == (None, None, None)          # the cautious side
+    assert b(lambda s: s["interfaces"][1].update(backed=True)) == (None, True, None)          # a loaded face has nothing behind it
+    assert "true, false or null" in b(lambda s: s["interfaces"][0].update(backed="yes"))[0]
+
+
+@pytest.mark.parametrize("el", [
+    {"type": "prism", "normal": "z", "points": [[0, 0], [40, 0, 3], [40, 20], [15, 20], [0, 9]], "from": 0, "depth": 5}, {"type": "prism", "normal": "y", "points": [[0, 0], [40, 0], [40, 20], [0, 20]], "round": 4, "from": -2, "depth": 5},
+    {"type": "prism", "normal": "x", "points": [[0, 0], [30, 0], [30, 20], [0, 20]], "from": 0, "depth": 5}, {"type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[5, 0], [20, 0], [20, 8], [5, 12]]},
+    {"type": "hull_prism", "normal": "z", "circles": [[0, 0, 10], [40, 0, 20], [20, 30, 0]], "from": 0, "depth": 5}])
+def test_the_way_round_of_an_outline_does_not_matter(el):
+    k = next(x for x in ("points", "profile", "circles") if x in el)
+    one, two = (S.validate({"solid": [{"id": "a", "why": "w", **el, k: p}]})["solid"] for p in (el[k], el[k][::-1]))
+    a, b = (FT.build({"params": {}, "features": f})["solid"] for f in (one, two))
+    assert a.volume > 100 and a.volume == pytest.approx(b.volume, rel=1e-6) and (a - b).volume < 1e-3 * a.volume
+    assert [round(v, 4) for c in (a.bounding_box().min, a.bounding_box().max) for v in (c.X, c.Y, c.Z)] == [round(v, 4) for c in (b.bounding_box().min, b.bounding_box().max) for v in (c.X, c.Y, c.Z)]
+
+
+def test_a_clockwise_outline_with_an_arc():
+    ccw = [[0, 0], [40, 0], {"via": [50, 10], "to": [40, 20]}, [0, 20]]
+    cw = [[0, 20], [40, 20], {"via": [50, 10], "to": [40, 0]}, [0, 0]]
+    a, b = (FT.build({"params": {}, "features": S.validate({"solid": [{"id": "a", "why": "w", "type": "prism", "normal": "z", "points": p, "from": 0, "depth": 5}]})["solid"]})["solid"] for p in (ccw, cw))
+    assert a.volume == pytest.approx(b.volume, rel=1e-6) and (a - b).volume < 1e-3 * a.volume

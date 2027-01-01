@@ -45,6 +45,10 @@ Put the first fixed interface at [0,0,0].
 | slot | through slot: `w_mm` (width), `l_mm` (overall length), `along`: "u"\|"v" |
 | cavity | open-topped pocket/enclosure interior: `w_mm`, `l_mm`, `depth_mm`; `normal` is the open side |
 
+`backed`, on a fixed `bolt_pattern` or `pad`: true (the face lies flat on a wall, floor, bench or machine face), false (it stands on bolts, posts or rails, or spans a gap) or null (the request does not say, the default).
+The judge lets the surface behind the face carry load only when it is true. It comes from the words alone: `schema.backed(text)` for the built-in parser; an outside reader's true is set back to null, and listed in `assumed`,
+when the words name no surface or speak of standing on something. On other roles and kinds it is ignored.
+
 Face axes (u, v) by normal: ±x → (y, z); ±y → (x, z); ±z → (x, y).
 
 Feature: `{"kind": "fillet"|"chamfer"|"rib"|"cutout"|"corner_radius", "value_mm": .., "of": id|null}`
