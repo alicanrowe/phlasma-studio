@@ -5,6 +5,7 @@ Job: {"mold": "folder of STL or one GLB", "units": "mm", "up": "z",
       "tol": 1.0, "video": {"clips": ["demold", "build"], "views": ["shaded", "wire"], "fps": 20, "size": [960, 540]},
       "glb": true}
 Stage: {"label", "parts": regex, "move": "pull" | "drop" | "vector" | "plan" | "reverse", "dist", "first", "avoid", ...}
+"cast": STL of the casting. Needed when the job pours or has a core part, otherwise the run fails ("no_cast": reason turns that off).
 See anim.py for the planner and collision check, video.py for the MP4 export. Motion provenance is written to
 run.json under metrics.motion: each stage is `manual` (the order is the job's), each part's direction is `named`
 (from the part name or the job's `pull`) or `derived` (found by the path planner).
@@ -87,6 +88,11 @@ def assemble(job, out, log, **opts):
     checks = {"collisions": {"pass": sum(ncoll.values()) == 0, "per_clip": ncoll,
                              "tol_mm": a.tol, "max_depth_mm": {k: round(v.get("max_depth", 0), 2) for k, v in rep["clips"].items()}},
               "way_out": {"pass": not nowayout, "problems": nowayout}}
+    c = rep["cast"]
+    if c["needed"] and not str(c["no_cast"] or "").strip():
+        ok = c["given"] and c["demold_tests_against_cast"] > 0
+        checks["cast_is_an_obstacle"] = {"pass": ok, "tests": c["demold_tests_against_cast"],
+                                         "problem": None if ok else "this is a mold (it has a core or a pour) and the demold was not tested against the casting: give 'cast' (an STL of what comes out), or say why there is none in 'no_cast'"}
     return {"outputs": outs, "checks": checks,
             "metrics": {"parts": len([c for c in parts if c != "CAST"]), "durations_s": {k: v.get("duration_s") for k, v in rep["clips"].items()},
                         "samples": {k: v.get("samples") for k, v in rep["clips"].items()}, "motion": motion,

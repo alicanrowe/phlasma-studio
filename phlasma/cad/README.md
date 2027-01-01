@@ -96,6 +96,7 @@ Ported from the K mold skill's `moldanim.py` (the logic behind the K concrete ve
 - Stages (`demold`, `build`): `pull` along the part's own pull, `drop`, `vector`, `reverse` (demold backwards), `plan`
   (a translation search in configuration space for parts that can't leave along their pull; the order is chosen so every
   piece can leave). Optional `pour` clip when a `cast` STL is given.
+  A job that pours, or has a core part, must give `cast`: a demold that did not test the casting as an obstacle fails (`no_cast`: reason turns that off).
 - Proof: every clip is sampled every 2 mm of motion; each moving part is tested against every other visible part with a
   signed distance field. `checks.collisions` fails (exit 3) if anything goes deeper than `tol` (default 1 mm) into a part
   it didn't already touch at rest.
@@ -383,6 +384,18 @@ re-tried since. Wall thicknesses and screw sizes do not scale.
 draft and undercuts, wall thickness, form pressure and push-off per part, mold plate stress/deflection, bolt pull-out, hold-down hardware
 (bridge, rods, bearing) and a restrained-shrinkage grip model for the core. Methods and references are in the module docstring; the
 printed-thread pull-out, shrinkage restraint and release friction are inputs (`physics`) to calibrate with one pull test each.
+Then `mold_gates.py` asks whether it can be put together, held and opened. Each of these fails the run:
+- **Hold-down**: no part matches `groups.core` (the uplift is then unknown, not zero; a mold without a core says so in `no_core`), rod past yield, no nut preload or too little
+  (`physics.rods.preload_n`), the member under the mold (`physics.bench`) or the cap (`physics.cap`) not given or too weak, a rod shorter than the distance measured between the outer
+  plates plus nuts and two threads, a part the rod passes through with no hole.
+- **Joints**: at every horizontal joint the lift and the tipping moment of everything above must be carried by the bolts found there (`joint_lift`). Any two pieces touching over 20 cm2
+  need a bolt, a clamp or a written reason in `joints` (`unfastened_pair`); a reason carries no force.
+- **Bolts**: counted from holes that line up in both pieces. Each needs a straight way in, a flat washer seat, room for nut and tail, and a wrench swing or a slim socket, and no two
+  fasteners may overlap (`bolt_room`). The report gives the head side per bolt and the hardware count. `bolt_rules` sets head side, extra washers and which parts are not there yet.
+- **Clearance**: side faces closer than `clearance.side_mm` (0.1 by default) fail; nominal contact does not go together.
+- **Release**: shrink grip plus the friction of the closing ring on each core piece's side faces (taper counts) against `pull_features` and the named `puller`, in `demold_order`.
+- **Shrink stress** must be under the tensile strength by more than `physics.shrink_margin` (1.25); equality fails.
+Sticking of the outer pieces is not modelled and is listed as a warning. Ring force on vertical seams is not checked here.
 Example: `examples/cad/moldcheck/k_mold_revb.job.json` and `apply_rev_c.py` (the K vessel mold).
 
 ## Constraint core (sketch, linkage, mates) and handing PHLASMA to an LLM

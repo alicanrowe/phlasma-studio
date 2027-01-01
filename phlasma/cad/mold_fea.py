@@ -19,6 +19,7 @@ import re
 
 import numpy as np
 
+from .mold import PETG_E_MPA
 from .moldcheck import bolt_holes
 
 G = 9.80665
@@ -126,7 +127,7 @@ def piece(m, others, facing, job, res=2.5, gap=(8.0, 35.0), clear=6.0, core=Fals
     from scipy.spatial import cKDTree
     from .assemble import _voxel as vx
     pet = job.get("pet", {})
-    E, rho, H = pet.get("E_MPa", 1500.0), float(job.get("density", 2100.0)), float(job["fill_level"])
+    E, rho, H = pet.get("E_MPa", PETG_E_MPA), float(job.get("density", 2100.0)), float(job["fill_level"])
     g = vx.Grid(m.bounds[0], m.bounds[1], res, pad=2 * res)
     occ = np.transpose(vx.rasterize(m, g)[0], (2, 1, 0))
     N = np.array(occ.shape) + 1

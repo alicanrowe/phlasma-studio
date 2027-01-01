@@ -26,6 +26,7 @@
 "tests/test_mcp_install.py": 2.0,
 "tests/test_mech.py": 0.5,
 "tests/test_mold.py": 11.5,
+"tests/test_mold_gates.py": 16.0,
 "tests/test_moldcheck.py": 0.7,
 "tests/test_optimize.py": 2.3,
 "tests/test_optimize2.py": 43.4,
