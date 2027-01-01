@@ -390,10 +390,24 @@ def drape(job, out, log, **opts):
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
+    _pb = None
+    if o.get("pose_body"):  # opt-in: final pose = this npz (same topology as `body`, e.g. arms down); arms blend linearly from the rest body as the pose angle runs pose_from -> pose_to
+        _pb = np.load(o["pose_body"])["V"].astype(float)
+        if _pb.shape != bV[:n_body].shape:
+            raise ValueError(f"pose_body has {len(_pb)} vertices, body has {n_body}: they must be the same mesh in two poses")
+
+    def _posed(a):
+        if _pb is None:
+            return mq.pose(bV, W, o["pose_from"], a, o["pose_from"])
+        s_ = np.clip((a - o["pose_from"]) / (o["pose_to"] - o["pose_from"]), 0.0, 1.0) if o["pose_to"] != o["pose_from"] else 1.0
+        out_ = bV.copy()
+        out_[:n_body] = bV[:n_body] * (1 - s_) + _pb * s_
+        return out_
+
     n_sew, n_pose, n_settle = (int(o[k] / dt) for k in ("sew_s", "pose_s", "settle_s"))
     if o.get("from_state"):
         n_sew = n_pose = n_settle = 0
-        cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
+        cl.set_body(_posed(o["pose_to"]))
     step = 0
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
@@ -412,9 +426,9 @@ def drape(job, out, log, **opts):
         if ph0 == 0 and grow:
             cl.set_body(grow(0.05 + 0.95 * min(1.0, i0 / (0.6 * max(n_sew, 1)))))
         elif ph0 == 1:
-            cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * max(i0, 1) / max(n_pose, 1))), o["pose_from"]))
+            cl.set_body(_posed(o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * max(i0, 1) / max(n_pose, 1)))))
         elif ph0 == 2:
-            cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
+            cl.set_body(_posed(o["pose_to"]))
         log("resume", phase=ph0, i=i0, path=ck)
 
     def save_ck(phase, i):
@@ -438,7 +452,7 @@ def drape(job, out, log, **opts):
             save_ck(0, i + 1)
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
-        cl.set_body(mq.pose(bV, W, o["pose_from"], a, o["pose_from"]))
+        cl.set_body(_posed(a))
         cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
@@ -452,7 +466,7 @@ def drape(job, out, log, **opts):
         wp.synchronize()
     T["simulate"] = time.time() - t
     Xf = cl.positions()
-    bVp = mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"])
+    bVp = _posed(o["pose_to"])
     checks_m = cl.metrics()
     checks = {
         "seams_closed": {"pass": checks_m["seam_gap_p95_mm"] < 3.0, "p95_mm": round(checks_m["seam_gap_p95_mm"], 2),
