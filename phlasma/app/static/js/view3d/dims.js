@@ -21,7 +21,7 @@ export class Dims {
     this.items = (dims || []).filter((d) => d.a && d.b).map((d) => {
       const live = !!(d.input || d.pin), old = was.get(d.id), changed = old != null && Math.abs(old - d.value) > 1e-3, [v, u] = say(d, d.value), deg = u === 'deg' || u === '°';
       const lab = h(live ? 'button' : 'div', { class: `dim${live ? ' live' : ''}${d.held ? ' held' : ''}`, type: live ? 'button' : null, data: { dim: d.id, key: d.input || '' }, onclick: live ? () => this.onPick?.(d, lab) : null, title: live ? `Change ${d.label.toLowerCase()}` : null },
-        h('span', { class: 'dim-name', text: d.label }), ' ', changed ? h('s', { text: say(d, old)[0] }) : null, h('b', { text: `${d.kind === 'diameter' ? '⌀\u2009' : ''}${v}${deg ? '°' : `\u2009${u}`}` }), d.held ? h('em', { text: 'held' }) : null);
+        h('span', { class: 'dim-name', text: d.label }), ' ', changed ? h('s', { text: say(d, old)[0] }) : null, h('b', { text: d.text && !changed ? d.text : `${d.kind === 'diameter' ? '⌀\u2009' : ''}${v}${deg ? '°' : `\u2009${u}`}` }), d.held ? h('em', { text: 'fixed' }) : null);
       const g = s('g', {}, s('path', { class: 'under' }), s('path', { class: 'ext' }), s('path', { class: 'run' }), s('path', { class: 'ticks' }), s('path', { class: 'lead' }));
       this.svg.append(g); this.box.append(lab);
       return { d, lab, g, pr: d.input ? 0 : d.pin ? 1 : 2, spot: spot.get(d.id) ?? null };

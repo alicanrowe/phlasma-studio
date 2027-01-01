@@ -25,6 +25,23 @@ export function s(tag, props, ...kids) {
   return el;
 }
 
+const both = (a, c) => Math.max(0, Math.min(a[2], c[2]) - Math.max(a[0], c[0])) * Math.max(0, Math.min(a[3], c[3]) - Math.max(a[1], c[1]));
+export const rectOf = (el, g = 0) => { const r = el.getBoundingClientRect(); return [r.left - g, r.top - g, r.right + g, r.bottom + g]; };
+/** how much of anything that must stay readable a box at [x, y] would hide */
+export const hides = (box, at, solid) => { const q = [at[0], at[1], at[0] + box.offsetWidth, at[1] + box.offsetHeight]; return solid.reduce((n, o) => n + both(q, o), 0); };
+/** where a small window stands: inside `walls`, over nothing in `solid` (words and sizes), over as little of `soft` (the part) as can be, and near what it belongs to */
+export function perch(box, near, { walls, solid = [], soft = [] }) {
+  const w = box.offsetWidth, t = box.offsetHeight, [x0, y0, x1, y1] = walls, X = Math.max(x0, x1 - w), Y = Math.max(y0, y1 - t); let best = [x0, y0], least = Infinity;
+  for (let y = y0; ; y = Math.min(Y, y + 12)) {
+    for (let x = x0; ; x = Math.min(X, x + 12)) {
+      const q = [x, y, x + w, y + t], far = Math.hypot(Math.max(near[0] - q[2], q[0] - near[2], 0), Math.max(near[1] - q[3], q[1] - near[3], 0)), n = far + hides(box, [x, y], solid) * 2 + soft.reduce((a, o) => a + both(q, o), 0) / 90;
+      if (n < least) { least = n; best = [x, y]; } if (x >= X) break;
+    }
+    if (y >= Y) break;
+  }
+  return best;
+}
+
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let sayTimer;

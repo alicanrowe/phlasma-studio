@@ -28,7 +28,7 @@ const WHY = [
   [/key holds$/i, 'The key passes all of the turning force between the gear and its shaft.'],
   [/metal under (?:its|the) teeth/i, 'The groove for the key cuts into the gear from inside. What’s left under the teeth must carry them.'],
   [/^tooth faces don.t pit/i, 'The teeth press on each other along a thin line. Too hard, and small pits break out of their faces.'],
-  [/^gears are narrow/i, 'Gears that are too wide carry the load on one edge.'],
+  [/^gear width suits/i, 'Gears that are too wide carry the load on one edge.'],
   [/^flanges hold/i, 'The pressure pulls on the rims through the bolts. They must not stay bent.'],
   [/nut.*(?:holds|strong|strip|thread|wear|press)/i, 'The nut’s thread carries the whole load. It’s softer than the screw, so it goes first.'],
   [/^cloth stays outside/i, 'If the cloth sank into the body, the shape on screen would be smaller than the one you’d sew.'],
