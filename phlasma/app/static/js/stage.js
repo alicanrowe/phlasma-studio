@@ -13,7 +13,7 @@ const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts
 const fullPaths = (view) => (view.parts || []).map((p) => ({ ...p, glb: api.file(view.id, p.glb), material: p.material?.normal_map ? { ...p.material, normal_map: api.file(view.id, p.material.normal_map) } : p.material }));
 
 /** how many pieces are cut, which is more than are drawn when one is cut twice */
-const cuts = (p) => p.pieces.reduce((n, q) => n + (q.count || 1), 0);
+const toCut = (p) => p.pieces.reduce((n, q) => n + (q.count || 1), 0);
 export class Stage {
   /** onPick(dim, label): a size on the part was clicked. onFrame: the picture moved */
   constructor({ onPick, onFrame }) {
@@ -272,7 +272,7 @@ export class Stage {
     this.shown = null; this.canvas.style.visibility = ''; this.dims.set([]); this.dims.hide(true); this.v.pad = { l: 40, r: 40, t: 34, b: 30 };
     const m = (view.sims || []).find((q) => q.kind === 'drape')?.material || view.parts.find((p) => p.material?.double_sided)?.material, out = await this.v.showPattern(view.pattern, { material: m, url: this.url });
     if (this.view !== view || this.tab !== 'pattern') return;
-    const of = view.inputs.find((i) => i.show_unit) || {}, tape = of.show_unit === 'in', n = (x) => (tape ? inches(x / 25.4, true) : num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }))), long = (x) => (tape ? `${n(x)} in` : withUnit(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); this.caption('', `${plural(cuts(view.pattern), 'piece')} to cut, all at the same scale.`);
+    const of = view.inputs.find((i) => i.show_unit) || {}, tape = of.show_unit === 'in', n = (x) => (tape ? inches(x / 25.4, true) : num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }))), long = (x) => (tape ? `${n(x)} in` : withUnit(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); this.caption('', `${plural(toCut(view.pattern), 'piece')} to cut, all at the same scale.`);
     this.labels = out.map((o) => { const el = h('div', { class: 'tag piece' }, h('b', { text: o.name }), ` ${n(o.size[0])} × ${long(o.size[1])}`); this.tags.append(el); return { under: o.at, el }; });
     // the marks that are matched up when it's sewn, drawn over the picture
     const ns = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(ns.namespaceURI, 'path'); ns.setAttribute('class', 'notches'); ns.setAttribute('aria-hidden', 'true'); ns.append(path); this.tags.append(ns);
@@ -322,7 +322,7 @@ export class Stage {
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;
     if (this.fig === 'pattern' && !this.view?.pattern?.pieces) return;
-    if (this.fig === 'pattern') { this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(cuts(this.view.pattern), 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, this.view.inputs?.some((i) => i.show_unit === 'cm'))); return; }
+    if (this.fig === 'pattern') { this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(toCut(this.view.pattern), 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, this.view.inputs?.some((i) => i.show_unit === 'cm'))); return; }
     const one = this.el.classList.contains('lead'), note = this.fig.note;
     this.figure.replaceChildren(h('div', { class: 'fig-head' }, h('h2', { class: one ? 'fig-title quiet-title' : 'fig-title', text: this.fig.title }), note ? h('p', { class: 'fig-note', text: note }) : ''));
     const top = this.figure.firstChild.offsetHeight; this.figure.append(chart(this.fig, Math.min(W - 2 * parseFloat(getComputedStyle(this.figure).paddingLeft), 1200), Math.max(200, Math.min(H - top - 44, 640))));

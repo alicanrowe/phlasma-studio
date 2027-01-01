@@ -10,7 +10,7 @@ function sewn(geo, cloth, rides) {
       const [[k, a], [q, b]] = who[i], A = C[k].array, B = C[q].array, S = start[k], open = Math.hypot(A[a] - B[b], A[a + 1] - B[b + 1], A[a + 2] - B[b + 2]) > 4;
       for (let j = 0; j < 3; j++) P[3 * i + j] = open ? A[a + j] : rest[3 * i + j] + A[a + j] - S[a + j];
     }
-    pos.needsUpdate = true;
+    pos.needsUpdate = true; return 0; // an open stitch is folded away above, so what is left shows in full
   };
 }
 
