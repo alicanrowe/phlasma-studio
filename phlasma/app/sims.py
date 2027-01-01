@@ -16,6 +16,7 @@ import math
 import os
 import time
 
+from . import nearest
 from .runs import _read, _write
 
 MAX_TETS = 9000       # keeps one solve to a few seconds on one core (about 45 000 unknowns)
@@ -129,12 +130,14 @@ def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, **kw):
 def _clamp_frame(job, out, s, k=1.0):
     import numpy as np
     from build123d import Box, Pos, import_step
+    from ..cad.design import build_design
     d = next(f for f in sorted(os.listdir(out)) if f.endswith(".design.json"))
     P = _read(os.path.join(out, d))
     a, t, O, T, F, sd = (float(x) for x in (s["rounded"]["a"], s["rounded"]["t"], P["params"]["O"], P["params"]["T"], P["params"]["F"], P["params"]["d"]))
     E, nu, sy = _material(P["parts"]["frame"]["material"])
     xs, big = a + T, 4 * (O + T + 2 * a)
-    half = import_step(os.path.join(out, "frame.step")) & Pos(0, 0, t / 4) * Box(big, big, t / 2)
+    step = os.path.join(out, "frame.step")          # a frame that failed has no file to cut from (nearest.py): the same solid, from its design
+    half = (import_step(step) if os.path.exists(step) else build_design(P, {"a": a, "t": t})[1]["frame"]["solid"]) & Pos(0, 0, t / 4) * Box(big, big, t / 2)
     M = _model(half, _size(k * min(a, t) / 3.5, half.volume))
     M.fix({"plane": "z", "at": t / 2}, "z")
     rb = sd / 2                                                      # the hole is drawn at the tap drill size, a little under this
@@ -342,7 +345,7 @@ def stress(root):
     a, v = _read(os.path.join(root, "app.json"), {}), _read(os.path.join(root, "view", "view.json"), {})
     for p in pending(a.get("verb"), v.get("parts", [])):
         try:
-            sim = solve(a["verb"], p["id"], a["job"], os.path.join(root, "out"), os.path.join(root, "view", p["id"] + ".glb"))
+            sim = solve(a["verb"], p["id"], a["job"], nearest.folder(root), os.path.join(root, "view", p["id"] + ".glb"))
             sim["glb"] = f"view/{p['id']}.glb"
         except Exception as e:  # noqa: BLE001 - a simulation that fails is shown as failed; it never touches the verdict
             sim = failed(p, repr(e))
@@ -374,5 +377,5 @@ if __name__ == "__main__":      # python -m phlasma.app.sims RUN_ROOT [mesh size
     for name, *_ in STRESS[A["verb"]]:
         for factor in [float(x) for x in sys.argv[2:]] or [1.0]:
             MAX_TETS = 9000 / factor ** 3
-            r_ = solve(A["verb"], name, A["job"], os.path.join(sys.argv[1], "out"), os.path.join(tempfile.gettempdir(), name + ".glb"), factor)
+            r_ = solve(A["verb"], name, A["job"], nearest.folder(sys.argv[1]), os.path.join(tempfile.gettempdir(), name + ".glb"), factor)
             print(json.dumps({"sim": name, "mesh_factor": factor, **{k: r_.get(k) for k in ("elements", "seconds", "max_mpa", "peak_mpa", "max_disp_mm", "compare", "compare_disp")}}))

@@ -315,7 +315,10 @@ class Handler(BaseHTTPRequestHandler):
                         self._ev("progress", p)
                     if line.find('"ev": "drape_start"') > 0 or line.find('"ev": "frame"') > 0 or line.find('"ev": "progress"') > 0:  # the live drape (garment/block_skin.py)
                         r = json.loads(line)
-                        self._ev(r.pop("ev"), r)
+                        ev = r.pop("ev")
+                        if ev == "drape_start":          # what the cloth looks like, so it falls as leather and not as a white sheet
+                            r.update(runs._obj(os.path.join(root, "view", "cloth.json")))
+                        self._ev(ev, r)
                     last = time.time()
             if state not in runs.LIVE:
                 if changed:      # after the last log line, so nothing about the work arrives once the verdict has

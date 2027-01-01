@@ -10,6 +10,7 @@ OTHER = r"jackets?|coats?|shirts?|dress(?:es)?|trousers|pants|jeans|hoodies?|swe
 WORD = {"chest_mm": r"chest|bust", "waist_mm": r"waist(?!band|coat)", "hip_mm": r"hips?|seat", "length_mm": r"long|length", "shoulder_mm": r"shoulders?|shoulder width|across the shoulders?", "ease_mm": r"ease|room", "neck_drop_mm": r"neckline|neck depth|neck drop",
         "flare_mm": r"(?:extra |more )?flare", "allowance_mm": r"seam allowance|allowance", "width_mm": r"hide|fabric|cloth|bolt"}
 COLOUR = {"black": "black", "oxblood|burgundy|dark red": "oxblood", "natural|tan|camel": "natural", "brown|chocolate": "brown", "navy|dark blue": "navy", "stone|beige|sand": "stone"}
+NEAREST = {"red|wine|maroon": ("oxblood", "oxblood, a dark red, is the nearest colour here"), "blue|indigo": ("navy", "navy is the nearest blue here")}
 LENGTHS = {"mini": 400, "knee[- ]length": 560, "midi": 720}
 NUM = r"(\d+(?:[.,]\d+)?)\s*(mm|cm|centimet(?:er|re)s?|millimet(?:er|re)s?|in(?:ch(?:es)?)?\b|\")?"
 
@@ -50,6 +51,12 @@ def parse(text, verb=None):
     for rx, v in COLOUR.items():
         if re.search(rf"\b(?:{rx})\b", t):
             job["colour"] = v
+    for rx, (v, w) in NEAREST.items():
+        if "colour" not in job and re.search(rf"\b(?:{rx})\b", t):
+            job["colour"], why["colour"] = v, w
+    odd = re.search(r"\b(white|cream|gr[ae]y|silver|green|olive|khaki|yellow|gold|orange|pink|purple)\b", t)
+    if odd and "colour" not in job and not given:          # on an open part, a colour that isn't here changes nothing
+        job["colour"], why["colour"] = "black", f"{odd[1]} is not one of the colours here yet"
     if re.search(r"\b(?:leather|suede|hide)\b", t):
         job["material"] = "leather"
     else:
@@ -58,6 +65,8 @@ def parse(text, verb=None):
             job["material"] = "twill"
             if c[1] not in ("twill", "cotton"):
                 why["material"] = f"{c[1]} is not one of the cloths here yet; cotton twill stands in for it"
+    if not given and job.get("material") == "twill" and "colour" not in job:
+        job["colour"], why["colour"] = "navy", "the twill here is navy unless another colour is asked for"
     if verb == "vest" and re.search(r"\b(?:round|crew)[- ]?neck\w*|\bround neckline", t):
         job["neckline"] = "round"
     elif verb == "vest" and re.search(r"\bv[- ]?neck\w*", t):

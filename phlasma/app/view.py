@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-from . import anchors, assembly, catalog, charts, checks as CK, sims
+from . import anchors, assembly, catalog, charts, checks as CK, nearest, sims
 from .hardware import volume
 from .runs import _read, _write
 
@@ -118,10 +118,12 @@ def build(root, simulate=False):
         from . import make_view
         return make_view.build(root, a, run)
     spec = catalog.CATALOG.get(a["verb"], {})
+    near = nearest.make(root, a["verb"], a["job"], run)          # refused, with a whole design left behind: show that one, failing
+    out = nearest.folder(root) if near else out
     summary = _read(os.path.join(out, a["verb"] + ".json"), {})
     checks, record = CK.load(out, a["verb"], summary)
     failed = [c for c in checks if c["status"] == "fail"]
-    status = {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] == "check_failed" or failed else "verified" if checks else "done")
+    status = "failed" if near else {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] == "check_failed" or failed else "verified" if checks else "done")
     parts, joints, dims, results, shown = [], [], [], [], {}
     if status not in ("refused", "error"):
         try:
@@ -138,6 +140,9 @@ def build(root, simulate=False):
     v = {"id": a["id"], "title": spec.get("title") or _nice(a["verb"]), "module": a["module"], "verb": a["verb"], "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"],
          "request": a.get("request"), "inputs": catalog.inputs_for(a["verb"], a["job"], a.get("stated", []), a.get("why", {})), "parts": parts, "joints": joints, "dims": dims, "results": results, "checks": checks,
          "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built.", **{k: x for k, x in shown.items() if x}}
+    if near:
+        v["nearest"] = nearest.say(a["job"], summary["rounded"])
+        v["context_note"] = f"{v['nearest']} The handle and swivel pad are drawn for scale and aren't checked."
     n = len(checks)
     v["headline"] = {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
     return v

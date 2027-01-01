@@ -9,7 +9,7 @@ import re
 from .runs import _read
 
 MECH = {"constraints": ("Parts are connected", "Is every part held by a joint?"), "mobility": ("Moves only where it should", "Does it move only in the ways it is meant to?"),
-        "motion": ("Nothing collides through the travel", "Do the parts stay clear of each other all the way through the travel?"), "limits": ("Reaches both ends of travel", "Can it get to both ends of its travel?"),
+        "solids": ("Every part is a whole solid", "Is every part closed all round, with nothing missing?"), "motion": ("Nothing collides through the travel", "Do the parts stay clear of each other all the way through the travel?"), "limits": ("Reaches both ends of travel", "Can it get to both ends of its travel?"),
         "function": ("Does its job at both ends", "Does it do its job at both ends of its travel?"), "fits": ("Fits have the right clearance", "Is the gap in every fit what it should be?"),
         "walls": ("No wall too thin", "Is every wall thick enough to make?"), "purchasable": ("Bought parts are named", "Does every bought part have a part number, a seller and a price?")}
 MECH_INPUTS = {"motion": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "limits": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "function": {"clamp": ["opening_mm"]}, "fits": {"clamp": ["force_n", "hand_torque_nm"]}}
@@ -22,7 +22,9 @@ GEAR = ["torque_nm", "material", "design_factor"]
 # verb -> [(what the record calls it, the name shown, the question, the inputs that move it)]. The inputs were found by running each generator with one input
 # changed at a time and comparing the rows (tests/test_app_view.py repeats it); the input that matters most comes first.
 ROWS = {
-    "clamp": [(r"spine bending", "Frame spine holds the load", "Is the back of the frame strong enough at the clamp force?", None), (r"top arm bending", "Top arm holds the load", "Is the top arm strong enough at the clamp force?", None),
+    "clamp": [(r"spine at the force the full hand torque", "Frame spine holds a hard twist", "Does the back of the frame spring back when a hand gives all it has?", None),
+              (r"top arm at the force the full hand torque", "Top arm holds a hard twist", "Does the top arm spring back when a hand gives all it has?", None),
+              (r"spine bending", "Frame spine holds the load", "Is the back of the frame strong enough at the clamp force?", None), (r"top arm bending", "Top arm holds the load", "Is the top arm strong enough at the clamp force?", None),
               (r"hand torque makes", "Hand torque makes the force", "Can a hand put this much force on the screw?", None), (r"screw proof load", "Screw survives a hard twist", "Does the screw hold when a hand gives all it has?", None),
               (r"thread stripping", "Frame threads don't strip", "Do the threads in the frame hold when a hand gives all it has?", None), (r"wall beside the screw hole", "Enough metal beside the screw hole", "Is there enough plate on each side of the screw hole?", None),
               (r"arm wide enough", "Frame wide enough to cut", "Is the frame at least as wide as the plate is thick?", None), (r"screw reaches", "Screw reaches the full opening", "Is the screw long enough?", None),
@@ -40,7 +42,8 @@ ROWS = {
                (r"outside diameter", "Fits the hole", "Is it slim enough for the hole?", ["max_od_mm", "force_n", "deflection_mm", "end_support"]), (r"soft end", "Pushes hard enough with the softest wire", "Is the force close enough if the wire is at the soft end of its range?", ["force_n", "deflection_mm", "end_support"]),
                (r"stiff end", "Not too strong with the stiffest wire", "Is the force close enough if the wire is at the stiff end of its range?", ["force_n", "deflection_mm", "end_support"]),
                (r"natural frequency", "Doesn't ring", "Is its own frequency far enough above the one that shakes it?", ["force_n", "deflection_mm"]), (r"gerber fatigue", "Survives repeated squeezing", "Does the wire last when it is squeezed again and again?", ["force_n", "deflection_mm"])],
-    "shaft_bearing": [(r"^bearing 'bearing", "Bearings last long enough", "Do the bearings last the hours asked for?", ["required_life_h", "rpm", *SHAFT]), (r"static yield", "Shaft is strong enough", "Is the shaft strong enough at the full load?", [*SHAFT, "torque_nm", "shaft_material"]),
+    "shaft_bearing": [(r"^bearing 'bearing.*static factor", "Bearings don't dent under the load", "Can the bearings take the load without the balls marking their tracks?", [*SHAFT, "required_life_h", "rpm"]),
+                      (r"^bearing 'bearing", "Bearings last long enough", "Do the bearings last the hours asked for?", ["required_life_h", "rpm", *SHAFT]), (r"static yield", "Shaft is strong enough", "Is the shaft strong enough at the full load?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shaft slope", "Shaft stays straight in the bearings", "Does the shaft tilt too much inside the bearings?", [*SHAFT, "shaft_material"]), (r"deflection under the load", "Shaft doesn't sag too much", "Does the shaft sag too much under the load?", [*SHAFT, "shaft_material"]),
                       (r"grease limit", "Bearings can run this fast", "Is the speed under the limit for grease?", ["rpm", *SHAFT]), (r"load point, rotating", "Shaft survives turning under load", "Does the shaft last through every turn?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shoulder fillet", "Shaft step survives turning", "Does the step at the bearing last through every turn?", [*SHAFT, "torque_nm", "shaft_material"])],
