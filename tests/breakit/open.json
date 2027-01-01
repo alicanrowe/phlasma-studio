@@ -1,0 +1,3 @@
+{
+    "cadgen/build-cut-misses": "brep.py cut (heldout case, left unfixed by the freeze rule): a cutter that misses the body removes nothing and the build still says ok. Same hole as the feature_tree one fixed in features.py; the fix belongs in brep.build."
+}

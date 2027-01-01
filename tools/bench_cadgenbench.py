@@ -235,7 +235,7 @@ def edits():
     one = {"prim": "extrude", "outline": [[40, 16], [62.52, 16], [40, -4.98]], "h": 15, "at": [0, 7.5, 0], "rot": [90, 0, 0]}
     rib = {"op": "polar", "item": one, "n": 3, "start": 90}
     half = lambda a: (math.cos(math.radians(a)), math.sin(math.radians(a)))
-    block = {"op": "fillet", "r": 5, "edges": "<Z", "item": {"op": "fillet", "r": 5, "edges": "|Z", "item": {"prim": "box", "size": [130, 50, 25]}}, "rot": [0, 0, 60], "at": [-85.46, 169.425, -43.07]}
+    block = {"op": "fillet", "r": 5, "edges": "<Z", "item": {"op": "fillet", "r": 5, "edges": "|Z", "item": {"prim": "box", "size": [130, 50, 15]}}, "rot": [0, 0, 60], "at": [-158.72241 * S60 + 103.99571 * C60, 158.72241 * C60 + 103.99571 * S60, -55.5749 + 7.5]}
     vf = 2 * math.pi * (95 + 2 * (10 - 3 * math.pi) / (12 - 3 * math.pi)) * (1 - math.pi / 4) * 4       # Pappus: a concave R2 fillet round a dia 190 boss
     r2, f3, g = math.sqrt(0.5), 3, (10 - 3 * math.pi) / (12 - 3 * math.pi)       # g r: how far the centroid of a fillet's corner piece is from the corner
     return {
@@ -260,7 +260,8 @@ def edits():
               "probes": [("boss face out 1.5", face((-13.132 + 6.8, 48.868, 35.499), (0, 1, 0))), ("boss wall dia 15 carried on", face((-13.132 + 7.5 * r2, 48.2, 35.499 + 7.5 * r2), (r2, 0, r2)))], "reading": ""},
         248: {"ops": [{"op": "add", "tree": block}],
               "probes": [("block face at 40", face((-85.46, 169.425, -55.57), (0, 0, -1))), ("sides carried up", [q for s in (1, -1) for q in face((-85.46 - s * 25 * S60, 169.425 + s * 25 * C60, -46), (-s * S60, s * C60, 0))]),
-                         ("R5 on the new top edge", [q for s in (1, -1) for q in face((-85.46 - s * (20 + 5 * r2) * S60, 169.425 + s * (20 + 5 * r2) * C60, -50.57 - 5 * r2), (-s * S60 * r2, s * C60 * r2, -r2))])], "reading": ""},
+                         ("R5 on the new top edge", [q for s in (1, -1) for q in face((-85.46 - s * (20 + 5 * r2) * S60, 169.425 + s * (20 + 5 * r2) * C60, -50.57 - 5 * r2), (-s * S60 * r2, s * C60 * r2, -r2))])],
+              "reading": "the block is placed from the offsets of its existing faces, not from rounded coordinates"},
         250: {"ops": [{"op": "move_face", "select": {"normal": "+z", "offset_mm": -12.439, "at": [118.023 + 7.7, 100.515, -12.439]}, "by_mm": 31.467}],
               "probes": [("boss face level with the next hole's", face((118.023 + 7.7, 100.515, 19.028), (0, 0, 1))), ("boss wall dia 18", round_(118.023, 100.515, 5, 9, True, n=8)), ("its hole carried on", round_(118.023, 100.515, 5, 12.655 / 2, False, n=8))],
               "reading": "the dia 18 boss; next nearest mounting hole taken as the dia 13 hole 39 mm away, whose face is at z = 19.03"}}

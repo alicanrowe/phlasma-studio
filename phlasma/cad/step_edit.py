@@ -222,13 +222,8 @@ def apply(shape, op, tag):
             tool = brep.build(op["tree"])
         except (brep.TreeError, KeyError, TypeError) as e:
             raise BadJob(f"{tag}: tree: {e!r}")
-        both = shape & tool
-        common = sum(s.volume for s in both.solids()) if both else 0.0
-        want = tool.volume - common if k == "add" else -common
-        if abs(want) < 1e-6:
-            raise BadJob(f"{tag}: the {k} changes nothing ({'the shape is already there' if k == 'add' else 'the cutter misses the part'})")
-        out = shape + tool if k == "add" else shape - tool
-        row = {"pass": abs(out.volume - v0 - want) <= 1e-4 * abs(want) + 1e-3 + NOISE * v0, "delta_mm3": round(out.volume - v0, 4), "tool_minus_overlap_mm3": round(want, 4)}
+        out, want = _boolean(k, shape, tool, v0, tag)
+        row = {"pass": True, "delta_mm3": round(out.volume - v0, 4), "tool_minus_overlap_mm3" if k == "add" else "minus_overlap_mm3": round(want, 4)}
         return out, [_box(tool)], lambda s: row
     if k == "move_face":
         fs, by = _faces(shape, op, tag), float(op["by_mm"])
@@ -263,6 +258,38 @@ def apply(shape, op, tag):
         n = sum(1 for x in PC.measure(s)["radii"] if abs(x["r_mm"] - r) <= PC.TOL_D and any(np.linalg.norm(x["point"] - e["c"]) <= 1.5 * r for e in es)) if k == "fillet" else len(es)
         return {"pass": n >= len(es), "edges": len(es), "blend_faces_found": n}
     return out, [_box(x["edge"], r + PAD) for x in es], blended
+
+
+def _bop(name, a, b, tol):
+    """one OpenCascade boolean at a fuzzy tolerance (0: none), as a build123d compound"""
+    from build123d import Compound
+    op = getattr(occ("BRepAlgoAPI"), f"BRepAlgoAPI_{name}")(a.wrapped, b.wrapped)
+    if tol:
+        op.SetFuzzyValue(tol)
+        op.Build()
+    return Compound(op.Shape())
+
+
+def _boolean(k, shape, tool, v0, tag, bop=_bop):
+    """fuse or cut, believed only if the three booleans of the same two shapes agree: V(t) = V(a & t) + V(t - a), and the result's volume changed by V(t - a) (add) or -V(a & t) (cut).
+    Where a tool face lies within microns of a part face, OpenCascade can drop the part, drop the tool, return the complement or leave the two unjoined, all without an error (seen on a
+    1197-face casting). A set that disagrees is tried again at a fuzzy tolerance of up to 1e-4 mm, and refused if none agrees."""
+    vol, vt, seen = lambda x: sum(s.volume for s in x.solids()), tool.volume, []
+    near = lambda x, y: abs(x - y) <= 1e-4 * abs(y) + 1e-3 + NOISE * v0
+    for tol in (0, 1e-6, 1e-5, 1e-4):
+        both, rest = vol(bop("Common", shape, tool, tol)), vol(bop("Cut", tool, shape, tol))
+        want = vt - both if k == "add" else -both
+        if near(both + rest, vt):
+            if abs(want) < 1e-6:
+                raise BadJob(f"{tag}: the {k} changes nothing ({'the shape is already there' if k == 'add' else 'the cutter misses the part'})")
+            out = shape + tool if k == "add" and not tol else shape - tool if not tol else bop("Fuse" if k == "add" else "Cut", shape, tool, tol)
+            if near(vol(out) - v0, want):
+                return out, want
+            seen.append(f"fuzzy {tol}: volume changed by {vol(out) - v0:.3f}, should be {want:.3f}")
+        else:
+            seen.append(f"fuzzy {tol}: overlap {both:.3f} + rest {rest:.3f} is not the tool's {vt:.3f}")
+    raise BadJob(f"{tag}: OpenCascade's {k} does not add up ({'; '.join(seen)} mm3). "
+                 "A tool face that nearly coincides with a face of the part does this: give its position exactly, or overlap it clearly")
 
 
 def _touches(f, boxes):
@@ -300,6 +327,8 @@ def _probe(faces, own, other, boxes, n=5, eps=0.01):
                 tried += 1
                 if (not inside(q - eps * nr) or inside(q + eps * nr)) and home(q - eps * nr) and not home(q + eps * nr) and (len(miss) >= 6 or off(q) > eps):
                     miss.append(q.round(3).tolist())
+                    if len(miss) >= 200:             # plainly another part; the count is then a lower bound
+                        return tried, miss
     return tried, miss
 
 

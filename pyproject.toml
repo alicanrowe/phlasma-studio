@@ -9,8 +9,9 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx", "mapbox-earcut", "defusedxml"]
 
 [project.optional-dependencies]
-cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
-robot = ["build123d", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
+# build123d 0.15 replaced the OCP bindings with nanocct; nx.py, drawing.py, step_mates.py, part.py and solid_fea.py still import OCP
+cad = ["build123d<0.15", "manifold3d", "numba", "fast-simplification"]
+robot = ["build123d<0.15", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
 sign = ["cryptography"]
 garment = ["warp-lang>=1.10", "scikit-image"]
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
