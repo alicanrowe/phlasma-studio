@@ -1385,17 +1385,33 @@ def highest(hf, P, r):
     return out
 
 
+def _cells(P, need, size=0.5):
+    """the points in squares of `size`: (order, start of each square in it, centre, half diagonal and highest need of each): lets _useful skip whole squares"""
+    k = np.floor((P - P.min(0)) / size).astype(np.int64)
+    o = np.lexsort((k[:, 1], k[:, 0]))
+    at = np.flatnonzero(np.r_[True, (np.diff(k[o], axis=0) != 0).any(1)])
+    mid = np.ascontiguousarray((k[o][at] + 0.5) * size + P.min(0))
+    return np.ascontiguousarray(P[o]), need[o], np.r_[at, len(P)], mid, 0.7072 * size, np.maximum.reduceat(need[o], at)
+
+
 @nb.njit(cache=True)
-def _useful(P, need, C, zc, grow, R, rc, out):
-    """which centres bring some point down to need, if they may sit anywhere within `grow`"""
+def _useful(P, need, at, mid, half, top, C, zc, grow, R, rc, out):
+    """which centres bring some point down to need, if they may sit anywhere within `grow`. Points as sorted by _cells"""
     for k in range(C.shape[0]):
         out[k] = False
-        for q in range(P.shape[0]):
-            if zc[k] <= need[q]:
+        for c in range(mid.shape[0]):
+            if zc[k] > top[c]:
+                continue
+            r = max(math.hypot(mid[c, 0] - C[k, 0], mid[c, 1] - C[k, 1]) - grow - half, 0.0)
+            if r > R - RIM or zc[k] + _f(r, R, rc) > top[c]:
+                continue
+            for q in range(at[c], at[c + 1]):
                 r = max(math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1]) - grow, 0.0)
                 if r <= R - RIM and zc[k] + _f(r, R, rc) <= need[q]:
                     out[k] = True
                     break
+            if out[k]:
+                break
 
 
 @nb.njit(cache=True)
@@ -1407,6 +1423,8 @@ def _serve(P, need, h, C, zc, R, rc):
             continue
         b, at = need[q] + 1e-9, -1
         for k in range(C.shape[0]):
+            if zc[k] >= b:
+                continue
             r = math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1])
             if r <= R - RIM and zc[k] + _f(r, R, rc) < b:
                 b, at = zc[k] + _f(r, R, rc), k
@@ -1419,7 +1437,20 @@ def _serve(P, need, h, C, zc, R, rc):
     return np.array(pick, np.int64)
 
 
-def squeeze(mesh, tool, P, h, need, z_floor, allowed=None, node=0.1, finest=0.006, most=60000):
+@nb.njit(cache=True)
+def _spread(P, J, d):
+    """those of J, in order, that are more than d from every earlier one taken"""
+    out = []
+    for k in J:
+        for q in out:
+            if math.hypot(P[k, 0] - P[q, 0], P[k, 1] - P[q, 1]) <= d:
+                break
+        else:
+            out.append(k)
+    return np.array(out, np.int64)
+
+
+def squeeze(mesh, tool, P, h, need, z_floor, lift=None, node=0.1, finest=0.006, most=60000):
     """Places for a cutter that hardly fits: branch and bound over the centre. A cutter shrunk by d all round lies inside every copy of the real one moved by
     up to d, so its drop height bounds the real one from below for all centres within d of a node. Nodes whose bound cannot bring any point of P down to
     need are dropped, the others are split in four, down to `finest` mm. -> (centres, stock (n,) after them). A point that stays over its need cannot be
@@ -1440,26 +1471,24 @@ def squeeze(mesh, tool, P, h, need, z_floor, allowed=None, node=0.1, finest=0.00
         small = (max(R - d, 1e-3), max(rc - d, 0.0), 0.0, sf.z_floor)
         low = np.maximum(_tip_many(G, small, sf.mesh.ix)[0] - min(d, rc), sf.z_floor)
         keep = np.zeros(len(G), bool)
-        _useful(P[left], need[left], G, low, d, R, rc, keep)
+        _useful(*_cells(P[left], need[left]), G, low, d, R, rc, keep)
         G = np.ascontiguousarray(G[keep])
         if not len(G):
             break
-        z = sf.z(G)
-        ok = np.flatnonzero(np.ones(len(G), bool) if allowed is None else allowed(G, z))
-        pick = _serve(P, need, h, np.ascontiguousarray(G[ok]), z[ok], R, rc)
-        C.append(G[ok[pick]])
+        z = sf.z(G) if lift is None else np.maximum(sf.z(G), lift(G))
+        C.append(G[_serve(P, need, h, G, z, R, rc)])
         left = h > need
         s *= 0.5
         G = np.concatenate([G + [a * 0.5 * s, b * 0.5 * s] for a in (-1, 1) for b in (-1, 1)])
     return np.vstack(C) if C else np.zeros((0, 2)), h
 
 
-def reach(mesh, tool, P, h, z_part, z_floor, off, lim, allowed=None, node=0.1, most=4000):
+def reach(mesh, tool, P, h, z_part, z_floor, off, lim, lift=None, node=0.1, most=4000):
     """Tool centres that bring the stock h (n,) at the points P (n, 2) down to the part (height z_part), or as near to it as this cutter gets: -> (centres
     (m, 2), stock (n,) after them). The highest point first: its best centre (the place where the cutter's surface over that point gets lowest without
     touching the mesh) is found by drop-cutter on nodes `node` apart and a pattern search to 5e-4 mm; the cutter is then stamped on all points, and those
     within lim / 2 of the part need no centre of their own. Last, squeeze() looks for places that hardly fit. off(k, z) -> distance from the part of points k
-    at heights z. allowed(xy, tip z) -> bool: where the cutter may be. Never claims too much: a centre found is a place the cutter can go to."""
+    at heights z. lift(xy) -> lowest tip heights at which shank and holder are clear: the cutter goes as deep as they let it. Never claims too much: a centre found is a place the cutter can go to."""
     from scipy.spatial import cKDTree
     sf = Surface(mesh, tool, 0.0, z_floor)
     P, h = np.ascontiguousarray(np.asarray(P, float).reshape(-1, 2)), np.array(h, float)
@@ -1467,22 +1496,19 @@ def reach(mesh, tool, P, h, z_part, z_floor, off, lim, allowed=None, node=0.1, m
     lo, hi = P.min(0) - R - node, P.max(0) + R + node
     X, Y = np.arange(lo[0], hi[0] + node, node), np.arange(lo[1], hi[1] + node, node)
     G = np.stack(np.meshgrid(X, Y), -1).reshape(-1, 2)
-    near = np.isfinite(cKDTree(P).query(G, distance_upper_bound=R + node)[0])
+    tree = cKDTree(P)
+    near = np.isfinite(tree.query(G, distance_upper_bound=R + node)[0])
     Z = np.full(len(G), 1e30)
     if near.any():
         z = sf.z(G[near])
-        Z[near] = z if allowed is None else np.where(allowed(G[near], z), z, 1e30)
+        Z[near] = z if lift is None else np.maximum(z, lift(G[near]))
     N = np.zeros((len(P), 4, 3))
     _best_node(P, X, Y, Z.reshape(len(Y), len(X)), R, rc, N)
     done, C = off(np.arange(len(P)), h) <= 0.5 * lim, []
     while most > 0 and not done.all():
         J = np.flatnonzero(~done)
         J = J[np.argsort(-h[J])]
-        pick = []
-        for k in J[:400]:                                            # a few at a time, far enough apart not to do each other's work
-            if all(math.dist(P[k], P[q]) > 0.5 * R for q in pick):
-                pick.append(k)
-        pick = np.array(pick[:64])
+        pick = _spread(P, J[:400], 0.5 * R)[:64]                     # a few at a time, far enough apart not to do each other's work
         most -= len(pick)
         B = np.zeros((len(pick), 3))
         _best_place(P[pick], N[pick], node, sf.T, sf.mesh.ix, B, np.zeros(len(pick), bool))
@@ -1491,37 +1517,42 @@ def reach(mesh, tool, P, h, z_part, z_floor, off, lim, allowed=None, node=0.1, m
             A = np.zeros((int(maybe.sum()), 3))
             _best_place(P[pick[maybe]], N[pick[maybe]], node, sf.T, sf.mesh.ix, A, np.ones(len(A), bool))
             B[maybe] = A
+        if lift is not None:
+            n = N[pick, N[pick, :, 0].argmin(1)]                     # the nodes know about shank and holder, the search does not
+            z = sf.z(B[:, 1:])
+            B[:, 0] += np.maximum(lift(B[:, 1:]) - z, 0.0)
+            B = np.where(B[:, :1] <= n[:, :1], B, n)
         ok = B[:, 0] < h[pick] - 0.4 * lim                            # worth a visit: much lower, or a little lower and in tolerance
         ok |= (B[:, 0] < h[pick] - 1e-3) & (off(pick, np.minimum(B[:, 0], h[pick])) <= 0.98 * lim) & (off(pick, h[pick]) > 0.98 * lim)
-        if allowed is not None and ok.any():
-            ok[ok] = allowed(B[ok, 1:], sf.z(B[ok, 1:]))
         done[pick] = True
+        for k in pick[~ok]:                                          # nothing to gain here: nor beside it (squeeze still looks there)
+            done[tree.query_ball_point(P[k], 0.15)] = True
         if ok.any():
             c, old = np.ascontiguousarray(B[ok, 1:]), h.copy()
             C.append(c)
-            _stamp(P, h, c, sf.z(c), R, rc)
+            _stamp(P, h, c, sf.z(c) if lift is None else np.maximum(sf.z(c), lift(c)), R, rc)
             new = np.flatnonzero(h < old)
             done[new[off(new, h[new]) <= 0.5 * lim]] = True
     U = np.flatnonzero(off(np.arange(len(P)), h) > lim)
     if len(U):
-        c, h[U] = squeeze(mesh, tool, P[U], h[U], np.maximum(z_part[U] + 0.98 * lim, h[U] - lim), z_floor, allowed, node)
+        c, h[U] = squeeze(mesh, tool, P[U], h[U], np.maximum(z_part[U] + 0.98 * lim, h[U] - lim), z_floor, lift, node)
         C.append(c)
     return np.vstack(C) if C else np.zeros((0, 2)), h
 
 
-def touch_up(prog, mesh, tool, C, z_floor, stock_top, allowed=None, tol=0.005, feed=None, plunge=None, max_link=None, tag="finish_cleanup"):
-    """go to every tool centre in C (n, 2) at its drop-cutter height: nearest next, on the surface where the straight link between two is allowed(xy, tip z), else
+def touch_up(prog, mesh, tool, C, z_floor, stock_top, lift=None, tol=0.005, feed=None, plunge=None, max_link=None, tag="finish_cleanup"):
+    """go to every tool centre in C (n, 2) at its drop-cutter height, or at lift(xy) where shank or holder would hit: nearest next, on the surface where the straight link between two stays over lift, else
     up and over. stock_top(xy) -> highest stock under the cutter: rapids end 0.5 mm above it. A cutter that cannot plunge ramps down beside the place."""
     sf = Surface(mesh, tool, 0.0, z_floor)
     o = _Out(prog, sf, tool, tol, feed, plunge, 0.0, tag, 1.5 * tool.d if max_link is None else max_link)
-    left, P = np.ones(len(C), bool), np.column_stack([C, sf.z(C)])
+    left, P = np.ones(len(C), bool), np.column_stack([C, sf.z(C) if lift is None else np.maximum(sf.z(C), lift(C))])
     down = False
 
     def free(p):
         """every 0.05 mm of a path"""
         q = [p[:1]] + [a + (b - a) * np.linspace(0, 1, 2 + int(math.dist(a, b) / 0.05))[1:, None] for a, b in zip(p[:-1], p[1:])]
         q = np.vstack(q)
-        return allowed is None or bool(allowed(q[:, :2], q[:, 2] + 1e-6).all())
+        return lift is None or bool((lift(q[:, :2]) <= q[:, 2] + 1e-6).all())
     o.stats.update(places=len(C), skipped=0)
     th = np.arange(8) * math.pi / 4
     while left.any():

@@ -23,6 +23,7 @@ finished part from both sides, and every column round the part must be cut throu
 something that holds it. More setups, other angles and faces that only a side setup sees are refused or fail (cam3d_parts.hidden_area)."""
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
 import math
@@ -205,8 +206,15 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
     opt = {o["tool"]: {k: o[k] for k in ("feed", "plunge") if k in o} for o in job["ops"] if o["op"] != "drill"}
     last = [o["tool"] for o in job["ops"] if o["op"] in PLAN]
     order = [t for t in dict.fromkeys(last[::-1] + list(tools)) if tools[t].kind != "drill" and (opt.get(t, {}).get("feed") or tools[t].feed() > 0)]
-    hf = stock if stock is not None else J.box_stock((bx[0], bx[1], low, bx[2], bx[3], top), px)
+    if stock is None:                                                # finer than the judge's pixels where that is cheap: what lies between them counts too
+        n3 = 3 if px > 0.06 and (bx[2] - bx[0]) * (bx[3] - bx[1]) < 1e6 * (px / 3) ** 2 else 1
+        hf = J.box_stock((bx[0], bx[1], low, bx[2], bx[3], top), px)
+        if n3 > 1:                                                   # same outline: every pixel in three, so that the middle one has the judge's pixel centre
+            hf = HeightField(hf.x0, hf.y0, px / 3, hf.z.repeat(3, 0).repeat(3, 1))
+    else:
+        hf, n3 = stock, 1
     target = Q.target_of(full, hf, low)
+    rough_target = target if n3 == 1 else Q.target_of(full, HeightField(hf.x0, hf.y0, px, hf.z[1::3, 1::3]), low)
     sim, k0, tid, stats = None, 0, None, {"op": "cleanup", "rounds": []}
 
     def replayed():
@@ -215,34 +223,49 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         k0 = len(prog.moves)
         sim = J.simulate3(mv, tools, hf, bottom=low, target=target)
         hf = sim.hf
-    replayed()
+
+    def candidates():
+        """pixels with stock over the limit, without the inside of areas that the judge's (generous) reach test on its own pixels gives up"""
+        from scipy.ndimage import minimum_filter
+        c = sim if n3 == 1 else dataclasses.replace(sim, hf=HeightField(hf.x0, hf.y0, px, hf.z[1::3, 1::3]), target=rough_target, last=sim.last[1::3, 1::3])
+        m = J.verdict(c, leftover_limit=lim, unreachable="report")["_maps"]
+        if n3 == 1:
+            return m["left"] & ~m["stuck"]
+        on = (hf.z - target.T > lim) & ~minimum_filter(m["stuck"], 3).repeat(3, 0).repeat(3, 1)
+        if on.any():
+            d = hf.z[on] - target.T[on]
+            on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), d)[0] > lim
+        return on
     X, Y = np.meshgrid(hf.xc, hf.yc)
     near = J._Near(target, hf)
+    replayed()
+    idle = {}                                                        # tool: length of the program when it last found nothing to do
     for r in range(rounds):
         did = False
         for t in order:
             tool = tools[t]
-            m = J.verdict(sim, leftover_limit=lim, unreachable="report")["_maps"]
-            on = m["left"] & ~m["stuck"]
+            if idle.get(t) == len(prog.moves):
+                continue
+            on = candidates()
             if not on.any():
                 continue
             P, h, zt = np.column_stack([X[on], Y[on]]), hf.z[on], target.T[on]
             ok, _, lift = _holder_region(mesh, tool, hf, top, bx, ppx, floor, 0.0, px)
 
-            def clear(p, z):
-                if lift is None:
-                    return np.ones(len(p), bool)
-                ok = _sample(lift[0], p[:, 0], p[:, 1], -1e5) <= z
-                k = np.flatnonzero(~ok & (_sample(lift[1], p[:, 0], p[:, 1], -1e5) <= z))      # only the shank that is as wide as the cutter: pixel by pixel
+            def clear(p):
+                """lowest tip height for shank and holder; the grid's (generous) answer, and for a shank as wide as the cutter pixel by pixel where that is lower"""
+                z, w = [_sample(q, p[:, 0], p[:, 1], -1e5) for q in lift]
+                k = np.flatnonzero(z > np.maximum(w, floor))
                 if len(k):
-                    ok[k] = F.highest(hf, p[k], tool.r + max(hf.px, 0.05) + 0.005) - tool.flute_len <= z[k]
-                return ok
+                    z[k] = np.maximum(w[k], np.minimum(z[k], F.highest(hf, p[k], tool.r + max(px, 0.05) + 0.71 * hf.px + 0.005) - tool.flute_len))
+                return z
 
             def off(k, z):
                 q = np.clip(z, zt[k], 1e6)
                 return near(np.column_stack([P[k], q]), q - zt[k] + 1e-9)[0]
-            C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, clear)
+            C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, lift and clear)
             if not len(C):
+                idle[t] = len(prog.moves)
                 continue
             n = int(math.ceil(tool.r / hf.px)) + 1
 
@@ -250,7 +273,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 i, j = int((p[0] - hf.x0) / hf.px), int((p[1] - hf.y0) / hf.px)
                 w = hf.z[max(0, j - n):max(0, j + n + 1), max(0, i - n):max(0, i + n + 1)]
                 return float(w.max()) if w.size else floor
-            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, clear, **opt.get(t, {}))
+            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lift and clear, **opt.get(t, {}))
             stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01).sum()) * hf.px ** 2, 3), **st})
             replayed()
             did = True

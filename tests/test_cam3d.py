@@ -151,7 +151,8 @@ def test_cleanup_takes_the_fillet_of_the_ball_out_with_the_flat_cutter(tmp_path)
     pl, r = _run(_boss_job(tmp_path))
     c = pl["stats"][-1]
     assert r["pass"], r["checks"]
-    assert c["op"] == "cleanup" and [q["tool"] for q in c["rounds"]] == [1] and c["rounds"][0]["places"] < 60
+    n = {q["tool"]: q for q in c["rounds"]}
+    assert c["op"] == "cleanup" and len(n) == len(c["rounds"]) and n[1]["stock_mm2"] > 10.0 and sum(q["places"] for q in n.values()) < 60
     assert _run(_boss_job(tmp_path, ops=[{"op": "finish", "tool": 2, "scallop": 0.02, "leave": 0.1}]))[0]["stats"][-1]["op"] == "finish"      # stock kept on purpose stays
 
 
