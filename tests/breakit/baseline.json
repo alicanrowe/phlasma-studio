@@ -1,0 +1,389 @@
+{
+ "cadgen/build-cut-misses": {
+  "area": "build",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/build-two-cuts-good": {
+  "area": "build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-add-misses": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-ambiguous": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-boss-floats": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-cuts-a-neighbour": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-move-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-no-such-hole": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-remove-cbore-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-resize-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-thicken-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-wrong-result": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-wrong-volume": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/hole-key-ignored": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-cbore-other-end": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-cross-hole-far-side": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-in-inches-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-loose-body": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-pattern-phase": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-pcd-1mm": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/misspelt-key": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-copy-misses": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-runs-off": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-blind-not-through": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-drawn-scale": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-extra-hole": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-hole-1mm-off": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-hole-missing": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-inch-as-mm": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-pocket-mirrored": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-pocket-wrong-side": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/square-pocket-unstated": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/step-plate-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/symmetry-broken": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/tap-depth-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/tap-depth-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/through-from-mid-plane": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/through-symmetric-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/unknown-requirement": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/wall-thin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ }
+}
