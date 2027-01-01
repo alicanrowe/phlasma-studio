@@ -169,8 +169,14 @@ class Fem:
         q = self.p[self.bf] - at
         s = q @ axis
         r = np.linalg.norm(q - s[..., None] * axis, axis=2)
-        ok = (np.abs(r - d / 2) < tol).all(1) & (s > lo - tol).all(1) & (s < hi + tol).all(1) & (np.abs(self.fnormal @ axis) < 0.05)
-        return Region(self, np.nonzero(ok)[0])
+        ok = (np.abs(r - d / 2) < tol).all(1) & (s > lo - tol).all(1) & (s < hi + tol).all(1) & (np.abs(self.fnormal @ axis) < 0.7)
+        g = Region(self, np.nonzero(ok)[0])
+        if len(g.w):                                         # the true radial normal, not the facet's, which leans on a skew mesh
+            e = g.x - at
+            e -= (e @ axis)[:, None] * axis
+            e /= np.linalg.norm(e, axis=1)[:, None]
+            g.n = e * np.sign((g.w * np.einsum("ij,ij->i", g.n, e)).sum())
+        return g
 
     # ------------------------------------------------------------ stiffness, supports, loads
     def stiffness(self, E, nu):
