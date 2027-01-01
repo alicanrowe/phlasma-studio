@@ -22,7 +22,13 @@ from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
 
-DIRECT_MAX = 16000           # unknowns; above it smoothed-aggregation CG. MY CHOICE from timings on brackets, 1 Jan 2027: 10 k direct 0.4 to 0.7 s, CG 1.3 s; 20 k 3.3 and 2.1 s; 22 k 13 and 3.9 s; 35 k 9 and 4.3 s (machine shared); answers equal to 1e-6
+DIRECT_MAX = 16000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 1 Jan 2027
+DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
+CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
+# Seconds, 1 thread, shared machine: CG | SuperLU MMD_AT_PLUS_A | COLAMD. Neither always wins: the bulkier the part, the more a factorisation fills in; the thinner it is, the worse CG converges
+#   dev01 L bracket, no ribs   26 k    2.1 |  2.8 |  6.7        51 k   4.3 | 51 | 27
+#   dev08 link                 30 k    1.8 | 13.5 | 11.5        59 k   3.7
+#   1200 x 300 x 3 mm shelf    24 k   stalled | 1.3 | 1.5       55 k   stalled (400 steps, 39 s) | 4.8 | 8.7
 
 
 def _bary(d, powers):
@@ -103,6 +109,35 @@ def mesh_part(src, maxh, curvature=1.0, grading=0.35, near=()):
     if not len(t):
         raise ValueError("the mesher produced no tetrahedra")
     return {"points": p, "tets": t}
+
+
+class Stalled(Exception):
+    pass
+
+
+def _pcg(mul, b, x, pre, most, rtol=1e-7):
+    """preconditioned conjugate gradients -> (x, steps). Raises Stalled when, from step 60 on, the pace of the last 30 steps would not
+    get there within `most`. Not sooner and not by the mean: on a slender bracket the residual first rises for 30 steps and then falls 1e-7 within 90; on a thin shelf it never falls"""
+    x = np.zeros_like(b) if x is None else x.copy()
+    r = b - mul(x)
+    goal, p, rz, past = rtol * np.linalg.norm(b), None, 1.0, []
+    for k in range(most + 1):
+        now = np.linalg.norm(r)
+        if now <= goal:
+            return x, k
+        past.append(now)
+        if k >= 60 and k % 10 == 0:
+            pace = math.log(min(past[-40:-30]) / min(past[-10:])) / 30
+            if k + math.log(now / goal) / max(pace, 1e-9) > most:
+                break
+        z = pre(r)
+        rz, old = r @ z, rz
+        p = z if p is None else z + rz / old * p
+        q = mul(p)
+        a = rz / (p @ q)
+        x += a * p
+        r -= a * q
+    raise Stalled(f"CG stalled after {k} steps at {now / max(np.linalg.norm(b), 1e-300):.1e} of the load")
 
 
 class Region:
@@ -282,9 +317,16 @@ class Fem:
         F = np.column_stack(cases)
         C, kp = (np.column_stack([p[0] for p in self.patches]), np.array([p[1] for p in self.patches])) if self.patches else (np.zeros((n, 0)), np.zeros(0))
         nc, m, self.pushes = F.shape[1], len(kp), [np.zeros(len(kp))] * F.shape[1]
-        if n <= DIRECT_MAX:
+        U = None
+        if n > DIRECT_MAX:
+            try:
+                U = self._iterate(A, F, C, kp, CG_MAX if n <= DIRECT_LAST else CG_MORE)
+            except Stalled as e:
+                if n > DIRECT_LAST:
+                    raise ValueError(f"the FEA solve did not converge ({e}), and {n} unknowns are too many for the direct solve") from None
+        if U is None:
             X = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve(np.column_stack([F, C]))
-            self.solver = "SuperLU"
+            self.solver = "SuperLU" if n <= DIRECT_MAX else "SuperLU, CG stalled"
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
             if m:                                            # push = k max(0, movement into the wall): a small quadratic programme over the patches, solved exactly (non-negative least squares)
                 S_ = C.T @ XC
@@ -292,36 +334,41 @@ class Fem:
                 for i in range(nc):
                     lam, _ = nnls(L.T, np.linalg.solve(L, C.T @ U[i]), maxiter=50 * m)
                     U[i], self.pushes[i] = U[i] - XC @ lam, lam
-        else:
-            import pyamg
-            from scipy.sparse.linalg import LinearOperator, cg
-            B = np.zeros((n, 6))
-            for c in range(3):
-                B[c::3, c] = 1.0
-            for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
-                B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-            pre = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu").aspreconditioner()
-            A_, Cs = A.tocsr(), csr_matrix(C)
-            self.solver, U = "pyamg SA + CG", []
-            for i in range(nc):
-                x, on = None, np.ones(m, bool)
-                for _ in range(25):                          # which patches touch: guess, solve, look again (an active set, the semi-smooth Newton of cad/solid_contact.py)
-                    op = LinearOperator((n, n), matvec=lambda v, on=on: A_ @ v + Cs @ (np.where(on, kp, 0.0) * (Cs.T @ v)), dtype=float)
-                    x, _ = cg(op, F[:, i], x0=x, rtol=1e-7, maxiter=400, M=pre)
-                    w = Cs.T @ x
-                    if ((w > 0) == on).all():
-                        break
-                    on = w > 0
-                else:
-                    raise ValueError("the wall contact did not settle")
-                U.append(x)
-                self.pushes[i] = np.where(on, kp * w, 0.0)
         got = A @ np.column_stack(U) + C @ np.column_stack(self.pushes)
         res = np.abs(got - F).max() / max(np.abs(F).max(), 1e-30)
         if not res < 1e-4:
             raise ValueError(f"the FEA solve did not converge (residual {res:.1e})")
         self.applied = [f.reshape(-1, 3).sum(0) for f in F.T]
         return [x.reshape(-1, 3) for x in U]
+
+    def _iterate(self, A, F, C, kp, most):
+        """CG with smoothed-aggregation multigrid for every load case. Raises Stalled"""
+        import pyamg
+        n, m = len(F), len(kp)
+        B = np.zeros((n, 6))
+        for c in range(3):
+            B[c::3, c] = 1.0
+        for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
+            B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
+        pre = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu").aspreconditioner()
+        A_, Cs, U, steps = A.tocsr(), csr_matrix(C), [], 0
+        for i in range(F.shape[1]):
+            x, on, spent = None, np.ones(m, bool), 0
+            for _ in range(25):                              # which patches touch: guess, solve, look again (an active set, the semi-smooth Newton of cad/solid_contact.py)
+                x, k = _pcg(lambda v: A_ @ v + Cs @ (np.where(on, kp, 0.0) * (Cs.T @ v)), F[:, i], x, pre.matvec, most)
+                steps, spent = steps + k, spent + k
+                w = Cs.T @ x
+                if ((w > 0) == on).all():
+                    break
+                if spent > 2 * most:
+                    raise Stalled(f"the wall contact had not settled after {spent} CG steps")
+                on = w > 0
+            else:
+                raise Stalled("the wall contact did not settle")
+            U.append(x)
+            self.pushes[i] = np.where(on, kp * w, 0.0)
+        self.solver = f"pyamg SA + CG, {steps} steps"
+        return U
 
     def reactions(self, u, case=0):
         """[(name, force on the part, moment about the region's centroid, centroid)] of each support; the walls' pushes of load case number `case` last"""
