@@ -90,6 +90,24 @@ def build_design(req, rails=None):
                        {"name": "xmove", "kind": "prismatic", "parent": "ycar", "child": "xcar", "origin": [0, 0, "yt"], "axis": [1, 0, 0], "limits": [-tx / 2, tx / 2]}]}
 
 
+def undrilled(design):
+    """-> (the same plates without their holes, {plate: [(x, y, z0, depth, radius)]}): a preview cuts all of a plate's holes in one go, several times quicker than feature by feature"""
+    parts, holes = {}, {}
+    for n, p in design["parts"].items():
+        job = p["features"]
+        cut = {f["sketch"]: f for f in job["features"] if f["type"] == "hole"}
+        parts[n] = {**p, "features": {**job, "features": [f for f in job["features"] if f["type"] != "hole" and f["id"] not in cut]}}
+        holes[n] = [(*f["points"][c], f["offset"], cut[f["id"]].get("depth"), r) for f in job["features"] if f["id"] in cut for c, r in f["circles"].values()]
+    return {**design, "parts": parts}, holes
+
+
+def drill(solid, holes):
+    from build123d import Cylinder, Pos
+    if not holes:
+        return solid
+    return solid.cut(*(Pos(x, y, z if d is None else z + d / 2) * Cylinder(r, d or 1e3) for x, y, z, d, r in holes))
+
+
 def _spec(req, axis, motor, lead, pitch, moving_parts, payload, mass_moving, cur):
     from . import vendor as V
     from . import friction_data as FD

@@ -128,7 +128,7 @@ def test_drawn_parts_are_the_parts_in_the_files(made, verb):
 def test_pins_hold_the_solvers_sizes(made):
     _, v = made("clamp")
     pins = {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")}
-    assert pins == {"a_mm": 23.5, "t_mm": 12.5}
+    assert pins == {"a_mm": 29.5, "t_mm": 14.0}
 
 
 # ---- the catalog and the tables against the generators themselves

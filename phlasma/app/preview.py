@@ -31,7 +31,8 @@ def _clamp(job, s, man, design):
 
 def _stage(job, s, man, design):
     from ..cad import stage as S
-    return s, man, S.build_design({**job, "_base_thickness_mm": design["params"]["bt"]}, s.get("rail_blocks")), None
+    plates, holes = S.undrilled(S.build_design({**job, "_base_thickness_mm": design["params"]["bt"]}, s.get("rail_blocks")))
+    return {**s, "drill": holes}, man, plates, None
 
 
 def _spring(job, s, man, design):

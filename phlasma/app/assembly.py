@@ -175,8 +175,10 @@ def _dress_stage(parts, joints, n, s, get):
     if not s.get("chosen") or not s.get("rail_blocks"):
         return parts, joints
     from ..cad.materials import MOTORS
-    from ..cad.stage import guides
+    from ..cad.stage import drill, guides
     P, J = _by(parts), _by(joints)
+    for k, holes in (s.get("drill") or {}).items():          # a preview leaves the holes to here
+        P[k]["solid"] = drill(P[k]["solid"], holes)
     up = {a: float(H.RAIL[s["rail_blocks"][a]][0]) for a in "xy"}
     at_ = guides(tuple(float(n[k]) for k in ("bd", "yw", "yd", "xw", "xd")), s["rail_blocks"])          # where the generator put the holes
     n.update(rise_x=up["x"], rise_y=up["y"])
