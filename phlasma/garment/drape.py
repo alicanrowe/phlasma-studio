@@ -230,19 +230,20 @@ def _stack(hinges, uv, X):
 
 
 def left_alone(job, names):
-    """(piece, piece) pairs that cloth_contact.py leaves alone, in two sets. ordered: pairs with a stated order or cover. skipped: when the
-    job names its contact_pairs = [[piece name, piece name], ...], every pair that is not on that list, ordered or not (safe beside
-    hold_order, whose layers start closer than the contact gap)."""
+    """(piece, piece) pairs that cloth_contact.py treats on their own, in two sets. ordered: pairs with a stated order, kept closer than the
+    full gap. skipped: pairs it leaves alone, which are covered pairs (a collar swinging down changes sides on purpose) and, when the job names
+    its contact_pairs = [[piece name, piece name], ...], every pair that is not on that list, ordered or not (safe beside hold_order, whose
+    layers start closer than the contact gap)."""
     num = {n: i for i, n in enumerate(names)}
     ordered = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
-    ordered |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
-    want, skipped = job.get("contact_pairs"), set()
+    skipped = {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+    want = job.get("contact_pairs")
     if want:
         bad = sorted({n for q in want for n in q} - set(num))
         if bad:
             raise ValueError(f"contact_pairs: no piece named {bad}")
         on = {(num[a], num[b]) for a, b in want} | {(num[b], num[a]) for a, b in want}
-        skipped = {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
+        skipped |= {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
     return ordered, skipped
 
 
@@ -585,9 +586,11 @@ def drape(job, out, log, **opts):
     if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
         from .cloth_contact import ClothContact
         ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
-        held = ordered | skipped
-        cl.contact = ClothContact(cl, tris, pid, held)
-        log("contact_all" if not job.get("contact_pairs") else "contact_pairs", left_to_other_rules=len(held))
+        held = ordered - skipped  # kept a little closer than their own rule keeps them
+        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
+        # Flat pieces wrapped round the body may have to pass each other while the seams pull in; pieces that start from their 3D shape are already in order
+        cl.contact.always = all(M["piece"].spec.get("start") for M in G["meshes"])
+        log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
@@ -628,6 +631,7 @@ def drape(job, out, log, **opts):
     # `warm_pose=true`: the coarse drape is sewn but its arms are still up (run it with pose_s=0, settle_s=0); only sew is
     # skipped and the fine mesh makes its own folds as the arms come down. Closer to the cold run (mean 0.5 mm at 8
     # iterations, 2.8 mm at 32) but not proven equal: at 32 iterations the left sleeve still differed beyond a 5 % dt change.
+    # `warm_near_mm` (default 5) lets it start from a neighbouring pattern, for a search over small pattern changes; confirm the winner cold.
     warm, arms_up = bool(o.get("warm_start")), bool(o.get("warm_pose"))
     if arms_up and not warm:
         raise ValueError("warm_pose needs warm_start")
@@ -635,7 +639,7 @@ def drape(job, out, log, **opts):
         if o.get("from_state"):
             raise ValueError("warm_start and from_state can't be combined")
         from .warm import map_state
-        x0 = map_state(o["warm_start"], G["meshes"], log=log).astype(np.float32)
+        x0 = map_state(o["warm_start"], G["meshes"], log=log, near=float(o.get("warm_near_mm", 5.0)) / 1000).astype(np.float32)
         cl.x.assign(x0)
         cl.xp.assign(x0)
         cl.v.zero_()
@@ -715,6 +719,13 @@ def drape(job, out, log, **opts):
             watch.frame("sew", i, n_sew, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(0, i + 1)
+    # bend_release ("pose" or "settle", with bend_G): from that phase on the cross springs are dropped and bending is the flexural rigidity alone. They are
+    # close to rigid struts, which keeps flat pieces from folding through each other while they are sewn but makes an edge stretch where leather would bend.
+    release = o.get("bend_release")
+    if release not in (None, "pose", "settle"):
+        raise ValueError(f"bend_release is pose or settle, not {release!r}")
+    if release == "pose" or (release and ph0 == 2):
+        cl.keep_cross = False
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
         if arms_up or not warm:
@@ -739,6 +750,8 @@ def drape(job, out, log, **opts):
     # points (a neck point, a seam end), and is not in the cloth; the first half only has to fall into place.
     it_settle = o.get("settle_iters", 3 * o["iters"])
     it_end = o.get("settle_iters_end", it_settle)
+    if release:
+        cl.keep_cross = False
     for i in range(i_settle, n_settle):  # 3. settle
         cl.step(dt, it_settle if i < n_settle // 2 else it_end, seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle = i + 1
