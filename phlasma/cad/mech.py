@@ -294,6 +294,15 @@ class Mech:
             raise ValueError("no value for " + ", ".join(f"joint {n} (follows '{self.joints[n].mimic.of}')" for n in lost) + ": the joint it follows does not exist, or they follow each other in a circle")
         return v
 
+    def past_stops(self, q=None):
+        """what is wrong with a stated pose: a joint that does not exist, or a value outside that joint's limits"""
+        bad = [f"no joint is called {n!r}" for n in (q or {}) if n not in self.joints]
+        for n, v in ({} if bad else self.values(q)).items():
+            lim = self.joints[n].limits
+            if lim is not None and not lim[0] - 1e-6 <= v <= lim[1] + 1e-6:
+                bad.append(f"joint {n} at {v:g} is outside its stops, {lim[0]:g} to {lim[1]:g}")
+        return bad
+
     def pose(self, q=None):
         """{part: 4x4 world} for joint values q."""
         v = self.values(q)
@@ -695,6 +704,36 @@ class Mech:
             ok &= bool(g)
         return {"pass": bool(ok), "fits": out, **({} if out else {"skipped": "no fit was declared with fit(), so none was measured"})}
 
+    def check_assembly(self, steps=24):
+        """can each fitted shaft get into its bore at all? The shaft part is moved out in a straight line, both ways along the fit's axis and eight ways across it, against the bore part
+        alone; if every way is blocked by more than the seated overlap, two one-piece parts are locked together (a collar on each side of a closed bore). A part that is meant to be
+        captive (printed in place, a split housing drawn as one) says so with add(..., captive=True). Other parts in the way and bends are not considered."""
+        W, bad = self.pose(), {}
+        for f in self.fits:
+            a, b = f["shaft"], f["bore"]
+            pa, pb = self.parts[a], self.parts[b]
+            if pa.meta.get("captive") or pb.meta.get("captive") or pa.problem() or pb.problem():
+                continue
+            ma, mb = pa.manifold().transform(W[a][:3, :4]), pb.manifold().transform(W[b][:3, :4])
+            seated = float((ma ^ mb).volume())
+            ba, bb = self._world_mesh(a, W).bounds, self._world_mesh(b, W).bounds
+            ax = f.get("axis", 2)
+            o = [i for i in range(3) if i != ax]
+            dirs = [(ax, s, None) for s in (1, -1)] + [(None, 0, math.radians(45 * k)) for k in range(8)]
+            for i, s, th in dirs:
+                d = np.zeros(3)
+                if th is None:
+                    d[i] = s
+                else:
+                    d[o[0]], d[o[1]] = math.cos(th), math.sin(th)
+                # travel until the two boxes part along d's largest component
+                far = min(((bb[1][k] - ba[0][k]) if d[k] > 0 else (ba[1][k] - bb[0][k])) / abs(d[k]) for k in range(3) if abs(d[k]) > 1e-9)
+                if all(float((ma.translate(tuple(d * far * n / steps)) ^ mb).volume()) <= seated + self._tol(a, b) for n in range(1, steps + 1)):
+                    break
+            else:
+                bad[f"{a}/{b}"] = f"{a} cannot be put into {b} or taken out of it in a straight line: split one of them, or make a collar a separate part"
+        return {"pass": not bad, "locked": bad}
+
     def check_walls(self):
         from .checks import wall_thickness
         out, ok, unseen = {}, True, []
@@ -767,6 +806,7 @@ class Mech:
         rep["checks"]["limits"] = self.check_limits(sw)
         rep["checks"]["function"] = self.check_functions()
         rep["checks"]["fits"] = self.check_fits()
+        rep["checks"]["assembly"] = self.check_assembly()
         rep["checks"]["walls"] = self.check_walls()
         rep["checks"]["purchasable"] = self.check_purchasable()
         if getattr(self, "mates", None):

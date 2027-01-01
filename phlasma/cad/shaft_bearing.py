@@ -106,7 +106,7 @@ def shaft_bearing(job, out, log, **opts):
     for k in ("radial_load_n", "span_mm", "rpm", "required_life_h"):
         if k not in req:
             raise BadJob(f"shaft_bearing: requirements need {k!r}")
-    GC.check_requirements("shaft_bearing", req, positive=("radial_load_n", "span_mm", "rpm", "required_life_h", "min_bore_mm", "body_diameter_mm", "shoulder_offset_mm", "max_slope_rad", "max_deflection_mm"), zero_ok=("torque_nm", "fillet_radius_mm"))
+    GC.check_requirements("shaft_bearing", req, positive=("radial_load_n", "span_mm", "rpm", "required_life_h", "min_bore_mm", "body_diameter_mm", "shoulder_offset_mm", "max_slope_rad", "max_deflection_mm"), zero_ok=("torque_nm", "fillet_radius_mm"), known=("load_position", "shaft_material",))
     if not 0.0 < float(req.get("load_position", 0.5)) < 1.0:
         raise BadJob("shaft_bearing: load_position must lie between the bearings (above 0, below 1); an overhung load is not handled")
     os.makedirs(out, exist_ok=True)

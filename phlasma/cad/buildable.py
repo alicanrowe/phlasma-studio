@@ -6,6 +6,7 @@ job: {"flat": [{"file": "a.dxf", "material": "6061", "stock_in": 0.25, "qty": 1,
       "machined": [{"file": "b.step", "material": "6061"}]}
 """
 import json
+import math
 import os
 
 import numpy as np
@@ -37,8 +38,6 @@ def read_cut_dxf(path, tol=0.005, join=0.01):
     read; loose lines and arcs are chained end to end (within `join` mm). A contour that does not close, crosses itself or another one, or lies on
     top of a copy of itself is named in problems: a cutter would leave metal, or cut it twice. Metres ($INSUNITS 6, what ezdxf writes when nobody set the
     units) are reported and read as mm; no units at all is read as mm."""
-    import math
-
     import ezdxf
     from ezdxf import path as ezpath
     from scipy.spatial import cKDTree
@@ -155,11 +154,12 @@ def section_areas(step, fracs=(0.08, 0.5, 0.92)):
 
 def hole_width(ring):
     """narrowest width of one hole (diameter of a round hole, width of a slot, straight or curved), mm."""
-    import math
-
     from shapely import maximum_inscribed_circle
     from shapely.geometry import Polygon
     g = Polygon(ring)
+    if 4 * math.pi * g.area / g.length ** 2 > 0.999:          # round: the flattened points lie on the circle, so across them is the true diameter (the box and the inscribed circle read a 1/4 in hole as 6.34)
+        c = np.asarray(ring.coords if hasattr(ring, "coords") else ring)[:-1, :2]
+        return 2 * float(np.hypot(*(c - c.mean(0)).T).max())
     xs = list(g.minimum_rotated_rectangle.exterior.coords)
     sides = [math.dist(xs[i], xs[i + 1]) for i in range(2)]
     # a curved slot has a wide bounding rectangle: the largest circle that fits in it is the cut's true width. 0.01: flattened arcs lie inside the true hole
@@ -242,6 +242,58 @@ def check_flat(item, rules, base="."):
     return {"pass": not bad, "web_mm": round(web, 2) if web < 1e8 else None, "need_mm": round(need, 2), "problems": bad, "warnings": warn}
 
 
+def sharp_inside_corners(solid, reach=12):
+    """[(edge length mm, blind, [x, y, z])] of straight inside corners between two flat walls that no end mill, ball or T-slot cutter leaves sharp. At an inside corner of walls A and B a round
+    cutter leaves no radius only when its axis stands on A or on B. So from points in front of A and B, stepping away from the corner, a straight line along A's or B's normal (either way)
+    must reach free space; where every one meets metal the tool can only come in along the corner itself and leaves its own radius there. `blind`: one end of the corner is closed."""
+    from build123d import GeomType, Vector
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    size = solid.bounding_box().diagonal
+    cls, ray = BRepClass3d_SolidClassifier(solid.wrapped), IntCurvesFace_ShapeIntersector()
+    ray.Load(solid.wrapped, 1e-6)
+
+    def inside(p):
+        cls.Perform(gp_Pnt(*p), 1e-7)
+        return cls.State() == TopAbs_IN
+
+    def hit(p, d):
+        ray.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*d)), 0.0, 2 * size)
+        return min((ray.WParameter(i) for i in range(1, ray.NbPnt() + 1)), default=None) if ray.IsDone() else None
+    faces = {}
+    for f in solid.faces():
+        if f.geom_type == GeomType.PLANE:
+            for e in f.edges():
+                if e.geom_type == GeomType.LINE:
+                    k = tuple(sorted(tuple(round(c, 4) for c in (v.X, v.Y, v.Z)) for v in e.vertices()))
+                    faces.setdefault(k, (e, []))[1].append(f)
+    out, eps = [], 1e-3 * max(size, 1.0)
+    for e, fs in faces.values():
+        if len(fs) != 2:
+            continue
+        m = np.array(tuple(e @ 0.5))
+        nA, nB = (np.array(tuple(f.normal_at(Vector(*m)))) for f in fs)
+        if abs(nA @ nB) > 0.9 or not inside(m + eps * (nA - nB)) or not inside(m + eps * (nB - nA)) or inside(m + eps * (nA + nB)):
+            continue          # not an inside corner
+        free = False
+        for along, out_of in ((nB, nA), (nA, nB)):
+            d0 = m + eps * (nA + nB)
+            room = hit(d0, along) or size
+            for s in np.linspace(0.0, 0.999 * room, reach):
+                if any(hit(d0 + s * along, k * out_of) is None for k in (1, -1)):
+                    free = True
+                    break
+            if free:
+                break
+        if not free:
+            t = np.array(tuple(e % 0.5))
+            ends = [hit(m + eps * (nA + nB), k * t) for k in (1, -1)]
+            out.append((e.length, any(x is not None for x in ends), [round(float(c), 2) for c in m]))
+    return out
+
+
 def check_machined(item, rules, base="."):
     from build123d import import_step
     r, bad, warn = rules["machined"], [], []
@@ -249,6 +301,11 @@ def check_machined(item, rules, base="."):
     n = len(s.solids())
     if n != 1:
         bad.append(f"{n} solids in one file: a shop quotes one solid per file")
+    corners = sharp_inside_corners(s)
+    if any(b for _, b, _ in corners):
+        bad.append(f"{sum(b for _, b, _ in corners)} sharp inside corner(s) in a blind pocket, first at {next(p for _, b, p in corners if b)}: a round cutter leaves its radius there; draw the radius, or relieve the corner")
+    if any(not b for _, b, _ in corners):
+        warn.append(f"{sum(not b for _, b, _ in corners)} sharp inside corner(s) in an opening that goes through: needs broaching or wire EDM, not a mill")
     _vendor(item, list(r["vendors"]), bad)
     vendors = [v for v, mats in r["vendors"].items() if item["material"] in mats]
     if not vendors:

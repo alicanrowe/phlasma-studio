@@ -20,6 +20,7 @@ from . import gear_profile as GP, generator_contract as GC
 Y_TABLE = [(12, 0.245), (13, 0.261), (14, 0.277), (15, 0.290), (16, 0.296), (17, 0.303), (18, 0.309), (19, 0.314), (20, 0.322), (21, 0.328), (22, 0.331), (24, 0.337), (26, 0.346),
            (28, 0.353), (30, 0.359), (34, 0.371), (38, 0.384), (43, 0.397), (50, 0.409), (60, 0.422), (75, 0.435), (100, 0.447), (150, 0.460), (300, 0.472), (400, 0.480), (10 ** 9, 0.485)]
 VELOCITY_A = {"cast": 3.05, "milled": 6.1, "hobbed": 3.56, "ground": 5.56}
+V_QUALITY = {"cast": 7, "milled": 7, "hobbed": 7, "ground": 12}          # best AGMA quality number of the class: 3 to 7 commercial, 8 to 12 precision (Shigley sec. 14-7)
 MODULES = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
 PINION_TEETH = [17, 18, 20, 22, 24, 28]
 MIN_CONTACT_RATIO = 1.2          # my choice: Shigley says "somewhat greater than unity, about 1.5" for a quality set; below about 1.2 one tooth pair carries the whole load for too long
@@ -34,6 +35,12 @@ def lewis_y(n):
     for (n0, y0), (n1, y1) in zip(Y_TABLE, Y_TABLE[1:]):
         if n0 <= n <= n1:
             return y0 + (y1 - y0) * (n - n0) / (n1 - n0)
+
+
+def max_speed_ms(quality):
+    """highest recommended pitch-line speed, m/s: [A + (Qv - 3)]^2 / 200, A = 50 + 56 (1 - B), B = 0.25 (12 - Qv)^(2/3) (Shigley eq. 14-28 and 14-29)"""
+    A = 50 + 56 * (1 - 0.25 * (12 - quality) ** (2 / 3))
+    return (A + quality - 3) ** 2 / 200.0
 
 
 def bending_stress(Wt, F, m, Y, V, a):
@@ -111,7 +118,7 @@ def spur_gear(job, out, log, **opts):
     os.makedirs(out, exist_ok=True)
     if "pinion_rpm" not in req or "ratio" not in req or not ("torque_nm" in req or "power_kw" in req):
         raise BadJob("spur_gear: requirements need pinion_rpm, ratio and torque_nm (or power_kw)")
-    GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio"), zero_ok=("ratio_tolerance",), factors=("design_factor",))
+    GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio"), zero_ok=("ratio_tolerance",), factors=("design_factor",), known=("profile", "material", "hardness_hb", "steel_grade",))
     n1, ratio = float(req["pinion_rpm"]), float(req["ratio"])
     T = float(req["torque_nm"]) if "torque_nm" in req else float(req["power_kw"]) * 1000.0 / (2 * math.pi * n1 / 60.0)
     prof = req.get("profile", "milled")
@@ -130,6 +137,7 @@ def spur_gear(job, out, log, **opts):
     Cp = elastic_coefficient(Eg_, nu_, Eg_, nu_)
     pick = None
     tried = 0
+    vmax, too_fast = max_speed_ms(V_QUALITY[prof]), None
     for m in MODULES:
         for Np in PINION_TEETH:
             Ng = round(ratio * Np)
@@ -139,6 +147,9 @@ def spur_gear(job, out, log, **opts):
                 continue
             d1, d2 = m * Np, m * Ng
             V = math.pi * d1 / 1000.0 * n1 / 60.0
+            if V > vmax:
+                too_fast = min(V, too_fast or V)
+                continue
             Wt = 2000.0 * T / d1
             cp = math.pi * m
             for k in (3, 4, 5):
@@ -157,6 +168,8 @@ def spur_gear(job, out, log, **opts):
         if pick:
             break
     if pick is None:
+        if too_fast is not None and not tried:
+            raise BadJob(f"spur_gear: even the smallest pinion runs at {too_fast:.0f} m/s at {n1:g} rpm; {prof} teeth are good for {vmax:.0f} m/s (Shigley eq. 14-29 at AGMA quality {V_QUALITY[prof]}), and the velocity factor says nothing beyond that")
         contact_note = f" and a contact load factor of {nd:g} on Sc {sc:g} MPa" if sc is not None else ""
         raise BadJob(f"spur_gear: no module up to {MODULES[-1]:g} mm with 17 to {PINION_TEETH[-1]} pinion teeth and a face of 3 to 5 circular pitches keeps both gears under Sy / {nd:g} = {allow:.0f} MPa in bending{contact_note} at {T:.1f} N m and ratio {ratio:g}")
     p = pick
@@ -171,6 +184,8 @@ def spur_gear(job, out, log, **opts):
                 "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f}"},
                *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {nd}", "limit": 1.0, "op": ">=", "unit": "x",
                    "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:g} MPa given by the user (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
+               {"name": "pitch-line speed within the range of the tooth quality", "expr": f"{vmax} / {p['V']}", "limit": 1.0, "op": ">=", "unit": "x",
+                "source": f"V {p['V']:.2f} m/s against [A + (Qv - 3)]^2 / 200 = {vmax:.1f} m/s at Qv {V_QUALITY[prof]}, the best number of the class ({prof}); Shigley eq. 14-29"},
                {"name": "contact ratio at least the chosen minimum", "expr": f"{mesh['contact_ratio']} / {MIN_CONTACT_RATIO}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": "mc = (sqrt(ra1^2 - rb1^2) + sqrt(ra2^2 - rb2^2) - C sin phi) / (pi m cos phi), Shigley; the minimum 1.2 is my choice"},
                {"name": "meshed outlines do not overlap over one tooth pitch", "expr": f"{OVERLAP_LIMIT} / max({mesh['max_overlap_fraction']}, 1e-12)", "limit": 1.0, "op": ">=", "unit": "x",

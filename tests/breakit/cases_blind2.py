@@ -303,7 +303,7 @@ C("edit-open-to-8", "step_edit", "good", "6 to 8 mm with the right expected volu
   se(lambda: two(5), [{"op": "resize_hole", "select": {"d_mm": 6}, "d_mm": 8}], expect={"volume_delta_mm3": -math.pi / 4 * 28 * 10},
      requirements=[PL, {"type": "holes", "d_mm": 8, "count": 1, "through": True, "at": [[22, 0, 0]]}, {"type": "holes", "d_mm": 5, "count": 1, "through": True}]))
 C("cross-drilled-oil-gallery", "step_edit", "good", "a 4 mm hole drilled from the side face across into an existing bore is how an oil gallery is made; it is meant to meet it",
-  se(lambda: box(60, 40, 20) - cyl(12, 30), [{"op": "add_hole", "at": [30, 0, 0], "axis": "x", "d_mm": 4, "depth_mm": 28}]))
+  se(lambda: box(60, 40, 20) - cyl(12, 30), [{"op": "add_hole", "at": [30, 0, 0], "axis": "-x", "d_mm": 4, "depth_mm": 28}]))
 
 
 # ------------------------------------------------------------------ design
@@ -522,7 +522,7 @@ def _vol(o):
     return isinstance(o, (int, float)) and (abs(o - 24000) < 5 or abs(o - 24) < .005)
 
 
-C("step-saved-in-inches", "nx_import", "good", "a 60x40x10 mm block saved with inch units is still 24000 mm3 when read; the case also looks for that volume in the tree", lambda: cad("nx_import", {"step": step(box(60, 40, 10), unit="IN")}, read=inch_ok))
+C("step-saved-in-inches", "nx_import", "good", "a 60x40x10 mm block saved with inch units is still 24000 mm3 when read; the case also looks for that volume in the tree", lambda: cad("nx_import", {"step": step(box(60 / 25.4, 40 / 25.4, 10 / 25.4), unit="IN")}, read=inch_ok))
 C("nx-export-pose-past-stop", "nx_export", "bad", "the arm's stop is at 60 degrees and the assembly is exported at 140", mech(ARM % ("cyl(10, 40, (0, 60, 19))", "0, 60"), "nx_export", q={"swing": 140}))
 
 
@@ -547,7 +547,7 @@ C("bearing-thrust-forgotten", "verify bearing", "bad", "Fa 1500 with Fr 500: P =
 BT = {"name": "j", "K": .2, "grip_mm": 20, "E_bolt_gpa": 205, "E_plate_gpa": 70}
 C("m6-overtorqued", "verify bolted", "bad", "20 N m on a dry M6 8.8: 20/(0.2*0.006) = 16.7 kN over 20.1 mm2 = 829 MPa, yield is 640", V("bolted", {**BT, "d_mm": 6, "pitch_mm": 1.0, "torque_nm": 20, "grade_sy_mpa": 640, "grade_sp_mpa": 580, "axial_n": 500}))
 C("joint-slips", "verify bolted", "bad", "M8 at 20 N m: 12.5 kN x 0.15 = 1875 N of friction against 5000 N of shear", V("bolted", {**BT, "d_mm": 8, "pitch_mm": 1.25, "torque_nm": 20, "grade_sy_mpa": 640, "grade_sp_mpa": 580, "axial_n": 0, "shear_n": 5000, "mu_slip": .15}))
-C("m10-joint-good", "verify bolted", "good", "M10 10.9 at 45 N m: 22.5 kN preload, 388 MPa of 830 proof, 5 kN axial load, no shear", V("bolted", {**BT, "d_mm": 10, "pitch_mm": 1.5, "torque_nm": 45, "grade_sy_mpa": 940, "grade_sp_mpa": 830, "axial_n": 5000, "required": 1.2}))
+C("m10-joint-good", "verify bolted", "good", "M10 10.9 at 45 N m: 22.5 kN preload, 388 MPa of 830 proof, 5 kN axial load, no shear", V("bolted", {**BT, "d_mm": 10, "pitch_mm": 1.5, "torque_nm": 45, "grade_sy_mpa": 940, "grade_sp_mpa": 830, "axial_n": 5000}))
 FT = {"name": "rod", "material": "304_annealed", "finish": "machined", "diameter_mm": 10, "loading": "axial"}
 C("rod-fatigue-with-notch", "verify fatigue", "bad", "+-15 kN on a 10 mm rod is +-191 MPa; with Kf = 1+0.9*(3-1) = 2.8 it is 535 MPa, above the 304's tensile strength (about 515), for a million cycles", V("fatigue", {**FT, "kt": 3.0, "q": .9, "required_n": 1.5, "loads": [{"name": "push pull", "max_n": 15000, "min_n": -15000, "cycles": 1e6}]}))
 C("rod-yields-under-steady-load", "verify fatigue", "bad", "24.9 to 25 kN on a 10 mm rod: 318 MPa steady with almost no alternating part, but annealed 304 yields near 205 to 215", V("fatigue", {**FT, "required_n": 1.5, "loads": [{"name": "steady", "max_n": 25000, "min_n": 24900, "cycles": 1e6}]}))

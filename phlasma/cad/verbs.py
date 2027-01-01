@@ -95,7 +95,10 @@ def check(job, out, log, **opts):
     m = _load(job, opts, log)
     res = _checks(m, log)
     info = X.parts_json(m, os.path.join(out, "parts.json"), {"checks": res})
-    return {"outputs": {"parts": os.path.join(out, "parts.json")}, "checks": res, "not_checked": C.not_run(m, res),
+    outs = {"parts": os.path.join(out, "parts.json")}
+    if job.get("requirements"):          # measured on a STEP, as build does; they used to be dropped without a word
+        _stated(job, X.step(m, os.path.join(out, f"{X.safe(m.name)}.step")), out, outs, res)
+    return {"outputs": outs, "checks": res, "not_checked": C.not_run(m, res),
             "metrics": {"parts": len(m.parts), "total_mass_g": info["total_mass_g"]}}
 
 
@@ -445,6 +448,12 @@ try:
 except ImportError:
     assemble = render_assembly = None
 
+def _stops(mech, q, what):
+    bad = mech.past_stops(q)
+    if bad:
+        raise BadJob(f"{what}: {'; '.join(bad)}")
+
+
 def nx_export(job, out, log, **opts):
     """STEP AP242 assembly for Siemens NX (and any AP242 reader), written and then checked without NX.
     job: {"model": "x.py" (build(p) -> Mech), "set": {...}, "q": {joint: value}}  or  {"cad_model": "x.py"} for an exact-part cad model.
@@ -456,6 +465,7 @@ def nx_export(job, out, log, **opts):
         name = m.name
     else:
         mm = _load_mech(job, opts.get("set"))
+        _stops(mm, job.get("q"), "nx_export q")
         parts, joints, extra = nx.from_mech(mm, job.get("q"))
         name = mm.name
     f = os.path.join(out, f"{name}.step")
@@ -553,6 +563,9 @@ def drawing(job, out, log, **opts):
         title = m.name
     if not items:
         raise BadJob("no solid geometry to draw")
+    lost = sorted(set(job.get("gdt") or {}) - {n for n, _ in items})
+    if lost:
+        raise BadJob(f"gdt: no part is called {', '.join(map(repr, lost))}, so those tolerances would be on no sheet (parts: {', '.join(sorted(n for n, _ in items)[:20])})")
     size = job.get("sheet", "A3")
     folder = os.path.join(out, "drawings")
     os.makedirs(folder, exist_ok=True)
@@ -996,19 +1009,25 @@ def design(job, out, log, **opts):
     from . import design as DS, tolerance as TL
     if "parts" not in job:
         raise BadJob("design: job needs 'parts'")
+    odd = sorted(k for k in job if k not in DS.KEYS and not k.startswith("_"))
+    if odd:
+        raise BadJob(f"design: unknown keys {odd}; known: {sorted(DS.KEYS)}")
     try:
         nominal = DS.measure(job)
+        clash = [{"params": {}, "why": w} for w in DS.clashes(job)]
     except DS.DesignError as e:
         return {"outputs": {}, "checks": {"build": {"pass": False, "error": str(e)}}, "metrics": {}}
     rows = []
     for r in job.get("set", []):
         try:
             m = DS.measure(job, r)
+            clash += [{"params": r, "why": w} for w in DS.clashes(job, r)]
             rows.append({"params": r, "ok": True, "moved_mm": {k: [round(a - b, 6) for a, b in zip(m[k], nominal[k])] for k in nominal}})
         except DS.DesignError as e:
             rows.append({"params": r, "ok": False, "error": str(e)})
     res = {"nominal": nominal, "rows": rows}
-    checks = {"build": {"pass": True}, "rows": {"pass": all(r["ok"] for r in rows), "failed": [r["params"] for r in rows if not r["ok"]]}}
+    checks = {"build": {"pass": True}, "rows": {"pass": all(r["ok"] for r in rows), "failed": [r["params"] for r in rows if not r["ok"]]},
+              "pose": {"pass": not clash, "problems": clash}}
     tl = job.get("tolerance")
     if tl:
         base = {**job.get("params", {})}
