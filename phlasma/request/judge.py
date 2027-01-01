@@ -20,7 +20,8 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
                         null = not said: no wall in any load case that presses the part into that face (more than PRESS of the force along the normal), so that ground nobody mentioned never does the part's
                         work; the wall stays where a bracket is pulled off it and pried against it. Without the wall a case is solved twice, with every bolt as a spring on its washer ring's mean
                         movement (it holds, and lets the part tilt: no moment) and with the rings clamped as above, and every figure is the worse of the two. Bolts in one line cannot hold an
-                        unbalanced load without a moment: then only the clamped rings are judged, and the row says so.
+                        unbalanced load without a moment: then only the clamped rings are judged, and the row says so. A fixed pad is held all over; with backed false it is not judged.
+                        Against a Ritz plate on four points and P L^3 / 48 E I the free way is within 2 % (tests); the clamped way alone gives half the sag.
   bolt pattern, loaded  The force and its moment about the pattern's centre act on the same rings as one linear traction field with exactly that resultant.
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
@@ -937,6 +938,9 @@ def _behind(W, fixed, r):
                 else "with the bolts clamped by their washers, because bolts in one line without that would let the part turn over")
     if set(ps) - set(gone):
         out += f"; the wall behind {', '.join(i for i in ps if i not in gone)} is flat, covers the whole face and only pushes, as soft as softwood" + ("" if all(W[i].get("backed") for i in ps if i not in gone) else " (not said in the request; this load does not press the part onto it)")
+    pads = [i for i in fixed if W[i]["kind"] == "pad" and W[i].get("backed") is None and np.asarray(r["applied_n"]) @ W[i]["n"] > PRESS * np.linalg.norm(r["applied_n"])]
+    if pads:
+        out += f"; the whole of {', '.join(pads)} is held as if glued to something solid, which the request does not say"
     return out
 
 
@@ -1196,6 +1200,8 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         skip = None
         if not fixed:
             skip, worst = "the request fixes the part nowhere", 0.0
+        elif gap := [i for i in fixed if W[i]["kind"] == "pad" and W[i].get("backed") is False]:      # a fixed pad is held all over: on posts or over a gap that would be a false pass
+            skip, worst = f"{', '.join(gap)} stands on something or spans a gap, and the request does not say where it touches: name the bolts or the patches it stands on", 0.0
         elif worst < SKIP_BELOW:
             skip = "the geometry misses the request by too much"
         if skip is None:

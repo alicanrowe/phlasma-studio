@@ -491,3 +491,121 @@ if __name__ == "__main__":
             t0 = time.time()
             e, r = f(lv)
             print(lv, f.__name__, {k: round(v, 4) for k, v in e.items()}, f"{time.time() - t0:.1f} s", [m["tets"] for m in r["detail"]["fea"]["meshes"]], [(x["name"], x["value"]) for x in r["rows"] if not x["ok"]])
+
+
+# ---------------------------------------------------------------- what is behind a bolted face
+def four_bolts(backed, t=5.0, F=(0, 0, -490.33), lim=0.3, level="coarse"):
+    """200 x 200 plate on four M8 at 180 x 180, loaded on a round 50 mm patch in the middle"""
+    b = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M8", "hole": "clearance", "count": 4, "layout": "rect", "dx": 180, "dy": 180, "backed": backed}
+    part = cand([box("p", [-100, -100, 0], [200, 200, t])] + [{"id": f"h{i}", "type": "hole_at", "at": [x, y, t], "axis": "-z", "d": 9, "through": True} for i, (x, y) in enumerate(((-90, -90), (90, -90), (-90, 90), (90, 90)))])
+    return J.judge(spec([b, {"id": "l", "role": "load", "kind": "pad", "normal": "+z", "at": [0, 0, t], "d_mm": 50}], [{"on": "l", "force_n": list(F)}], limits={"max_deflection_mm": lim}), part, None, level)
+
+
+def over_a_gap(backed, L=300.0, b=40.0, t=10.0, P=500.0, x=0.0):
+    i = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M6", "hole": "clearance", "count": 2, "layout": "line", "dx": L, "dy": 0, "backed": backed}
+    part = cand([box("p", [-L / 2 - 15, -b / 2, 0], [L + 30, b, t])] + [{"id": f"h{k}", "type": "hole_at", "at": [s * L / 2, 0, t], "axis": "-z", "d": 6.6, "through": True} for k, s in enumerate((-1, 1))])
+    return J.judge(spec([i, pad("l", "load", "+z", [x, 0, t], 10, b)], [{"on": "l", "force_n": [0, 0, -P]}], limits={"max_deflection_mm": 5}), part)
+
+
+def sag(r):
+    return rows(r)["deflection (main)"]["value"]
+
+
+def ritz_plate(a, c, t, P, patch, n=7):
+    """largest sag of a free square plate, side a, on point supports at (+-c, +-c), load spread on a round patch in the middle: Kirchhoff energy over even polynomials, the supports as Lagrange conditions"""
+    D, nu = E6 * t ** 3 / (12 * (1 - 0.33 ** 2)), 0.33
+    g, w = np.polynomial.legendre.leggauss(24)
+    X, Y = (v.ravel() * a / 2 for v in np.meshgrid(g, g))
+    A = np.outer(w, w).ravel() * a * a / 4
+    px = lambda p, x, k: np.prod([p - m for m in range(k)]) * x ** max(p - k, 0) if p >= k else 0 * x
+    pq = [(2 * i, 2 * j) for i in range(n) for j in range(n - i)]
+    s = 2 / a
+    B = lambda x, y, i, j: np.array([px(p, x * s, i) * px(q, y * s, j) * s ** (i + j) for p, q in pq])
+    xx, yy, xy = B(X, Y, 2, 0), B(X, Y, 0, 2), B(X, Y, 1, 1)
+    K = D * ((xx * A) @ xx.T + (yy * A) @ yy.T + nu * ((xx * A) @ yy.T + (yy * A) @ xx.T) + 2 * (1 - nu) * (xy * A) @ xy.T)
+    r, th = (v.ravel() for v in np.meshgrid((g + 1) * patch / 4, np.arange(32) * math.pi / 16))
+    wr = np.tile(w * (g + 1), 32)
+    f = P * (B(r * np.cos(th), r * np.sin(th), 0, 0) @ wr) / wr.sum()
+    C = B(np.array([c]), np.array([c]), 0, 0)
+    u = np.linalg.solve(np.block([[K, C], [C.T, np.zeros((1, 1))]]), np.append(f, 0))[:-1]
+    return float(u @ B(np.zeros(1), np.zeros(1), 0, 0)[:, 0])
+
+
+def test_plate_on_four_bolts_sags_like_a_plate_on_four_points():
+    want = ritz_plate(200, 90, 5, 490.33, 50)
+    assert ritz_plate(200, 90, 5, 490.33, 50, 6) == pytest.approx(want, rel=0.01)           # the series has settled
+    for backed in (None, False):
+        r = four_bolts(backed)
+        assert sag(r) == pytest.approx(want, rel=0.03) and sag(r) > 0.6 and not rows(r)["deflection (main)"]["ok"]
+        assert r["detail"]["fea"]["cases"]["main"]["ways"] == ["clamped by the washers", "free on the bolts"]
+    r = four_bolts(True)
+    assert sag(r) < 0.03 and rows(r)["deflection (main)"]["ok"]                              # flat on a bench the same plate is stiff enough
+
+
+def test_beam_bolted_at_both_ends_over_a_gap():
+    L, b, t, P = 300.0, 40.0, 10.0, 500.0
+    want = P * L ** 3 / (48 * E6 * b * t ** 3 / 12)
+    for backed in (None, False):
+        r = over_a_gap(backed)
+        assert sag(r) == pytest.approx(want, rel=0.03)
+        assert SY6 / rows(r)["strength (main)"]["value"] == pytest.approx(P * (L - 5) / 4 / (b * t * t / 6), rel=0.03)          # the load lies on 10 mm of it: P (L - 10/2) / 4
+    assert sag(over_a_gap(True)) < 0.05
+
+
+def test_rows_say_what_is_behind_the_face():
+    said = lambda r: rows(r)["strength (main)"]["assumes"]
+    warned = lambda r: any("does not say that the whole face lies flat" in w for w in r["detail"]["warnings"])
+    n, f, t = (over_a_gap(b) for b in (None, False, True))
+    assert "does not say that the face lies flat on something solid" in said(n) and warned(n)
+    assert "stands on its bolts or over a gap" in said(f) and not warned(f)
+    assert "only pushes" in said(t) and "nothing behind" not in said(t) and not warned(t)
+
+
+def test_bolts_on_their_own_carry_all_of_the_load():
+    for b in (None, False):
+        rc = over_a_gap(b)["detail"]["fea"]["reactions"]["main"]
+        assert {x["n"] for x in rc} == {1, 2} and sum(x["force_n"][2] for x in rc) == pytest.approx(500, rel=1e-3)
+    assert any(x["n"] == "wall" for x in over_a_gap(True)["detail"]["fea"]["reactions"]["main"])
+
+
+def test_load_beside_a_line_of_bolts_needs_the_washers():
+    """two bolts in one line and a load 15 mm beside it: without a moment at the washers the part would turn over, so only the clamped way is judged, and it says so"""
+    i = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M6", "hole": "clearance", "count": 2, "layout": "line", "dx": 100, "dy": 0, "backed": False}
+    part = cand([box("p", [-60, -20, 0], [120, 40, 8])] + [{"id": f"h{k}", "type": "hole_at", "at": [x, 0, 8], "axis": "-z", "d": 6.6, "through": True} for k, x in enumerate((-50, 50))])
+    r = J.judge(spec([i, pad("l", "load", "+z", [0, 15, 8], 10, 10)], [{"on": "l", "force_n": [0, 0, -100]}]), part)
+    assert r["detail"]["fea"]["cases"]["main"]["ways"] == ["clamped by the washers"] and "would let the part turn over" in rows(r)["strength (main)"]["assumes"]
+
+
+def test_bracket_pulled_off_a_wall_keeps_its_wall():
+    """an L bracket on a wall, weight on its arm: nothing presses it into the wall as a whole, so the wall it is pried against stays whether or not the request names it, and only backed false takes it away"""
+    def L(backed):
+        i = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M5", "hole": "clearance", "count": 2, "layout": "line", "dx": 30, "dy": 0, "backed": backed}
+        part = cand([box("w", [0, -25, -30], [6, 50, 60]), box("a", [0, -25, -30], [60, 50, 6])] + [{"id": f"h{k}", "type": "hole_at", "at": [6, y, 10], "axis": "-x", "d": 5.5, "through": True} for k, y in enumerate((-15, 15))])
+        i["at"] = [0, 0, 10]
+        return J.judge(spec([i, pad("l", "load", "+z", [50, 0, -24], 10, 40)], [{"on": "l", "force_n": [0, 0, -100]}], limits={"max_deflection_mm": 2}), part)
+    n, t, f = L(None), L(True), L(False)
+    assert sag(n) == pytest.approx(sag(t), rel=1e-6) and sag(f) > sag(t)
+    assert any(x["n"] == "wall" for x in n["detail"]["fea"]["reactions"]["main"])
+
+
+def test_pillow_block_flat_on_a_bench():
+    """a bearing block bolted down, shaft load straight down: on a bench (backed true) it is a block in compression, hardly moving; the same words without the bench are judged on the two bolts"""
+    def block(backed):
+        i = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M8", "hole": "clearance", "count": 2, "layout": "line", "dx": 80, "dy": 0, "backed": backed}
+        part = cand([box("foot", [-55, -15, 0], [110, 30, 12]), box("body", [-25, -15, 0], [50, 30, 55]), {"id": "bore", "type": "hole_at", "at": [0, 15, 30], "axis": "-y", "d": 22, "through": True}]
+                    + [{"id": f"h{k}", "type": "hole_at", "at": [x, 0, 12], "axis": "-z", "d": 9, "through": True} for k, x in enumerate((-40, 40))])
+        return J.judge(spec([i, {"id": "s", "role": "load", "kind": "bore", "normal": "+y", "at": [0, 0, 30], "d_mm": 22, "fit": "plain"}], [{"on": "s", "force_n": [0, 0, -2000]}], limits={"max_deflection_mm": 0.1}), part)
+    t, n = block(True), block(None)
+    got = t["detail"]["fea"]["reactions"]["main"]
+    wall = sum(x["force_n"][2] for x in got if x["n"] == "wall")                             # small: the clamped rings under the washers press on the bench too and are far stiffer than WALL_K
+    assert wall > 50 and sum(x["force_n"][2] for x in got) == pytest.approx(2000, rel=1e-3)
+    assert not any(x["n"] == "wall" for x in n["detail"]["fea"]["reactions"]["main"])
+    assert rows(t)["deflection (main)"]["ok"] and sag(n) > 1.5 * sag(t)
+
+
+def test_a_face_that_stands_on_posts_is_not_held_all_over():
+    def go(backed):
+        return J.judge(spec([pad("f", "fixed", "-z", [0, 0, 0], 100, 60, backed=backed), pad("l", "load", "+z", [0, 0, 5], 20, 20)], [{"on": "l", "force_n": [0, 0, -100]}]), cand([box("p", [-50, -30, 0], [100, 60, 5])]))
+    r = go(False)
+    assert "does not say where it touches" in r["detail"]["fea_skipped"] and not rows(r)["strength (main)"]["ok"]
+    assert rows(go(True))["strength (main)"]["ok"] and "as if glued" in rows(go(None))["strength (main)"]["assumes"]
