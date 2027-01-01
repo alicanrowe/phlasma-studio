@@ -208,7 +208,7 @@ def _assign(t, verb, qs):
             if plain and not q.get("pair") and (c is None or c > 1.5):
                 continue
             if c is None:
-                if not inp["required"] or q["kind"] == "bare":
+                if not inp["required"] or (q["kind"] == "bare" and not (q.get("pair") and inp["unit"] == "mm")):
                     continue
                 c = 7 + 0.5 * i
                 if sum(READS.get(o["unit"]) is READS.get(inp["unit"]) and o["required"] for o in ins) > 1:
