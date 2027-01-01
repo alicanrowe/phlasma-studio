@@ -77,3 +77,26 @@ def test_a_tie_is_not_taken_for_a_seam_between_outlines():
                ties=[dict(a=0, la=1, a0=0.0, a1=1.0, b=1, pts=[[40, 5], [40, 195]])])
     _, sk = flat(job)
     assert sk.seams == [] and sk.report["seams"]["open_pct"] == 0
+
+
+def test_stitch_rows_round_a_zip_are_not_drawn_as_a_pocket_mouth():
+    line = dict(piece="front_main", side="L", pts=[[100, 100], [100, 300]], rows=[-0.003, 0.003])
+    names = lambda n: " ".join(flat(dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], lines=[dict(line, name=n)]), stitch=(0, 0.1, 0.1))[0])
+    assert "welt" not in names("stitch_zip_front") and "lstitch" in names("stitch_zip_front") and "welt" in names("slit")
+
+
+def test_closeup_follows_the_piece():
+    from phlasma.garment.drape import _closeup
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[])
+    _, sk = flat(job)
+    G = pattern.build(job, h=0.012, log=lambda *a, **k: None)
+    box, size = _closeup(dict(pieces=["pocket"], pad=0), G["meshes"], sk, (0.15, 0.1, 0.2), 0.42, (800, 1000), 85, 900)
+    # 0.5 m frame height, 0.4 m wide; the camera looks from +Y, so pattern x runs right to left
+    assert box == pytest.approx((0.5 - 0.04 / 0.4, 0.5 + 0.01 / 0.5, 0.5 + 0.05 / 0.4, 0.5 + 0.10 / 0.5), abs=2e-3)
+    assert max((box[2] - box[0]) * size[0], (box[3] - box[1]) * size[1]) == pytest.approx(900, abs=2)
+
+
+def test_edge_shorter_than_the_inset_has_no_row():
+    clip = dict(rect("front_L", "front_main", 0, 0, 300, 400), points=[[0, 0, 0], [300, 0, 0], [300, 398, 0], [298, 400, 0], [0, 400, 0]])
+    got, _ = flat(dict(patterns=[clip], seams=[], finish=dict(edges=dict(front_main=dict(bead=5, rows=[6.5, 11])))), stitch=(0, 0.1, 0.1))
+    assert len([k for k in got if k.startswith("edgestitch")]) >= 8
