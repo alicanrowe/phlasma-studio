@@ -27,7 +27,7 @@ def report(doc):
         if doc.get("generator"):
             L += [f"Made by the existing generator `{doc['generator']}`. Every requirement in its sealed record passes.", ""]
         else:
-            L += [f"The part meets every requirement checked: design `{doc['winner']}`, {_n(doc['mass_g'])} g of {spec.get('material')}.", "",
+            L += [f"The part meets every requirement checked: design `{doc['winner']}`, {_n(doc['mass_g'])} g of {spec.get('material')}. It is the lightest part this search found, which does not prove that no lighter one exists.", "",
                   "Dimensions chosen by the search: " + (", ".join(f"{k} = {_n(v)}" for k, v in doc.get("params", {}).items()) or "none, all were given") + ".", ""]
     elif s == "refused":
         L += [f"No part was made because the request was not accepted. {str(doc['reason'])[:1].upper() + str(doc['reason'])[1:]}.", ""]

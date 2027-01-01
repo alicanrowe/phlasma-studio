@@ -34,6 +34,7 @@ GLOBAL_PART = 0.4        # of a topology's budget for optimize2, the rest for th
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
 RETRY_BUDGET = 14        # coarse judge calls after a design failed the final judge
+MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
 CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
@@ -599,14 +600,14 @@ def _round_up(x, up=True):
     return round((math.ceil(x / e - 1e-9) if up else math.floor(x / e + 1e-9)) * e, 10)
 
 
-def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET):
+def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET, keep=1):
     try:
         if contradictions(spec):
             return None
         cands = named_shape(spec, stages["candidates"](spec))[0]
         if not cands:
             return None
-        tops = search_all(spec, cands, judge, log, budget, seed, keep=1)
+        tops = search_all(spec, cands, judge, log, budget, seed, keep=keep)
         t, rec, fin = finalists(tops, judge, log, tries=2)
     except Exception as e:  # noqa: BLE001
         log("relax_error", "warn", tried=tag, error=f"{type(e).__name__}: {e}")
@@ -617,7 +618,15 @@ def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET):
 def relaxations(spec, tops, stages, judge, log, seed):
     """one change at a time that gives a design which passes the FINAL judge: a stated limit, the envelope, or the material. Only judged results are returned"""
     out = []
-    for key, mine in _limit_rows(spec):                           # designs already judged that miss this one requirement only
+    limits = _limit_rows(spec)
+    if "max_mass_g" in [k for k, _ in limits]:                    # the lightest design that meets everything else: a search of its own, because a mass limit out of reach pulls the first search away from it
+        s2 = copy.deepcopy(spec)
+        del s2["limits"]["max_mass_g"]
+        r = _try_spec(s2, stages, judge, log, seed, "mass limit", budget=MASS_BUDGET, keep=2)
+        if r and r["mass_g"] > spec["limits"]["max_mass_g"]:
+            out.append({"change": "max_mass_g", "from": spec["limits"]["max_mass_g"], "to": _round_up(r["mass_g"]), **{k: r[k] for k in ("candidate", "params", "mass_g")},
+                        "plain": f"max mass g of {_round_up(r['mass_g']):g} instead of {float(spec['limits']['max_mass_g']):g}"})
+    for key, mine in [x for x in limits if x[0] != "max_mass_g"]:  # designs already judged that miss this one requirement only
         near = []
         for t in tops:
             for r in t.seen.values():
@@ -631,7 +640,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
             vals = [w["value"] for w in r["rows"] if w["name"] in bad]
             s2 = copy.deepcopy(spec)
             up = key.startswith("max")
-            s2["limits"][key] = _round_up(max(vals) * (1.0 if key == "max_mass_g" else 1.03) if up else min(vals) * 0.97, up)      # 3 % room for the finer mesh of the final judge; a mass needs none
+            s2["limits"][key] = _round_up(max(vals) * 1.03 if up else min(vals) * 0.97, up)      # 3 % room for the finer mesh of the final judge
             fin = judge(s2, t.cand, r["params"], "final")
             if "error" not in fin and all(w["ok"] for w in fin["rows"]):
                 out.append({"change": key, "from": spec["limits"][key], "to": s2["limits"][key], "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"],
@@ -650,7 +659,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 out.append({"change": "envelope", "from": size, "to": s2["size_mm"], **{k: r[k] for k in ("candidate", "params", "mass_g")},
                             "plain": f"an overall size limit {round((f - 1) * 100)} % larger: " + ", ".join(f"{a} up to {s['max']:g} mm" for a, s in s2["size_mm"].items() if "max" in s)})
                 break
-    for m in _stronger(spec):
+    for m in _stronger(spec) if not out else []:                  # one change that works is enough; another material is the dearest to search
         r = _try_spec({**copy.deepcopy(spec), "material": m}, stages, judge, log, seed, f"material {m}")
         if r:
             out.append({"change": "material", "from": spec.get("material"), "to": m, **{k: r[k] for k in ("candidate", "params", "mass_g")}, "plain": f"{m} instead of {spec.get('material')}"})
@@ -858,6 +867,10 @@ def _make(spec, doc, out, log, stages, judge, opts):
         d = diagnose(tops, fin)
         if str(opts.get("relax", True)).lower() not in ("false", "0"):
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
+            m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)
+            if m and (d.get("blocking") or {}).get("name") == "mass":
+                d["best_value"] = m["mass_g"]
+                d["reason"] = f"mass: the lightest design found that meets everything else weighs {m['mass_g']:.4g} g, the limit is {spec['limits']['max_mass_g']:g} g ({m['candidate']})"
             if d["would_pass_with"]:
                 d["reason"] += ". It would pass with " + ", or with ".join(r["plain"] for r in d["would_pass_with"])
             else:

@@ -158,7 +158,8 @@ def test_failure_names_the_row_the_best_value_and_a_judged_relaxation(tmp_path, 
     assert "max_mass_g" in fix
     r = fix["max_mass_g"]
     rows, m = _rows({"limits": {**s["limits"], "max_mass_g": r["to"]}}, r["params"]["t"], r["params"]["w"])
-    assert all(w["ok"] for w in rows) and r["to"] < 2.0 * brute()
+    assert all(w["ok"] for w in rows) and r["to"] <= 1.06 * brute()
+    assert d["diagnosis"]["best_value"] == pytest.approx(r["mass_g"]) or d["diagnosis"]["blocking"]["name"] != "mass"
     assert "**NO**" in open(tmp_path / "report.md").read()
 
 
