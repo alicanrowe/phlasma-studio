@@ -4,7 +4,6 @@ A straight-sided tet beside a hole leaves material inside the hole, so a thin we
 0.4 mm web between two R8 holes, found in review 1 Jan 2027). Mid-edge nodes go onto the CAD surface here, and `curvature` scales Netgen's own
 curvature rule so a second mesh is finer at curved faces too."""
 import os
-import tempfile
 
 import numpy as np
 
@@ -114,16 +113,7 @@ def guide_planes(mesh, basis, fixed):
     return out
 
 
-def count_solids(path):
-    """solids in a CAD file (1 for an STL, which cannot say)"""
-    if os.path.splitext(str(path))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
-        return 1
-    try:
-        import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
-    except ImportError:
-        pass
-    from netgen.occ import OCCGeometry
-    return len(OCCGeometry(str(path)).shape.solids)
+count_solids = SF.count_solids
 
 
 def require_bonded(solids, bonded, where):
@@ -134,61 +124,13 @@ def require_bonded(solids, bonded, where):
 
 
 # ---------------------------------------------------------------- mesh with mid-edge nodes on the CAD surface
-_NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
-
-
 def _mesh_once(src, maxh, grading, curvature, local):
-    try:
-        import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
-    except ImportError:
-        pass
-    from netgen.occ import OCCGeometry
-    def generate(geo, **kw):
-        if not len(local):
-            return geo.GenerateMesh(maxh=float(maxh), grading=float(grading), **kw)
-        from netgen.meshing import MeshingParameters
-        mp = MeshingParameters(maxh=float(maxh), grading=float(grading), **kw)
-        for q, h in local:
-            mp.RestrictH(float(q[0]), float(q[1]), float(q[2]), float(h))
-        return geo.GenerateMesh(mp=mp)
-    tmp = None
-    if hasattr(src, "wrapped") and hasattr(src, "volume"):
-        from build123d import export_step
-        fd, tmp = tempfile.mkstemp(suffix=".step")
-        os.close(fd)
-        export_step(src, tmp)
-        src = tmp
-    try:
-        if os.path.splitext(str(src))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
-            if len(local) and str(src).lower().endswith(".stl"):
-                from netgen.stl import STLGeometry
-                p, t, f, fid = SF._netgen_mesh_to_arrays(generate(STLGeometry(str(src))))
-                if len(t) == 0:
-                    raise ValueError("solid_common: the mesher produced no tetrahedra (is the geometry a closed solid?)")
-                return {"points": p, "tets": t, "faces": f, "face_ids": fid}
-            return SF.mesh_geometry(src, maxh, grading)  # STL: facets are the geometry; anything else raises there
-        geo = OCCGeometry(str(src))
-        solids = len(geo.shape.solids)
-        geo = SF._glued(geo)
-        volume = float(sum(q.mass for q in geo.shape.solids))
-        ngm = generate(geo, curvaturesafety=float(curvature))
-    finally:
-        if tmp is not None:
-            os.unlink(tmp)
-    p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
-    if len(t) == 0:
-        raise ValueError("solid_common: the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    ngm.SecondOrder()
-    P = np.asarray(ngm.Coordinates(), float)
-    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
-    mid = {}
-    for k, (a, b) in enumerate(_NG_EDGES):
-        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
-        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
-        for e in np.nonzero(off)[0]:
-            i, j = sorted((int(t[e, a]), int(t[e, b])))
-            mid[i, j] = pm[e]
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": mid, "solids": solids, "cad_volume": volume}
+    local = [(*q, h) for q, h in local]
+    if isinstance(src, (str, os.PathLike)) and os.path.splitext(str(src))[1].lower() not in SF.CAD_FILES or type(src).__module__.startswith("netgen"):
+        return SF.mesh_apart(src, maxh, grading, local=local)  # STL: facets are the geometry; an unknown file type raises there
+    if isinstance(src, dict) and "slab" in src:
+        raise ValueError("solid_common: a slab is for solid_contact only")
+    return SF.mesh_apart(src, maxh, grading, curvature, local, mid=True)
 
 
 def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):

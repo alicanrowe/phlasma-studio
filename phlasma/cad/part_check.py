@@ -1,7 +1,8 @@
 """Is this STEP the part the drawing states? A list of stated requirements, each measured on the file as re-read, never on the model that wrote it.
 
 job: {"step": "part.step", "requirements": [ ... ]}. Each requirement is {"type", "id" (optional name), ...}; lengths in mm, or in inches with the same key ending in
-_in (size_in, d_in, at_in). Positions are in the STEP's own coordinates. Every `tol_mm` is optional (default 0.05 on lengths and positions, 0.02 on diameters and radii).
+_in (size_in, d_in, at_in). Positions are in the STEP's own coordinates. Every `tol_mm` is optional. The default is 0.05 on lengths and positions and 0.02 on diameters
+and radii, but never more than 1 % of the stated length (of the part's largest size, for a position), so a part 1 mm across is not waved through.
   bbox      size_mm [x, y, z] (any_order: true compares sorted), and/or min_mm / max_mm corners
   volume    value_mm3 (tol_pct, default 0.1)
   bodies    count
@@ -303,15 +304,20 @@ def _count_at(q, pool, tol, want_pts):
     return got, "; ".join(miss) or None
 
 
-def _bad_ends(q, f, tol):
+def _tol(q, base, size):
+    """the requirement's own tol_mm, else the default, capped at 1 % of the stated size"""
+    return float(q["tol_mm"]) if "tol_mm" in q else np.minimum(base, 0.01 * np.abs(np.asarray(size, float)))
+
+
+def _bad_ends(q, f):
     """what is wrong with one matched hole / slot / boss, in words"""
     out = []
     if "through" in q and bool(q["through"]) != f["through"]:
         out.append("blind" if q["through"] else "through")
     for k in ("depth_mm", "length_mm"):
-        if k in q and "width_mm" not in q and abs(f[k] - q[k]) > tol:
+        if k in q and "width_mm" not in q and abs(f[k] - q[k]) > _tol(q, TOL, q[k]):
             out.append(f"{k[:-3]} {f[k]:.3f}")
-    if "width_mm" in q and "depth_mm" in q and abs(f["depth_mm"] - q["depth_mm"]) > tol:
+    if "width_mm" in q and "depth_mm" in q and abs(f["depth_mm"] - q["depth_mm"]) > _tol(q, TOL, q["depth_mm"]):
         out.append(f"depth {f['depth_mm']:.3f}")
     if "opens" in q:
         o = f["opens"] if isinstance(f, _Hole) else None
@@ -331,8 +337,8 @@ def _intervals(shape, at, d):
 
 def _one(q, shape, m, found):
     """(met?, want, got, features) for one requirement of a known type with known keys"""
-    t, tol = q["type"], float(q.get("tol_mm", TOL))
-    lo, hi = m["bbox"]
+    t, (lo, hi) = q["type"], m["bbox"]
+    tol = float(_tol(q, TOL, max(hi - lo)))           # for positions
     if t == "bbox":
         got = hi - lo
         ok = bool(set(q) & {"size_mm", "min_mm", "max_mm"})
@@ -340,7 +346,7 @@ def _one(q, shape, m, found):
             a, b = np.array(q["size_mm"], float), got
             if q.get("any_order"):
                 a, b = np.sort(a), np.sort(b)
-            ok &= bool(np.all(np.abs(a - b) <= tol))
+            ok &= bool(np.all(np.abs(a - b) <= _tol(q, TOL, a)))
         ok &= "min_mm" not in q or bool(np.all(np.abs(lo - q["min_mm"]) <= tol))
         ok &= "max_mm" not in q or bool(np.all(np.abs(hi - q["max_mm"]) <= tol))
         return ok, {k: q[k] for k in ("size_mm", "min_mm", "max_mm") if k in q}, {"size_mm": got.round(4).tolist(), "min_mm": lo.round(4).tolist(), "max_mm": hi.round(4).tolist()}, []
@@ -350,8 +356,8 @@ def _one(q, shape, m, found):
     if t == "bodies":
         return m["bodies"] == q["count"], q["count"], m["bodies"], []
     if t in ("holes", "bosses", "slots"):
-        td = float(q.get("tol_mm", TOL_D))
-        pool = [f for f in m[t] if (abs(f["d_mm"] - q["d_mm"]) <= td if t != "slots" else abs(f["width_mm"] - q["width_mm"]) <= td and abs(f["length_mm"] - q["length_mm"]) <= tol)]
+        td = float(_tol(q, TOL_D, q["d_mm"] if t != "slots" else q["width_mm"]))
+        pool = [f for f in m[t] if (abs(f["d_mm"] - q["d_mm"]) <= td if t != "slots" else abs(f["width_mm"] - q["width_mm"]) <= td and abs(f["length_mm"] - q["length_mm"]) <= _tol(q, TOL, q["length_mm"]))]
         if "axis" in q:
             a = _dir(q["axis"], "axis")
             pool = [f for f in pool if np.linalg.norm(np.cross(a, f["axis"])) <= math.sin(math.radians(ANG))]
@@ -364,7 +370,7 @@ def _one(q, shape, m, found):
             if "count" in q and q["count"] != len(pts):
                 raise BadJob(f"requirement {q['id']}: count {q['count']} but {len(pts)} positions")
         got, why = _count_at(q, pool, tol, pts)
-        wrong = [f"{_say(f)}: {', '.join(b)}" for f in got for b in [_bad_ends(q, f, tol)] if b]
+        wrong = [f"{_say(f)}: {', '.join(b)}" for f in got for b in [_bad_ends(q, f)] if b]
         out = {"found": [_say(f) for f in got]}
         if why:
             out["missing"] = why
@@ -374,7 +380,7 @@ def _one(q, shape, m, found):
             out["note"] = "position not stated, so not checked"
         return not why and not wrong, {k: v for k, v in q.items() if k not in ("type", "id")}, out, got
     if t == "radius":
-        got = [f for f in m["radii"] if abs(f["r_mm"] - q["r_mm"]) <= float(q.get("tol_mm", TOL_D)) and q.get("kind", f["kind"]) == f["kind"]]
+        got = [f for f in m["radii"] if abs(f["r_mm"] - q["r_mm"]) <= _tol(q, TOL_D, q["r_mm"]) and q.get("kind", f["kind"]) == f["kind"]]
         return len(got) == q["count"] if "count" in q else bool(got), {k: q[k] for k in ("r_mm", "kind", "count") if k in q}, len(got), got
     if t == "plane":
         n = _dir(q["normal"], "normal")
@@ -398,14 +404,14 @@ def _one(q, shape, m, found):
                 else:
                     w, c = y["point"] - x["point"], np.cross(x["axis"], y["axis"])
                     ds.append(abs(w @ c) / np.linalg.norm(c) if np.linalg.norm(c) > 1e-3 else np.linalg.norm(w - (w @ x["axis"]) * x["axis"]))
-        return all(abs(d - q["value_mm"]) <= tol for d in ds), q["value_mm"], sorted({round(float(d), 4) for d in ds}), []
+        return all(abs(d - q["value_mm"]) <= (_tol(q, TOL, q["value_mm"]) if q["value_mm"] else tol) for d in ds), q["value_mm"], sorted({round(float(d), 4) for d in ds}), []
     if t == "wall":
         at, d = np.array(q["at"], float), _dir(q["dir"], "dir")
         w = _intervals(shape, at, d)
         if not Inside(shape)(at):
             return False, q["t_mm"], f"no material at {q['at']}", []
         th = min([x for x in w if x > 0]) - max([x for x in w if x < 0])
-        return abs(th - q["t_mm"]) <= tol, q["t_mm"], round(th, 4), []
+        return bool(abs(th - q["t_mm"]) <= _tol(q, TOL, q["t_mm"])), q["t_mm"], round(th, 4), []
     if t == "symmetry":
         from build123d import Plane, mirror
         n = _dir(q["plane"], "plane")

@@ -1,0 +1,13 @@
+{"mesh": "../../mech/stinger_r14/cnc/reducer_flange_plate.step", "step_tol_mm": 0.005, "rotate": [["y", -90]], "controller": "linuxcnc",
+ "stock": {"margin_mm": 2.0, "top_mm": 0.5, "bottom_mm": 0.5},
+ "tools": [{"id": 1, "d": 8.0, "flutes": 3, "kind": "flat", "vc_m_min": 200.0, "fz_mm": 0.04, "max_rpm": 18000, "flute_len": 20.0, "holder": [[30.0, 60.0, 40.0]]},
+           {"id": 2, "d": 4.0, "flutes": 3, "kind": "flat", "vc_m_min": 200.0, "fz_mm": 0.02, "max_rpm": 18000, "flute_len": 14.0, "holder": [[22.0, 60.0, 40.0]]},
+           {"id": 3, "d": 4.2, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.08, "max_rpm": 18000, "flute_len": 40.0},
+           {"id": 4, "d": 6.6, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.1, "max_rpm": 18000, "flute_len": 60.0}],
+ "setups": [
+  {"ops": [{"op": "rough", "tool": 1, "stepdown": 3.0, "leave": 0.2}, {"op": "drill", "tool": 3, "peck": 3.0}, {"op": "drill", "tool": 4, "peck": 3.0},
+           {"op": "finish", "tool": 2, "scallop": 0.02}]},
+  {"flip": "y", "floor_mm": -6.5,
+   "ops": [{"op": "rough", "tool": 1, "stepdown": 3.0, "leave": 0.2}, {"op": "finish", "tool": 2, "scallop": 0.02}]}],
+ "sim": {"px_mm": 0.1, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05},
+ "assumed_inputs": "surface speeds, chip loads, holder sizes, point angles and peck depth are assumed, not recommendations; nothing holds the part in this model"}

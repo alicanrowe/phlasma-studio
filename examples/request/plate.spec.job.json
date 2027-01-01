@@ -1,0 +1,3 @@
+{"spec": {"schema": "phlasma.request/1", "name": "sensor-plate", "text": "Plate, 6 mm thick 6061, 80 x 60 mm, four M5 clearance holes on a 60 x 40 mm pattern.", "material": "6061_T6", "process": null,
+  "interfaces": [{"id": "mount", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M5", "hole": "clearance", "count": 4, "layout": "rect", "dx": 60, "dy": 40}],
+  "loads": [], "size_mm": {"x": {"eq": 80}, "y": {"eq": 60}, "z": {"eq": 6}}}}
