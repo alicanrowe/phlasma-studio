@@ -202,7 +202,7 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
     cover = _Cover(sk, ms)
     if own:
         extra += _edges(sk, ms, job.get("seams") or [], fin, tuple(color), stitch, zips, thick, cover)
-    strips = {(M["piece"].spec.get("side")) for M in ms if M["name"].startswith("pocket_welt")}
+    strips = {(M["piece"].spec.get("side")) for M in ms if _base(M).startswith("pocket_welt")}
     for k, ln in enumerate(job.get("lines") or []):
         pts, rows = np.asarray(ln["pts"], float), tuple(ln.get("rows", (0.005,)))
         on_zip = any(p == ln["piece"] and q.shape == pts.shape and np.allclose(q, pts, atol=1.0) for p, _, q in zips)
@@ -210,7 +210,8 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
             uv, _, _ = _inside(M, _path(M, pts))
             if len(uv) < 2:
                 continue
-            if len(pts) == 2 and len(rows) == 2 and not on_zip:  # a slit with a row each side: a pocket mouth
+            sewn = str(ln.get("name", "")).startswith("stitch")  # named as stitching: never a pocket mouth
+            if len(pts) == 2 and len(rows) == 2 and not on_zip and not sewn:  # a slit with a row each side: a pocket mouth
                 if M["piece"].spec.get("side") not in strips:    # unless the job already has real welt pieces over it
                     extra += trims.welt_items(sk.surf, i, uv, color=tuple(color), stitch=stitch, zip_pull=ln.get("pull"), name=f"welt{k}_{M['name']}")
             elif stitch is not None and not on_zip and not (ln["piece"] in own and _at_edge(M, uv)):

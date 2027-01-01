@@ -658,7 +658,7 @@ class Skin:
             g = shapely.intersection(g, reg)
             g = shapely.line_merge(g) if g.geom_type == "MultiLineString" else g
             g = max((q for q in shapely.get_parts(g) if q.geom_type == "LineString"), key=shapely.length, default=None)
-            if g is None:
+            if g is None or g.is_empty:  # an edge shorter than the inset
                 return np.zeros((0, 2))
             if ln.project(shapely.Point(g.coords[0])) > ln.project(shapely.Point(g.coords[-1])):
                 g = g.reverse()
