@@ -14,7 +14,7 @@ const FORM = { color: [0.13, 0.13, 0.134], metalness: 0, roughness: 0.66 }; // t
 
 export class Viewer {
   constructor(canvas, { onFrame, onFit } = {}) {
-    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.subs = new Set(); this.loads = []; this.scale = 'yield';
+    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.subs = new Set(); this.loads = []; this.scale = 'part';
     const r = this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = SRGBColorSpace;
     r.shadowMap.enabled = true; r.shadowMap.type = VSMShadowMap; r.shadowMap.autoUpdate = false;
@@ -102,7 +102,7 @@ export class Viewer {
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
       const form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = surface(form ? FORM : p.material, cloth, form || cloth ? null : finishOf(p, boxOf(geos[i]), geos[i])); if (p.material?.normal_map) this.weave(mat, p.material, url);
       const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : p.context ? { edges: 0.6 } : k >= 0 ? { edges: 0 } : {});
-      if (form) g.userData.body = true; else if (p.context && !p.shown) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
+      if (form) g.userData.body = true; else if (p.context && !p.shown) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
       if (k >= 0) { g.children.forEach((x) => { if (x.isMesh) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.joints = joints || [];

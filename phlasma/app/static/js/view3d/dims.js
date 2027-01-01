@@ -89,9 +89,10 @@ export class Dims {
       const g = geo.get(it), spots = this.spots(it, v, g), ok = !(g.a[2] > 1 || g.b[2] > 1); let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
         const p = spots[k], q = boxAt(p[0], p[1], it); if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > low || taken.some((z) => hit(q, z))) continue;
-        let c = k * 1.6 + p[4] * 0.5 - (k === it.spot ? 34 : 0); if (c >= cost) continue;
+        let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost) continue; // shortest way from the line to the words
         for (const poly of all) if (c < cost && over(q, poly)) c += 400; if (c >= cost) continue;
         for (const o of this.items) { const l = geo.get(o); if (o !== it && !l.cloth && crosses(q, l.A, l.B)) c += 120; else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
+        if (c < cost && p[4] > 12 && taken.some((z) => crosses(z, [p[2], p[3]], [p[0], p[1]]))) c += 150;
         if (c < cost) { cost = c; best = { p, q, k }; }
       }
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
