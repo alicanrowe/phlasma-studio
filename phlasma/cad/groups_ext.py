@@ -11,10 +11,12 @@ import math
 import numpy as np
 
 from .features_ext import ExtError
+from .volume import volume, volume_change
 
 
 def _vol(x):
-    return sum(s.volume for s in x.solids()) if x is not None and hasattr(x, "solids") else sum(s.volume for s in x or [])
+    """by volume.py: the kernel's quick integral is off by 1e-5 and more on leaning curved walls, which would read as a copy that differs"""
+    return sum(volume(s)[0] for s in _list(x))
 
 
 def _list(x):
@@ -109,12 +111,12 @@ def repeat(solid, f, a, snaps):
             for tools, v, sign in ((add, va, 1), (cut, vc, -1)):
                 if not tools:
                     continue
-                before = _vol(new)
+                old = new
                 new = new + [go(s) for s in tools] if sign > 0 else new - [go(s) for s in tools]
                 new = new if hasattr(new, "solids") else _one(new)
-                did = (_vol(new) - before) * sign
+                did = volume_change(old, new)[0] * sign
                 each.append(did / v)
-                if did < 1e-6 * v or not f.get("uneven") and abs(did - v) > 1e-5 * v + 1e-6:
+                if did < 1e-6 * v or not f.get("uneven") and abs(did - v) > 1e-4 * v + 1e-6:          # the kernel trims a curved joint to about 1 um, 3e-5 of a blade on a domed disc; plain patterns allow 1e-3
                     a.fail(f"{name} {'adds' if sign > 0 else 'removes'} " + ("nothing" if did < 1e-6 * v else f"{did:.3f} mm3") + f" where the original {'added' if sign > 0 else 'removed'} {v:.3f}: "
                            "it misses or runs off the body, or overlaps another copy (uneven: true allows copies that differ, never one that does nothing)")
     got = _list(new)
