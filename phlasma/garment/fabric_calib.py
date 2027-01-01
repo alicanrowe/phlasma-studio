@@ -468,6 +468,33 @@ def _seam_kernel():
     return _SEAM_KERNEL
 
 
+def crease_hinges(cl, tris, X0, min_deg):
+    """Hinges that start folded sharper than min_deg (scalar or per vertex; inf = piece has no crease) keep that fold as
+    their rest shape. QuadraticBending and the cross springs both rest flat, so on these hinges the first is switched off
+    and the second rests at its starting length. Returns (m, 6) stencils for SeamBending, which holds the start angle."""
+    H = hinges(tris)
+    X = np.asarray(X0, float)
+    x0, x1, x2, x3 = (X[H[:, k]] for k in range(4))
+    e = x1 - x0
+    e = e / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-12)
+    r2, r3 = x2 - x0, x3 - x0
+    r2, r3 = r2 - (r2 * e).sum(1, keepdims=True) * e, r3 - (r3 * e).sum(1, keepdims=True) * e
+    opening = np.degrees(np.arctan2(np.linalg.norm(np.cross(r2, r3), axis=1), (r2 * r3).sum(1)))  # 180 = flat
+    lim = np.broadcast_to(np.asarray(min_deg, float), (len(X),))[H].max(1)
+    H = H[180.0 - opening > lim]
+    if not len(H):
+        return np.zeros((0, 6), int)
+    n = len(X)
+    key = lambda a: np.sort(a, 1) @ np.array([n, 1], dtype=np.int64)
+    C, kind, rest = cl.Cc.numpy(), cl.Ck.numpy(), cl.Cr.numpy().copy()
+    m = (kind == 1) & np.isin(key(C.astype(np.int64)), key(H[:, 2:4].astype(np.int64)))
+    rest[m] = np.linalg.norm(X[C[m, 0]] - X[C[m, 1]], axis=1)
+    cl.Cr.assign(rest)
+    if cl.qbend is not None:
+        cl.qbend.alpha0[np.isin(key(cl.qbend.H.numpy()[:, :2].astype(np.int64)), key(H[:, :2].astype(np.int64)))] = 1e20
+    return np.c_[H, H[:, :2]]
+
+
 class SeamBending:
     """Bending across a seam with a REST ANGLE, as an XPBD dihedral-angle constraint C = phi - phi0 about the seam edge
     (the junction of a stand collar and its neckline is held by the seam allowance and stitching; plain seam ties are
@@ -478,10 +505,12 @@ class SeamBending:
     starting (placed) positions X0 with the other side's edge brought onto (a, b), plus `dtheta_deg`. The rest angle is
     ASSUMED from the placed pattern."""
 
-    def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0):
+    def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0, flat=None):
+        """flat: which hinges rest flat (180 degrees) instead of at their starting angle, one bool per hinge"""
         import warp as wp
         self.cl = cloth
         n = len(H6)
+        G, dtheta_deg = np.broadcast_to(np.asarray(G, float), (n,)), np.broadcast_to(np.asarray(dtheta_deg, float), (n,))  # scalar or per hinge
         phi0 = np.zeros(n)
         kk = np.zeros(n)
         self.rest_deg = []
@@ -489,7 +518,7 @@ class SeamBending:
             l = float(np.linalg.norm(uv[b] - uv[a]))
             A0 = 0.5 * l * np.sqrt(max(np.linalg.norm(uv[w1] - uv[a]) ** 2 - ((np.linalg.norm(uv[w1] - uv[a]) ** 2 - np.linalg.norm(uv[w1] - uv[b]) ** 2 + l * l) / (2 * l)) ** 2, 1e-12))
             A1 = 0.5 * l * np.sqrt(max(np.linalg.norm(uv[w2] - uv[a2]) ** 2 - ((np.linalg.norm(uv[w2] - uv[a2]) ** 2 - np.linalg.norm(uv[w2] - uv[b2]) ** 2 + l * l) / (2 * l)) ** 2, 1e-12))
-            kk[q] = 3.0 * G * l * l / (A0 + A1)
+            kk[q] = 3.0 * G[q] * l * l / (A0 + A1)
             A, B, W1 = X0[a], X0[b], X0[w1]
             A2, B2 = X0[a2], X0[b2]
             e1, e2 = (B - A) / np.linalg.norm(B - A), (B2 - A2) / np.linalg.norm(B2 - A2)
@@ -501,7 +530,9 @@ class SeamBending:
             r2, r3 = r2 - e1 * (r2 @ e1), r3 - e1 * (r3 @ e1)
             ph = float(np.arctan2(np.cross(r2, r3) @ e1, r2 @ r3))
             self.rest_deg.append(abs(np.degrees(ph)))
-            phi0[q] = ph + np.radians(dtheta_deg)
+            phi0[q] = ph + np.radians(dtheta_deg[q])
+        if flat is not None:
+            phi0 = np.where(flat, np.pi, phi0)
         Hs = H6[:, :4]
         col = _colour_stencils(Hs, len(uv))
         o = np.argsort(col, kind="stable")

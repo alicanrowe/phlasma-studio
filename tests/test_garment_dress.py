@@ -100,3 +100,90 @@ def test_edge_shorter_than_the_inset_has_no_row():
     clip = dict(rect("front_L", "front_main", 0, 0, 300, 400), points=[[0, 0, 0], [300, 0, 0], [300, 398, 0], [298, 400, 0], [0, 400, 0]])
     got, _ = flat(dict(patterns=[clip], seams=[], finish=dict(edges=dict(front_main=dict(bead=5, rows=[6.5, 11])))), stitch=(0, 0.1, 0.1))
     assert len([k for k in got if k.startswith("edgestitch")]) >= 8
+
+
+def test_loose_stitch_sides_round_a_zip_become_closed_boxes():
+    zp = [[100, 100], [100, 300]]
+    side = lambda n, a, b: dict(piece="front_main", side="L", name=f"stitch_dz_{n}", pts=[a, b], rows=[-0.003, 0.003])
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], hardware=[dict(kind="zip", piece="front_main", side="L", pts=zp, name="dz")],
+               lines=[side("left", [88, 93], [88, 307]), side("top", [88, 307], [112, 307]), side("right", [112, 307], [112, 93])])
+    got, _ = flat(job, stitch=(0, 0.1, 0.1))
+    box = [np.asarray(v["V"]) for k, v in got.items() if k.startswith("zip0") and "_stitch" in k]
+    assert len(box) == 2 and not any(k.startswith("lstitch") for k in got)
+    (a, b) = sorted(box, key=lambda v: np.ptp(v[:, 0]))
+    assert (a.min(0)[[0, 2]] > b.min(0)[[0, 2]] + 0.002).all() and (a.max(0)[[0, 2]] < b.max(0)[[0, 2]] - 0.002).all()  # one inside the other
+
+
+def test_a_coat_is_drawn_finished_without_asking_and_the_job_wins():
+    from phlasma.garment.looks import look
+    job = dict(kind="coat", patterns=[dict(name="front_L", base="front_main")])
+    L = look(job, dict(gpu=True))
+    assert L["finish"]["stitch"] and L["fit"] and list(L["closeups"]) == ["hem"]
+    assert look(job, {})["closeups"] == {} and "finish" not in look(dict(job, finish={}, ), dict(material="denim"))
+    assert "finish" not in look(dict(job, finish=dict(stitch="#fff")), {}) and "fit" not in look(job, dict(frame="full"))
+    assert look(dict(job, kind="glove"), {}) == {}
+
+
+def test_a_turned_lapel_is_finished_on_the_face_that_shows():
+    """spec under_lines and job "face": "under": edge, stitches, zip and snap go on the inner face, out of the leather there"""
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400, under_lines=[1])], seams=[],
+               hardware=[dict(kind="zip", piece="front_main", side="L", pts=[[250, 100], [250, 300]], face="under"),
+                         dict(kind="snap", piece="front_main", side="L", pts=[[200, 200]], face="under")],
+               finish=dict(stitch="#24766b", edges=dict(front_main=dict(bead=5, height=0.9, rows=[6.5]))))
+    got, _ = flat(job, rgb=lambda c: (0, 0.1, 0.1))
+    y = {k: np.asarray(it["V"])[:, 1] for k, it in got.items()}
+    assert y["bead_front_L_u0"].min() < 0.1 - 7e-4 and y["bead_front_L_0"].max() > 0.1013 + 7e-4
+    x = np.asarray(got["bead_front_L_0"]["V"])[:, 0]
+    assert x.min() < 0.001 and not ((x > 0.2995) & (np.asarray(got["bead_front_L_0"]["V"])[:, 2] > 0.02) & (np.asarray(got["bead_front_L_0"]["V"])[:, 2] < 0.38)).any()
+    assert y["edgestitch_front_L_1_6.5"].min() < 0.0998 and y["edgestitch_front_L_3_6.5"].max() > 0.1015
+    assert y["zip0_front_L_teeth"].max() < 0.1002 and y["snap1_front_L"].min() < 0.1 - 0.001
+    for k in ("bead_front_L_u0",):
+        V, F = np.asarray(got[k]["V"]), np.asarray(got[k]["F"])
+        n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+        proud = V[F][:, :, 1].max(1) < 0.1 - 2e-4
+        assert (n[proud, 1] < 1e-12).mean() > 0.95  # faces look out on that side
+
+
+def test_a_saved_drape_brings_its_own_inner_points():
+    job = dict(patterns=[rect("a", "front", 0, 0, 100, 100), rect("b", "front", 200, 0, 300, 100)], seams=[])
+    b = lambda: pattern.build(job, h=0.012, log=lambda *a, **k: None)
+    G = b()
+    from phlasma.cad.mesh2d import mesh_ring
+    off, uv, tris, piece = 0, [], [], []
+    for i, M in enumerate(G["meshes"]):
+        q, t = mesh_ring(M["uv"][:M["nb"]], 0.020 if i == 0 else 0.012)  # other inner points, same outline
+        uv, tris, piece = uv + [q], tris + [t + off], piece + [np.full(len(q), i)]
+        off += len(q)
+    S = dict(uv=np.vstack(uv), tris=np.vstack(tris), piece=np.concatenate(piece), pairs=G["pairs"])
+    assert len(S["uv"]) != sum(len(M["uv"]) for M in G["meshes"])
+    H = pattern.adopt(b(), S)
+    assert [M["offset"] for M in H["meshes"]] == [0, len(uv[0])] and all(M["tris"].max() == len(M["uv"]) - 1 for M in H["meshes"])
+    S["uv"] = S["uv"] + [0.001, 0]
+    with pytest.raises(ValueError, match="outline of a"):
+        pattern.adopt(b(), S)
+
+
+def test_a_saved_drape_is_adopted_when_only_the_places_differ(tmp_path):
+    """same number of inner points, one of them elsewhere: still the saved drape's own mesh that is drawn"""
+    from phlasma.garment import drape
+    job = dict(patterns=[rect("front_L", "front", -60, -60, 60, 60)], seams=[])
+    G = pattern.build(job, h=0.03, log=lambda *a, **k: None)
+    M = G["meshes"][0]
+    uv = M["uv"].copy()
+    uv[M["nb"]] += [0.001, 0]
+    X = np.c_[uv[:, 0], np.full(len(uv), 0.3), 1.2 + uv[:, 1]]
+    np.savez(tmp_path / "s.npz", X=X, uv=uv, tris=M["tris"], piece=np.zeros(len(uv), int), pairs=G["pairs"])
+    log = []
+    drape.drape(job, str(tmp_path / "o"), lambda e, *a, **k: log.append(e), from_state=str(tmp_path / "s.npz"), h=0.03, render=False, device="cpu")
+    assert "mesh_from_state" in log and np.allclose(np.load(tmp_path / "o" / "garment_state.npz")["uv"], uv)
+
+
+def test_a_slider_just_under_an_edge_is_drawn_where_the_zip_comes_out():
+    """covered by 20 mm the slider shows at the edge of the cover; covered by 80 mm it is really under it"""
+    def metal(y0):
+        job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[],
+                   hardware=[dict(kind="zip", piece="front_main", side="L", pts=[[145, y0], [145, 350]], pull="start")])
+        return flat(job, rgb=lambda c: (0.5, 0.5, 0.5))[0]
+    near, deep = metal(170), metal(110)
+    size = lambda d: sum(len(it["V"]) for n, it in d.items() if n.startswith("zip0"))
+    assert size(near) > size(deep) * 1.1

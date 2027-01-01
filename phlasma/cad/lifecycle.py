@@ -252,7 +252,7 @@ def section_props(mesh, axis, at_mm):
         cx += p.centroid.x * p.area
         cy += p.centroid.y * p.area
     cx, cy = cx / area, cy / area
-    Iu = Iv = 0.0         # about the centroid: Iu = integral (v - cy)^2 dA, Iv = integral (u - cx)^2 dA
+    Iu = Iv = Iuv = 0.0   # about the centroid: Iu = integral (v - cy)^2 dA, Iv = integral (u - cx)^2 dA
     vmin, vmax, umin, umax = math.inf, -math.inf, math.inf, -math.inf
     for p in geoms:
         for ring, sgn in [(p.exterior, 1.0)] + [(r, -1.0) for r in p.interiors]:
@@ -263,16 +263,18 @@ def section_props(mesh, axis, at_mm):
             orient = 1.0 if (cr.sum() > 0) else -1.0            # make every ring positive, then apply the sign of exterior/hole
             Iu += sgn * orient * np.sum((y * y + y * y1 + y1 * y1) * cr) / 12.0
             Iv += sgn * orient * np.sum((x * x + x * x1 + x1 * x1) * cr) / 12.0
+            Iuv += sgn * orient * np.sum((x * y1 + 2 * x * y + 2 * x1 * y1 + x1 * y) * cr) / 24.0
         b = p.bounds
         umin, vmin, umax, vmax = min(umin, b[0]), min(vmin, b[1]), max(umax, b[2]), max(vmax, b[3])
-    return {"area_mm2": area, "centroid_uv": (cx, cy), "Iu_mm4": Iu, "Iv_mm4": Iv, "c_v_max_mm": max(vmax - cy, cy - vmin), "c_u_max_mm": max(umax - cx, cx - umin),
+    return {"area_mm2": area, "centroid_uv": (cx, cy), "Iu_mm4": Iu, "Iv_mm4": Iv, "Iuv_mm4": Iuv, "c_v_max_mm": max(vmax - cy, cy - vmin), "c_u_max_mm": max(umax - cx, cx - umin),
             "axes_uv": ["xyz"[i] for i in uv]}
 
 
 def section_check(spec, mech, names):
     """axial plus bending stress on a part's section against yield: sigma = F/A + M c / I, n = Sy / sigma.
     spec: {name, part, axis, at, load_n, arm_mm (distance from the section centroid to the load line, in the section's u direction), bend_about: "u"|"v", material, required_n}
-    Numbers may be expressions of the design names."""
+    A negative load_n is compression: the part is then also a column, as long as it is along `axis`, and the lower of the yield factor and the Euler factor pi^2 E I / (K L)^2 / |F| counts.
+    K is "column_k", 2 (one end free) unless given. Numbers may be expressions of the design names."""
     from .design import _num
     from .materials import MATERIALS
     part = mech.parts[spec["part"]]
@@ -292,9 +294,20 @@ def section_check(spec, mech, names):
     # "axial": false when the load is shear across the section (an arm), not tension through it
     mat = MATERIALS[spec["material"]]
     n = mat["sy"] / sig
+    column = ""
+    if F < 0 and spec.get("axial", True):
+        ax, K = "xyz".index(spec["axis"]), float(spec.get("column_k", 2.0))
+        if not 0.5 <= K < math.inf:                       # 0.5 is both ends clamped; nothing holds a column better
+            raise BadJob(f"section '{spec.get('name', '?')}': column_k is {K:g}; it runs from 0.5 (both ends clamped) through 1 (pinned) to 2 (one end free)")
+        L = float(part.mesh.bounds[1][ax] - part.mesh.bounds[0][ax])
+        I2, Iuv = (sp["Iu_mm4"] + sp["Iv_mm4"]) / 2, sp["Iuv_mm4"]
+        Imin = I2 - math.hypot((sp["Iu_mm4"] - sp["Iv_mm4"]) / 2, Iuv)          # the weak principal axis: an angle section buckles about neither u nor v
+        ne = math.pi ** 2 * mat["E"] * 1000.0 * Imin / (K * L) ** 2 / abs(F)
+        column = f"; in compression over {L:.0f} mm: Euler factor pi^2 E I / (K L)^2 / F = {ne:.3g} with K {K:g}{'' if 'column_k' in spec else ' (one end free, taken by default)'}, n is the lower of the two"
+        n = min(n, ne)
     return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": _factor(spec, "required_n", 2.0), "pass": bool(n >= _factor(spec, "required_n", 2.0)),
             "section": sp, "moment_nmm": M, "material": spec["material"], "material_source": mat["source"],
-            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma"}
+            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma" + column}
 
 
 def eval_formulas(specs, names):

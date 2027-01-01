@@ -24,6 +24,10 @@ of earlier parameters. Solids that need no sketch, all in mm in the part frame (
     "dir": [x,y,z] instead of axis on cylinder, hole_at, regular_prism and gear: any direction
     pattern_rect of, du, dv, nu, nv;  pattern_circular of, axis, at, count (full circle)
     fillet, chamfer   r, edges: "vertical" | "all" | {"parallel": "x"[, "of": id]} | {"between": [id, id]}[, "optional": true]; r = 0 does nothing
+    revolve also as   sketch, outer, axis = a line of the sketch, angle_deg (360)      told from the form above by its "sketch"
+    fillet, chamfer also with edges as a LIST of sketch names: [{"of": id, "cap": "start"|"end", "lines": [...]}, {"of": id, "side": [points]}].
+                 The size is r, and for a chamfer d says the same
+Arc outlines, tilted sketch planes, draft, revolve from a sketch, loft, and edges named from a sketch: features_ext.py, which has their formats.
 "of" takes edges whose two faces that feature made; "between" takes edges where a face only one feature made meets a face only the other
 made. A pattern's id stands for the original and all its copies. "skip_if": expr leaves a feature out when expr <= 0, and with it whatever
 refers to it. Every copy of a pattern must change the body by as much as the original did; "uneven": true allows copies that differ. "allow_overlap": true lets an add land wholly inside existing material.
@@ -39,6 +43,7 @@ import math
 
 from . import constraints as K
 from . import design as D
+from . import features_ext as X
 from .threads import tap_drill
 
 
@@ -47,6 +52,8 @@ class FeatureError(Exception):
 
 
 _PLANES = {"XY", "XZ", "YZ"}
+
+
 def _num(v, params, what):
     """a number, "$name", or an expression string of the parameters -> finite float"""
     if isinstance(v, str):
@@ -79,11 +86,19 @@ def resolve(job, params=None):
 def _plane(f, params):
     from build123d import Plane
     name = f.get("plane", "XY")
+    if isinstance(name, dict):
+        if "offset" in f:
+            raise FeatureError(f"sketch {f['id']}: a tilted plane is placed by its origin, not by offset")
+        return X.sketch_plane(name, lambda v: _num(v, params, f"sketch {f['id']} plane"))
     if name not in _PLANES:
         raise FeatureError(f"sketch {f['id']}: plane must be one of {sorted(_PLANES)}")
     off = _num(f.get("offset", 0.0), params, f"sketch {f['id']} offset")
     p = getattr(Plane, name)
     return p.offset(off) if off else p
+
+
+def _round(v):
+    return round(v, 3) if abs(v) >= 1 else float(f"{v:.6g}")          # to 0.001 mm3 a hole in a part 1 mm across is nothing
 
 
 def _need(d, key, fid):
@@ -96,23 +111,29 @@ def _need(d, key, fid):
 
 _AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 _MODE = {"mode", "allow_overlap"}
-_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "constraints"},
-         "extrude": {"sketch", "outer", "circle", "circles", "depth", "through", "symmetric", "mode", "holes_in_profile", "one_sided"},
+_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "arcs", "constraints"},
+         "extrude": {"sketch", "outer", "circle", "circles", "depth", "through", "symmetric", "mode", "holes_in_profile", "one_sided", "draft_deg"},
          "hole": {"sketch", "circle", "circles", "depth", "through", "symmetric", "one_sided"},
          "box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "dir", "d", "length"} | _MODE, "prism": {"normal", "points", "from", "depth", "round"} | _MODE,
          "hull_prism": {"normal", "circles", "from", "depth"} | _MODE, "revolve": {"axis", "at", "profile"} | _MODE,
          "regular_prism": {"n", "across_flats", "at", "axis", "dir", "length", "turn_deg"} | _MODE, "gear": {"at", "axis", "dir", "module", "teeth", "face", "pressure_deg"} | _MODE,
          "hole_at": {"at", "axis", "dir", "d", "thread", "depth", "through", "cbore", "csk"}, "pattern_linear": {"of", "count", "step", "uneven"},
          "pattern_rect": {"of", "du", "dv", "nu", "nv", "uneven"}, "pattern_circular": {"of", "axis", "at", "count", "uneven"},
-         "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
+         "revolve sketch": {"sketch", "outer", "axis", "angle_deg", "mode"}, "loft": {"sections", "mode"},
+         "chamfer": {"r", "d", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
 _END = object()          # closes the list of features: whatever still waits is applied there
-_BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "regular_prism", "gear", "hole_at", "pattern_rect", "pattern_circular"}
+_BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "loft", "regular_prism", "gear", "hole_at", "pattern_rect", "pattern_circular"}
 _COMMON = {"id", "type", "skip_if", "why", "note", "quote"}
+
+
+def _from_sketch(f):
+    """a revolve has two forms: an outline and a line of a sketch, or a profile of [r, w] points"""
+    return f.get("type") == "revolve" and ("sketch" in f or "outer" in f)
 
 
 def _known(f):
     """a key nothing reads is a request nobody carried out (a counterbore, a misspelt depth): refuse it, never drop it"""
-    t = f.get("type")
+    t = "revolve sketch" if _from_sketch(f) else f.get("type")
     odd = sorted(k for k in set(f) - _KEYS.get(t, set(f)) - _COMMON if not k.startswith("_"))
     if odd:
         raise FeatureError(f"feature {f['id']}: unknown key {odd}: {t} does not know {'it' if len(odd) == 1 else 'them'}; it knows {sorted(_KEYS[t])}")
@@ -654,7 +675,7 @@ def _edge_spec(which, fail):
         return which
     if form == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2 and all(isinstance(x, str) for x in which["between"]):
         return which
-    fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]} (named selections, not indices)")
+    fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]}, or a list of edges named from a sketch (named selections, not indices)")
 
 
 def select_edges(solid, spec, made):
@@ -698,8 +719,37 @@ def _blend_volume(xs, r, kind):
 
 def _refs(f):
     """names this feature refers to"""
-    e = f.get("edges")
-    return [x for x in [f.get("sketch"), f.get("of")] + ([e.get("of"), *(e.get("between") or [])] if isinstance(e, dict) else []) if isinstance(x, str)]
+    e, out = f.get("edges"), [f.get("sketch"), f.get("of")]
+    for q in e if isinstance(e, (list, tuple)) else [e]:
+        if isinstance(q, dict):
+            out += [q.get("of"), q.get("hole"), *(q.get("between") or [])]
+    if isinstance(f.get("sections"), (list, tuple)):
+        out += [q.get("sketch") for q in f["sections"] if isinstance(q, dict)]
+    return [x for x in out if isinstance(x, str)]
+
+
+def _sketched(f, sk, P):
+    """(tool, closed-form volume) of a revolve or loft drawn in sketches; sk finds the sketch a dict names"""
+    fid = f["id"]
+    if f["type"] == "revolve":
+        s, pl = sk(f)
+        tool, want = X.revolved(s, _need(f, "outer", fid), _need(f, "axis", fid), _num(f.get("angle_deg", 360), P, f"feature {fid} angle_deg"))
+        return pl.location * tool, want
+    secs = []
+    for q in _need(f, "sections", fid):
+        s, pl = sk(q)
+        if set(q) not in ({"sketch", "outer"}, {"sketch", "circle"}):
+            raise FeatureError(f"feature {fid}: a loft section is a sketch with outer or circle, got {sorted(q)}")
+        if "circle" in q:
+            if q["circle"] not in s.circles:
+                raise FeatureError(f"feature {fid}: sketch {q['sketch']} has no circle {q['circle']!r}")
+            secs.append((pl, (s.get(s.circles[q["circle"]][0]), s.r(q["circle"]))))
+            continue
+        if any(n not in s.lines for n in q["outer"]):
+            raise FeatureError(f"feature {fid}: a loft outline is made of lines, and {q['outer']} are not all lines of {q['sketch']}")
+        X.chain(s, q["outer"])
+        secs.append((pl, s.loop(q["outer"])))
+    return X.lofted(secs)
 
 
 def _solids(x):
@@ -707,7 +757,7 @@ def _solids(x):
 
 
 def _sketch_numbers(sk, P, fid):
-    """a sketch job with every numeric field evaluated, so sketches take expressions too; names of points, lines and circles are left alone"""
+    """a sketch job with every numeric field evaluated, so sketches take expressions too; names of points, lines, arcs and circles are left alone"""
     n = lambda v: v if v is None else _num(v, P, f"sketch {fid}")
     sk = dict(sk)
     if "points" in sk:
@@ -737,20 +787,27 @@ def build(job, params=None, fast=False):
     uneven, threads = [], {}          # pattern copies that did not do what the patterned feature did; tapped holes
     patterned = {f.get("of") for f in job.get("features", []) if str(f.get("type")).startswith("pattern")}
     sketches, solid, hist, made, skipped = {}, None, [], {}, set()
+    names, valid = {}, None          # extrudes and holes as edge names need them; validity of the solid so far, None when not looked at
     ok, err, volume, pending, at_fault = True, None, 0.0, [], None
 
     def rec(f, new, extra=None, vol=None):
-        nonlocal solid, volume
+        nonlocal solid, volume, valid
         new = _body(new)
         vol, old = new.volume if vol is None else vol, volume
-        row = {"id": f["id"], "type": f["type"], "volume_mm3": round(vol, 3), "delta_mm3": round(vol - old, 3)}
+        row = {"id": f["id"], "type": f["type"], "volume_mm3": _round(vol), "delta_mm3": _round(vol - old)}
+        valid = None if fast else bool(new.is_valid)
         if not fast:
             sz = new.bounding_box().size
-            row.update(bbox_mm=[round(v, 3) for v in (sz.X, sz.Y, sz.Z)], valid=bool(new.is_valid))
+            row.update(bbox_mm=[round(v, 3) for v in (sz.X, sz.Y, sz.Z)], valid=valid)
         row.update(extra or {})
         solid, volume = new, vol
         hist.append(row)
         return row
+
+    def sk(d):
+        if _need(d, "sketch", fid) not in sketches:
+            raise FeatureError(f"feature {fid}: no sketch named {d['sketch']!r} before it")
+        return sketches[d["sketch"]]
 
     def skip(f, why):
         skipped.add(f["id"])
@@ -784,15 +841,16 @@ def build(job, params=None, fast=False):
             vol = new.volume
             at_fault = None
             d = volume - vol if cut else vol - volume
-            full = abs(d - total) <= 1e-7 * total + 1e-6
+            sl = min(1e-6, 1e-4 * min(V for _, _, V, *_ in todo))
+            full = abs(d - total) <= 1e-7 * total + sl
             need = any(f["id"] in patterned or f["type"].startswith("pattern") for f, *_ in todo)          # these have to be known one by one
-            if vol > 1e-6 and (full or not need and total - min(strict, default=total) + 1e-6 < d <= total * (1 + 1e-6) + 1e-6):
+            if vol > 1e-6 and (full or not need and total - min(strict, default=total) + sl < d <= total * (1 + 1e-6) + sl):
                 for f, groups, V, *_ in todo:
                     made[f["id"]]["did"] = V * (len(groups) + f["type"].startswith("pattern")) if full else None
                 for f, groups, V, _, extra in todo[:-1]:
-                    hist.append({"id": f["id"], "type": f["type"], "expected_mm3": round(V * len(groups), 3), "batched": True, **(extra or {})})
+                    hist.append({"id": f["id"], "type": f["type"], "expected_mm3": _round(V * len(groups)), "batched": True, **(extra or {})})
                 f, groups, V, _, extra = todo[-1]
-                rec(f, new, {"expected_mm3": round(V * len(groups), 3), "batched": True, **(extra or {})}, vol)
+                rec(f, new, {"expected_mm3": _round(V * len(groups)), "batched": True, **(extra or {})}, vol)
                 return
         for item in todo:
             apply(*item)
@@ -809,22 +867,23 @@ def build(job, params=None, fast=False):
         was_vol = volume
         row = rec(f, boolean([tl for g in groups for tl in g], cut), extra)
         d = was_vol - volume if cut else volume - was_vol
-        row["expected_mm3"] = round(want, 3)
+        row["expected_mm3"] = _round(want)
         if d <= 1e-6 and cut:
             raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
-        if cut and row["volume_mm3"] <= 1e-6:
+        if cut and volume <= 1e-6:
             raise FeatureError(f"feature {fid}: the cut removed the whole body")
         if d <= 1e-6 and not f.get("allow_overlap"):
             raise FeatureError(f"feature {fid}: the {f['type']} added no material (it lies inside the body; say allow_overlap if that is meant)")
         row["check_removes_material" if cut else "check_adds_material"] = True
-        row["check_closed_form"] = -1e-3 <= d <= want * (1 + 1e-3) + made[fid].get("spare", 0.0) + 1e-3
+        sl = min(1e-3, 1e-3 * V)          # kernel noise on a large body, and never as much as one copy of a tiny feature
+        row["check_closed_form"] = -sl <= d <= want * (1 + 1e-3) + made[fid].get("spare", 0.0) + sl
         if not row["check_closed_form"]:
             raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d:.3f} mm3, outside the closed-form 0 to {want:.3f}")
         made[fid]["did"] = d
         if f["type"].startswith("pattern"):
             per = made[f["of"]]["did"]
             made[fid]["did"] = per + d
-            if abs(d - len(groups) * per) > 1e-6 * want + 1e-3 or abs(per - V) > 1e-6 * V + 1e-3:
+            if abs(d - len(groups) * per) > 1e-6 * want + sl or abs(per - V) > 1e-6 * V + sl:
                 now = was = before
                 for i, g in enumerate(groups):
                     now = _body(was - g if cut else was + g)
@@ -856,8 +915,7 @@ def build(job, params=None, fast=False):
                 skip(f, f"{gone[0]} was skipped")
                 continue
             if t == "sketch":
-                sk = _sketch_numbers({k: f[k] for k in ("points", "lines", "circles", "constraints") if k in f}, P, fid)
-                s = K.from_job(sk, P)
+                s = K.from_job(_sketch_numbers({k: f[k] for k in ("points", "lines", "circles", "arcs", "constraints") if k in f}, P, fid), P)
                 rep = s.solve()
                 if rep["status"] != "fully_constrained":
                     raise FeatureError(f"sketch {fid} is {rep['status']} (dof {rep.get('dof')}, culprit {rep.get('culprit')}, free {rep.get('free')})")
@@ -869,25 +927,38 @@ def build(job, params=None, fast=False):
             if t == _END:
                 break
             if t in ("extrude", "hole"):
-                sid = _need(f, "sketch", fid)
-                if sid not in sketches:
-                    raise FeatureError(f"feature {fid}: no sketch named {sid!r} before it")
-                s, pl = sketches[sid]
+                s, pl = sk(f)
+                sid = f["sketch"]
                 cut = t == "hole" or f.get("mode", "add") == "cut"
                 depth = 1e4 if f.get("through") else _num(_need(f, "depth", fid), P, f"feature {fid} depth")
                 if depth <= 0:
                     raise FeatureError(f"feature {fid}: depth must be positive, got {depth}")
                 z0 = -depth / 2 if f.get("symmetric") else 0.0
                 tool, area = None, 0.0
-                if t == "extrude" and "outer" in f:
+                draft = _num(f["draft_deg"], P, f"feature {fid} draft_deg") if "draft_deg" in f else 0.0
+                circles = f.get("circles") or ([f["circle"]] if "circle" in f else [])
+                names[fid] = {"sketch": s, "plane": pl, "z0": z0, "depth": depth, "draft": draft}
+                if draft:
+                    if f.get("through") or f.get("symmetric") or len(circles) + ("outer" in f) != 1:
+                        raise FeatureError(f"feature {fid}: draft_deg works on one outline or one circle with a stated depth on one side of the sketch")
+                    if circles and circles[0] not in s.circles:
+                        raise FeatureError(f"feature {fid}: sketch {sid} has no circle {circles[0]!r}")
+                    tool, v = X.drafted([(s.get(s.circles[circles[0]][0]), s.r(circles[0]))] if circles else X.chain(s, f["outer"]), depth, draft)
+                    area, circles = v / depth, []
+                elif t == "extrude" and "outer" in f:
                     for ln in f["outer"]:
-                        if ln not in s.lines:
+                        if ln not in s.lines and ln not in s.arcs:
                             raise FeatureError(f"feature {fid}: sketch {sid} has no line {ln!r}")
-                    pts = s.loop(f["outer"])
-                    tool = extrude(BPoly(*pts, align=None), amount=depth)
-                    area = SPoly(pts).area
+                    segs = X.chain(s, f["outer"])
+                    if any(g[0] == "arc" for g in segs):
+                        tool, area = extrude(X.face(segs), amount=depth, dir=(0, 0, 1)), X.moments(segs)[0]
+                        X._same(tool, area * depth, f"feature {fid}")
+                    else:
+                        pts = s.loop(f["outer"])
+                        tool = extrude(BPoly(*pts, align=None), amount=depth, dir=(0, 0, 1))      # a clockwise outline faces down, and would go the other way
+                        area = SPoly(pts).area
                     tool = Pos(0, 0, z0) * tool
-                for c in (f.get("circles") or ([f["circle"]] if "circle" in f else [])):
+                for c in circles:
                     if c not in s.circles:
                         raise FeatureError(f"feature {fid}: sketch {sid} has no circle {c!r}")
                     (cx, cy), r = s.get(s.circles[c][0]), s.r(c)
@@ -907,10 +978,12 @@ def build(job, params=None, fast=False):
                     new = solid - tool
                 else:
                     new = tool if solid is None else solid + tool
+                was = volume
                 row = rec(f, new)
-                made[fid] = {"tools": [tool], "cut": cut, "volume": area * depth, "did": abs(row["delta_mm3"])}
+                d = volume - was          # the checks use this, not the rounded row
+                made[fid] = {"tools": [tool], "cut": cut, "volume": area * depth, "did": abs(d)}
                 if cut:
-                    row["check_removes_material"] = row["delta_mm3"] < -1e-6
+                    row["check_removes_material"] = d < -1e-6
                     if not row["check_removes_material"]:
                         raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
                     if f.get("through") and not f.get("symmetric") and not f.get("one_sided"):
@@ -921,14 +994,20 @@ def build(job, params=None, fast=False):
                             raise FeatureError(f"feature {fid}: marked through, but it is cut on one side of its sketch plane only and {left:.3f} mm3 of the body is still in "
                                                "its way behind the plane: add symmetric: true, move the sketch to the face, or say one_sided: true")
                 else:
-                    row["check_adds_material"] = row["delta_mm3"] > 1e-6
+                    row["check_adds_material"] = d > 1e-6
                     if not row["check_adds_material"]:
                         raise FeatureError(f"feature {fid}: the extrude added no material")
                     want = area * depth      # closed form; an add that overlaps the body adds less, never more
-                    row["expected_mm3"] = round(want, 3)
-                    row["check_closed_form"] = row["delta_mm3"] <= want * (1 + 1e-3)
+                    row["expected_mm3"] = _round(want)
+                    row["check_closed_form"] = d <= want * (1 + 1e-3)
                     if not row["check_closed_form"]:
                         raise FeatureError(f"feature {fid}: added {row['delta_mm3']} mm3, more than area x depth {want:.3f}")
+                continue
+            if t == "loft" or _from_sketch(f):
+                tool, want = _sketched(f, sk, P)
+                cut = f.get("mode", "add") == "cut"
+                made[fid] = {"tools": [tool], "cut": cut, "volume": want}
+                place(f, [[tool]], want, cut)
                 continue
             if t in _SOLID:
                 a = _Args(f, P)
@@ -954,11 +1033,27 @@ def build(job, params=None, fast=False):
                 if solid is None:
                     raise FeatureError(f"feature {fid}: no body to {t}")
                 a = _Args(f, P)
-                r = a.num("r")
+                size = "d" if t == "chamfer" and "d" in f else "r"
+                if size == "d" and "r" in f:
+                    a.fail("give r or d, not both")
+                r = a.num(size)
                 if r < 0:
-                    a.fail(f"r must not be negative, got {r:g}")
+                    a.fail(f"{size} must not be negative, got {r:g}")
                 if r == 0:
-                    skip(f, "r = 0")
+                    skip(f, f"{size} = 0")
+                    continue
+                if isinstance(f.get("edges"), list):          # edges named from a sketch
+                    try:
+                        edges = X.named_edges(solid, f["edges"], names)
+                        new = X.dress(solid, t, edges, r)
+                    except X.ExtError as e:
+                        if f.get("optional"):
+                            skip(f, f"optional: {e}")
+                            continue
+                        raise
+                    was = volume
+                    row = rec(f, new, {"edges": len(edges), "edge_length_mm": _round(sum(e.length for e in edges))})
+                    row["check_removes_material" if volume < was else "check_adds_material"] = True
                     continue
                 spec = _edge_spec(f.get("edges", "vertical"), a.fail)
                 for x in _refs(f):
@@ -984,7 +1079,7 @@ def build(job, params=None, fast=False):
                     raise
                 row = rec(f, new, {"edges": len(edges)}, vol)
                 if want is not None:
-                    row["expected_mm3"] = round(want, 3)
+                    row["expected_mm3"] = _round(want)
                 row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True
                 continue
             if str(t).startswith("pattern_"):
@@ -1006,7 +1101,7 @@ def build(job, params=None, fast=False):
                 if n == 1:
                     flush()
                     made[fid] = src
-                    hist.append({"id": fid, "type": t, "copies": 1, "volume_mm3": round(volume, 3), "delta_mm3": 0.0})
+                    hist.append({"id": fid, "type": t, "copies": 1, "volume_mm3": _round(volume), "delta_mm3": 0.0})
                     continue
                 copies = [[lc * tl for tl in src["tools"]] for lc in locs]
                 made[fid] = {**{k: v for k, v in src.items() if k != "faces"}, "tools": src["tools"] + [tl for c in copies for tl in c], "volume": src["volume"] * n, "spare": src.get("spare", 0.0) * n}
@@ -1018,12 +1113,12 @@ def build(job, params=None, fast=False):
             raise FeatureError(f"feature {fid}: unknown type {t!r}")
         except Exception as e:      # OpenCascade or a malformed field: still a failed history that names its feature, not a crash inside an optimizer
             bad = at_fault or f
-            if not isinstance(e, (FeatureError, K.SketchError)):
+            if not isinstance(e, (FeatureError, X.ExtError, K.SketchError)):
                 e = FeatureError(f"feature {bad['id']}: {type(e).__name__}: {str(e)[:120]}")
             ok, err = False, f"{type(e).__name__}: {e}"
             hist.append({"id": bad["id"], "type": bad.get("type"), "error": str(e)})
             break
-    if ok and (solid is None or not solid.is_valid):
+    if ok and (solid is None or not (solid.is_valid if valid is None else valid)):
         ok, err = False, "the history ends without a valid solid"
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"

@@ -5,6 +5,8 @@ marks a corner (line break); line k runs from corner k to corner k+1 (wrapping).
 b0, b1, kind}: pattern a line la from fraction a0 to a1 is sewn to pattern b line lb from b0 to b1.
 ties[j] = {a, la, a0, a1, b, pts}: the same part of an edge sewn to a line drawn INSIDE pattern b (pts in mm, a0 meets the
 first point), such as a front edge zipped to a zip set into the other front. The line becomes mesh vertices of b.
+patterns[i].inner_lines = [[[x_mm, y_mm], ...], ...] (optional): lines inside the piece that the mesh must follow, such as a
+fold: vertices every h along them, so the fold sits on mesh edges instead of zigzagging across triangles.
 """
 import numpy as np
 from ..cad.mesh2d import mesh_ring
@@ -114,6 +116,7 @@ def build(job, h=0.012, log=print):
         Q = inside.setdefault(s["b"], [])
         tie_ids.append((ids, len(Q), len(ids)))
         Q += list(_interp(line, d, f * d[-1]))
+    lined = {p.idx: [np.asarray(l, float) / 1000.0 for l in p.spec["inner_lines"]] for p in P if p.spec.get("inner_lines")}
     meshes, offset = [], 0
     for p, seq in zip(P, samples):
         B = []
@@ -124,6 +127,8 @@ def build(job, h=0.012, log=print):
         nb = len(B)
         segs = np.c_[np.arange(nb), (np.arange(nb) + 1) % nb]
         area = (h ** 2) * 0.5
+        if p.idx in lined:
+            inside.setdefault(p.idx, []).extend(_line_points(lined[p.idx], B, inside.get(p.idx, []), h))
         V, F = mesh_ring(B, h, inside.get(p.idx))
         # orient triangles CCW in uv
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
@@ -162,6 +167,21 @@ def build(job, h=0.012, log=print):
     return dict(meshes=meshes, pairs=np.array(pairs, int), seam_report=stats)
 
 
+def _line_points(lines, B, taken, h):
+    """points every h along lines inside the outline B, clear of the outline and of points already asked for"""
+    import shapely
+    from scipy.spatial import cKDTree
+    out = []
+    for L in lines:
+        d = _arclen(L)
+        out.append(_interp(L, d, np.linspace(0, d[-1], max(1, int(round(d[-1] / h))) + 1)))
+    Q = np.vstack(out); poly = shapely.Polygon(B)
+    Q = Q[shapely.contains_xy(poly, Q[:, 0], Q[:, 1]) & (shapely.distance(poly.exterior, shapely.points(Q)) > 0.5 * h)]
+    if len(taken) and len(Q):
+        Q = Q[cKDTree(np.asarray(taken)).query(Q)[0] > 0.5 * h]
+    return list(Q)
+
+
 def _span(M, line, f0, f1):
     """Boundary vertex indices (local) on `line` from fraction f0 to f1, in that direction, endpoints included."""
     seq = M["seq"]
@@ -175,3 +195,24 @@ def _span(M, line, f0, f1):
     if f0 > f1:
         ids = ids[::-1]
     return ids
+
+
+def adopt(G, state):
+    """Give built meshes the inner points a saved drape had (garment_state.npz). A mesher on another machine can place a few
+    inner points differently, and then the drape has no home; the outlines must agree, or it is another pattern."""
+    uv, tris, piece = np.asarray(state["uv"]), np.asarray(state["tris"]), np.asarray(state["piece"])
+    off, new = 0, []
+    for i, M in enumerate(G["meshes"]):
+        n = int((piece == i).sum())
+        q = uv[off:off + n]
+        if n < M["nb"] or not (piece[off:off + n] == i).all() or np.abs(q[:M["nb"]] - M["uv"][:M["nb"]]).max() > 1e-5:
+            raise ValueError(f"the saved drape was made from another pattern or mesh size: the outline of {M['name']} differs")
+        t = tris[piece[tris[:, 0]] == i]
+        new.append(dict(uv=q, tris=t - off, offset=off))
+        off += n
+    if off != len(uv):
+        raise ValueError("the saved drape has more pieces than this job")
+    for M, d in zip(G["meshes"], new):
+        M.update(d)
+    G["pairs"] = np.asarray(state["pairs"])
+    return G

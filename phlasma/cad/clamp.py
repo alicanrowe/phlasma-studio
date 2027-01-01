@@ -115,14 +115,15 @@ def build_jobs(req, screw):
                   "allow": [{"a": "frame", "b": "screw", "max_mm3": "ring * a * 1.1", "why": "the screw is in its tapped hole: the allowed overlap is the thread engagement ring pi/4 (d^2 - D1^2) over the arm thickness a, plus 10 % for the tessellation"}]},
             "section": [
                 {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame},
-                {"name": "top arm bending at rated force", "part": "frame", "axis": "x", "at": "a + 1", "load_n": "F", "arm_mm": "T - 1", "bend_about": "u", "axial": False, "material": mat, "required_n": n_frame},
                 # the hand can pull harder than the rated force (the screw and its thread are already held to that): the frame must not bend for good when it does
-                {"name": "spine at the force the full hand torque makes", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "Th / (0.2 * d)", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": 1.0},
-                {"name": "top arm at the force the full hand torque makes", "part": "frame", "axis": "x", "at": "a + 1", "load_n": "Th / (0.2 * d)", "arm_mm": "T - 1", "bend_about": "u", "axial": False, "material": mat, "required_n": 1.0}],
+                {"name": "spine at the force the full hand torque makes", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "Th / (0.2 * d)", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": 1.0}],
             "fatigue": [{"name": "clamp screw, 0 to rated force each time it is tightened", "material": "8.8_steel", "area_mm2": screw["At"], "se_corrected_mpa": 129.0, "required_n": 1.5, "criterion": "goodman",
                          "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley Table 8-17; the 129 MPa for class 8.8 is the value used in Shigley's published solutions manual, read from a search snippet of the Oakland University copy; the textbook table itself was not opened); includes the thread stress concentration",
                          "loads": [{"name": "tighten and release", "max_n": float(req["force_n"]), "min_n": 0.0, "cycles": float(req.get("tighten_cycles", 20000))}]}],
             "formulas": [
+                {"name": "top arm bending at rated force", "expr": "Sy_frame * t * a ** 2 / (6 * F * (T - 1))", "limit": n_frame, "op": ">=", "unit": "x",
+                 "source": "cantilever from the spine, one arm of width a and thickness t bent in the plane of the C: sigma = M c / I = 6 F (T - 1) / (t a^2) at 1 mm from the spine (the hole's own width left out: it sits at the load, where the moment is zero)"},
+                {"name": "top arm at the force the full hand torque makes", "expr": "Sy_frame * t * a ** 2 / (6 * (Th / (0.2 * d)) * (T - 1))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same cantilever at F = T / (0.2 d): the frame must not bend for good"},
                 {"name": "hand torque makes the force wanted", "expr": "Th / (0.2 * d)", "limit": "F", "op": ">=", "as": "Fh", "unit": "N", "source": "Shigley 10th ed. eq. 8-27, T = K F d, K = 0.2"},
                 {"name": "screw proof load over the hand-torque force", "expr": "Sp * At / Fh", "limit": 1.5, "op": ">=", "unit": "x", "source": "ISO 898-1 class 8.8 proof strength 600 MPa times the tensile stress area (Shigley Table 8-1)"},
                 {"name": "thread stripping in the frame at the hand-torque force", "expr": "0.577 * Sy_frame * 0.5 * pi * d * a / Fh", "limit": 1.5, "op": ">=", "unit": "x",

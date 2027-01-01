@@ -160,6 +160,7 @@ def spur_gear(job, out, log, **opts):
         contact_note = f" and a contact load factor of {nd:g} on Sc {sc:g} MPa" if sc is not None else ""
         raise BadJob(f"spur_gear: no module up to {MODULES[-1]:g} mm with 17 to {PINION_TEETH[-1]} pinion teeth and a face of 3 to 5 circular pitches keeps both gears under Sy / {nd:g} = {allow:.0f} MPa in bending{contact_note} at {T:.1f} N m and ratio {ratio:g}")
     p = pick
+    log("picked", sizes_tried=tried, module_mm=p["m"], teeth=[p["Np"], p["Ng"]], face_mm=p["F"])
     p_cp = math.pi * p["m"]
     mesh = mesh_check(p["m"], p["Np"], p["Ng"])
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,

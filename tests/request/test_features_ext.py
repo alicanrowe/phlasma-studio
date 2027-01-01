@@ -439,3 +439,71 @@ def test_copies_that_differ_need_uneven():
         twice = {**pat, "uneven": True, **({"du": [0, 0, 0]} if "du" in pat else {"step": [0, 0, 0]})}
         r = run([*step, {"id": "p", "of": "h", **twice}])
         assert not r["ok"] and "no material" in r["error"]
+
+
+# ---- both field shapes of revolve, fillet and chamfer in one history (the sketch forms: cad/features_ext.py)
+
+def _rect_sketch(fid, x0, y0, x1, y1, **more):
+    return {"id": fid, "type": "sketch", "points": {"a": [x0, y0], "b": [x1, y0], "c": [x1, y1], "d": [x0, y1], "p": [0, 0], "q": [0, 1]},
+            "lines": {"ab": ["a", "b"], "bc": ["b", "c"], "cd": ["c", "d"], "da": ["d", "a"], "pq": ["p", "q"]},
+            "constraints": [{"type": "fix", "p": n, "x": x, "y": y} for n, x, y in (("a", x0, y0), ("b", x1, y0), ("c", x1, y1), ("d", x0, y1), ("p", 0, 0), ("q", 0, 1))], **more}
+
+
+_OUT = ["ab", "bc", "cd", "da"]
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_both_revolves_and_both_ways_to_name_edges(fast):
+    job = {"params": {"c": 1, "on": 1}, "features": [
+        {"id": "disc", "type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[0, 0], [20, 0], [20, 5], [0, 5]]},
+        _rect_sketch("s", 5, 4, 8, 15, plane="XZ", skip_if="on"),
+        {"id": "collar", "type": "revolve", "sketch": "s", "outer": _OUT, "axis": "pq"},
+        _rect_sketch("b", 30, -10, 50, 10),
+        {"id": "pad", "type": "extrude", "sketch": "b", "outer": _OUT, "depth": 5},
+        {"id": "bridge", "type": "box", "min": [15, -2, 0], "size": [20, 4, 5]},
+        {"id": "top", "type": "chamfer", "edges": [{"of": "pad", "cap": "end", "lines": ["bc"]}], "d": "c"},
+        {"id": "low", "type": "chamfer", "edges": [{"of": "pad", "cap": "start", "lines": ["bc"]}], "r": "c"},
+        {"id": "rim", "type": "fillet", "edges": {"between": ["disc", "collar"]}, "r": 1}]}
+    r = F.build(job, fast=fast)
+    assert r["ok"], r["error"]
+    h = {x["id"]: x for x in r["history"]}
+    assert h["top"]["delta_mm3"] == pytest.approx(-10, rel=1e-6) and h["low"]["delta_mm3"] == pytest.approx(-10, rel=1e-6)
+    assert h["rim"]["delta_mm3"] > 0
+    if not fast:
+        assert h["collar"]["delta_mm3"] == pytest.approx(math.pi * (64 - 25) * 10, rel=1e-4)
+    r = F.build(job, {"on": 0}, fast=fast)          # without its sketch the collar goes, and with it the fillet at its foot
+    assert r["ok"] and [x["id"] for x in r["history"] if "skipped" in x] == ["s", "collar", "rim"]
+
+
+def test_skip_reaches_through_edge_lists_and_loft_sections():
+    job = {"params": {"on": 0}, "features": [
+        {"id": "base", "type": "box", "min": [-20, -20, -5], "size": [40, 40, 5]},
+        _rect_sketch("s", -5, -5, 5, 5), {**_rect_sketch("t", -3, -3, 3, 3), "offset": 10, "skip_if": "on"},
+        {"id": "boss", "type": "loft", "sections": [{"sketch": "s", "outer": _OUT}, {"sketch": "t", "outer": _OUT}]},
+        {"id": "post", "type": "extrude", "sketch": "s", "outer": _OUT, "depth": 2, "skip_if": "on"},
+        {"id": "edge", "type": "fillet", "edges": [{"of": "post", "side": ["a"]}], "r": 1}]}
+    r = F.build(job)
+    assert r["ok"] and [x["id"] for x in r["history"] if "skipped" in x] == ["t", "boss", "post", "edge"]
+
+
+def test_mixed_or_half_forms_are_refused():
+    s = _rect_sketch("s", 5, 0, 8, 10)
+    err = lambda *f: F.build({"features": [s, *f]})["error"]
+    assert "unknown key ['profile']" in err({"id": "r", "type": "revolve", "sketch": "s", "outer": _OUT, "axis": "pq", "profile": [[0, 0], [1, 0], [1, 1]]})
+    assert "unknown key ['angle_deg']" in err({"id": "r", "type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[0, 0], [1, 0], [1, 1]], "angle_deg": 90})
+    b = {"id": "b", "type": "extrude", "sketch": "s", "outer": _OUT, "depth": 5}
+    e = [{"of": "b", "side": ["a"]}]
+    assert "r or d, not both" in err(b, {"id": "c", "type": "chamfer", "edges": e, "r": 1, "d": 1})
+    assert "unknown key ['d']" in err(b, {"id": "c", "type": "fillet", "edges": e, "d": 1})
+    assert F.build({"features": [s, b, {"id": "c", "type": "fillet", "edges": e, "r": 99, "optional": True}]})["ok"]
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_a_tiny_copy_that_misses_is_still_caught(fast):
+    """each hole removes 3.1e-6 mm3, far under the slack a large body needs"""
+    job = lambda dv: {"features": [{"id": "strip", "type": "box", "min": [0, 0, 0], "size": [.8, .1, .01]},
+                                   {"id": "h", "type": "hole_at", "at": [.1, .05, .01], "axis": "-z", "d": .02, "depth": .01},
+                                   {"id": "row", "type": "pattern_rect", "of": "h", "du": [.2, 0, 0], "dv": [0, dv, 0], "nu": 4, "nv": 2 if dv else 1}]}
+    r = F.build(job(0), fast=fast)
+    assert r["ok"] and r["solid"].volume == pytest.approx((.08 - 4 * math.pi * 1e-4) * .01, rel=1e-6)
+    assert "misses or runs off" in F.build(job(.5), fast=fast)["error"]

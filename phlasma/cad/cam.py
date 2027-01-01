@@ -128,28 +128,17 @@ def regions_from(src, tol=0.01):
 
 
 def _dxf_regions(path, tol):
-    import ezdxf
-    from ezdxf import path as ezpath
-    from shapely.geometry import Polygon, LineString
-    from shapely.ops import polygonize, unary_union
-    doc = ezdxf.readfile(path)
-    rings, lines = [], []
-    for e in doc.modelspace():
-        if e.dxftype() not in ("LWPOLYLINE", "POLYLINE", "CIRCLE", "ARC", "LINE", "ELLIPSE", "SPLINE"):
-            continue
-        pts = [(v.x, v.y) for v in ezpath.make_path(e).flattening(tol)]
-        if len(pts) < 2:
-            continue
-        closed = e.dxftype() == "CIRCLE" or (math.dist(pts[0], pts[-1]) < 1e-6 and len(pts) > 3)
-        (rings if closed else lines).append(pts)
-    polys = [Polygon(r) for r in rings]
-    if lines:
-        polys += list(polygonize(unary_union([LineString(p) for p in lines])))
-    polys = sorted((p.buffer(0) for p in polys if p.area > 1e-9), key=lambda p: -p.area)
-    out = None
-    for p in polys:                                     # even-odd nesting: outline minus holes plus islands
-        out = p if out is None else out.symmetric_difference(p)
-    return out
+    """every closed part in the file, in mm whatever unit the DXF declares; a contour that does not close or crosses itself is refused by name"""
+    from shapely.ops import unary_union
+    from ..core.jobs import BadJob
+    from .buildable import UNIT_MM, read_cut_dxf
+    r = read_cut_dxf(path, tol=min(tol, 0.005))
+    bad = [q for q in r["problems"] if "$INSUNITS" not in q]
+    if r["insunits"] not in (0, 6, *UNIT_MM):
+        bad += r["problems"]
+    if bad or not r["parts"]:
+        raise BadJob(f"cam: {path}: " + ("; ".join(bad[:5]) or "no closed contour"))
+    return unary_union(r["parts"])
 
 
 def demo_bracket():
@@ -1104,6 +1093,25 @@ def demo_job():
             "assumed_inputs": "vc, fz, fn, accel, rapid and junction deviation are assumed demo inputs, not sourced recommendations"}
 
 
+def _cut_free(dex, outline, ops, tools, thick):
+    """is the slot round the part open through the plate, except at the tabs asked for? Walks the simulated stock along the middle of the slot. None = no op cuts the outline"""
+    ops = [o for o in ops if o.get("side", "outside") == "outside"]
+    if not ops:
+        return None
+    o = max(ops, key=lambda q: q["depth"])
+    d, n_tab = tools[o["tool"]].d, int(o.get("tabs", 0))
+    ring = outline.buffer(0.5 * d, quad_segs=16).exterior
+    s = np.arange(0.0, ring.length, 0.5 * dex.px)
+    p = np.array([ring.interpolate(v).coords[0] for v in s])
+    i, j = ((p[:, 0] - dex.x0) / dex.px).astype(int), ((p[:, 1] - dex.y0) / dex.px).astype(int)
+    h = dex.height()[j, i]
+    held = h > -thick + 1e-6                                     # nan (no stock there) is open
+    uncut, allowed = float(held.mean() * ring.length), n_tab * (o.get("tab_w", 4.0) + d + 2 * dex.px)
+    high = float(h[held].max() + thick) if held.any() else 0.0
+    return {"uncut_mm": round(uncut, 2), "tabs_allow_mm": round(allowed, 2), "metal_left_mm": round(high, 3), "tab_h_mm": o.get("tab_h", 1.5) if n_tab else 0.0,
+            "pass": uncut <= allowed and high <= (o.get("tab_h", 1.5) if n_tab else 0.0) + 1e-6}
+
+
 def run_job(job, out=None, log=None):
     log = log or (lambda *a, **k: None)
     from shapely.geometry import box, Point
@@ -1148,12 +1156,14 @@ def run_job(job, out=None, log=None):
     expected = [(outline, 0.0)]
     if pocket is not None:
         expected.append((pocket, -next(o["depth"] for o in job["ops"] if o.get("region") == "pocket")))
-    drill_d = next((tools[o["tool"]].d for o in job["ops"] if o["op"] == "drill"), None)
-    for h in holes:
-        expected.append((Point(h).buffer(drill_d / 2, quad_segs=32), None))
+    drills = [o for o in job["ops"] if o["op"] == "drill"]
+    for h in holes:                                              # a hole no op drills is expected through the plate, so it shows as stock left
+        o = next((o for o in drills if o.get("holes", "demo") in ("demo", "part") or any(math.dist(h, q) < 1e-6 for q in o["holes"])), None)
+        expected.append((Point(h).buffer(tools[o["tool"]].d / 2 if o else max(1.0, 4 * px), quad_segs=32), o["z"] if o else -thick))
     from shapely.geometry import Polygon
     outside = stock.difference(outline)
     chk = check_region(dex, expected + [(outside, None)], tol_xy=2 * px)
+    free = _cut_free(dex, outline, [o for o in job["ops"] if o["op"] == "profile" and o.get("region") == "outline"], tools, thick)
     arcs = [m for m in parsed["moves"] if m["type"] == "arc"]
     arc_err = max((abs(m["r_start"] - m["r_end"]) for m in arcs), default=0.0)
     mach = job.get("machine", {})
@@ -1167,7 +1177,7 @@ def run_job(job, out=None, log=None):
         d["f_peak_max_N"] = round(max(d["f_peak_max_N"], r["f_peak_max"]), 1)
     rep = {"note": NOTE, "material": mat, "tools": {k: {**vars(t), "rpm": round(t.rpm)} for k, t in tools.items()}, "ops": op_stats,
            "gcode_lines": text.count("\n"), "parse_errors": parsed["errors"], "arcs": len(arcs), "arc_radius_mismatch_max_mm": arc_err,
-           "sim": chk, "by_tag": by_tag, "rapids_into_material": sum(1 for r in per if r.get("rapid_into_material")), "cycle_time": ct,
+           "sim": chk, "cut_free": free, "by_tag": by_tag, "rapids_into_material": sum(1 for r in per if r.get("rapid_into_material")), "cycle_time": ct,
            "assumed_inputs": job.get("assumed_inputs", "")}
     outs = {}
     if out:
@@ -1202,6 +1212,8 @@ def cam(job, out, log, **opts):
     checks = {"no_gouge": {"pass": rep["sim"]["gouge_px"] == 0, "gouge_mm2": rep["sim"]["gouge_mm2"]},
               "gcode_parses": {"pass": not rep["parse_errors"], "errors": rep["parse_errors"][:5]},
               "arcs_consistent": {"pass": rep["arc_radius_mismatch_max_mm"] < 1e-3, "max_mm": rep["arc_radius_mismatch_max_mm"]},
+              "no_stock_left": {"pass": rep["sim"]["stock_left_px"] == 0, "stock_left_mm2": rep["sim"]["stock_left_mm2"]},
+              "part_cut_free": {"pass": rep["cut_free"] is None or rep["cut_free"]["pass"], **(rep["cut_free"] or {"note": "no op cuts the outline"})},
               "no_rapid_into_material": {"pass": rep["rapids_into_material"] == 0}}
     return {"outputs": outs, "checks": checks, "metrics": {"stock_left_mm2": rep["sim"]["stock_left_mm2"], "cycle_time_s": rep["cycle_time"]["junction_s"],
                                                           "note": NOTE}}
