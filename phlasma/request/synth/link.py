@@ -247,7 +247,7 @@ def make(spec):
         hubs = {}
         for n, x in enumerate(nodes):
             if x["L"] and not (st.t_pin and x["L"] <= st.t_pin) and not (x["L"] <= (P["t"][0] if not st.t_pin else 0)):
-                feats.append(F.cyl(f"hub_{n}", x["u"], x["v"], f"D{n}", 0.0, S.emax("t", x["L"]), allow_overlap=True))
+                feats.append(F.cyl(f"hub_{n}", x["u"], x["v"], f"D{n}", "t", S.sub(x["L"], "t"), skip_if=S.sub(x["L"], "t")))      # stands on the eye, so no two faces coincide
                 hubs.update({i: S.emax("t", x["L"]) for i in x["ids"]})
                 flat = False
         bad = [h for h in st.holes if h["it"]["id"] in hubs and h["it"]["head_h"]]
