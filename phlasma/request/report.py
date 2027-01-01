@@ -38,6 +38,12 @@ def report(doc):
             L += ["The closest design also misses:", ""] + [f"- {x}" for x in d["others"]] + [""]
         if d.get("would_pass_with"):
             L += ["Changing one of these gives a design that passed the final check:", ""] + [f"- {r['plain']} ({r['candidate']}, {_n(r['mass_g'])} g)" for r in d["would_pass_with"]] + [""]
+    rd = doc.get("readings") or {}
+    if rd.get("spec") == "outside" and spec.get("text"):
+        L += [f"The request was read by an outside reader (try {doc.get('tries', 1)}). " + ("A second, separate reading listed the facts of the request, and each was measured on the part (rows marked `fact`)." if rd.get("facts") else
+              "There was no second reading, so a misreading of the request that keeps its numbers would not be noticed."), ""]
+    if doc.get("feedback"):
+        L += ["What the reader needs to know for another try:", ""] + [f"- {x}" for x in doc["feedback"]] + [""]
     if doc.get("rows"):
         weak = sorted([r for r in doc["rows"] if r["ok"] and isinstance(r.get("margin"), (int, float)) and (r.get("unit") == "x" or r.get("name") == "mass" or str(r.get("name")).startswith("deflection"))],
                       key=lambda r: r["margin"])[:3]
