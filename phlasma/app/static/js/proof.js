@@ -43,7 +43,7 @@ export class Proof {
     const was = old && figure(old) !== fig ? figure(old) : '';
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
-      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : match(c) && c.asked_text ? h('small', { text: regroup(c.asked_text) }) : null, h('b', { text: fig })),
+      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null,
       bar ? h('span', { class: 'track', 'aria-hidden': 'true' },
         h('span', { class: 'bar', style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
         fail ? h('span', { class: 'gap', style: { left: `${x * 100}%`, width: `${Math.max(0, LINE - x) * 100}%` } }) : null) : null);

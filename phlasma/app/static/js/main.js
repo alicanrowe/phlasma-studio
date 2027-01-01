@@ -175,7 +175,7 @@ async function told() {
   const out = Object.entries(p.set || {}).map(([k, x]) => [v.inputs.find((q) => q.key === k), x]).find(([i, x]) => i && typeof x === 'number' && (x < i.min || x > i.max)), ask = out ? judge(out[0], exact(shown(out[0], out[1]))).msg : p.missing?.[0]?.question;
   if (p.refused || !p.edit || ask || !Object.keys(p.set || {}).length) { no(regroup(ask || p.refused || regroup(p.unread_say) || (lost && `${lost}. Nothing was changed.`) || 'I don’t see a change to this part in that. Name a size and its new value.')); return; }
   for (const [k, x] of Object.entries(p.set)) { const i = v.inputs.find((q) => q.key === k); if (i) sentence.draft(k, x ?? i.default); else pin(k, Array.isArray(x) ? x[0] : x); }
-  tellIn.value = ''; tellIn.removeAttribute('aria-invalid'); ready(); tellSay.textContent = [regroup(p.understood), ...(p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => regroup(`${a.why.charAt(0).toUpperCase()}${a.why.slice(1).replace(/\.$/, '')}.`)), regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : '')].filter((x, n) => x && (n || lost || p.assumed?.length)).join(' '); say(`${regroup(p.understood)} Press Enter again to solve.`);
+  tellIn.value = ''; tellIn.removeAttribute('aria-invalid'); ready(); tellSay.textContent = [...(p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => regroup(`${v.inputs.find((q) => q.key === a.key)?.label || 'This'}: ${low(a.why).replace(/\.$/, '')}.`)), regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : '')].filter(Boolean).join(' '); // the changes themselves are in the sentence and beside it say(`${regroup(p.understood)} Press Enter again to solve.`);
 }
 
 // ---- solving

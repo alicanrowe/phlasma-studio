@@ -32,13 +32,13 @@ export class Stage {
       this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
-    new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.main);
+    new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
   }
 
   /** the whole window is the picture's, with the words over it: cover says how much of each side they take */
-  cover(side) {
-    const V = this.v, full = !!V?.cover && innerWidth > 900 && this.el.isConnected; this.el.classList.toggle('full', full); if (!V?.cover) return;
+  cover(side = this.side) {
+    this.side = side; if (!side) return; const V = this.v, full = !!V?.cover && innerWidth > 900 && this.el.isConnected; this.el.classList.toggle('full', full); if (!V?.cover) return;
     const m = this.main.getBoundingClientRect(), to = full ? { left: 0, top: Math.round(m.top), right: Math.round(innerWidth - side.getBoundingClientRect().left), bottom: Math.round(innerHeight - m.bottom) } : { left: 0, top: 0, right: 0, bottom: 0 }, sig = JSON.stringify([full, to, innerWidth, innerHeight]);
     if (sig === this.coverSig) return; this.coverSig = sig; V.cover(to); V.resize(); if ((this.view || this.cmp) && !V.orbit.moved && V.w && this.mode !== 'trial' && this.canvas.style.visibility !== 'hidden') this.frame(false); V.draw();
   }

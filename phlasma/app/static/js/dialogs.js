@@ -23,7 +23,7 @@ export class Files {
     const pic = h('span', { class: 'f-pic' }), made = [...groups].map(([k, l]) => h('section', { class: 'f-part' }, this.sheet(view, l.find(isDrawing)), h('div', {}, h('h2', { text: k }), h('ul', { class: 'files' }, l.map(row)))));
     const shop = h('section', { hidden: !buy.length }, h('h2', { text: 'Shopping list' }), h('ul', { class: 'buy' }), buy.length ? h('ul', { class: 'files' }, buy.filter((f) => /csv$/.test(f.path) || buy.length === 1).map(row)) : null);
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
-    this.top.textContent = view.status === 'failed' ? 'Files from a version that fails' : 'Files for this part';
+    this.cloth = view.module === 'garment'; this.top.textContent = view.status === 'failed' ? 'Files from a version that fails' : 'Files for this part';
     this.body.replaceChildren(...[
       h('div', { class: 'f-top' }, pic, h('div', {}, view.status === 'failed' ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check. Look at these files, but don’t make the part from them.') : h('p', { class: 'f-gist', text: this.gist(groups, buy) }), h('a', { class: 'solid', href: api.zip(view.id), download: '', autofocus: true, text: `Save all ${plural(view.files.length, 'file')}` }))),
       ...made, shop,
@@ -38,7 +38,7 @@ export class Files {
   /** the drawing itself, small, so it's plain which part is which */
   sheet(view, f) { if (!f) return null; const u = api.file(view.id, f.path); return h('a', { class: 'f-sheet', href: u, target: '_blank', rel: 'noopener', 'aria-label': 'Open the drawing' }, h('img', { src: u, alt: '', loading: 'lazy', onerror: (e) => e.target.parentElement.remove() })); }
   /** what there is, said first: how many parts to make and in which kinds of file */
-  gist(groups, buy) { const n = groups.size, ext = [...new Set([...groups.values()].flat().map((f) => kindOf(f).ext))]; if (!n) return 'The record of the checks.'; const one = (x) => (x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x.at(-1)}` : x[0]); return `${cap(count(n))} ${n === 1 ? 'part' : 'parts'} to make: ${one([...groups.keys()].map((k) => low(k)))}. ${n === 1 ? 'It comes' : 'They come'} as ${one(ext)}${buy.length ? ', with a shopping list for the rest' : ''}.`; }
+  gist(groups, buy) { const n = groups.size, ext = [...new Set([...groups.values()].flat().map((f) => kindOf(f).ext))]; if (!n) return 'The record of the checks.'; const made = [...groups.values()].filter((l) => l.some((f) => f.group === 'make')).length === n && n < 7, one = (x) => (x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x.at(-1)}` : x[0]); if (!made || this.cloth) return `${cap(one([...groups.keys()].map((k) => low(k))))}, as ${one(ext)}.`; return `${cap(count(n))} ${n === 1 ? 'part' : 'parts'} to make: ${one([...groups.keys()].map((k) => low(k)))}. ${n === 1 ? 'It comes' : 'They come'} as ${one(ext)}${buy.length ? ', with a shopping list for the rest' : ''}.`; }
 }
 
 export const WORD = { queued: 'Waiting', running: 'Working', verified: 'Passes', failed: 'Fails a check', refused: 'Can’t be built', error: 'Didn’t finish', cancelled: 'Stopped', done: 'Finished' };

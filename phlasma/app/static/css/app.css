@@ -347,3 +347,4 @@ input[type=search]{width:100%;background:#000;border:1px solid #6e6e6e;border-ra
 @media (forced-colors:active){.bar{background:CanvasText}.q{outline:1px solid}}
 .stage .dim-labels .dim.lit b,.stage .dim-labels .dim.live:hover b,.stage .dim-labels .dim.live:focus-visible b{box-shadow:none;border-bottom-width:2px;padding-bottom:0}
 .q.blank .fit{min-width:2.4em;background:#2b2b2b;border-radius:3px}.q.blank .fit::after{content:"0"}
+.check-ask{grid-column:1/-1;padding-left:22px;color:var(--mid);font-size:.9rem;line-height:1.35}.f-pic img{mix-blend-mode:lighten}
