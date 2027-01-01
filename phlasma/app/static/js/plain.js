@@ -84,9 +84,32 @@ export function ratio(c) {
 /** the answer to the check's own question, in one sentence */
 export function answer(c) {
   if (c.status === 'open') return 'There isn’t enough information to settle this one.';
-  const yes = c.status === 'pass' ? 'Yes.' : 'No.', lim = regroup(c.limit_text), now = regroup(c.value_text); if (c.yes_no || !lim || !now) return yes;
+  const yes = c.status === 'pass' ? 'Yes.' : 'No.', lim = regroup(c.limit_text), now = regroup(c.value_text);
+  if (c.kind === 'match' && c.actual_text) return `${yes} It’s ${regroup(c.actual_text)}${c.asked_text ? `; you ${regroup(c.asked_text)}` : ''}.`; if (c.yes_no || !lim || !now) return yes;
+  if (c.unit === 'x' && typeof c.limit === 'number') return c.limit === 1 ? yes : `${yes} It can take ${now}, and ${lim} is asked for.`;
   return `${yes} It’s ${now}, and ${/^at most/.test(lim) ? `${lim} is allowed` : /^at least/.test(lim) ? `${lim} is needed` : `it has to be ${lim}`}.`;
 }
+
+/** a formula as it would be printed: Greek letters, powers, roots and real multiplication signs */
+const SYM = { sigma: 'σ', tau: 'τ', alpha: 'α', mu: 'μ', nu: 'ν', phi: 'φ', theta: 'θ', pi: 'π', rho: 'ρ', eta: 'η' };
+export const typeset = (x) => String(x || '').replace(/\b(sigma|tau|alpha|mu|nu|phi|theta|pi|rho|eta)\b/g, (w) => SYM[w]).replace(/\b(Sy|Sp|Ssy|Sut|Se|At|Fh|Th|Wt|Kv|Ks|Na|L0|C0|P_cr)(?:_(\w+))?\b/g, (_, a, b) => (a === 'P_cr' ? 'Pcr' : a) + (b ? ` ${b}` : ''))
+  .replace(/\bum\/m K\b/g, 'µm/m·K').replace(/\b(mm|m|cm)([234])(?!\d)/g, (_, u, n) => u + { 2: '²', 3: '³', 4: '⁴' }[n]).replace(/\s?\*\*\s?(\d)/g, (_, n) => ({ 2: '²', 3: '³', 4: '⁴' }[n] || `^${n}`)).replace(/\^([234])(?![\d.])/g, (_, n) => ({ 2: '²', 3: '³', 4: '⁴' }[n])).replace(/\s*\*\s*/g, ' × ').replace(/\bsqrt\b/g, '√').replace(/>=/g, '≥').replace(/<=/g, '≤').replace(/\b(\d+(?:\.\d+)?)e([+-]?)0*(\d+)\b/g, (_, a, s, b) => (Number(a) === 0 ? '0' : `${a} × 10${(s === '-' ? '⁻' : '') + [...b].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('')}`)).replace(/(\d)\s?x\b/g, '$1×').replace(/\bW\/m²K\b/g, 'W/m²·K');
+
+const ADDRESS = /https?:\/\/[^\s),;]+/g;
+/** -> {lines: [text], link}: how a check was worked out, without the notes its makers left themselves */
+export function working(c) {
+  const link = ((c.source_url && [c.source_url]) || String(`${c.method || ''} ${c.source || ''}`).match(ADDRESS) || [])[0], given = String(c.assumes || '');
+  let how = String(c.method || '').replace(/;\s*material data:[\s\S]*$/, '').replace(ADDRESS, '').replace(/,?\s*(?:as printed in|not in that sheet’?'?s search excerpt|as quoted|table not read|as summarised in a study guide)\b/g, '').replace(/\s+\(\s*\)/g, '').replace(/^(?:[A-Za-z_0-9.]+ )(?=\* )/, (x) => x);
+  const code = /^([\s\S]*?): (?=[a-z])/.exec(how); // "formula: what it says" reads better the other way round
+  if (code && /[*/]/.test(code[1])) how = `${how.slice(code[0].length)}\n${code[1]}`;
+  const take = given.replace(/^inputs are the manifest's$/, '').replace(/; taken by default because the manifest does not give it: [\s\S]*$/, '').replace(/are the manifest's/g, 'are as entered').replace(/the manifest's/g, 'as entered').replace(/in the manifest/g, 'as entered').replace(/\bmanifest\b/g, 'design').replace(/^the geometry.*$/i, '').trim();
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1), end = (x) => (/[.!?]$/.test(x) ? x : `${x}.`);
+  return { lines: [...how.split('\n').map((x) => typeset(x).trim()).filter(Boolean).map((x, n) => (n || /^[a-zA-Zσττ]\w? ?=/.test(x) ? x : end(cap(x)))), take ? end(`Taken as given: ${typeset(take)}`) : ''].filter(Boolean), source: String(c.source || '').replace(ADDRESS, '').trim(), link };
+}
+
+/** what the sealed record says it leaves out, in plain words */
+const LIMITS = [[/only as good as its calibration|marked assumption/i, 'The metal’s strength comes from published figures. Nobody has tested the piece you’ll use.'], [/bench test/i, 'It hasn’t been built or tried. A real one should be tested before you rely on it.'], [/imported numbers|earlier solver runs/i, 'Figures brought in from earlier calculations weren’t worked out again.']];
+export const uncovered = (x) => LIMITS.find(([re]) => re.test(x))?.[1] || typeset(x).replace(/\bmanifest\b/g, 'design');
 
 const STAGE = { queued: 'Waiting for its turn', search: 'Trying sizes until every check has room', solve: 'Working out the sizes', size: 'Working out the sizes', sketch: 'Drawing the outline', build: 'Building the solid', solid: 'Building the solid', check: 'Checking it', checks: 'Checking it', verify: 'Checking it', fea: 'Working out the stress', stress: 'Working out the stress', drape: 'Draping the cloth', export: 'Writing the files', view: 'Getting it ready to look at', mesh: 'Getting it ready to look at', seal: 'Sealing the record' };
 export const stageWords = (x) => STAGE[String(x || '').toLowerCase()] || nice(x);

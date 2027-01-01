@@ -1,4 +1,4 @@
-// Small photographs of finished parts for the wall, taken once on this computer and kept in the browser's cache.
+// Small photographs of finished parts for the wall, taken once and kept with the run on disk; the browser's own cache stands in when the server can't keep them.
 import { api } from './api.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
@@ -6,8 +6,17 @@ const W = 480, H = 360, STORE = 'phlasma-pictures-3', mem = new Map(), want = ne
 let cam, box, busy = false, rest, off = false;
 const key = (id) => `/picture/${id}`;
 
-async function kept(id) { try { const r = await (await caches.open(STORE)).match(key(id)); return r ? URL.createObjectURL(await r.blob()) : null; } catch { return null; } }
-async function keep(id, blob) { try { await (await caches.open(STORE)).put(key(id), new Response(blob)); } catch { /* only kept until the page closes */ } }
+let shelf = true; // false once the server has said it can't keep pictures
+const thumb = (id) => `/api/runs/${encodeURIComponent(id)}/thumb`;
+async function kept(id) {
+  try { const r = await (await caches.open(STORE)).match(key(id)); if (r) return URL.createObjectURL(await r.blob()); } catch { /* no cache here */ }
+  if (shelf) try { const r = await fetch(thumb(id)); if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) return URL.createObjectURL(await r.blob()); } catch { /* taken again */ }
+  return null;
+}
+async function keep(id, blob) {
+  if (shelf) try { const r = await fetch(thumb(id), { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob }); if (r.ok) return; if ([404, 405, 501].includes(r.status)) shelf = false; } catch { /* kept in the browser */ }
+  try { await (await caches.open(STORE)).put(key(id), new Response(blob)); } catch { /* only kept until the page closes */ }
+}
 
 async function take(id) {
   const v = await api.view(id); if (!v.parts?.length) return null;

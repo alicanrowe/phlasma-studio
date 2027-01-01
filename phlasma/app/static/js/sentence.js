@@ -1,16 +1,27 @@
 // The sentence is the control: every quantity in it can be typed over, dragged or stepped with the arrow keys.
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { h, say } from './dom.js';
-import { exact, num, scaleOf, shown, shownUnit, typed, withUnit } from './format.js';
-import { compose, choiceLabel, offWord, unitText } from './templates.js';
+import { exact, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
+import { compose, choiceLabel, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 let uid = 0;
 
+/** what a typed entry comes to: {v} when it can be used, else {msg}. `more` is a number that is only too small so far, and `reads` says what a sum or another unit came to */
+export function judge(i, text) {
+  const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = exact(shown(i, i.default ?? i.value ?? i.min)), range = `${i.label} can be ${num(shown(i, i.min))} to ${withUnit(shown(i, i.max), u)}.`;
+  if (m.empty) return { empty: true, msg: `Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.` };
+  if (m.bad) return { msg: `I can’t read “${String(text).trim()}” as ${i.label.toLowerCase()}. Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.`, more: /[+\-*/(,.]$|\d [a-z]+$|\d\s*[a-z]$/i.test(String(text).trim()) };
+  if (i.free && !(m.value > 0)) return { msg: 'It has to be more than zero.', more: m.value === 0 };
+  const came = m.plain ? '' : `${String(text).trim()} is ${withUnit(shown(i, m.value), u)}.`;
+  if (m.value < i.min || m.value > i.max) return { msg: `${came ? `${came} ` : ''}${range}`, more: m.value < i.min && m.value >= 0 };
+  return { v: m.value, reads: came };
+}
+
 export class Sentence {
   /** onDraft(key, value) while a number is moving, onCommit() when the person asks for it to be solved */
-  constructor({ onDraft, onCommit, onRelease, onHeld, small = false, auto = true }) {
-    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, auto, small, boxes: new Map(), drafts: {} });
+  constructor({ onDraft, onCommit, onRelease, onHeld, onPeek, room, small = false, auto = true }) {
+    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, onPeek, room, auto, small, boxes: new Map(), drafts: {}, wrong: {} }); // wrong: {key: {text, msg}}, entries that can't be used, kept as they were typed
     this.main = h(small ? 'p' : 'h1', { class: 'say-main' });
     this.tail = h('p', { class: 'say-tail' });
     this.note = h('p', { class: 'say-note' });
@@ -62,7 +73,7 @@ export class Sentence {
     b.input.addEventListener('focus', () => this.paint(i.key, b));
     b.fit = h('span', { class: 'fit' }, b.input);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
-    b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit);
+    b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit); b.el.dataset.hint = means(i, i.value);
     b.el.addEventListener('click', (e) => { if (performance.now() - (this.dragged || 0) < 80) e.preventDefault(); }); // letting go of a drag isn't a click
     this.boxes.set(i.key, b);
     return h('span', { class: 'hold' }, b.el, stop);
@@ -70,8 +81,9 @@ export class Sentence {
 
   paint(k, b) {
     const i = this.by.get(k), was = this.model.was?.[k], d = this.drafts[k];
-    const v = d ?? i.value, editing = document.activeElement === b.input && b.typing;
+    const v = d ?? i.value, bad = this.wrong[k], editing = (document.activeElement === b.input && b.typing) || bad;
     const text = i.type === 'choice' ? choiceLabel(i, v) : exact(shown(i, v)), none = offWord(i, v);
+    if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
@@ -91,10 +103,14 @@ export class Sentence {
     };
     el.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); step((e.key.endsWith('Up') ? 1 : -1) * (e.shiftKey || e.key.startsWith('Page') ? 10 : 1)); }
-      else if (e.key === 'Enter') { e.preventDefault(); if (this.read(k, b)) this.commit(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (this.read(k, b) && !Object.keys(this.wrong).length) this.commit(); }
       else if (e.key === 'Escape') { e.stopPropagation(); this.drop(k); this.close(); el.blur(); }
     });
-    el.addEventListener('input', () => { this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; const v = typed(el.value) * scaleOf(i()); this.bad(k, b, isFinite(v) && v > i().max ? this.range(i()) : ''); if (isFinite(v) && v >= i().min && v <= i().max) this.draft(k, v); });
+    el.addEventListener('input', () => {
+      this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; const j = judge(i(), el.value); delete this.wrong[k];
+      if (j.msg) { this.stand(k); this.bad(k, b, j.more || j.empty ? '' : j.msg); b.half = true; } else { b.half = false; this.bad(k, b, ''); this.draft(k, j.v); } this.reads(j.reads || ''); this.syncPeek();
+    });
+    el.addEventListener('focus', () => { if (this.wrong[k]) { b.typing = true; this.bad(k, b, this.wrong[k].msg); } });
     el.addEventListener('blur', () => { if (b.typing) this.read(k, b, true); });
     // drag the number sideways to change it; a plain click types over it
     b.input.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.pointerType !== 'touch') drag = { x: e.clientX, v: this.drafts[k] ?? i().value ?? i().default, on: false }; });
@@ -113,32 +129,35 @@ export class Sentence {
     });
   }
 
-  range(d) { return `It has to be between ${num(shown(d, d.min))} and ${withUnit(shown(d, d.max), shownUnit(d))}.`; }
-  /** false when what was typed can't be used; leaving the field then puts the old number back */
+  /** false when what was typed can't be used: nothing is staged, and the entry stays as it was typed with the reason */
   read(k, b, leaving) {
     if (!b.typing) return true;
-    const d = this.by.get(k), v = typed(b.input.value) * scaleOf(d), msg = !isFinite(v) ? `Type a number${unitText(d) ? ` of ${unitText(d)}` : ''}, like ${num(shown(d, d.default))}.` : v < d.min || v > d.max ? this.range(d) : '';
-    if (msg && !leaving) { this.bad(k, b, msg); return false; }
-    b.typing = false; this.bad(k, b, '');
-    if (msg) { this.drop(k); return false; }
-    this.draft(k, v); return true;
+    const j = judge(this.by.get(k), b.input.value);
+    if (j.msg && !(leaving && j.empty)) { this.reject(k, b.input.value, j.msg); return false; }
+    b.typing = b.half = false; this.bad(k, b, '');
+    if (j.msg) { this.drop(k); return false; }
+    this.draft(k, j.v); return true;
   }
+  reject(k, text, msg) { const b = this.boxes.get(k); if (!b) return; this.wrong[k] = { text, msg }; delete this.drafts[k]; b.half = true; b.input.value = b.fit.dataset.v = text; this.bad(k, b, msg); this.paint(k, b); this.syncPeek(); this.onDraft?.(k); }
+  /** nothing staged for this value while what is being typed can't be used yet */
+  stand(k) { if (k in this.drafts) { delete this.drafts[k]; const b = this.boxes.get(k); if (b) this.paint(k, b); this.onDraft?.(k); } }
+  reads(text) { if (this.read_) { this.read_.textContent = text; this.read_.hidden = !text; } }
   bad(k, b, msg) {
     b.input.setAttribute('aria-invalid', msg ? 'true' : 'false'); b.el.classList.toggle('bad', !!msg);
     if (this.peekAt === k && this.err) { this.err.textContent = msg; if (msg) say(msg); }
   }
   draft(k, v) {
-    const d = this.by.get(k); if (!d) return;
-    if (v === d.value && !(k in this.drafts)) return;
+    const d = this.by.get(k); if (!d) return; const had = this.wrong[k]; delete this.wrong[k]; { const b = this.boxes.get(k); if (b && !b.typing) { b.half = false; if (had) this.bad(k, b, ''); } }
+    if (v === d.value && !(k in this.drafts) && !had) return;
     if (v === d.value) delete this.drafts[k]; else this.drafts[k] = v;
     const b = this.boxes.get(k); if (b) this.paint(k, b); this.syncPeek(); this.onDraft?.(k, v);
   }
   /** put one number back */
-  drop(k) { const b = this.boxes.get(k), had = k in this.drafts; if (b) { b.typing = false; this.bad(k, b, ''); } delete this.drafts[k]; if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
+  drop(k) { const b = this.boxes.get(k), had = k in this.drafts || k in this.wrong; delete this.wrong[k]; if (b) { b.typing = b.half = false; this.bad(k, b, ''); } delete this.drafts[k]; if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
   /** put them all back */
-  discard() { const had = Object.keys(this.drafts); this.drafts = {}; for (const [k, b] of this.boxes) { b.typing = false; this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
+  discard() { const had = [...Object.keys(this.drafts), ...Object.keys(this.wrong)]; this.drafts = {}; this.wrong = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
   commit() { this.close(); if (this.auto && this.el.contains(document.activeElement)) document.activeElement.blur(); this.onCommit?.(); }
-  settle() { this.drafts = {}; for (const b of this.boxes.values()) b.typing = false; this.close(); }
+  settle() { this.drafts = {}; this.wrong = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.bad(k, b, ''); } this.close(); }
 
   focus(k) { const b = this.boxes.get(k); if (b) { b.input.focus({ preventScroll: false }); b.input.select?.(); } }
 
@@ -148,8 +167,8 @@ export class Sentence {
     this.close(); this.peekAt = k;
     const i = this.by.get(k), b = this.boxes.get(k);
     const why = { assumed: i.why ? `Assumed: ${i.why.charAt(0).toLowerCase()}${i.why.slice(1).replace(/[.]$/, '')}.` : 'Assumed, because it wasn’t in the request.', default: 'Assumed, because it wasn’t in the request. This is a common starting value.', stated: 'From your request.', set: 'Set when this was started.' }[i.source] || '';
-    this.err = h('p', { class: 'peek-err' });
-    const kids = [h('p', { class: 'peek-name', text: i.label }), h('p', { class: 'peek-why', text: why })];
+    this.err = h('p', { class: 'peek-err' }); this.read_ = h('p', { class: 'peek-reads', hidden: true }); const what = means(i, this.drafts[k] ?? i.value);
+    const kids = [h('p', { class: 'peek-name', text: i.label }), what ? h('p', { class: 'peek-what', text: what }) : null, h('p', { class: 'peek-why', text: why }), this.read_].filter(Boolean);
     this.slide = null;
     if (i.type !== 'choice') {
       this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, 'aria-label': `${i.label} slider` });
@@ -157,18 +176,18 @@ export class Sentence {
       kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), shownUnit(i)) })));
     }
     kids.push(this.err); this.solve = null;
-    if (this.auto) { this.solve = h('button', { type: 'button', class: 'solid', onpointerdown: (e) => e.preventDefault(), onclick: () => { if (this.read(k, b)) this.commit(); }, text: 'Solve' }); kids.push(h('div', { class: 'peek-go' }, this.solve, h('span', { text: 'or press Enter. Esc puts it back.' }))); }
+    if (this.auto) { this.solve = h('button', { type: 'button', class: 'solid', onpointerdown: (e) => e.preventDefault(), onclick: () => { if (this.read(k, b) && !Object.keys(this.wrong).length) this.commit(); }, text: 'Solve' }); kids.push(h('div', { class: 'peek-go' }, this.solve, h('span', { text: 'or press Enter. Esc puts it back.' }))); }
     this.help.replaceChildren(...kids);
-    b.el.parentElement.after(this.help); this.help.showPopover?.(); this.syncPeek(); this.position();
+    b.el.parentElement.after(this.help); this.help.showPopover?.(); this.syncPeek(); this.position(); this.onPeek?.();
   }
-  syncPeek() { if (this.solve) this.solve.disabled = !Object.keys(this.drafts).length && !this.model.staged; if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
+  syncPeek() { if (this.solve) this.solve.disabled = this.boxes.get(this.peekAt)?.half || Object.keys(this.wrong).length > 0 || (!Object.keys(this.drafts).length && !this.model.staged); if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
   position() {
     const r = this.boxes.get(this.peekAt)?.el.getBoundingClientRect();
     if (!r) return;
-    const w = this.help.offsetWidth, edge = this.auto && innerWidth > 900 ? this.el.getBoundingClientRect().right - w - 28 : r.left - 2, x = Math.max(12, Math.min(innerWidth - w - 12, edge)); // on the work page it keeps to the edge, clear of the part
+    const w = this.help.offsetWidth, room = this.room?.(), far = this.auto && innerWidth > 900, edge = far ? (room?.right ?? this.el.getBoundingClientRect().right) - w - 20 : r.left - 2, x = Math.max(12, Math.min(innerWidth - w - 12, edge)); // on the work page it keeps to the edge, clear of the part and never over the checks
     const foot = this.auto ? Math.max(r.bottom, this.el.getBoundingClientRect().bottom - 4) : r.bottom, below = foot + 12 + this.help.offsetHeight < innerHeight; // under the whole sentence, never over it
     Object.assign(this.help.style, { left: `${x}px`, top: `${below ? foot + 12 : Math.max(8, r.top - this.help.offsetHeight - 10)}px` });
   }
   maybeClose() { setTimeout(() => { const a = document.activeElement; if (!this.help.contains(a) && a !== this.boxes.get(this.peekAt)?.input) this.close(); }, 0); }
-  close() { if (!this.peekAt) return; this.peekAt = null; this.help.hidePopover?.(); this.help.remove(); }
+  close() { if (!this.peekAt) return; this.peekAt = null; this.help.hidePopover?.(); this.help.remove(); this.read_ = null; this.onPeek?.(); }
 }
