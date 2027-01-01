@@ -823,7 +823,8 @@ def _raster_lines(sf, region, tool, ang, stepover, scallop, min_step, stats):
     c, s = math.cos(ang), math.sin(ang)
     U = np.linspace(u0, u1, max(3, int(math.ceil((u1 - u0) / (tool.r / 6.0)))))
     top = stepover_for_scallop(tool.corner_r, scallop) if tool.corner_r > 0 else 2 * tool.r
-    top = top if tool.corner_r >= tool.r - 1e-9 else 2 * (tool.r - tool.corner_r) * 0.9 + top     # flat bottom: wide steps where the surface is flat
+    if tool.corner_r < tool.r - 1e-9:                                # flat bottom: wide steps where the surface is flat, but never past the flat part
+        top = 1.8 * (tool.r - tool.corner_r) + (top if tool.corner_r > 0 else 0.0)
     min_step = 0.1 * stepover_for_scallop(max(tool.corner_r, 0.25 * tool.r), scallop) if min_step is None else min_step
     shapely.prepare(g)
 
@@ -1004,6 +1005,15 @@ def _next_level(wide, tool, z, contours, scallop, zmin, deg, d0):
     return max(z - d, zmin)
 
 
+def _flat_heights(tri, min_area):
+    """heights of horizontal, upward facets whose total area is at least min_area, highest first"""
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    flat = n[:, 2] > (1 - 1e-9) * np.maximum(np.linalg.norm(n, axis=1), 1e-14)
+    z, k = np.unique(np.round(tri[flat, :, 2].max(1), 4), return_inverse=True)
+    area = np.bincount(k.ravel(), 0.5 * n[flat, 2], minlength=len(z))
+    return [float(tri[flat, :, 2].max(1)[k.ravel() == i].max()) for i in np.flatnonzero(area >= min_area)[::-1]]
+
+
 def _waterline(o, gr, clip, tool, tol, stepdown, scallop, z_top, z_bottom, deg, lead_r, arcs):
     import shapely
     sf = o.sf
@@ -1014,13 +1024,14 @@ def _waterline(o, gr, clip, tool, tol, stepdown, scallop, z_top, z_bottom, deg, 
         return
     shapely.prepare(clip)
     here, cs = z_top, []
+    stops = [f + sf.leave for f in _flat_heights(sf.mesh.tri, 0.5 * math.pi * tool.r ** 2)]      # a wall is cut down to the floor it stands on
     dz0 = stepdown or (stepover_for_scallop(tool.corner_r, scallop) if tool.corner_r > 0 else tool.r)   # a step on a vertical wall: no cusp, cap
     while True:
+        stop = max([f for f in stops if z_bottom + 1e-6 < f < here - 1e-6], default=z_bottom)
         if stepdown:
-            n = max(1, math.ceil((z_top - z_bottom) / stepdown - 1e-9))
-            znext = z_top - (z_top - z_bottom) * (st["levels"] + 1) / n
+            znext = here - (here - stop) / max(1, math.ceil((here - stop) / stepdown - 1e-9))
         else:
-            znext = _next_level(wide, tool, here, cs, scallop, z_bottom, deg, dz0)
+            znext = max(_next_level(wide, tool, here, cs, scallop, z_bottom, deg, dz0), stop)
         here = znext
         cs = _contour(gr, wide, here, clip, tol, tol)
         st["levels"] += 1
@@ -1103,7 +1114,8 @@ def _loop(o, wide, pts, closed, z, tol, lead_r, arcs, tool):
 def waterline(prog, tri, tool, stepdown=None, scallop=None, z_top=None, z_bottom=None, tol=0.01, leave=0.0, z_floor=None, boundary=None, overrun=None,
               lead_r=None, arcs=True, feed=None, plunge=None, stock=1.0, max_link=None, tag="finish_waterline"):
     """constant-Z passes, top to bottom, climb (wall on the right of travel), last one at z_bottom. Give `stepdown` or `scallop` (levels then follow
-    the slope and curvature). Contours stay 0..tol off the surface sideways. G2/G3 only where the fitted arc still clears the cutter."""
+    the slope and curvature). Every flat floor of at least half the
+    cutter's area gets a level of its own. Contours stay 0..tol off the surface sideways. G2/G3 only where the fitted arc still clears the cutter."""
     if (stepdown is None) == (scallop is None) or not (stepdown or scallop) > 0:
         raise ValueError("give stepdown or scallop, one of them, > 0")
     max_link = 2.0 * tool.d if max_link is None else max_link

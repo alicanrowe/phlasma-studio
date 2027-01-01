@@ -933,15 +933,35 @@ def _png(path, rgb):
 
 
 def deviation_png(v, path, min_px=480):
-    """black = in tolerance; red = gouge, amber = leftover a tool could reach, blue = leftover no tool can reach; brighter = larger. Y up."""
+    """Signed distance to the target, black = zero. Inside tolerance: violet = below the surface, green = above, brighter towards the limit. Outside: red = gouge,
+    amber = leftover a tool could reach, blue = leftover no tool can reach. No text in the picture: deviation_scale(v) says what the colours mean. Y up.
+    Deviations inside tolerance are drawn only if v["_maps"] holds "signed" (all pixels measured); otherwise they stay black.
+    Dark grey lines, if v["_maps"] holds "edges", are walls of the target for orientation."""
     m = v["_maps"]
-    img = np.zeros(m["dist"].shape + (3,))
-    for mask, col, tol in ((m["gouge"], (255, 48, 48), v["gouge_tol_mm"]), (m["left"] & ~m["stuck"], (255, 176, 32), v["leftover_limit_mm"]),
-                           (m["stuck"], (64, 140, 255), v["leftover_limit_mm"])):
-        img[mask] = np.array(col) * np.clip(0.45 + 0.2 * np.abs(m["dist"][mask]) / max(tol, 1e-6), 0, 1)[:, None]
+    d, sc = m.get("signed", m["dist"]), deviation_scale(v)
+    img = np.zeros(d.shape + (3,))
+    if "edges" in m:
+        img[m["edges"] & (np.abs(d) <= sc["black_below_mm"])] = sc["step_of_the_part"]["rgb"]
+    for sg, q in ((-1, sc["below_in_tolerance"]), (1, sc["above_in_tolerance"])):
+        t = np.sqrt(np.clip(sg * d / max(q["full_at_mm"], 1e-9), 0, 1))
+        img += (q["brightness_at_zero"] + (q["brightness_at_full"] - q["brightness_at_zero"]) * t)[..., None] * np.array(q["rgb"]) * (sg * d > sc["black_below_mm"])[..., None]
+    for mask, key in ((m["gouge"], "gouge"), (m["left"] & ~m["stuck"], "leftover_reachable"), (m["stuck"], "leftover_unreachable")):
+        q = sc[key]
+        img[mask] = np.array(q["rgb"]) * np.clip(0.45 + 0.2 * np.abs(m["dist"][mask]) / max(q["tolerance_mm"], 1e-6), 0.45, 1)[:, None]
     k = max(1, math.ceil(min_px / max(img.shape[:2])))
     _png(path, np.ascontiguousarray(np.repeat(np.repeat(img[::-1], k, 0), k, 1).astype(np.uint8)))
     return path
+
+
+def deviation_scale(v):
+    """what deviation_png paints, as data"""
+    g, lo = v["gouge_tol_mm"], v["leftover_limit_mm"]
+    ramp = {"brightness_at_zero": 0.12, "brightness_at_full": 0.6, "between": "square root of |deviation| / full_at_mm"}
+    out = {"below_in_tolerance": {"rgb": [200, 90, 255], "full_at_mm": g, **ramp}, "above_in_tolerance": {"rgb": [70, 230, 150], "full_at_mm": lo, **ramp},
+           "black_below_mm": 0.0005, "step_of_the_part": {"rgb": [70, 70, 70], "meaning": "no deviation here; outline of walls in the target, for orientation"}}
+    out.update({k: {"rgb": c, "tolerance_mm": t, "brightness": "0.45 + 0.2 |deviation| / tolerance, at most 1"} for k, c, t in (
+        ("gouge", [255, 48, 48], g), ("leftover_reachable", [255, 176, 32], lo), ("leftover_unreachable", [64, 140, 255], lo))})
+    return out
 
 
 def report(sim, v, png=None, max_events=50, **force):
