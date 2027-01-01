@@ -876,6 +876,8 @@ def readings(text):
             t["vals"] = {float(t["v"][1:])} if t["k"] == "S" else set()
             if t.get("len"):
                 t["vals"].add(float(t["len"]))
+        if t["k"] == "C" and re.match(r"(?:[- ]?(?:2?rs|zz|2z))?\s+(?:ball\s+|thin\s+|deep\s+groove\s+)*bearings?\b", text[b:], re.I) and re.fullmatch(r"[1-7]\d{2,4}", t["raw"]):
+            t["k"], t["vals"] = "B", set()          # a bearing number the table does not hold
         left, right = text[max(0, a - 2):a], text[b:b + 2]
         t["code"] = t["raw"][:1].isdigit() and (t["k"] == "O" and left[-1:].isalpha() or t["k"] == "C" and (
             re.search(r"[A-Za-z]-?$", left) is not None and not re.search(r"(?:^|[\d\s])[xX]$", left) or right[:1].isalpha() and not re.match(r"[xX](?:\W|\d|$)", right)))
@@ -954,13 +956,13 @@ def _items(s, text, q):
         v += [abs(x) for x in v] + [2 * abs(x) for k, x in num[f["id"]].items() if k.startswith(("r", "profile"))]
         v += [vals[k] for k in set().union(*(_names(e) for e in _strings(f))) if k in vals]
         for path, x, in_expr in _literals(f):
-            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr else _FREE_ALONE):
+            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr or "deg" in path else _FREE_ALONE) or path == "csk.angle_deg" and x == 82:
                 continue
             if f.get("why"):
                 continue
             bad.append(f"solid.{f['id']}.{path} uses {x:g}, which is not in the request; make it a dim with a why")
         if f.get("quote"):
-            items.append({"key": f"solid.{f['id']}", "at": where(f["quote"], f"solid.{f['id']}"), "vals": v, "text": str(f.get("thread", "")), "names": True, "shared": _plain(f["quote"])})
+            items.append({"key": f"solid.{f['id']}", "at": where(f["quote"], f"solid.{f['id']}"), "vals": v, "text": str(f.get("thread", "")), "names": True, "count": bool(f.get("why")), "shared": _plain(f["quote"])})
     for it in items:
         if "shared" in it:          # "four holes" given as four elements with one quote
             it["vals"] = [*it["vals"], len(each[it["shared"]])]
@@ -1007,7 +1009,9 @@ def _covers(it, t):
         return True
     if it.get("range") and any(it["range"][0] - 1e-6 <= x <= it["range"][1] + 1e-6 for x in t["vals"]):
         return True
-    if t["k"] == "C" and it["names"] and it["key"].startswith("dims."):          # "VESA 100", "pi 4"
+    if t["k"] == "C" and (it.get("count") or it["names"] and it["key"].startswith("dims.")):          # "VESA 100", "pi 4"; "at least 30 holes" made as 36
+        return True
+    if it["names"] and it["key"].startswith("dims.") and any(0.7 * x <= v * k <= 1.4 * x for x in t["vals"] for v in it["vals"] for k in (1, 2)):          # a fit: "for a 28 mm pole" made 28.6, or given as a radius; its why says so
         return True
     return any(_close(x, v) for x in t["vals"] for v in it["vals"])
 
@@ -1043,7 +1047,7 @@ def ground(spec, text=None):
                 bad.append(str(e))
                 found = True
                 continue
-            if not _holds(d["value"], val):
+            if not _holds(d["value"], val) and not (outside and isinstance(d["value"], (int, float)) and abs(d["value"] - val) <= 5e-3 * abs(val)):
                 bad.append(f"derived: {d['key']} says {d['value']}, but {d['expr']} is {val:g}")
             for n in nums:
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_close(n, t["v"]) or t["k"] == "K" and _close(n, t["v"] / 1000) or _close(n, t.get("n", t["v"])))

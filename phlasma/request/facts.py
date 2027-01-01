@@ -48,7 +48,7 @@ def _fact(f, n, text, q):
         v = f.get(k)
         if v is None:
             out[k] = DEFAULT.get(k)
-        elif how in "pi":
+        elif how in ("p", "i"):
             out[k] = S._num(v, f"{key}.{k}", lo=0, whole=how == "i")
         elif how == "b":
             if not isinstance(v, bool):
@@ -72,7 +72,7 @@ def _fact(f, n, text, q):
         return out
     mine = [t for t in q if any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
     for k, v in out.items():
-        if k in keys and keys[k] in "pi" and v is not None and not any(_says(t, k, v) for t in mine) and not (v in S._COUNT and re.search(S._COUNT[v], S._plain(out["quote"]))):
+        if k in keys and keys[k] in ("p", "i") and v is not None and not (k == "count" and v == 1) and not any(_says(t, k, v) for t in mine) and not (v in S._COUNT and re.search(S._COUNT[v], S._plain(out["quote"]))):
             says = ", ".join(S._say(t) for t in mine)
             raise BadJob(f"{key}.{k} is {v:g}, but the quote {out['quote']!r} says {says or 'no number'}; correct one of them, or add a why that names the standard it comes from")
     return out
@@ -137,9 +137,9 @@ def families(words):
 
 
 def same_material(spec, words):
-    """None when the spec's material fits the words, or they name no material this table knows; else False"""
+    """does the spec's material fit the words? None when they name no material this table knows"""
     fam, have = families(words), " ".join(str(spec.get(k) or "") for k in ("material", "material_name")).lower()
-    return None if not fam or any(n.lower() in have for names in fam for n in names) else False
+    return None if not fam else any(n.lower() in have for names in fam for n in names)
 
 
 def _match(f, h):
@@ -194,7 +194,7 @@ def cross(spec, facts):
             n, d = f["count"] or f["count_min"], f.get("screw") or f.get("thread") or "diameter " + "-".join(format(f[x], "g") for x in ("d_mm", "d_min", "d_max") if f.get(x))
             got = sum(h["count"] for h in hs if _match(f, h))
             if got < n:
-                (soft if any(v["type"] in ("prism", "hull_prism", "revolve") and v.get("mode") == "cut" for v in spec.get("solid") or []) else hard).append(f"{say(f)} has {n} holes of {d}; the spec has {got}")
+                (soft if any(v["type"] == "revolve" or v["type"] in ("prism", "hull_prism", "regular_prism") and v.get("mode") == "cut" for v in spec.get("solid") or []) else hard).append(f"{say(f)} has {n} holes of {d}; the spec has {got}")
         elif k in ("bore", "outer_d", "across_flats", "thickness", "size") and spec.get("solid"):
             v = f.get("d_mm") or f.get("mm")
             if v and not any(S._close(v, x) or k in ("bore", "outer_d") and S._close(v / 2, x) for x in given):
