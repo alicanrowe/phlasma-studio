@@ -610,6 +610,13 @@ def drape(job, out, log, **opts):
             watch.frame("sew", i, n_sew, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(0, i + 1)
+    # bend_release ("pose" or "settle", with bend_G): from that phase on the cross springs are dropped and bending is the flexural rigidity alone. They are
+    # close to rigid struts, which keeps flat pieces from folding through each other while they are sewn but makes an edge stretch where leather would bend.
+    release = o.get("bend_release")
+    if release not in (None, "pose", "settle"):
+        raise ValueError(f"bend_release is pose or settle, not {release!r}")
+    if release == "pose" or (release and ph0 == 2):
+        cl.keep_cross = False
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
         if arms_up or not warm:
@@ -630,6 +637,8 @@ def drape(job, out, log, **opts):
     i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
+    if release:
+        cl.keep_cross = False
     for i in range(i_settle, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
         i_settle = i + 1
