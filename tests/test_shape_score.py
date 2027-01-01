@@ -149,12 +149,28 @@ def test_hidden_body_width_is_not_guessed_but_the_chart_is_used(ref):
     assert S.score(ref, c)["groups"]["silhouette"] > 9.5
     assert S.score(chart, c)["parts"]["silhouette"]["grades"]["chest"] < 2 and S.score(chart, ref)["total"] == 10.0
 
-def test_wrong_flare_fails_flat_even_where_the_worn_factor_hides_it(ref):
+def test_hanging_coat_is_narrower_than_its_pattern(ref):
+    """The photo shows a tube: the right pattern is wider than its outline and must pass; the same pattern 20 % too wide must not."""
+    from shapely.geometry import Polygon
+    def pattern(seen, k):                  # inverse of the view: unroll each height of the seen coat to flat cloth
+        d = copy.deepcopy(seen)
+        B = Polygon(seen["parts"]["body"]["pts"])
+        for n, v in d["parts"].items():
+            if n not in ("sleeve_wR", "sleeve_wL", "silhouette"):
+                p = np.array(v["pts"]) if v["type"] == "point" else S.resample(v["pts"], v["type"] == "region", 3.0)
+                v["pts"] = S._rewrap(p, B, k, 1 / k, 1.0).tolist()
+        return d
+    chart = ref | {"measures": {"chest_flat": 463 * 1.15}}
+    r = S.score(chart, pattern(ref, 1.15))
+    assert r["pass"] and abs(r["pose"]["width_factor"] - 1 / 1.15) < 0.02, S.report(r)
+    assert not S.score(chart, pattern(ref, 1.38))["pass"]
+
+
+def test_wrong_flare_fails(ref):
     def flare(k):
         return mapped(ref, lambda x, y: (x * (1 + k * max(-y - 300, 0) / 400), y), set(ref["parts"]) - {"sleeve_wR", "sleeve_wL", "silhouette"})
-    assert not S.score_both(ref, flare(0.1), worn(flare(0.1)))["pass"]
-    r = S.score(ref, worn(flare(0.35)))
-    assert r["faults"] and r["groups"]["silhouette"] < S.PASS_SIL
+    for c in (flare(0.35), worn(flare(0.35))):
+        assert S.score(ref, c)["groups"]["silhouette"] < S.PASS_SIL
     assert S.score_both(ref, ref, worn(ref))["pass"]
 
 

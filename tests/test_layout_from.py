@@ -147,7 +147,16 @@ def test_flat_sleeve_is_half_the_tube_beside_the_body():
     assert cuff.length == pytest.approx(150, abs=1.0)
     lay = layout_from_job(coat(overlap_ramp_mm=10.0))
     s, b = (Polygon(xy(lay, k)) for k in ("sleeve_wL", "body"))
-    assert s.intersection(b).area < 2.0 and s.distance(b) < 0.1
+    assert s.distance(b) < 0.1 and s.area == pytest.approx(Polygon(xy(layout_from_job(coat(), sleeve_angle_deg=90.0), "sleeve_wL")).area, rel=0.01)
+
+
+def test_girth_counts_front_and_back():
+    lay = layout_from_job(coat())
+    y, w = lay["girth_flat"][len(lay["girth_flat"]) // 2]
+    got = Polygon(xy(lay, "body")).bounds
+    job = coat()
+    back = max(abs(q[0]) for p in job["patterns"] if p["base"] == "back" for q in p["points"])
+    assert w == pytest.approx(((got[2] - got[0]) / 2 + back), abs=2.0) and -900 < y < -200
 
 
 def test_flat_leaves_out_what_it_cannot_place():

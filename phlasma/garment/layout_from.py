@@ -178,7 +178,7 @@ def classify_hardware(hw, host, pts, front, lapel, flaps=()):
 
     hw["part"] wins (a stem such as "zip_main_upper" gets its _wR/_wL from the piece). Otherwise, for kind "zip":
       1. on a lapel piece                                                          -> zip_main_upper_w<side>
-      2. on a front panel, every point within 60 mm (horizontally) of its front edge: a main zip. Split at the lapel
+      2. on a front panel, every point within 60 mm (horizontally) of its front edge, or longer than 0.4 x the panel: a main zip. Split at the lapel
          break (low end of the roll line): below -> zip_main_lower, above -> zip_main_upper_w<side>; ends under 40 mm
          either side of the break do not count as a second zip.
       3. elsewhere on a front panel or a patch, L = body length (shoulder to hem), mid height measured from y = 0:
@@ -208,7 +208,8 @@ def classify_hardware(hw, host, pts, front, lapel, flaps=()):
     if host.part == "front":
         Q = _resample(pts, 5.0)
         gap = np.array([_front_edge_u(front, y) - u for u, y in Q])
-        if np.all(np.nan_to_num(gap, nan=1e9) <= 60.0):
+        long = np.ptp(Q[:, 1]) > 0.4 * np.ptp(front.pts[:, 1])
+        if long or np.all(np.nan_to_num(gap, nan=1e9) <= 60.0):
             yb = _break_y(front, lapel)
             lo, hi = Q[Q[:, 1] <= yb + 1e-6], Q[Q[:, 1] > yb + 1e-6]
             if len(lo) and len(hi) and min(np.ptp(lo[:, 1]), np.ptp(hi[:, 1])) >= 40.0:
@@ -680,6 +681,23 @@ def _collar_flat(job, P, side, front_xy, back_xy, notes):
     return st_back, st_front, leaf, leaf_xy
 
 
+def _girth_rows(P, fronts, step=10.0):
+    """[[y, width pressed flat]] = half the girth at each height below the underarm: (front + back, both sides) / 2, fronts to centre front."""
+    yy = np.arange(-1000.0, -200.0, step)
+    tot, seen = np.zeros(len(yy)), np.zeros((len(yy), 4), bool)
+    for p in P:
+        if p.part not in ("front", "back") or p.side not in fronts:
+            continue
+        x0, _, x1, _ = p.poly.bounds
+        for i, y in enumerate(yy):
+            g = p.poly.intersection(LineString([(x0 - 1, y), (x1 + 1, y)]))
+            if not g.is_empty:
+                a, _, b, _ = g.bounds
+                tot[i] += (HALF_GIRTH_MM - a) if p.part == "front" else b - a
+                seen[i, 2 * (p.part == "back") + (p.side == "R")] = True
+    return [[float(y), round(float(w) / 2, 2)] for y, w, k in zip(yy, tot, seen) if k.all()]
+
+
 def layout_from_job(job, parts_map=None, sleeve_angle_deg=None, neck_origin=False):
     """Front view assembled from the flat pattern pieces, no simulation. pose "flat". Widths are flat-cloth widths, so a body
     or sleeve is wider here than when worn.
@@ -700,8 +718,8 @@ def layout_from_job(job, parts_map=None, sleeve_angle_deg=None, neck_origin=Fals
       the back neck the inside of the stand shows at its full cut height. A real collar also rolls and leans: APPROXIMATE.
     - Sleeve: the sewn tube pressed flat with its outer fold through the crown, so the front half shows (half the tube's
       girth wide). It pivots on the shoulder point with the outer fold at sleeve_angle_deg from vertical; default is the
-      smallest angle at which the cuff clears the side of the body. It lies BEHIND the body, so it starts at the armhole
-      seam and hides nothing. APPROXIMATE: the ease of the crown and the turn at the armhole are not modelled.
+      smallest angle at which the cuff clears the side of the body. The sleeve parts are the WHOLE sleeve, also where the
+      body would cover it; the silhouette is the union. APPROXIMATE: the ease of the crown and the turn at the armhole are not modelled.
     - Hardware and hems keep their longest run not covered by cloth; patches never hide hardware.
     """
     notes, parts = [], {}
@@ -857,7 +875,8 @@ def layout_from_job(job, parts_map=None, sleeve_angle_deg=None, neck_origin=Fals
     for g in ("sleeve", "collar_leaf", "lapel", "epaulette", "welt"):
         for s in "RL":
             if (g, s) in have:
-                _region(parts, notes, f"{g}_w{s}", visible((g,), s))
+                # a photographed sleeve lies over the side of the body, so the whole sleeve is given, not the strip left beside a flat body
+                _region(parts, notes, f"{g}_w{s}", next(q[2] for q in stack if q[:2] == (g, s)) if g == "sleeve" else visible((g,), s))
     if "collar_stand" in groups:
         _region(parts, notes, "collar_stand", visible(("collar_stand",)))
     if "back" in groups and len(fronts) == 2:
@@ -904,7 +923,12 @@ def layout_from_job(job, parts_map=None, sleeve_angle_deg=None, neck_origin=Fals
             notes.append(f"shifted up by {-max(cb):.2f} mm so that the back-neck seam is y = 0")
         else:
             notes.append(f"the back-neck seam is at y_job = {max(cb):.2f}, not 0; y is left as y_job (neck_origin=True shifts it)")
-    return _layout("flat", f"flat pattern of {job.get('name', 'job')}", parts, notes)
+    lay = _layout("flat", f"flat pattern of {job.get('name', 'job')}", parts, notes)
+    rows = _girth_rows(P, fronts)
+    if rows:
+        dy = max(cb) if cb and neck_origin else 0.0
+        lay["girth_flat"] = [[round(y - dy, 2), w] for y, w in rows]
+    return lay
 
 
 def main(argv=None):

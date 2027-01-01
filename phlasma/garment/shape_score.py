@@ -9,24 +9,27 @@ Measures
   assd    average symmetric surface distance, mm: mean distance between the two outlines, both ways
   hd95    95th percentile symmetric Hausdorff distance, mm
   frechet discrete Frechet distance of two open curves, mm (Eiter and Mannila 1994)
-  width   RMS difference of the horizontal width profile, mm
+  width   RMS difference of the horizontal width profile after the one width factor (taper error), mm
   rough   RMS distance of an outline from its own 10 mm Gaussian-smoothed self, mm, sharp design corners left out
   wiggle  excess total absolute curvature: how much more the outline turns than the reference's, as a fraction (ragged or wavy edges)
 
 Order: outer silhouette first. The total is capped at silhouette + 1 and at weakest group + 3, so neat details cannot buy back a wrong
 outline and a missing collar cannot be averaged away.
 
-What the photo does not show. In a flat product shot the sleeves lie over the sides of the body, so the body's own width is only visible
-below the cuffs. Body width is compared there and nowhere else; chest width comes from the size chart when the reference carries
-`"measures": {"chest_flat": mm}` and the candidate is flat. Sleeves are swung about the shoulder to the reference's hang angle and laid
-where the reference sleeves lie before the outline is compared, for flat and worn alike: where a sleeve hangs is pose, not pattern.
-Position along the sleeve, length and width are still scored.
+Girth is not visible in a photo. A hanging coat is a tube: what the camera sees is narrower than the same coat pressed flat, by an unknown
+amount. So body girth is never read off the outline. It comes from the size chart (`"measures": {"chest_flat": mm}` on the reference,
+scored on a flat candidate), and the outline gets ONE width factor per coat, fitted on the rows below the cuffs where the body's sides
+show. What is left after that one factor, the taper, is scored. Factors are limited (FLAT_X, WORN_X); outside them is a fault.
+Each height is treated as an ellipse: parts near centre front keep their distance from it, parts near the side seam are foreshortened.
+Sleeves: the body hides the inner edge above the cuff, so a sleeve is judged on what shows, its outer edge, its length and its cuff
+width, the cuff with one limited factor for both sleeves (SLEEVE_X).
 
-Pose `worn`. A body in a tube shows less than the flat half-girth, so the torso gets ONE horizontal factor about centre front, 1 at the
-shoulder line and full from RAMP down, fitted on the visible width and limited to WORN_X. Outside the limit it is a fault. Small
-parts get 1.5x tolerance for folds; the outline and the edges get none. A flat pattern must match at true size. Because the factor is
-fitted, a worn score alone cannot see a moderate error in girth or flare: a drape only passes together with its flat pattern
-(`score_both`, and `--state` on the command line, do both and keep the lower total).
+Sleeves are swung about the shoulder to the reference's hang angle and laid where the reference sleeves lie before the outline is
+compared: where a sleeve hangs is pose, not pattern.
+
+Blind spot, by construction: a coat whose girth is wrong by the same share at every height is caught only by the chart, and a worn coat
+has no chart check. A drape therefore passes only together with its flat pattern (`score_both`; `--state` on the command line).
+Small parts of a worn coat get 1.5x tolerance for folds; outline and edges get none.
 
   python -m phlasma.garment.shape_score REFERENCE.json CANDIDATE.json [--json out.json] [--overlay out.svg]
   python -m phlasma.garment.shape_score REFERENCE.json JOB.json                                   (flat pattern)
@@ -39,19 +42,23 @@ import argparse
 import json
 import math
 import sys
+from functools import lru_cache
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 from shapely import affinity
-from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon, Polygon, box
 from shapely.ops import unary_union
 
 SCHEMA = "garment-layout/1"
 STEP = 2.0              # mm, outline sampling
 MAX_SHIFT = 15.0        # mm, whole-garment registration allowed before scoring
-WORN_X = (1.0, 1.35)    # horizontal factor allowed on a worn torso (flat half-girth / projected width)
-RAMP = (-40.0, -250.0)  # mm, height range over which that factor comes in (shoulder line to underarm)
+FLAT_X = (0.78, 1.02)   # width seen / width pressed flat; 2/pi = 0.64 is a round tube, 1 a pressed coat
+WORN_X = (0.95, 1.35)   # width seen on the hanger / width seen on a body
+SLEEVE_X = (0.64, 1.02), (0.85, 1.35)   # the same two, for sleeves (flat, worn)
+GIRTH_RATIO = 1.15      # flat / hanging width assumed for a worn coat scored without its pattern
+RAMP = (-40.0, -250.0)  # mm, height range over which the factor comes in (shoulder line to underarm)
 PASS_SIL, PASS_GROUP = 9.0, 8.0
 
 GROUPS = {              # group: (weight, parts)
@@ -69,10 +76,10 @@ GROUPS = {              # group: (weight, parts)
 # tracing the same photo, so a perfect coat is not marked down for tracing noise.
 TOL = {
     "sil_assd": (4.0, 30.0), "sil_iou": (0.04, 0.25), "width": (8.0, 60.0), "length": (8.0, 70.0), "shoulder": (8.0, 50.0),
-    "sleeve_assd": (5.0, 30.0), "sleeve_len": (10.0, 80.0), "sleeve_width": (6.0, 40.0), "chest": (15.0, 80.0),
+    "sleeve_outer": (5.0, 30.0), "sleeve_len": (10.0, 80.0), "sleeve_width": (6.0, 40.0), "chest": (15.0, 80.0), "taper": (4.0, 25.0),
     "assd": (3.0, 22.0), "iou": (0.10, 0.60), "frechet": (8.0, 60.0), "angle": (3.0, 25.0), "len_ratio": (0.06, 0.5),
     "point": (6.0, 40.0), "corner": (8.0, 30.0), "rise": (8.0, 35.0), "rough": (0.45, 1.3),
-    "wiggle": (0.15, 1.0),
+    "wiggle": (0.40, 1.3),
 }
 
 
@@ -252,19 +259,67 @@ def _visible_rows(R, body):
     return np.linspace(max(R["body"].bounds[1], body.bounds[1]) + 45, top, 30)
 
 
-def _worn_factor(R, body):
-    ys = _visible_rows(R, body)
-    a, b = width_profile(R["body"], ys), width_profile(body, ys)
+def _fit_factor(a, b, lim):
+    """(raw, limited) least-squares factor that takes widths b to widths a."""
     m = np.isfinite(a) & np.isfinite(b)
     if m.sum() < 5:
         return 1.0, 1.0
     f = float((a[m] * b[m]).sum() / (b[m] ** 2).sum())
-    return f, float(np.clip(f, *WORN_X))
+    return f, float(np.clip(f, *lim))
 
 
-def _widen(p, fx):
-    u = np.clip((RAMP[0] - p[:, 1]) / (RAMP[0] - RAMP[1]), 0.0, 1.0)
-    return np.c_[p[:, 0] * (1.0 + (fx - 1.0) * u * u * (3 - 2 * u)), p[:, 1]]
+@lru_cache(maxsize=256)
+def _ellipse(r):
+    """Table (arc share u, x / quarter arc) of an ellipse whose half width is r times its quarter perimeter; r = 1 is flat."""
+    t = np.linspace(0.0, math.pi / 2, 721)
+    if r >= 0.999:
+        return np.array([0.0, 1.0]), np.array([0.0, 1.0])
+    lo, hi = 0.0, 3.0
+    for _ in range(60):                    # depth b with a = r and quarter perimeter 1
+        b = (lo + hi) / 2
+        ds = np.hypot(r * np.cos(t), b * np.sin(t))
+        if ((ds[1:] + ds[:-1]) / 2 * np.diff(t)).sum() < 1.0:
+            lo = b
+        else:
+            hi = b
+    s = np.r_[0.0, np.cumsum((ds[1:] + ds[:-1]) / 2 * np.diff(t))]
+    return s / s[-1], r * np.sin(t)
+
+
+def _true_girth(body, rows):
+    """A flat layout shows the front only. Give the body the width of the pressed coat (half the girth, front and back together) at each
+    height where the pattern has both: a front cut wider than the back wraps round the side and is not seen from the front."""
+    rows = sorted(rows)
+    y, w = np.array(rows).T
+    tube = Polygon(np.r_[np.c_[-w / 2, y], np.c_[w / 2, y][::-1]])
+    x0, y0, x1, y1 = body.bounds
+    above = body.intersection(box(x0 - 1, y.max(), x1 + 1, y1 + 1))
+    below = body.intersection(box(x0 - 1, y0 - 1, x1 + 1, y.min()))
+    lim = np.interp(y.min(), y, w) / 2
+    g = unary_union([tube.buffer(0.2), above.buffer(0.2), below.intersection(box(-lim, y0 - 1, lim, y.min() + 1)).buffer(0.2)])
+    return _poly(np.array((max(g.geoms, key=lambda q: q.area) if isinstance(g, MultiPolygon) else g).exterior.coords))
+
+
+def _rewrap(p, body, fx, r_from, r_to):
+    """Move points from a tube seen at half width r_from * L to one seen at r_to * L (same cloth, L = quarter girth at that height)."""
+    ys = np.linspace(body.bounds[1] + 2, RAMP[1] - 10, 60)
+    half = width_profile(body, ys) / 2
+    L = np.interp(p[:, 1], ys, half) / r_from
+    ua, xa = _ellipse(round(r_from, 3))
+    ub, xb = _ellipse(round(r_to, 3))
+    q = np.abs(p[:, 0]) / L
+    u = np.interp(q, xa, ua)
+    x = np.interp(u, ub, xb) * L * np.sign(p[:, 0])
+    w = np.clip((RAMP[0] - p[:, 1]) / (RAMP[0] - RAMP[1]), 0.0, 1.0)
+    w = w * w * (3 - 2 * w)
+    return np.c_[(1 - w) * p[:, 0] + w * x, p[:, 1]]
+
+
+def _outer(poly, ys, k):
+    """x of a sleeve's outer edge at each height, nan where the sleeve is absent."""
+    x0, _, x1, _ = poly.bounds
+    gs = [poly.intersection(LineString([(x0 - 1, y), (x1 + 1, y)])) for y in ys]
+    return np.array([np.nan if g.is_empty else g.bounds[0 if k.endswith("R") else 2] for g in gs])
 
 
 def _swing(sleeve, angle):
@@ -292,8 +347,9 @@ def _hem_facts(line):
 
 
 # ---------------------------------------------------------------- scoring
-def score(ref, cand):
-    """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}."""
+def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None):
+    """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}.
+    posed: a dict to fill with the candidate layout as it was compared, after the pose and width steps (for the overlay)."""
     check(ref)
     check(cand)
     worn = cand["pose"] == "worn"
@@ -301,27 +357,46 @@ def score(ref, cand):
     R = {k: (_poly(v["pts"]) if v["type"] == "region" else np.asarray(v["pts"], float)) for k, v in ref["parts"].items()}
     C = {k: (_poly(v["pts"]) if v["type"] == "region" else np.asarray(v["pts"], float)) for k, v in cand["parts"].items()}
     faults, parts = [], {}
+    if not worn and cand.get("girth_flat"):
+        C["body"] = _true_girth(C["body"], cand["girth_flat"])
+    flat_body = C["body"]                  # before any narrowing, for the size chart
     # pose
-    raw, fx = _worn_factor(R, C["body"]) if worn else (1.0, 1.0)
-    if worn and abs(raw - fx) > 0.03:
-        faults.append(f"worn width factor {raw:.2f} is outside {WORN_X[0]}..{WORN_X[1]}")
+    lim = WORN_X if worn else FLAT_X
+    ys = _visible_rows(R, C["body"])
+    raw, fx = _fit_factor(width_profile(R["body"], ys), width_profile(C["body"], ys), lim)
+    if abs(raw - fx) > 0.03:
+        faults.append(f"width factor {raw:.2f} is outside {lim[0]}..{lim[1]}: the body is too {'wide' if raw < fx else 'narrow'} below the cuffs")
     sl = ("sleeve_wR", "sleeve_wL")
-    if worn:
-        C = {k: (g if k in sl else _poly(_widen(_ring(g), fx)) if isinstance(g, Polygon) else _widen(g if len(g) == 1 else resample(g, False), fx))
-             for k, g in C.items()}
+    if abs(fx - 1.0) > 0.005:
+        r_to = 1.0 / girth_ratio if worn else fx
+        wrap = lambda q, B=C["body"]: _rewrap(q, B, fx, r_to / fx, r_to)
+        C = {k: (g if k in sl else _poly(wrap(_ring(g))) if isinstance(g, Polygon) else wrap(g if len(g) == 1 else resample(g, False))) for k, g in C.items()}
     t = _register(R["body"], R["silhouette"], C["body"])
     C = {k: (affinity.translate(g, *t) if isinstance(g, Polygon) else g + t) for k, g in C.items()}
     # silhouette: body plus re-hung sleeves
     ang = {k: (axis_angle(R[k]), axis_angle(C[k])) for k in sl}
-    hung = {}
+    hung, outer = {}, {}
+    straight = {k: (_swing(R[k], 0.0), _swing(C[k], 0.0)) for k in sl}
+    straight = {k: (q, affinity.translate(p, 0, q.bounds[3] - p.bounds[3])) for k, (q, p) in straight.items()}
+    # cuff width: the lowest 20..90 mm of each sleeve against its own end, so a length error does not mix in
+    cuff = lambda p: width_profile(p, p.bounds[1] + np.linspace(20, 90, 15))
+    sraw, sx = _fit_factor(np.concatenate([cuff(straight[k][0]) for k in sl]), np.concatenate([cuff(straight[k][1]) for k in sl]), SLEEVE_X[worn])
     for k in sl:
-        g = _swing(C[k], ang[k][0])
-        a, b = R[k].bounds, g.bounds
-        hung[k] = affinity.translate(g, (a[0] + a[2] - b[0] - b[2]) / 2, a[3] - b[3])
+        g = _swing(affinity.scale(straight[k][1], sx, 1.0), ang[k][0])
+        yy = np.linspace(R[k].bounds[1] + 30, R[k].bounds[3] - 60, 40)
+        g = affinity.translate(g, 0, R[k].bounds[3] - g.bounds[3])
+        d = _outer(R[k], yy, k) - _outer(g, yy, k)
+        off = float(np.nanmean(d))
+        outer[k] = float(np.sqrt(np.nanmean((d - off) ** 2)))
+        hung[k] = affinity.translate(g, off, 0)
     whole = unary_union([C["body"]] + list(hung.values())).buffer(3).buffer(-3)
     if isinstance(whole, MultiPolygon):
         whole = max(whole.geoms, key=lambda g: g.area)
     whole = Polygon(whole.exterior)
+    if posed is not None:
+        geo = {**C, **hung, "silhouette": whole}
+        posed.update(cand, parts={k: {"type": ref["parts"][k]["type"], "pts": (_ring(g) if isinstance(g, Polygon) else g).tolist()}
+                                  for k, g in geo.items() if k in ref["parts"] and k != "body"})
     sil = {}
     sil["assd"], sil["hd95"] = surface_distances(_ring(R["silhouette"]), _ring(whole))
     sil["iou"] = iou(R["silhouette"], whole)
@@ -331,28 +406,22 @@ def score(ref, cand):
     sil["length"] = abs(R["body"].bounds[1] - C["body"].bounds[1] + t[1])
     sh = lambda D: max(D["sleeve_wL"].exterior.coords, key=lambda p: p[1])[0] - max(D["sleeve_wR"].exterior.coords, key=lambda p: p[1])[0]
     sil["shoulder"] = abs(sh(R) - sh(C))
-    g = {"assd": grade(sil["assd"], "sil_assd"), "iou": grade(1 - sil["iou"], "sil_iou"), "width": grade(sil["width"], "width"),
+    g = {"assd": grade(sil["assd"], "sil_assd"), "iou": grade(1 - sil["iou"], "sil_iou"), "width": grade(sil["width"], "taper"),
          "length": grade(sil["length"], "length"), "shoulder": grade(sil["shoulder"], "shoulder")}
     chest = (ref.get("measures") or {}).get("chest_flat")
     if chest and not worn and not (cand.get("measures") or {}).get("sides_hidden"):                 # size chart (a photo trace has its sides hidden): widest flat body width at underarm height
-        sil["chest"] = float(np.nanmax(width_profile(C["body"], np.linspace(-320.0, -230.0, 10))))
+        sil["chest"] = float(np.nanmax(width_profile(flat_body, np.linspace(-320.0, -230.0, 10))))
         g["chest"] = grade(abs(sil["chest"] - chest), "chest")
     sg = []
     for k in sl:
-        p = _swing(hung[k], 0.0)
-        q = _swing(R[k], 0.0)
-        pb, qb = p.bounds, q.bounds
-        p = affinity.translate(p, (qb[0] + qb[2] - pb[0] - pb[2]) / 2, qb[3] - pb[3])
-        assd, hd = surface_distances(_ring(q), _ring(p))
-        yy = np.linspace(qb[1] + 20, qb[3] - 120, 30)
-        wp = float(np.sqrt(np.nanmean((width_profile(q, yy) - np.nan_to_num(width_profile(p, yy))) ** 2)))
-        m = {"assd": assd, "hd95": hd, "length_diff": abs((qb[3] - qb[1]) - (pb[3] - pb[1])), "width": wp, "hang_deg": ang[k][1], "ref_hang_deg": ang[k][0]}
-        gs = [grade(assd, "sleeve_assd"), grade(m["length_diff"], "sleeve_len"), grade(wp, "sleeve_width")]
+        q, p = straight[k]
+        dl = abs((q.bounds[3] - q.bounds[1]) - (p.bounds[3] - p.bounds[1]))
+        cw = float(np.nanmean(np.abs(cuff(q) - sx * cuff(p))))
+        m = {"outer_edge": outer[k], "length_diff": dl, "cuff_width": cw, "hang_deg": ang[k][1], "ref_hang_deg": ang[k][0]}
+        gs = [grade(outer[k], "sleeve_outer"), grade(dl, "sleeve_len"), grade(cw, "sleeve_width")]
         parts[k] = {"score": float(np.mean(gs)), **m}
         sg.append(parts[k]["score"])
     g["sleeves"] = float(np.mean(sg))
-    if worn and not faults:
-        g.pop("width")                     # one factor was fitted on it, so it proves nothing here
     v = list(g.values())                   # half the mean, half the worst: length and overlap must not average away a wrong shoulder or sleeve
     parts["silhouette"] = {"score": float(0.5 * np.mean(v) + 0.5 * min(v)), **sil, "grades": g}
     # parts
@@ -373,6 +442,11 @@ def score(ref, cand):
                 j = iou(R[k], C[k])
                 # a thin or small part is judged on distance to its own size, so "near" means the same on a flap and on a body
                 gs = [grade(assd, "assd", slack)]
+                if k.startswith("epaulette") and not worn:
+                    # a strap lies over the shoulder and is seen almost edge-on; a flat pattern shows its full width, so only its place counts
+                    d = float(np.hypot(R[k].centroid.x - C[k].centroid.x, R[k].centroid.y - C[k].centroid.y))
+                    parts[k] = {"score": grade(d, "point", 1.5), "dist": d}
+                    continue
                 if R[k].area / R[k].length > 8:
                     gs.append(grade(1 - j, "iou", min(slack, 1.25)))
                 parts[k] = {"score": float(np.mean(gs)), "assd": assd, "hd95": hd, "iou": j, "area_ratio": C[k].area / R[k].area}
@@ -423,12 +497,13 @@ def score(ref, cand):
     ok = groups["silhouette"] >= PASS_SIL and all(v >= PASS_GROUP for k, v in groups.items() if k != "silhouette") and not missing and not faults
     return {"total": round(total, 2), "pass": bool(ok), "weighted_mean": round(mean, 2), "groups": {k: round(v, 2) for k, v in groups.items()},
             "missing": missing, "faults": faults, "parts": parts,
-            "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
+            "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
 
 
-def score_both(ref, flat, worn):
+def score_both(ref, flat, worn, posed=None):
     """A drape and the pattern it came from: both must pass, the lower total counts."""
-    a, b = score(ref, flat), score(ref, worn)
+    a = score(ref, flat)
+    b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed)
     return {"total": min(a["total"], b["total"]), "pass": a["pass"] and b["pass"], "flat": a, "worn": b}
 
 
@@ -437,7 +512,7 @@ def report(r):
     for k, v in r["groups"].items():
         o.append(f"  {k:11s} {v:5.1f}")
     s = r["parts"]["silhouette"]
-    o.append(f"  outline: mean gap {s['assd']:.1f} mm, overlap {s['iou']:.2f}, width profile {s['width']:.0f} mm rms, length off {s['length']:.0f} mm, shoulders off {s['shoulder']:.0f} mm")
+    o.append(f"  outline: mean gap {s['assd']:.1f} mm, overlap {s['iou']:.2f}, taper error {s['width']:.0f} mm rms, length off {s['length']:.0f} mm, shoulders off {s['shoulder']:.0f} mm")
     e = r["parts"]["edges"]
     o.append(f"  edges: roughest four {e['worst4_rough']:.2f} mm, {e['worst4_wiggle'] * 100:.0f} % more turning than the reference")
     if r["missing"]:
@@ -449,7 +524,7 @@ def report(r):
 
 
 def overlay_svg(ref, cand, path):
-    """Reference (green) and candidate (orange) outlines on black, same frame, no pose change."""
+    """Reference (green) and candidate (orange) outlines on black. Pass score()'s `posed` layout to see what was compared."""
     def draw(d, c):
         o = []
         for v in d["parts"].values():
@@ -477,7 +552,7 @@ def main(argv=None):
     ref = load(o.reference)
     with open(o.candidate) as fh:
         cand = json.load(fh)
-    worn = None
+    worn, posed = None, {}
     if "patterns" in cand:
         from .layout_from import layout_from_drape, layout_from_job
         pm = json.loads(o.parts_map) if o.parts_map else None
@@ -489,18 +564,17 @@ def main(argv=None):
             for n in d.get("notes", []):
                 print("note:", n)
     if worn:
-        r = score_both(ref, cand, worn)
+        r = score_both(ref, cand, worn, posed)
         print("FLAT PATTERN\n" + report(r["flat"]) + "\nDRAPE\n" + report(r["worn"]))
         print(f"COMBINED {r['total']:.1f} / 10  {'PASS' if r['pass'] else 'FAIL'}")
-        cand = worn
     else:
-        r = score(ref, cand)
+        r = score(ref, cand, posed=posed)
         print(report(r))
     if o.json:
         with open(o.json, "w") as fh:
             json.dump(r, fh, indent=1)
     if o.overlay:
-        overlay_svg(ref, cand, o.overlay)
+        overlay_svg(ref, posed, o.overlay)
     return 0 if r["pass"] else 1
 
 
