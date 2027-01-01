@@ -225,11 +225,12 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         json.dump(sew, fh)
     placed, used = BP.layout(pieces, sa, width)
     sizes = " / ".join(f"{k} {m[k] / 10:g}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
-    title = f"{verb}, {sizes} cm, seam allowance {sa:g} mm"
+    title = f"{verb.capitalize()}, {sizes} cm, seam allowance {sa:g} mm"
     sheet = "leather" if mat == "leather" else "cloth"
     zip_edge, zip_mm = ("front", draft.length(pieces[1].line("front"))) if verb == "vest" else ("back", facts["hip_drop"] + m["band"])
     folds = [(zip_edge, 1000.0 * Z.SETBACK, None if verb == "vest" else facts["hip_drop"])]
-    drawn = [(*BP.lines(p, sa, sheet, folds), np.array([dx, dy])) for p, dx, dy in placed]
+    edges, key = BP.marks(pieces, seams)
+    drawn = [(*BP.lines(p, sa, sheet, folds, edges[p.name]), np.array([dx, dy])) for p, dx, dy in placed]
     area = sum(p.cut * 0.5 * abs(np.sum(C[:, 0] * np.roll(C[:, 1], -1) - np.roll(C[:, 0], -1) * C[:, 1])) for p in pieces for C in [p.cut_line(sa)]) / 1e6
     todo = BP.order(verb, pieces, sa, mat == "leather", zip_mm, 1000.0 * Z.SETBACK)
     sewn_mm = 2.0 * sum(draft.length(L) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e))  # each edge: once in its seam or hem, once as topstitching
@@ -239,7 +240,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
             json.dump(rows, fh, indent=1)
     BP.write_dxf(os.path.join(out, "pattern.dxf"), drawn, title)
     BP.write_svg(os.path.join(out, "pattern.svg"), drawn, title, width, used)
-    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo)
+    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo, key)
 
     # the body, drawn and collided with: one mesh
     bV, bF = body.mesh()
