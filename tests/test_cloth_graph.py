@@ -114,6 +114,34 @@ def test_recorded_step_matches_on_cpu():
     np.testing.assert_allclose(A, B, atol=2e-6, rtol=0)
 
 
+def test_layer_order_is_recorded_and_matches_on_cpu():
+    _needs_cpu_capture()
+    from phlasma.garment import layer_order as lo
+
+    class Hold(lo.LayerOrder):  # the loose third layer pressed below the sheet it starts on: work in every iteration
+        def __init__(self, cl, n):
+            T = cl.tris_np[:n]
+            self.cl, self.n, self.gap = cl, n, 0.002
+            self.v = wp.array((T[:, 0] + 2 * (cl.n // 3)).astype(np.int32), dtype=int, device=cl.dev)
+            self.t = wp.array(T.astype(np.int32), dtype=wp.vec3i, device=cl.dev)
+            self.b = wp.array(np.tile([1.0, 0, 0], (n, 1)).astype(np.float32), dtype=wp.vec3, device=cl.dev)
+            self.s = wp.array(np.full(n, 1.0, np.float32), dtype=float, device=cl.dev)
+
+    out = {}
+    for graph in (True, False):
+        for hold in (True, False):
+            cl, _ = _cloth("cpu", graph)
+            cl.tris_np = _grid(16, 10, 0.008)[1]
+            if hold:
+                cl.order = Hold(cl, 200)
+            for _ in range(30):
+                cl.step(DT, 6, damp=0.95)
+            out[graph, hold] = cl.positions()
+            assert not (graph and hold) or any("hook0" in k[0] for k, v in cl._graphs.items() if v is not None)
+    np.testing.assert_allclose(out[True, True], out[False, True], atol=2e-6, rtol=0)
+    assert np.abs(out[True, True] - out[True, False]).max() > 1e-4  # the order does something here
+
+
 def test_self_collision_and_friction_matter_in_this_scene():
     """Guards the two tests above: they prove nothing about a launch the scene does not exercise."""
     no_self = lambda cl, *a, **k: sx.Cloth.step(cl, *a, **{**k, "self_r": 0.0})  # noqa: E731

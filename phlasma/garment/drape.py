@@ -341,7 +341,8 @@ def drape(job, out, log, **opts):
     G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
     if o.get("from_state") and not o.get("built"):
         with np.load(o["from_state"]) as z:
-            if "uv" in z.files and len(z["uv"]) != sum(len(M["uv"]) for M in G["meshes"]):
+            here = np.vstack([M["uv"] for M in G["meshes"]])
+            if "uv" in z.files and (z["uv"].shape != here.shape or np.abs(z["uv"] - here).max() > 1e-6):
                 pattern.adopt(G, z)
                 log("mesh_from_state", why="the mesher placed inner points differently here")
     for s in G["seam_report"]:
@@ -520,6 +521,13 @@ def drape(job, out, log, **opts):
         from .start_order import StartOrder
         cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
         log("hold_order", pairs=cl.order.n)
+    if o.get("contact_all"):  # opt-in: no piece may pass through another one; pairs with a stated order or cover are left to those
+        from .cloth_contact import ClothContact
+        num = {M["name"]: i for i, M in enumerate(G["meshes"])}
+        held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+        held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+        cl.contact = ClothContact(cl, tris, pid, held)
+        log("contact_all", left_to_other_rules=len(held))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
