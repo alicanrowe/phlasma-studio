@@ -16,7 +16,7 @@ from phlasma.app import anchors, assembly, catalog, checks as CK, parse, preview
 from phlasma.core.jobs import BadJob  # noqa: E402
 
 CAT = catalog.CATALOG
-EXTRA = {"clamp": {"a_mm": [29.5, 29.5], "t_mm": [14.0, 14.0]}}          # both sizes pinned: no search, and a test that pins are honoured
+EXTRA = {"clamp": {"a_mm": [30.5, 30.5], "t_mm": [13.0, 13.0]}}          # both sizes pinned: no search, and a test that pins are honoured
 
 
 def base(verb):
@@ -128,7 +128,7 @@ def test_drawn_parts_are_the_parts_in_the_files(made, verb):
 def test_pins_hold_the_solvers_sizes(made):
     _, v = made("clamp")
     pins = {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")}
-    assert pins == {"a_mm": 29.5, "t_mm": 14.0}
+    assert pins == {"a_mm": 30.5, "t_mm": 13.0}
 
 
 # ---- the catalog and the tables against the generators themselves

@@ -75,7 +75,7 @@ def whole(verb):
         from phlasma.cad import clamp as C
         job = JOB[verb]
         screw = C.pick_screw(2000, 5)
-        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 29.5, "t": 14}, None, verb, job, {"screw": screw})
+        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 30.5, "t": 13}, None, verb, job, {"screw": screw})
     if verb == "stage":
         from phlasma.cad import stage as S
         return assembly.from_design(S.build_design(JOB[verb], SUM[verb]["rail_blocks"]), None, None, verb, JOB[verb], SUM[verb])

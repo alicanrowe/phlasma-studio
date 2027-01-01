@@ -147,7 +147,7 @@ def build_jobs(req, screw):
                  "constraints": [{"type": "fix", "p": "o", "x": 0, "y": 0}, {"type": "fix", "p": "c", "x": 0, "y": 0}, {"type": "radius", "circle": "k", "r": r}]},
                 {"id": n, "type": "extrude", "sketch": "s" + n, "circles": ["k"], "depth": depth}]
     sc = {"params": {}, "features": [*round_bar("tip", 0.0, "$rd", "$lip"), *round_bar("groove", "$lip", "$rg", "$wg"), *round_bar("rod", "$z_rod", "$rd", "$l_rod")]}
-    a_lo, a_hi = req.get("a_mm", [1.5 * screw["d"], 30.0])
+    a_lo, a_hi = req.get("a_mm", [1.5 * screw["d"], 45.0])
     t_lo, t_hi = req.get("t_mm", [2.0 * screw["d"], 40.0])
     design = {
         "name": req.get("name", "c_clamp"),

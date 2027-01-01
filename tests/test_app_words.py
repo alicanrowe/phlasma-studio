@@ -217,7 +217,7 @@ def test_a_clamp_too_narrow_to_hold_is_still_shown_with_nothing_to_cut(tmp_path,
     v = W.dress(runs._read(os.path.join(root, "view", "view.json")), root)
     assert runs._read(os.path.join(root, "out", "run.json"))["status"] == "bad_job" and v["status"] == runs.info(rid)["status"] == "failed" and v["view_error"] is None
     bad = {c["name"] for c in v["checks"] if c["status"] == "fail"}
-    assert bad == {"Frame spine holds the load", "Frame spine holds a hard twist", "Top arm holds the load", "Top arm holds a hard twist"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
+    assert bad == {"Inside corners hold the load", "Inside corners hold a hard twist", "Frame spine holds the load", "Frame spine holds a hard twist", "Top arm holds the load", "Top arm holds a hard twist"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
     assert v["failure"]["cause"]["key"] == "a_mm" and "nothing to cut" in v["nearest"] and v["context_note"].startswith(v["nearest"])
     assert {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")} == {"a_mm": 14, "t_mm": 12.5} and [s["id"] for s in v["sims"]] == ["spine", "hand-force", "frame-stress"]
     assert {f["group"] for f in v["files"]} == {"proof"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
