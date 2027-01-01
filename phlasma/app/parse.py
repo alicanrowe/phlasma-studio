@@ -10,6 +10,7 @@ cheapest assignment over all numbers and inputs of a kind wins, so one number ne
 import math
 import re
 
+from . import units as U
 from .catalog import CATALOG
 
 LBF, G0 = 4.4482216152605, 9.80665
@@ -69,6 +70,27 @@ NO_MATERIAL = r"\b(brass|bronze|titanium|plastic|nylon|pla|abs|petg|wood(?:en)?|
 CHOICES = {("spring", "end_support"): [(r"free end|end free|one free", "free_flat"), (r"pivot", "pivot_flat"), (r"flat plates|flat ends|both (?:ends )?flat", "flat_flat")],
            ("screw_jack", "end_condition"): [(r"cantilever|fixed[\s,-]+(?:and[\s]+)?free|fixed at one end and free|free (?:end|at the other)", "fixed_free"), (r"fixed[\s,-]+(?:and\s+)?pinned|fixed at one end and pinned", "fixed_pinned"), (r"pinned", "pinned")],
            ("screw_jack", "lubrication"): [(r"\bdry\b|unlubricated|not? (?:oil|grease|lubric)\w*|without (?:oil|grease|lubric)\w*", "dry"), (r"\boiled\b|\bgreased\b|\blubricated\b", "oiled")]}
+METAL = [("stainless", "304_annealed"), ("aluminium", "6061_T6"), ("plain steel", "1018_cold_drawn")]
+ONLY = {"spring": ("music wire", r"(?<!stainless )\bsteel\b|music wire"), "stage": ("6061-T6 aluminium plate", r"alumini?um|\balu\b|\b6061\b")}          # a kind of part with no choice of material -> what it is made of, and the words that mean that
+
+
+def asked_material(t, verb):
+    """the material named for a part that has no choice of one, when it isn't what the part is made of; "" otherwise"""
+    if verb not in ONLY:
+        return ""
+    rest = re.sub(ONLY[verb][1], " ", t)
+    m = re.search(r"\bstainless\b|\binox\b|alumini?um|\b6061\b|(?<!stainless )\bsteel\b|" + NO_MATERIAL, rest)
+    return m[0].strip() if m else ""
+
+
+def only_in(t, verb, edit=False):
+    """"You asked for stainless. This spring can only be made in music wire.", or "" """
+    said, what = asked_material(t, verb), {"spring": "spring", "stage": "stage"}.get(verb)
+    if not said:
+        return ""
+    return f"This {what} can't be made in {said} here. The only material for it is {ONLY[verb][0]}." if edit else f"You asked for {said}. This {what} can only be made in {ONLY[verb][0]}."
+
+
 SMALL = dict(zip("one two three four five six seven eight nine ten eleven twelve".split(), range(1, 13)))
 NUM = re.compile(r"(?<![\w.,/])(?P<sign>-\s?)?(?:(?P<whole>\d+)[\s-]+(?P<n>\d+)\s?/\s?(?P<d>\d+)|(?P<n2>\d+)\s?/\s?(?P<d2>\d+)|(?P<x>\d+(?:[.,]\d+)?(?:e[+-]?\d+)?)\s?(?P<k>k(?=\s*(?:hours?|hrs?|h|rpm)\b)|k(?=\s|$))?)")
 
@@ -148,7 +170,7 @@ def _numbers(t):
         for rx, kind, f in UNITS:
             u = rx.match(t, m.end() + gap)
             if u:
-                q.update(v=v * f, kind=kind, end=u.end(), text=t[m.start():u.end()].strip())
+                q.update(v=v * f, f=f, kind=kind, end=u.end(), text=t[m.start():u.end()].strip())
                 break
         else:
             bare.append(q)
@@ -164,7 +186,7 @@ def _numbers(t):
                 continue
             if a["kind"] == "bare":
                 unit = next(f for rx, k, f in UNITS if k == b["kind"] and rx.match(b["text"].lstrip("-0123456789./ ")))
-                a.update(v=a["v"] * unit, kind=b["kind"], text=a["text"] + " " + b["text"].lstrip("-0123456789./ "))
+                a.update(v=a["v"] * unit, f=unit, kind=b["kind"], text=a["text"] + " " + b["text"].lstrip("-0123456789./ "))
             if link not in ("x", "by", "*", "or"):                                  # a range: the larger end is the one the part must reach
                 b["range"], a["skip"] = True, True
                 b["v"] = max(a["v"], abs(b["v"]) if link == "-" else b["v"])
@@ -273,11 +295,11 @@ def _say(v, unit):
 
 
 def _question(inp, got=None, unit=None):
-    """`unit`: the unit a garment's sizes are said in (words.length_unit)"""
-    if unit and inp["unit"] == "mm" and inp["type"] == "number":
-        from .words import MM_IN
-        f = MM_IN[unit]
-        inp, got = {**inp, "unit": unit, "min": round(inp["min"] / f, 1), "max": round(inp["max"] / f, 1)}, round(got / f, 2)
+    """`unit`: the unit a garment's sizes are said in (words.length_unit), or the run's units.Units"""
+    to = U.pick(unit, inp.get("unit"), inp.get("key")) if unit and inp["type"] == "number" else None
+    if to and to != inp["unit"]:
+        f = U.SCALE[inp["unit"]][to]
+        inp, got = {**inp, "unit": to, "min": float(f"{inp['min'] / f:.2g}") if inp["min"] / f < 1 else round(inp["min"] / f, 1), "max": float(f"{inp['max'] / f:.2g}") if inp["max"] / f < 1 else round(inp["max"] / f, 1)}, round(got / f, 2)
     if inp["type"] == "choice":
         return f"{inp['label']}: I don't have {got}. Should it be " + " or ".join(c["label"] for c in inp["choices"]) + "?"
     return f"{inp['label']} can be {_say(inp['min'], '')} to {_say(inp['max'], inp['unit'])}, and the text says {_say(got, inp['unit'])}. What should it be?"
@@ -325,8 +347,10 @@ def _choose(t, verb):
             continue
         opts = {c["value"] for c in inp["choices"]}
         pats = CHOICES.get((verb, inp["key"])) or (MATERIALS if "1018_cold_drawn" in opts else [])
-        v = next((v for rx, v in pats if v in opts and re.search(rx, t)), None)
+        v = next((v for rx, v in pats if re.search(rx, t)), None)
         other = re.search(NO_MATERIAL, t) if pats is MATERIALS else None
+        if pats is MATERIALS and v and v not in opts:          # a metal this part isn't worked out in: ask, never swap it quietly
+            other, v = [None, next(said for said, q in METAL if q == v)], None
         if other:
             missing.append({"key": inp["key"], "question": _question(inp, other[1])})
         elif v:
@@ -378,7 +402,7 @@ def adapter(text):
         if k not in notes and why:
             notes[k] = why
         if not inp["min"] <= v <= inp["max"] or (v <= 0 and inp["required"]):
-            missing.append({"key": k, "question": _question(inp, v)})
+            missing.append({"key": k, "question": _question(inp, v, U.Units(U.read({k: q}, spec["inputs"], READS), spec["inputs"]))})
             notes.pop(k, None)
             continue
         job[k] = int(v) if v == int(v) else v
@@ -389,7 +413,27 @@ def adapter(text):
     assumed = [{"key": k, "value": job[k], "why": w} for k, w in notes.items() if k in job]
     assumed += [{"key": i["key"], "value": i["default"], "why": "not in the request; a common starting value"} for i in spec["inputs"] if i["required"] and i["key"] not in job and i["key"] not in ask]
     unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
-    return {"verb": verb, "module": spec["module"], "job": job, "assumed": assumed, "missing": missing, "unread": unread, "refused": None}
+    units = U.read({k: q for k, q in got.items() if k in job}, spec["inputs"], READS)
+    shared = U.Units(units, spec["inputs"])
+    units = {**{i["key"]: u for i in spec["inputs"] for u in [shared.common(i["unit"])] if u}, **units}
+    return {"verb": verb, "module": spec["module"], "job": job, "assumed": assumed, "missing": missing, "unread": unread, "refused": None, "units": units, "unused": unused(t, verb)}
+
+
+PURPOSE = r"\b(?:for|in|on|at|from|by) (?:my|our|the|a|an|his|her|their)\b[^,;.\d]*?(?=\s(?:that|which|with|to|and|for)\b|[,;.\d]|\s*$)"          # "for my garage door": what it is for, not what it must be
+
+
+def unused(t, verb):
+    """what the request says that this kind of part has no use for, as sentences to stand beside the verdict: a material it can't be made in, and words nothing here read"""
+    out = [only_in(t, verb)]
+    left = re.sub(r"(?<![\w.])-?\d[\d./]*\s*(?:" + "|".join({f"(?:{rx.pattern})" for rx, _, _ in UNITS}) + ")?", lambda m: " ; " if m[0].strip() else m[0], re.sub(PURPOSE, " ; ", t))
+    for rx in (r"\b" + re.escape(asked_material(t, verb)) + r"\b" if asked_material(t, verb) else r"$^", NO_MATERIAL, "|".join(rx for rx, _ in MATERIALS), FILLER):
+        left = re.sub(rx, lambda m: " " * len(m[0]), left)
+    words = [w for w in dict.fromkeys(re.sub(r"\s+", " ", w) for w in _leftover(left, verb, {i["key"]: i for i in CATALOG[verb]["inputs"]})) if len(w) > 2][:4]
+    from .words import joined
+    return [x for x in (*out, f"Nothing here depends on {joined([chr(0x201c) + w + chr(0x201d) for w in words])}, so {'that was' if len(words) == 1 else 'those were'} left out." if words else "") if x]
+
+
+FILLER = r"\bc[\s-]+clamps?\b|\bspur\b|\b(?:please|hello|hi|thanks|made|make|makes|design|designs|build|builds|create|something|able|must|needs?|needed|its|it's|i'm|am|they|them|where|what|how|who|inside|outside|long|wide|deep|tall|high|thick|big|large|small|size|sized|sizes|full|fully|flat|plates?|ends?|load|loads|loaded|force|weight|carry|carries|carrying|carried|supports?|holds?|lasts?|least|most|under|over|above|below|each|other|apart|away|center|centre|middle|between|along|across|direction|axis|axes|running|runs?|run|turns?|turning|turned|spins?|spinning|hand|hands|handle|body|form|power|powered|driven|drives?|motor|screw|screws|machine|mechanical|metric|standard|simple|single|double|pair|pairs|set|two|three|one|hours?|minutes?|seconds?|continuous|continuously|day|year|use|uses|used|using|work|works|working|max|maximum|min|minimum|up|down|speed|fast|length|width|height|depth|diameter|dia|radius|inner|outer|internal|external|gauge|margin|safety|factor|times|ratio|reduction|teeth|tooth|steps?|resolution|moves?|moving|moved|lifts?|lifting|lifted|raises?|raising|push(?:es|ing)?|pulls?|pulling|squeez(?:e|es|ing)|clamps?|clamping|opens?|opening|reach(?:es|ing)?|fits?|fitting|fitted|acts?|acting|applied|radial|axial|transmits?|transmitting|oiled|greased|dry|lubricated|round|hole|rod|tube|pipe|vessel|pressure|water|air|gas|oil|cap|caps|bolted|bolts?|shaft|hub|key|keyway|bearings?|gears?|gear|pinion|wheel|spring|compression|coil|compress(?:ed|es)?|deflection|travel|stroke|stage|table|jack|torque|tightened|tighten|tightening|position|positioning)\b"
 
 
 # ---------------------------------------------------------------- a change to a part that is already open
@@ -442,10 +486,11 @@ def _new_request(t, verb):
     return bool(other) and bool(re.search(rf"\b(?:an?|another|new)\s+(?:[\w-]+\s+){{0,3}}?(?:{names})\b|^\s*(?:{names})\b", t))
 
 
-def edit(text, verb, job):
+def edit(text, verb, job, units=None):
     """a follow-up on an open part -> {"edit": True, "verb", "module", "set": {key: value, or null to let go of a held size}, "job": the whole new job, "changes" (words.changes),
     "understood": a sentence, "assumed", "missing", "unread", "refused"}; None when the text asks for another part. Words of comparison count from what the
-    part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed."""
+    part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed. `units`: the run's own
+    (units.of_run); `units` in the answer are those of the numbers in this text. `offers`: ways on when it is refused, [{"text", "set"}]."""
     from . import words
     t = _clean(text)
     if verb == "make":
@@ -455,7 +500,7 @@ def edit(text, verb, job):
         return None
     spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}
     now = {k: job.get(k, i["default"]) for k, i in spec.items()}
-    put, missing, notes, unread = {}, [], {}, []
+    put, missing, notes, unread, typed, lower = {}, [], {}, [], {}, ""
     held, t = _held(t, verb)
     put.update(held)
     m = (words.MARGIN.get(verb) in spec) and re.search(r"\b(?:safety|margin|factor)(?:\s+(?:margin|factor|of|safety|to|at|is))*\s+(\d+(?:\.\d+)?)(?:\s*(?:x|times))?(?![\w.]*\d)|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|times)?\s+(?:safety(?:\s+(?:margin|factor))?|margin|factor of safety)\b", t)
@@ -477,10 +522,15 @@ def edit(text, verb, job):
         return next((k for rx, k in SAID.get(verb, {}).items() if re.search(rf"\b(?:{rx})\b", near)), None)
     for m in list(re.finditer(r"\b(double|twice|triple|halve|half)\b|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(" + GROW + "|" + SHRINK + r"|looser|tighter)", t)):
         k = compared(m[0]) or (compared(re.match(r"(?:\s+\w+){0,2}", t[m.end():])[0]) if m[1] else None) or key_near(m.start(), m.end()) or compared(t[m.end():m.end() + 20])
+        if not k and m[3] == "lighter" or k and re.fullmatch("lighter|weaker", m[3] or ""):          # a share off the weight: there is no such dial, and it never comes off the margin
+            k = words.MARGIN.get(verb) if words.MARGIN.get(verb) in spec else k
         if k and isinstance(now.get(k), (int, float)):
             f = TIMES[m[1]] if m[1] else 1 + float(m[2]) / 100 * (-1 if re.fullmatch(SHRINK + "|tighter", m[3]) else 1)
-            put[k] = now[k] * f
             t = t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():]
+            if spec[k]["unit"] == "x" and f < 1:          # never less safety by the way: that has to be asked for by its number
+                lower = m[3] or "lower"
+                continue
+            put[k] = now[k] * f
     if CATALOG[verb]["module"] == "garment":
         from .garment_cues import parse as garment
         step = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch(?:es)?)?|\")?\s*(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower|deeper|shallower)", t)
@@ -517,20 +567,22 @@ def edit(text, verb, job):
             put[k] = round(q["v"] * READS[spec[k]["unit"]].get(q["kind"], (1, None))[0], 4)
         for k, by in steps:
             put[k] = now[k] + by
+        typed = U.read(got, CATALOG[verb]["inputs"], READS)
         unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
         chosen, missing = _choose(t, verb)
         put.update(chosen)
     left = t if CATALOG[verb]["module"] == "garment" else re.sub(r"(?<![\w.])-?\d[\d./]*\s*(?:" + "|".join({f"(?:{rx.pattern})" for rx, _, _ in UNITS}) + ")?", lambda m: " ; " if m[0].strip() else m[0], t)
     used = set(put)
     left, sized = _bare(left, verb, spec, now, used, key_near, compared, re.search(r"\d", t))
-    kept = sized.pop("refused", "")
+    kept = sized.pop("refused", "") or (_no_less(lower, verb, spec[words.MARGIN[verb]], now) if lower and verb in words.MARGIN else "")
+    metal = only_in(_clean(text), verb, True)
     if kept and held_now(job) and not put:          # a size someone fixed is the one thing that can keep it heavier than it needs to be
         put.update(dict.fromkeys(held_now(job)))
         kept = ""
     for k, (v, why) in sized.items():
         put[k], notes[k] = v, why
     unread += _leftover(left, verb, spec)
-    unit = words.length_unit(verb, text) if CATALOG[verb]["module"] == "garment" else None
+    unit = words.length_unit(verb, text) if CATALOG[verb]["module"] == "garment" else U.Units({**(units.keys if units else {}), **typed}, CATALOG[verb]["inputs"]) if units or typed else None
     for k in list(put):
         i, v = spec.get(k), put[k]
         if i and i["type"] == "number":
@@ -544,8 +596,11 @@ def edit(text, verb, job):
     diff = words.changes(verb, job, new, unit)
     same = [words.low(spec[k]["label"]) for k in put if k in spec and now[k] == put[k]]
     said = (words.label(diff) + "." if len(diff) < 3 else words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
-    why = kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
-    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": " ".join(x for x in (kept[kept.rfind("The ") :] if said and kept else "", _unread_say(unread)) if x), "refused": why}
+    if metal:
+        unread = [u for u in unread if u not in metal]
+    why = metal if metal and not said and not missing else kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
+    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": " ".join(x for x in (metal if said else "", kept[kept.rfind("The ") :] if said and kept else "", _unread_say(unread)) if x), "refused": why,
+            "units": typed, "offers": offers(verb, job, units) if why and why == kept else []}
 
 
 def _no_less(word, verb, i, now):
@@ -556,9 +611,22 @@ def _no_less(word, verb, i, now):
     metal = next((k for k in ("frame_material", "material") if k in names), None)
     other = " or make it from aluminium" if metal and now.get(metal) != "6061_T6" else ""
     keep = f"The {low(i['label'])} stays at {now[i['key']]:g} times."
-    if word == "weaker":
+    if word in ("weaker", "lower"):
         return f"{keep} To change it, say the number you want."
     return f"It's already the lightest that holds what you asked for. To go lighter, ask for a smaller {joined(ask)}{other}. {keep}".replace(" and ", " or ", 1)
+
+
+def offers(verb, job, units=None):
+    """what would make a part lighter, each about a tenth off something that was asked for, or a lighter metal: [{"text", "set"}], for a person to pick from"""
+    from . import words
+    out, spec = [], {i["key"]: i for i in CATALOG[verb]["inputs"]}
+    metal = next((k for k in ("frame_material", "material") if k in spec), None)
+    if metal and job.get(metal, spec[metal]["default"]) != "6061_T6" and any(c["value"] == "6061_T6" for c in spec[metal]["choices"]):
+        out.append({metal: "6061_T6"})
+    for k in LESS.get(verb, ()):
+        i, v = spec[k], job.get(k, spec[k]["default"])
+        out.append({k: U.round_to(v * 0.9, i, U.pick(units, i["unit"], k), down=True)})
+    return [{"text": words.label(words.changes(verb, job, {**job, **s}, units)), "set": s} for s in out if all(s[k] != job.get(k) for k in s)][:3]
 
 
 LESS = {"clamp": ("throat_mm", "opening_mm", "force_n"), "spur_gear": ("torque_nm",), "pressure_vessel": ("inner_diameter_mm", "pressure_mpa"), "shaft_key": ("torque_nm",), "screw_jack": ("load_n",), "stage": ("payload_kg",)}

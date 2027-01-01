@@ -9,7 +9,7 @@ export function inputsFrom(spec, parsed, text) {
   const why = new Map((parsed.assumed || []).map((a) => [a.key, a]));
   const unit = lengthUnit(spec, text);
   return spec.inputs.map((q) => {
-    const i = { ...q, show_unit: unit };
+    const i = { ...q, show_unit: unit || parsed.units?.[q.key] };
     if (parsed.job && i.key in parsed.job && !why.has(i.key)) return { ...i, value: parsed.job[i.key], source: 'stated', why: '' };
     const a = why.get(i.key);
     return { ...i, value: a ? a.value : i.default, source: a ? 'assumed' : 'default', why: a?.why || '' };
@@ -78,6 +78,7 @@ export class Home {
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
     this.got.replaceChildren(h('p', { class: 'got-lead', text: p.reader ? 'This is how a language model read it. Check it before you solve:' : 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
+    for (const x of p.unused || []) this.got.append(h('p', { class: 'asks aside', text: regroup(x) }));
     if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `I didn’t understand ${p.unread.map((x) => `“${x}”`).join(' or ')}. If that matters, put it into one of the values above.`));
     this.form.classList.add('ready');
     return p;
@@ -95,12 +96,12 @@ export class Home {
     if (!p.verb || p.refused) { this.err.textContent = ''; this.ta.focus(); return; }
     const gap = (p.missing || []).find((m) => drafts[m.key] == null);
     if (gap) { this.err.textContent = gap.question; this.sentence.focus(gap.key); return; }
-    const job = { ...p.job }, why = {};
+    const job = { ...p.job }, why = {}, units = { ...p.units, ...this.sentence.units };
     if (!p.inputs) for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
     Object.assign(job, drafts);
     const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
     const stated = p.inputs ? [] : Object.keys(job).filter((k) => !(k in why));
     this.go.disabled = true;
-    try { await this.onStart({ verb: p.verb, job, request: text, stated, why }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
+    try { await this.onStart({ verb: p.verb, job, request: text, stated, why, units }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
   }
 }

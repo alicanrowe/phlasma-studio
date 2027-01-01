@@ -230,7 +230,7 @@ def plainly(v, root):
         elif re.match(r"[\w(][^ ]* ?[*/(]", c.get("method") or "") and c["method"][:12] == raw[:12]:
             c["method"] = ""          # a bare formula: it is set below the sentence, so it isn't said twice
         if c["name"] == "Full opening with the pad on" and c.get("value") is not None and c["kind"] != "match":
-            c.update(kind="match", actual_text=c["value_text"], asked_text="asked " + words.exact(c["limit"]), short=c["value_text"], tight=False)
+            c.update(kind="match", actual_text=c["value_text"], asked_text="asked " + c["limit_text"].removeprefix("at least "), short=c["value_text"], tight=False)
             moved = True
         if c.get("id") == "stretch" and c["status"] == "fail" and (words.room(c) or 0) > 1:
             _torn(v, c, root)
@@ -240,9 +240,10 @@ def plainly(v, root):
             c["load"] = {"id": "hand" if "over-tightening" in c["name"] else "asked"}
         if v.get("verb") == "clamp" and c["name"].startswith("Inside corners"):          # the frame's own sizes move this one too; a held one is named first
             held = [h["key"] for h in v.get("held") or []]
-            c["inputs"] = [*held, *(k for k in c["inputs"] if k not in held), *(k for k in words.HELD if k not in held)]
+            c["inputs"] = [q["key"] for q in c["levers"]] if c.get("levers") else [*held, *(k for k in c["inputs"] if k not in held), *(k for k in words.HELD if k not in held)]
     if moved:
         v["closest"] = words.closest(v["checks"], v.get("verb"), v.get("job") or {})
+    words.rank(v.get("checks") or [])
     return v
 
 

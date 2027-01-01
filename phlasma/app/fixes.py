@@ -20,7 +20,7 @@ import shutil
 import tempfile
 import time
 
-from . import catalog, runs
+from . import catalog, runs, units
 from .runs import _read, _write
 
 PROBE_S, TOTAL_S, VERIFY, SHOW, FAR = 75.0, 300.0, 3, 5, 2.0      # time for the quick search, for everything, full runs at most, fixes kept, and how many times larger or smaller a number may get
@@ -242,7 +242,9 @@ def read(root):
     """fixes.json, each fix with the `key` of the input it moves"""
     got = _read(_path(root)) or {"state": "none", "fixes": []}
     got["fixes"] = _told_apart(got["fixes"])
+    unit = units.of_run(_read(os.path.join(root, "app.json"), {})) if got["fixes"] else None
     for f in got["fixes"]:
+        f["text"] = units.say(re.sub(r"from ([\d.]+) to ([\d.]+) (N m|N|MPa|mm/s|mm|kg)$", r"from \1 \3 to \2 \3", f["text"]) if unit else f["text"], unit)
         f["key"] = next(iter(f["set"]), None)
         f["says"] = f.get("says") or "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
     n, sure = len(got["fixes"]), all(f["result"] == "verified" for f in got["fixes"])

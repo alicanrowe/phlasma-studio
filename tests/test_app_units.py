@@ -1,0 +1,54 @@
+"""What was typed stays as it was typed: units, order, materials that can't be had, and one ranking of the checks."""
+import pytest
+
+from phlasma.app import catalog, parse, units, words
+
+
+def test_units_are_read_and_kept_through_versions():
+    said = "A C-clamp that opens 4 in, reaches 3 in and squeezes with 300 lb"
+    p = parse.parse(said)
+    assert p["units"] == {"opening_mm": "in", "throat_mm": "in", "force_n": "lb"}
+    first = {"units": units.stored("clamp", None, said)}
+    assert first["units"] == p["units"]
+    second = {"units": units.stored("clamp", first, "said again in mm", {"throat_mm": "mm"})}
+    assert second["units"] == {**p["units"], "throat_mm": "mm"}
+    u = units.of_run({"verb": "clamp", "job": p["job"], **first})
+    assert units.shown(p["job"]["opening_mm"], "mm", u.of("opening_mm", "mm")) == (4, "in")
+    assert units.shown(p["job"]["force_n"], "N", u.common("N")) == (300, "lb")
+    assert units.say("Opening from 101.6 mm to 88.9 mm", u) == "Opening from 4 in to 3.5 in"
+
+
+def test_metric_words_store_no_units():
+    assert units.stored("clamp", None, "A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N") in ({}, {"opening_mm": "mm", "throat_mm": "mm", "force_n": "N"})
+
+
+def test_two_travels_keep_their_order():
+    p = parse.parse("An XY stage with 200 by 150 mm travel carrying 2 kg at 60 mm/s")
+    assert (p["job"]["x_travel_mm"], p["job"]["y_travel_mm"]) == (200, 150)
+
+
+def test_an_assumed_input_is_marked_assumed():
+    p = parse.parse("A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N")
+    got = {i["key"]: i["source"] for i in catalog.inputs_for("clamp", p["job"], [k for k in p["job"] if k not in {a["key"] for a in p["assumed"]}], {a["key"]: a["why"] for a in p["assumed"]})}
+    assert got["opening_mm"] == got["throat_mm"] == got["force_n"] == "stated"
+    assert all(got[k] in ("assumed", "default") for k in ("hand_torque_nm", "n_frame", "frame_material"))
+
+
+def test_a_material_that_cannot_be_had_is_said():
+    p = parse.parse("A stainless compression spring that pushes 40 N at 15 mm and fits a 20 mm hole")
+    assert any("stainless" in s for s in p["unused"])
+
+
+def test_lighter_does_not_touch_the_margin():
+    e = parse.edit("20% lighter", "clamp", {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "n_frame": 2})
+    assert "n_frame" not in (e.get("set") or {}) and e.get("offers")
+    assert all("n_frame" not in o.get("set", {}) for o in e["offers"])
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_ranking_strength_first_then_rules_then_what_was_asked(order):
+    def c(name, margin, **kw):
+        return {"id": name, "name": name, "status": "pass", "margin": margin, "value": margin, "limit": 1, "op": ">=", "unit": "x", "inputs": [], **kw}
+    got = words.rank([c("rule", 1.0, rule=True), c("strong", 1.8), c("tight", 1.1), c("asked", 1.0, kind="match"), c("broken", 0.6, status="fail")][::order])
+    assert [x["name"] for x in got] == ["broken", "tight", "strong", "rule", "asked"]
+    assert [x["group"] for x in got] == ["limit", "limit", "limit", "rule", "asked"]

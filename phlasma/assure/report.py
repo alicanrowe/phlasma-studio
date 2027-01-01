@@ -181,7 +181,8 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     asked = asked or ""
     asked = re.sub(r"(?<=\d) (?=(?:[a-zA-Z]{1,3}|hours?|kilos?)\b)", "\u00a0", asked)          # a number keeps its unit on the same line
     rows, skipped = (list(rows), []) if rows else _rows(rec, run)
-    rows.sort(key=lambda c: (c["status"] != "fail", _room(c)))
+    if not all("group" in c for c in rows):          # the window's rows come in its own order (app/words.py rank), which this page keeps
+        rows.sort(key=lambda c: (c["status"] != "fail", _room(c)))
     done, open_ = [c for c in rows if c["status"] != "open"], [c for c in rows if c["status"] == "open"]
     bad = [c for c in done if c["status"] == "fail"]
     verdict = ("No check has been run." if not done else f"All {len(done)} checks pass." if not bad and len(done) > 1 else "The check passes." if not bad else f"{_s(len(bad), 'check')} of {len(done)} {'fails' if len(bad) == 1 else 'fail'}: {'; '.join(c['name'] for c in bad)}.")
@@ -235,7 +236,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
 <p class="mid">Everything here is calculated. Nothing has been built, tested or measured{'' if not open_ else f', and {_s(len(open_), "question")} {"is" if len(open_) == 1 else "are"} still open'}.</p>
 {f'<div class="shot{" both" if lines else ""}"><img alt="{_e(title)}" src="{picture}"></div>' if picture else ''}{f'<div class="lines{" only" if not picture else ""}">{lines}</div>' if lines else ''}
 {f'<div class="fig"><img alt="The design, seen from outside" src="{image}">{"".join(marks)}</div>' if image else ''}
-<h2>{_s(len(done), 'check')}</h2><p class="mid">{"The tightest comes first. " if len(done) > 1 else ""}The line on each bar is the limit. A bar that reaches past it passes, and longer is safer.</p><ol>{''.join(items)}</ol>
+<h2>{_s(len(done), 'check')}</h2><p class="mid">{"Strength and function come first, the tightest of them at the top, then rules of thumb. " if any(c.get("group") == "rule" for c in done) else "The tightest comes first. " if len(done) > 1 else ""}The line on each bar is the limit. A bar that reaches past it passes, and longer is safer.</p><ol>{''.join(items)}</ol>
 {f'<p class="small">Not counted, because this design has nothing for them to look at: {_e("; ".join(skipped))}.</p>' if skipped else ''}
 {'<h2>Still open</h2><ul>' + ''.join(f'<li><h3>{_e(c["name"])}</h3><p class="mid">{_e((reqs[c["id"]].get("result") or {}).get("why") or c.get("question") or "Calculation alone cannot settle this.")}</p>{"".join(f"<p class=mid>{_e(x)}</p>" for x in _given(reqs[c["id"]]))}</li>' for c in open_) + '</ul>' if open_ else ''}
 <h2>The working and its sources</h2><ol class="work">{working}</ol>

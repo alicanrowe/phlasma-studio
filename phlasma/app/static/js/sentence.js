@@ -2,7 +2,7 @@
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { api } from './api.js';
 import { h, say } from './dom.js';
-import { exact, inches, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
+import { before, exact, inches, measure, num, scaleOf, shown, shownUnit, sized, stepOf, unit, withUnit } from './format.js';
 import { compose, choiceLabel, feel, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
@@ -12,19 +12,20 @@ let uid = 0;
 
 /** what a typed entry comes to: {v} when it can be used, else {msg}. `more` is a number that is only too small so far, and `reads` says what a sum or another unit came to */
 export function judge(i, text) {
-  const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = exact(shown(i, i.default ?? i.value ?? i.min)), range = `${i.label} can be ${num(shown(i, i.min))} to ${withUnit(shown(i, i.max), u)}.`;
+  const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = exact(shown(i, i.value ?? i.default ?? i.min)), range = `${i.label} can be ${num(shown(i, i.min))} to ${withUnit(shown(i, i.max), u)}.`;
   if (m.empty) return { empty: true, msg: `Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.` };
   if (m.bad) return { msg: `I can’t read “${String(text).trim()}” as ${i.label.toLowerCase()}. Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.`, more: /[+\-*/(,.]$|\d [a-z]+$|\d\s*[a-z]$/i.test(String(text).trim()) };
   if (i.free && !(m.value > 0)) return { msg: 'It has to be more than zero.', more: m.value === 0 };
   const came = m.plain ? '' : `${String(text).trim()} is ${withUnit(shown(i, m.value), u)}.`;
   if (m.value < i.min || m.value > i.max) return { msg: `${came ? `${came} ` : ''}${range}`, more: m.value < i.min && m.value >= 0 };
-  return { v: m.value, reads: came };
+  return { v: m.value, reads: came, as: m.as };
 }
 
 export class Sentence {
   /** onDraft(key, value) while a number is moving, onCommit() when the person asks for it to be solved */
   constructor({ onDraft, onCommit, onRelease, onHeld, onPeek, perch, small = false, auto = true }) {
-    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, onPeek, perch, auto, small, boxes: new Map(), drafts: {}, wrong: {} }); // wrong: {key: {text, msg}}, entries that can't be used, kept as they were typed
+    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, onPeek, perch, auto, small, boxes: new Map(), drafts: {}, units: {}, wrong: {} }); // units: {key: unit}, what was typed since the last solve: a size stays in the unit it was typed in
+    // wrong: {key: {text, msg}}, entries that can't be used, kept as they were typed
     this.main = h(small ? 'p' : 'h1', { class: 'say-main' });
     this.tail = h('p', { class: 'say-tail' });
     this.note = h('p', { class: 'say-note' });
@@ -37,14 +38,14 @@ export class Sentence {
   /** model: {verb, title, inputs, held: [{key, label, value, unit, draft?}], was: {key: value}, lit: Set, blame, busy} */
   render(model) {
     const sig = JSON.stringify([model.verb, model.inputs.map((i) => i.key), (model.held || []).map((x) => x.key)]);
-    this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, i]));
+    this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, this.units[i.key] ? { ...i, show_unit: this.units[i.key] } : i]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
-    for (const el of this.el.querySelectorAll('.feel')) el.textContent = feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value);
+    for (const el of this.el.querySelectorAll('.feel')) el.textContent = feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
     const assumed = model.inputs.some((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
-      ...(held.length ? [h('span', { class: 'held' }, 'You fixed ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the fixed ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Unfix the ${x.label.toLowerCase()}`, text: 'unfix' }), ')']), '.')] : []),
+      ...(held.length ? [h('span', { class: 'held' }, 'You fixed ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the fixed ${x.label.toLowerCase()}`, text: sized(x) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Unfix the ${x.label.toLowerCase()}`, text: 'unfix' }), ')']), '.')] : []),
       ...(assumed ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), 'assumed, not asked for')] : []));
   }
 
@@ -53,7 +54,7 @@ export class Sentence {
     this.boxes.clear();
     // a quantity keeps the punctuation that follows it, so a comma never starts a line
     const lay = (toks) => toks.flatMap((t, n) => {
-      if (t.feel) return h('span', { class: 'feel', data: { feel: t.feel } });
+      if (t.feel) return [h('span', { class: 'feel', data: { feel: t.feel } }), n === toks.length - 1 ? '.' : ''];
       if (t.key) { const p = /^[,.]/.exec(toks[n + 1]?.text || ''); return this.token(this.by.get(t.key), p?.[0] || (n === toks.length - 1 ? '.' : '')); }
       return (toks[n - 1]?.key ? t.text.replace(/^[,.]/, '') : t.text) + (n === toks.length - 1 ? '.' : '');
     });
@@ -96,14 +97,14 @@ export class Sentence {
     b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
-    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : said(i, was)) : '';
+    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : before(i, was)) : '';
   }
 
   wire(k, b) {
     const el = b.input, i = () => this.by.get(k);
     let drag = null;
     const step = (n) => {
-      const d = i(), v = this.drafts[k] ?? d.value ?? d.default, st = d.step || 1;
+      const d = i(), v = this.drafts[k] ?? d.value ?? d.default, st = stepOf(d);
       b.typing = false; this.open(k); this.draft(k, Math.min(d.max, Math.max(d.min, snap(v + n * st, st))));
     };
     el.addEventListener('keydown', (e) => {
@@ -113,7 +114,7 @@ export class Sentence {
     });
     el.addEventListener('input', () => {
       this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; const j = judge(i(), el.value); delete this.wrong[k];
-      if (j.msg) { this.stand(k); this.bad(k, b, j.more || j.empty ? '' : j.msg); b.half = true; } else { b.half = false; this.bad(k, b, ''); this.draft(k, j.v); } this.reads(j.reads || ''); this.syncPeek();
+      if (j.msg) { this.stand(k); this.bad(k, b, j.more || j.empty ? '' : j.msg); b.half = true; } else { b.half = false; this.bad(k, b, ''); this.draft(k, j.v, j.as); } this.reads(j.reads || ''); this.syncPeek();
     });
     el.addEventListener('focus', () => { if (this.wrong[k]) { b.typing = true; this.bad(k, b, this.wrong[k].msg); } });
     el.addEventListener('blur', () => { if (b.typing) this.read(k, b, true); });
@@ -124,7 +125,7 @@ export class Sentence {
       const dx = e.clientX - drag.x, d = i();
       if (!drag.on) { if (Math.abs(dx) < 5) return; drag.on = true; document.documentElement.classList.add('dragging'); b.typing = false; }
       e.preventDefault(); getSelection()?.removeAllRanges();
-      const st = d.step || 1, span = (d.max - d.min) / 900, per = e.shiftKey ? st / 6 : Math.max(st / 4, span * 0.5);
+      const st = stepOf(d), span = (d.max - d.min) / 900, per = e.shiftKey ? st / 6 : Math.max(st / 4, span * 0.5);
       this.draft(k, Math.min(d.max, Math.max(d.min, snap(drag.v + dx * per, st))));
     });
     addEventListener('pointerup', () => {
@@ -141,7 +142,7 @@ export class Sentence {
     if (j.msg && !(leaving && j.empty)) { this.reject(k, b.input.value, j.msg); if (!j.v && !j.empty) this.ask(k, b.input.value); return false; }
     b.typing = b.half = false; this.bad(k, b, '');
     if (j.msg) { this.drop(k); return false; }
-    this.draft(k, j.v); return true;
+    this.draft(k, j.v, j.as); return true;
   }
   reject(k, text, msg) { const b = this.boxes.get(k); if (!b) return; this.wrong[k] = { text, msg }; delete this.drafts[k]; b.half = true; b.input.value = b.fit.dataset.v = text; this.bad(k, b, msg); this.paint(k, b); this.syncPeek(); this.onDraft?.(k); }
   /** the server reads more ways of writing a number than the page does; when it can, its reading stands in for the refusal */
@@ -157,18 +158,20 @@ export class Sentence {
     b.input.setAttribute('aria-invalid', msg ? 'true' : 'false'); b.el.classList.toggle('bad', !!msg);
     if (this.peekAt === k && this.err) { this.err.textContent = msg; if (msg) say(msg); }
   }
-  draft(k, v) {
-    const d = this.by.get(k); if (!d) return; const had = this.wrong[k]; delete this.wrong[k]; { const b = this.boxes.get(k); if (b && !b.typing) { b.half = false; if (had) this.bad(k, b, ''); } }
+  draft(k, v, as) {
+    let d = this.by.get(k); if (!d) return; if (as && as !== (shownUnit(d) || d.unit)) { this.units[k] = as; d = { ...d, show_unit: as }; this.by.set(k, d); } const had = this.wrong[k]; delete this.wrong[k]; { const b = this.boxes.get(k); if (b && !b.typing) { b.half = false; if (had) this.bad(k, b, ''); } }
     if (v === d.value && !(k in this.drafts) && !had) return;
     if (v === d.value) delete this.drafts[k]; else this.drafts[k] = v;
     const b = this.boxes.get(k); if (b) this.paint(k, b); this.syncPeek(); this.onDraft?.(k, v);
   }
+  /** back in the unit it had */
+  own(k) { if (k in this.units) { delete this.units[k]; const i = this.model?.inputs.find((x) => x.key === k); if (i) this.by.set(k, i); } }
   /** put one number back */
-  drop(k) { const b = this.boxes.get(k), had = k in this.drafts || k in this.wrong; delete this.wrong[k]; if (b) { b.typing = b.half = false; this.bad(k, b, ''); } delete this.drafts[k]; if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
+  drop(k) { const b = this.boxes.get(k), had = k in this.drafts || k in this.wrong; delete this.wrong[k]; if (b) { b.typing = b.half = false; this.bad(k, b, ''); } delete this.drafts[k]; this.own(k); if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
   /** put them all back */
-  discard() { const had = [...Object.keys(this.drafts), ...Object.keys(this.wrong)]; this.drafts = {}; this.wrong = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
+  discard() { const had = [...Object.keys(this.drafts), ...Object.keys(this.wrong)]; this.drafts = {}; this.wrong = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.own(k); this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
   commit() { this.close(); if (this.auto && this.el.contains(document.activeElement)) document.activeElement.blur(); this.onCommit?.(); }
-  settle() { this.drafts = {}; this.wrong = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.bad(k, b, ''); } this.close(); }
+  settle() { this.drafts = {}; this.wrong = {}; this.units = {}; for (const [k, b] of this.boxes) { b.typing = b.half = false; this.bad(k, b, ''); } this.close(); }
 
   focus(k) { const b = this.boxes.get(k); if (b) { b.input.focus({ preventScroll: false }); b.input.select?.(); } }
 
@@ -182,8 +185,8 @@ export class Sentence {
     const kids = [h('p', { class: 'peek-name', text: i.label }), what ? h('p', { class: 'peek-what', text: what }) : null, h('p', { class: 'peek-why', text: why }), this.read_].filter(Boolean);
     this.slide = null;
     if (i.type !== 'choice') {
-      this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, 'aria-label': `${i.label} slider` });
-      this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), i.step || 1)); });
+      this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: scaleOf(i) === 1 ? i.step || 1 : 'any', 'aria-label': `${i.label} slider` });
+      this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), stepOf(this.by.get(k)))); });
       kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), shownUnit(i)) })));
     }
     kids.push(this.err);
