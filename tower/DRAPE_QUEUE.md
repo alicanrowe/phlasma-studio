@@ -65,7 +65,7 @@ The daemon records every code except 0 as `failed`, so read `rc`, or the summary
    `test_recorded_step_matches_on_cuda` must pass, not skip. It needs pytest and trimesh in that Python.
 
 Then queue one job with the variants `{"graph_on": {"graph": true}, "graph_off": {"graph": false}}` and `"parallel": 1`, and compare
-`ms_per_iteration`. If recording misbehaves, `"graph": false` in `set` gives the old launches.
+`ms_per_iteration`. Recording is off unless `"graph": true` is set, until that test has passed on the GPU.
 
 ## Guessed, check before installing
 The entry follows `tower-results/tower_queue/` on branch `claude/project-thread-sigd1p` of render-farm (daemon and allow-list as of

@@ -290,7 +290,7 @@ class Cloth:
         graph: record the iterations of step() once and replay them (Warp graph capture) instead of launching every kernel
         from Python. None = on CUDA only; False = never; True also records on the CPU (used by the tests)."""
         self.dev = wp.get_device(device)
-        self.graph = self.dev.is_cuda if graph is None else bool(graph)
+        self.graph = bool(graph)  # opt-in until tests/test_cloth_graph.py has passed on a GPU
         self._graphs, self._graph_key, self._seam_scale = {}, None, None
         self.log = log
         n = len(X)
