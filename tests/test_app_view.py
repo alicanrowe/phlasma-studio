@@ -16,7 +16,7 @@ from phlasma.app import anchors, assembly, catalog, checks as CK, parse, preview
 from phlasma.core.jobs import BadJob  # noqa: E402
 
 CAT = catalog.CATALOG
-EXTRA = {"clamp": {"a_mm": [23.5, 23.5], "t_mm": [12.5, 12.5]}}          # both sizes pinned: no search, and a test that pins are honoured
+EXTRA = {"clamp": {"a_mm": [29.5, 29.5], "t_mm": [14.0, 14.0]}}          # both sizes pinned: no search, and a test that pins are honoured
 
 
 def base(verb):

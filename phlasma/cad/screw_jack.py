@@ -52,12 +52,16 @@ def nut_solid(d, P):
     return s - [Pos(k["circle"] / 2 * math.cos(i * math.pi / 3), k["circle"] / 2 * math.sin(i * math.pi / 3), k["length"] / 2) * Cylinder(k["hole"] / 2, 3 * k["flange_t"]) for i in range(6)]
 
 
-def _deliver(s, req, mat, out, log):
+def rod_solid(d, P, long):
     from build123d import Cylinder, chamfer
+    rod = Cylinder(d / 2, long)
+    return chamfer(rod.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE"), P / 2)
+
+
+def _deliver(s, req, mat, out, log):
     d, P, k, S = s["geometry"]["d"], s["geometry"]["P"], nut_size(s["geometry"]["d"]), DL.size
     L, h = s["screw_length_mm"], k["length"] / 2
-    rod = Cylinder(d / 2, L)
-    rod = chamfer(rod.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE"), P / 2)
+    rod = rod_solid(d, P, L)
     files = {}
     for nm, solid, title, m, info, dims in (
             ("screw", rod, "Jack screw", mat, f"Trapezoidal thread {s['screw']} over the full length.", [S("Length", L, (d / 2, 0, -L / 2), (d / 2, 0, L / 2), "right"), S("Thread", d, (-d / 2, 0, L / 2), (d / 2, 0, L / 2), "diameter")]),

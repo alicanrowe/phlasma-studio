@@ -270,12 +270,11 @@ def behind(solid):
 
 
 def screw_jack(job, s, man, get):
-    from build123d import Cylinder
     from ..cad import screw_jack as SJ
     from ..cad.materials import MOTORS
     d, P, L = float(s["geometry"]["d"]), float(s["geometry"]["P"]), float(job["stroke_mm"])
     long, low = SJ.rod_length(d, L), SJ.END + SJ.nut_size(d)["length"] / 2
-    screw, f1 = get("screw", lambda: Cylinder(d / 2, long))                          # drawn standing on the motor's face, with its thread
+    screw, f1 = get("screw", lambda: SJ.rod_solid(d, P, long))                          # drawn standing on the motor's face, with its thread
     nut, f2 = get("nut", lambda: SJ.nut_solid(d, P))
     parts = [part("screw", f"{s['screw']} screw", H.thread(d, P, long, "trap"), job.get("screw_material", "1018_cold_drawn"), None, f1, volume_mm3=float(screw.volume), finish="turned", thread={"d": d, "pitch": P, "length": long}),
              part("nut", "Nut", nut, job.get("nut", "bronze"), at(z=low), f2, finish="bronze", grain=[0, 0, 1])]
