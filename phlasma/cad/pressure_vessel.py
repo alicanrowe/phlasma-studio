@@ -79,6 +79,7 @@ def pressure_vessel(job, out, log, **opts):
     if not bolted:
         raise BadJob("pressure_vessel: no bolt count that fits the bolt circle (3 diameters apart, at most 32) passes the bolted-joint rows; use a larger bolt or torque")
     spec = bolted[0]
+    log("picked", wall_mm=t, cap_mm=tc, bolts=int(spec["name"].split("x")[-1]))
     man = {"name": req.get("name", "pressure_vessel"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {
                "bolted": bolted,
