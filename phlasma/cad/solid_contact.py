@@ -43,6 +43,10 @@ judged. The second mesh is made finer everywhere, at curved faces, and where the
 (pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
 its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
 
+Even a settled peak is known to come out low (docs/benchmarks/solid_contact.md), so every peak is also raised by an error band before it meets its
+limit: 20 % for von Mises and 5 % for pressure, or 4 x and 2 x for a peak at the edge of a contact that the mesh does not resolve. When only that
+band, or an unsettled peak, stands in the way, up to two more meshes are solved, finer at the peaks alone (bands 5 % and 2.5 x for von Mises).
+
 Besides the requirements the check refuses what this small-sliding, small-strain method cannot answer: surfaces that slide more than 5 % of the
 contact patch, bodies that end up inside each other away from any declared contact, strain above 5 % or rotation above 0.1 rad, and a second
 mesh that is not really finer. A limit is judged on the finer value moved to the unsafe side by the change between the two meshes.
@@ -56,6 +60,7 @@ Spec (mm, N, MPa), selectors / fixes / loads / materials as in solid_fea:
       "slave": "a"|"b" (default: the smaller face, then the finer mesh), "surface_a"/"surface_b": {"sphere"|"cylinder": ...},
       "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu (at most 1.5), "may_stay_open": true if never touching is fine,
       "max_pressure_mpa", "must_stay_closed": minimum closed fraction of the WHOLE face select_a}],
+  "stress_error_band" (0.2), "pressure_error_band" (0.05): known error of the peaks, may only be raised,
   "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction)}"""
 import json
 import math
@@ -85,6 +90,22 @@ HOT_SHARE = 0.5          # MY CHOICE: the densest elements that hold this share 
 HOT_PEAK = 0.9           # MY CHOICE: and so are elements whose von Mises stress reaches this fraction of the body's peak
 PEAK_MARGIN = 2.0        # a local peak whose value moved by this many times its mesh change still clears its limit need not settle (coordinator's rule, round 4)
 FAR_MARGIN = 10.0        # MY CHOICE: by this many times when the change is above solid_common.MAX_MESH_CHANGE, where neither mesh tells the value
+# Known error of a judged peak (already moved by the mesh change), measured 1 Jan 2027 on parts with a known answer, several starting sizes each, default
+# settings; table in docs/benchmarks/solid_contact.md. Limits are checked against the judged peak x (1 + band). A spec may widen a band, never narrow it.
+STRESS_BAND = 0.20       # von Mises, two meshes: worst 13.9 % low (0.4 mm web, both meshes at 140 MPa, true 162.5), true / judged 1.16, + 4 points allowance
+STRESS_BAND_LOCAL = 0.05  # the same after a local mesh: worst 0.8 % low (small hole); the rest is allowance, the references are good to about 2 %
+PRESSURE_BAND = 0.05     # peak pressure inside a patch: never low after the mesh change (Hertz ball and roller, Lame: 0 to +45 %); all allowance
+EDGE_STRESS_BAND = 3.0   # von Mises beside a contact whose elements disagree: worst 73.5 % low (NAFEMS punch edge, CAD wedge), true / judged 3.8; x 4 used
+EDGE_STRESS_BAND_LOCAL = 1.5  # the same after local meshes: worst 56.7 % low (same edge), true / judged 2.3; x 2.5 used
+EDGE_PRESSURE_BAND = 1.0  # pressure that falls to nothing within one facet of its peak: worst 42.6 % low (same edge), true / judged 1.74; x 2 used
+ROUGH_STRESS = 0.10      # MY CHOICE: "elements disagree" = largest single-element stress above the averaged peak by this; the bad edge runs had 0.16 or more
+ROUGH_PRESSURE = 0.55    # MY CHOICE: "falls to nothing" = neighbours of the peak node carry this much less on average; bad edge runs 0.59-1, Hertz up to 0.53
+NEAR_CONTACT = 3.0       # MY CHOICE: "beside a contact" = within this many element sizes of a loaded point
+LOCAL_MESHES = 2         # MY CHOICE: when only a peak inside its band stands in the way, up to this many more meshes, finer at the peaks alone,
+LOCAL_CUT = 3.0          # MY CHOICE: with elements this many times smaller there,
+LOCAL_SHARE = 0.6        # MY CHOICE: "there" = stress or pressure above this fraction of its peak,
+LOCAL_MIN = 1.5          # MY CHOICE: counted only if the elements there came out at least this many times smaller,
+LOCAL_MAX_DOFS = 100000  # MY CHOICE: and given up above this many dofs in all
 MAX_FRICTION = 1.5       # above it the number is a percentage or a slip of the decimal point
 CURVATURE_SAFETY = 2.0   # Netgen's default; divided by the size scale, so the second mesh is finer at curved faces as well
 MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
@@ -1178,6 +1199,35 @@ class ContactModel:
         k = np.nonzero(pick)[0]
         return b.mesh.p[:, b.mesh.t[:, k]].mean(axis=1).T, (6 * math.sqrt(2) * vol[k]) ** (1 / 3)  # edge of a regular tet of that volume
 
+    def peaks(self, b):
+        """(centroids, sizes) of the elements that carry the peaks of stress and pressure of this body."""
+        vm, vc, t = b.von_mises(b.nodal_stress()), b.von_mises(b._corner), b.mesh.t
+        pick = (vm[t].max(axis=0) >= LOCAL_SHARE * vm.max()) | (vc.max(axis=1) >= LOCAL_SHARE * vc.max())
+        for p in self.pairs:
+            n = p.nodes[p.nodal_p >= LOCAL_SHARE * p.nodal_p.max()]
+            if b is p.S and p.nodal_p.max() > 0 and len(n) < 0.5 * len(p.nodes):  # an even pressure has no peak
+                pick |= np.isin(t, n).any(axis=0)
+        vol = b.basis.dx.sum(axis=1)
+        k = np.nonzero(pick)[0] if vol[pick].sum() < 0.5 * vol.sum() else np.zeros(0, dtype=int)  # an even stress has none either
+        return b.mesh.p[:, t[:, k]].mean(axis=1).T, (6 * math.sqrt(2) * vol[k]) ** (1 / 3)
+
+    def rough(self, b):
+        """(how far the largest stress in a single element lies above the averaged peak, is that peak beside a loaded contact)."""
+        vm, vc = b.von_mises(b.nodal_stress()), b.von_mises(b._corner)  # (nodes), (elements, 4 corners)
+        peak = float(vm.max())
+        if not peak > 0:
+            return 0.0, False
+        near = False
+        vol = b.basis.dx.sum(axis=1)
+        e, c = np.unravel_index(int(vc.argmax()), vc.shape)
+        for v in (int(vm.argmax()), int(b.mesh.t[c, e])):
+            h = (6 * math.sqrt(2) * vol[(b.mesh.t == v).any(axis=0)].max()) ** (1 / 3)
+            for p in self.pairs:
+                on = p.q_p > 0
+                if b in (p.S, p.M) and on.any():
+                    near |= bool(np.linalg.norm(p.qx[on] - b.mesh.p[:, v], axis=1).min() <= NEAR_CONTACT * h)
+        return float(vc.max() / peak - 1), near
+
     def _closed_twice(self):
         """a facet loaded by two contacts at the same spot shares one force between them and halves the pressure of each."""
         tot = {}
@@ -1261,12 +1311,17 @@ class ContactModel:
     def pair_result(self, p):
         k = int(np.argmax(p.nodal_p)) if len(p.nodal_p) else 0
         act = p.act
+        fac = p.S.mesh.facets[:, p.sel[p.S.name]]
+        field = np.zeros(p.S.mesh.p.shape[1])
+        field[p.nodes] = p.nodal_p
+        beside = np.setdiff1d(fac[:, (fac == p.nodes[k]).any(axis=0)], [p.nodes[k]])
+        drop = float(1 - field[beside].mean() / field[p.nodes[k]]) if field[p.nodes[k]] > 0 else 0.0
         out = {"name": p.name, "slave_body": p.S.name, "master_body": p.M.name if p.M is not None else "rigid",
                "slave_nodes": int(len(p.nodes)), "closed_nodes": int(act.sum()), "segments": int(len(p.qw) // p.npt),
                "facing_area_mm2": float(p.w.sum()), "closed_area_mm2": float(p.w[act].sum()),
                "closed_fraction": float(min(p.w[act].sum() / p.area_a, 1.0)), "closed_fraction_of": p.first, "selected_area_mm2": p.area_a,
                "facet_mm": {b: float(np.average(h, weights=p.qw * (p.q_p > 0) if (p.q_p > 0).any() else p.qw)) for b, h in p.size.items()},
-               "peak_pressure_mpa": float(p.nodal_p.max()), "peak_pressure_at": p.S.mesh.p[:, p.nodes[k]].tolist(),
+               "peak_pressure_mpa": float(p.nodal_p.max()), "peak_pressure_at": p.S.mesh.p[:, p.nodes[k]].tolist(), "pressure_drop_beside_peak": drop,
                "force_on_slave_n": p.force.tolist(), "normal_force_n": float(np.sum(p.qw * p.q_p)),
                "max_penetration_mm": float(max(-p.q_gap.min(), 0.0)), "initial_gap_min_mm": float(p.qg.min()), "friction": p.mu}
         return out
@@ -1274,7 +1329,7 @@ class ContactModel:
 
 # ---------------------------------------------------------------- spec -> model
 SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
-             "load_steps", "_dir"}
+             "stress_error_band", "pressure_error_band", "load_steps", "_dir"}
 BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "bonded", "fixes", "loads"}
 PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
              "max_pressure_mpa", "must_stay_closed"}
@@ -1366,6 +1421,8 @@ def _strict(spec):
     _num(spec, "refine_factor", "spec", lo=MIN_REFINE)
     _num(spec, "max_mesh_change", "spec", above=0, hi=CM.MAX_MESH_CHANGE)
     _num(spec, "load_steps", "spec", lo=1)
+    _num(spec, "stress_error_band", "spec", lo=STRESS_BAND, hi=10)
+    _num(spec, "pressure_error_band", "spec", lo=PRESSURE_BAND, hi=10)
     if not isinstance(spec.get("bodies"), dict) or not spec["bodies"]:
         raise ValueError("spec needs bodies: {id: {geometry, maxh_mm, ...}}")
     for bn, b in spec["bodies"].items():
@@ -1523,7 +1580,7 @@ def _normalise(spec):
     return spec
 
 
-def _build(spec, base, scale=1.0, hot=None):
+def _build(spec, base, scale=1.0, hot=None, most=math.inf):
     """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
     elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
     spec = _normalise(spec)
@@ -1568,6 +1625,8 @@ def _build(spec, base, scale=1.0, hot=None):
                 if b.basis.N >= MIN_DOF_RATIO * b1.basis.N and all(len(b.facets(q)) >= 1.2 * len(b1.facets(q)) for q in faces):
                     break
         b = bodies[bn] = Body(bn, mesh, E, nu, sy)
+        if sum(x.basis.N for x in bodies.values()) > most:
+            raise ValueError(f"more than {most} dofs")
         for fx in d.get("fixes") or ():
             fx = dict(fx)
             b.fix(fx.pop("select"), **fx)
@@ -1596,9 +1655,9 @@ def _build(spec, base, scale=1.0, hot=None):
     return bodies, pairs, src
 
 
-def solve_spec(spec, base=".", scale=1.0, hot=None):
+def solve_spec(spec, base=".", scale=1.0, hot=None, most=math.inf):
     """mesh, assemble and solve one contact spec; returns (ContactModel, result dict)."""
-    bodies, pairs, src = _build(spec, base, scale, hot)
+    bodies, pairs, src = _build(spec, base, scale, hot, most)
     cm = ContactModel(bodies, pairs)
     cm.check_held()
     cm.solve(spec.get("load_steps"))
@@ -1615,6 +1674,7 @@ def solve_spec(spec, base=".", scale=1.0, hot=None):
              "max_von_mises_mpa": float(vm[k]), "max_von_mises_at": b.mesh.p[:, k].tolist(),
              "max_von_mises_unaveraged_mpa": float(b.von_mises(b._corner).max()), "max_displacement_mm": float(U.max())}
         d["max_strain"], d["max_rotation_rad"] = cm.strain(b)
+        d["stress_roughness"], d["peak_beside_contact"] = cm.rough(b)
         if b.sy:
             d["yield_mpa"] = b.sy
             d["factor_of_safety_yield"] = float(b.sy / vm[k]) if vm[k] > 0 else math.inf
@@ -1667,13 +1727,50 @@ def _judge(spec, base, need_requirement=True):
             raise ValueError(f"body {fixed[0]!r}: a fixed mesh cannot be refined, so it cannot be checked; give geometry or a function of the size scale")
         fac = float(spec.get("refine_factor", REFINE_FACTOR))
         want_fos = spec.get("min_factor_of_safety")
+        hot = lambda cm: {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()}  # noqa: E731
         cm, r1 = solve_spec(spec, base, 1.0)
-        cm, r2 = solve_spec(spec, base, 1.0 / fac, {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()})
+        cm, r2 = solve_spec(spec, base, 1.0 / fac, hot(cm))
         if want_fos is not None and not all("yield_mpa" in b for b in r2["bodies"].values()):
             raise ValueError("min_factor_of_safety needs a yield strength (material or yield_mpa) on every body")
     except (ValueError, KeyError, TypeError) as e:
         raise BadJob(f"solid_contact: {e}")
-    name = spec.get("name", "contact")
+    res, retry = _rows(spec, fac, cm, r1, r2)
+    why, meshes = "", 2
+    while retry and all(r["pass"] or i in retry for i, r in enumerate(res["rows"])) and meshes < 2 + LOCAL_MESHES:
+        try:  # only a peak inside its error band, or one that has not settled, stands in the way: finer elements at the peaks alone cost little
+            at = {bn: cm.peaks(b) for bn, b in cm.bodies.items()}
+            if not any(len(h) for _, h in at.values()):
+                raise ValueError("the stress is even, so there is no peak to refine")
+            cm3, r3 = solve_spec(spec, base, 1.0 / fac, {bn: (c, h / LOCAL_CUT * fac, None) for bn, (c, h) in at.items()}, LOCAL_MAX_DOFS)
+            cut = min(_shrunk(cm3.bodies[bn], *at[bn]) for bn in at if len(at[bn][1]))
+            if cut < LOCAL_MIN:
+                raise ValueError(f"its elements at the peaks are only {cut:.2f}x smaller")
+        except (ValueError, CM.SolidError) as e:
+            why += f" A further mesh, finer at the peaks, was tried and given up: {e}."
+            break
+        meshes += 1
+        cm, (res, retry) = cm3, _rows(spec, fac, cm3, r2, r3, cut)
+        r2, why = r3, f" Judged on mesh {meshes}, made {cut:.2g}x finer at the peaks because mesh {meshes - 1} left a peak inside its error band or unsettled."
+    for r in res["rows"]:
+        if "error band" in r["text"]:
+            r["text"] += why
+    res["result"].update(first=r1, meshes=meshes)
+    return res, cm
+
+
+def _shrunk(b, c, h):
+    """how many times smaller the elements of body b are around the points c, where they had the sizes h."""
+    from scipy.spatial import cKDTree
+    size = (6 * math.sqrt(2) * b.basis.dx.sum(axis=1)) ** (1 / 3)
+    near = cKDTree(b.mesh.p[:, b.mesh.t].mean(axis=1).T).query(c)[1]
+    return float(np.mean(h / size[near]))
+
+
+def _rows(spec, fac, cm, r1, r2, cut=None):
+    """judge the mesh of r2 against the one of r1; cut = how much finer it is at the peaks, when it is finer only there. Returns (the check's result,
+    numbers of the rows that fail only because of the error band or because a peak has not settled)."""
+    band, edge_band = (STRESS_BAND, EDGE_STRESS_BAND) if cut is None else (STRESS_BAND_LOCAL, EDGE_STRESS_BAND_LOCAL)
+    name, want_fos, inside = spec.get("name", "contact"), spec.get("min_factor_of_safety"), []
     how = "P2 tets, segment-to-segment mortar contact with linear pressure, primal-dual active set"
     asm = ("linear elastic, small displacement, small sliding, " + ("Coulomb friction" if any(p.mu > 0 for p in cm.pairs) else "no friction")
            + "; " + LABEL + ("; " + "; ".join(r2["material_source"]) if r2["material_source"] else ""))
@@ -1715,10 +1812,18 @@ def _judge(spec, base, need_requirement=True):
                 MAX_SLIDE * ln, "<=", "mm")
         if s.get("max_pressure_mpa") is not None:
             raw, lim = c["peak_pressure_mpa"], float(s["max_pressure_mpa"])
-            v = _unsafe(c1["peak_pressure_mpa"], raw, 1)
-            row(f"{nm}: peak contact pressure {v:.4g} MPa ({raw:.4g} on the finer mesh, raised by the mesh change) must be at most {lim:g} MPa.",
+            edge = c["pressure_drop_beside_peak"] > ROUGH_PRESSURE
+            m = 1 + max(EDGE_PRESSURE_BAND if edge else PRESSURE_BAND, float(spec.get("pressure_error_band", 0)))
+            u = _unsafe(c1["peak_pressure_mpa"], raw, 1)
+            v = u * m
+            if solved and _fin(v) and u <= lim < v:
+                inside.append(len(rows))
+            row(f"{nm}: peak contact pressure {v:.4g} MPa ({raw:.4g} on the finer mesh, raised by the mesh change to {u:.4g} and by the known error band x {m:.3g}"
+                + (", for a peak at the edge of the contact that the mesh does not resolve" if edge else "") + f") must be at most {lim:g} MPa."
+                + (f" INSIDE the known error band: {u:.4g} MPa clears the limit, but it is not proven. What would clear it: {'smaller elements (refine_at) at the edge of the contact, or ' if edge else 'a finer mesh, or '}"
+                   f"a peak of at most {lim / m:.4g} MPa before the band." if inside[-1:] == [len(rows)] else ""),
                 "Is the surface pressure where the parts touch low enough?", solved and _fin(v) and v <= lim, v, lim, "<=", "MPa")
-            track.append((f"{p.name} peak pressure", c1["peak_pressure_mpa"], raw, far(c1["peak_pressure_mpa"], raw, lambda q: q <= lim)))
+            track.append((f"{p.name} peak pressure", c1["peak_pressure_mpa"], raw, far(c1["peak_pressure_mpa"], raw, lambda q, m=m, lim=lim: q * m <= lim)))
         if s.get("must_stay_closed") is not None:
             raw, lim = c["closed_fraction"], float(s["must_stay_closed"])
             v = _unsafe(c1["closed_fraction"], raw, -1)
@@ -1745,17 +1850,25 @@ def _judge(spec, base, need_requirement=True):
     if known:  # asked for or not: a part that yields is not the elastic part solved here
         lim = float(want_fos or 1.0)
         stress = {b: (r1["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["yield_mpa"]) for b in known}
-        fos = {b: y / _unsafe(a, f, 1) if _unsafe(a, f, 1) > 0 else (math.inf if f == 0 else math.nan) for b, (a, f, y) in stress.items()}
+        edge = {b: r2["bodies"][b]["peak_beside_contact"] and r2["bodies"][b]["stress_roughness"] > ROUGH_STRESS for b in known}
+        mul = {b: 1 + max(edge_band if edge[b] else band, float(spec.get("stress_error_band", 0))) for b in known}
+        plain = {b: y / _unsafe(a, f, 1) if _unsafe(a, f, 1) > 0 else (math.inf if f == 0 else math.nan) for b, (a, f, y) in stress.items()}
+        fos = {b: x / mul[b] for b, x in plain.items()}
         worst = min(fos, key=lambda b: -math.inf if math.isnan(fos[b]) else fos[b])
-        v, d = fos[worst], r2["bodies"][worst]
-        row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({d['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change; "
-            f"von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior) must be at least {lim:g}"
+        v, d, u, m = fos[worst], r2["bodies"][worst], plain[worst], mul[worst]
+        if solved and v < lim <= min(plain.values()):
+            inside.append(len(rows))
+        row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({d['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change to {u:.3g} and by the known error band / {m:.3g}"
+            + (", for a peak at the edge of a contact that the mesh does not resolve" if edge[worst] else "")
+            + f"; von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior) must be at least {lim:g}"
             + (" (not asked for, but this elastic answer does not hold in a part that yields)" if want_fos is None else "") + "."
+            + (f" INSIDE the known error band: {u:.3g} clears the limit, but it is not proven. What would clear it: {'smaller elements (refine_at) at the edge of the contact, or ' if edge[worst] else 'a finer mesh, or '}"
+               f"a factor of at least {lim * m:.3g} before the band." if inside[-1:] == [len(rows)] else "")
             + (f" Strength was NOT judged for {', '.join(map(repr, unknown))}: no yield strength given." if unknown else ""),
             "Is the material far enough from permanent denting?", solved and not math.isnan(v) and v >= lim, v, lim, ">=", "")
         for b, (a, f, y) in stress.items():
             if f >= 0.2 * stress[worst][1]:
-                track.append((f"{b} max von Mises", a, f, far(a, f, lambda q, y=y: q * lim <= y)))
+                track.append((f"{b} max von Mises", a, f, far(a, f, lambda q, y=y, m=mul[b]: q * m * lim <= y)))
     big = max(r2["bodies"], key=lambda b: r2["bodies"][b]["max_displacement_mm"])
     track.append((f"{big} max displacement", r1["bodies"][big]["max_displacement_mm"], r2["bodies"][big]["max_displacement_mm"], False))
     change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf), x) for t, a, b, x in track]
@@ -1766,8 +1879,14 @@ def _judge(spec, base, need_requirement=True):
               if spared else "") + CM.loosened(lim, MAX_MESH_CHANGE, "mesh-change")
     hint = [p.name for p in cm.pairs if p.faceted and p.act.sum() > 3 and np.std(p.nodal_p[p.act]) > 0.3 * np.mean(p.nodal_p[p.act])]
     hint = f" Contact {hint[0]!r} has curved faces and uneven pressure: give surface_a / surface_b so the gap is measured to the true surface." if hint else ""
-    row(f"{name}: refining the mesh {fac:g}x changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{hint}",
+    if solved and w[1] > lim and w[0].endswith(("peak pressure", "max von Mises")):
+        inside.append(len(rows))
+    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{hint}",
         "Is the mesh fine enough to trust these numbers?", solved and _fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
+    if cut is not None:
+        row(f"{name}: the last mesh has elements {cut:.2g}x smaller at the peaks (at least {LOCAL_MIN:g}x), or comparing the two proves nothing.",
+            "Was the last mesh really finer?", cut >= LOCAL_MIN, cut, LOCAL_MIN, ">=", "ratio")
+        return _result(name, rows, r1, r2, change), inside
     dof = {b: d["dofs"] / r1["bodies"][b]["dofs"] for b, d in r2["bodies"].items()}
     b = min(dof, key=dof.get)
     facet, fb = min(((first[c["name"]]["facet_mm"][k] / h, f"{c['name']}, {k}") for c in r2["contacts"] if c["name"] in first for k, h in c["facet_mm"].items()),
@@ -1775,8 +1894,12 @@ def _judge(spec, base, need_requirement=True):
     row(f"{name}: the second mesh has {dof[b]:.2f}x the unknowns (least in {b!r}; at least {MIN_DOF_RATIO:g}x) and contact facets {facet:.2f}x smaller (least in {fb}; "
         f"at least {MIN_FACET_RATIO:g}x), or comparing the two proves nothing.", "Was the second mesh really finer?",
         dof[b] >= MIN_DOF_RATIO and facet >= MIN_FACET_RATIO, dof[b], MIN_DOF_RATIO, ">=", "ratio")
+    return _result(name, rows, r1, r2, change), inside
+
+
+def _result(name, rows, r1, r2, change):
     return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows,
-            "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v, _ in change}}}, cm
+            "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v, _ in change}}}
 
 
 def solid_contact(job, out, log, **opts):

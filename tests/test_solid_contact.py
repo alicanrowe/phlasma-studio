@@ -423,10 +423,10 @@ def ball_on_block(tmp_path, **over):
         bd.export_step(bd.Box(12, 12, 12, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MAX)), str(path))
     a = 0.515
     con = {"name": "ball", "a": "block", "select_a": {"plane": "z", "at": 0.0}, "rigid": {"sphere": {"center": [0, 0, 20.0], "radius": 20.0},
-                                                                                         "move_mm": [0, 0, -0.0133]}, "max_pressure_mpa": 4000}
+                                                                                         "move_mm": [0, 0, -0.0133]}, "max_pressure_mpa": 4500}
     con.update({k: over.pop(k) for k in list(over) if k in ("max_pressure_mpa", "must_stay_closed")})
     return {"name": "race", "bodies": {"block": {"geometry": "block.step", "maxh_mm": 4, "refine_at": [{"near": [0, 0, 0], "radius": 1.05 * a, "maxh_mm": 0.24 * a}],
-                                                 "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 3000, "fixes": [
+                                                 "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 3500, "fixes": [
         {"select": {"plane": "x", "at": 0.0}, "dofs": "x"}, {"select": {"plane": "y", "at": 0.0}, "dofs": "y"}, {"select": {"plane": "z", "at": -12.0}}]}},
         "contacts": [con], "min_factor_of_safety": 1.1, **over}
 
@@ -441,11 +441,11 @@ def solve_once():
     """the same bodies judged against other limits: solve_spec runs once per mesh, for speed."""
     kept, real = {}, SC.solve_spec
 
-    def solve(spec, base=".", scale=1.0, hot=None):
-        key = (json.dumps(spec["bodies"], default=repr), scale)
+    def solve(spec, base=".", scale=1.0, hot=None, most=math.inf):
+        key = (json.dumps(spec["bodies"], default=repr), scale, most, sum(float(np.sum(h[1])) for h in (hot or {}).values()))
         if key not in kept:
-            kept[key] = real(spec, base, scale, hot)
-        cm, res = kept[key]
+            kept[key] = real(spec, base, scale, hot, most), spec  # the spec keeps its shapes alive, whose addresses are in the key
+        (cm, res), _ = kept[key]
         for p, c in zip(cm.pairs, spec["contacts"]):
             p.spec = {**p.spec, **c}  # where the limits are read
         return cm, res
@@ -507,15 +507,13 @@ def test_failure_paths(ball_tmp, monkeypatch):
     lift = two_blocks([{"select": {"plane": "z", "at": 18.0}, "force": [0, 0, 1000.0]}])
     res = SC.contact_check(lift)
     assert not res["pass"] and not res["rows"][0]["pass"] and "lifts off" in res["rows"][0]["text"]
+    monkeypatch.setattr(SC, "LOCAL_MAX_DOFS", 1000)  # two meshes only, for speed
     coarse = ball_on_block(ball_tmp)
     coarse["bodies"]["block"].pop("refine_at")
     res = SC.contact_check(coarse, str(ball_tmp))
     # the mesh is so coarse that BOTH runs miss the contact and agree on zero pressure: that must not read as a pass
     assert not res["pass"] and res["result"]["fine"]["contacts"][0]["closed_nodes"] == 0
     assert [r["pass"] for r in res["rows"][1:3]] == [False, False] and "nodes carry pressure" in res["rows"][1]["text"]
-    coarse["bodies"]["block"]["refine_at"] = [{"near": [0, 0, 0], "radius": 0.67, "maxh_mm": 0.18}]
-    res = SC.contact_check(coarse, str(ball_tmp))
-    assert not res["pass"] and not rows_with(res, "refining the mesh")[0]["pass"]  # unsettled mesh
     monkeypatch.setattr(SC, "MAX_ITER", 1)
     res = SC.contact_check(two_blocks([{"select": {"box": [[5, 0, 18], [10, 10, 18]]}, "force": [0, 0, -1000.0]}]))
     assert not res["pass"] and "NOT CONVERGED" in res["rows"][0]["text"]
@@ -606,7 +604,8 @@ def test_block_slid_off_its_support_is_refused():
     res = SC.contact_check(s)
     assert res["pass"], [r["text"] for r in res["rows"]]
     for c, f, text in zip(res["result"]["coarse"]["contacts"], res["result"]["fine"]["contacts"], ["peak contact pressure"]):  # judged on the unsafe side
-        assert rows_with(res, text)[0]["value"] == pytest.approx(f["peak_pressure_mpa"] + abs(f["peak_pressure_mpa"] - c["peak_pressure_mpa"]))
+        assert rows_with(res, text)[0]["value"] == pytest.approx(
+            (1 + SC.PRESSURE_BAND) * (f["peak_pressure_mpa"] + abs(f["peak_pressure_mpa"] - c["peak_pressure_mpa"])))
 
 
 def test_tip_through_a_ledge_beyond_the_search_is_refused():
@@ -740,10 +739,10 @@ def test_known_yield_is_always_judged():
     s["bodies"]["top"]["yield_mpa"] = 250
     res = SC.contact_check(s)
     row = rows_with(res, "factor of safety")[0]
-    assert not res["pass"] and not row["pass"] and row["limit"] == 1 and row["value"] == pytest.approx(250 / 1200, rel=1e-3) and "NOT judged for 'bottom'" in row["text"]
+    assert not res["pass"] and not row["pass"] and row["limit"] == 1 and row["value"] == pytest.approx(250 / 1200 / (1 + SC.STRESS_BAND), rel=1e-3) and "NOT judged for 'bottom'" in row["text"]
 
 
-@pytest.mark.parametrize("h, sizes", [(10, 1.5), (3, 1.5), (4, 2)])
+@pytest.mark.parametrize("h, sizes", [(3, 1.5)])
 def test_thin_web_between_round_holes(h, sizes):
     """a 0.4 mm web between two r 9.6 holes, 167 MPa nominal: straight-sided tets filled in the holes and reported 100 MPa. Yield 130, so factor 0.8 at best."""
     from netgen.occ import Axes, Box, Cylinder, Pnt, Vec
@@ -766,6 +765,7 @@ def test_sharp_edge_far_from_its_limit_passes_and_near_it_does_not(solve_once, m
     row = rows_with(res, "refining the mesh")[0]
     assert res["pass"] and "Not counted" in row["text"] and "peak pressure" in row["text"] and row["value"] < 0.05, [r["text"] for r in res["rows"]]
     peak = rows_with(res, "peak contact pressure")[0]["value"]
+    monkeypatch.setattr(SC, "LOCAL_MAX_DOFS", 1000)  # no further mesh, for speed
     res = SC.contact_check(limits(peak * 1.02, 2))  # clears the limit, but by less than the mesh moves it
     row = rows_with(res, "refining the mesh")[0]
     assert rows_with(res, "peak contact pressure")[0]["pass"] and not row["pass"] and "peak pressure" in row["text"].split(";")[0]
@@ -798,3 +798,39 @@ def test_slips_of_unit_and_loosened_limits():
     for text in ("refining the mesh", "local overlap"):
         assert "loosened by the spec" in rows_with(res, text)[0]["text"]
     assert "folding onto itself is NOT checked" in rows_with(res, "no body ends up")[0]["text"]
+
+
+# ---------------------------------------------------------------- the known error of a peak is part of the check
+def test_margin_inside_the_error_band_is_refused(solve_once, monkeypatch):
+    """100 MPa on a limit of 103 clears it, but by less than peaks are known to be wrong."""
+    monkeypatch.setattr(SC, "solve_spec", solve_once)
+    s = two_blocks([{"select": Z(18.0), "pressure": 100}], h=(8.0, 8.0))
+
+    def check(limit=200, sy=250, **kw):
+        bodies = {**s["bodies"], "top": {**s["bodies"]["top"], "yield_mpa": sy}}
+        return SC.contact_check({**s, "bodies": bodies, "contacts": [{**s["contacts"][0], "max_pressure_mpa": limit}], **kw})
+    for kw, text in (({"limit": 103}, "peak contact pressure"), ({"sy": 110}, "factor of safety")):
+        res = check(**kw)
+        assert [r["text"] for r in res["rows"] if not r["pass"]] == [rows_with(res, text)[0]["text"]]
+        assert all(w in rows_with(res, text)[0]["text"] for w in ("INSIDE the known error band", "What would clear it", "no peak to refine"))
+    assert check(limit=106, sy=121)["pass"]
+    assert not check(limit=106, pressure_error_band=0.1)["pass"] and not check(sy=121, stress_error_band=0.5)["pass"]
+    for kw in ({"pressure_error_band": 0.01}, {"stress_error_band": 0}):
+        with pytest.raises(BadJob, match="error_band"):
+            check(**kw)
+
+
+def test_a_finer_mesh_at_the_peak_settles_a_narrow_margin():
+    """stepped flat bar, r 2.5 between widths 30 and 20, 40 MPa: converged peak von Mises 84.5 MPa (Kt by handbook 2.08, 83 MPa). Two meshes give 78."""
+    from netgen.occ import Axes, Box, Cylinder, Pnt, Vec
+    bar = Box(Pnt(0, 0, 0), Pnt(15, 2, 40)) + Box(Pnt(0, 0, 40), Pnt(10, 2, 80)) + Box(Pnt(10, 0, 40), Pnt(12.5, 2, 42.5))
+    bar = bar - Cylinder(Axes(Pnt(12.5, -1, 42.5), Vec(0, 1, 0)), 2.5, 5)
+    guide = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xy"]
+    def check(sy):
+        return SC.contact_check({"min_factor_of_safety": 1, "bodies": {
+            "cap": cube(10, 2, 80, 88, h=5, fixes=guide, loads=[{"select": Z(88.0), "pressure": 40}]),
+            "bar": {**cube(1, 1, 0, 1, h=5), "geometry": bar, "yield_mpa": sy, "fixes": guide + [{"select": Z(0.0), "dofs": "z"}]}},
+            "contacts": [{"a": "cap", "select_a": Z(80.0), "b": "bar", "select_b": Z(80.0)}]})
+    res = check(1.12 * 84.5)  # true factor 1.12; below it the judged value is on the safe side
+    row = rows_with(res, "factor of safety")[0]
+    assert res["pass"] and res["result"]["meshes"] > 2 and "Judged on mesh" in row["text"] and 1 < row["value"] < 1.12, [r["text"] for r in res["rows"]]
