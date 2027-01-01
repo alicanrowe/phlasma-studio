@@ -254,7 +254,7 @@ def grammar(p):
 
 
 ATTR = {"thick": "thickness", "thickness": "thickness", "wide": "width", "width": "width", "long": "length", "length": "length", "tall": "height", "high": "height", "height": "height", "deep": "depth", "depth": "depth", "diameter": "diameter",
-        "od": "od", "o.d": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
+        "od": "od", "o.d": "od", "outside": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
         "wall thickness": "wall", "wall": "wall", "gauge": "thickness", "in diameter": "diameter", "across": "width", "across flat": "flats"}
 COMP = {"plate": "plate", "leg": "leg", "side": "leg", "flange": "leg", "arm": "arm", "base": "base", "back": "plate", "backplate": "plate", "ear": "ear", "cheek": "ear", "lug": "ear", "wall": "wall", "shelf": "arm", "foot": "base", "floor": "floor", "bottom": "floor", "lip": "lip", "web": "web", "barrel": "barrel", "gap": "gap",
         "opening": "gap", "slot": "gap", "head": "head", "lid": "plate", "disc": "plate", "washer": "plate", "flat": "plate", "part": None, "bracket": None, "body": None, "sheet": "plate", "material": "plate", "stock": "plate"}

@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                         if runs.needs_view(seg[1]):
                             self.server.pool.submit(seg[1])
                         a = runs._obj(os.path.join(root, "app.json"))
-                        c = catalog.CATALOG.get(a.get("verb"), {})
+                        c = catalog.of(a.get("verb"), a.get("job"))
                         v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})),
                              "about": runs.about(a.get("verb"))}
                     else:
@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 verb = b.get("verb")
                 if not isinstance(verb, str) or verb not in catalog.CATALOG or b.get("unit") not in (None, "", *words.MM_IN):
                     raise Problem(400, "send verb, key, text and, for a garment, unit: cm, in or mm")
-                return self._send(200, parse.value(verb, str(b["key"]), text[:200], b.get("unit") or None))
+                return self._send(200, parse.value(verb, str(b["key"]), text[:200], b.get("unit") or None, b.get("input") if isinstance(b.get("input"), dict) else None))
             return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or parse.parse(text))
         if p == "/api/runs":
             verb = b.get("verb")
@@ -279,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
             if old:      # solved before with these numbers: that version is the answer
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
-            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.CATALOG[verb]["title"])
+            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"])
             self.server.pool.submit(rid)
             return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
         if p == "/api/preview":

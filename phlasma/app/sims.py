@@ -367,6 +367,18 @@ def _put(root, sim):
 def stress(root):
     """solve every stress simulation of a finished run, one after the other, putting each in view.json as it lands"""
     a, v = _read(os.path.join(root, "app.json"), {}), _read(os.path.join(root, "view", "view.json"), {})
+    if a.get("verb") == "make":          # its picture is the final check's own; only a design that fails has none yet
+        for p in [s for s in v.get("sims") or [] if s.get("state") == "running"]:
+            try:
+                from . import make_view
+                for s in make_view.stress(root):
+                    _put(root, s)
+                got = _read(os.path.join(root, "view", "view.json"))
+                got["sims"] = [s for s in got["sims"] if s.get("state") != "running"]
+                _write(os.path.join(root, "view", "view.json"), got)
+            except Exception as e:  # noqa: BLE001 - the verdict stands without it
+                _put(root, failed(p, repr(e)))
+        return
     for p in pending(a.get("verb"), v.get("parts", [])):
         try:
             sim = solve(a["verb"], p["id"], a["job"], nearest.folder(root), os.path.join(root, "view", p["id"] + ".glb"))

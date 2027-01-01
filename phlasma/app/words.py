@@ -157,7 +157,12 @@ def match(c, job, unit, verb):
 
 def held_sizes(job):
     """the sizes a job holds: [{key, label, value, unit}]"""
-    return [{"key": k, "label": HELD[k], "value": v[0], "unit": "mm"} for k, v in (job or {}).items() if k in HELD and isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1]]
+    return [{"key": k, "label": HELD.get(k) or _held_label(k), "value": v[0], "unit": "mm"} for k, v in (job or {}).items() if (k in HELD or k.startswith("hold_")) and isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1]]
+
+
+def _held_label(key):
+    from .make_spec import hold_label
+    return hold_label(key)
 
 
 def fixed(job):
@@ -180,7 +185,8 @@ def _check(c, job, unit, verb=None):
         c.setdefault("recorded", {k: c[k] for k in ("value", "limit", "op", "unit")})
         c["yes_no"] = True          # the drape runs on until the cloth moves less than this, so how near it came says nothing
     restate(c)
-    c["kind"] = "match" if c["name"] in MATCH and not c["yes_no"] and c["value"] is not None else "margin"
+    said = c.get("said")          # a made part's rows come with their own words for what was reached and what was asked
+    c["kind"] = "match" if said else "match" if c["name"] in MATCH and not c["yes_no"] and c["value"] is not None else "margin"
     c.pop("actual_text", None)
     c["short"] = short(c)
     if c["yes_no"] or c["value"] is None:
@@ -195,12 +201,17 @@ def _check(c, job, unit, verb=None):
             a = num(v, 2)
         most = c["op"][0] == "<"
         c["value_text"], c["limit_text"] = with_unit(a, u), f"{'at most' if most else 'at least'} {with_unit(b, u.split(' ')[0] if u.startswith('%') else u)}"
-        if c["kind"] == "match":
+        if c["kind"] == "match" and c["name"] in MATCH:
             match(c, job, unit, verb)
             c["short"] = short(c)
+    if said:
+        c.update(actual_text=said["actual"], asked_text=said["asked"], short=said["actual"])
     r = room(c)
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
-    if c.get("method") or c.get("sealed"):
+    if c.get("told"):
+        c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
+        c.update(c["told"], source="; ".join(q["title"] for q in c["told"]["sources"]) or c["sealed"]["source"])
+    elif c.get("method") or c.get("sealed"):
         raw = c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})          # the record's own words, for whoever audits it
         c.update(working.say(OLD.get(c["name"], c["name"]), raw["method"], raw["source"], raw["assumes"]))
         c["source"] = "; ".join(q["title"] for q in c["sources"]) or "A rule chosen here, not from a standard"
@@ -213,7 +224,7 @@ def _check(c, job, unit, verb=None):
 
 def more(verb, job, c):
     """one click that gives the closest check more room: a larger safety margin, when it is one that this check follows; else a stouter part or a tenth less asked of it; else None"""
-    i = next((i for i in catalog.CATALOG.get(verb, {}).get("inputs", []) if i["unit"] == "x" and i["key"] in c["inputs"]), None)
+    i = next((i for i in catalog.inputs(verb, job) if i["unit"] == "x" and i["key"] in c["inputs"]), None)
     if any(h["key"] in c["inputs"] for h in held_sizes(job)):
         return None
     if not i or not re.search(r"holds?\b|survives?\b|strong enough|shear|crush|suits the tooth", c["name"]):
@@ -231,7 +242,7 @@ def ease(verb, job, c):
     from .fixes import DOWN, HELPS, UP
     if verb == "spring":        # the lightest spring that passes is always near one limit: a wider hole, a softer push or a shorter squeeze each came out at 1.00 to 1.06 times again
         return None
-    spec, ways = {i["key"]: i for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}, HELPS.get(verb, {})
+    spec, ways = {i["key"]: i for i in catalog.inputs(verb, job)}, HELPS.get(verb, {})
     for k in [*(k for k in EASE.get(verb, ()) if k in ways or k in c["inputs"]), *(k for k in c["inputs"] if k in ways)]:
         i, now = spec[k], job.get(k, spec[k]["default"])
         up = k in ("min_bore_mm", "max_od_mm") or ways.get(k) == UP
@@ -344,7 +355,7 @@ def value_of(i, v, unit=None):
 def refusal(verb, job, error, inputs, unit=None):
     """{reason, clash: [{key, label, value_text, assumed}], chart} of the engine's own message, or {} when this file has no better words for it.
     The two or three inputs that cannot be had together come first to last by how much they matter; `assumed` marks one that was never asked for."""
-    spec = {i["key"]: i for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}
+    spec = {i["key"]: i for i in catalog.inputs(verb, job)}
     full = {**{k: i["default"] for k, i in spec.items()}, **{k: v for k, v in (job or {}).items() if v is not None}}
     source = {i["key"]: i.get("source") for i in inputs}
     for rx, say in REFUSE.get(verb, []):
@@ -367,18 +378,19 @@ def refusal(verb, job, error, inputs, unit=None):
 # ---------------------------------------------------------------- versions
 def changes(verb, old, new, unit=None):
     """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
-    spec = {i["key"]: i for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}
+    spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
     for k, i in spec.items():
         a, b = old.get(k, i["default"]), new.get(k, i["default"])
-        if a != b and a is not None and b is not None:
+        if a != b and (verb == "make" or a is not None and b is not None):
             x, y = value_of(i, a, unit), value_of(i, b, unit)
-            if i["type"] == "number":          # "80 to 100 mm": the unit once
+            if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
                 u = with_unit("", shown(1, i["unit"], unit)[1])
                 x = x[:-len(u)] if u and x.endswith(u) and y.endswith(u) else x
             out.append({"key": k, "label": i["label"], "from": value_of(i, a, unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}"})
     was, now = ({h["key"]: h["value"] for h in held_sizes(j)} for j in (old, new))
-    for k, label in HELD.items():
+    names = {h["key"]: h["label"] for j in (old, new) for h in held_sizes(j)}
+    for k, label in names.items():
         a, b = was.get(k), now.get(k)
         if a != b:
             text = f"{label} fixed at {exact(b)} mm" if a is None else f"{label} no longer fixed" if b is None else f"{label} {exact(a)} \u2192 {exact(b)} mm"
@@ -396,7 +408,10 @@ def label(diff):
 
 def summary(verb, job, unit=None):
     """a part in one line, by the first three things asked for: "opening 80 mm, throat 60 mm, clamp force 2000 N\""""
-    spec = [i for i in catalog.CATALOG.get(verb, {}).get("inputs", []) if i["required"]][:3]
+    if verb == "make":
+        from .make_spec import summary as made
+        return made(job)
+    spec = [i for i in catalog.inputs(verb, job) if i["required"]][:3]
     return ", ".join(f"{i['label'].lower().split(',')[0]} {value_of(i, job.get(i['key'], i['default']), unit)}" for i in spec)
 
 
@@ -495,7 +510,7 @@ def can(first=None):
 def _say_checks(v, job, unit):
     for c in v.get("checks") or []:
         _check(c, job, unit, v.get("verb"))
-    now = {x["key"]: x for x in catalog.CATALOG.get(v.get("verb"), {}).get("inputs", [])}
+    now = {x["key"]: x for x in catalog.inputs(v.get("verb"), job)}
     for i in v.get("inputs") or []:          # plain labels, units and hints reach runs saved before they changed
         i.update({k: x for k, x in now.get(i["key"], {}).items() if k in ("label", "hint", "zero", "min", "max", "step", "choices")})
     have = {i["key"] for i in v.get("inputs") or []}

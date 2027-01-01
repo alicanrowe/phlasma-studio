@@ -1,6 +1,6 @@
 """Request text -> a job, with what was assumed and what is missing. No language model: a fixed vocabulary of nouns, units and cue words.
 
-A kind of part the window knows is read by the adapter here. What it does not know goes to phlasma.request.parse, whose answer is used when it names a verb the window has. Both give the
+A kind of part the window knows is read by the adapter here. What it does not know goes to phlasma.request.parse, whose answer becomes the kind `make` (make_spec.py). Both give the
 same shape: {"verb", "module", "job", "assumed": [{"key", "value", "why"}], "missing": [{"key", "question"}], "refused": null | reason}, plus
 "unread": the numbers in the text that no input took. A key can be in both `job` and `assumed`: the job holds the value, `assumed` says how it was read.
 
@@ -79,17 +79,37 @@ def parse(text):
     g = garment(text)
     if g:
         return g
-    mine = adapter(text)
-    if mine.get("verb"):
+    mine, real = adapter(text), None
+    if mine.get("verb") and not aside(text):
         return mine
     try:
-        from ..request.parse import parse as real
-        r = real(text)
-        if r.get("verb") == "make" and "make" in CATALOG and not r.get("refused") and isinstance(r.get("job"), dict):
-            return r
+        from ..request.parse import parse as read
+        from . import make_spec
+        r = read(text)
+        if r.get("verb") == "make" and "make" in CATALOG and isinstance(r.get("job"), dict):
+            if not r.get("refused"):
+                return make_spec.reading(r, text)
+            real = make_spec.unread(r, text)
     except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
-    return mine
+    return mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real["say"] or mine["refused"], "make")
+
+
+OTHER_KIND = re.compile(r"not other kinds|not a theatre")
+HEAD = r"plates?|brackets?|holders?|mounts?|spacers?|blocks?|collars?|housings?|box|boxes|covers?|hooks?|arms?|supports?|stands?|retainers?|washers?|adapters?|flanges?|hangers?|saddles?|bushings?|rings?|trays?"
+
+
+def aside(text):
+    """a kind the window knows is named only beside the part that is asked for ("a bracket for a 12 mm shaft", "a clamp plate"), so the part itself is something else"""
+    t = _clean(text)
+    hits = []
+    for v, c in CATALOG.items():
+        for n in c.get("noun", ()):
+            for m in re.finditer(r"(?<![\w-])" + re.escape(n).replace(r"\ ", r"[\s-]+") + r"(?:s|es)?(?![\w-])", t):
+                part = re.search(rf"\b(?:{HEAD})\b", t[:m.start()])
+                led = bool(part) and re.search(r"\b(?:for|on|to|onto|that holds?|holding|with|under|around|of|carrying|supporting)\b[^,;]*$", t[part.end():m.start()])
+                hits.append(bool(led) or bool(re.match(rf"[\s-]+(?:{HEAD})\b", t[m.end():])))
+    return bool(hits) and all(hits)
 
 
 def _clean(text):
@@ -156,7 +176,7 @@ def _noun(t):
     """the thing asked for: the first thing named that is not inside "for a ...", "on a ...", with anything right after "need a" or "make me a" first"""
     hits = []
     for v, c in CATALOG.items():
-        for n in c["noun"]:
+        for n in c.get("noun", ()):
             for m in re.finditer(r"(?<![\w-])" + re.escape(n).replace(r"\ ", r"[\s-]+") + r"(?:s|es)?(?![\w-])", t):
                 before = t[:m.start()]
                 cost = m.start() - 3 * (m.end() - m.start())
@@ -428,6 +448,9 @@ def edit(text, verb, job):
     part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed."""
     from . import words
     t = _clean(text)
+    if verb == "make":
+        from . import make_spec
+        return make_spec.edit(text, job)
     if not t.strip() or verb not in CATALOG or _new_request(t, verb):
         return None
     spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}
@@ -609,10 +632,12 @@ def _unread_say(unread):
 _OPS = re.compile(r"\s*([-+*/()])")
 
 
-def value(verb, key, text, unit=None):
+def value(verb, key, text, unit=None, given=None):
     """what someone typed into one value: a number, a sum, and any unit that fits: "4 in", "80 + 15", "3/4 in", "2 * 40", "2 kN" -> {"value" (in the input's own unit), "error"}.
-    `unit`: the length unit a bare number is in, when that is not millimetres (garments)."""
+    `unit`: the length unit a bare number is in, when that is not millimetres (garments). `given`: the input itself, {label, unit, default}, for a made part, whose inputs are its own."""
     i = next((i for i in CATALOG[verb]["inputs"] if i["key"] == key and i["type"] == "number"), None)
+    if verb == "make" and given and isinstance(given.get("default"), (int, float)):
+        i = {"key": key, "label": str(given.get("label") or "value")[:80], "unit": str(given.get("unit") or "")[:8], "default": given["default"]}
     if not i:
         return {"value": None, "error": "That isn't a number here."}
     from .words import MM_IN, low
