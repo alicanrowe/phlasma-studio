@@ -145,8 +145,9 @@ def match(c, job, unit, verb):
         m = re.search(r"(-?\d+(?:\.\d+)?) mm of room|: (-?\d+(?:\.\d+)?) mm\s*$", raw)
         if want and m:
             (x, u), (y, _) = (shown(float(v), "mm", unit) for v in (m[1] or m[2], want))
-            far = with_unit(num(shown(c["limit"], "mm", unit)[0]), u)
-            c["actual_text"], c["asked_text"] = with_unit(num(round(x, 1)), u), f"asked {num(round(y, 1), 4)}, within {far}"
+            far = with_unit(num(round(shown(c["limit"], "mm", unit)[0], 2)), u)
+            n = 2 if u == "in" else 1
+            c["actual_text"], c["asked_text"] = with_unit(num(round(x, n), 4), u), f"asked {num(round(y, n), 4)}, within {far}"
             return
     m = re.search(r"= (\d+(?:\.\d+)?) against (\d+(?:\.\d+)?)", raw) if c["name"].startswith("Ratio") else None
     if m:
@@ -193,8 +194,8 @@ def _check(c, job, unit, verb=None):
         c["value_text"], c["limit_text"] = c["short"], ""
     else:
         fine = max(abs(c["value"]), abs(c["limit"])) < 30          # a tolerance of a few millimetres reads as millimetres, whatever the garment is measured in
-        (v, u), (lim, _) = (shown(c[k], c["unit"], None if fine else unit) for k in ("value", "limit"))
-        a, b = pair(v, lim)
+        (v, u), (lim, _) = (shown(c[k], c["unit"], None if fine and unit != "in" else unit) for k in ("value", "limit"))
+        a, b = pair(v, lim) if u != "in" else pair(round(v, 2), round(lim, 2))
         if u[:1] == "%" and v < 10 and num(v, 2) != b:
             a = num(v, 2)
         if u == "x" and v < 1 and num(v, 2) != b:

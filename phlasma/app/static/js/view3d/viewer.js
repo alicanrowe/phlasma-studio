@@ -319,7 +319,7 @@ export class Viewer {
   /** cloth on a body: every frame is the cloth's own solved positions. The stitches and the zip ride on the cloth they are sewn to. */
   async showDrape(sim, url) {
     const n = ++this.seq, kit = this.kit?.at === url('') ? this.kit.parts : [];
-    const [body, cloth, ...trim] = await Promise.all([sim.body_glb ? loadGLB(url(sim.body_glb)).catch(() => null) : null, loadGLB(url(sim.glb)).catch(() => null), ...kit.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
+    const [body, cloth, ...trim] = await Promise.all([sim.body_glb ? loadGLB(url(sim.body_glb)).catch(() => null) : null, loadGLB(url(sim.glb)).catch(() => null), ...kit.map((p) => loadGLB(url(p.glb)).catch(() => null))]), rides = await Promise.all(kit.map((p) => (p.rides ? fetch(url(p.rides)).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => b && new Uint32Array(b)).catch(() => null) : null)));
     if (n !== this.seq) return false;
     if (!cloth) return null;
     this.clearGhost(); this.clear(); this.solid = false;
@@ -327,7 +327,7 @@ export class Viewer {
     const own = cloth.map(copy);
     this.cloth = own;
     own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], this.weave(surface(sim.material || { color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), sim.material, url), null, { edges: 0 }); grp.children[0].userData.own = true; });
-    this.stand(); this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; return bindTrim(g, own); }));
+    this.stand(); this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; return bindTrim(g, own, rides[i]?.length === 2 * g.getAttribute('position').count ? rides[i] : null); }));
     this.move(); this.measure();
     return true;
   }

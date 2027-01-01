@@ -42,11 +42,11 @@ def _files(root, verb, sm):
     handover.shopping(o)
     if sm and not os.path.exists(os.path.join(o, "report.html")):
         open(os.path.join(o, "report.html"), "w").close()          # view.write fills it in, once there is a view to read
-    for name, label in (("pattern.dxf", "Cut file, full size"), ("pattern.pdf", "Pattern to print, full size on A4"), ("buy.csv", "Shopping list"), ("report.html", "Report"), ("pattern.svg", "Pattern drawing, full size"), ("garment.glb", "Draped garment"), (f"{verb}.json", "Measurements and checks")):
+    for name, label in (("pattern.dxf", "Cut file, full size"), ("pattern.pdf", "Pattern to print, full size"), ("pattern-large.pdf", "Pattern to print at a copy shop"), ("buy.csv", "Shopping list"), ("report.html", "Report"), ("pattern.svg", "Pattern drawing, full size"), ("garment.glb", "Draped garment"), (f"{verb}.json", "Measurements and checks")):
         p = os.path.join(o, name)
         if os.path.exists(p):
-            out.append({"name": name, "label": label, "path": f"out/{name}", "size": os.path.getsize(p), "group": "make" if name in ("pattern.dxf", "pattern.pdf", "buy.csv") else "proof" if name.endswith((".json", ".html")) else "drawing",
-                        **({"sheets": sm["print_sheets"]} if name == "pattern.pdf" and sm.get("print_sheets") else {})})
+            out.append({"name": name, "label": label, "path": f"out/{name}", "size": os.path.getsize(p), "group": "make" if name in ("pattern.dxf", "pattern.pdf", "pattern-large.pdf", "buy.csv") else "proof" if name.endswith((".json", ".html")) else "drawing",
+                        **({"sheets": sm["print_sheets"], "paper": sm.get("print_paper", "A4")} if name == "pattern.pdf" and sm.get("print_sheets") else dict(sm["large"]) if name == "pattern-large.pdf" and sm.get("large") else {})})
     return out
 
 
@@ -67,8 +67,8 @@ def build(root, a, run):
         import numpy as np
         b = _glb_box(os.path.join(root, "out", "live", "body.glb"))
         parts = [{"id": "body", "name": "Body", "glb": "out/live/body.glb", "context": True, "material": FORM, "bbox": b, "pose": ONE, "step": None, "volume_mm3": None}]
-        parts += [{"id": p["id"], "name": p["name"], "glb": "out/" + p["glb"], "material": mat[p["kind"]], "bbox": p["bbox"], "pose": ONE, "step": None, "volume_mm3": None} for p in sm["parts"]]
-        sims = [{"id": "drape", "kind": "drape", "title": "Sewn and hung", "body_glb": "out/live/body.glb", "glb": "out/live/cloth.glb", "frames": sm["frames"], "dt": sm["frame_dt"], "material": mat["cloth"], "strain": sm.get("strain")}]
+        parts += [{"id": p["id"], "name": p["name"], "glb": "out/" + p["glb"], "material": mat[p["kind"]], "bbox": p["bbox"], "pose": ONE, "step": None, "volume_mm3": None, **({"rides": "out/" + p["rides"]} if p.get("rides") else {})} for p in sm["parts"]]
+        sims = [{"id": "drape", "kind": "drape", "title": "Sewn and hung", "body_glb": "out/live/body.glb", "glb": "out/live/cloth.glb", "frames": sm["frames"], "dt": sm["frame_dt"], "material": mat["cloth"], "strain": _strain(sm.get("strain"))}]
         pattern = {"unit": "mm", "pieces": [{"name": p["name"][:1].upper() + p["name"][1:], "outline": p["cut"], "seam": [*p["outline"], p["outline"][0]], "grain": p["grain"], "count": p.get("count", 1), "notches": p.get("notches", []), "marks": p.get("marks", []), "size": [float(x) for x in np.ptp(np.array(p["cut"]), axis=0).round(1)]} for p in sm["pieces"]]}
     failed = [c for c in checks if c["status"] == "fail"]
     n = len(checks)
@@ -76,6 +76,14 @@ def build(root, a, run):
             "inputs": _inputs(a, sm) if sm else catalog.inputs_for(verb, a["job"], a.get("stated", []), a.get("why", {})), "parts": parts, "joints": [], "dims": sm.get("dims", []), "results": sm.get("results", []), "checks": checks, "failure": _failure(run, failed, status), "sims": sims,
             "files": _files(root, verb, sm), "pattern": pattern, "record": None, "view_error": None, "note": "Simulation only. Nothing has been sewn. The body is a tailor's form made to these girths, not a scan.",
             "headline": {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail", "refused": "Can't be made as asked", "error": "Something broke"}.get(status, "Finished")}
+
+
+def _strain(s):
+    """the stretch map with its two figures in words: the one the check is held to, with its limit, and the most anywhere"""
+    if s and s.get("limit"):
+        n = lambda v: f"{v:.1f}".removesuffix(".0")  # noqa: E731
+        s = {**s, "say": f"The most is {n(s['max'])}%, averaged over about {200 * s['smoothed_mm'] / 1000:.0f} cm. 95% of the cloth is under {n(s['typical'])}%; the limit for that is {n(s['limit'])}%."}
+    return s
 
 
 def _glb_box(path):

@@ -6,7 +6,7 @@ requirements -> body made to measure (form.py) -> drafted pieces (draft.py) -> s
 thresholds as every other garment job) -> checks measured on the draped cloth -> cut files. Simulation only, nothing built.
 
 Outputs: <verb>.json (everything the window shows), pattern.dxf (1:1 mm; layers CUT, STITCH, FOLD, GRAIN, NOTCH, TEXT), pattern.svg (1:1 mm), garment.glb,
-pattern.pdf (1:1 on A4 sheets), todo.json (sewing order), buy.json, strain.f32, draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
+pattern.pdf (1:1 on A4 or letter sheets), pattern-large.pdf (1:1 on A0 or 36 x 48 in), todo.json (sewing order), buy.json, strain.f32, draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
 
 Numbers: garment leather 0.8 mm (sheep garment leathers are 0.64 to 0.96 mm: Memon 2021, Materials 14:4553, Table 3), 0.53 kg/m2 (the middle of 600 to 720
 kg/m3, Compte 2022, JALCA 117:480, Table IV), bending measured on goat nappa (Phebe 2012; Memon's sheep reads 94 to 125, the same). It is not tooling hide:
@@ -22,6 +22,7 @@ from . import draft
 from . import form as F
 from . import block_finish as Z
 from . import block_pattern as BP
+from . import block_print as PR
 from . import block_skin as K
 from .fabric_calib import PHEBE_2012
 
@@ -232,23 +233,26 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     with open(os.path.join(out, "pattern.json"), "w") as fh:
         json.dump(sew, fh)
     placed, used = BP.layout(pieces, sa, width)
-    sizes = " / ".join(f"{k} {m[k] / 10:g}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
-    title = f"{verb.capitalize()}, {sizes} cm, seam allowance {sa:g} mm"
+    unit = "in" if job.get("_unit") == "in" else "cm"          # what the person measures in: for the words on the pattern and the lists, never for a size
+    sizes = " / ".join(f"{k} {BP._bare(m[k], unit) if unit == 'in' else f'{m[k] / 10:g}'}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
+    title = f"{verb.capitalize()}, {sizes} {unit}, seam allowance {BP.small(sa, unit) if sa else 0}"
     sheet = "leather" if mat == "leather" else "cloth"
     zip_edge, zip_mm = ("front", draft.length(pieces[1].line("front"))) if verb == "vest" else ("back", facts["hip_drop"] + m["band"])
     folds = [(zip_edge, 1000.0 * Z.SETBACK, None if verb == "vest" else facts["hip_drop"])]
-    edges, key = BP.marks(pieces, seams)
-    drawn = [(*BP.lines(p, sa, sheet, folds, edges[p.name]), np.array([dx, dy])) for p, dx, dy in placed]
+    edges, key = BP.marks(pieces, seams, unit)
+    plain = edges if unit == "cm" else BP.marks(pieces, seams)[0]          # the window turns these into its own unit
+    drawn = [(*BP.lines(p, sa, sheet, folds, edges[p.name], unit), np.array([dx, dy])) for p, dx, dy in placed]
     area = sum(p.cut * 0.5 * abs(np.sum(C[:, 0] * np.roll(C[:, 1], -1) - np.roll(C[:, 0], -1) * C[:, 1])) for p in pieces for C in [p.cut_line(sa)]) / 1e6
-    todo = BP.order(verb, pieces, sa, mat == "leather", zip_mm, 1000.0 * Z.SETBACK)
+    todo = BP.order(verb, pieces, sa, mat == "leather", zip_mm, 1000.0 * Z.SETBACK, unit)
     sewn_mm = 2.0 * sum(draft.length(L) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e))  # each edge: once in its seam or hem, once as topstitching
-    buy = BP.shopping(verb, pieces, sa, width, used, mat == "leather", M["label"], col, area, zip_mm, sewn_mm, M["t_mm"])
+    buy = BP.shopping(verb, pieces, sa, width, used, mat == "leather", M["label"], col, area, zip_mm, sewn_mm, M["t_mm"], unit)
     for name, rows in (("todo.json", todo), ("buy.json", buy)):
         with open(os.path.join(out, name), "w") as fh:
             json.dump(rows, fh, indent=1)
     BP.write_dxf(os.path.join(out, "pattern.dxf"), drawn, title)
     BP.write_svg(os.path.join(out, "pattern.svg"), drawn, title, width, used)
-    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo, key)
+    sheets = PR.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo, key, unit)
+    big = PR.write_large(os.path.join(out, "pattern-large.pdf"), drawn, title, unit)
 
     # the body, drawn and collided with: one mesh
     bV, bF = body.mesh()
@@ -373,7 +377,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     pct.astype("<f4").tofile(os.path.join(out, "strain.f32"))
     o95 = np.argsort(tri)
     strain = {"url": "out/strain.f32", "of": "out/live/cloth.glb", "unit": "%", "min": round(float(pct.min()), 2), "max": round(float(pct.max()), 2), "p95": round(float(tri[o95][np.searchsorted(np.cumsum(A[o95]), 0.95 * A.sum())]), 2),
-              "max_one": round(float(raw.max()), 2), "smoothed_mm": 1000.0 * Z.SPREAD,
+              "typical": c["stretch"]["p95_pct"], "limit": 3.0, "max_one": round(float(raw.max()), 2), "smoothed_mm": 1000.0 * Z.SPREAD,
               "what": f"stretch of the cloth against its flat pattern, larger principal direction, averaged over about {200 * Z.SPREAD:.0f} cm round each point (max_one is the highest before averaging), one little-endian float per point of cloth.glb"}
 
     def v3(a):
@@ -399,8 +403,8 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     res += [{"label": "Hem height varies by", "value": round(float(np.ptp(hem[:, 2])), 1), "unit": "mm"}, {"label": f"{'Hide' if mat == 'leather' else 'Cloth'} in the pieces", "value": round(area, 3), "unit": "m²"}, {"label": "Weight", "value": round(area * M["density"], 2), "unit": "kg"},
             {"label": "Length of " + ("hide" if mat == "leather" else "cloth") + " in the layout", "value": round(used), "unit": "mm"}]
     sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k not in ("profile", "ridge")}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
-          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "marks": BP.sewn(p, edges[p.name], folds), "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
-          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
+          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "marks": BP.sewn(p, plain[p.name], folds), "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
+          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "print_paper": PR.PAPER[unit]["name"], "large": big, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
           "assumptions": [*(["garment leather 0.8 mm thick, 0.53 kg/m2, bending as measured on 0.6 mm goat nappa (Phebe 2012, JALCA 107:78, Table I)"] if mat == "leather" else ["the cloth's bending (a bending length of 2.2 cm) is ours, not measured"]), "seams bend like the sheet beside them, at rest flat"],
           "limits": ["simulation only, nothing built", "the body is a tailor's form that matches the girths asked for, not a scan", "one layer of cloth: no lining, interfacing or facings"]}
     with open(os.path.join(out, f"{verb}.json"), "w") as fh:
@@ -493,7 +497,10 @@ def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
     on = P + N * np.array([lift.get(p.name, 0.0) for p in pieces])[skin.pid][:, None]
     s = K.stitches(skin, on, N, rows)
     if s:
-        add("stitching", "Stitching", "thread", *s)
+        add("stitching", "Stitching", "thread", *s[:3])
+        own, other = skin.rides(s[3], s[4])
+        np.stack([own, other], 1).astype("<u4").tofile(os.path.join(d, "stitching.rides.u32"))          # so that a stitch falls with its own piece, and shows once its seam has closed
+        parts[-1]["rides"] = "parts/stitching.rides.u32"
     who = "front right" if verb == "vest" else "back left"
     L = zip_line(pieces[num[who]])[::3]
     w = skin.at(num[who], L)

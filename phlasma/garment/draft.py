@@ -237,7 +237,7 @@ def skirt(m):
     br = mirrored(bl, "back right")
     h = m["band"]
     band = Piece("waistband", [("low", np.array([[0.0, 0.0], [W / 4, 0], [3 * W / 4, 0], [W, 0.0]])), ("end_b", np.array([[W, 0.0], [W, h]])), ("top", np.array([[W, h], [0.0, h]])), ("end_a", np.array([[0.0, h], [0.0, 0.0]]))],
-                 [[W * 0.3, h / 2], [W * 0.7, h / 2]], [("low", 0.25), ("low", 0.5), ("low", 0.75), ("top", 0.5)], 2, wrap={"half": W / 2000, "a": a / 1000, "b": b / 1000, "clear": 0.012}, stiff=4.0, stay=["low", "top"])
+                 [[W * 0.28, h / 2], [W * 0.40, h / 2]], [("low", 0.25), ("low", 0.5), ("low", 0.75), ("top", 0.5)], 2, wrap={"half": W / 2000, "a": a / 1000, "b": b / 1000, "clear": 0.012}, stiff=4.0, stay=["low", "top"])
     P = [front, bl, br, band]
     # th = pi * x / half on the band, pi * angle / span + bearing on the panels: +x and +angle turn the same way
     S = [seam(P, "waistband", "low", "back left", "waist", a0=0.0, a1=0.25), seam(P, "waistband", "low", "front", "waist", a0=0.25, a1=0.75), seam(P, "waistband", "low", "back right", "waist", a0=0.75, a1=1.0),

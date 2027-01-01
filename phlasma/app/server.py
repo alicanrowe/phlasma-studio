@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, handover, instance, parse, preview, progress, reader, runs, sims, words
+from . import catalog, fixes, garment_cues, handover, instance, parse, preview, progress, reader, runs, sims, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -278,6 +278,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "no such parent run")
             b["job"] = {k: v for k, v in b["job"].items() if v is not None}      # null lets go of a size that was held
             ready = fixes.adopt(b["parent"], verb, b["job"], {k: b[k] for k in ("request", "stated", "why") if k in b}) if b.get("parent") else None
+            if not ready and b.get("parent") and verb in ("vest", "skirt"):          # the sizes that were only assumed follow the ones that changed, before anything runs
+                was = runs._obj(os.path.join(runs.root_of(b["parent"]), "app.json"))
+                b["job"], b["why"] = garment_cues.follow(verb, b["job"], b.get("why") or {}, was.get("job") or {}, words.length_unit(verb, b.get("request")))
             if ready:      # the fix search already made exactly this part
                 return self._send(201, runs.info(ready))
             old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
@@ -285,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
             self.server.pool.submit(rid)
-            return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
+            return self._send(201, {**runs.info(rid), "about": runs.about(verb), **({"job": b["job"], "why": b.get("why") or {}} if verb in ("vest", "skirt") else {})})
         if p == "/api/preview":
             root = runs.root_of(b.get("base"))
             if not root:

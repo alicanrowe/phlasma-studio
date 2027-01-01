@@ -38,7 +38,7 @@ export function measure(text, base, k = 1) {
   const atom = () => {
     if (eat(/^\(/)) { const v = sum(); if (!eat(/^\)/)) stop(); return v; }
     if (eat(/^-/)) { const v = atom(); return { n: -v.n, u: v.u }; }
-    const f = eat(/^(?:(\d+) )?(\d+)\/(\d+)(?= ?(?:in|ft|"|”|inch))/); if (f) { const u = word(); return { n: (Number(f[1] || 0) + f[2] / f[3]) * (u ?? k), u: true }; }
+    const f = eat(/^(?:(\d+) )?(\d+)\/(\d+)(?= ?(?:in|ft|"|”|inch)|$)/); if (f) { const u = word(); return { n: (Number(f[1] || 0) + f[2] / f[3]) * (u ?? k), u: true }; }
     const m = eat(/^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d*)?|[.,]\d+)(?:e-?\d+)?/); if (!m) stop(); const u = word(); return u == null ? { n: plain(m[0]), u: false } : { n: plain(m[0]) * u, u: true };
   };
   const times = () => { let a = atom(), o; while ((o = eat(/^[*/x]/))) { ops++; const b = atom(); if (a.u && b.u) stop(); a = { n: o[0] === '/' ? a.n / b.n : a.n * b.n, u: a.u || b.u }; } return a; };
@@ -51,10 +51,12 @@ export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n
 
 /** lengths a person gave in centimetres or inches are shown that way; the job keeps millimetres */
 export const scaleOf = (i) => (i?.unit === 'mm' ? { cm: 10, in: 25.4 }[i.show_unit] || 1 : 1);
+/** inches as a tape reads them, when they fall on a sixteenth: 37.25 is "37 1/4". near: to the nearest eighth whatever they are, for what is measured off a pattern */
+export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && Math.abs(v * 16 - n) > 0.02) return exact(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
 /** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
 export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
-export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 25.4 ? Number((v / 25.4).toFixed(2)) : Number((v / scaleOf(i)).toPrecision(10)));
+export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 25.4 ? Number((v / 25.4).toFixed(3)) : Number((v / scaleOf(i)).toPrecision(10)));
 
 export function seconds(t) {
   const n = Math.round(t);

@@ -58,7 +58,7 @@ def test_pattern_is_marked_for_cutting(verb, job, tmp_path):
 
     from shapely.geometry import LineString, Polygon
 
-    from phlasma.garment import block_pattern as BP
+    from phlasma.garment import block_pattern as BP, block_print as PR
     _, _, pieces, seams, _ = _pieces(verb, job)
     for p in pieces:
         g = np.array(p.grain)
@@ -70,11 +70,29 @@ def test_pattern_is_marked_for_cutting(verb, job, tmp_path):
             na, nb = (sorted(f if e != b.edges[s["lb"]] or p is a else 1 - f for e, f in p.notches if e == p.edges[k]) for p, k in ((a, s["la"]), (b, s["lb"])))
             assert na and na == pytest.approx(nb), (a.name, b.name)
     drawn = [(*BP.lines(p, 10, "leather"), np.array([dx, dy])) for p, dx, dy in BP.layout(pieces, 10, 1500)[0]]
-    n = BP.write_pdf(tmp_path / "p.pdf", drawn, "a title", ["Cut it."])
+    n = PR.write_pdf(tmp_path / "p.pdf", drawn, "a title", ["Cut it."])
     raw = (tmp_path / "p.pdf").read_bytes()
     assert raw.count(b"/Type /Page ") == n > 5
     cover = zlib.decompress(re.search(rb"stream\n(.*?)\nendstream", raw, re.S)[1]).decode("latin-1")
     assert cover.startswith("2.834646 0 0 2.834646") and "15.00 158.00 m 115.00 158.00 l 115.00 258.00 l" in cover   # a 100 mm square in a page scaled from mm to points
+
+
+def test_a_triangle_without_area_has_no_stretch():
+    from scipy import sparse
+
+    from phlasma.garment import block_finish as Z
+    uv = np.array([[0, 0], [1, 0], [1, 1], [0.5, 0.0]]) * 0.1          # the last one lies on the first edge
+    X = np.c_[uv * 1.02, np.zeros(4)] + [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 1e-5, 0]]
+    pct, tri, A = Z.strain(type("S", (), {"S": sparse.identity(4, format="csr")}), [{"uv": uv, "tris": np.array([[0, 1, 2], [0, 3, 1]]), "offset": 0}], X)
+    assert tri == pytest.approx([2.0, 0.0]) and A[1] == 0 and pct.max() == pytest.approx(2.0)
+
+
+def test_a_stitch_rides_on_its_own_piece_and_knows_the_edge_across_its_seam():
+    sk, _, _ = _sheet()
+    Q = np.array([[0.003, 0.07], [-0.003, 0.07], [0.100, 0.07]])
+    own, other = sk.rides(np.array([0, 1, 0]), Q)
+    assert sk.pid[own].tolist() == [0, 1, 0] and sk.pid[other].tolist() == [1, 0, 0] and own[2] == other[2]
+    assert np.abs(sk.uv[own[:2]] - sk.uv[other[:2]]).max() < 1e-6          # the two edges lie on one line of this pattern
 
 
 def test_strain_is_the_stretch_put_in():

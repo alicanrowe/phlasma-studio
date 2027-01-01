@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './format.js';
+import { inches, num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './format.js';
 import { partName } from './plain.js';
 import { Dims, crosses, over } from './view3d/dims.js';
 import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
@@ -258,13 +258,13 @@ export class Stage {
     this.shown = null; this.canvas.style.visibility = ''; this.dims.set([]); this.dims.hide(true); this.v.pad = { l: 40, r: 40, t: 34, b: 30 };
     const m = (view.sims || []).find((q) => q.kind === 'drape')?.material || view.parts.find((p) => p.material?.double_sided)?.material, out = await this.v.showPattern(view.pattern, { material: m, url: this.url });
     if (this.view !== view || this.tab !== 'pattern') return;
-    const of = view.inputs.find((i) => i.show_unit) || {}, n = (x) => num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit })); this.caption('', `${plural(out.length, 'piece')} to cut, all at the same scale.`);
-    this.labels = out.map((o) => { const el = h('div', { class: 'tag piece' }, h('b', { text: o.name }), ` ${n(o.size[0])} × ${withUnit(o.size[1] / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')}`); this.tags.append(el); return { under: o.at, el }; });
+    const of = view.inputs.find((i) => i.show_unit) || {}, tape = of.show_unit === 'in', n = (x) => (tape ? inches(x / 25.4, true) : num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }))), long = (x) => (tape ? `${n(x)} in` : withUnit(x / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); this.caption('', `${plural(out.length, 'piece')} to cut, all at the same scale.`);
+    this.labels = out.map((o) => { const el = h('div', { class: 'tag piece' }, h('b', { text: o.name }), ` ${n(o.size[0])} × ${long(o.size[1])}`); this.tags.append(el); return { under: o.at, el }; });
     // the marks that are matched up when it's sewn, drawn over the picture
     const ns = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(ns.namespaceURI, 'path'); ns.setAttribute('class', 'notches'); ns.setAttribute('aria-hidden', 'true'); ns.append(path); this.tags.append(ns);
     this.notches = { path, at: view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, n) => { const o = out[n]?.box; if (!o || !p.notches?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.notches.map((q) => q.map(([x, y]) => [x + dx, y + dy, 2])); }) };
     // two edges sewn together carry the same letter, and how long the seam is
-    this.notches.text = view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, k) => { const o = out[k]?.box; if (!o || !p.marks?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.marks.map((q) => { const el = document.createElementNS(ns.namespaceURI, 'text'), r = q.turn * Math.PI / 180, x = q.at[0] + dx, y = q.at[1] + dy; el.textContent = q.text.replace(/[\d.]+ cm$/, (c) => withUnit(parseFloat(c) * 10 / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); ns.append(el); return { el, at: [x, y, 2], to: [x + 20 * Math.cos(r), y + 20 * Math.sin(r), 2] }; }); });
+    this.notches.text = view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, k) => { const o = out[k]?.box; if (!o || !p.marks?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.marks.map((q) => { const el = document.createElementNS(ns.namespaceURI, 'text'), r = q.turn * Math.PI / 180, x = q.at[0] + dx, y = q.at[1] + dy; el.setAttribute('dy', '.35em'); el.textContent = q.text.replace(/[\d.]+ cm$/, (c) => long(parseFloat(c) * 10)); ns.append(el); return { el, at: [x, y, 2], to: [x + 20 * Math.cos(r), y + 20 * Math.sin(r), 2] }; }); });
     this.pieces = out; this.frame(false); this.v.draw(); this.onFrame?.();
   }
 
@@ -284,7 +284,7 @@ export class Stage {
   }
   /** a switch that colours the finished drape by how far each place is stretched */
   stretched(q, still) {
-    const top = Math.max(1, Math.ceil(q.p95)), legend = h('div', { class: 'legend', hidden: true }, h('div', { class: 'ramp', style: { '--ramp': this.v.rampCSS() } }), h('div', { class: 'ramp-ends' }, h('span', { style: { left: 0 }, text: 'no stretch' }), h('span', { class: 'end', style: { left: '100%' }, text: `${top}% or more` })));
+    const top = Math.max(1, Math.ceil(q.p95)), legend = h('div', { class: 'legend', hidden: true }, h('div', { class: 'ramp', style: { '--ramp': this.v.rampCSS() } }), h('div', { class: 'ramp-ends' }, h('span', { style: { left: 0 }, text: 'no stretch' }), h('span', { class: 'end', style: { left: '100%' }, text: `${top}% or more` })), q.say ? h('p', { class: 'ramp-say', text: q.say }) : null);
     let on = false, own = null; const tint = new Color(), stops = this.v.rampCSS().match(/#[0-9a-f]{6}/gi).map((c) => new Color(c)), view = this.view, b = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', text: 'Show the stretch' });
     b.onclick = async () => {
       on = !on; const V = this.v, cloth = V.cloth || [], each = (f) => cloth.forEach((g, i) => { const m = V.parts.get(`cloth${i}`)?.children[0]; if (m) f(m, g, i); });
