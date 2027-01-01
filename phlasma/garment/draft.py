@@ -7,8 +7,10 @@ Cock and contributors, rewritten here from the published drafting steps and defa
       half of 15 % biceps ease); chest quarter = (chest + ease) / 4; across-back 97-98 % of the shoulder; armhole through pitch and hollow points
   https://github.com/freesewing/freesewing/blob/develop/designs/wahid/src/options.mjs  shoulder inset 10 %, neck inset 5 %, front and back armhole
       inset 15 % of the shoulder seam, front armhole deeper by 0.5 % of the chest, waist and hip ease 8 %
-Ours, not theirs: the waist is taken in at the side seams only (half of what a fitted waist would need, at most 22 mm an edge), so there are no
-darts; fronts meet edge to edge on a zip.
+      the waist reduction is shared as 1/12 per side-seam edge and per dart edge (wahid/src/shared.mjs, constructMainDart), the dart at mid front
+      panel with its tip 35 % of the way up from the waist
+Ours, not theirs: no dart in the back (the back keeps that ease), the front dart runs out at the hem at its waist width, 6 % ease at the hem, and
+the fronts meet edge to edge on a zip.
 
 Skirt: simple geometry derived here. A skirt with no darts that has the waist girth W at the top and the hip girth H at depth D is a cone; its flat
 pattern is a ring sector of angle (H - W) / D and inner radius W / angle, cut into a front and two backs. Same idea as closing the waist dart of a
@@ -55,7 +57,8 @@ class Piece:
     def cut_line(self, sa):
         """the outline grown by the seam allowance, mitred at the corners"""
         from shapely.geometry import Polygon
-        g = Polygon(self.outline()).buffer(sa, join_style="mitre", mitre_limit=2.0) if sa > 0 else Polygon(self.outline())
+        O = np.vstack([P[:-1] for n, P in zip(self.edges, self.lines) if not n.startswith("dart")])  # a dart is stitched and folded, not cut out
+        g = Polygon(O).buffer(sa, join_style="mitre", mitre_limit=2.0) if sa > 0 else Polygon(O)
         return np.array(g.exterior.coords)[:-1]
 
     def job(self, step=4.0):
@@ -94,11 +97,11 @@ def vest(m):
     L = np.linalg.norm(tip - hps)
     hps_i, tip_i = hps + u * 0.05 * L, tip - u * 0.10 * L
     under_y = -(waist_y - 0.905 * armpit)
-    take = min(22.0, 0.5 * max(0.0, (m["chest"] + m["ease"]) - 1.08 * m["waist"]) / 4.0)  # per edge, at the waist
+    dart = take = min(24.0, max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 12.0)  # per edge: Wahid's `wr12`
     nb = 0.05 * m["neck"]
     hem_y = -(nb + m["length"])  # length is measured down the centre back, from the neckline to the hem
-    hipq = max(quarter - take * 0.5, 1.08 * m["hip"] / 4.0 if hem_y < -(waist_y + 100) else quarter - take * 0.5)
-    hipq = min(hipq, quarter + 12.0)
+    level = np.interp(-hem_y, [waist_y, waist_y + 0.36 * waist_y], [m["waist"], m["hip"]])  # body girth where the hem falls
+    hipq = float(np.clip(1.06 * level / 4.0 + dart / 2.0, quarter - take, quarter + 12.0))
 
     def side():
         """hem -> underarm, taken in at the waist; the same curve front and back so the seam matches by construction"""
@@ -140,7 +143,22 @@ def vest(m):
     a, b = half / np.pi * 1.12, half / np.pi * 0.90
     wrap = {"half": half / 1000, "a": a / 1000, "b": b / 1000}
     back = Piece("back", full, g, notch, wrap={**wrap})
-    fr = Piece("front right", [("hem", np.array([[0.0, hem_y], [hipq, hem_y]])), ("side", s), ("armhole", af), ("shoulder", np.array([tip_i, hps_i])), ("neck", fn[::-1]), ("front", np.array([cf, [0.0, hem_y]]))],
+    dc, top = quarter * 0.5, -waist_y + 0.35 * waist_y  # dart centre and tip: Wahid's `constructMainDart`
+    leg = chain(np.array([[dc - dart, hem_y], [dc - dart, -waist_y - 20]]), bez([dc - dart, -waist_y - 20], [dc - dart, -waist_y + 0.35 * (top + waist_y)], [dc - 0.15 * dart, top - 0.35 * (top + waist_y)], [dc, top]))
+    leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
+    fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
+
+    def hem(xa, xb):
+        """heights follow the hem with the dart closed, so it sews up without a step"""
+        x = np.linspace(xa, xb, 30)
+        s = np.where(x > dc, x - 2 * dart, x) / (hipq - 2 * dart)
+        return np.c_[x, hem_y - fall * (0.5 + 0.5 * np.cos(np.pi * s))]
+    if not (dart > 3 and hem_y < -waist_y - 30):
+        dart = 0.0
+    leg = leg + np.c_[np.zeros(len(leg)), np.where(np.arange(len(leg)) == 0, hem(dc - dart, dc - dart)[0, 1] - hem_y, 0.0)]
+    leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
+    hemline = [("hem_f", chain(hem(0.0, dc - dart)[:-1], leg[:1])), ("dart_f", leg), ("dart_s", leg2), ("hem_s", chain(leg2[-1:], hem(dc + dart, hipq)[1:]))] if dart else [("hem", hem(0.0, hipq))]
+    fr = Piece("front right", [*hemline, ("side", s), ("armhole", af), ("shoulder", np.array([tip_i, hps_i])), ("neck", fn[::-1]), ("front", np.array([cf, [0.0, hem_y - fall]]))],
                [[quarter * 0.5, hem_y + 80], [quarter * 0.5, under_y - 20]], [("side", wl)])
     flp = mirrored(fr, "front left")
     # bearing: the back's +x is the wearer's left (engine convention), so the front whose side sits at +x is measured from centre front
@@ -150,14 +168,18 @@ def vest(m):
     # +x on the back meets -x of a front (x0 puts x = -quarter at half - quarter, the same side seam)
     S = [seam(P, "back", "side_r", "front left", "side"), seam(P, "back", "side_l", "front right", "side"), seam(P, "back", "shoulder_r", "front left", "shoulder"), seam(P, "back", "shoulder_l", "front right", "shoulder"),
          seam(P, "front right", "front", "front left", "front", kind="zip")]
+    if len(hemline) > 1:
+        S += [seam(P, n, "dart_f", n, "dart_s", kind="dart") for n in ("front right", "front left")]
     return P, S, {"underarm_y": under_y, "waist_y": -waist_y, "hem_y": hem_y, "quarter": quarter, "take_in": take, "back_neck_y": -nb, "hps": hps_i.tolist(), "tip": tip_i.tolist()}
 
 
 def skirt(m):
-    """m: waist, hip, waist_ease, ease, length, flare, band, hip_depth -> (pieces, seams, facts)"""
-    W, H, D, L = m["waist"] + m["waist_ease"], m["hip"] + m["ease"], m["hip_depth"], m["length"] - m["band"]
-    D = D - m["band"] / 2.0  # the band is centred on the waist, so the skirt starts half a band below it
-    fit = (H - W) / D
+    """m: waist, waist_ease, ease, length, flare, band, profile -> (pieces, seams, facts). profile = [(mm below the waist, girth of the body there)], the hip last:
+    the cone must clear every one of them by the ease, and the tightest sets its angle"""
+    W, L = m["waist"] + m["waist_ease"], m["length"] - m["band"]
+    low = m["profile"][-1][0]
+    fit = max((g + m["waist_ease"] + (m["ease"] - m["waist_ease"]) * d / low - W) / (d - m["band"] / 2.0) for d, g in m["profile"] if d > 0.4 * low)  # ease grows from the waist's to the hip's; the band is centred on the waist; the skirt starts half a band below it
+    D = m["profile"][-1][0] - m["band"] / 2.0
     ang = max(fit, 0.06) + m["flare"] / L
     r0 = W / ang
     R = r0 + L

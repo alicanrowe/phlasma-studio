@@ -83,6 +83,24 @@ def k_dist_gs(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), e: wp.array(
 
 
 @wp.kernel
+def k_seam(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), e: wp.array(dtype=wp.vec2i), rest: wp.array(dtype=float), scale: float,
+           start: int):
+    k = wp.tid() + start
+    i = e[k][0]
+    j = e[k][1]
+    ws = w[i] + w[j]
+    d = x[i] - x[j]
+    L = wp.length(d)
+    if ws == 0.0 or L < 1.0e-9:
+        return
+    c = L - rest[k] * scale
+    if c > 0.0:
+        d = d * (c / (L * ws))
+        x[i] = x[i] - d * w[i]
+        x[j] = x[j] + d * w[j]
+
+
+@wp.kernel
 def k_apply(x: wp.array(dtype=wp.vec3), dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float), relax: float):
     i = wp.tid()
     c = cnt[i]
@@ -148,6 +166,43 @@ def k_body(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), w: wp.array(
             p = p - tn * mu
             x[i] = p
             hit[i] = 1
+
+
+@wp.kernel
+def k_body_find(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), mesh: wp.uint64, partner: wp.array(dtype=int),
+                cp: wp.array(dtype=wp.vec3), cn: wp.array(dtype=wp.vec3)):
+    """contact_once: the nearest body point and its outward normal for this step; k_body_plane then reuses them every iteration"""
+    i = wp.tid()
+    cn[i] = wp.vec3(0.0)
+    if w[i] == 0.0 or partner[i] >= 0:
+        return
+    q = wp.mesh_query_point_sign_normal(mesh, x[i], 0.25)
+    if q.result:
+        c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
+        d = x[i] - c
+        dist = wp.length(d)
+        n = wp.mesh_eval_face_normal(mesh, q.face)
+        if dist > 1.0e-5:
+            n = d / dist * q.sign
+        cp[i] = c
+        cn[i] = n
+
+
+@wp.kernel
+def k_body_plane(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), cp: wp.array(dtype=wp.vec3), cn: wp.array(dtype=wp.vec3),
+                 thick: float, mu: float, hit: wp.array(dtype=int)):
+    i = wp.tid()
+    n = cn[i]
+    if wp.dot(n, n) < 0.5:
+        return
+    p = x[i]
+    pen = thick - wp.dot(p - cp[i], n)
+    if pen > 0.0:
+        p = p + n * pen
+        mv = p - xp[i]
+        tn = mv - n * wp.dot(mv, n)
+        x[i] = p - tn * mu
+        hit[i] = 1
 
 
 @wp.kernel
@@ -236,6 +291,7 @@ class Cloth:
         seam0 = np.linalg.norm(X[pairs[:, 0]] - X[pairs[:, 1]], axis=1) if len(pairs) else np.zeros(0)
         self.n, self.nE, self.nB, self.nS = n, len(Eu), len(B), len(pairs)
         W = lambda a, dt: wp.array(a, dtype=dt, device=self.dev)
+        self.x0 = np.asarray(X, float).copy()
         self.x = W(X.astype(np.float32), wp.vec3)
         self.xp = W(X.astype(np.float32), wp.vec3)
         self.v = wp.zeros(n, dtype=wp.vec3, device=self.dev)
@@ -316,8 +372,11 @@ class Cloth:
         self.mesh.refit()
 
     def step(self, dt, iters=20, seam_scale=0.0, seam_alpha=1e-9, g=-9.81, damp=0.99, stretch_alpha=1e-8,
-             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True):
-        """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression."""
+             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True, contact_once=False, seam_last=False):
+        """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression.
+        contact_once: find each particle's nearest body point once a step and hold it as a plane through the iterations (the mesh search is
+        four fifths of the CPU time); the default searches again in every iteration.
+        seam_last: pull the seams shut once more after bending in each iteration, so stiff leather does not hold them open."""
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
         a_s = stretch_alpha / dt ** 2
@@ -338,6 +397,11 @@ class Cloth:
                 self.qbend.project()
             if sb is not None:
                 sb.project()
+            if seam_last:
+                if getattr(self, "slast", None) is None:
+                    self._seams_last()
+                for start, cnt in self.slast[3]:
+                    wp.launch(k_seam, cnt, [self.x, self.w, self.slast[0], self.slast[1], seam_scale, start], device=self.dev)
             if self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
@@ -346,9 +410,26 @@ class Cloth:
             if pair_collide:
                 wp.launch(k_body_pair, n, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit], device=self.dev)
                 wp.launch(k_add, n, [self.x, self.db], device=self.dev)
+            if contact_once:
+                if it == 0:
+                    if getattr(self, "cp", None) is None:
+                        self.cp, self.cn = (wp.zeros(n, dtype=wp.vec3, device=self.dev) for _ in range(2))
+                    wp.launch(k_body_find, n, [self.x, self.w, self.mesh.id, self.partner if pair_collide else self.noparts, self.cp, self.cn], device=self.dev)
+                wp.launch(k_body_plane, n, [self.x, self.xp, self.cp, self.cn, thick, mu if it == iters - 1 else 0.0, self.hit], device=self.dev)
+                continue
             wp.launch(k_body, n, [self.x, self.xp, self.w, self.mesh.id, thick, mu if it == iters - 1 else 0.0,
                                   self.hit, self.partner if pair_collide else self.noparts], device=self.dev)
         wp.launch(k_vel, n, [self.x, self.xp, self.v, dt, 3.0], device=self.dev)
+
+    def _seams_last(self):
+        P = np.asarray(self.pairs, np.int64).reshape(-1, 2)
+        P = P[P[:, 0] != P[:, 1]]
+        r0 = np.linalg.norm(self.x0[P[:, 0]] - self.x0[P[:, 1]], axis=1)
+        col = _greedy_colour(P, self.n)
+        o = np.argsort(col, kind="stable")
+        P, r0, col = P[o], r0[o], col[o]
+        R = [(int(np.nonzero(col == c)[0][0]), int((col == c).sum())) for c in range(col.max() + 1)] if len(P) else []
+        self.slast = (wp.array(P.astype(np.int32), dtype=wp.vec2i, device=self.dev), wp.array(r0.astype(np.float32), dtype=float, device=self.dev), None, R)
 
     def positions(self):
         return self.x.numpy().astype(np.float64)

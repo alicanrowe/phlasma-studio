@@ -385,6 +385,16 @@ def drape(job, out, log, **opts):
         if len(H6):
             cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
+    if o.get("bend_seam_flat") and o.get("bend_G"):
+        # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
+        # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
+        from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
+        H6 = [seam_hinges(tris, pid, G["pairs"], np.arange(len(G["meshes"])) == i) for i in range(len(G["meshes"]))]
+        H6 = np.vstack([h[pid[h[:, 4]] > i] for i, h in enumerate(H6) if len(h)])  # each seam once
+        if len(H6):
+            cl.sbend = SeamBending(cl, H6, uv, X, float(o["bend_seam_flat"]) * CLOTH_Q_SCALE)
+            cl.sbend.phi0.assign(np.full(len(H6), np.pi, np.float32))
+        log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
@@ -396,7 +406,7 @@ def drape(job, out, log, **opts):
     watch = o.get("watch")  # opt-in observer: start(...) once, then frame(phase, i, n, positions) every watch.every steps; never touches the sim
     if watch is not None:
         watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
-    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
+    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick", "contact_once", "seam_last") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     # Optional checkpoint file (`checkpoint=path`, `checkpoint_every=N` steps): a long drape survives a restart. The file holds

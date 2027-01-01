@@ -104,6 +104,11 @@ class Form:
         R = r[i - 1] - f[k, i - 1] * (r[i] - r[i - 1]) / (f[k, i] - f[k, i - 1])
         return float(ConvexHull(np.c_[R * np.cos(a), R * np.sin(a)]).area) * 10.0  # of a 2D hull `area` is the perimeter
 
+    def profile(self, top, low, n=6):
+        """[(mm below `top`, girth there)] at n evenly spaced heights down to `low`, read with the tape on this form"""
+        a, b = self.L[top] * self.s, self.L[low] * self.s
+        return [(float(a - z) * 10.0, self.girth(z)) for z in np.linspace(a, b, n + 1)[1:]]
+
     def level(self, name):
         """height of a tape level, metres"""
         return self.L[name] * self.s / 100.0
