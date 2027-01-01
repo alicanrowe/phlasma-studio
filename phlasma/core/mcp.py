@@ -31,6 +31,7 @@ def _summary(run):
     outs = run.get("outputs") or {}
     ev = [v for k, v in outs.items() if "evidence" in k or "record" in k]
     return {"status": run.get("status"), "failed_checks": run.get("failed_checks", []), "error": run.get("error"),
+            **({"not_checked": run["not_checked"]} if run.get("not_checked") else {}),
             "metrics": run.get("metrics", {}), "outputs": outs, "evidence_record": ev[0] if ev else None,
             "run_folder": run.get("out"), "seconds": run.get("seconds")}
 
@@ -93,7 +94,7 @@ def serve():
                 run = run_verb(t["_m"], t["_v"], t["_fn"], a.get("job") or {}, out, echo=False, **(a.get("opts") or {}))
                 run["out"] = out
                 res = {"content": [{"type": "text", "text": json.dumps({**_summary(run), "run": run}, default=str)}],
-                       "isError": run.get("status") not in ("ok",)}
+                       "isError": run.get("status") not in ("ok", "not_fully_checked")}
         elif rid is None:  # notification
             continue
         else:

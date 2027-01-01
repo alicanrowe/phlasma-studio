@@ -151,8 +151,8 @@ def to_markdown(rec, findings=None):
     L = [f"# Evidence record: {d.get('name')} {d.get('revision')}", "", *([f"Supersedes: {d['supersedes']}", ""] if d.get("supersedes") else []), f"Design status: **{rec.get('status')}**  (counts {rec.get('counts')})", ""]
     L += ["| ID | Requirement | Status | Method | Result |", "|---|---|---|---|---|"]
     for r in rec.get("requirements", []):
-        sf = r.get("safety") or {}
-        L.append(f"| {r['id']} | {r['text']} | {LABEL[r['status']]} | {r.get('method') or 'none'} | {('P(pass) ' + _num(sf.get('p_pass'))) if sf.get('p_pass') is not None else ''} |")
+        sf, a = r.get("safety") or {}, (r.get("result") or {}).get("assumes")
+        L.append(f"| {r['id']} | {r['text']} | {LABEL[r['status']]} | {r.get('method') or 'none'}{'. Assumes: ' + str(a) if a else ''} | {('P(pass) ' + _num(sf.get('p_pass'))) if sf.get('p_pass') is not None else ''} |")
     L += ["", "Still assumed (not measured): " + (", ".join(rec.get("calibration", {}).get("still_assumed", [])) or "none"), ""]
     if findings is not None:
         L += ["## Verification", ""] + [f"- {'PASS' if f['ok'] else 'FAIL'}: {f['text']}" for f in findings]

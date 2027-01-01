@@ -8,7 +8,7 @@ simpler form used here for the solid check, Kb is reported) against 0.45 Sut wit
 (Shigley eq. 10-13). The candidate with the least wire volume that passes and fits the OD (and ID) limits wins; a verify record is sealed and a STEP of the coil is written.
 Cross-check: A / d^m is inside the ASTM A228 tensile band at 1 mm (2150-2400 MPa) and 2 mm (1950-2200 MPa), read from the standard's public preview.
 Shear modulus: two sources disagree for A228 (72 GPa a materials database, 81.7 GPa Shigley). The coils are sized at the middle value and the working force is checked at BOTH ends: it must stay within `rate_tolerance` (default 0.10) of the
-request, else the job fails loudly and asks for a measured modulus (job key g_gpa collapses the band). The stress at solid uses the high end. Optional surge: `forcing_hz` with `surge_factor` (default 15, chosen) requires the first natural frequency of the coil, f = 1/2 sqrt(k / m_active) with both ends held, to be that many times the forcing frequency. Optional fatigue: with `cycles` >= 1e7 and optional `min_force_n` (default 0) the force swing is checked by the Gerber
+request, else the job fails loudly and asks for a measured modulus (job key g_gpa collapses the band). The stress at solid uses the high end. Optional surge: `forcing_hz` with `surge_factor` (default 15, chosen) requires the first natural frequency of the coil, f = 1/2 sqrt(k / m_active) with both ends held, to be that many times the forcing frequency. Optional fatigue: with `cycles` >= 1e3 and optional `min_force_n` (default 0) the force swing is checked by the Gerber
 criterion on Zimmerli's unpeened endurance components (Ssa 241, Ssm 379 MPa, Ssu = 0.67 Sut, Sse = Ssa / (1 - (Ssm/Ssu)^2)), Bergstrasser Kb on both parts (conservative), factor 1.5 chosen; fewer cycles are not credited, no peening.
 Limits: no set removal, no surge, no relaxation or temperature; the coil pitch is not modelled in STEP (a plain helix sweep); nothing built or tested."""
 import json
@@ -16,6 +16,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 WIRES = [0.5, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
 A_MPA, M_EXP = 2211.0, 0.145
@@ -56,6 +57,7 @@ def fatigue_n(c, F, fmin, hi=1.0):
     return safety_factor("gerber", k * fa * hi, k * fm * hi, sse, ssu)
 
 
+FATIGUE_FROM = 1e3         # cycles: from here the S-N line of lifecycle.py starts (Shigley sec. 6-8). The only endurance data here is for infinite life, so any cycled spring must meet it; it was skipped below 1e7
 RHO_STEEL = 7850.0       # kg/m^3
 
 
@@ -71,6 +73,11 @@ def spring(job, out, log, **opts):
     for k in ("force_n", "deflection_mm", "max_od_mm"):
         if k not in req:
             raise BadJob(f"spring: requirements need {k!r}")
+    GC.check_requirements("spring", req, positive=("force_n", "deflection_mm", "max_od_mm", "g_gpa", "surge_factor"), zero_ok=("min_id_mm", "clash", "cycles", "forcing_hz", "min_force_n"), factors=("solid_factor",), fractions=("rate_tolerance",))
+    if req.get("end_support", "flat_flat") not in ALPHA:
+        raise BadJob(f"spring: end_support must be one of {sorted(ALPHA)}")
+    if float(req.get("min_force_n", 0)) > float(req["force_n"]):
+        raise BadJob("spring: min_force_n is above force_n")
     os.makedirs(out, exist_ok=True)
     F, y, od = float(req["force_n"]), float(req["deflection_mm"]), float(req["max_od_mm"])
     min_id = float(req.get("min_id_mm", 0))
@@ -106,13 +113,14 @@ def spring(job, out, log, **opts):
                 continue
             if forcing > 0 and surge_hz(c, lo) < surge_n * forcing:
                 continue
-            if cycles >= 1e7 and fatigue_n(c, F, fmin, hi) < fat_n:
+            if cycles >= FATIGUE_FROM and fatigue_n(c, F, fmin, hi) < fat_n:
                 continue
             if best is None or c["volume"] < best["volume"]:
                 best = c
     if best is None:
         raise BadJob(f"spring: no music-wire spring (d {WIRES[0]:g} to {WIRES[-1]:g} mm, C 4 to 12) meets {F:g} N at {y:g} mm inside OD {od:g} mm with solid factor {nf:g} and absolute stability ({tried} sized, none passed)")
     b = best
+    log("picked", sizes_tried=tried, wire_mm=b["d"], outside_mm=b["D"] + b["d"], coils=b["Nt"])
     man = {"name": req.get("name", "spring"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "shear stress at solid height against torsional yield over the factor", "expr": f"{0.45 * sut(b['d'])} / {b['tau_solid'] * g_hi / (G / 1000.0)}", "limit": nf, "op": ">=", "unit": "x",
@@ -128,10 +136,10 @@ def spring(job, out, log, **opts):
     if forcing > 0:
         man["stages"]["formulas"].append({"name": "natural frequency over the forcing frequency (surge)", "expr": f"{surge_hz(b, g_lo / (G / 1000.0))} / {forcing}", "limit": surge_n, "op": ">=", "unit": "x",
             "source": f"f = (1/2) sqrt(k / m_active), both ends held, steel {RHO_STEEL:g} kg/m^3, rate at the soft end of the modulus band; forcing {forcing:g} Hz; ratio {surge_n:g} chosen (Shigley advises 15 to 20, Wahl's older rule is 13)"})
-    if cycles >= 1e7:
+    if cycles >= FATIGUE_FROM:
         n_f = fatigue_n(b, F, fmin, g_hi / (G / 1000.0))
         man["stages"]["formulas"].append({"name": "Gerber fatigue factor at 1e7 cycles (Zimmerli, unpeened)", "expr": f"{n_f}", "limit": fat_n, "op": ">=", "unit": "x",
-            "source": f"force swing {fmin:g} to {F:g} N, Kb {b['Kb']:.3f} on both parts, Ssa {SSA:g}, Ssm {SSM:g} MPa (amesweb.info and Oakland ME 486 sheets; Shigley table attribution not confirmed), Ssu = 0.67 Sut, factor {fat_n:g} chosen; no peening, 1e7 cycles only"})
+            "source": f"force swing {fmin:g} to {F:g} N, Kb {b['Kb']:.3f} on both parts, Ssa {SSA:g}, Ssm {SSM:g} MPa (amesweb.info and Oakland ME 486 sheets; Shigley table attribution not confirmed), Ssu = 0.67 Sut, factor {fat_n:g} chosen; no peening; infinite life, also asked of a shorter life ({cycles:g} cycles) because no finite-life data is used"})
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     files = {}
@@ -144,7 +152,7 @@ def spring(job, out, log, **opts):
         files = {"spring_step": os.path.join(out, "spring.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])
-    summary = {"requirements": req, "wire_mm": b["d"], "mean_diameter_mm": b["D"], "index": b["C"], "active_coils": b["Na"], "total_coils": b["Nt"], "rate_n_per_mm": b["k"],
+    summary = {"requirements": req, "fatigue_checked": cycles >= FATIGUE_FROM, "wire_mm": b["d"], "mean_diameter_mm": b["D"], "index": b["C"], "active_coils": b["Na"], "total_coils": b["Nt"], "rate_n_per_mm": b["k"],
                "free_length_mm": b["L0"], "natural_frequency_hz_soft_end": surge_hz(b, g_lo / (G / 1000.0)), "rate_band_n_per_mm": [g_lo / (G / 1000.0) * b["k"], g_hi / (G / 1000.0) * b["k"]], "solid_length_mm": b["Ls"], "force_at_solid_n": b["Fs"], "shear_work_mpa": b["tau_work"], "shear_solid_mpa": b["tau_solid"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spring.json"), "w"), indent=1, default=float)

@@ -36,6 +36,7 @@ LABEL = "simulation only, nothing built"
 DIRECT_MAX_DOFS = 60000  # MY CHOICE: above this the pyamg iterative solver is used. Measured 17 Dec 2026 on NAFEMS LE10 at 71k dofs:
 #                          SuperLU 71 s, pyamg SA+CG 11 s (37 iterations), same answer to 1e-12
 AMG_MAXITER = 300        # MY CHOICE
+MAX_TOL_REL = 0.02       # MY CHOICE: a selector tolerance above 2 % of the part size is a mistake (a tol of 290 mm on a 300 mm strut held all of it, 1 Jan 2027)
 
 
 # ---------------------------------------------------------------- meshing
@@ -61,45 +62,68 @@ def _glued(geo):
     return OCCGeometry(Glue(list(sh.solids)))
 
 
-def mesh_geometry(src, maxh, grading=0.3):
-    """tet-mesh a STEP/BREP/STL path, a build123d shape or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids)."""
-    try:
-        import OCP.TopoDS  # noqa: F401  load build123d's OpenCASCADE before Netgen's own copy: the other order crashes the interpreter (seen 17 Dec 2026)
-    except ImportError:
-        pass
-    try:
-        from netgen.occ import OCCGeometry
-    except ImportError as e:  # pragma: no cover
-        raise ImportError("solid_fea needs Netgen for meshing: pip install netgen-mesher (LGPL-2.1)") from e
-    tmp = None
-    if isinstance(src, (str, os.PathLike)):
-        path = str(src)
-        ext = os.path.splitext(path)[1].lower()
-        if ext in (".stl",):
+def _mesh_here(src, maxh, grading):
+    """mesh a CAD file path or a netgen.occ shape in this process"""
+    from netgen.occ import OCCGeometry
+    if isinstance(src, str):
+        ext = os.path.splitext(src)[1].lower()
+        if ext == ".stl":
             from netgen.stl import STLGeometry
-            geo = STLGeometry(path)
+            geo = STLGeometry(src)
         elif ext in (".step", ".stp", ".brep", ".iges", ".igs"):
-            geo = OCCGeometry(path)
+            geo = OCCGeometry(src)
         else:
             raise ValueError(f"solid_fea: unknown geometry file type {ext!r}")
-    elif hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: hand over through a STEP file (two OCCT builds in one process)
-        from build123d import export_step
-        tmp = tempfile.NamedTemporaryFile(suffix=".step", delete=False)
-        tmp.close()
-        export_step(src, tmp.name)
-        geo = OCCGeometry(tmp.name)
     else:
         geo = OCCGeometry(src)
-    geo = _glued(geo)
-    try:
-        ngm = geo.GenerateMesh(maxh=float(maxh), grading=float(grading))
-    finally:
-        if tmp is not None:
-            os.unlink(tmp.name)
-    p, t, f, fid = _netgen_mesh_to_arrays(ngm)
+    p, t, f, fid = _netgen_mesh_to_arrays(_glued(geo).GenerateMesh(maxh=float(maxh), grading=float(grading)))
     if len(t) == 0:
         raise ValueError("solid_fea: the mesher produced no tetrahedra (is the geometry a closed solid?)")
     return {"points": p, "tets": t, "faces": f, "face_ids": fid}
+
+
+_CHILD = """import importlib.util, sys
+import numpy as np
+spec = importlib.util.spec_from_file_location("solid_fea_mesher", sys.argv[1])          # by file: the package would load build123d
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+try:
+    r = m._mesh_here(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]))
+except Exception as e:
+    sys.exit(f"{type(e).__name__}: {e}")
+np.savez(sys.argv[5], **r)
+"""
+
+
+def _mesh_apart(path, maxh, grading):
+    """the same mesh from a process of its own. build123d and Netgen each bring a copy of OpenCASCADE and both name its classes (gp_Pnt) in one shared table:
+    on macOS the second one loaded fails to import, and on Linux the wrong load order crashes the interpreter."""
+    import importlib.util
+    import subprocess
+    import sys
+    if importlib.util.find_spec("netgen") is None:
+        raise ImportError("solid_fea needs Netgen for meshing: pip install netgen-mesher (LGPL-2.1)")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "mesh.npz")
+        r = subprocess.run([sys.executable, "-c", _CHILD, os.path.abspath(__file__), os.path.abspath(path), repr(float(maxh)), repr(float(grading)), out], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode:
+            raise ValueError("solid_fea: " + ((r.stderr.strip().splitlines() or [f"the mesher stopped with code {r.returncode}"])[-1]).replace("ValueError: solid_fea: ", ""))
+        with np.load(out) as z:
+            return {k: z[k] for k in ("points", "tets", "faces", "face_ids")}
+
+
+def mesh_geometry(src, maxh, grading=0.3):
+    """tet-mesh a STEP/BREP/STL path, a build123d shape or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids).
+    Files and build123d shapes are meshed in a separate process (see _mesh_apart)."""
+    if isinstance(src, (str, os.PathLike)):
+        return _mesh_apart(str(src), maxh, grading)
+    if hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: hand over through a STEP file
+        from build123d import export_step
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "shape.step")
+            export_step(src, path)
+            return _mesh_apart(path, maxh, grading)
+    return _mesh_here(src, maxh, grading)
 
 
 # ---------------------------------------------------------------- selectors
@@ -109,6 +133,8 @@ def _predicate(sel, scale):
     if not isinstance(sel, dict):
         raise ValueError(f"solid_fea: bad selector {sel!r}")
     tol = float(sel.get("tol", 1e-6 * scale))
+    if not 0 <= tol <= MAX_TOL_REL * scale:
+        raise ValueError(f"solid_fea: selector tol {tol:g} mm is over {MAX_TOL_REL:.0%} of the part size ({scale:g} mm): it would pick far more than the face meant; use a box")
     if "plane" in sel:
         pl = sel["plane"]
         if isinstance(pl, str):

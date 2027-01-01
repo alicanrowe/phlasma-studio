@@ -13,6 +13,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 # (nominal diameter mm, pitch mm = lead for a single start) trapezoidal threads, ISO 2904 geometry; the formulas are from the standard as quoted, not fetched from it
 SCREWS = [(10, 2), (12, 3), (14, 4), (16, 4), (20, 4), (24, 5)]
@@ -30,6 +31,9 @@ def screw_jack(job, out, log, **opts):
     for k in ("load_n", "stroke_mm", "speed_mm_s"):
         if k not in req:
             raise BadJob(f"screw_jack: requirements need {k!r}")
+    GC.check_requirements("screw_jack", req, positive=("load_n", "stroke_mm", "speed_mm_s"), factors=("strength_factor", "margin"))
+    if req.get("end_condition", "pinned") not in K_END:
+        raise BadJob(f"screw_jack: end_condition must be one of {sorted(K_END)}")
     os.makedirs(out, exist_ok=True)
     F, L, v = float(req["load_n"]), float(req["stroke_mm"]), float(req["speed_mm_s"])
     K = K_END[req.get("end_condition", "pinned")]
@@ -71,6 +75,7 @@ def screw_jack(job, out, log, **opts):
     if chosen is None:
         raise BadJob(f"screw_jack: no listed motor delivers {margin:g}x of the raising torque on any screw that passes the strength rows (last tried {last[0]}: {last[1]:.3f} N m at {last[2]:.0f} rpm); lower the speed or add a reducer")
     P = chosen["P"]
+    log("picked", screw=f"Tr{chosen['d']}x{P}", motor=motor[0])
     rpm = v / P * 60.0
     locks = FR.power_screw_self_locks(P, chosen["d2"], mu_lo)
     man = {"name": req.get("name", "screw_jack"), "revision": "r1", "requirements": [], "_dir": out,

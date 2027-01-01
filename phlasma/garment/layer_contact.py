@@ -11,7 +11,7 @@ Job key: cover = [{"over": [names], "under": [names], "gap": 0.003, "reach": 0.0
 import numpy as np
 import warp as wp
 
-from .layer_order import k_order
+from .layer_order import push
 
 
 def shoot(P, N, A, B, C, reach, chunk=256):
@@ -86,16 +86,13 @@ class LayerContact:
             self.depth.append(t)
 
     def project(self):
-        from .sim_xpbd import k_apply
         if self.inner is not None:
             self.inner.project()
         if self.calls % self.every == 0:
             self.match()
         self.calls += 1
-        c = self.cl
-        for n, v, t, b, s, gap in self.sets:
-            wp.launch(k_order, n, [c.x, c.w, v, t, b, s, gap, c.dx, c.cnt], device=c.dev)
-            wp.launch(k_apply, c.n, [c.x, c.dx, c.cnt, 1.0], device=c.dev)
+        for q in self.sets:
+            push(self.cl, *q)
 
     def wrong_side(self):
         """Share of covered vertices now above the piece that should lie on them (the larger of this and the inner order's)."""

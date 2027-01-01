@@ -3,7 +3,7 @@ import hashlib, json, os, platform, time, traceback
 
 from .log import RunLog
 
-EXIT = {"ok": 0, "bad_job": 2, "check_failed": 3, "error": 4}
+EXIT = {"ok": 0, "bad_job": 2, "check_failed": 3, "error": 4, "not_fully_checked": 5}
 
 
 class BadJob(Exception):
@@ -34,6 +34,19 @@ def job_hash(job):
     return hashlib.sha1(json.dumps({k: v for k, v in job.items() if not k.startswith("_")}, sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
+def not_checked(res):
+    """[{"check", "why"}]: what a run did not look at, so "ok" is never read as "checked and fine". Gathered from a verb's own "not_checked" list
+    and from any check that carries "skipped" or "not_checked" (text, a list, or {name: why}). It changes the status only for
+    the checks a verb lists under "must_check": nothing failed but one of those had nothing to go on -> "not_fully_checked", never "ok"."""
+    out = [dict(x) for x in res.get("not_checked") or []]
+    for k, v in (res.get("checks") or {}).items():
+        for key in ("skipped", "not_checked"):
+            w = v.get(key) if isinstance(v, dict) else None
+            if w:
+                out.append({"check": k, "why": "; ".join(f"{a}: {b}" for a, b in w.items()) if isinstance(w, dict) else "; ".join(map(str, w)) if isinstance(w, list) else str(w)})
+    return out
+
+
 def run_verb(module, verb, fn, job_src, out, **opts):
     """fn(job, out_dir, log, **opts) -> dict(outputs=..., checks=..., metrics=...)."""
     job = load_job(job_src)
@@ -53,8 +66,16 @@ def run_verb(module, verb, fn, job_src, out, **opts):
                 raise BadJob(f"schema: {e.message} at {list(e.absolute_path)}") from None
         res = fn(job, out, log, **opts) or {}
         run.update(res)
+        run.pop("not_checked", None)
+        unseen = not_checked(res)
+        if unseen:
+            run["not_checked"] = unseen
+            log("not_checked", "warn", checks=sorted({x["check"] for x in unseen}))
         failed = [k for k, v in (res.get("checks") or {}).items() if isinstance(v, dict) and not v.get("pass", True)]
-        run["status"] = "check_failed" if failed else "ok"
+        open_ = sorted({x["check"] for x in unseen} & set(run.pop("must_check", None) or []))
+        run["status"] = "check_failed" if failed else "not_fully_checked" if open_ else "ok"
+        if open_:
+            run["must_state"] = open_
         if failed:
             run["failed_checks"] = failed
     except BadJob as e:

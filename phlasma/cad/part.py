@@ -65,7 +65,8 @@ class Part:
             v, f = self.shape.tessellate(t, 0.15)
             V = np.round(np.array([[p.X, p.Y, p.Z] for p in v]), 7)   # weld apexes/seams the mesher leaves split
             m = trimesh.Trimesh(V, np.array(f), process=True)
-            m.update_faces(m.nondegenerate_faces())
+            f = m.faces                                     # drop only triangles that lost a corner to the weld. One with three corners in a
+            m.update_faces((f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0]))     # line has no area but closes the seam between its neighbours
             m.remove_unreferenced_vertices()
             m.merge_vertices()
         else:
@@ -128,6 +129,14 @@ class Model:
     def plate(self, name, poly, M, thick, material="walnut", **meta):
         p = Part(name, "plate", material, **meta)
         p.poly, p.thick, p.M = poly, float(thick), np.asarray(M, float)
+        if not poly.is_valid or poly.is_empty:
+            from shapely.validation import explain_validity
+            raise ValueError(f"plate {name}: the outline is not one closed shape with its holes inside it ({explain_validity(poly)})")
+        if not 0 < p.thick < float("inf"):
+            raise ValueError(f"plate {name}: thickness {thick} is not a positive number")
+        R = p.M[:3, :3]
+        if not np.allclose(R.T @ R, np.eye(3), atol=1e-3) or not np.isfinite(p.M).all():
+            raise ValueError(f"plate {name}: the frame's u, v, w must be unit vectors at right angles, or the 3D part differs from its cut outline")
         p.meta.setdefault("grain", "u")
         return self.add(p)
 

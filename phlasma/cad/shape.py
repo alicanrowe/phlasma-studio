@@ -47,6 +47,12 @@ def shape_check(spec, base="."):
     mesh = trimesh.load(p, force="mesh")
     m = surface_metrics(mesh, spec.get("region"))
     out = {"name": spec["name"], **m, "limits": {}, "pass": True}
+    if m["edges"] == 0 or not (np.isfinite(m["kappa_p95_per_mm"]) and np.isfinite(m["area_mm2"])):  # nothing was measured: r95 = inf would read as a perfect surface
+        out.update(**{"pass": False}, note="no edge between two faces could be measured (loose triangles or non-finite positions)")
+        return out
+    out["shared_edges_pct"] = round(200.0 * m["edges"] / (3 * m["faces"]), 1)  # of a closed surface 100; a strip one face wide 67; loose cards of two faces 33
+    if m["faces"] > 8 and out["shared_edges_pct"] < 50.0:  # most edges belong to one face only: the bends between the loose bits are not seen
+        return {**out, "pass": False, "why": "surface is in loose bits: most edges join no neighbour, so the bends between them cannot be measured"}
     r95 = m["r95_mm"]
     if "min_r95_mm" in spec or not any(k in spec for k in ("min_r95_over_spacing", "min_ratio_to_reference")):
         lim = float(spec.get("min_r95_mm", 20.0))

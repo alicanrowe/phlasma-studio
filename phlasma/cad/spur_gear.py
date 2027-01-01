@@ -14,7 +14,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
-from . import gear_profile as GP
+from . import gear_profile as GP, generator_contract as GC
 
 # Shigley Table 14-2: number of teeth -> Y, 20 degree full depth, read from a lecture set reproducing the table (13 Dec 2026); the last entry is the rack
 Y_TABLE = [(12, 0.245), (13, 0.261), (14, 0.277), (15, 0.290), (16, 0.296), (17, 0.303), (18, 0.309), (19, 0.314), (20, 0.322), (21, 0.328), (22, 0.331), (24, 0.337), (26, 0.346),
@@ -111,6 +111,7 @@ def spur_gear(job, out, log, **opts):
     os.makedirs(out, exist_ok=True)
     if "pinion_rpm" not in req or "ratio" not in req or not ("torque_nm" in req or "power_kw" in req):
         raise BadJob("spur_gear: requirements need pinion_rpm, ratio and torque_nm (or power_kw)")
+    GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio"), zero_ok=("ratio_tolerance",), factors=("design_factor",))
     n1, ratio = float(req["pinion_rpm"]), float(req["ratio"])
     T = float(req["torque_nm"]) if "torque_nm" in req else float(req["power_kw"]) * 1000.0 / (2 * math.pi * n1 / 60.0)
     prof = req.get("profile", "milled")
@@ -159,6 +160,7 @@ def spur_gear(job, out, log, **opts):
         contact_note = f" and a contact load factor of {nd:g} on Sc {sc:g} MPa" if sc is not None else ""
         raise BadJob(f"spur_gear: no module up to {MODULES[-1]:g} mm with 17 to {PINION_TEETH[-1]} pinion teeth and a face of 3 to 5 circular pitches keeps both gears under Sy / {nd:g} = {allow:.0f} MPa in bending{contact_note} at {T:.1f} N m and ratio {ratio:g}")
     p = pick
+    log("picked", sizes_tried=tried, module_mm=p["m"], teeth=[p["Np"], p["Ng"]], face_mm=p["F"])
     p_cp = math.pi * p["m"]
     mesh = mesh_check(p["m"], p["Np"], p["Ng"])
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,
