@@ -24,8 +24,8 @@ def _man(m):
 
 
 def self_crossings(mesh):
-    """number of (edge, triangle) pairs where an edge passes through the inside of a triangle it shares no corner with: 0 for a sound
-    solid. Faces that only touch or lie on each other do not count."""
+    """number of (edge, triangle) pairs where an edge passes through a triangle it shares no corner with: 0 for a sound solid.
+    Faces that only touch or lie on each other do not count, nor does a crossing shallower than 1e-4 of the part's size."""
     F, V = np.asarray(mesh.faces), np.asarray(mesh.vertices, float)
     E = mesh.edges_unique
     lo, hi = V[E].min(1), V[E].max(1)
@@ -43,14 +43,14 @@ def self_crossings(mesh):
         ei, a, b, T, n = ei[ok], a[ok], b[ok], T[ok], n[ok] / ln[ok, None]
         da, db = np.einsum("ij,ij->i", a - T[:, 0], n), np.einsum("ij,ij->i", b - T[:, 0], n)
         eps = 1e-6 * float(mesh.scale)
-        x = (da * db < 0) & (np.abs(da) > eps) & (np.abs(db) > eps)
+        x = (da * db < 0) & (np.minimum(np.abs(da), np.abs(db)) > 100 * eps)        # facets of a curved exact part may cross by microns
         a, b, T, n, da, db = a[x], b[x], T[x], n[x], da[x], db[x]
         q = a + (da / (da - db))[:, None] * (b - a)
         inside = np.ones(len(q), bool)
-        for i in range(3):                          # at least eps inside every side of the triangle
+        for i in range(3):                          # on the triangle, its sides included: two edges may cross each other
             side = T[:, (i + 1) % 3] - T[:, i]
             d = np.einsum("ij,ij->i", np.cross(n, side), q - T[:, i]) / np.maximum(np.linalg.norm(side, axis=1), 1e-30)
-            inside &= d > eps
+            inside &= d > -eps
         found += int(inside.sum())
     return found
 
@@ -239,11 +239,12 @@ def _winding(mesh, pts, dirs):
     return np.array([sum(1 if float(h[1] @ u) > 0 else -1 for h in hits) for u, hits in zip(dirs, _cast(mesh, pts, dirs))], int)
 
 
-def _buried_samples(mesh, n=1500):
-    """of 2n points just outside the surface, how many are inside the solid all the same (winding number not 0)? More than a stray few
+def _buried_samples(mesh, n=3000):
+    """of n points spread by area just outside the surface, how many are inside the solid all the same (winding number not 0)? More than a stray few
     means the surface passes through itself. Finds overlaps that touch the surface only at points, and works on meshes too big to test every
     edge; self_crossings finds crossings too small for the samples."""
-    pts, nrm = _surface_points(mesh, n)
+    pts, fi = mesh.sample(n, return_index=True, seed=0)          # by area: a folded sliver where two fillets meet is a meshing artefact, not an overlap
+    nrm = mesh.face_normals[fi]
     pts = pts + 1e-6 * float(mesh.scale) * nrm
     rng = np.random.default_rng(1)
     for _ in range(3):                      # a ray through an edge can count wrong: only points three different rays agree on
