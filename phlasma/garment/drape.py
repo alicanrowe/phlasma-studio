@@ -694,8 +694,12 @@ def drape(job, out, log, **opts):
     i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
+    # settle_iters_end, opt-in: more sweeps for the second half of the phase. What is left unsolved shows as stretch where a whole panel hangs from a few
+    # points (a neck point, a seam end), and is not in the cloth; the first half only has to fall into place.
+    it_settle = o.get("settle_iters", 3 * o["iters"])
+    it_end = o.get("settle_iters_end", it_settle)
     for i in range(i_settle, n_settle):  # 3. settle
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
+        cl.step(dt, it_settle if i < n_settle // 2 else it_end, seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle = i + 1
         if (n_settle - i_settle) % every == 0 and (rule or more or n_settle - i_settle < 2 * n_half):
             late.append((i_settle, cl.positions()))
@@ -711,7 +715,7 @@ def drape(job, out, log, **opts):
         if why == "settled":
             break
     while why == "cap" and i_settle < n_settle + more and not watch.still():
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        cl.step(dt, it_end, seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle += 1
         if (n_settle - i_settle) % every == 0:
             late.append((i_settle, cl.positions()))
@@ -721,9 +725,8 @@ def drape(job, out, log, **opts):
         wp.synchronize()
     T["simulate"] = time.time() - t
     if warm or rule:
-        it_s = o.get("settle_iters", 3 * o["iters"])
         log("steps", sew=n_sew, pose=n_pose, settle=i_settle, settle_cap=n_settle, stopped=why if rule else "fixed",
-            solver_iters=int((n_sew + n_pose) * o["iters"] + i_settle * it_s))
+            solver_iters=int((n_sew + n_pose) * o["iters"] + min(i_settle, n_settle // 2) * it_settle + max(0, i_settle - n_settle // 2) * it_end))
     Xf = cl.positions()
     bVp = _posed(o["pose_to"])
     checks_m = cl.metrics()
