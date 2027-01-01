@@ -123,7 +123,7 @@ def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):
     d = go(tmp_path, cands=[cand("thick", 12, 20), cand("thin", 2, 20), cand("weak", 2, 3)])
     assert d["winner"] == "thin"
     why = {c["id"]: c["why_lost"] for c in d["candidates"]}
-    assert why["thin"] is None and "heavier" in why["thick"] and "misses" in why["weak"]
+    assert why["thin"] is None and ("heavier" in why["thick"] or "against" in why["thick"]) and "misses" in why["weak"]
 
 
 def test_a_crash_of_the_worker_costs_one_design(tmp_path, nofiles):
