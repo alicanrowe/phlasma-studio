@@ -20,7 +20,7 @@ import sys
 import time
 import urllib.request
 
-SEED, N = 20270101, 8
+SEED, SEED_FRESH, N = 20270101, 20270103, 8
 REV = "f76f965585817c621d6ea0d150d745adf670e66e"
 URL = "https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data/resolve/" + REV + "/"
 GEN = [i for i in range(101, 151) if i not in (144,)]      # the 49 generation fixtures at this revision
@@ -311,13 +311,27 @@ def probe(step, probes):
     return rows
 
 
-def sample():
+def sample(which="first"):
+    """"first": the sample of the first run. "fresh": drawn from what the first did not use"""
     r = random.Random(SEED)
-    return sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
+    g, e = sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
+    if which == "fresh":
+        r = random.Random(SEED_FRESH)
+        g, e = (sorted(r.sample([str(i) for i in pool if str(i) not in used], N), key=int) for pool, used in ((GEN, g), (EDIT, e)))
+    return g, e
+
+
+def jobs(a):
+    """(drawing jobs, why the others were not built, edits, why the others were not made) for the sample and attempt asked for"""
+    if a.sample == "first":
+        return JOBS, NOT_BUILT, edits(), {}
+    import cadgenbench_fresh as F
+    return F.FIRST, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
 
 
 def gen(a, ids):
     rows = []
+    JOBS, NOT_BUILT = jobs(a)[:2]
     for i in ids:
         i = int(i)
         fetch(a.data, f"{i}/input.png")
@@ -326,7 +340,7 @@ def gen(a, ids):
             continue
         d, t = JOBS[i](), time.time()
         r = run(d["verb"], d["job"], os.path.join(a.out, f"gen_{i}"))
-        row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "unstated": d.get("unstated"), "missing": d.get("blocked")}
+        row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "unstated": d.get("unstated"), "uncertain": d.get("uncertain"), "missing": d.get("blocked")}
         step = (r.get("outputs") or {}).get("step")
         if step:
             row["valid"], row["gate_errors"] = gate(step)
@@ -342,11 +356,14 @@ def gen(a, ids):
 
 def edit(a, ids):
     from build123d import import_step
-    rows, E_ = [], edits()
+    rows, (_, _, E_, gone) = [], jobs(a)
     for i in ids:
         i = int(i)
+        if i not in E_:
+            rows.append({"id": i, "result": "not expressible", "missing": gone[i]})
+            continue
         src, d, t = fetch(a.data, f"{i}/input.step"), E_[int(i)], time.time()
-        r = run("step_edit", {"step": src, "ops": d["ops"], **({"expect": {"volume_delta_mm3": d["dv"]}} if "dv" in d else {})}, os.path.join(a.out, f"edit_{i}"))
+        r = run("step_edit", {"step": src, "ops": d["ops"], **({"expect": {"volume_delta_mm3": d["dv"]}} if "dv" in d and not d.get("no_expect") else {})}, os.path.join(a.out, f"edit_{i}"))
         row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "reading": d["reading"]}
         step = (r.get("outputs") or {}).get("step")
         if step:
@@ -432,13 +449,14 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
+    p.add_argument("--sample", choices=["first", "fresh"], default="first")
     a = p.parse_args()
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
-    g, e = sample()
+    g, e = sample(a.sample)
     if a.only:
         g, e = [i for i in g if int(i) in a.only], [i for i in e if int(i) in a.only]
-    res = {"seed": SEED, "dataset_revision": REV}
+    res = {"sample": a.sample, "seed": SEED if a.sample == "first" else SEED_FRESH, "dataset_revision": REV}
     for k in a.part:
         res[k] = {"gen": lambda: gen(a, g), "edit": lambda: edit(a, e), "planted": lambda: planted(a), "fixtures": lambda: fixtures(a)}[k]()
     with open(os.path.join(a.out, "results.json"), "w") as f:
