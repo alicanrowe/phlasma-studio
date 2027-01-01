@@ -72,7 +72,8 @@ SECTION = {"pressure_vessel": {"label": "See inside", "on": False}, "shaft_beari
 
 # what may sit inside what, and why: {verb: [(part, part, why)]}
 OVERLAPS = {"clamp": [("frame", "screw", "the screw's thread in its tapped hole")],
-            "pressure_vessel": [("cap_1", "bolts_1", "the cap's file has no bolt holes"), ("cap_2", "bolts_2", "the cap's file has no bolt holes")],
+            "pressure_vessel": [("cap_1", "bolts_1", "the cap's file has no bolt holes"), ("cap_2", "bolts_2", "the cap's file has no bolt holes"),
+                                ("flange_1", "bolts_1", "drawn without the holes the bolts fill"), ("flange_2", "bolts_2", "drawn without the holes the bolts fill")],
             "shaft_bearing": [("housing", "shaft", "the housing's file has no hole for the shaft"), ("housing", "bearing_1", "pressed in"), ("housing", "bearing_2", "pressed in")]}
 
 
@@ -178,7 +179,7 @@ def _dress_stage(parts, joints, n, s):
         end, A = run / 2, a.upper()
         plate = 5.0
         low_edge = -min(f / 2, hc + under)
-        mount = H.join(around(13, -hc, hc - 1, 10, -end + 1), around(13, -hc, hc - 1, 10, end - 11), around(f / 2, low_edge, f / 2, plate, end, 19.2 if f > 50 else 11.15))
+        mount = H.join(around(13, -hc, max(hc - 1, 4.7), 10, -end + 1), around(13, -hc, max(hc - 1, 4.7), 10, end - 11), around(f / 2, low_edge, f / 2, plate, end, 19.2 if f > 50 else 11.15))
         black, bells = H.motor(f, M["body_mm"], 4.15)
         lie_m = ((0, 0, -1), (0, 1, 0), (1, 0, 0))                                                   # the motor's shaft points back along -X, into the stage
         put = lambda m: H.move(m, end + plate, 0, hc, lie_m)
@@ -308,7 +309,7 @@ def spur_gear(job, s, man, get):
     turn = [joint("pinion_turn", "Pinion", "revolute", "pinion", (0, 0, 0), (0, 0, 1), -180, 180), joint("gear_turn", "Gear", "revolute", "gear", (C, 0, 0), (0, 0, 1), -180.0 * n1 / n2, 180.0 * n1 / n2, ratio_of={"joint": "pinion_turn", "ratio": -n1 / n2})]
     for p, n in ((0, n1), (1, n2)):
         root = m * (n / 2 - 1.25)
-        R = min(0.62 * root, root - 1.5 * m, 1.6 * F)
+        R = min(0.66 * root, root - 1.5 * m) if n == min(n1, n2) else min(0.5 * root, 0.9 * m * (min(n1, n2) / 2 - 1.25))      # the large gear's shaft is a little stouter than the small one's
         name = parts[p]["id"]
         parts.append(extra(f"{name}_hub", f"{name.capitalize()} hub and shaft", gear_hub(R, F), mat, parts[p]["pose"], finish="turned"))
         turn.append(rides(f"{name}_hub_turn", f"{name}_hub", turn[p]))
@@ -317,10 +318,10 @@ def spur_gear(job, s, man, get):
 
 def gear_hub(R, F):
     """a hub and its shaft as they show outside a gear's two faces (the gear itself is a solid disc), a set screw in the hub"""
-    r, h = 0.58 * R, 0.55 * F
+    r, h = 0.58 * R, 0.4 * F
     c = 0.05 * R
-    front = H.lathe([(0, F), (R, F), (R, F + h - c), (R - c, F + h), (r + c, F + h), (r, F + h - c), (r, F + h + 0.5 * F - c), (r - c, F + h + 0.5 * F), (0, F + h + 0.5 * F)], 64)
-    back = H.lathe([(0, -0.5 * F), (r - c, -0.5 * F), (r, -0.5 * F + c), (r, 0), (0, 0)], 64)
+    front = H.lathe([(0, F), (R, F), (R, F + h - c), (R - c, F + h), (r + c, F + h), (r, F + h - c), (r, F + h + 0.35 * F - c), (r - c, F + h + 0.35 * F), (0, F + h + 0.35 * F)], 64)
+    back = H.lathe([(0, -0.4 * F), (r - c, -0.4 * F), (r, -0.4 * F + c), (r, 0), (0, 0)], 64)
     return H.join(front, back)
 
 
@@ -345,10 +346,13 @@ def pressure_vessel(job, s, man, get):
     reach = grip + 2 * w + m + 2 * pitch                       # through both washers and the nut, two threads past it
     over = top + tc + w
     one = H.join(H.washer(d, top + tc), H.head(d, over), H.move(H.thread(d, pitch, reach, n=16), 0, 0, over - reach), H.washer(d, top - lip - w), H.nut(d, top - lip - w - m))
-    bolts = H.join(*[H.move(one, rbc * math.cos(a), rbc * math.sin(a), 0, spin(a + math.pi / 6)) for a in (2 * math.pi * i / n for i in range(n))])
+
+    def bolts(side=0):                                         # side: leave out the bolts in front of the cut, whole ones stay, as on a section drawing
+        turns = [a for a in (2 * math.pi * i / n for i in range(n)) if side * math.sin(a) > -0.01]
+        return H.join(*[H.move(one, rbc * math.cos(a), rbc * math.sin(a), 0, spin(a + math.pi / 6)) for a in turns])
     parts = [part("tube", "Tube", tube, mat, None, f1, finish="turned", cut=lambda: H.pipe(ro - t, ro, -top, top, n=96, **half)),
              *[part(f"cap_{i}", f"End cap, {w}", cap, mat, at(z=z), f2, glb="cap", finish="turned", cut=lambda: H.lathe([(0, -tc / 2), (rc, -tc / 2), (rc, tc / 2), (0, tc / 2)], 96, **half)) for i, w, z in ((1, "top", top + tc / 2), (2, "bottom", -top - tc / 2))],
-             *[part(f"bolts_{i}", f"{w} bolts, {n} of M{d:g}", bolts, "8.8_steel", at(rot=r), glb="bolts", finish="blackoxide") for i, w, r in ((1, "Top", None), (2, "Bottom", TURN_OVER))]]
+             *[part(f"bolts_{i}", f"{w} bolts, {n} of M{d:g}", bolts(), "8.8_steel", at(rot=r), glb="bolts", finish="blackoxide", cut=(lambda: bolts(1)) if i == 1 else (lambda: bolts(-1)), cut_key=f"bolts_{i}") for i, w, r in ((1, "Top", None), (2, "Bottom", TURN_OVER))]]
     if lip > 0:
         ring = H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs)
         parts += [extra(f"flange_{i}", f"Flange the bolts need, {w}", flange(), mat, at(rot=r), glb="flange", finish="turned", cut=(lambda: flange(**half)) if i == 1 else (lambda: flange(a0=math.pi, a1=2 * math.pi)), cut_key=f"flange_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]

@@ -46,6 +46,10 @@ Geometry is millimetres, Z up, right-handed. A dim with `input` edits that input
 Optional keys:
 - Input `zero`: the words to show instead of 0 ("none", "not set"). An input's `default` is what the generator uses when the job leaves it out.
 - Part `context: true`: drawn to show where the rest sits, not something this run designed or checked. Draw it see-through. Several parts may share one `glb`, each with its own pose. `step` is null for a part that is bought or only sized.
+- Part `shown: "context"`: bought or fitting hardware drawn so the thing can be recognised (a handle, rails, motors' ends, hubs, flanges). Draw it solid, in its real material. It isn't in the sealed record: the View's `context_note` says so in one sentence, and the window prints it once.
+- Part `finish`: "plate" (sheet stock, brushed along `grain`), "ground", "turned", "blackoxide", "zinc", "bronze", "cast", "painted", "rubber". `grain` is a direction in the part's own frame. `thread` `{d, pitch, length}`: the thread in the mesh is real geometry; the part's own file is a plain rod.
+- View `section: {label, on}` with part `section_glb`: the part with its front half (the side facing -Y) cut away. With the section on, draw it in place of `glb`, solid, also for a `context: true` part. Parts without one stay whole, as shafts and keys do on a section drawing. `on` is how it starts.
+- Check `place: {part, at}`: the spot the check is about, world mm at the home pose.
 - Joint `parent: null`: it turns or slides against the fixed world. `ratio_of`: no slider of its own; its value is `ratio` times the named joint's (degrees for revolute, mm for prismatic). `blend`: don't move the part, bend it: `blend.glb` is the same mesh (same vertex order) at `max`, and the shape between is linear from `min` to `max`.
 - Dim `step`: the smallest change the generator keeps. `at_least: true`: the input is a floor, so a smaller value may not make the part smaller.
 - Record `skipped`: checks that ran but had nothing to look at in this part, left out of `checks`. Say so near the seal.

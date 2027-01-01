@@ -4,7 +4,7 @@ preview can draw them while a slider moves. Nothing here is checked by a run or 
 Where the sizes come from
   ISO thread: ISO 68-1 basic profile (crest P/8, root P/4, depth 0.5413 P). Trapezoidal thread: ISO 2901 (30 degrees, depth P/2, flats 0.366 P).
   Hex heads ISO 4017, nuts ISO 4032, washers ISO 7089, cap screws ISO 4762.
-  Rails and blocks: HIWIN MG catalogue (2023, tables "Dimensions of the block" and "Dimensions of the profile rail"), MGN09, 12 and 15.
+  Rails and blocks: HIWIN MG catalogue (read from lineairegeleiding.nl, 2023/09/Hiwin_MG.pdf: "Dimensions of the block" and the MGNR rail table), MGN09, 12 and 15.
   Motors: NEMA 17 and 23 mounting faces (pilot 22 and 38.1 mm); frame and body length are the ones the run used (cad/materials.py).
 Everything else (a handle's ball ends, a swivel pad, a bearing's balls, a hub) has no size in the run: drawn in proportion to the part it sits on."""
 import functools
@@ -295,7 +295,7 @@ def motor(frame, body, bore):
     front = polygon(o, bell, c=0.6, z=-bell)
     nv = len(front[0]) - len(o)                                     # without its own top face: the one with the screw holes takes its place
     front = front[0][:nv], front[1][(front[1] < nv).all(1)], front[2][:nv]
-    plug = box(-8, 8, -f - 5, -f * 0.985, -body + 1.5, -body + 8, 0.5)
+    plug = box(-8, 8, -f - 5, -f, -body + 1.5, -body + 8, 0.5)
     return (join(polygon(core, body - 2 * bell - 2 * gap, z=-body + bell + gap), plug),
             join(front, face, *dot, polygon(o, bell, c=0.6, z=-body), pipe(bore + 0.3, pilot, 0, tall, 0.3, 48)))
 
