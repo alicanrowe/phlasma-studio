@@ -19,7 +19,8 @@ when the largest separator says a factorisation would be too big, pyamg-precondi
 WHAT THIS IS NOT. Linear buckling is an upper estimate for a perfect part: no imperfections, no plasticity, no contact, no change of
 shape before buckling. Thin curved shells really buckle far lower: NASA/SP-8007-2019 (REV), p. 16 eqs. (9)-(10), gives
 gamma = 1 - 0.901 (1 - exp(-sqrt(R/t)/16)) for axially compressed isotropic cylinders with R/t < 1500 (0.45 at R/t 200).
-Pass it as `knockdown`; `cylinder_knockdown(R, t)` computes it.
+Pass it as `knockdown`; `cylinder_knockdown(R, t)` computes it. A part with a thin curved wall and no `knockdown` is rejected (`thin_curved`).
+No positive factor (a part in tension): the value reported is a lower bound, the factor up to which K + lambda Ks was shown positive definite.
 Strength: when a yield stress is known the judged factor follows the AISC E3 column curve (see `column_curve`), never the elastic one alone.
 
 `buckling_fixes` (same form as fixes) replaces the supports in the eigenvalue step only. A model cut at a symmetry plane finds only
@@ -46,6 +47,10 @@ NO_BUCKLING_STRAIN = 0.1       # MY CHOICE: a mode that needs a typical stress a
 STRESS_QUANTILE = 0.99         # MY CHOICE: "buckling stress" = von Mises exceeded in 1 % of the volume (skips point singularities at clamps)
 DIRECT_MAX_SEPARATOR = 3500    # MY CHOICE: dofs in the largest separator; above this the iterative route is used (a 76k-dof cube, near this limit, takes 54 s)
 DIRECT_MAX_DOFS = 400000       # MY CHOICE: memory guard for the direct route
+PROOF_SPAN = 10.0              # with no positive factor, stability is proved up to this x the limit, and that is the value reported
+THIN_RT = 10.0                 # MY CHOICE: radius / thickness above which a curved wall counts as a thin shell (SP-8007 gamma there: 0.84)
+SHELL_PATCH = 3.0              # MY CHOICE: a thin curved patch smaller than 3 R t cannot hold one shell buckle (classical half-wave 1.73 sqrt(R t)):
+#                                the ligament between a bolt hole and a round rim is not a shell
 CG_TOL, CG_MAXITER = 1e-11, 400
 
 
@@ -192,6 +197,18 @@ class _SPDSolver:
             raise ValueError(f"solid_buckling: solver must be auto, direct or amg, not {kind!r}")
         self.kind = kind
 
+    def negative_pivots(self, A):
+        """Sturm count: how many eigenvalues of the symmetric matrix A (same free dofs) are negative, from the pivot signs of an unpivoted
+        symmetric elimination. 0 proves A positive definite (up to round-off). None when rows were exchanged, so the signs prove nothing."""
+        try:
+            lu = splu(A.tocsr()[self.q][:, self.q].tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
+        except (RuntimeError, MemoryError) as e:
+            raise BucklingError(f"stability factorisation failed ({e})") from e
+        if not np.array_equal(lu.perm_r, lu.perm_c):
+            return None
+        d = lu.U.diagonal()
+        return int((d <= 0).sum()) if np.isfinite(d).all() else None
+
     def solve(self, b):
         b = np.asarray(b, float).ravel()
         if self.kind == "direct":
@@ -233,6 +250,7 @@ class BucklingModel(SF.Model):
         from skfem import Basis, ElementTetP2, MeshTet2
         self.density = density
         self.straightened = 0
+        self.curved = False
         order = 3  # straight tets: grad . sigma . grad is cubic
         if mid:
             m = self.mesh
@@ -255,6 +273,7 @@ class BucklingModel(SF.Model):
                 X[:, dof[m.t2e[:, bad]]] = straight[:, dof[m.t2e[:, bad]]]
             self.mesh = _curved_mesh(X, m.t)
             order = 4
+            self.curved = True
         self.basis = Basis(self.mesh, self.elem, intorder=order)
         self.sets = {False: np.zeros(self.basis.N), True: np.zeros(self.basis.N)}  # key: constant?
         self.pressures = []
@@ -341,8 +360,12 @@ class BucklingModel(SF.Model):
                 out = out + p * kl.assemble(FacetBasis(self.mesh, self.elem, facets=fac, intorder=4)).tocsr()
         return 0.5 * (out + out.T), 0.5 * (out - out.T)
 
-    def buckle(self, E, nu, modes=3, solver="auto"):
-        """solve; returns a dict with the positive factors (ascending), the lowest-magnitude negative factor, residual bounds and stresses."""
+    def buckle(self, E, nu, modes=3, solver="auto", bound=None, prove_reverse=False):
+        """solve; returns a dict with the positive factors (ascending), the lowest-magnitude negative factor, residual bounds and stresses.
+
+        When there is no positive factor below `cut`, `no_buckling_below` is the load factor (`bound`, or `cut` if that is lower) up to which
+        K + lambda Ks was shown positive definite; the same for the
+        reversed load when `prove_reverse` is set. Found modes are checked not to hide a lower one."""
         from skfem.models.elasticity import lame_parameters, linear_elasticity
         if not (E > 0 and -1 < nu < 0.5):
             raise ValueError("solid_buckling: needs E > 0 and -1 < nu < 0.5")
@@ -394,6 +417,9 @@ class BucklingModel(SF.Model):
             B = lin_b.Kff
         cut = NO_BUCKLING_STRAIN * self.E / max(self.typical_stress(0.0, 1.0), 1e-300)
         pos, neg = self._eigs(A, B, lin_b, modes, cut)
+        top = min(float(bound), cut) if bound else cut
+        below = self._prove(A, B, lin_b, pos[0][0] if pos else None, top, 1.0)
+        below_rev = self._prove(A, B, lin_b, -neg[0][0] if neg else None, top, -1.0) if prove_reverse else None
         self.modes = np.zeros((len(pos), N))
         for k, q in enumerate(pos):
             self.modes[k, free] = q[2] / np.abs(q[2]).max()
@@ -402,14 +428,115 @@ class BucklingModel(SF.Model):
             lam, _, v = pos[0]
             g = lam * (anti[free][:, free] @ v)
             asym = math.sqrt(max(float(g @ lin_b.solve(g)), 0.0) / float(v @ (B @ v)))
-        t_eff = 2 * float(self.w.sum()) / self.area(self.bfacets)
         return {"buckled_under_constant_load": False, "constant_load_factor": constant_factor, "factors": [q[0] for q in pos],
                 "ignored_above_factor": cut, "reverse_factor": neg[0][0] if neg else None,
+                "no_buckling_below": None if pos else below, "reverse_no_buckling_below": None if neg else below_rev,
+                "stability_proof": "pivot signs of a symmetric factorisation" if lin_b.kind == "direct" else "converged iterative eigensolve only",
+                "thin_curved": self.thin_curved(),
                 "residual": max([q[1] for q in pos + neg[:1]], default=0.0), "static_residual": equil,
                 "typical_von_mises_mpa_at_factor_1": self.typical_stress(1.0, 1.0), "pressure_stiffness_asymmetry": asym,
                 "peak_von_mises_mpa_at_factor_1": float(self.von_mises(sig[False] + sig[True]).max()), "volume_mm3": float(self.w.sum()),
-                "size_over_thickness": self.scale / t_eff, "solver": lin_b.info, "dofs": int(len(free)), "tets": int(self.mesh.nelements),
+                "solver": lin_b.info, "dofs": int(len(free)), "tets": int(self.mesh.nelements),
                 "straightened_elements": self.straightened}
+
+    @staticmethod
+    def _prove(A, B, lin, found, top, sign):
+        """no instability at sign * lambda for 0 <= lambda <= (just below the factor found, or `top` when none was found). K + Kc is positive
+        definite at 0, and the lowest eigenvalue is concave in lambda, so one positive definite matrix at the far end covers the whole range."""
+        lam = top if found is None else found * (1 - 1e-3)
+        if lin.kind == "direct":
+            neg = lin.negative_pivots(B - sign * lam * A)
+            if neg != 0:
+                raise BucklingError(f"stability check failed at factor {lam:.4g}: "
+                                    + ("no usable pivots" if neg is None else f"{neg} buckling mode(s) below it that the eigensolver did not return"))
+        return lam
+
+    def thin_curved(self):
+        """curved walls with radius / thickness > THIN_RT. Curvature = turn of the normal inside one boundary facet (exact for quadratic
+        facets that follow a CAD surface, 0 on a flat face); thickness = distance straight through to the far side; a patch
+        smaller than one shell buckle (SHELL_PATCH) is ignored. Facets of a straight-sided
+        mesh carry no curvature, so there neighbours that meet at 0.5-50 degrees count as one curved wall.
+        Returns {"radius_over_thickness" (typical), "area_fraction"} over the walls above the limit, or None when there are none."""
+        m, fac = self.mesh, self.bfacets
+        P = m.p[:, :m.nvertices].T
+        T = m.facets[:, fac].T
+        a, e1, e2 = P[T[:, 0]], P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]
+        cr = np.cross(e1, e2)
+        area = np.linalg.norm(cr, axis=1)
+        n = cr / area[:, None]
+        cen = P[T].mean(axis=1)
+        inside = P[m.t[:, m.f2t[0, fac]].T].mean(axis=1)
+        flip = np.einsum("ij,ij->i", n, cen - inside) < 0
+        n[flip] *= -1
+        ed = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+        own = np.tile(np.arange(len(T)), 3)
+        o = np.lexsort(ed.T)
+        ed, own = ed[o], own[o]
+        same = np.nonzero((ed[1:] == ed[:-1]).all(axis=1))[0]
+        pair = own[same], own[same + 1]
+        kappa = np.zeros(len(fac))
+        if self.curved:
+            G = np.array([[0.1, 0.8, 0.1], [0.1, 0.1, 0.8]])
+            mp = m.mapping()
+            x = mp.G(G, find=fac)
+            t1 = np.array([mp.bndJ(i, 0, G, fac) for i in range(3)])
+            t2 = np.array([mp.bndJ(i, 1, G, fac) for i in range(3)])
+            nn = np.cross(t1, t2, axis=0)
+            nn = nn / np.linalg.norm(nn, axis=0)
+            for i, j in ((0, 1), (1, 2), (2, 0)):
+                dn, dx = np.linalg.norm(nn[..., i] - nn[..., j], axis=0), np.linalg.norm(x[..., i] - x[..., j], axis=0)
+                kappa = np.maximum(kappa, np.where(dn > 1e-7, dn / dx, 0.0))
+        else:
+            f, g = pair
+            ang = np.arccos(np.clip(np.einsum("ij,ij->i", n[f], n[g]), -1, 1))
+            mid = 0.5 * (P[ed[same, 0]] + P[ed[same, 1]])
+            # distance across the shared edge, perpendicular to it
+            ax = P[ed[same, 1]] - P[ed[same, 0]]
+            ax /= np.linalg.norm(ax, axis=1)[:, None]
+            d = sum(np.linalg.norm(np.cross(P[T[q]].mean(axis=1) - mid, ax), axis=1) for q in (f, g)) * 1.5
+            k = np.where((ang > math.radians(0.5)) & (ang < math.radians(50)), ang / d, 0.0)
+            np.maximum.at(kappa, f, k)
+            np.maximum.at(kappa, g, k)
+        cand = np.nonzero(kappa > 0.05 / self.scale)[0]  # a radius over 20 x the part size counts as flat
+        if len(cand) == 0:
+            return None
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+        # only a far side nearer than R / THIN_RT matters: ray from each curved facet along its inward normal against the facets in that reach
+        reach = np.linalg.norm(P[T] - cen[:, None, :], axis=2).max() + 1.0 / (THIN_RT * kappa[cand])
+        near = cKDTree(cen).query_ball_point(cen[cand], reach)
+        i = np.repeat(np.arange(len(cand)), [len(q) for q in near])
+        f = np.concatenate([np.asarray(q, dtype=np.int64) for q in near])
+        d = -n[cand][i]
+        par = np.einsum("ij,ij->i", n[f], d) > 0.7  # the far side of a wall is roughly parallel to the near side; a neighbouring edge face is not
+        i, f, d = i[par], f[par], d[par]
+        pv, sv = np.cross(d, e2[f]), cen[cand][i] - a[f]
+        det = np.einsum("ij,ij->i", e1[f], pv)
+        q = np.cross(sv, e1[f])
+        u, v, t = np.einsum("ij,ij->i", sv, pv) / det, np.einsum("ij,ij->i", d, q) / det, np.einsum("ij,ij->i", e2[f], q) / det
+        ok = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 1e-7 * self.scale)
+        thick = np.full(len(cand), np.inf)
+        np.minimum.at(thick, i[ok], t[ok])
+        R = 1.0 / kappa[cand]
+        hit = R > THIN_RT * thick
+        if not hit.any():
+            return None
+        fid, R, thick, ar = cand[hit], R[hit], thick[hit], 0.5 * area[cand[hit]]
+        pos = np.full(len(fac), -1, dtype=np.int64)
+        pos[fid] = np.arange(len(fid))
+        x, y = pos[pair[0]], pos[pair[1]]
+        both = (x >= 0) & (y >= 0)
+        nc, lab = connected_components(sp.csr_matrix((np.ones(both.sum()), (x[both], y[both])), shape=(len(fid),) * 2), directed=False)
+        tot = np.bincount(lab, ar, nc)
+        need = np.bincount(lab, ar * SHELL_PATCH * R * thick, nc) / tot
+        big = tot >= need
+        if not big.any():
+            return None
+        keep = big[lab]
+        rt, ar = (R / thick)[keep], ar[keep]
+        o = np.argsort(rt)  # area-weighted median: single facets of a coarse mesh see the far side too close
+        mid = o[np.searchsorted(np.cumsum(ar[o]), 0.5 * ar.sum())]
+        return {"radius_over_thickness": float(rt[mid]), "area_fraction": float(tot[big].sum() / (0.5 * area.sum()))}
 
     def _eigs(self, A, B, lin, k, cut):
         """[(lambda, residual bound, phi)] for the k lowest positive factors, and for the lowest negative one, none above |lambda| = cut."""
@@ -431,14 +558,14 @@ class BucklingModel(SF.Model):
                 if lin.kind == "amg":
                     return self._lobpcg(Ash, B, lin, k, which, tol, v0)
                 try:
-                    return eigsh(Ash, k=min(k, n - 2), M=B, Minv=inv, which=which, v0=v0, tol=tol, ncv=min(n - 1, max(2 * k + 1, 30)), maxiter=3000)
+                    return eigsh(Ash, k=min(k, n - 2), M=B, Minv=inv, which=which, v0=v0, tol=tol, ncv=min(n - 1, max(2 * k + 1, 12 if tol > 1e-3 else 20)), maxiter=3000)
                 except ArpackError as e:
                     raise BucklingError(f"eigensolver failed: {e}") from e
             mu, V = arpack(1, 0.05)  # cheap look first: is there any mode below `cut` at all?
             if np.isfinite(mu).all() and abs(mu[0]) * cut < 1.8:
                 out.append([])
                 continue
-            mu, V = arpack(kk, 1e-10)
+            mu, V = arpack(kk, 1e-8)
             mu = mu - sh
             if not (np.isfinite(mu).all() and np.isfinite(V).all()):
                 raise BucklingError("eigensolver returned NaN")
@@ -502,7 +629,7 @@ class BucklingModel(SF.Model):
         return lo
 
 
-def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0):
+def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0, bound=None, prove_reverse=False):
     """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
     if mesh is None:
         mesh = mesh_curved(geometry, maxh, grading, curvature)
@@ -513,7 +640,7 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
         M.fix_buckling(**fx)
     for ld in loads:
         M.load(**ld)
-    return M, M.buckle(float(E), float(nu), modes=modes, solver=solver)
+    return M, M.buckle(float(E), float(nu), modes=modes, solver=solver, bound=bound, prove_reverse=prove_reverse)
 
 
 # ---------------------------------------------------------------- the check
@@ -537,7 +664,7 @@ def _number(spec, key, default=None, lo=0.0, hi=math.inf, lo_open=True):
 
 
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
-         "modes", "max_mesh_change", "reversible", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "modes", "n_modes", "max_mesh_change", "reversible", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 def buckling_check(spec, base):
@@ -549,7 +676,7 @@ def buckling_check(spec, base):
     return _check(spec, base)[0]
 
 
-def _check(spec, base):
+def _check(spec, base, need_yield=True):
     from phlasma.core.jobs import BadJob
     if not isinstance(spec, dict):
         raise BadJob("solid_buckling: the spec must be an object")
@@ -572,12 +699,12 @@ def _check(spec, base):
     bar = _number(spec, "min_load_factor", DEFAULT_MIN_LOAD_FACTOR)
     kd = _number(spec, "knockdown", 1.0, hi=1.0)
     tol = _number(spec, "max_mesh_change", DEFAULT_MAX_MESH_CHANGE, hi=1.0)
-    modes = int(_number(spec, "modes", 3, lo=1, hi=50, lo_open=False))
+    modes = int(_number(spec, "modes" if spec.get("modes") is not None else "n_modes", 3, lo=1, hi=50, lo_open=False))
     try:
         E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
     except (ValueError, KeyError, TypeError) as e:
         raise BadJob(f"solid_buckling: material: {e}")
-    if not sy or sy <= 0:
+    if (sy is None and need_yield) or (sy is not None and sy <= 0):
         raise BadJob("solid_buckling: needs yield_mpa (or a material with one): without it an elastic buckling factor cannot be trusted as a strength")
     density = spec.get("density_kg_m3")
     if density is not None:
@@ -596,7 +723,7 @@ def _check(spec, base):
                 mesh = mesh_curved(geo, h, curvature=h1 / h)
             else:
                 raise BucklingError("could not make a second mesh with at least 1.5 x the elements")
-            M, r = run(None, None, spec["fixes"], spec["loads"], E, nu, mesh=mesh, modes=modes, density=density, solver=spec.get("solver", "auto"),
+            M, r = run(None, None, spec["fixes"], spec["loads"], E, nu, mesh=mesh, modes=modes, density=density, solver=spec.get("solver", "auto"), bound=PROOF_SPAN * bar / kd, prove_reverse=bool(spec.get("reversible")),
                        buckling_fixes=spec.get("buckling_fixes") or ())
         except BucklingError as e:
             fail = f"maxh {h:g} mm: {e}"
@@ -608,13 +735,13 @@ def _check(spec, base):
                 raise BadJob(f"solid_buckling: meshing failed: {e}")
             raise
         r["maxh_mm"] = h
-        if not r["buckled_under_constant_load"]:
+        if sy and not r["buckled_under_constant_load"]:
             r["yield_factor"] = M.yield_factor(sy)
         runs.append(r)
     res = {"label": LABEL, "E_mpa": E, "nu": nu, "yield_mpa": sy, "material_source": src, "knockdown": kd, "min_load_factor": bar,
            "min_load_factor_is_default": default_bar, "runs": runs, "error": fail}
     perfect = ("perfect shape, linear elastic, no contact; linear buckling ignores imperfections, so a real part buckles lower. "
-               + (f"Knock-down {kd:g} from the spec is applied." if kd < 1 else
+               + (f"Knock-down {kd:g} set in the spec." if spec.get("knockdown") is not None else
                   "NO imperfection knock-down applied to this elastic factor: a thin curved shell can fail at 18 % (R/t 1500) to 58 % (R/t 100) of it "
                   "(NASA SP-8007); set `knockdown`.")
                + (f" The limit {bar:g} is this tool's default, not a standard." if default_bar else ""))
@@ -628,11 +755,9 @@ def _check(spec, base):
         row = _row(f"Lowest buckling load factor must be at least {bar:g}: it buckles under the constant load alone (at {f0:.3g} of it).",
                    "Does it stay straight under the load?", False, 0.0, bar, ">=", "x load", perfect)
         return {"name": name, "pass": False, "rows": [row], "result": res}, M
-    if fine["size_over_thickness"] > 40 and kd == 1:  # MY CHOICE of threshold
-        warn.append(f"thin part (size / mean thickness = {fine['size_over_thickness']:.0f}): if a thin wall is curved, give a knockdown")
     if fine["pressure_stiffness_asymmetry"] > 0.05:
         warn.append("the pressure acts on a face with a free rim: its follower stiffness is unsymmetric and only the symmetric part is used")
-    if sy / fine["peak_von_mises_mpa_at_factor_1"] < bar:
+    if sy and sy / fine["peak_von_mises_mpa_at_factor_1"] < bar:
         warn.append(f"the peak stress reaches yield at {sy / fine['peak_von_mises_mpa_at_factor_1']:.3g} x load, somewhere in under 1 % of the volume "
                         "or at a clamp: check it with solid_fea")
     res["warnings"] = warn
@@ -640,18 +765,26 @@ def _check(spec, base):
     def reading(r):
         return r["factors"][0] if r["factors"] else None
     lam = reading(fine)
-    rows = []
+    rows, names = [], []
 
-    def strength_rows(lam, tag, plain):
-        el = None if lam is None else kd * lam
-        if el is None:
-            txt = f"Lowest {tag}buckling load factor must be at least {bar:g}: no elastic buckling under this load (the part is in tension or too stocky)."
+    def strength_rows(lam, below, tag, plain):
+        names.extend(["load_factor", "load_factor_with_yield"] if tag == "" else ["reversed_load_factor", "reversed_load_factor_with_yield"])
+        el = kd * (below if lam is None else lam)
+        if lam is None:
+            how = ("shown by a positive definite stiffness there" if fine["solver"]["kind"].startswith("SuperLU")
+                   else "from a converged iterative eigensolve, without the factorisation proof")
+            txt = (f"Lowest {tag}buckling load factor must be at least {bar:g}: no elastic buckling found, and it is at least {el:.3g} "
+                   f"(a LOWER BOUND, {how}; the real factor is higher or there is none).")
         else:
             txt = (f"Lowest {tag}buckling load factor must be at least {bar:g}: it is {el:.3g}"
                    + (f" (computed {lam:.3g} x knock-down {kd:g})." if kd < 1 else "."))
-        rows.append(_row(txt, plain, el is None or el >= bar, el, bar, ">=", "x load", perfect))
+        rows.append(_row(txt, plain, el >= bar, el, bar, ">=", "x load", perfect))
+        if not sy:
+            rows.append(_row(f"{tag.capitalize()}{'load' if tag else 'Load'} factor allowing for yield must be at least {bar:g}: NOT JUDGED, the job has no yield_mpa.",
+                             "Is it still strong enough once the material can yield?", False, None, bar, ">=", "x load", "give yield_mpa or a material that has one"))
+            return {"elastic": el, "elastic_is_lower_bound": lam is None, "with_yield": None}
         ys = fine["yield_factor"] if tag == "" else sy / max(M.typical_stress(0.0, 1.0), 1e-300)
-        cap = column_curve(ys, math.inf if el is None else el)
+        cap = column_curve(ys, math.inf if lam is None else el)
         s_cr = None if lam is None else M.typical_stress(1.0, lam if tag == "" else -lam)
         valid = s_cr is not None and s_cr <= sy
         rows.append(_row(f"{tag.capitalize()}{'load' if tag else 'Load'} factor allowing for yield must be at least {bar:g}: it is {cap:.3g} "
@@ -660,17 +793,26 @@ def _check(spec, base):
                          "Is it still strong enough once the material can yield?", cap >= bar, cap, bar, ">=", "x load",
                          "AISC 360 E3 column curve, 0.658^(Fy/Fe) Fy or 0.877 Fe, used in load factors for any shape; the stress is the von Mises level "
                          "exceeded in 1 % of the volume; the curve covers normal column crookedness, not shell imperfections"))
-        return {"elastic": el, "with_yield": cap, "stress_at_buckling_mpa": s_cr, "elastic_buckling_valid": valid if s_cr is not None else None}
-    res["judged"] = strength_rows(lam, "", "Does it stay straight under the load?")
+        return {"elastic": el, "elastic_is_lower_bound": lam is None, "with_yield": cap, "stress_at_buckling_mpa": s_cr, "elastic_buckling_valid": valid if s_cr is not None else None}
+    res["judged"] = strength_rows(lam, fine["no_buckling_below"], "", "Does it stay straight under the load?")
     if spec.get("reversible"):
         rf = fine["reverse_factor"]
-        res["judged_reversed"] = strength_rows(None if rf is None else -rf, "reversed-load ", "Does it stay straight if the load is reversed?")
+        res["judged_reversed"] = strength_rows(None if rf is None else -rf, fine["reverse_no_buckling_below"], "reversed-load ", "Does it stay straight if the load is reversed?")
+    shell = fine["thin_curved"]
+    if shell and spec.get("knockdown") is None:
+        names.append("knockdown_given")
+        rows.append(_row(f"A thin curved wall needs an imperfection knock-down: radius / thickness is about {shell['radius_over_thickness']:.3g} "
+                         f"(over {THIN_RT:g}) on {100 * shell['area_fraction']:.2g} % of the surface and the spec gives none. Set `knockdown` "
+                         "(0 to 1; 1.0 is accepted if you mean it).", "Has the effect of small dents in a thin shell been allowed for?", False,
+                         shell["radius_over_thickness"], THIN_RT, "<=", "radius / thickness",
+                         "curvature from the CAD surface, thickness straight through the wall; any curved wall counts, also where a knock-down would matter little"))
+    names.extend(["mesh_convergence", "solver"])
     pairs = [("lowest factor", reading(runs[0]), lam)]
     if spec.get("reversible"):
         pairs.append(("reversed factor", runs[0]["reverse_factor"], fine["reverse_factor"]))
-    if lam is None:
+    if lam is None and sy:
         pairs.append(("yield factor", runs[0]["yield_factor"], fine["yield_factor"]))
-    change, what = 0.0, "no buckling on either mesh"
+    change, what = 0.0, "no buckling up to the lower bound on either mesh"
     for label, a, b in pairs:
         if a is None and b is None:
             continue
@@ -684,6 +826,7 @@ def _check(spec, base):
     worst = max(r["residual"] for r in runs)
     rows.append(_row(f"The solver error bound on the factor must be at most {MAX_RESIDUAL:g}: {worst:.1e}.", "Did the solver converge?",
                      worst <= MAX_RESIDUAL, worst, MAX_RESIDUAL, "<=", "relative", "checked per mode against the stiffness matrices"))
+    res["row_names"] = names
     if warn:
         rows[0]["assumes"] += " Warning: " + "; ".join(warn) + "."
     return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}, M
@@ -692,21 +835,34 @@ def _check(spec, base):
 def solid_buckling(job, out, log, **opts):
     """Linear buckling of a STEP/STL part with quadratic tets: lowest load factor, yield-capped factor, mesh convergence; simulation only.
 
-    job: the buckling_check spec. Writes solid_buckling.json and, when a mode exists, solid_buckling.npz (mesh + mode shapes at the vertices)."""
-    res, M = _check({**job, **opts}, job.get("_dir") or "")
+    job: the buckling_check spec (n_modes is accepted for modes; without a yield stress the run still writes its results, but the yield check
+    fails). Writes solid_buckling.json and, when a mode exists, the mode shapes at the mesh vertices as solid_buckling.npz and .vtu."""
+    res, M = _check({**job, **opts}, job.get("_dir") or "", need_yield=False)
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, "solid_buckling.json")
+    runs = res["result"]["runs"]
+    fine = runs[-1] if runs else {"factors": [], "reverse_factor": None}
+    factors = list(fine["factors"]) + ([fine["reverse_factor"]] if fine["reverse_factor"] is not None else [])
+    first = fine["factors"][0] if fine["factors"] else None
     with open(path, "w") as f:
-        json.dump(res, f, indent=1, default=float)
+        json.dump({**res, "label": LABEL, "study": "buckling", "load_factors": factors, "first_load_factor": first}, f, indent=1, default=float)
     outputs = {"summary": path}
-    if M is not None and len(getattr(M, "modes", ())):
+    if M is not None and len(getattr(M, "modes", ())) and not res["result"]["error"]:
         nv = M.mesh.nvertices  # P2 dofs start with the vertex dofs in vertex order
-        npz = os.path.join(out, "solid_buckling.npz")
-        np.savez_compressed(npz, points=M.mesh.p[:, :nv].T, tets=M.mesh.t.T, modes=M.modes.reshape(len(M.modes), -1, 3)[:, :nv])
-        outputs["modes_npz"] = npz
+        pts, U = M.mesh.p[:, :nv].T, M.modes.reshape(len(M.modes), -1, 3)[:, :nv]
+        outputs["modes_npz"] = os.path.join(out, "solid_buckling.npz")
+        np.savez_compressed(outputs["modes_npz"], points=pts, tets=M.mesh.t.T, modes=U, load_factors=np.asarray(fine["factors"]))
+        try:
+            import meshio
+            meshio.write_points_cells(os.path.join(out, "solid_buckling.vtu"), pts, [("tetra", M.mesh.t.T)],
+                                      point_data={f"mode_{k + 1}": U[k] for k in range(len(U))})
+            outputs["modes_vtu"] = os.path.join(out, "solid_buckling.vtu")
+        except ImportError:
+            pass
     j = res["result"].get("judged", {})
     log("solid_buckling_solved", ok=res["pass"], factor=j.get("elastic"), factor_with_yield=j.get("with_yield"))
-    names = ("load_factor", "load_factor_with_yield") + (("reversed_load_factor", "reversed_load_factor_with_yield") if "judged_reversed" in res["result"] else ()) \
-        + ("mesh_convergence", "solver")
-    checks = {n: {"pass": r["pass"], "value": r["value"], "limit": r["limit"], "text": r["text"]} for n, r in zip(names, res["rows"])}
-    return {"outputs": outputs, "checks": checks, "metrics": {"load_factor": j.get("elastic"), "load_factor_with_yield": j.get("with_yield"), "label": LABEL}}
+    checks = {n: {"pass": r["pass"], "value": r["value"], "limit": r["limit"], "min" if r["op"] == ">=" else "max": r["limit"], "text": r["text"]}
+              for n, r in zip(res["result"].get("row_names", ["load_factor"]), res["rows"])}
+    return {"outputs": outputs, "checks": checks,
+            "metrics": {"load_factor": j.get("elastic"), "load_factor_is_lower_bound": j.get("elastic_is_lower_bound"), "load_factor_with_yield": j.get("with_yield"),
+                        "first_load_factor": first, "load_factors": factors, "label": LABEL}}
