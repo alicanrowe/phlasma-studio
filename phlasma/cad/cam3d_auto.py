@@ -618,7 +618,7 @@ class Plan:
 
     def job(self):
         tools = [{**{k: v for k, v in self.by_name[n].items() if k != "name"}, "id": i} for n, i in self.ids.items()]
-        return {"mesh": self.path, **({"rotate": self.rotate} if self.rotate else {}), "controller": self.controller, "stock": dict(self.stock), "tools": tools, "setups": self.setups,
+        return {"mesh": self.path, **({"step_tol_mm": self.step_tol} if self.path.lower().endswith((".step", ".stp")) else {}), **({"rotate": self.rotate} if self.rotate else {}), "controller": self.controller, "stock": dict(self.stock), "tools": tools, "setups": self.setups,
                 "sim": dict(self.sim), "plan_px_mm": self.opts["plan_px"], "assumed_inputs": CRIB_NOTE + "; nothing holds the part in this model"}
 
 
@@ -724,8 +724,7 @@ def trace(P, at):
     crib from every candidate direction; only when all of that fails for a point that has to be free is the place called impossible, with the size and reach it would take"""
     got = []
     for q, n in demands(P, np.asarray(at, float)):
-        c = _trace(P, q, n)
-        got.append(c)
+        got.append({**_trace(P, q, n), "spot": [round(float(v), 4) for v in q]})       # the very point that the claim is about
     no = [c for c in got if not c["possible"]]
     if no:
         return min(no, key=lambda c: (LAST.index(c["cause"]), c.get("needs_d_mm", 0.0)))

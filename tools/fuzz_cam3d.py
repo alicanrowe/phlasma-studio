@@ -3,6 +3,7 @@
     PYTHONPATH=. python tools/fuzz_cam3d.py damage --n 500 --seed 0 [--cid haas]     damaged files: harmful ones that pass = ESCAPE; good ones that fail = FALSE ALARM
     PYTHONPATH=. python tools/fuzz_cam3d.py sweep --n 300 --seed 0                   cam_sim3d against a point-sampled replay
     PYTHONPATH=. python tools/fuzz_cam3d.py plan --n 60 --seed 0 [--what rough]      random parts and tools through cam3d.plan, post and judge
+    PYTHONPATH=. python tools/fuzz_cam3d.py auto --n 25 --seed 3                     random parts through cam3d_auto.solve; every "impossible" is tested again here
     PYTHONPATH=. python tools/fuzz_cam3d.py engage --n 100 --seed 0 [--kinds ball]   roughing alone: engagement between the planner's heights, descents into stock
 
 The truth is made here and shares nothing with the library: `Control` reads the text as the control would (a code it does not know is a hazard, a mode nobody
@@ -899,16 +900,124 @@ def run_engage(n, seed, kinds=("bull", "ball"), log=print):
     return tally
 
 
+# ---------------------------------------------------------------- planning without a planner
+
+@nb.njit(cache=True)
+def _room(C, S, r, ball, slack):
+    """of the cutter places C (n, 3: tip, tool frame) the first whose cutter, endless upward and `slack` thinner all round, holds no point of S; -1 none"""
+    for n in range(C.shape[0]):
+        x, y, z = C[n]
+        for k in range(S.shape[0]):
+            d2 = (S[k, 0] - x) ** 2 + (S[k, 1] - y) ** 2
+            if d2 < (r - slack) ** 2:
+                low = z + r - math.sqrt(max((r - slack) ** 2 - d2, 0.0)) if ball else z + slack
+                if S[k, 2] > low:
+                    break
+        else:
+            return n
+    return -1
+
+
+def surface_cloud(mesh, q, near=2.0, fine=0.03, coarse=0.2):
+    """points on the surface, `fine` apart within `near` of q, `coarse` elsewhere"""
+    import trimesh
+    t = mesh.triangles
+    d = np.linalg.norm(np.maximum(np.maximum(t.min(1) - q, q - t.max(1)), 0), axis=1)
+    out = []
+    for m, h in ((d <= near, fine), (d > near, coarse)):
+        if m.any():
+            v, f = trimesh.remesh.subdivide_to_size(t[m].reshape(-1, 3), np.arange(3 * m.sum()).reshape(-1, 3), h if h == coarse else 0.25, max_iter=14)
+            if h == fine:
+                c = v[f]
+                k = np.linalg.norm(c.mean(1) - q, axis=1) < near
+                v2, _ = trimesh.remesh.subdivide_to_size(c[k].reshape(-1, 3), np.arange(3 * k.sum()).reshape(-1, 3), h, max_iter=14)
+                v = np.r_[v, v2]
+            out.append(v)
+    return np.concatenate(out)
+
+
+def second_opinion(mesh, spot, flat_d, ball_d, step=0.02):
+    """can a bare cutter of these sizes, from any of the 26 axis, edge and corner directions of a cube, take the point `spot` and hold no point of the part's surface?
+    Shares nothing with cam3d_auto: a cloud of surface points, cutter places tried one by one on a `step` grid. A bigger flat (ball) holds a smaller one that also takes the
+    point, so the smallest of each kind speaks for all. -> "confirmed" (none, not even 0.01 mm thinner), "refuted" (one fits as it is, direction), "on the edge" """
+    import itertools
+    q, edge = np.asarray(spot, float), False
+    S = surface_cloud(mesh, q)
+    for u in itertools.product((0, 1, -1), repeat=3):
+        if not any(u):
+            continue
+        z = np.array(u, float) / math.sqrt(sum(map(abs, u)))
+        x = np.cross(z, np.eye(3)[int(np.argmin(np.abs(z)))])
+        x /= np.linalg.norm(x)
+        R = np.array([x, np.cross(z, x), z])
+        P, p = S @ R.T, R @ q
+        for d, ball in ((flat_d, False), (ball_d, True)):
+            r = 0.5 * d
+            g = np.arange(-r, r + 1e-9, step)
+            X, Y = np.meshgrid(g, g)
+            k = np.hypot(X, Y) <= r
+            a = np.column_stack([X[k], Y[k]])
+            tip = -(r - np.sqrt(np.maximum(r * r - (a ** 2).sum(1), 0))) if ball else np.zeros(len(a))
+            C = np.column_stack([p[0] + a[:, 0], p[1] + a[:, 1], p[2] + tip])
+            N = P[(np.abs(P[:, :2] - p[:2]).max(1) < 2 * r) & (P[:, 2] > p[2] - 2 * r)]
+            if _room(C, N, r, ball, 0.0) >= 0:
+                return "refuted", u
+            edge |= _room(C, N, r, ball, 0.01) >= 0
+    return ("on the edge" if edge else "confirmed"), None
+
+
+def run_auto(n, seed, log=print, only=None, crib=None):
+    """random parts of random_job (the part only) through cam3d_auto.solve, blank = the part's own box with 0.5 mm on top. -> Counter"""
+    import time
+    from phlasma.cad import cam3d_auto as A
+    tally = collections.Counter()
+    for k in range(n):
+        if only is not None and k != only:
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            t0, path = time.time(), os.path.join(tmp, "p.stl")
+            _, part, label = random_job(np.random.default_rng([seed, k]), path)
+            label = label.split(" T1")[0]
+            tally["parts"] += 1
+            try:
+                r = A.solve(path, os.path.join(tmp, "out"), crib, stock={"margin_mm": 0.0, "top_mm": 0.5, "bottom_mm": 0.0})
+            except Exception as e:
+                tally["CRASH"] += 1
+                log(seed, k, label, "CRASH", type(e).__name__, str(e)[:200])
+                continue
+            tally[r["result"]] += 1
+            log(seed, k, label, r["result"].upper() if r["result"] == "fail" else r["result"], f"{len(r['job']['setups'])} setups, {len(r['tools'])} tools, {time.time() - t0:.0f} s")
+            mills = [t for t in (crib or A.default_crib()) if t["kind"] in ("flat", "ball")]
+            small = {q: min([t["d"] for t in mills if t["kind"] == q], default=1e-3) for q in ("flat", "ball")}
+            said = [c for c in r["causes"] if not c["possible"]]
+            for c in said if r["result"] == "impossible" else ():
+                if c["cause"] == "too_deep":
+                    v, u = "not tested here (reach)", None
+                else:
+                    v, u = second_opinion(r["plan"].mesh, c["spot"], small["flat"], small["ball"])
+                c["second"] = v
+                tally["claim " + v] += 1
+                log("     ", c["text"], f"[{c['cause']}, {c['depth_mm']:.3f} left] second opinion: {v}" + (f" from {u}" if u else ""))
+            if r["result"] == "impossible":
+                if not any(c["second"] in ("confirmed", "on the edge") for c in said):
+                    tally["IMPOSSIBLE NOT CONFIRMED"] += 1
+                tally["impossible part, planner also missed places"] += any(c["possible"] for c in r["causes"])
+            if r["result"] == "fail":
+                for line in A.explain(r)[1:6]:
+                    log("     ", line)
+    return tally
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("mode", choices=["damage", "sweep", "plan", "engage"])
+    a.add_argument("mode", choices=["damage", "sweep", "plan", "engage", "auto"])
     a.add_argument("--n", type=int, default=100)
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--cid", action="append", choices=list(P.CONTROLLERS))
     a.add_argument("--what", choices=["rough", "both"], default="both")
     a.add_argument("--kinds", default="bull,ball", help="engage: cutter kinds")
     a.add_argument("--told", action="store_true", help="plan: give the finish op the stock height roughing can leave")
-    a.add_argument("--only", type=int, help="plan: this case of the seed alone")
+    a.add_argument("--only", type=int, help="plan, auto: this case of the seed alone")
     o = a.parse_args()
     if o.mode == "damage":
         with tempfile.TemporaryDirectory() as tmp:
@@ -920,6 +1029,9 @@ def main():
         tally, worst = run_sweep(o.n, o.seed)
         print(worst)
         bad = tally["HEIGHTS DIFFER"] + tally["MISSED HIT"]
+    elif o.mode == "auto":
+        tally = run_auto(o.n, o.seed, only=o.only)
+        bad = tally["fail"] + tally["CRASH"] + tally["IMPOSSIBLE NOT CONFIRMED"]
     elif o.mode == "engage":
         tally = run_engage(o.n, o.seed, o.kinds.split(","))
         bad = tally["DESCENT INTO STOCK"]
