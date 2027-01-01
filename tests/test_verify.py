@@ -642,9 +642,12 @@ def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_pat
     assert s["stresses_mpa"]["axial"] == pytest.approx(3.0 * 900 / (ro ** 2 - 900), rel=1e-9)
     # thin-wall check: hoop is within 5 % of p ri / t + p/2 for a thin tube; here the von Mises fits yield / 2 = 138 MPa and the next thinner step would not
     assert s["stresses_mpa"]["von_mises"] <= 138.0 and (t == 2.0 or lame(3.0, 30, 30 + t - 0.5)[3] > 138.0)
-    # the cap: 3 (3 + 0.33) p a^2 / (8 t^2) with a = 30
-    assert s["cap_stress_mpa"] == pytest.approx(3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2), rel=1e-9)
-    assert cap_stress(3.0, 30, s["cap_thickness_mm"] - 1, 0.33) > 138.0
+    # the cap: pressure over a = 30, held at the bolt circle b; M at the middle = p a^2 / 4 ((1 + nu) ln(b / a) + 1 - (1 - nu) a^2 / (4 b^2)), sigma = 6 M / t^2
+    b = s["bolt_circle_radius_mm"]
+    M = 3.0 * 900 / 4 * (1.33 * math.log(b / 30) + 1 - 0.67 * 900 / (4 * b * b))
+    assert s["cap_stress_mpa"] == pytest.approx(6 * M / s["cap_thickness_mm"] ** 2, rel=1e-9) and s["cap_stress_mpa"] <= 138.0
+    assert cap_stress(3.0, 30, s["cap_thickness_mm"] - 1, 0.33, b) > 138.0
+    assert cap_stress(3.0, 30, 5.0, 0.33) == pytest.approx(3 * 3.33 * 3.0 * 900 / (8 * 25), rel=1e-9)          # held at the edge of the pressure: the textbook uniformly loaded plate
     assert s["end_force_n"] == pytest.approx(3.0 * math.pi * 900, rel=1e-9)
     assert s["verified"] is True and (tmp_path / "o" / "tube.step").exists()
     # a pressure no wall can hold fails loudly

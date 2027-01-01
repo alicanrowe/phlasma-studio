@@ -2,8 +2,9 @@
 Requirements (JSON): pressure_mpa (internal gauge pressure), inner_diameter_mm, length_mm (between the caps), material (default 6061_T6; any in materials.py),
 yield_factor (default 2.0, a chosen factor on yield, NOT a code factor), bolt_d_mm / bolt_pitch_mm (default M6 x 1.0, class 8.8), min_wall_mm (default 2.0, a manufacturing choice), n_bolts (default: smallest even count >= 4 that passes), name.
 Steps: (1) wall from the Lame thick-wall equations for a closed cylinder (inner-wall hoop sigma_t = p (ro^2 + ri^2) / (ro^2 - ri^2), axial sigma_a = p ri^2 / (ro^2 - ri^2), radial -p),
-the smallest wall in 0.5 mm steps whose von Mises stress at the bore is within yield / yield_factor; (2) cap thickness from the simply supported flat circular plate under uniform pressure,
-sigma_max = 3 (3 + nu) p a^2 / (8 t^2) (Roark 8th ed., table 11.2 case 10a; Timoshenko), smallest in 1 mm steps, with the bolt circle outside the bore as the span;
+the smallest wall in 0.5 mm steps whose von Mises stress at the bore is within yield / yield_factor; (2) cap thickness from the flat circular plate simply supported at the bolt circle (radius b) with the pressure
+over the bore only (radius a): sigma_max = 6 M / t^2, M = (p pi a^2 / (4 pi)) ((1 + nu) ln(b / a) + 1 - (1 - nu) a^2 / (4 b^2)) at the centre (Timoshenko, Theory of Plates and Shells, art. 16-17; equals
+3 (3 + nu) p a^2 / (8 t^2) when b = a), smallest in 1 mm steps. Until 1 Jan 2027 the support was put at the bore edge, which is not conservative: the bolts hold the cap further out, and a 3D FEA held there gave about 1.5 times that stress;
 (3) bolts: the end force p pi ri^2 shared by n bolts, preload from torque, VDI 2230 simplified rows (the existing bolted stage); (4) a verify manifest with the formulas and bolted stages, sealed with explain.md;
 (5) STEP files of tube and cap.
 Limits: static pressure only (no fatigue from pressure cycling, no thermal stress), no gasket or seal design, no stress concentration at the cap-to-flange corner or bolt holes, no buckling under external pressure, no code (ASME, PED)
@@ -24,8 +25,10 @@ def lame(p, ri, ro):
     return st, sa, sr, vm
 
 
-def cap_stress(p, a, t, nu):
-    return 3.0 * (3.0 + nu) * p * a * a / (8.0 * t * t)
+def cap_stress(p, a, t, nu, b=None):
+    """centre bending stress of a solid circular plate simply supported at radius b (default a), pressure p over the central circle of radius a"""
+    b = b or a
+    return 6.0 / (t * t) * p * a * a / 4.0 * ((1.0 + nu) * math.log(b / a) + 1.0 - (1.0 - nu) * a * a / (4.0 * b * b))
 
 
 def pressure_vessel(job, out, log, **opts):
@@ -53,7 +56,7 @@ def pressure_vessel(job, out, log, **opts):
     pitch = float(req.get("bolt_pitch_mm", 1.0))
     rbc = ro + 1.5 * d_b
     tc = 1.0
-    while cap_stress(p, ri, tc, nu) > allow:       # the plate is loaded over the bore; support at the bore edge is the conservative simply supported span
+    while cap_stress(p, ri, tc, nu, rbc) > allow:       # loaded over the bore, held at the bolt circle; the rim outside the bolts is left out (it only stiffens)
         tc += 1.0
     F_end = p * math.pi * ri * ri
     sp = float(req.get("bolt_proof_mpa", MAT.MATERIALS["8.8_steel"]["sp"]))
@@ -78,8 +81,8 @@ def pressure_vessel(job, out, log, **opts):
                "formulas": [
                    {"name": "tube von Mises stress at the bore against yield over the factor", "expr": f"{allow} / {vm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"Lame thick-wall closed cylinder (Shigley ch. 3), p {p:g} MPa, ri {ri:g}, ro {ro:g} mm: hoop {st:.2f}, axial {sa:.2f}, radial {sr:.2f} MPa; Sy {m['sy']} MPa ({mat}, materials.py) over the chosen factor {nf:g}"},
-                   {"name": "flat cap bending stress against yield over the factor", "expr": f"{allow} / {cap_stress(p, ri, tc, nu)}", "limit": 1.0, "op": ">=", "unit": "x",
-                    "source": f"simply supported circular plate, uniform pressure: sigma = 3 (3 + nu) p a^2 / (8 t^2), nu {nu:g}, a {ri:g} mm, t {tc:g} mm (Roark, Timoshenko); no fixity credit, no hole or corner concentration"},
+                   {"name": "flat cap bending stress against yield over the factor", "expr": f"{allow} / {cap_stress(p, ri, tc, nu, rbc)}", "limit": 1.0, "op": ">=", "unit": "x",
+                    "source": f"circular plate simply supported at the bolt circle, pressure over the bore: sigma = (3 p a^2 / (2 t^2)) ((1 + nu) ln(b / a) + 1 - (1 - nu) a^2 / (4 b^2)), nu {nu:g}, a {ri:g} mm, b {rbc:g} mm, t {tc:g} mm (Timoshenko, Theory of Plates and Shells); no fixity credit, no hole or corner concentration"},
                    {"name": "bolt count fits on the bolt circle", "expr": f"{2 * math.pi * rbc} / {spec['name'].split('x')[-1].strip()}", "limit": 3 * d_b, "op": ">=", "unit": "mm",
                     "source": f"bolt circle radius {rbc:g} mm (ro + 1.5 d); centre spacing against 3 bolt diameters, a stated layout rule"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
@@ -96,7 +99,7 @@ def pressure_vessel(job, out, log, **opts):
         log("step_failed", error=str(e)[:120])
     nb_used = int(spec["name"].split("x")[-1])
     summary = {"requirements": req, "wall_mm": t, "outer_radius_mm": ro, "stresses_mpa": {"hoop": st, "axial": sa, "radial": sr, "von_mises": vm, "allowed": allow},
-               "cap_thickness_mm": tc, "cap_stress_mpa": cap_stress(p, ri, tc, nu), "end_force_n": F_end, "bolts": nb_used, "bolt_circle_radius_mm": rbc,
+               "cap_thickness_mm": tc, "cap_stress_mpa": cap_stress(p, ri, tc, nu, rbc), "end_force_n": F_end, "bolts": nb_used, "bolt_circle_radius_mm": rbc,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"],
                "scope": "screen from textbook equations; not a code-compliant design and not tested"}
     json.dump(summary, open(os.path.join(out, "pressure_vessel.json"), "w"), indent=1, default=float)
