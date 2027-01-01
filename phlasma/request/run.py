@@ -225,9 +225,23 @@ def contradictions(spec):
     return list(dict.fromkeys(out))
 
 
+def defaults(spec):
+    """a material and a process where the request names none, each listed in `assumed`"""
+    from .matdb import MATERIALS
+    s = copy.deepcopy(spec)
+    if not s.get("process"):
+        fam = (MATERIALS.get(s.get("material")) or {}).get("family")
+        s["process"] = "fdm" if fam == "printed" else "cnc"
+        s["assumed"] = (s.get("assumed") or []) + [{"key": "process", "value": s["process"], "why": "the request names no process; MY CHOICE: printed for a filament material, else CNC machining"}]
+    if not s.get("material"):
+        s["material"] = "PLA" if s["process"] == "fdm" else "6061_T6"
+        s["assumed"] = (s.get("assumed") or []) + [{"key": "material", "value": s["material"], "why": "the request names no material; MY CHOICE: the common one for this process"}]
+    return s
+
+
 # ------------------------------------------------------------------------------------------------------------- variables
 
-_STOCK_KEY = (("6061", "6061"), ("5052", "5052"), ("304", "304"), ("4130", "4130"), ("a36", "A36"), ("1018", "A36"), ("s235", "A36"), ("mild", "A36"))
+_STOCK_KEY = (("6061", "6061"), ("5052", "5052"), ("304", "304"), ("4130", "4130"), ("a36", "A36"), ("1018", "A36"), ("a1008", "A36"))
 
 
 def stock_mm(material):
@@ -571,25 +585,14 @@ def relaxations(spec, tops, stages, judge, log, seed):
     return out
 
 
-def _material_table():
-    from . import judge
-    for n in ("MATERIALS", "materials"):
-        if isinstance(getattr(judge, n, None), dict):
-            return getattr(judge, n)
-    from ..cad.materials import MATERIALS
-    return MATERIALS
-
-
 def _stronger(spec):
-    """materials with more yield strength or stiffness than the one asked for, metals only and not a screw grade, weakest step first"""
-    try:
-        tab = _material_table()
-        now = tab[spec["material"]]
-    except Exception:  # noqa: BLE001
+    """two materials of the same family with more yield strength and no less stiffness than the one asked for, weakest step first; for a laser part only those the stock list covers"""
+    from .matdb import MATERIALS as tab
+    now = tab.get(spec.get("material"))
+    if now is None:
         return []
-    if spec.get("process") == "fdm":
-        return []
-    c = [(v["sy"], k) for k, v in tab.items() if k != "8.8_steel" and v.get("sy", 0) > now["sy"] * 1.05 and v.get("E", 0) >= 0.9 * now["E"]]
+    c = [(v["sy"], k) for k, v in tab.items() if v["family"] == now["family"] and v["sy"] > 1.05 * now["sy"] and v["E"] >= 0.9 * now["E"]
+         and (spec.get("process") not in ("laser", "sheet") or stock_mm(k)[0])]
     return [k for _, k in sorted(c)][:2]
 
 
@@ -757,6 +760,7 @@ def make(job, out, log, **opts):
 
 
 def _make(spec, doc, out, log, stages, judge, opts):
+    spec = defaults(spec)
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     bad = contradictions(spec)
     if bad:
