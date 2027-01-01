@@ -82,8 +82,8 @@ The headline is the first attempt. Nothing below it is blind.
 
 | Edit | Volume change (mm3) | By hand | Probes | Gate | PHLASMA | Reading |
 |---|---|---|---|---|---|---|
-| 204 | -5.79 (kernel noise, see below; about 0.01 in truth) | 0 | 2 / 2 | valid | ok | **Uncertain:** the request says the holes are 20 apart, the file has 24. Moved to the 30 asked for |
-| 211 | 55244.74 | 55231.94 | 2 / 2 | valid | ok | the raised wall meets six small spline faces at a 6 to 8 degree kink. Today's `move_face` fails this until `allow_step` says it is wanted |
+| 204 | -5.79 at the time, 0.01 with the corrected volume (see below) | 0 | 2 / 2 | valid | ok | **Uncertain:** the request says the holes are 20 apart, the file has 24. Moved to the 30 asked for |
+| 211 | 55244.74 | 55231.94 | 2 / 2 | valid | ok | the raised wall meets six small spline faces at a 6 to 8 degree kink. Today's `move_face` fails this until `allow_step` says it is wanted. Took 15 minutes; a rerun on the final code was cut off at 10 |
 | 215 | 602.87 | 602.87 | 3 / 3 | valid | ok | thickened outward |
 | 246 | -165.93 | -165.95 | 4 / 4 | valid | ok | |
 | 201, 249 | | | | | not made | the wall to move ends in fillets, and nothing moves a wall with its fillets |
@@ -92,7 +92,19 @@ The headline is the first attempt. Nothing below it is blind.
 
 ## The first sample again (a repeat, not blind)
 
-@@REPEAT@@
+| | N | First run | Same jobs, build123d 0.14, before this round's changes | With the changes |
+|---|---|---|---|---|
+| Drawing to part | 8 | 2 (132, 135), 101 at 27 / 28 | the same | **3** (101 at 28 / 28, by a job written after the change) |
+| Edit a STEP | 8 | 7 | 6: 243 also failed PHLASMA's own check | **7** (243 back) |
+
+- **101:** R2.5 at the boss feet is now cut and measured on both sides of each boss. PHLASMA itself still says `check_failed`: 28 blend faces are written as splines, and `part_check` cannot tell which stated
+  radius they belong to. A false alarm, left standing.
+- **243:** the newer kernel merged matching faces over the whole casting after the edit, which moved about 10 mm3 of metal in other places. `move_face` now joins only the walls beside the face:
+  95.43 mm3, and 95.43 by area times distance.
+- **250** still fails. The gate rejects the untouched input too, and it rejects the result. Before the change to 243 the result got through the gate.
+- **248** was repeated before the last changes only (ok, 407 s).
+- **115** cannot be expressed. **116, 123, 142, 143** were not finished: arcs, draft, tilted sketches and named edges exist now, but 116 leaves pocket depths undimensioned, 142 has one dimension for a free-form
+  bulge, and 123 and 143 were not transcribed. They count as not built.
 
 ## What was built for it
 
