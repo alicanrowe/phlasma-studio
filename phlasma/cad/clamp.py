@@ -353,14 +353,15 @@ def clamp(job, out, log, **opts):
     k = trim(d, float(req["hand_torque_nm"]))
     d1 = names["D1"]          # the frame's hole is drawn at the tap drill's size, not the screw's major diameter: asking for d left the position callout off the sheet
     G_frame = {"datums": {"A": "-z", "B": "-x"},
-               "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
+               "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "position": 0.3, "datums": ["A", "B"]}],
                "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]}
     fit, mat, pitch = fittings(d, float(req["hand_torque_nm"])), design["parts"]["frame"]["material"], screw["pitch"]
     T, W, H, Ls = names["T"], names["W"], names["H"], names["L"]
     S = DL.size
     pin, fits = DL.spring_pin(max(1.5, round(d / 3 * 2) / 2), k["hub_d"])
     made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}"},
-             [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open with the pad on)"}, S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
+             [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open with the pad on)"}, {**S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), "text": f"({T:g} throat)"},
+              {**S("Hole from the back", names["XS"], (0, H, t / 2), (names["XS"], H, t / 2), "top"), "basic": True}, {**S("Hole from face A", t / 2, (names["XS"], H, 0), (names["XS"], H, t / 2), "left"), "basic": True}, S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),
             ("screw", built["screw"]["solid"], "Clamp screw", "8.8_steel", None, f"Thread M{d:g} x {pitch:g}, 6g, over the full length, cut from threaded rod. Turn the groove at the tip.", {"bought": True},
              [S("Length", Ls, (0, 0, 0), (0, 0, Ls), "left"), S("Thread", d, (-d / 2, 0, Ls), (d / 2, 0, Ls), "diameter"), S("Groove from the tip", k["lip"], (0, 0, 0), (0, 0, k["lip"]), "right"), S("Groove width", k["neck"], (0, 0, k["lip"]), (0, 0, k["lip"] + k["neck"]), "right"),
@@ -379,6 +380,7 @@ def clamp(job, out, log, **opts):
     os.makedirs(os.path.join(out, "cut"), exist_ok=True)
     skr = VB.sketch(sk, os.path.join(out, "cut"), log)
     files.update({f"cut_{k_}": v for k_, v in skr["outputs"].items() if k_.startswith("profile")})
+    DL.hole_marks(files["cut_profile_dxf"], built["frame"]["solid"])
     files.update(DL.lists(out, [
         DL.item(f"Threaded rod M{d:g}, class 8.8", 1, f"M{d:g} x {pitch:g}, {Ls:g} mm long", "For the screw. Plain rod is often class 4.8, which is not strong enough here."),
         DL.item(f"Set screw M{k['gs']:g}", 1, f"ISO 4026, M{k['gs']:g} x {max(3, round(k['pad_d'] / 2 - d / 2)):g}, flat point", "Sits in the pad and runs in the screw's groove."),

@@ -9,8 +9,10 @@ only gets a size when nothing on the sheet fixes its place yet (a union-find ove
 Placement: dimensions stand outside the view in tiers, short ones inside. Hole notes, radii and control frames are put where their text is clear of every
 stroke and their leader crosses no other leader and no dimension line. If a scale has no such place, the next smaller standard scale (ISO 5455) is used.
 
-Line weights, dashes and text height follow ISO 128 / ISO 3098 practice (0.5 and 0.25 mm, 3.5 mm text); the type is Helvetica or its metric twins, whose
-widths are in WIDTH, so that what is measured here is what is printed."""
+Line weights, dashes and text height follow ISO 128 / ISO 3098 practice (0.5 and 0.25 mm, 3.5 mm text); the type is the window's own, DM Sans and Space
+Grotesk, and goes with every file, so that what is measured here is what is printed. A plate with many holes gets a table of them, and a part that fits A4 at full size gets A4."""
+import base64
+import json
 import math
 import os
 import re
@@ -27,17 +29,16 @@ SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 
 # pitch of ISO coarse threads, mm (ISO 261)
 COARSE = {3: 0.5, 4: 0.7, 5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 20: 2.5, 24: 3.0}
 TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
-WIDTH = dict(zip((chr(i) for i in range(32, 127)), (int(x) for x in (
-    "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 "
-    "833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 "
-    "334 260 334 584").split())))          # Helvetica advance widths, thousandths of the height
-WIDTH.update({"\u00d8": 778, "\u00b1": 584, "\u00d7": 584, "\u00b0": 400, "\u2013": 556, "\u00b7": 278})
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")          # DM Sans 400 and Space Grotesk 600, cut down to Windows-1252 from the window's own files; both SIL OFL 1.1, no reserved name
+with open(os.path.join(FONTS, "widths.json"), encoding="utf-8") as _f:
+    WIDTH = json.load(_f)          # advance widths in thousandths of the height, "R" for text and "B" for names
 PEN = {"v": (0.5, None, 0.0), "h": (0.25, (2.4, 1.2), 0.25), "c": (0.18, (7.0, 1.2, 1.2, 1.2), 0.0), "d": (0.18, None, 0.0), "x": (0.13, None, 0.0), "f": (0.25, None, 0.0), "F": (0.5, None, 0.0), "t": (0.25, None, 0.0)}          # width, dashes, grey
 LAYER = {"v": "VISIBLE", "h": "HIDDEN", "c": "CENTRE", "d": "DIMENSIONS", "x": "HATCH", "f": "FRAME", "F": "FRAME", "t": "VISIBLE"}
 
 
 def width(s, h=TEXT, bold=False):
-    return sum(WIDTH.get(c, 600) for c in s) * h / 1000 * (1.06 if bold else 1.0)
+    w = WIDTH["B" if bold else "R"]
+    return sum(w.get(c, w["_missing"]) for c in s) * h / 1000
 
 
 def size(v):
@@ -370,11 +371,11 @@ class View:
         self.linked[self._axis(way)[0]][x] = y
         return x != y
 
-    def add(self, way, a, b, text, pa=None, pb=None, side=None, ref=False):
+    def add(self, way, a, b, text, pa=None, pb=None, side=None, ref=False, basic=False):
         """a size between two places along "h" or "v"; pa, pb: the point each extension line starts from, across the other direction"""
         if a > b:
             a, b, pa, pb = b, a, pb, pa
-        self.dims.append({"way": way, "a": a, "b": b, "text": f"({text})" if ref else text, "pa": pa, "pb": pb, "side": side})
+        self.dims.append({"way": way, "a": a, "b": b, "text": f"({text})" if ref else text, "pa": pa, "pb": pb, "side": side, "basic": basic})
 
     def reach(self, way, c, side):
         """how near to this side of the view the part's own edges come at coordinate c: an extension line starts there"""
@@ -468,7 +469,7 @@ class View:
         for x0, y0, x1, y1 in self.axes:          # centre lines run 3 mm past the part
             a, b = self.at(x0, y0), self.at(x1, y1)
             n = math.dist(a, b) or 1.0
-            k = getattr(self, "over", 3.0) if abs(a[0] - b[0]) < 1e-6 else 3.0
+            k = 1.5 if getattr(self, "table", None) else getattr(self, "over", 3.0) if abs(a[0] - b[0]) < 1e-6 or getattr(self, "table", None) else 3.0
             ux, uy = (b[0] - a[0]) / n * k, (b[1] - a[1]) / n * k
             pg.line("c", [(a[0] - ux, a[1] - uy), (b[0] + ux, b[1] + uy)])
 
@@ -512,6 +513,11 @@ class View:
             best = next((q for q in clear if not cuts(E, *box(*q, d["text"], TEXT, "middle", not h)).any()), None)
             ok = ok and bool(clear)
             pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, "middle", not h)
+            if d.get("basic"):          # an exact size in a box: the frame on the feature gives the tolerance (ASME Y14.5)
+                x0, y0, x1, y1 = pg.boxes[-1]
+                x0, y0, x1, y1 = (x0 - 0.9, edge - 5.0, x1 + 0.9, edge - 0.7) if h else (edge - 5.0, y0 - 0.9, edge - 0.7, y1 + 0.9)
+                pg.line("f", [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+                pg.boxes[-1] = (x0, y0, x1, y1)
             words.append(pg.boxes[-1])
         for (x0, y0), (x1, y1) in lines:          # where a size stands in the way, its extension line is interrupted (ISO 129-1)
             k = 1 if x0 == x1 else 0
@@ -814,9 +820,9 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
             if off > 0.02 or max(dx, dy) < 0.05 or abs(max(dx, dy) - float(q["value"])) > 0.05 * max(1.0, float(q["value"])):
                 continue
             if dx >= dy:
-                v.join("h", ax_, bx), v.add("h", ax_, bx, text, ay, by, q.get("side"))
+                v.join("h", ax_, bx), v.add("h", ax_, bx, text, ay, by, q.get("side"), basic=q.get("basic", False))
             else:
-                v.join("v", ay, by), v.add("v", ay, by, text, ax_, bx, q.get("side"))
+                v.join("v", ay, by), v.add("v", ay, by, text, ax_, bx, q.get("side"), basic=q.get("basic", False))
             used.append(q.get("label") or text)
             break
     b = shape.bounding_box()
@@ -908,6 +914,12 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 for a, e in zip(cs, cs[1:]):
                     if v.join(way, a, e):
                         v.add(way, a, e, size(e - a))
+    M.table = []
+    full = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], M.V["d"])) > 0.999]
+    many = kind == "plate" and not disc and not fast and len({tuple(round(c, 1) for c in M.flat(h["at"])) for h in full}) >= MANY and not (gdt or {}).get("holes")
+    if many:          # seen from the side, all those holes are a fence of dashes that says nothing the table doesn't
+        for v in views[1:]:
+            v.hid = []
     for v in views:          # holes: a note on the view that sees them end on, their places from the edges, centre lines on every view
         d = v.V["d"]
         here = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], d)) > 0.999]
@@ -919,7 +931,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 v.threads.append((c, _minor(_thread(thread_of(h))) / 2, None if abs(np.dot(h["axis"], d)) > 0.999 else np.array([np.dot(h["axis"], v.V["x"]), np.dot(h["axis"], v.V["u"])]) * h["len"] / 2))
             if abs(np.dot(h["axis"], d)) > 0.999:
                 v.axes += [(c[0] - r, c[1], c[0] + r, c[1]), (c[0], c[1] - r, c[0], c[1] + r)]
-            elif h["kind"] == "hole" or kind == "round":
+            elif (h["kind"] == "hole" or kind == "round") and not many:
                 a = np.array([np.dot(h["axis"], v.V["x"]), np.dot(h["axis"], v.V["u"])]) * h["len"] / 2
                 v.axes.append((c[0] - a[0], c[1] - a[1], c[0] + a[0], c[1] + a[1]))
         if disc and v is M:
@@ -947,6 +959,9 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 if mine or not thread:
                     continue          # already a diameter on the section
             text = _hole_note(g, len(pts), spec, thread)
+            if many and v is M:          # too many to give each a size of its own: a letter on the plate, and a table
+                M.table.append((text.split("\n"), pts, _spots(M, pts), g))
+                continue
             ring = _ring_of(pts) if len(pts) != 4 or kind == "round" or disc else None
             if ring:
                 a, _, b_ = text.partition("\n")
@@ -973,6 +988,25 @@ def _noted(hs, kind, M, mid, P, Q):
         return not any(main(h) for h in mine)
     ring = [h for h in square_ if at(h, P) < 0.03 or at(h, Q) < 0.03]
     return bool(ring) and _across(hs, P, Q) and sum(abs(at(h, c) - n / 2) < 0.03 for h in square_) >= 3
+
+
+MANY = 12          # holes on one face from which a table says more than sizes do
+
+
+def _spots(v, pts):
+    """where the holes stand, from the lower left corner: [("X ...", "Y ...")], one row for every column of holes, equal columns together"""
+    cols = {}
+    for x, y in pts:
+        k = next((q for q in cols if abs(q - x) < 0.02), x)
+        cols.setdefault(k, []).append(y - v.b[1])
+    rows = {}
+    for x in sorted(cols):
+        rows.setdefault(tuple(round(y, 2) for y in sorted(cols[x])), []).append(x - v.b[0])
+
+    def say(c):
+        step = {round(b - a, 2) for a, b in zip(c, c[1:])}
+        return f"{size(c[0])}, then {len(c) - 1} \u00d7 {size(c[1] - c[0])} = {size(c[-1] - c[0])}" if len(c) > 3 and max(step) - min(step) < 0.03 else ", ".join(map(size, c))
+    return [(say(xs), say(ys)) for ys, xs in rows.items()]
 
 
 def _places(v, way, k, pts):
@@ -1102,11 +1136,10 @@ def picture(shapes, px=900.0):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
 
 
-def compose(shape, title, paper="A3", info=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, tapped=None, threads=None, rings=None, picture=None):
+def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, tapped=None, threads=None, rings=None, picture=None):
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     meta = dict(meta or {})
     tapped = {float(k): v for k, v in (tapped or {}).items()}
-    W, H = PAPER[paper]
     hs = holes(shape) if not fast else []
     crowd = None if fast else fits(shape)
     kind, V, ax = look(shape, hs, main or ("y" if fast else crowd if crowd in ("x", "y", "z") else None))
@@ -1139,87 +1172,102 @@ def compose(shape, title, paper="A3", info=None, fast=False, gdt=None, driving=N
         v.rings = [(d_, pen) for d_, pen in rings or [] if abs(v.V["d"][2]) > 0.999]
     T = {v.name.split()[0]: v for v in views}
     M, top, right = views[0], T.get("Top"), T.get("Right")
-    rows = len(data or [])
+    holes_ = _hole_rows(M.table) if M.table else []
+    th, tw = (6.2 + HOLES_L * len(holes_) + 1.2 * len(M.table) + 2, HOLES_W) if holes_ else (6.0 * len(data or []), 60.0 if data else 0.0)
     for face in (gdt or {}).get("datums", {}).values():
         v, side = _edge_side(views, face)
         if v:
             v.off[side] = 16.0
     if M.section and right:
         right.off.update(top=17.0, bottom=17.0)
-    last = None
-    for s in SCALES:
-        for banned in ((), ("bottom",)) if gdt else ((),):
-            pg = Page(W, H)
-            pg.segs += [(EDGE, EDGE, W - EDGE, EDGE), (EDGE, EDGE, EDGE, H - EDGE), (W - EDGE, EDGE, W - EDGE, H - EDGE), (EDGE, H - EDGE - BLOCK, W - EDGE, H - EDGE - BLOCK)]
-            x0, y0, x1, y1 = area = (EDGE + 3, EDGE + 3, W - EDGE - 3, H - EDGE - BLOCK - 2)
-            sz = {id(v): ((v.b[2] - v.b[0]) * s, (v.b[3] - v.b[1]) * s) for v in views}
-            need = {id(v): v.plan(s, ()) for v in views}
-            g = lambda v, k: need[id(v)][k] if v else 0.0
-            w = lambda v: sz[id(v)][0] if v else 0.0
-            h = lambda v: sz[id(v)][1] if v else 0.0
-            loose = 20.0 if notes or any(q for _, q in arcs.values()) else 8.0
-            L, R1 = max(g(M, "left"), g(top, "left")), max(g(M, "right"), g(top, "right"))
-            wide = L + max(w(M), w(top)) + R1 + (loose / 2 + g(right, "left") + w(right) + g(right, "right") if right else 0)
-            tall = max(g(M, "top"), g(right, "top")) + max(h(M), h(right)) + max(g(M, "bottom"), g(right, "bottom")) + (g(top, "top") + h(top) + g(top, "bottom") if top else 0)
-            iw, ih = iso.b[2] - iso.b[0], iso.b[3] - iso.b[1]
-            room = (x1 - x0) - wide, (y1 - y0) - tall
-            if room[0] < 0 or room[1] < 0:
-                continue
-            # the picture of the part takes the free corner, or a column of its own
-            if top and right:
-                cw, ch = x1 - (x0 + L + max(w(M), w(top)) + R1 + 10), g(top, "top") + h(top) + g(top, "bottom") + room[1]
-            else:
-                cw, ch = room[0] - 10, (y1 - y0) - rows * 6.0 - 20
-            si = min(cw * 0.86 / max(iw, 1e-9), (ch - 12) * 0.86 / max(ih, 1e-9), s)
-            if si * max(iw, ih) < 26:
-                continue
-            split = room[0] - (0 if top and right else max(iw * si + 16, 60.0 if rows else 0))
-            if split < 0:
-                continue
-            gx = split / (3 if right else 2)
-            M.px = x0 + L + gx
-            M.py = y1 - max(g(M, "bottom"), g(right, "bottom")) - h(M) - room[1] * (0.35 if top else 0.5)
-            if top:
-                top.px, top.py = M.px, M.py - max(g(M, "top"), g(right, "top")) - g(top, "bottom") - h(top) - room[1] * 0.3
-            if right:
-                right.px, right.py = M.px + max(w(M), w(top)) + R1 + loose / 2 + g(right, "left") + (gx if not top else min(gx, 20)), M.py
-            iso.s = si
-            if top and right:
-                iso.px, iso.py = x1 - cw / 2 - iw * si / 2, y0 + 6 + max(0.0, (top.py + h(top) - y0 - ih * si) / 2)
-            else:
-                iso.px = x1 - (x1 - (right.px + w(right) + g(right, "right") if right else M.px + w(M) + R1)) / 2 - iw * si / 2
-                iso.px = min(iso.px, x1 - iw * si - 4)
-                iso.py = y0 + 10 + ((y1 - y0 - rows * 6.0 - 20 - ih * si) * 0.35)
-            for v in views:
-                v.draw(pg)
-            for pl in iso.vis:
-                pg.line("t", [iso.at(*p) for p in pl])
-            pg.boxes.append((iso.px - 2, iso.py - 2, iso.px + iw * si + 2, iso.py + ih * si + 2))
-            ok = all([v.size_lines(pg) for v in views])
-            facts = {"gdt": {"datums": {}, "frames": []}, "holes": hs}
-            ok = ok and _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels)
-            if data:
-                ok = ok and _table(pg, data, x1 - 62, y1 - 6.0 * rows - 2)
-            for v in views:
-                label = v.label
-                spots = [(v.px + w(v) * k, v.py - 3.0 - up) for up in np.arange(3.0, 40.0, 3.0) for k in (0.5, 0.12, 0.88)]
-                at = next((q for q in spots if q[1] > y0 + 2 and not pg.hits(box(*q, label, SMALL, "middle"), 1.2)), None)
-                ok = ok and at is not None
-                pg.text(*(at or spots[0]), label, SMALL, "middle", grey=0.35)
-            if last is None or ok:
-                last = (pg, facts, s, ok)
-            if ok:
+    got, only = {}, paper
+    for paper in [paper] if paper else ["A4", "A3"]:          # A4 when the part stands on it at full size or larger, or as large as on A3
+        W, H = PAPER[paper]
+        last = None
+        for s in SCALES:
+            if paper == "A4" and not only and s < 0.5:          # so large a part is drawn on A3
                 break
-        else:
-            continue
-        break
+            for banned in ((), ("bottom",)) if gdt else ((),):
+                pg = Page(W, H)
+                pg.segs += [(EDGE, EDGE, W - EDGE, EDGE), (EDGE, EDGE, EDGE, H - EDGE), (W - EDGE, EDGE, W - EDGE, H - EDGE), (EDGE, H - EDGE - BLOCK, W - EDGE, H - EDGE - BLOCK)]
+                x0, y0, x1, y1 = area = (EDGE + 3, EDGE + 3, W - EDGE - 3, H - EDGE - BLOCK - 2)
+                sz = {id(v): ((v.b[2] - v.b[0]) * s, (v.b[3] - v.b[1]) * s) for v in views}
+                need = {id(v): v.plan(s, ()) for v in views}
+                g = lambda v, k: need[id(v)][k] if v else 0.0
+                w = lambda v: sz[id(v)][0] if v else 0.0
+                h = lambda v: sz[id(v)][1] if v else 0.0
+                loose = 20.0 if notes or any(q for _, q in arcs.values()) else 8.0
+                L, R1 = max(g(M, "left"), g(top, "left")), max(g(M, "right"), g(top, "right"))
+                wide = L + max(w(M), w(top)) + R1 + (loose / 2 + g(right, "left") + w(right) + g(right, "right") if right else 0)
+                tall = max(g(M, "top"), g(right, "top")) + max(h(M), h(right)) + max(g(M, "bottom"), g(right, "bottom")) + (g(top, "top") + h(top) + g(top, "bottom") if top else 0)
+                iw, ih = iso.b[2] - iso.b[0], iso.b[3] - iso.b[1]
+                room = (x1 - x0) - wide, (y1 - y0) - tall
+                if room[0] < 0 or room[1] < 0:
+                    continue
+                # the picture of the part takes the free corner, or a column of its own
+                if top and right:
+                    cw, ch = x1 - (x0 + L + max(w(M), w(top)) + R1 + 10), g(top, "top") + h(top) + g(top, "bottom") + room[1]
+                else:
+                    cw, ch = room[0] - 10, (y1 - y0) - th - 20
+                si = min(cw * 0.86 / max(iw, 1e-9), (ch - 12) * 0.86 / max(ih, 1e-9), s)
+                if si * max(iw, ih) < 26:
+                    continue
+                split = room[0] - (0 if top and right else max(iw * si + 16, tw))
+                if split < 0:
+                    continue
+                gx = split / (3 if right else 2)
+                M.px = x0 + L + gx
+                M.py = y1 - max(g(M, "bottom"), g(right, "bottom")) - h(M) - room[1] * (0.35 if top else 0.5)
+                if top:
+                    top.px, top.py = M.px, M.py - max(g(M, "top"), g(right, "top")) - g(top, "bottom") - h(top) - room[1] * 0.3
+                if right:
+                    right.px, right.py = M.px + max(w(M), w(top)) + R1 + loose / 2 + g(right, "left") + (gx if not top else min(gx, 20)), M.py
+                iso.s = si
+                if top and right:
+                    iso.px, iso.py = x1 - cw / 2 - iw * si / 2, y0 + 6 + max(0.0, (top.py + h(top) - y0 - ih * si) / 2)
+                else:
+                    iso.px = x1 - (x1 - (right.px + w(right) + g(right, "right") if right else M.px + w(M) + R1)) / 2 - iw * si / 2
+                    iso.px = min(iso.px, x1 - iw * si - 4)
+                    iso.py = y0 + 10 + ((y1 - y0 - th - 20 - ih * si) * 0.35)
+                for v in views:
+                    v.draw(pg)
+                for pl in iso.vis:
+                    pg.line("t", [iso.at(*p) for p in pl])
+                pg.boxes.append((iso.px - 2, iso.py - 2, iso.px + iw * si + 2, iso.py + ih * si + 2))
+                ok = all([v.size_lines(pg) for v in views])
+                facts = {"gdt": {"datums": {}, "frames": []}, "holes": hs}
+                ok = ok and _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels)
+                if holes_:
+                    ok = all([_holes_table(pg, holes_, x1 - HOLES_W, y1 - th), _letters(pg, M, s), ok])
+                if data:
+                    ok = ok and _table(pg, data, x1 - 62, y1 - th - 2)
+                for v in views:
+                    label = v.label
+                    spots = [(v.px + w(v) * k, v.py - 3.0 - up) for up in np.arange(3.0, 40.0, 3.0) for k in (0.5, 0.12, 0.88)]
+                    at = next((q for q in spots if q[1] > y0 + 2 and not pg.hits(box(*q, label, SMALL, "middle"), 1.2)), None)
+                    ok = ok and at is not None
+                    pg.text(*(at or spots[0]), label, SMALL, "middle", grey=0.35)
+                _block(pg, title, meta, s, paper, info, bool(gdt), fast)
+                ok = ok and pg.low <= H - EDGE
+                if last is None or ok:
+                    last = (pg, facts, s, ok, paper)
+                if ok:
+                    break
+            else:
+                continue
+            break
+        if last:
+            got[paper] = last
+            if last[3] and last[2] >= 1 - 1e-9:
+                break
+    small, large = got.get("A4"), got.get("A3")
+    last = small if small and small[3] and (not large or small[2] >= min(1.0, large[2]) - 1e-9 or not large[3]) else large or small
     if last is None:
-        raise ValueError(f"no standard scale fits this part on {paper}")
-    pg, facts, s, ok = last
-    _block(pg, title, meta, s, paper, info, bool(gdt), fast)
+        raise ValueError(f"no standard scale fits this part on a sheet")
+    pg, facts, s, ok, paper = last
     bb = shape.bounding_box()
-    out = {"size_mm": [round(x, 3) for x in (bb.size.X, bb.size.Y, bb.size.Z)], "scale": scale_text(s), "holes": hs, "views": [v.name for v in views],
-           "sizes": [q["text"] for v in views for q in v.dims] + [n[1] for n in notes], "driving": used, "clear": bool(ok)}
+    out = {"size_mm": [round(x, 3) for x in (bb.size.X, bb.size.Y, bb.size.Z)], "scale": scale_text(s), "paper": paper, "holes": hs, "views": [v.name for v in views],
+           "sizes": [q["text"] for v in views for q in v.dims] + [n[1] for n in notes] + ["\n".join(t[0]) for t in M.table], "driving": used, "clear": bool(ok)}
     if gdt:
         out["gdt"] = facts["gdt"]
     return pg, out, s
@@ -1316,6 +1364,78 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
     return ok
 
 
+HOLES_W, HOLES_L = 96.0, 4.9          # the hole table: how wide, and from line to line
+
+
+def _hole_rows(table):
+    """the table's lines: [(letter or "", X, Y, a line of words instead)]"""
+    out = []
+    for i, (text, _, spots, _) in enumerate(table):
+        for n, t in enumerate(text):
+            out.append((chr(65 + i) if n == 0 else "", "", "", t))
+        for x, y in spots:
+            a, b = _wrap(x, 32.0, 2.8), _wrap(y, 46.0, 2.8)
+            for n in range(max(len(a), len(b))):
+                out.append(("", a[n] if n < len(a) else "", b[n] if n < len(b) else "", ""))
+    return out
+
+
+def _holes_table(pg, rows, x, y):
+    """every kind of hole by its letter: what to make, and where, in mm from the corner marked 0"""
+    w = HOLES_W
+    pg.line("F", [(x, y), (x + w, y)])
+    pg.text(x + 1.5, y + 4.4, "Holes", 3.3, bold=True), pg.text(x + 14, y + 4.4, "X from corner 0", SMALL, grey=0.35), pg.text(x + 50, y + 4.4, "Y from corner 0", SMALL, grey=0.35)
+    y += 6.2
+    for n, (tag, a, b, words) in enumerate(rows):
+        if tag:
+            y += 1.2 if n else 0.0
+            pg.line("f", [(x, y), (x + w, y)])
+            pg.text(x + 1.5, y + 3.9, tag, 3.3, bold=True)
+        if words:
+            pg.text(x + 14, y + 3.9, words, 3.0)
+        for c, t in ((14, a), (50, b)):
+            if t:
+                pg.text(x + c, y + 3.8, t, 2.8)
+        y += HOLES_L
+    y += 1.2
+    pg.line("F", [(x, y), (x + w, y)])
+    return True
+
+
+def _letters(pg, v, s):
+    """the letter of its kind beside every hole, and the corner the table measures from"""
+    ok = True
+    for i, (_, pts, _, g) in enumerate(v.table):
+        r = max([q[0] for q in g[0]["steps"]] + [g[0]["d"]]) / 2 * s
+        last = None
+        for p in pts:
+            x, y = v.at(*p)
+            k = r + 0.9
+            near = [(x + k, y + 0.9, "start"), (x - k, y + 0.9, "end"), (x + 0.7 * k, y - 0.7 * k, "start"), (x - 0.7 * k, y - 0.7 * k, "end"), (x + 0.7 * k, y + 0.7 * k + 1.8, "start"), (x - 0.7 * k, y + 0.7 * k + 1.8, "end"), (x, y - k - 0.4, "middle"), (x, y + k + 2.0, "middle")]
+            if last is not None:          # a row of letters on one side reads better than one that hops about
+                near.insert(0, near[last])
+            n = next((n for n, q in enumerate(near) if not pg.hits(box(q[0], q[1], chr(65 + i), SMALL, q[2]), 0.25)), None)
+            if n is None:          # crowded in: the letter stands clear of the crowd, on a line to its hole
+                far = ((x + q * math.cos(t), y + q * math.sin(t), t) for q in np.arange(r + 4, r + 16, 1.5) for t in np.radians(np.arange(15, 360, 15)))
+                at = next(((a, b, t) for a, b, t in far if not pg.hits((a - 1.4, b - 1.4, a + 1.4, b + 1.4), 0.3) and not through(np.array(pg.boxes, float).reshape(-1, 4), (x, y), (a, b)) and not crossing(pg.lead, (x, y), (a, b))), None)
+                if at is None:
+                    ok = False
+                    continue
+                a, b, t = at
+                q = [(x + r * math.cos(t), y + r * math.sin(t)), (a - 1.7 * math.cos(t), b - 1.7 * math.sin(t))]
+                pg.line("d", q), pg.lead.append((*q[0], *q[1]))
+                pg.text(a, b + 0.9, chr(65 + i), SMALL, "middle")
+                continue
+            pg.text(near[n][0], near[n][1], chr(65 + i), SMALL, near[n][2])
+            last = last if last is not None and n == 0 else n - (last is not None)
+    x, y = v.at(v.b[0], v.b[1])
+    pg.ops.append(("dot", x, y, 0.9))
+    at = next((q for q in ((x - 1.6, y + 3.4, "end"), (x + 1.6, y - 1.6, "start")) if not pg.hits(box(q[0], q[1], "0", SMALL, q[2]), 0.3)), None)
+    if at:
+        pg.text(at[0], at[1], "0", SMALL, at[2], bold=True)
+    return ok and at is not None
+
+
 def _table(pg, data, x, y):
     w, a = 62.0, 36.0
     for i, (k, v) in enumerate(data):
@@ -1364,7 +1484,7 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
     pg.line("F", [(l, EDGE), (r, EDGE), (r, b), (l, b), (l, EDGE)])
     pg.line("F", [(l, t), (r, t)])
     k = (r - l) / 400.0          # A4 gets the same block, narrower
-    col = [l + c * k for c in (0, 128, 226, 290, 345, 400)]
+    col = [l + c * k for c in ((0, 128, 226, 290, 345, 400) if W > 400 else (0, 150, 244, 302, 342, 400))]
     for x in col[1:5]:
         pg.line("f", [(x, t), (x, b)])
     for x0, x1 in ((col[1], col[5]),):
@@ -1376,7 +1496,7 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
         pg.text(x, y + 4.2, name, 2.2, grey=0.35)
         h = 5.0 if big else 3.3
         pg.text(x, y + 11.4, _fit(str(text), room, h, big), h, bold=big)
-    note = ["Simulation only. Nothing has been built or measured. No engineer has reviewed this sheet.", "General tolerance ISO 2768-m. No special fit or finish is asked for unless a note says so." + (" Frames: ASME Y14.5." if gdt else ""),
+    note = ["Simulation only. Nothing has been built or measured. No engineer has reviewed this sheet.", "General tolerance ISO 2768-m. No special fit or finish unless a note says so." + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
             *([meta["note"]] if meta.get("note") else []), *([info] if info else [])]
     y = t + 5.0
     for para in note:
@@ -1384,6 +1504,7 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
             pg.text(col[0] + 2.5, y, ln, 2.5)
             y += 3.5
         y += 1.0
+    pg.low = y - 3.2          # where the last note ends: a part with more to say than this block holds needs the larger sheet
     cell(1, 0, "Part", meta.get("part") or _tidy(title), True)
     cell(1, 1, "Material", material(meta.get("material")) or "Not stated on this sheet")
     cell(2, 0, "Scale", scale_text(s)), cell(3, 0, "Sheet", paper), cell(4, 0, "Date", meta.get("date") or time.strftime("%-d %b %Y" if os.name != "nt" else "%d %b %Y"))
@@ -1397,7 +1518,14 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
 
 
 # ---------------------------------------------------------------- writing
-FONT = '"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif'
+FONT = '"DM Sans",Helvetica,Arial,"Liberation Sans",sans-serif'
+NAMED = '"Space Grotesk",' + FONT
+TTF = {"R": "DMSans-400.ttf", "B": "SpaceGrotesk-600.ttf"}
+
+
+def _ttf(k):
+    with open(os.path.join(FONTS, TTF[k]), "rb") as f:
+        return f.read()
 
 
 def _esc(t):
@@ -1407,8 +1535,9 @@ def _esc(t):
 def svg(pg, title, desc=""):
     grey = lambda g: "#%02x%02x%02x" % ((round(255 * g),) * 3)
     css = "".join(f".{k if k != 'F' else 'ff'}{{stroke:{grey(g)};stroke-width:{w};fill:none{';stroke-dasharray:' + ' '.join(map(str, d)) if d else ''}}}" for k, (w, d, g) in PEN.items())
+    faces = "".join(f'@font-face{{font-family:"{n}";font-weight:{w};src:url(data:font/ttf;base64,{base64.b64encode(_ttf(q)).decode()})}}' for q, n, w in (("R", "DM Sans", 400), ("B", "Space Grotesk", 600)))
     L = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{pg.w:g}mm" height="{pg.h:g}mm" viewBox="0 0 {pg.w:g} {pg.h:g}" role="img"><title>{_esc(title)}</title><desc>{_esc(desc)}</desc>',
-         f"<style>{css}.v,.t{{stroke-linejoin:round;stroke-linecap:round}}text{{font-family:{FONT};fill:#000}}</style>", f'<rect width="{pg.w:g}" height="{pg.h:g}" fill="#fff"/>']
+         f"<style>{css}{faces}.v,.t{{stroke-linejoin:round;stroke-linecap:round}}text{{font-family:{FONT};fill:#000}}text[font-weight]{{font-family:{NAMED}}}</style>", f'<rect width="{pg.w:g}" height="{pg.h:g}" fill="#fff"/>']
     for o in pg.ops:
         if o[0] == "line":
             L.append(f'<polyline class="{o[1] if o[1] != "F" else "ff"}" points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in o[2]) + '"/>')
@@ -1420,12 +1549,12 @@ def svg(pg, title, desc=""):
             L.append('<polygon points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in o[1]) + '"/>')
         else:
             _, x, y, s, h, anchor, turn, bold, g = o
-            L.append(f'<text x="{x:.2f}" y="{y:.2f}" font-size="{h:g}"' + (f' text-anchor="{anchor}"' if anchor != "start" else "") + (f' transform="rotate(-90 {x:.2f} {y:.2f})"' if turn else "") + (' font-weight="700"' if bold else "") + (f' style="fill:{grey(g)}"' if g else "") + f' textLength="{width(s, h, bold):.2f}" lengthAdjust="spacingAndGlyphs">{_esc(s)}</text>')
+            L.append(f'<text x="{x:.2f}" y="{y:.2f}" font-size="{h:g}"' + (f' text-anchor="{anchor}"' if anchor != "start" else "") + (f' transform="rotate(-90 {x:.2f} {y:.2f})"' if turn else "") + (' font-weight="600"' if bold else "") + (f' style="fill:{grey(g)}"' if g else "") + f' textLength="{width(s, h, bold):.2f}" lengthAdjust="spacingAndGlyphs">{_esc(s)}</text>')
     return "\n".join(L + ["</svg>"])
 
 
 def pdf(pg, title):
-    """the same strokes as a one-page PDF with the fonts every reader has; written here, so nothing has to be installed"""
+    """the same strokes as a one-page PDF with its type inside; written here, so nothing has to be installed"""
     import zlib
     k = 72 / 25.4
     n = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") or "0"
@@ -1458,10 +1587,24 @@ def pdf(pg, title):
             C.append(f"BT /{'B' if bold else 'R'} {n(h * k)} Tf {n(g)} g {'0 1 -1 0' if turn else '1 0 0 1'} {X(x)} {Y(y)} Tm ({raw}) Tj ET")
     body = zlib.compress("\n".join(C).encode("cp1252"))
     hexed = "<" + ("\ufeff" + title).encode("utf-16-be").hex() + ">"
-    font = lambda f: f"<</Type/Font/Subtype/Type1/BaseFont/{f}/Encoding/WinAnsiEncoding>>".encode()
+
+    def font(key, name, desc):
+        w = WIDTH[key]
+        of = [w.get(bytes([c]).decode("cp1252", "replace"), w["_missing"]) for c in range(32, 256)]
+        return f"<</Type/Font/Subtype/TrueType/BaseFont/{name}/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{' '.join(map(str, of))}]/FontDescriptor {desc} 0 R>>".encode()
+
+    def about(name, box_, up, down, file, weight):
+        return f"<</Type/FontDescriptor/FontName/{name}/Flags 32/FontBBox[{box_}]/ItalicAngle 0/Ascent {up}/Descent {down}/CapHeight 700/StemV {weight}/FontFile2 {file} 0 R>>".encode()
+
+    def program(k):
+        raw = _ttf(k)
+        z = zlib.compress(raw)
+        return f"<</Length {len(z)}/Length1 {len(raw)}/Filter/FlateDecode>>stream\n".encode() + z + b"\nendstream"
+    one, two = "PHLSMA+DMSans-Regular", "PHLSMB+SpaceGrotesk-SemiBold"
     objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
             f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {n(pg.w * k)} {n(pg.h * k)}]/Contents 4 0 R/Resources<</Font<</R 5 0 R/B 6 0 R>>>>>>".encode(),
-            f"<</Length {len(body)}/Filter/FlateDecode>>stream\n".encode() + body + b"\nendstream", font("Helvetica"), font("Helvetica-Bold"), f"<</Title {hexed}/Producer(PHLASMA)>>".encode()]
+            f"<</Length {len(body)}/Filter/FlateDecode>>stream\n".encode() + body + b"\nendstream", font("R", one, 8), font("B", two, 9), f"<</Title {hexed}/Producer(PHLASMA)>>".encode(),
+            about(one, "-27 -260 1057 992", 992, -310, 10, 80), about(two, "-59 -292 952 984", 984, -292, 11, 110), program("R"), program("B")]
     out, at = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", []
     for i, o in enumerate(objs, 1):
         at.append(len(out))

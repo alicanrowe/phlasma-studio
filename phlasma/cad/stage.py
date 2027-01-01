@@ -267,6 +267,8 @@ def stage(job, out, log, **opts):
         os.makedirs(os.path.join(out, "cut", pn), exist_ok=True)
         r = VB.sketch(sk, os.path.join(out, "cut", pn), log)
         files[f"{pn}_cut_dxf"] = r["outputs"].get("profile_dxf")
+        if files[f"{pn}_cut_dxf"]:
+            DL.hole_marks(files[f"{pn}_cut_dxf"], built[pn]["solid"])
     for pn, (name, make, many, info, dims, thick) in SP.made(lay).items():
         f, _ = DL.part(out, pn, make(), name, dims, info=info, log=log, material="6061_T6", quantity=many, **({"thickness": thick} if thick else {}))
         files.update(f)

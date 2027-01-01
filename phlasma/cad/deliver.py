@@ -3,7 +3,7 @@
 
 buy.json   [{"name", "qty", "spec", "note"}]
 todo.json  ["Do this.", ...]
-driving    [{"label", "value", "from": [x, y, z], "to": [x, y, z], "unit", "side"}]: the sizes that make the part, in its own frame, for the drawing (drawing.sheet)"""
+driving    [{"label", "value", "from": [x, y, z], "to": [x, y, z], "unit", "side", "basic"?: an exact size, in a box}]: the sizes that make the part, in its own frame, for the drawing (drawing.sheet)"""
 import json
 import math
 import os
@@ -29,7 +29,8 @@ def drills(m):
 # (uk.rs-online.com 4243380 and its neighbours) and 15 from bmsteel.co.uk/15mm-bright-round-bar. Aluminium: the stock list at 1stchoicemetals.co.uk/category/aluminium/round-bar
 # (metric sizes, and the inch ones over 40). Read from those pages on 1 Jan 2027. Other metals: no list was read, so the size is given as "at least".
 BARS = {"steel": (6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 45, 50), "aluminium": (10, 12, 15, 20, 25, 30, 40, 44.45, 50.8, 57.15, 63.5, 69.85, 76.2, 82.55, 88.9, 101.6, 114.3, 127, 139.7, 152.4, 177.8, 203.2)}
-FACING = 3.0          # mm added to a bar's length for sawing and facing both ends (ours)
+FACING = 3.0          # mm added to a bar's length for sawing and facing both ends, and to each side of a block (ours)
+SPARE = 10.0          # mm of plate left all round a part that is cut from it, for the clamps and the lead-in of the cut (ours)
 PINS = (4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 45, 50)          # lengths of slotted spring pins, ISO 8752 (fasteners.eu/standards/ISO/8752)
 DENSITY = {"bronze": 8800.0}          # kg/m3, tin bronze, a rounded handbook figure used for the weight on the shopping list only; the rest are in materials.py
 
@@ -58,7 +59,8 @@ def stock(shape, material, thickness=None):
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
-        return {"shape": "plate", "say": f"{fig(thickness)} mm thick, at least {fig(w)} x {fig(h)} mm", "kg": kg(w * h * float(thickness))}
+        w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
+        return {"shape": "plate", "say": f"{fig(thickness)} mm thick, {w} x {h} mm", "kg": kg(w * h * float(thickness)), "spare": f"With {SPARE:g} mm to spare all round for cutting, which is our choice."}
     for i in range(3):
         o = [j for j in range(3) if j != i]
         D = max(ext[j] for j in o)
@@ -66,8 +68,8 @@ def stock(shape, material, thickness=None):
             got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
             L = math.ceil(ext[i] + FACING)
             return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
-    a, b, c = sorted(ext, reverse=True)
-    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c)}
+    a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
+    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"With {FACING:g} mm on each size for facing, which is our choice."}
 
 
 def item(name, qty, spec, note=""):
@@ -90,7 +92,7 @@ def lists(out, buy, todo):
     for m in made.values():
         if m.get("stock"):
             q, t = m["stock"], m["title"]
-            rows.append({**item(f"{q['shape'].capitalize()}, {material(m['material'])}", m["quantity"], q["say"], f"For the {t[:1].lower() + t[1:] if t[1:2].islower() else t}." + (f" {'Each' if m['quantity'] > 1 else 'It'} weighs {weight(m['kg'])} when finished." if m.get("kg") else "")), **({"kg": round(q["kg"] * m["quantity"], 3)} if q.get("kg") else {})})
+            rows.append({**item(f"{q['shape'].capitalize()}, {material(m['material'])}", m["quantity"], q["say"], f"For the {t[:1].lower() + t[1:] if t[1:2].islower() else t}." + (f" {'Each' if m['quantity'] > 1 else 'It'} weighs {weight(m['kg'])} when finished." if m.get("kg") else "") + (f" {q['spare']}" if q.get("spare") else "")), **({"kg": round(q["kg"] * m["quantity"], 3)} if q.get("kg") else {})})
     for r in buy:
         same = next((x for x in rows if (x["name"], x["spec"], x["note"]) == (r["name"], r["spec"], r["note"])), None)
         if same:
@@ -191,6 +193,33 @@ def cut_file(path, loops):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     doc.saveas(path)
     return path
+
+
+def hole_marks(path, solid, normal="z"):
+    """the holes of a plate on two more layers of its cutting file, where nothing is cut: DRILL (a circle at the drill's size) and CENTRE (a cross to punch, or the line of a hole that runs in from an edge)"""
+    import ezdxf
+    from .drawing import holes
+    doc, k = ezdxf.readfile(path), "xyz".index(normal)
+    i, j = [q for q in range(3) if q != k]
+    doc.layers.add("DRILL", color=3), doc.layers.add("CENTRE", color=8)
+    msp, n, seen = doc.modelspace(), 0, {}
+    for h in holes(solid):
+        if h["kind"] != "hole":
+            continue
+        x, y = h["at"][i], h["at"][j]
+        if abs(h["axis"][k]) > 0.999:
+            at = (round(x, 2), round(y, 2))
+            seen[at] = min(seen.get(at, 1e9), h["d"])          # a counterbored hole is drilled at its smallest size
+        else:
+            u, v, half = h["axis"][i], h["axis"][j], h["len"] / 2 + 3
+            msp.add_line((x - u * half, y - v * half), (x + u * half, y + v * half), dxfattribs={"layer": "CENTRE"})
+            n += 1
+    for (x, y), d in sorted(seen.items()):
+        msp.add_circle((x, y), d / 2, dxfattribs={"layer": "DRILL"})
+        c = max(1.5, d / 2 + 1)
+        msp.add_line((x - c, y), (x + c, y), dxfattribs={"layer": "CENTRE"}), msp.add_line((x, y - c), (x, y + c), dxfattribs={"layer": "CENTRE"})
+    doc.saveas(path)
+    return n + len(seen)
 
 
 # ---------------------------------------------------------------- one part
