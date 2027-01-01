@@ -111,7 +111,7 @@ def test_only_a_flat_plates_outline_is_called_a_cutting_file():
         return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
     v = {"verb": "clamp", "title": "C-clamp", "parts": [{"id": "frame", "name": "Frame"}, {"id": "screw", "name": "Screw"}], "files": [f("screw.dxf"), f("frame.dxf"), f("frame.step"), f("cut/profile.dxf"), f("screw.step"), f("verify/seal/sealed_record.json", "proof")]}
     got = W.files(v)
-    assert [(q["part"], q["label"]) for q in got if q["group"] == "make"] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")]
+    assert [(q["part"], q["label"]) for q in got if q["group"] != "more"] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")] and [q["group"] for q in got] == ["cut", "send", "send", "more", "more", "more"]
     assert all("Not a cutting file" in q["about"] for q in got if q["name"] in ("screw.dxf", "frame.dxf")) and len({q["save_as"] for q in got}) == len(got)
     assert W.files({**v, "files": got}) == got
 
@@ -221,7 +221,7 @@ def test_a_clamp_too_narrow_to_hold_is_still_shown_with_nothing_to_cut(tmp_path,
     assert bad == {"Inside corners hold the load", "Inside corners survive over-tightening", "Back of the frame holds the load", "Back of the frame survives over-tightening", "Top arm holds the load", "Top arm survives over-tightening"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
     assert v["failure"]["cause"]["key"] == "a_mm" and "nothing to cut" in v["nearest"] and v["context_note"].startswith(v["nearest"])
     assert {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")} == {"a_mm": 14, "t_mm": 12.5} and [s["id"] for s in v["sims"]] == ["spine", "hand-force", "frame-stress"]
-    assert {f["group"] for f in v["files"]} == {"proof"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
+    assert {f["group"] for f in v["files"]} == {"proof", "more"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
     assert nearest.folder(root) == os.path.join(root, "nearest")
 
 
@@ -269,7 +269,7 @@ def test_shopping_list_and_what_is_left_to_do(tmp_path):
     runs._write(str(tmp_path / "out" / "todo.json"), ["Tap the top arm M10."])
     fs = view._files(str(tmp_path), str(tmp_path / "out"))
     got = W.files({"verb": "clamp", "title": "C-clamp", "status": "verified", "parts": [], "files": fs})
-    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "make")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
+    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "buy")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
     assert W.to_do(str(tmp_path))[0] == ["Tap the top arm M10."]
 
 

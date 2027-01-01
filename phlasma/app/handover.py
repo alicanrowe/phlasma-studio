@@ -1,15 +1,15 @@
 """What a finished run hands over: its files under the names and headings a person looks for, the shopping list as a spreadsheet, and the check report as a page.
 
-Each file gets `group`: "cut" (goes straight to a laser, waterjet, router or knife), "send" (what a machine shop asks for), "print" (to read or to lay on the
-table) or "more" (the same again in other formats, and the record for a computer), with a plain `label`, `about` in one sentence and the name to save it under."""
+Each file gets `group`: "cut" (goes straight to a laser, waterjet, router or knife), "send" (what a machine shop asks for), "print" (to lay on
+the table), "buy", "proof" (the check report) or "more" (the same again in other formats, and the record for a computer), with a plain `label`, `about` in one sentence and the name to save it under."""
 import os
 import re
 
 from . import catalog
 from .runs import _obj, _read
 
-GROUPS = ["cut", "send", "print", "more"]
-FOLDER = {"cut": "1 cut it", "send": "2 send to a shop", "print": "3 print", "more": "more formats"}          # inside export.zip
+GROUPS = ["cut", "send", "print", "buy", "proof", "more"]
+FOLDER = {"cut": "1 cut it", "send": "2 send to a shop", "print": "3 print at home", "buy": "4 buy", "proof": "5 keep with it", "more": "more formats"}          # inside export.zip
 NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring", "pad": "Swivel pad"}
 RANK = ["DXF pattern to cut", "DXF cutting file", "DXF tooth outline", "G-code toolpath", "STEP solid", "STEP whole assembly", "PDF drawing", "PDF pattern to print", "CSV shopping list", "HTML check report", "STL mesh", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model"]
 ONE = {  # files with a name of their own -> (part, group, label, about)
@@ -17,12 +17,12 @@ ONE = {  # files with a name of their own -> (part, group, label, about)
     "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "The same pieces at full size, black on white."),
     "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render."),
     "assembly.step": ("All parts", "send", "STEP whole assembly", "Every part you make, named and in its place. Bought parts aren't in it."),
-    "buy.csv": ("To buy", "print", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
+    "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
     "sealed_record.json": ("Proof", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
 KIND = {  # ending -> (group, label, about)
     ".step": ("send", "STEP solid", "The part itself, in mm. What a machine shop or another CAD program asks for."), ".pdf": ("send", "PDF drawing", "Views, sizes and notes on one A3 sheet. Send it with the solid."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."),
     ".stl": ("more", "STL mesh", "For a 3D printer."), ".svg": ("more", "SVG drawing", "The drawing again, for a web page or a vector program."), ".dxf": ("more", "DXF drawing", "The drawing again, to scale, for a CAD program. Not a cutting file."),
-    ".glb": ("more", "GLB 3D model", "For a viewer or a render."), ".html": ("print", "HTML check report", "Every check with its numbers, method and source, to print or read.")}
+    ".glb": ("more", "GLB 3D model", "For a viewer or a render."), ".html": ("proof", "HTML check report", "Every check with its numbers, method and source, to print or read.")}
 
 
 def _nice(s):
@@ -50,7 +50,7 @@ def files(v):
             group, label, about = ("cut", "DXF tooth outline", "The true teeth and bore at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
         elif f["name"] == f"{v.get('verb')}.json":
             part, group, label, about = "Proof", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
-        if failed and (group in ("cut", "send") or label == "CSV shopping list"):
+        if failed and group in ("cut", "send", "buy"):
             if ext != ".pdf":
                 continue          # a part that fails its checks is there to be looked at, not to be made
             group, about = "more", "Views and sizes, to look at. It fails a check, so don't make it from this."
