@@ -15,7 +15,7 @@ from phlasma.request import schema as S
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 T = 'Bronze spacer block 2 inch long, 30 x 20 mm, two 6.5 mm holes 1-1/4" apart, rounded edges'
-SPEC = {"name": "block", "material_name": "Bronze", "interfaces": [], "loads": [],
+SPEC = {"name": "block", "material": "bronze_C932", "interfaces": [], "loads": [],
         "dims": {"L": {"value": 50.8, "quote": "2 inch long"}, "w": {"value": 30, "quote": "30 x 20 mm"}, "h": {"value": 20, "quote": "30 x 20 mm"}, "d": {"value": 6.5, "quote": "two 6.5 mm holes"},
                  "p": {"value": 31.75, "quote": '1-1/4" apart'}, "r": {"value": 2, "why": "radius not given"}},
         "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["L", "w", "h"], "quote": "block 2 inch long"}, {"id": "e", "type": "fillet", "r": "r", "edges": "vertical", "quote": "rounded edges"},
@@ -48,7 +48,7 @@ def test_a_described_solid_is_accepted_and_keeps_its_choices_in_view():
     (lambda s: s["solid"][0].update(size=["L", "w - 40", "h"]), "more than 0, but w - 40 is -10"), (lambda s: s["solid"][0].update(depth=3), "unknown key 'depth'"), (lambda s: s["solid"][0].update(type="cube"), "must be one of box"),
     (lambda s: s["solid"][2].update(depth=4), "depth or"), (lambda s: s["solid"][2].update(axis="down"), "must be one of +x"), (lambda s: s["solid"][2].update(d=None, thread="M99"), "M99"), (lambda s: s["solid"][3].update(of="h9"), "not an earlier element"),
     (lambda s: s["solid"][1].update(r=3.7), "3.7, which is not in the request"), (lambda s: s["solid"][0].pop("quote"), "needs a quote"), (lambda s: s["solid"][0].update(mode="cut"), "first element must add"),
-    (lambda s: s.pop("material_name"), "names bronze"), (lambda s: s.update(material="A36"), "names bronze"), (lambda s: (s["dims"].pop("p"), s["solid"].pop(3), s["solid"][2].update(at=["L/2", "w/2", "h"])), '1-1/4"'), (lambda s: s["solid"][3].update(count=3), "count uses 3")])
+    (lambda s: s.pop("material"), "names bronze"), (lambda s: s.update(material="A36"), "names bronze"), (lambda s: (s["dims"].pop("p"), s["solid"].pop(3), s["solid"][2].update(at=["L/2", "w/2", "h"])), '1-1/4"'), (lambda s: s["solid"][3].update(count=3), "count uses 3")])
 def test_a_slip_gets_one_plain_sentence(change, word):
     r = ac(change)
     found = r["feedback"] + r["doubts"]
@@ -103,8 +103,14 @@ def test_the_ends_of_a_free_range_are_looked_at():
     assert any("with t at its lowest value 2" in d for d in S.doubts(S.validate(s)))
 
 
-def test_no_strength_record_means_no_load():
-    assert "no strength record for 'Bronze'" in L.accept({**SPEC, "limits": {"max_mass_g": 200}}, T + ", under 200 g")["refused"]
+def test_a_material_without_a_record_is_refused_by_name():
+    r = L.accept({**SPEC, "material": None, "material_name": "copper"}, T.replace("Bronze", "Copper"))
+    assert "no material record for 'copper'" in r["refused"] and not r["feedback"]
+
+
+@pytest.mark.parametrize("word, key, ok", [("S355", "S355", True), ("EN8 steel", "C45", True), ("6082", "6061_T6", True), ("stainless steel", "A36", False), ("steel", "304_annealed", False), ("brass or steel", "brass_C360", True), ("POM", "delrin", True), ("carbon fibre", "cfrp_plate", True), ("red", "PLA", None)])
+def test_material_words(word, key, ok):
+    assert F.same_material({"material": key}, word) is ok
 
 
 # ---------------------------------------------------------------- loads, limits, materials
@@ -169,7 +175,7 @@ def test_the_prompts_are_complete():
     assert "solid" not in f.replace("one solid part", "") and "spec" not in f.split("EXAMPLES")[0].replace("speci", "")          # the facts reader learns nothing of the other reading
     assert json.dumps(L.json_schema())
     r = L.prompt_retry("a plate", SPEC, ["dims.x is wrong"])
-    assert r.startswith(L.prompt_spec("a plate")) and "- dims.x is wrong" in r and '"Bronze"' in r
+    assert r.startswith(L.prompt_spec("a plate")) and "- dims.x is wrong" in r and '"bronze_C932"' in r
     assert L.prompt_retry("a plate", "{}", ["no"], kind="facts").startswith(L.prompt_facts("a plate"))
 
 
