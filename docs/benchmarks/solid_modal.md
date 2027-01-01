@@ -1,8 +1,8 @@
 # solid_modal accuracy report (simulation only, nothing built)
 
 `phlasma.cad.solid_modal`: Netgen tet mesh -> 10-node tetrahedra, consistent mass (order-4 integration) -> K phi = w^2 M phi by
-shift-invert Lanczos with a Sturm count, or LOBPCG + pyamg on large models. Measured 1 Jan 2027, Python 3.13, one thread, on a 4-core
-machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (31 to 35 s, 33 tests) re-runs the cases, except the rows marked
+shift-invert Lanczos with a Sturm count, or LOBPCG + pyamg on large models. It replaces the 17 Dec 2026 `solid_fea_eigen` (section 7). Measured 1 Jan 2027, Python 3.13, one thread, on a 4-core
+machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (38 tests, 46 s) re-runs the cases, except the rows marked
 "not in the test". All sources below were read on 1 Jan 2027. The NAFEMS books themselves were not read; targets are as quoted by the vendors.
 Material in every case: E 200 GPa, nu 0.3, 8000 kg/m3. No tolerance was tuned to a result; errors are (ours / published - 1).
 
@@ -27,7 +27,8 @@ page (help.altair.com, OptiStruct 2026) prints other numbers under "closed form"
 10 x 10 x 1 m, w = 0 on the four bottom edges only. Modes 1 to 3 are the in-plane rigid-body motions: found as 3, below 1e-6 of mode 4.
 **Two reference sets are in print:**
 A = https://ansyshelp.ansys.com/public/views/secured/corp/v261/en/ans_vm/Hlp_V_VMC5.html (Ansys VMC5; same numbers, called "closed form", at
-https://help.altair.com/hwsolvers/os/topics/solvers/os/simply_supported_soid_square_plate_fv52_r.htm, and in Autodesk Fusion's validation page);
+https://help.altair.com/hwsolvers/os/topics/solvers/os/simply_supported_soid_square_plate_fv52_r.htm, and at https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-1ECFF5CF-9936-4E2F-BFEA-FED0D51E8140.htm, Autodesk Fusion, which cites
+Davies, Fenner and Lewis, "Background to Benchmarks", NAFEMS 1992; Altair's 2019-2022 pages give 265.81 Hz for mode 7, which no other source repeats);
 B = https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf25.html (Abaqus Benchmarks Guide 4.4.10, row "NAFEMS").
 
 | maxh (mm) | dofs | mode 4 | 5 | 6 | 7 | 8 | 9 | 10 |
@@ -37,6 +38,10 @@ B = https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf25.html (Abaqus B
 | 2000 | 1 272 | 45.007 | 110.71 | 110.92 | 170.02 | 193.73 | 206.30 | 206.31 |
 | error vs A | | -1.94 % | +1.16 % | +1.36 % | +1.27 % | +0.07 % | +0.05 % | +0.06 % |
 | error vs B | | +2.07 % | +3.80 % | +4.00 % | +8.83 % | +0.08 % | +3.08 % | +3.09 % |
+| 1250 | 2 787 | 44.348 | 107.61 | 107.78 | 163.37 | 193.62 | 204.45 | 205.04 |
+| error vs A | | -3.37 % | -1.68 % | -1.52 % | -2.70 % | +0.02 % | -0.84 % | -0.56 % |
+| error vs B | | +0.58 % | +0.89 % | +1.05 % | +4.57 % | +0.02 % | +2.16 % | +2.45 % |
+| Abaqus' own C3D10 (page B) | | 44.348 | 107.73 | 107.73 | 163.58 | 193.63 | 204.74 | 205.10 |
 | 1000 | 4 695 | 44.089 | 106.73 | 106.75 | 161.27 | 193.60 | 201.57 | 202.01 |
 | error vs A | | -3.94 % | -2.48 % | -2.46 % | -3.95 % | +0.01 % | -2.24 % | -2.03 % |
 | error vs B | | -0.01 % | +0.06 % | +0.08 % | +3.22 % | +0.01 % | +0.72 % | +0.94 % |
@@ -49,7 +54,8 @@ B = https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf25.html (Abaqus B
 **This case does not converge, and that is the physics, not the solver.** A support on a line of a 3D solid has a logarithmic singularity:
 the finer the mesh, the softer the edge, with no limit. So agreement with A on the 2000 mm mesh and with B on the 1000 mm mesh are partly
 accidents of mesh size; the vendors' own results scatter the same way (Abaqus C3D10 +0.6 to +4.7 % on B, C3D20 up to +8.2 %; Ansys Tet10 -3.0 %
-on mode 4 of A). Mode 8 (in-plane, does not feel the support) is the clean test: 193.59 Hz at every mesh. Section 4 repeats the plate with
+on mode 4 of A). The fair like-for-like test is the same element at a similar mesh: our 1250 mm row is within 0.2 % of Abaqus' C3D10 row (read
+17 Dec 2026 at https://docs.software.vt.edu/abaqusv2025/English/SIMACAEBMKRefMap/simabmk-c-fv52.htm, and again on page B). Mode 8 (in-plane, does not feel the support) is the clean test: 193.59 Hz at every mesh. Section 4 repeats the plate with
 supports on whole faces, which does converge. A check whose fixes use `"on": "points"` says this in its `assumes` text.
 
 ## 3. NAFEMS FV42, thick hollow sphere, uniform radial vibration (radial modes 1 and 2)
@@ -110,6 +116,34 @@ Effective mass of mode 1: 61.1 % against 61.3 % for an Euler beam; axial mode 80
 | slender bar, 8 modes | 68 196 | 23 s, 1.8 GB | 74 s, 1.1 GB (older, tighter tolerance) |
 
 `auto` switches at 45 000 free dofs. Both give the same frequencies to all printed digits. Largest residual: 3e-8 (Lanczos), 3e-6 (LOBPCG); limit 1e-4.
+
+## 7. Cross-check against the older solver, same meshes
+
+The 17 Dec 2026 `solid_fea_eigen` was written independently (own assembly of M, default-ordered SuperLU, other shift, no Sturm count). Both were
+run on identical meshes on 1 Jan 2027 (scratch script, not in the test). Largest relative difference over the elastic modes compared:
+
+| case | dofs | modes | old vs Lanczos | old vs LOBPCG | largest rigid-body / first elastic, old and new | time old / Lanczos / LOBPCG |
+|---|---|---|---|---|---|---|
+| cantilever 200 x 10 x 10 mm, maxh 5 | 13 263 | 6 | 1.3e-10 | 9.8e-11 | none | 1.2 / 1.2 / 4.9 s |
+| the same bar, free | 13 263 | 6 | 1.8e-12 | 2.5e-12 | 2.4e-6, 2.7e-6 | 1.0 / 1.3 / 4.7 s |
+| FV52, maxh 2000 | 1 272 | 7 | 1.2e-13 | 1.1e-13 | 1.8e-7, 2.3e-7 | 0.3 / 0.3 / 0.5 s |
+| FV52, maxh 1250 | 2 787 | 7 | 1.4e-13 | 3.1e-13 | 2.7e-7, 2.4e-7 | 0.4 / 0.4 / 1.1 s |
+| real part: `examples/mech/stinger_r14/cnc/geneva_hub.step`, 6061, free, maxh 3 | 81 561 | 6 | 9.3e-13 | 9.4e-13 | 1.5e-7, 1.8e-7 | 200 / 77 / 51 s |
+
+The sums of effective mass fraction agree to 4e-9 or better. This shows that assembly and eigensolvers agree; both share the mesh, the element and
+the stiffness form, so it is not evidence about the physics. The older report rejected LOBPCG after wrong frequencies on the coarse FV52 plate;
+with the rigid motions deflated exactly it is right there (row 3, and in the test).
+
+Its bar cases are kept with their original limits (200 x 10 x 10 mm, 7850 kg/m3, Euler-Bernoulli closed form):
+
+| case | closed form (Hz) | maxh 10 | error | maxh 5 | error |
+|---|---|---|---|---|---|
+| cantilever, 1st bending pair | 203.85 | 204.98 / 205.19 | +0.56 % | 204.21 / 204.21 | +0.18 % |
+| cantilever, 2nd bending pair | 1277.5 | 1271.3 / 1273.3 | -0.48 % | 1265.3 / 1265.3 | -0.95 % |
+| free bar, 1st bending pair | 1297.1 | 1286.7 / 1287.3 | -0.80 % | 1285.7 / 1285.7 | -0.88 % |
+
+Mode 2 and the free bar sit below Euler-Bernoulli because that formula leaves out shear and rotary inertia; section 5 uses Timoshenko instead.
+Effective mass of mode 1 at maxh 5: 0.6116 against 0.6131 from the Euler-Bernoulli mode shape.
 
 ## Known limits
 

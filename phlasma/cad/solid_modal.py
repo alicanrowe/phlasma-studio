@@ -39,6 +39,7 @@ RIGID_RATIO = 1e-2        # MY CHOICE: a rigid-body mode must be below 1 % of th
 MAX_MODES = 120           # MY CHOICE: cap when a high `avoid` band asks for many modes
 LOBPCG_ROUNDS, LOBPCG_ITERS = 20, 15  # MY CHOICE: restarts, each checked against our own residual measure
 GUARD = 4                 # extra modes computed above the ones reported
+OLD_KEYS = {"n_modes": "modes", "min_first_hz": "min_hz"}  # job files written for the 17 Dec 2026 solid_modal verb
 SPEC_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "rho_kg_m3", "fixes", "masses", "modes", "min_hz", "avoid",
              "convergence_max", "allow_rigid_modes", "solver", "grading", "why"}
 
@@ -394,6 +395,20 @@ def run_modal(geometry=None, maxh=None, fixes=(), masses=(), material=None, E=No
 
 
 # ---------------------------------------------------------------- the check
+def _modern(spec):
+    """a copy of the spec with the keys of the 17 Dec 2026 verb renamed; the two names together must agree."""
+    from phlasma.core.jobs import BadJob
+    if not isinstance(spec, dict):
+        raise BadJob("solid_modal: the spec must be a dict")
+    spec = dict(spec)
+    for old, new in OLD_KEYS.items():
+        if old in spec:
+            v = spec.pop(old)
+            if spec.setdefault(new, v) != v:
+                raise BadJob(f"solid_modal: {old} and {new} are the same setting but differ: {v!r}, {spec[new]!r}")
+    return spec
+
+
 def _num(v, what, lo=0.0):
     from phlasma.core.jobs import BadJob
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= lo:
@@ -423,8 +438,6 @@ def _bands(spec):
 
 def _solve_spec(spec, base, need_requirement=True):
     from phlasma.core.jobs import BadJob
-    if not isinstance(spec, dict):
-        raise BadJob("solid_modal: the spec must be a dict")
     for k in ("geometry", "maxh_mm"):
         if k not in spec:
             raise BadJob(f"solid_modal: spec needs {k!r}")
@@ -528,6 +541,7 @@ def _judge(spec, runs, err, q):
 def modal_check(spec, base=""):
     """judge one manifest spec. Keys: geometry, maxh_mm, refine?, material | E_mpa + nu + rho_kg_m3, fixes? (none = free-free), masses?,
     modes? (6), min_hz? and/or avoid? [{hz: f | [lo, hi], margin: 0.2, why}], convergence_max? (0.05), allow_rigid_modes?, solver?."""
+    spec = _modern(spec)
     runs, err, q = _solve_spec(spec, base)
     rows, res = _judge(spec, runs, err, q)
     return {"name": spec.get("name") or "natural frequencies", "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}
@@ -538,7 +552,8 @@ def solid_modal(job, out, log, **opts):
 
     job: {geometry, maxh_mm, refine?, material (materials.py name) or E_mpa + nu + rho_kg_m3, fixes?: [{select, dofs?, on?}] (none = free),
           masses?: [{select, mass_kg, at?, inertia_kg_mm2?}], modes?, min_hz?, avoid?: [{hz: f or [lo, hi], margin?, why?}],
-          convergence_max?, allow_rigid_modes?}. Selectors: see solid_fea."""
+          convergence_max?, allow_rigid_modes?}. The older names n_modes and min_first_hz still work. Selectors: see solid_fea."""
+    job = _modern(job)
     runs, err, q = _solve_spec(job, job.get("_dir") or "", need_requirement=False)
     rows, res = _judge(job, runs, err, q)
     os.makedirs(out, exist_ok=True)
@@ -548,6 +563,9 @@ def solid_modal(job, out, log, **opts):
         json.dump({"label": LABEL, "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}, f, indent=1, default=float)
     hz = res.get("elastic_hz") or [None]
     log("solid_modal_solved", first_hz=hz[0], rigid=res.get("rigid_body_modes"), error=err)
-    checks = {f"row_{i + 1}": {k: r[k] for k in ("pass", "text", "value", "limit", "op", "unit")} for i, r in enumerate(rows)}
+    names = ["solver"]
+    if not err:
+        names += ["rigid_body_modes"] + ["first_frequency"] * (q["min_hz"] is not None) + [f"avoid_{i + 1}" for i in range(len(q["bands"]))] + ["mesh_convergence"]
+    checks = {n: {k: r[k] for k in ("pass", "text", "value", "limit", "op", "unit")} for n, r in zip(names, rows, strict=True)}
     return {"outputs": {"summary": path, **files}, "checks": checks,
-            "metrics": {"first_hz": hz[0], "elastic_hz": hz, "rigid_body_modes": res.get("rigid_body_modes"), "label": LABEL}}
+            "metrics": {"first_elastic_hz": hz[0], "elastic_hz": hz, "frequencies_hz": (res.get("rigid_body_hz") or []) + [f for f in hz if f is not None], "rigid_body_modes": res.get("rigid_body_modes"), "label": LABEL}}
