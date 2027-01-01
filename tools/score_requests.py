@@ -798,12 +798,12 @@ def loads(text):
         return text
 
 
-def ask(src, python, kind, text):
-    """the prompt of one reader, from the phlasma under test"""
-    code = "import sys; from phlasma.request import llm_spec as L; sys.stdout.write(getattr(L, 'prompt_' + sys.argv[1])(sys.stdin.read()))"
-    r = subprocess.run([python, "-c", code, kind], input=text, capture_output=True, text=True, cwd=src, env={**os.environ, "PYTHONPATH": str(src)})
+def ask(src, python, fn, *args):
+    """a prompt text from the phlasma under test: llm_spec.<fn>(*args)"""
+    code = "import sys, json; from phlasma.request import llm_spec as L; sys.stdout.write(getattr(L, sys.argv[1])(*json.load(sys.stdin)))"
+    r = subprocess.run([python, "-c", code, fn], input=json.dumps(args), capture_output=True, text=True, cwd=src, env={**os.environ, "PYTHONPATH": str(src)})
     if r.returncode:
-        raise SystemExit(f"prompt_{kind} failed: {r.stderr[-400:]}")
+        raise SystemExit(f"{fn} failed: {r.stderr[-400:]}")
     return r.stdout
 
 
@@ -812,8 +812,7 @@ def write_retry(entry, folder, got, made, src, python):
         f = Path(folder) / f"retry_{kind}.md"
         f.unlink(missing_ok=True)
         if notes and kind in got and got["try"] < MAX_TRIES and made.get("status") != "verified":
-            f.write_text(ask(src, python, kind, entry["text"]) + f"\n\nYour last answer was:\n{got[kind].strip()}\n\nWhat went wrong with it:\n" + "\n".join("- " + n for n in notes)
-                         + f"\n\nAnswer again with the whole corrected JSON object. (Save as {kind}.{got['try'] + 1}.json)\n")
+            f.write_text(ask(src, python, "prompt_retry", entry["text"], got[kind], notes, kind))
 
 
 def run_one(entry, out, src, timeout, python, reads=None):
@@ -913,7 +912,7 @@ def main(argv=None):
             d = Path(a.prompts) / e["id"]
             d.mkdir(parents=True, exist_ok=True)
             for kind in ("spec", "facts"):
-                (d / f"prompt_{kind}.md").write_text(ask(a.src, a.python, kind, e["text"]))
+                (d / f"prompt_{kind}.md").write_text(ask(a.src, a.python, f"prompt_{kind}", e["text"]))
         print(f"{len(es)} requests: prompts in {a.prompts}")
         return 0
     if not a.out:
