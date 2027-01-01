@@ -10,7 +10,7 @@ A dimension is {"id", "value", "kind", and where it is}:
   value      as printed, best as a string: "36.20" says it is given to 0.01. mm (or whatever the sheet uses) or degrees
   where      "span": "s12" (from found.json and the cards), or "from": [x, y], "to": [x, y] = the two arrow tips in sheet pixels (the rulers on the crops; they are pulled to the nearest tip
              or crossing within 8 px). An angle needs a span on an arc, or from, to and "vertex". A radius or diameter on a leader: "at": [x, y] = the arrow tip on the circle, or "leader": "h7"
-  optional   "view" (else the box it lies in), "nts": true (marked not to scale on the sheet: not compared), "note"
+  optional   "exact": true (from, to are not pulled anywhere: for crowded places where the wrong tip is nearest), "view" (else the box it lies in), "nts": true (marked not to scale on the sheet: not compared), "note"
 measure: [{"id", "span"} | {"id", "from", "to"} | {"id", "at"} ...] sizes the sheet does not state, worked out from the scale and always labelled as scaled.
 
 What is checked, without any model: in each view all lengths must share one scale (found by consensus, so one wrong number cannot drag it); a reading that does not fit is named with what
@@ -28,7 +28,7 @@ import numpy as np
 from phlasma.core.jobs import BadJob
 
 KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "tile_px", "name", "note"}
-DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "note"}
+DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note"}
 KINDS = ("length", "diameter", "radius", "angle")
 SNAP = 8.0
 
@@ -204,7 +204,7 @@ def _upright(v):
     """the turn (degrees, anticlockwise) that lays direction v level with its text the right way up (drawings are read from below and from the right)"""
     a = math.degrees(math.atan2(v[1], v[0]))
     a = (a + 90) % 180 - 90
-    return a if a > -89 else a               # a line that runs straight up is read from the right: its text runs upwards
+    return a if a < 80 else a - 180          # a line that runs (nearly) straight up is read from the right: its text runs upwards
 
 
 # ------------------------------------------------------------------------------------------------ what was found, as plain numbers
@@ -215,12 +215,6 @@ def found(ink, job):
     from scipy import ndimage as nd
     r = T.trace(ink * nd.binary_dilation(body, np.ones((5, 5))))
     views = split(body, r["lines"])
-    if job.get("views"):
-        views = {}
-        for k, b in job["views"].items():
-            if not (isinstance(b, list) and len(b) == 4 and b[0] < b[2] and b[1] < b[3]):
-                raise BadJob(f"view {k}: a box is [x0, y0, x1, y1] in px")
-            views[k] = {"box": [int(v) for v in b], "kind": "drawing"}
     where = lambda p: view_of(views, p)
     sp, paired = [], set()
     for s in r["spans"]:
@@ -231,21 +225,31 @@ def found(ink, job):
         if s["kind"] == "arc":
             a = (s["from"] + s["to"]) / 2 - s["centre"]
             mid = s["centre"] + s["r"] * (a / max(1e-9, np.hypot(*a))) * (1 if s["deg"] <= 180 else -1)
-        if touch == 0 or where(mid) is None:
+        if touch == 0 or views.get(where(mid), {}).get("kind") != "drawing":
             continue
         paired.update(s["heads"])
         sp.append({"kind": "length" if s["kind"] == "line" else "angle", "from": s["from"], "to": s["to"], "px": s["px"], "deg": s.get("deg"), "centre": s.get("centre"), "mid": mid, "view": where(mid),
                    "head_px": float(np.mean(L)), "inside": s["inside"], "touches": [r["heads"][i].get("touches") for i in s["heads"]], "on": r["heads"][s["heads"][0]]["on"]})
-    sp.sort(key=lambda s: (str(s["view"]), round(s["mid"][1] / 20), s["mid"][0]))
+    sp.sort(key=lambda s: (round(s["mid"][1] / 20), s["mid"][0]))
     ld = []
     for i, h in enumerate(r["heads"]):
-        if i in paired or h["on"][0] != "line" or h.get("touches") is None or where(h["tip"]) is None:
+        if i in paired or h["on"][0] != "line" or h.get("touches") is None or views.get(where(h["tip"]), {}).get("kind") != "drawing":
             continue
         f = r["lines"][h["on"][1]]
         tail = max((f["a"], f["b"]), key=lambda e: np.hypot(*(e - h["tip"])))
         if np.hypot(*(tail - h["tip"])) > 2.2 * h["len"] and (tail - h["tip"]) @ h["dir"] < 0:
             ld.append({"tip": h["tip"], "tail": tail, "view": where(h["tip"]), "head_px": h["len"]})
-    ld.sort(key=lambda s: (str(s["view"]), round(s["tip"][1] / 20), s["tip"][0]))
+    ld.sort(key=lambda s: (round(s["tip"][1] / 20), s["tip"][0]))
+    if job.get("views"):
+        views = {}
+        for k, b in job["views"].items():
+            if not (isinstance(b, list) and len(b) == 4 and b[0] < b[2] and b[1] < b[3]):
+                raise BadJob(f"view {k}: a box is [x0, y0, x1, y1] in px")
+            views[k] = {"box": [int(v) for v in b], "kind": "drawing"}
+        for s in sp:                       # the names s1, h1 stay what they were on the automatic split
+            s["view"] = view_of(views, s["mid"])
+        for s in ld:
+            s["view"] = view_of(views, s["tip"])
     return {"size": [W, H], "frame": box, "views": views, "trace": r, "spans": {f"s{i + 1}": s for i, s in enumerate(sp)}, "leaders": {f"h{i + 1}": s for i, s in enumerate(ld)}}
 
 
@@ -278,11 +282,11 @@ def point(p, what):
         raise BadJob(f"{what}: a place is [x, y] in sheet pixels, got {p!r}")
 
 
-def snap(p, F, tab):
+def snap(p, F, tab, reach=SNAP):
     """(place, what it was pulled to, drawn strokes through it)"""
     H = F["trace"]["heads"]
     d = [np.hypot(*(h["tip"] - p)) for h in H]
-    if d and min(d) < SNAP:
+    if d and min(d) < min(reach, 4.0):
         h = H[int(np.argmin(d))]
         return h["tip"], "arrow tip", h.get("touches")
     from .sheet_trace import crossings
@@ -294,8 +298,11 @@ def snap(p, F, tab):
             v = tab[0]["u"][w[1]] if w[0] == "line" else None
             for t2, w2 in crossings(q, v, *tab, SNAP, SNAP) if v is not None else []:
                 e = q + t2 * v
-                if np.hypot(*(e - p)) < SNAP and (best is None or np.hypot(*(e - p)) < np.hypot(*(best[0] - p))):
+                if np.hypot(*(e - p)) < reach and (best is None or np.hypot(*(e - p)) < np.hypot(*(best[0] - p))):
                     best = (e, "crossing", w if tab[0]["len"][w[1]] > 30 else w2)
+    if d and min(d) < reach and (best is None or min(d) < np.hypot(*(best[0] - p))):
+        h = H[int(np.argmin(d))]
+        return h["tip"], "arrow tip", h.get("touches")
     return best or (p, "as given", None)
 
 
@@ -344,7 +351,11 @@ def check(F, dims, ignore, ink):
             used.add(d["span"])
             R.update(a=sp["from"], b=sp["to"], hold=["arrow tip"] * 2, lines=sp["touches"], deg=sp["deg"], place=sp["mid"])
         elif "from" in d and "to" in d:
-            (a, ha, la), (b, hb, lb) = (snap(point(d[k], f"dimension {i} {k}"), F, tab) for k in ("from", "to"))
+            ends = [point(d[k], f"dimension {i} {k}") for k in ("from", "to")]
+            if np.hypot(*(ends[1] - ends[0])) < 2:
+                raise BadJob(f"dimension {i}: from and to are the same place")
+            reach = min(SNAP, 0.35 * float(np.hypot(*(ends[1] - ends[0]))))           # never so far that both ends land on one tip
+            (a, ha, la), (b, hb, lb) = ((p, "as given", None) if d.get("exact") else snap(p, F, tab, reach) for p in ends)
             R.update(a=a, b=b, hold=[ha, hb], lines=[la, lb], place=(a + b) / 2)
             for k, s in F["spans"].items():
                 if min(np.hypot(*(s["from"] - a)) + np.hypot(*(s["to"] - b)), np.hypot(*(s["from"] - b)) + np.hypot(*(s["to"] - a))) < 6:
@@ -618,7 +629,7 @@ def read_sheet(job, out, log, **opts):
         for i, s in F["leaders"].items():
             v = s["tail"] - s["tip"]
             hh = max(30.0, 2.5 * s["head_px"])
-            items.append({"id": i, "text": f"{s['view']} leader, tip at {s['tip'][0]:.0f}, {s['tip'][1]:.0f}", "centre": s["tail"], "half": (hh * 3.0, hh), "turn": 0 if abs(v[1]) < 3.5 * abs(v[0]) else 90})
+            items.append({"id": i, "text": f"{s['view']} leader, tip at {s['tip'][0]:.0f}, {s['tip'][1]:.0f}", "centre": s["tail"], "half": (hh * 3.0, hh), "turn": 0 if abs(v[1]) < 3.5 * abs(v[0]) else -90})
         cf = cards(pic, items, out, f)
         outputs.update(crops=os.path.join(out, "crops"), cards=cf)
         res["crops"] = len(names)

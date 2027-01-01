@@ -123,34 +123,41 @@ def _fits(p):
     return None
 
 
+def _longest(p, fits):
+    """length of the longest beginning of p that fits, by doubling and halving"""
+    lo, n, step, hi = 4, len(p), 8, None
+    while hi is None and lo < n:
+        t = min(n, lo + step)
+        if fits(p[:t]):
+            lo, step = t, 2 * step
+        else:
+            hi = t
+    while hi and hi - lo > 1:
+        mid = (lo + hi) // 2
+        if fits(p[:mid]):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 def primitives(cs):
     """[(kind, geometry, points)]: each curve cut into the longest pieces that fit"""
     out = []
     for p in cs:
         i = 0
         while len(p) - i >= 4:
-            lo, n = 4, len(p) - i
-            hi, step = None, 8
-            while True:
-                t = min(n, lo + step)
-                if _fits(p[i:i + t]):
-                    lo = t
-                    if t == n:
-                        break
-                    step *= 2
-                else:
-                    hi = t
-                    break
-            while hi and hi - lo > 1:
-                mid = (lo + hi) // 2
-                if _fits(p[i:i + mid]):
-                    lo = mid
-                else:
-                    hi = mid
-            f = _fits(p[i:i + lo])
+            n = _longest(p[i:], _fits)
+            f = _fits(p[i:i + n])
+            if f and f[0] == "arc" and n < 0.25 * f[1][1]:
+                # a faint bend over a long stroke: nearly always a straight line with a kink where another one joins it
+                m = _longest(p[i:], lambda q: fit_line(q)[1].max() <= TOL)
+                if m > 0.5 * n:
+                    n = m
+                    f = _fits(p[i:i + n])
             if f:
-                out.append((f[0], f[1], p[i:i + lo]))
-            i += lo
+                out.append((f[0], f[1], p[i:i + n]))
+            i += n
     return out
 
 
@@ -272,7 +279,7 @@ def pool_arcs(pr, ink, cs):
         step = 57.3 / max(r, 1)
         cover = 360 - g[g > max(3.0, 6 * step)].sum()
         sweep = 360.0 if g[k] < max(20, 12 * step) else 360 - g[k]
-        if cover * r / 57.3 < 9 or cover < 12 or r * (1 - math.cos(math.radians(min(180, sweep) / 2))) < 1.2 or r < 2.5 or cover < 0.45 * sweep:
+        if cover * r / 57.3 < 9 or cover < 12 or r * (1 - math.cos(math.radians(min(180, sweep) / 2))) < 1.2 or r < 2.5 or cover < 0.45 * sweep or sd > 0.25 * r:
             continue
         out.append({"c": c, "r": r, "cover": float(cover), "a0": float(a[(k + 1) % len(a)]), "sweep": float(sweep), "sd": sd})
     return out
@@ -304,7 +311,7 @@ def heads_on(ink, P, N):
     w = np.minimum(a, b)
     wide = np.maximum(a, b)
     base = np.median(w)
-    n = len(w)
+    n, big = len(w), wide
     w = np.where((w > 9) | ((wide > 9) & (w > 2.5 * base + 1)), np.nan, w)
     idx = np.arange(n)
     good = ~np.isnan(w)
@@ -331,6 +338,8 @@ def heads_on(ink, P, N):
             ex = peak - low
             if ex < 0.3 or peak < 0.75:
                 continue
+            if (big if g == 1 else big[::-1])[max(0, top - 2):top + 3].max() > max(7.0, 1.7 * peak):
+                continue                    # the thick end is a crossing stroke, not the back of a head
             # follow the steady fall to the tip
             j, floor = top, max(0.12, 0.12 * peak)
             best = peak
@@ -350,6 +359,14 @@ def heads_on(ink, P, N):
             r = np.abs(v[m] - (s * m + c)).max()
             if not 3.0 <= L <= 45 or r > 0.16 * peak + 0.18 or not 1.6 <= L / peak <= 12 or tip > n + 8 or (top - k + 3) * STEP > 0.45 * L + 2.5:
                 continue
+            # the stroke it points at, where one crosses: the middle of the first spike past the thick half of the head
+            z = big if g == 1 else big[::-1]
+            hit = np.nonzero(z[int(top + 0.45 * (tip - top)):int(tip + 0.3 * (tip - top)) + 4] > max(7.0, 1.7 * peak))[0]
+            if len(hit):
+                hit += int(top + 0.45 * (tip - top))
+                run = hit[:np.argmax(np.diff(np.r_[hit, hit[-1] + 9]) > 1) + 1]
+                tip = float(run.mean())
+                L = (tip - top) * STEP
             out.append((tip if g == 1 else n - 1 - tip, g, L, peak))
     # the same ink read both ways: the longer ramp is the head, the steep one is its back
     kept = []
@@ -425,7 +442,7 @@ def spans(hs, lines, arcs, ink):
         g.sort(key=lambda i: hs[i]["s"] - 0.5 * gs(i) * hs[i]["len"])           # by the middle of the head: in a chain two tips share one place
         for i, j in zip(g, g[1:]):
             L = hs[j]["s"] - hs[i]["s"]
-            if gs(i) < 0 < gs(j) and L > 0.9 * (hs[i]["len"] + hs[j]["len"]) and i not in used and 0.5 < hs[i]["len"] / hs[j]["len"] < 2:
+            if gs(i) < 0 < gs(j) and L > 0.9 * (hs[i]["len"] + hs[j]["len"]) and (L > 1.25 * (hs[i]["len"] + hs[j]["len"]) or hs[i]["touches"] and hs[j]["touches"]) and i not in used and 0.5 < hs[i]["len"] / hs[j]["len"] < 2:
                 add(i, j, True)
         for i, j in zip(g, g[1:]):
             L = hs[j]["s"] - hs[i]["s"]
@@ -444,7 +461,7 @@ def spans(hs, lines, arcs, ink):
             inside = a["dir"] @ v < 0
             m = [lines[h["on"][1]] for h in (a, b)]
             hole = L - sum(min(L, np.hypot(*(f["b"] - f["a"]))) for f in m)
-            if (inside and hole < 0.6 * L and L < 900) or (not inside and L < 12 * a["len"]):
+            if (inside and hole < 0.6 * L and L < 900 and (L > 1.25 * (a["len"] + b["len"]) or a["touches"] and b["touches"])) or (not inside and L < 12 * a["len"]):
                 cand.append((L, i, j, inside))
     for L, i, j, inside in sorted(cand, key=lambda c: c[0]):
         if i not in used and j not in used:
@@ -489,7 +506,7 @@ def settle(hs, lines, arcs):
     L, A = tables(lines, arcs)
     for h in hs:
         size = lambda w: L["len"][w[1]] if w[0] == "line" else A["r"][w[1]]
-        c = [(abs(t), t, w) for t, w in crossings(h["tip"], h["dir"], L, A, 0.45 * h["len"] + 1.0, 0.25 * h["len"] + 1.5) if w != h["on"] and size(w) > 0.8 * h["len"]]
+        c = [(abs(t), t, w) for t, w in crossings(h["tip"], h["dir"], L, A, 0.1 * h["len"] + 1.5, 0.1 * h["len"] + 1.5) if w != h["on"] and size(w) > 0.8 * h["len"]]
         h["touches"] = None
         if c:
             _, t, w = min(c)
