@@ -3,7 +3,7 @@
 `phlasma.cad.solid_contact`: each body its own Netgen mesh of 10-node tetrahedra, joined by segment-to-segment mortar contact with a
 continuous piecewise-linear pressure on the slave face, solved by a primal-dual active set. No penalty stiffness. Small displacement,
 small sliding, frictionless or Coulomb. Numbers come from `tests/test_solid_contact.py` unless marked (not in the test); 1 Jan 2027,
-Python 3.13; the whole test file (41 tests) took 57 s on a 4-core machine shared with other jobs (load 3-4).
+Python 3.13; the test file (49 tests), split in three parallel parts, took 80 s on a 4-core machine.
 
 ## Summary
 
@@ -104,6 +104,29 @@ So published results span 2798-3176 and ours lies between: a plausibility check,
 
 A block under 10 kN with mu 0.1, held only by contact, is solved at 980 N sideways and found unable to hold 1020 N (limit 1000 N).
 
+## 6b. Bodies that start clear of their support
+
+A body held only by contact is first held by a soft spring, to find which nodes touch. Until 1 Jan 2027 that spring had one stiffness: a 10 mm aluminium cube under 10 N
+moved 0.015 mm on it, so a floor 0.02 mm away was never reached and a sound part was refused as "lifts off". The spring is now made ten times softer at a time until the contacts that
+close hold the load by themselves, or a body has gone further than `search_mm`. The answer is then solved with no spring at all. `kkt.artificial_hold_rel`, the net force left on the free
+motions, recomputed from the pressures, is part of the first row (limit 1e-6).
+
+With friction the gaps are closed without friction first, and slip is counted from where the parts meet: moving through a gap is not sliding. The NAFEMS roller with friction moved by 1e-9 or less.
+
+| case (10 mm cube, 10 N, gaps 0 / 0.02 / 0.3 mm) | result | force left on free motions |
+|---|---|---|
+| floor below, with and without friction; stack of two with two gaps; floor tilted 0.02 mm over the cube | pass | below 1e-13 |
+| friction 0.3, side load 1 N | pass | below 1e-13 |
+| friction 0.3, side load 4 N (slides) | fail | 0.6 |
+| pushed away from the floor | fail | 0.3-1 |
+| ledge under 4 of 10 mm (tips) / 5 of 10 mm (balanced on the edge) | fail / fail | 0.9 |
+| ledge under 7 of 10 mm | fail: closed area not settled (6.6 %, limit 5 %) | below 1e-13 |
+| ledge under 8 of 10 mm | pass | below 1e-13 |
+| gap wider than `search_mm` | refused as bad input | |
+
+**Slip tolerance.** The friction loop stops when no traction changes by more than 1e-8 of the peak pressure (it was 1e-10), so it scales with the load. 1e-10 was below round-off for a small load after a
+0.3 mm gap, and such a part never converged. Against 1e-10 the pressures of the NAFEMS roller, the friction block and a cube near sliding change by at most 7e-11 relative, at 0-7 fewer iterations of about 80.
+
 ## 7. Rigid cylinder
 
 Hertz line contact, p0 = sqrt(E* F / (pi R)) [5], local size 0.25 mm.
@@ -178,7 +201,7 @@ the test, except the first):
 
 | part | elements (mm) | judged factor / asked | mesh change of the peaks | verdict |
 |---|---|---|---|---|
-| pad on a jaw, 10 MPa | 6 / 8 | 7.9 / 2 | 15 % | pass |
+| pad on a jaw, 10 MPa | 6 / 8 | 4.0 / 2 | 15 % | pass |
 | block on a block | 5 / 8 | 10.7 / 1.5 | 11 % | pass |
 | lug on a 10 mm pin, 1 kN | 3.5 / 2.1 | 4.2 / 1.5 | 20 %, then settled | pass, after two extra meshes |
 | same lug | 5 / 3 | 3.5 / 1.5 before the error band | 60 % | fail: 8 nodes in contact, peak unsettled |
@@ -222,13 +245,34 @@ Reference differences, kept apart from the mesh error:
 | peak | two meshes | after a mesh that is finer at the peaks |
 |---|---|---|
 | von Mises | x 1.20 (worst found 1.16) | x 1.05 (worst found 1.01) |
-| von Mises at the edge of a contact the mesh does not resolve | x 4 (worst found 3.8) | x 2.5 (worst found 2.3) |
+| von Mises at the edge of a contact the mesh does not resolve | x 8 (worst found 7.67) | x 8 (worst found 7.63) |
 | pressure | x 1.05 (never found low) | same |
-| pressure at the edge of a contact the mesh does not resolve | x 2 (worst found 1.74) | same |
+| pressure at the edge of a contact the mesh does not resolve | x 5 (worst found 3.33) | x 5 (worst found 4.50) |
 
 "Does not resolve": within three elements of a loaded point, a single element shows over 10 % more stress than the averaged peak; or the pressure beside the peak node
-is on average under 45 % of the peak. The punch is the only part with a finite edge peak I measured, so the two edge bands rest on one case. They were set from these parts
-and are not a proof for others.
+is on average under 45 % of the peak.
+
+**Second edge case: flat punch with rounded edges on a half-plane.** The edge bands were x 4 and x 2 and rested on the NAFEMS punch alone. The pressure under a flat punch (half-width b = 10 mm, edge
+radius R) has a closed form [10, equations 11-12, no moment]. I also inverted the half-plane integral numerically: the two agree to 1e-9 in shape, and [10]'s peak formula (equation 8) to 0.2 %. The true von
+Mises peak is integrated from that pressure, plane strain. Model: punch E 900 GPa on a 100 mm deep block of 70 GPa, 2 mm thick, half by symmetry, no friction. Check of the model, R 10,
+20 kN/mm, elements 0.5 / 0.25 / 0.15 / 0.11 of the edge zone: pressure +28 / +7.0 / +0.5 / +0.6 %, von Mises +16 / +17 / +7 / +6 %.
+
+"Needed" is true / judged in the block, over starting sizes 8, 5, 3, 2 mm (two meshes) and 8, 5, 3 mm (after one or two local meshes). Facets are 1.3-2.4 mm on the punch.
+
+| R (mm), load (N/mm) | edge zone (mm) | von Mises needed, two meshes | after local meshes | pressure needed, two meshes | after local meshes |
+|---|---|---|---|---|---|
+| 10, 20000 | 0.94 | 0.9-1.2 | | 0.4-0.8 | |
+| 10, 4000 | 0.33 | 1.5-2.1 | 1.0-1.6 | 0.7-1.1 | 0.8-1.3 |
+| 3, 4000 | 0.15 | 2.8-3.8 | 1.4-2.2 | 1.1-2.1 | 0.6-1.7 |
+| 1, 6000 | 0.092 | 3.5-4.1 | | 0.2-1.5 | |
+| 1, 2000 | 0.045 | 5.1-6.7 | 2.0-5.7 | 0.3-2.2 | 0.3-**4.5** |
+| 0.3, 2000 | 0.020 | 4.1-**7.7** | 4.2-**7.6** | 2.0-**3.3** | 0-3.4 |
+
+This case is worse, so the bands were raised to x 8 and x 5, also after local meshes. All these runs were recognised as unresolved. **A constant cannot cover every edge:** what is needed grows about as the square
+root of facet size over edge zone, so an edge sharper than 0.3 mm on 2 mm facets is not covered. Use `refine_at` at such an edge.
+
+What it costs: sound parts with sharp edges are refused sooner. The pad on a jaw at 4 / 4 mm elements is now refused against 150 MPa (computed peak 30 MPa, judged 183); at 6 / 8 and 3 / 3 mm it passes.
+Two equal 10 mm blocks slid by 0.05 mm under 20 MPa reach a judged factor of 1.37 on a 250 MPa yield.
 
 If only a band or an unsettled peak stands in the way, up to two more meshes are made with three times smaller elements at the peaks alone. On the web, holes and fillet that cut the raw
 error to at most 2.7 %. If that is not enough, the row says the result is INSIDE the known error band and what would clear it.
@@ -278,3 +322,5 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 7. https://www.simscale.com/docs/validation-cases/hertzian-contact-between-two-spheres/ , Table 2
 8. https://amesweb.info/stress-concentration-factor-calculator/central-circular-hole-in-plate.aspx (after Pilkey, Formulas for Stress, Strain, and Structural Matrices, 2nd ed.)
 9. https://amesweb.info/stress-concentration-factor-calculator/shoulder-fillets-in-flat-bar.aspx (same book)
+10. Truelove, Hills, Blades, "Flat and rounded contacts", J. Strain Analysis 58(2), 2023, equations 8, 11, 12: https://ora.ox.ac.uk/objects/uuid:06d1b069-782e-4104-8f76-354c5dcbdda5/files/rzw12z611p .
+    It cites Ciavarella, Hills and Monno 1998 for the punch; that paper itself was not read.
