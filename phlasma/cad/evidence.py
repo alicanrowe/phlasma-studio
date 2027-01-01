@@ -12,7 +12,7 @@ The design is 'verified' only when no requirement is failed or unverified. The r
 warnings with any recorded override, library and code versions, and SHA-256 of every input file.
 
 job: {"design": {"name", "revision", "date"}, "requirements": [{"id", "text", "source", "verify": {...}}], "inputs": [paths],
-      "flat": [...legacy rule items...], "overrides": [...]}
+      "flat": [...legacy rule items...], "overrides": [...], "not_covered": [sentences added to limits_of_this_record: checks the manifest left open]}
 verify kinds: {"kind": "drive", "drive": {...as judge.drive_judge}}                       -> verified_simulated
               {"kind": "plate", "plate": {...as judge.judge plates}}                      -> verified_simulated
               {"kind": "imported", "value": x, "limit": y, "op": "<=" | ">=", "unit": "", "from": "file or solver"}  -> verified_imported / failed
@@ -20,6 +20,7 @@ verify kinds: {"kind": "drive", "drive": {...as judge.drive_judge}}             
 a requirement may also carry "plain": the same thing as an everyday question, used by the report's summary page
               {"kind": "none", "why": "..."}                                              -> unverified
 """
+import functools
 import hashlib
 import importlib.metadata as md
 import json
@@ -28,6 +29,8 @@ import subprocess
 import time
 
 import numpy as np
+
+from ..core.jobs import BadJob
 
 SCHEMA = "phlasma.evidence/1"
 
@@ -57,6 +60,12 @@ def _git(repo):
         return None
 
 
+@functools.lru_cache(maxsize=1)
+def _bench(run):
+    """the solver benchmarks: fixed inputs and seeded, so once per process is enough"""
+    return run()
+
+
 def build(job, base=".", calib=None):
     from . import benchmarks, judge as J
     c = calib or J.Calibration()
@@ -81,6 +90,10 @@ def build(job, base=".", calib=None):
                        mesh_convergence=dict(converged=j["converged"], peak_change=j["mesh_change_peak"], displacement_change=j["mesh_change_displacement"]),
                        safety=dict(p_pass=j["p_pass"], margin_median=j["margin_median"]))
         elif v["kind"] == "imported":
+            if v["op"] not in ("<=", ">="):
+                raise BadJob(f"requirement {r['id']}: op {v['op']!r} is not <= or >=")
+            if not all(isinstance(v[k], (int, float)) and np.isfinite(v[k]) for k in ("value", "limit")):
+                raise BadJob(f"requirement {r['id']} ({r['text']}): value {v['value']} and limit {v['limit']} must be finite numbers")
             ok = v["value"] <= v["limit"] if v["op"] == "<=" else v["value"] >= v["limit"]
             # a number the mechanism judge worked out in this same run carries its own method and assumptions in plain words
             rec.update(status="verified_imported" if ok else "failed", method=v.get("method") or "imported number, not re-run here",
@@ -92,7 +105,7 @@ def build(job, base=".", calib=None):
         reqs.append(rec)
     warns = J.warnings({k: v for k, v in job.items() if k in ("flat", "machined", "drives")}, base) if any(k in job for k in ("flat", "machined", "drives")) else []
     ov = job.get("overrides", [])
-    bench = benchmarks.run()
+    bench = _bench(benchmarks.run)
     counts = {s: sum(r["status"] == s for r in reqs) for s in ("verified_simulated", "verified_imported", "failed", "unverified")}
     status = "failed" if counts["failed"] else ("verified" if not counts["unverified"] else "not_fully_verified")
     inputs = {p: _sha(os.path.join(base, p)) for p in job.get("inputs", []) if os.path.exists(os.path.join(base, p))}
@@ -113,4 +126,4 @@ def build(job, base=".", calib=None):
                                   seed=0, monte_carlo_samples=4000, seconds=round(time.time() - t0, 1)),
                 limits_of_this_record=["A simulated verdict is only as good as its calibration: parameters marked assumption are not measured.",
                                        "Nothing here replaces a bench test of the built part.",
-                                       "Imported numbers come from earlier solver runs whose inputs are not re-run by this record."])
+                                       "Imported numbers come from earlier solver runs whose inputs are not re-run by this record."] + list(job.get("not_covered", [])))

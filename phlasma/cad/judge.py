@@ -20,6 +20,8 @@ import time
 
 import numpy as np
 
+from ..core.jobs import BadJob
+
 CALIB = os.path.join(os.path.dirname(__file__), "calibration.json")
 
 
@@ -71,6 +73,20 @@ def drive_judge(d, calib=None, confidence=0.99, n=4000, seed=0, extra_uncertaint
                 corner_rad_s (optional: speed where the motor torque starts to fall as 1/speed)}
        OR need_nm (a hand-calculated peak torque; its error comes from calibration)."""
     c = calib or Calibration()
+    who = d.get("name", "?")
+    for k in ("holding_nm", "rated_a", "run_a", "derate", "need_nm", "peak_nm", "hold_s"):
+        if k in d and not (np.isfinite(float(d[k])) and float(d[k]) != 0 and (k == "need_nm" or float(d[k]) > 0)):
+            raise BadJob(f"motor '{who}': {k} = {d[k]} must be a finite number above zero")
+    if float(d.get("derate", 1.0)) > 1.0:
+        raise BadJob(f"motor '{who}': derate {d['derate']} must be a fraction of the holding torque, at most 1")
+    if not 0.0 <= float(extra_uncertainty) < 10:
+        raise BadJob(f"motor '{who}': extra_uncertainty {extra_uncertainty} is a fraction, zero or more")
+    if "move" in d:
+        m = d["move"]
+        if not (np.isfinite(float(m["time_s"])) and float(m["time_s"]) > 0 and float(m["inertia_kgm2"]) >= 0 and float(m.get("friction_nm", 0.0)) >= 0 and float(m.get("viscous_nms", 0.0)) >= 0):
+            raise BadJob(f"motor '{who}': a move needs a time above zero, and inertia and friction of zero or more")
+        if not any(float(m.get(k, 0.0)) for k in ("inertia_kgm2", "friction_nm", "gravity_nm", "viscous_nms")):
+            raise BadJob(f"motor '{who}': the move has no inertia, friction or gravity, so there is nothing to check")
     rng = np.random.default_rng(seed)
     base = d["holding_nm"] * min(d["run_a"] / d["rated_a"], 1.0) * d.get("derate", 1.0)
     hold = base * c.draw("drive.holding_tolerance", n, rng)
@@ -103,10 +119,10 @@ def drive_judge(d, calib=None, confidence=0.99, n=4000, seed=0, extra_uncertaint
     else:
         used.append("drive.need_error")
         q = c.p("drive.need_error")
-        need = d["need_nm"] * (1 + rng.normal(q["mean"], np.hypot(q["sd"], extra_uncertainty), n))
+        need = abs(d["need_nm"]) * (1 + rng.normal(q["mean"], np.hypot(q["sd"], extra_uncertainty), n))
         ok = hold >= need
         marg = hold / np.maximum(need, 1e-12)
-        peak = float(d["need_nm"])
+        peak = abs(float(d["need_nm"]))
         mode = "static need"
     p = float(ok.mean())
     return dict(name=d.get("name"), mode=mode, pass_=bool(p >= confidence), p_pass=round(p, 4), confidence=confidence,
@@ -177,7 +193,16 @@ def plate_judge(poly, thickness_mm, material, supports, loads, calib=None, confi
     measurement, so it fails with converged=False. extra_uncertainty (fraction) is this design's own allowance for what
     is still unknown (an unmodelled joint, a load not yet measured); it adds to the model error in quadrature."""
     c = calib or Calibration()
+    if material not in MAT:
+        raise BadJob(f"plate: material {material!r} is not one of {sorted(MAT)}")
     m = MAT[material]
+    if not loads or not any(any(float(x) for x in ld["force"]) for ld in loads):
+        raise BadJob("plate: no load given, so its strength is not checked by anything")
+    if not all(np.isfinite(float(x)) for ld in loads for x in ld["force"]):
+        raise BadJob("plate: load forces must be finite numbers")
+    x0, y0, x1, y1 = poly.bounds
+    if not 0 < thickness_mm <= min(x1 - x0, y1 - y0):           # plane stress describes a sheet; a block this thick is a unit slip (stock_in is in inches)
+        raise BadJob(f"plate: {thickness_mm:g} mm thick against an outline of {x1 - x0:g} x {y1 - y0:g} mm is not a flat plate; stock_in is in INCHES")
     coarse = _solve_plate(poly, thickness_mm, material, supports, loads, h)
     fine = _solve_plate(poly, thickness_mm, material, supports, loads, h / 2)
     d_peak = abs(fine["peak"] - coarse["peak"]) / max(fine["peak"], 1e-9)
