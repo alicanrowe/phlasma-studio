@@ -9,6 +9,7 @@ One worker process per run, so a stop is a kill and a crash cannot take the wind
 imported), which takes the import time off every edit. Nothing here ever deletes a run."""
 import contextlib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -122,6 +123,39 @@ def _obj(path):
 HELD = {"clamp": ("a_mm", "t_mm")}          # sizes the generator searches in a [from, to] range: one number holds it there
 
 
+@functools.lru_cache(1)
+def engine():
+    """which version of the code works the parts out: the same request only means the same answer while this is the same"""
+    top, h = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), hashlib.sha1()
+    for d, subs, fs in os.walk(top):
+        subs[:] = sorted(s for s in subs if s not in ("static", "__pycache__"))
+        for f in sorted(fs):
+            if f.endswith(".py"):
+                with contextlib.suppress(OSError), open(os.path.join(d, f), "rb") as fh:
+                    h.update(f.encode() + fh.read())
+    return h.hexdigest()[:12]
+
+
+def plain_job(verb, job):
+    """a job as one string, with what was left out filled in: two requests for the same thing read the same"""
+    from . import catalog
+    full = {**{i["key"]: i["default"] for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}, **{k: v for k, v in (job or {}).items() if v is not None and not k.startswith("_")}}
+    full = {k: [v, v] if k in HELD.get(verb, ()) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in full.items()}
+    return json.dumps(full, sort_keys=True, default=str).replace(".0,", ",").replace(".0]", "]").replace(".0}", "}")
+
+
+def find_same(verb, job, parent=None, stated=()):
+    """the run that already answers this: in the family of `parent`, or, for a request of its own, another first version that was asked for in the same numbers. None when there is none"""
+    want, home_ = plain_job(verb, job), info(parent)["root"] if parent and root_of(parent) else None
+    for i in listing():
+        if i["verb"] != verb or i["status"] not in (*LIVE, "verified", "failed", "refused", "done") or (i["root"] != home_ if home_ else i["parent"]):
+            continue
+        a = _asked(root_of(i["id"]))
+        if a.get("engine") == engine() and a.get("origin") == "app" and plain_job(verb, a.get("job")) == want and (home_ or sorted(a.get("stated") or []) == sorted(stated or [])):
+            return i["id"]
+    return None
+
+
 def new_run(module, verb, job, **meta):
     """make the folder and app.json, held by this process until release(); -> (id, run folder root)"""
     job = {k: [v, v] if k in HELD.get(verb, ()) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in job.items()}
@@ -131,7 +165,7 @@ def new_run(module, verb, job, **meta):
     os.makedirs(os.path.join(root, "out"))
     hold(root)
     _write(os.path.join(root, "app.json"), {"id": rid, "module": module, "verb": verb, "job": {k: v for k, v in job.items() if not k.startswith("_")},
-                                             "created": time.time(), "origin": "app", "state": "queued", **meta})
+                                             "created": time.time(), "origin": "app", "state": "queued", "engine": engine(), **meta})
     return rid, root
 
 
@@ -145,7 +179,7 @@ def root_of(rid):
 @functools.lru_cache(4096)
 def _ask(path, mtime_ns, size):
     a = _obj(path)
-    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created")}
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated")}
 
 
 def _asked(root):
@@ -171,15 +205,22 @@ def _family(rid, a):
         first, at = os.path.basename(up), b
     try:
         diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
-        return {"root": first, "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job")), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
-        return {"root": first, "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+        return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+
+
+def _counted():
+    """what _count goes by: the folder, when it last changed, and how many of its runs have an answer"""
+    top = runs_dir()
+    return top, os.stat(top).st_mtime_ns, sum(os.path.exists(os.path.join(top, d, "view", "view.json")) for d in os.listdir(top))
 
 
 @functools.lru_cache(2)
-def _count(top, mtime_ns):
-    """run id -> its number in its family, oldest first. The fix search's own runs get none until someone takes one."""
-    at, fam = {}, {}
+def _count(top, mtime_ns, answered):
+    """run id -> its number in its family, oldest first. The fix search's own runs get none until someone takes one.
+    "same": {run id: the earlier run with the same numbers and the same outcome, which stands for both}"""
+    at, fam, same, seen_ = {}, {}, {}, {}
     for d in os.listdir(top):
         r = root_of(d)
         a = _asked(r) if r else {}
@@ -192,17 +233,26 @@ def _count(top, mtime_ns):
         while a.get("parent") in at and a["parent"] not in seen and at[a["parent"]]["verb"] == at[d]["verb"]:
             first, a = a["parent"], at[a["parent"]]
             seen.add(first)
+        first, me = same.get(first, first), at[d]
+        head = _view_head(os.path.join(top, d)) or {}
+        if head.get("status") in ("verified", "failed", "refused", "done") and me.get("origin") == "app":
+            key = (me["verb"], first if me.get("parent") in at else None, me.get("engine"), head["status"], head.get("headline"), plain_job(me["verb"], me.get("job")), "" if me.get("parent") in at else str(sorted(me.get("stated") or [])))
+            if seen_.setdefault(key, d) != d:
+                same[d] = seen_[key]
+                continue
         fam.setdefault(first, []).append(d)
-    return {d: n for ids in fam.values() for n, d in enumerate(ids, 1)}
+    return {**{d: n for ids in fam.values() for n, d in enumerate(ids, 1)}, "same": same}
 
 
 def version(rid):
     """a run's number in its family: 1 for the first; None for one the fix search made"""
-    top = runs_dir()
-    got = _count(top, os.stat(top).st_mtime_ns).get(rid)
+    def number():
+        c = _count(*_counted())
+        return c.get(c["same"].get(rid, rid))
+    got = number()
     if got is None and root_of(rid) and _asked(root_of(rid)).get("origin") != "fix":          # its app.json was written, or taken over, after the folder was counted
         _count.cache_clear()
-        got = _count(top, os.stat(top).st_mtime_ns).get(rid)
+        got = number()
     return got
 
 
@@ -216,7 +266,8 @@ def about(verb):
 @functools.lru_cache(4096)
 def _head(path, mtime_ns, size):
     v = _obj(path)
-    return {k: v.get(k) for k in ("title", "status", "seconds", "headline")} if v.get("status") else None
+    kg = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
+    return {**{k: v.get(k) for k in ("title", "status", "seconds", "headline")}, "weight": {"value": kg["value"], "unit": kg["unit"]} if kg and v["status"] != "refused" else None} if v.get("status") else None
 
 
 def _view_head(root):
@@ -243,7 +294,7 @@ def info(rid):
     v, parent = v or {}, a.get("parent")
     n, m = version(rid), version(parent) if root_of(parent) and _asked(root_of(parent)).get("verb") == a.get("verb") else None
     return {"id": rid, "version": n, "from_version": m, "thumb": bool(thumb(root)), "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, **_family(rid, a)}
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), **_family(rid, a)}
 
 
 THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts
@@ -273,10 +324,10 @@ def set_thumb(root, data):
 
 
 def listing(limit=200):
-    """newest first; runs the fix search made stay out until someone takes the fix"""
-    out = []
+    """newest first; runs the fix search made stay out until someone takes the fix, and one that came to the same as an earlier version is that version"""
+    out, same = [], _count(*_counted())["same"]
     for d in sorted(os.listdir(runs_dir()), reverse=True):
-        i = info(d)
+        i = None if d in same else info(d)
         if i and i["origin"] != "fix":
             out.append(i)
             if len(out) == limit:

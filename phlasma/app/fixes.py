@@ -179,9 +179,9 @@ def candidates(verb, job, q, stated=None):
     names = {k: HELD.get(k, _label(k)) for k in held}
     for k in held:
         if q.works(merged(job, {k: None})):
-            yield {"text": f"Let PHLASMA choose the {names[k].lower()} again (held at {job[k][0]:g} mm)", "set": {k: None}, "change": 0.0, "far": False}
+            yield {"text": f"Unfix the {names[k].lower()}, now {job[k][0]:g} mm", "set": {k: None}, "change": 0.0, "far": False}
     if len(held) > 1 and not any(q.works(merged(job, {k: None})) for k in held) and q.works(merged(job, dict.fromkeys(held))):
-        yield {"text": "Let PHLASMA choose the sizes you held: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0, "far": False}
+        yield {"text": "Unfix the sizes you fixed: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0, "far": False}
     for k, i in spec.items():
         if i["type"] == "choice":
             now = job.get(k, i["default"])
@@ -217,12 +217,35 @@ def _path(root):
 def read(root):
     """fixes.json, each fix with the `key` of the input it moves"""
     got = _read(_path(root)) or {"state": "none", "fixes": []}
+    got["fixes"] = _told_apart(got["fixes"])
     for f in got["fixes"]:
         f["key"] = next(iter(f["set"]), None)
         f["says"] = "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
     n, sure = len(got["fixes"]), all(f["result"] == "verified" for f in got["fixes"])
     got["title"] = (("This fixes it" if sure else "This should fix it") if n == 1 else "Any one of these fixes it" if sure else "These should fix it") if n else "No small change fixes it" if got["state"] == "done" else "Looking for a change that fixes it"
     return got
+
+
+def _told_apart(fixes):
+    """letting go of a size says which one comes out instead; a second fix that only sets that same size is the same answer, so it is left out"""
+    out, got = [], {}
+    for f in fixes:
+        free = [k for k, v in f["set"].items() if v is None and k in HELD]
+        v = _read(os.path.join(runs.root_of(f.get("run")) or "", "view", "view.json"), {}) if f.get("run") else {}
+        size = {d.get("pin"): d["value"] for d in v.get("dims") or [] if d.get("pin") in free}
+        if free:
+            was = ", now " + f["text"].split(", now ")[1] if ", now " in f["text"] else ""
+            names = " and ".join(HELD[k].lower() for k in free)
+            f = {**f, "text": f"Unfix the {names}{was}" if not size else f"Unfix the {names}: " + " and ".join(f"{size[k]:g} mm comes out lightest" if len(size) == 1 else f"{HELD[k].lower()} {size[k]:g} mm" for k in size)}
+            got.update(size)
+        k = next(iter(f["set"]), None)
+        x = f["set"].get(k)
+        if k in HELD and isinstance(x, list):
+            if k in got and abs(got[k] - x[0]) <= 1.0:
+                continue
+            f = {**f, "text": f"Keep the {HELD[k].lower()} fixed, at {x[0]:g} mm"}
+        out.append(f)
+    return out
 
 
 def _others(verb, none, job):
@@ -312,7 +335,7 @@ def search(root):
 def adopt(parent, verb, job, meta):
     """the finished run of a fix the person has just asked for, moved into their list; None when there is no such run"""
     root = runs.root_of(parent)
-    for f in read(root)["fixes"]:
+    for f in (_read(_path(root)) or {}).get("fixes", []):
         r = runs.root_of(f.get("run"))
         a = _read(os.path.join(r, "app.json"), {}) if r else {}
         if a.get("state") == "done" and a["verb"] == verb and a["job"] == job:

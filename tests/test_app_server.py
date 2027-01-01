@@ -74,7 +74,7 @@ def ask(s, method, path, body=None, headers=None):
 
 
 def start(s, **job):
-    code, i, _ = ask(s, "POST", "/api/runs", {"verb": "spring", "job": job})
+    code, i, _ = ask(s, "POST", "/api/runs", {"verb": "spring", "job": job, "again": True})
     assert code == 201, i
     return i["id"]
 
@@ -342,8 +342,24 @@ def test_runs_left_by_a_dead_server_read_as_stopped(home, tmp_path):
         s.close()
 
 
+def test_the_same_numbers_open_the_version_that_has_them(app):
+    def post(job, **kw):
+        return ask(app, "POST", "/api/runs", {"verb": "spring", "job": job, **kw})[1]
+    a = start(app, force_n=40)
+    ended(a)
+    assert post({"force_n": 40.0, "min_id_mm": 0})["id"] == a and post({"force_n": 40}, stated=["force_n"])["id"] != a          # a default said out loud is the same job; one that was asked for and not assumed is not
+    b = post({"force_n": 50}, parent=a)
+    assert not b.get("reused") and post({"force_n": 50}, parent=a)["id"] == b["id"]          # asked twice while it is still being worked out
+    ended(b["id"])
+    again, back = post({"force_n": 50}, parent=a), post({"force_n": 40}, parent=b["id"])
+    assert (again["id"], again["reused"], again["version"]) == (b["id"], True, 2) and back["id"] == a and back["version"] == 1
+    c = post({"force_n": 50}, parent=a, again=True)["id"]
+    ended(c)
+    assert c != b["id"] and runs.version(c) == 2 and runs.info(c)["root"] == a and [i["id"] for i in runs.listing() if i["root"] == a] == [b["id"], a]          # made again all the same: one line in the list
+
+
 def test_broken_files_do_not_break_the_list(app):
-    good, bad, odd = start(app), start(app), start(app)
+    good, bad, odd = (start(app, force_n=n) for n in (40, 41, 42))
     for r in (good, bad, odd):
         ended(r)
     with open(os.path.join(runs.root_of(bad), "app.json"), "w") as f:
@@ -401,7 +417,7 @@ def test_zip_holds_the_job_and_every_file_and_nothing_from_outside(app, tmp_path
     code, b, h = ask(app, "GET", f"/api/runs/{rid}/export.zip")
     z = zipfile.ZipFile(io.BytesIO(b))
     assert code == 200 and z.testzip() is None and h["Content-Disposition"] == f'attachment; filename="spring-{rid}.zip"'
-    assert sorted(z.namelist()) == ["job.json", "make/part-solid.step"]
+    assert sorted(z.namelist()) == ["2 Send to a shop/part-solid.step", "job.json"]
     assert json.loads(z.read("job.json"))["force_n"] == 40
     h = ask(app, "GET", f"/api/runs/{rid}/files/out/part.step?download")[2]
     assert h["Content-Disposition"] == 'attachment; filename="part.step"'

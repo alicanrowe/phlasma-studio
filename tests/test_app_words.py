@@ -85,7 +85,7 @@ def test_versions_are_named_by_what_changed(tmp_path, monkeypatch):
     v, _ = runs.new_run("garment", "vest", {"chest_mm": 1000, "length_mm": 620}, request="a vest, 100 cm chest, 62 cm long")
     w, _ = runs.new_run("garment", "vest", {"chest_mm": 1040, "length_mm": 620}, parent=v, request="a vest, 100 cm chest, 62 cm long")
     rows = {r["id"]: r for r in runs.listing()}
-    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width held at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer held"]
+    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width fixed at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer fixed"]
     assert {rows[i]["root"] for i in ids} == {ids[0]} and rows[w]["label"] == "Chest 100 \u2192 104 cm" and rows[w]["root"] == v
     assert rows[ids[0]]["summary"] == "opening 80 mm, throat 60 mm, clamp force 2000 N"
 
@@ -111,7 +111,7 @@ def test_only_a_flat_plates_outline_is_called_a_cutting_file():
         return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
     v = {"verb": "clamp", "title": "C-clamp", "parts": [{"id": "frame", "name": "Frame"}, {"id": "screw", "name": "Screw"}], "files": [f("screw.dxf"), f("frame.dxf"), f("frame.step"), f("cut/profile.dxf"), f("screw.step"), f("verify/seal/sealed_record.json", "proof")]}
     got = W.files(v)
-    assert [(q["part"], q["label"]) for q in got if q["group"] == "make"] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")]
+    assert [(q["part"], q["label"]) for q in got if q["group"] in ("cut", "send")] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")]
     assert all("Not a cutting file" in q["about"] for q in got if q["name"] in ("screw.dxf", "frame.dxf")) and len({q["save_as"] for q in got}) == len(got)
     assert W.files({**v, "files": got}) == got
 
@@ -221,7 +221,7 @@ def test_a_clamp_too_narrow_to_hold_is_still_shown_with_nothing_to_cut(tmp_path,
     assert bad == {"Inside corners hold the load", "Inside corners survive over-tightening", "Back of the frame holds the load", "Back of the frame survives over-tightening", "Top arm holds the load", "Top arm survives over-tightening"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
     assert v["failure"]["cause"]["key"] == "a_mm" and "nothing to cut" in v["nearest"] and v["context_note"].startswith(v["nearest"])
     assert {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")} == {"a_mm": 14, "t_mm": 12.5} and [s["id"] for s in v["sims"]] == ["spine", "hand-force", "frame-stress"]
-    assert {f["group"] for f in v["files"]} == {"proof"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
+    assert {f["group"] for f in v["files"]} == {"proof", "more"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
     assert nearest.folder(root) == os.path.join(root, "nearest")
 
 
@@ -230,7 +230,22 @@ def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
     for verb, error in (("clamp", "clamp: no M6-M12 screw makes 5000 N"), ("stage", "stage: even a 30 mm base plate sags more"), ("clamp", "clamp: no frame with arm a [14, 14] mm")):          # the last one left nothing behind
         assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
     r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
-    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width held at 9 mm."
+    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width fixed at 9 mm."
+
+
+def test_lighter_never_buys_less_safety():
+    r = parse.edit("make it lighter", "clamp", CLAMP)
+    assert not r["set"] and "already the lightest" in r["refused"] and "stays at 2 times" in r["refused"]
+    assert parse.edit("make it lighter", "clamp", {**CLAMP, "a_mm": [40, 40]})["set"] == {"a_mm": None}          # a size someone fixed is what can keep it heavy
+    for verb in W.MARGIN:
+        for word in ("lighter", "weaker", "a lot lighter"):
+            assert W.MARGIN[verb] not in parse.edit(word, verb, {})["set"]
+
+
+def test_what_is_as_good_as_perfect_is_said_in_a_word():
+    c = {**check(0.9994, 0.995, ">=", "x", name="Teeth are the right thickness"), "method": "", "source": ""}
+    W._check(c, {}, None, "spur_gear")
+    assert (c["actual_text"], c["asked_text"]) == ("matches", "within 0.5%")
 
 
 def test_a_bare_pass_says_so_and_offers_more_margin():
@@ -269,7 +284,7 @@ def test_shopping_list_and_what_is_left_to_do(tmp_path):
     runs._write(str(tmp_path / "out" / "todo.json"), ["Tap the top arm M10."])
     fs = view._files(str(tmp_path), str(tmp_path / "out"))
     got = W.files({"verb": "clamp", "title": "C-clamp", "status": "verified", "parts": [], "files": fs})
-    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "make")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
+    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "buy")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
     assert W.to_do(str(tmp_path))[0] == ["Tap the top arm M10."]
 
 
@@ -288,7 +303,7 @@ def test_versions_are_numbered(tmp_path, monkeypatch):
     assert runs.version(b) is None and runs.version(c) == 2
 
 
-@pytest.mark.parametrize("text, put, unread", [("a bit stronger", {"n_frame": 2.5}, []), ("much stronger", {"n_frame": 4}, []), ("lighter", {"n_frame": 1.5}, []), ("20 mm deeper and red", {"throat_mm": 80}, ["red"]), ("a wider opening", {"opening_mm": 100}, []),
+@pytest.mark.parametrize("text, put, unread", [("a bit stronger", {"n_frame": 2.5}, []), ("much stronger", {"n_frame": 4}, []), ("lighter", {}, []), ("weaker", {}, []), ("safety margin 1.5", {"n_frame": 1.5}, []), ("20 mm deeper and red", {"throat_mm": 80}, ["red"]), ("a wider opening", {"opening_mm": 100}, []),
                                                ("faster", {}, ["faster"]), ("open 90 mm and add a swivel base", {"opening_mm": 90}, ["swivel base"]), ("stronger by 500 N", {"force_n": 2500}, [])])
 def test_nothing_in_a_change_is_dropped_in_silence(text, put, unread):
     r = parse.edit(text, "clamp", CLAMP)

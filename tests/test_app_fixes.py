@@ -36,7 +36,7 @@ def test_refused_clamp():
 
 def test_a_held_size_is_let_go():
     got = find("clamp", HELD)
-    c = got["Let PHLASMA choose the plate thickness again (held at 8 mm)"]
+    c = got["Unfix the plate thickness, now 8 mm"]
     assert c["set"] == {"t_mm": None} and c["change"] == 0 and "t_mm" not in fixes.merged(HELD, c["set"])
     assert got["Plate thickness from 8 to 12 mm"]["set"] == {"t_mm": [12, 12]}                   # the wall beside an M6 hole needs 3 mm each side
 
