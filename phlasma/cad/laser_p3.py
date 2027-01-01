@@ -826,8 +826,8 @@ def replay(rd, want):
                 (uncut if any(hp.buffer(k / 2).contains(LineString(l.coords[1:])) for l in lines) else lost).append(n + " hole")
                 odd = True
         for g in _polys(best.difference(P)) + ([] if odd else _polys(pc.difference(P.buffer(tol)))):
-            a, b, c, d = g.bounds
-            if math.hypot(c - a, d - b) > 5 * k and g.buffer(-0.1 * k).area > 0:
+            core = g.buffer(-0.1 * k).buffer(0.1 * k)                         # without the rounding hairlines that trail from a notch's filled tip
+            if not core.is_empty and math.hypot(core.bounds[2] - core.bounds[0], core.bounds[3] - core.bounds[1]) > 5 * k:
                 lost.append(n)
                 break
         D = pc.symmetric_difference(best)
