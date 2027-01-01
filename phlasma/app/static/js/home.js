@@ -1,12 +1,14 @@
 // The first page: say what you need, see it understood, or start from a request that is known to work.
 import { api } from './api.js';
 import { h } from './dom.js';
-import { low, regroup } from './format.js';
+import { lengthUnit, low, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 
-export function inputsFrom(spec, parsed) {
+export function inputsFrom(spec, parsed, text) {
   const why = new Map((parsed.assumed || []).map((a) => [a.key, a]));
-  return spec.inputs.map((i) => {
+  const unit = lengthUnit(spec, text);
+  return spec.inputs.map((q) => {
+    const i = { ...q, show_unit: unit };
     if (parsed.job && i.key in parsed.job && !why.has(i.key)) return { ...i, value: parsed.job[i.key], source: 'stated', why: '' };
     const a = why.get(i.key);
     return { ...i, value: a ? a.value : i.default, source: a ? 'assumed' : 'default', why: a?.why || '' };
@@ -44,8 +46,8 @@ export class Home {
   }
   async use(text, now) { this.ta.value = text; this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   cant(text, p) {
-    const names = this.cat || [], n = names.length;
-    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: (p.refused || '').replace(/\s*I can make:.*$/, '').replace(/'/g, '’') || 'I can’t make that yet.' }), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
+    const names = p.can || [], n = names.length;
+    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
   }
   open() { this.size(); this.ta.focus({ preventScroll: true }); }
 
@@ -59,7 +61,7 @@ export class Home {
     const spec = this.cat?.find((c) => c.verb === p.verb);
     if (!spec || p.refused) { this.form.classList.remove('ready'); this.got.replaceChildren(this.cant(text, p)); return p; }
     this.sentence.drafts = {};
-    this.inputs = inputsFrom(spec, p); this.spec = spec;
+    this.inputs = inputsFrom(spec, p, text); this.spec = spec;
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
     this.got.replaceChildren(h('p', { class: 'got-lead', text: 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));

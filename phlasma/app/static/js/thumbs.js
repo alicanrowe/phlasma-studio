@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
-const W = 480, H = 360, STORE = 'phlasma-pictures-2', mem = new Map(), want = new Map(), line = [];
+const W = 480, H = 360, STORE = 'phlasma-pictures-3', mem = new Map(), want = new Map(), line = [];
 let cam, box, busy = false, rest, off = false;
 const key = (id) => `/picture/${id}`;
 
@@ -12,7 +12,7 @@ async function keep(id, blob) { try { await (await caches.open(STORE)).put(key(i
 async function take(id) {
   const v = await api.view(id); if (!v.parts?.length) return null;
   if (!cam) { box = document.createElement('div'); box.className = 'darkroom'; const c = document.createElement('canvas'); box.append(c); document.body.append(box); cam = new Viewer(c); }
-  const ok = await cam.showParts(v.parts, v.joints, (p) => api.file(id, p)); if (!ok) return null;
+  const ok = await cam.showParts(v.section?.on ? v.parts.map((q) => (q.section_glb ? { ...q, glb: q.section_glb, context: false } : q)) : v.parts, v.joints, (p) => api.file(id, p)); if (!ok) return null;
   for (let k = 0; k < 20 && !cam.w; k++) { cam.resize(); await new Promise((r) => setTimeout(r, 20)); }
   if (v.parts.some((p) => p.material?.normal_map)) await new Promise((r) => setTimeout(r, 350)); // the leather's grain loads by itself
   cam.pad = { l: 34, r: 34, t: 26, b: 30 }; cam.fit([], viewFor(v.verb, cam.ext), false); cam.paint();
