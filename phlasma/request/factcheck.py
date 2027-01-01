@@ -15,6 +15,7 @@ import re
 
 import numpy as np
 
+from ..cad.threads import tap_drill
 from . import matdb
 from .measure import Measured, basis
 
@@ -26,8 +27,6 @@ WIDE = 0.03               # a wall counts for a `thickness` fact when its two fa
 INCH = {"#2": (.086, (56, 64), .089, .096), "#4": (.112, (40, 48), .116, .1285), "#5": (.125, (40, 44), .1285, .136), "#6": (.138, (32, 40), .144, .1495), "#8": (.164, (32, 36), .1695, .177),
         "#10": (.190, (24, 32), .196, .201), "#12": (.216, (24, 28), .221, .228), "1/4": (.25, (20, 28), .257, .266), "5/16": (.3125, (18, 24), .323, .332), "3/8": (.375, (16, 24), .386, .397),
         "7/16": (.4375, (14, 20), .4531, .4687), "1/2": (.5, (13, 20), None, None), "5/8": (.625, (11, 18), None, None), "3/4": (.75, (10, 16), None, None), "1": (1.0, (8, 12), None, None)}
-# NPT drills without and with a taper reamer, inch: bl831.als.lbl.gov NPT_tap_size.htm (read; only the rows that were legible), 1/4 to 1/2 the spread of that table, engineeringtoolbox and alliedmachine (extract)
-NPT = {"1/16": (15 / 64, .246), "1/8": (21 / 64, .332), "1/4": (27 / 64, 29 / 64), "3/8": (9 / 16, 37 / 64), "1/2": (11 / 16, 23 / 32), "3/4": (57 / 64, 59 / 64)}
 
 
 class Unmeasurable(Exception):
@@ -42,24 +41,24 @@ def _f(v):
 def screw_range(word, thread=False):
     """(low, high, words) for the hole of a screw named in a request: clearance, or the plain hole a thread is modelled as"""
     from .judge import SCREWS
+    if thread:
+        try:                                                     # a full callout: the drill cad/threads.py gives the modeller, and the plain hole at the thread's minor diameter
+            t = tap_drill(word)
+        except ValueError:
+            t = None                                             # "#8" or "1/4" without threads per inch: below
+        if t:
+            pipe = bool(re.search(r"npt|^(g|r)", str(word).strip(), re.I))
+            a, d, p = t["major_mm"], t["drill_mm"], t["pitch_mm"]
+            return d - 0.15 if pipe else min(a - 1.0825 * p, d), d + 0.1 if pipe else max(a - 0.85 * p, d), f"{t['callout']} tapping drill"
     w = str(word).strip().lower().replace("″", '"').replace(" ", "")
     m = re.match(r"m(\d+(?:\.\d+)?)(?:x(\d+(?:\.\d+)?))?", w)
     if m:
         d = float(m[1])
         if thread:
-            p = float(m[2]) if m[2] and float(m[2]) < d / 3 else (SCREWS.get(d) or (0,) * 4)[3]
-            if not p:
-                raise Unmeasurable(f"no thread pitch on record for M{d:g}")
-            return d - 1.0825 * p, d - 0.9 * p, f"M{d:g} x {p:g} tapping drill"
+            raise Unmeasurable(f"no thread pitch on record for {word!r}")
         if d not in SCREWS:
             raise Unmeasurable(f"no clearance hole on record for M{d:g}")
         return SCREWS[d][0], SCREWS[d][2], f"M{d:g} clearance, ISO 273 fine to coarse"
-    m = re.match(r"(\d+/\d+|1)\"?-?(?:\d+\"?)?-?npt", w)
-    if m:
-        if m[1] not in NPT:
-            raise Unmeasurable(f"no drill on record for {word}")
-        a, b = NPT[m[1]]
-        return a * 25.4, b * 25.4 + 0.1, f"{m[1]} NPT tap drill (up to 0.1 mm over, for the next metric drill: MY CHOICE)"
     m = re.match(r"(#\d+|\d+/\d+|1)(?:\"|in|inch)?(?:-(\d+))?", w if w.startswith("#") or "/" in w else ("#" + w.removeprefix("no.")) if w.startswith("no.") else w)
     if m and m[1] in INCH:
         D, tpi, close, free = INCH[m[1]]
@@ -389,7 +388,7 @@ class _Checker:
     def f_spacing(self, f):
         rng = _hole_size(f)
         hs = self.P.holes(rng)
-        pat = str(f.get("pattern") or "pair")
+        pat = str(f.get("pattern") or ("circle" if f.get("bcd_mm") else "rect" if f.get("dx") and f.get("dy") else "pair"))
         words = f"holes of {rng[2]}" if rng else "holes"
         mm = f.get("mm")
         counts = []

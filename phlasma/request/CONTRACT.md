@@ -98,45 +98,58 @@ the blocking row, the best value reached and the limit.
 The first blind run (60 unseen requests, built-in parser only) made 0 of 45 parts: every one was refused at the parse. No fixed grammar covers how people write, so an
 outside LLM does the reading, and the judge holds its reading to account. The LLM still judges nothing. It transcribes; code measures.
 
-Job: `{"text": ..., "spec": {...}, "facts": {...}}`. `spec` and `facts` come from two SEPARATE readings (`llm_spec.prompt_spec(text)`, `llm_spec.prompt_facts(text)`), and the
+Job: `{"text": ..., "spec": {...}, "facts": {...}, "try": n}`. `spec` and `facts` come from two SEPARATE readings (`llm_spec.prompt_spec(text)`, `llm_spec.prompt_facts(text)`), and the
 facts reading never sees the spec. A part is verified only if it meets its spec AND every fact; a disagreement between the readings is a failure that names both.
-With only `text`, the built-in parser is used as before.
+With only `text`, the built-in parser is used as before. `llm_spec.accept(spec, text, facts)` is the one door for outside readings:
+`{"job", "facts", "refused", "feedback", "feedback_facts", "doubts"}`. `feedback` and `feedback_facts` are plain sentences for each reader's next try (the second never mentions the spec); both are
+empty when the readings are accepted, and when `refused` is a reading's own verdict on the request, which is final. `doubts` stop nothing and are kept in `assumed` under `context.doubts`.
 
 **Described solids.** A spec may carry, besides or instead of interfaces:
 
-    "dims": {"od": {"value": 30, "quote": "30mm OD"},                     stated: must be grounded in the text
-             "t":  {"free": [3, 12], "why": "thickness not given"},        the optimizer chooses it
+    "dims": {"od": {"value": 30, "quote": "30mm OD"},                     stated: the quote stands in the text and says this number (after conversion to mm)
+             "h":  {"value": 5.5, "quote": "M5 holes", "why": "M5 clearance, ISO 273"},     what a standard name, or a fit for a stated part, comes to
              "r":  {"value": 2, "why": "inside corner radius not given"},  assumed: goes to `assumed`
-             "x1": {"expr": "od/2 - t"}},                                  derived
+             "t":  {"free": [3, 12], "why": "thickness not given"},        the optimizer chooses it ("int": true for a count); "free" with a quote is a stated bound
+             "x1": {"expr": "od/2 - t"}},                                  derived, from any other dims; validate() puts them in order
     "solid": [{"id": "body", "type": <feature tree type>, ..., "quote": "words of the request this element comes from" | "why": "needed because ..."}, ...]
 
-`solid` uses the feature tree types of cad/features.py with fields that are numbers or expressions over `dims`. Interface `at` and sizes may use the same expressions.
-Additional feature types: `dir` [x,y,z] instead of `axis` on cylinder and hole_at (holes at an angle); {"type":"regular_prism","n","across_flats","at","axis","length","mode"} (hex);
-{"type":"gear","at","axis","module","teeth","face","mode"} (involute, from cad/gear_profile.py); {"type":"prism", "round": r} rounds every profile corner; `"thread": "M5"` on hole_at = tapping-drill hole
-with a thread callout (modelled plain, called out on the drawing); `thread` may also be an inch or pipe thread with a sourced tapping-drill table.
-Family `synth/described.py` turns this into a candidate. Where both a described solid and interface families apply, they compete.
+`solid` uses the feature tree types of cad/features.py (without sketch, extrude, hole) with fields that are numbers or expressions over `dims`; `schema.SOLID` lists them.
+Interface `at` and sizes, `size_mm`, `limits` and `stated_dims` may use the same expressions. After `validate()` an expression no free dim touches is a number, and `exprs` remembers it
+(`{"interfaces.end.at.0": "L - 5"}`); one that depends on a free dim stays a string, which only the family `synth/described.py` can use. With a `solid`, interfaces are in the solid's own coordinates
+(the first fixed one need not be at the origin). Loads are plain numbers.
+`schema.env(spec, pick)` gives the dims as numbers, `schema.numbers(spec)` every field of the solid, `schema.holes(spec)` the round holes with their counts, all without geometry.
+
+    "notes": [{"quote": "300 rpm", "why": "no force is given"}]           words with a number the part does not need. A force, torque or mass may not stand here
+    "material_name": "copper"                                             the request's material when the table has none like it: the run is refused by name
+    "read_by": "language model"                                           set by accept()
+
+Grounding of an outside reading: every quote must occur in the text (case, spaces and quotation marks do not matter; "..." skips words); a stated dim's value must be what its quote says; a number in an
+element must be in the text, a dim, or listed with a why; every number of the text must be covered by the quote of something whose value it is, by a load or limit, or by a note. Number words that are not
+clearly counts, and repeated numbers, are doubts. The built-in grammar's list of unknown words is not applied. Every problem is one sentence; `BadSpec.problems` has them all.
 
 **Interface kind `region`**: `{"kind": "region", "min": [x,y,z], "max": [x,y,z], "restraint": "clamped"|"supported"}`: the surface inside that box, for supports and loads on described solids.
-"supported" holds only the direction of `normal` (plus the minimum needed to stop rigid motion).
+"supported" holds only the direction of `normal` (plus the minimum needed to stop rigid motion). `restraint` is null unless the role is fixed (then "clamped" by default); a missing `at` becomes the box's centre.
 
-**Facts** (`{"schema": "phlasma.facts/1", "facts": [Fact], "contradictions": [..], "vague": [..], "not_one_part": null|str}`), all orientation-free, each with its `quote`:
+**Facts** (`facts.py`; `{"schema": "phlasma.facts/1", "facts": [Fact], "contradictions": [..], "vague": [..], "not_one_part": null|str, "notes": [quotes no fact uses]}`), all orientation-free, each with
+its `quote`, and with a `why` when the number comes from a standard the quote only names:
 
 | fact | keys |
 |---|---|
 | size | `mm` (an overall extent of the part along some axis) or `mm_min`/`mm_max`; `which`: "length"\|"width"\|"height"\|"thickness"\|"diameter"\|"any" |
 | thickness | `mm` or range (wall or plate thickness) |
-| holes | `count` or `count_min`, `d_mm` or `d_min`/`d_max` or `screw`; `through`: bool\|null; `thread`: str\|null; `depth_mm` |
+| holes | `count` or `count_min`, `d_mm` or `d_min`/`d_max` or `screw` or `thread`; `through`: bool\|null; `depth_mm`; `countersunk`, `counterbored` |
 | spacing | `mm`, `d_mm` or `screw` of the holes, `pattern`: "pair"\|"row"\|"rect"\|"circle", `dx`,`dy`,`bcd_mm` |
-| bore | `d_mm`, `depth_mm`\|null |
-| outer_d | `d_mm`, `length_mm`\|null |
-| slot | `count`, `w_mm`, `l_mm`\|null |
+| bore | `d_mm` or range, `depth_mm`\|null |
+| outer_d | `d_mm` or range, `length_mm`\|null |
+| slot | `count` or `count_min`, `w_mm`, `l_mm`\|null |
 | pocket | `w_mm`,`l_mm` or `d_mm`, `depth_mm` |
-| across_flats | `mm`, `n` |
+| across_flats | `mm`, `n` = number of sides (6 for a hex) |
 | angle | `deg` between two faces, or a hole axis and a face |
-| distance | `mm`, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...) |
+| distance | `mm` or range, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...) |
 | load | `force_n` or `mass_kg` or `torque_nmm`, `arm_mm`\|null, `direction`: "down"\|"along"\|"across"\|"pull"\|"any" |
 | limit | `deflection_mm` \| `mass_g` \| `safety_factor` |
 | material, process | `name` |
 
+`facts.cross(spec, facts)` compares the readings before anything is built: material, process, limits, loads present, and at least as many holes as the facts count.
 Contradictory, vague or more-than-one-part readings refuse the run with the reading's own reason. When a run fails, `make.json` has `feedback`: a list of plain sentences meant for the reader's next try.
-Retries: a reader may be given `feedback` and try again at most twice; the number of tries is recorded.
+Retries: a reader may be given `feedback` (`llm_spec.prompt_retry`) and try again at most twice; the number of tries is recorded.
