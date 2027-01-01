@@ -96,7 +96,7 @@ def build(root, verb, job):
     try:
         s, man, design, params = RESIZE[verb](job, s, man, design)
         if design:
-            specs, joints, sizes = assembly.from_design(design, params)
+            specs, joints, sizes = assembly.from_design(design, params, None, verb, job, s)
         else:
             (specs, joints), sizes = assembly.PLACED[verb](job, s, man, assembly.Files()), {}
         sub = f"preview/{time.time_ns() // 1000}"

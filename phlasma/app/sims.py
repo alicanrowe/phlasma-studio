@@ -312,7 +312,7 @@ def _base_plate(job, out, s, k=1.0):
 
 STRESS = {  # verb -> [(sim id, title, part id, solver)]
     "clamp": [("frame-stress", "Stress in the frame", "frame", _clamp_frame)],
-    "pressure_vessel": [("cap-stress", "Stress in the cap", "cap", _cap), ("tube-stress", "Stress in the tube", "tube", _tube)],
+    "pressure_vessel": [("cap-stress", "Stress in the cap", "cap_1", _cap), ("tube-stress", "Stress in the tube", "tube", _tube)],
     "shaft_bearing": [("shaft-stress", "Stress in the shaft", "shaft", _shaft)],
     "stage": [("base-stress", "Bend of the base plate", "base", _base_plate)]}
 
