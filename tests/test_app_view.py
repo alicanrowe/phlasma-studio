@@ -34,15 +34,14 @@ def made(tmp_path_factory):
         key = (verb, json.dumps(kw, sort_keys=True))
         if key not in done:
             _, root = runs.new_run("cad", verb, {**base(verb), **kw}, title=CAT[verb]["title"])
-            mp.setattr("sys.stdin", io.StringIO(root + "\n"))
-            worker.main()
+            worker.work(root)
             done[key] = root, json.load(open(os.path.join(root, "view", "view.json")))
         return done[key]
     yield get
     mp.undo()
 
 
-VERBS = list(CAT)
+VERBS = [v for v, c in CAT.items() if c["module"] == "cad"]  # garments: tests/test_garment_block.py
 
 
 @pytest.mark.parametrize("verb", VERBS)

@@ -208,7 +208,7 @@ def test_events_carry_every_line_once_and_resume(app):
     e = events(app, rid)
     lines = [(i, d) for n, i, d in e if n == "log"]
     assert [d["i"] for _, d in lines if d["ev"] == "line"] == list(range(3000))
-    assert lines[-1][1]["ev"] == "done" and e[-1][0] == "done" and e[-1][2]["status"] == "done"
+    assert [d["ev"] for _, d in lines[-2:]] == ["done", "drawing"] and [n for n, *_ in e[-2:]] == ["done", "end"] and e[-2][2]["status"] == "done"
     assert [d["status"] for n, _, d in e if n == "state"][-1] == "done"
     rest = [d for n, _, d in events(app, rid, **{"Last-Event-ID": lines[999][0]}) if n == "log"]
     assert rest == [d for _, d in lines[1000:]]
@@ -336,7 +336,7 @@ def test_runs_left_by_a_dead_server_read_as_stopped(home, tmp_path):
     s = serve()
     try:
         assert {i["id"]: i["status"] for i in ask(s, "GET", "/api/runs")[1]} == {a: "cancelled", b: "cancelled"}
-        assert [n for n, *_ in events(s, a)] == ["state", "done"]
+        assert [n for n, *_ in events(s, a)] == ["state", "done", "end"]
         assert ask(s, "GET", f"/api/runs/{a}/view")[1]["error"] == runs.STOPPED
     finally:
         s.close()
