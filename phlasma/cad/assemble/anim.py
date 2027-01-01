@@ -15,7 +15,7 @@ come out along their pull alone are planned: a translation search in configurati
 (the mold rasterized, the piece convolved over it) finds a way out past the cast and the pieces
 still in place, the path is shortened, and the order is chosen so every piece can leave.
 
-Then every clip is checked. The timeline is sampled every 2 mm of motion and each moving piece
+Then every clip is checked (a mold taken apart without its casting as an obstacle is a fail, see needs_cast). The timeline is sampled every 2 mm of motion and each moving piece
 is tested against every other piece showing at that moment, with a signed distance field per
 part. A clip passes when nothing goes deeper than --tol (default 1 mm) into anything it
 didn't already touch at rest. The report lists every collision with the part, time and depth.
@@ -72,6 +72,12 @@ def spec_lookup(name, spec_parts, key, default=None):
         if re.search(pat, name) and key in cfg:
             return cfg[key]
     return default
+
+
+def needs_cast(spec, parts):
+    """a take-apart of a mold must miss the casting too. It is a mold if the job pours, or if any part is a core (a core only exists inside a casting)."""
+    stages = list(spec.get("build") or []) + list(spec.get("demold") or [])
+    return bool("pour" in spec or any(s.get("move") == "pour" for s in stages) or any(p.role == "core" for p in parts.values()))
 
 
 def smooth(u):
@@ -580,6 +586,8 @@ def run(a, spec):
                   f"max depth {res['max_depth']:.2f} mm", flush=True)
     for name, tl in clips.items():
         report["clips"].setdefault(name, {})["duration_s"] = round(tl.end(), 2)
+    report["cast"] = {"needed": needs_cast(spec, parts), "given": cast is not None, "demold_tests_against_cast": report["clips"]["demold"].get("cast_tests", 0),
+                      "no_cast": spec.get("no_cast")}
     report["demold_order"] = [{"stage": demold_stages[si].get("label", si), "parts": cs} for si, cs in order]
     report["paths_mm"] = {c: [np.round(o, 1).tolist() for o in p] for c, p in leave.items()}
 
@@ -682,7 +690,7 @@ def verify(tl, allp, tol, rest_pen, cast):
         dt = 0.25 if vmax < 1e-6 else min(0.25, 2.0 / vmax)
         t += dt
         ts.append(min(t, T))
-    coll, worst = [], 0.0
+    coll, worst, cast_tests = [], 0.0, 0
     prev = {n: tl.pose(n, 0) for n in allp}
     seen = set()
     for t in ts:
@@ -698,6 +706,7 @@ def verify(tl, allp, tol, rest_pen, cast):
                 om = pose[m][0] if m in pose else np.zeros(3)
                 if m == "CAST":
                     om = np.zeros(3)
+                    cast_tests += 1
                 d = penetration(allp[n], pose[n][0], allp[m], om)
                 lim = max(tol, rest_pen(n, m) + tol)
                 worst = max(worst, d - rest_pen(n, m) if rest_pen(n, m) > 0 else d)
@@ -705,7 +714,7 @@ def verify(tl, allp, tol, rest_pen, cast):
                     seen.add((n, m))
                     coll.append({"t": round(t, 2), "moving": n, "hits": m, "depth_mm": round(d, 2)})
         prev = {n: pose.get(n, prev[n]) for n in allp}
-    return {"samples": len(ts), "collisions": coll, "max_depth": worst}
+    return {"samples": len(ts), "collisions": coll, "max_depth": worst, "cast_tests": cast_tests}
 
 
 # ---------------------------------------------------------------- GLB writer

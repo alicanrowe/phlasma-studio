@@ -25,7 +25,7 @@ Not modelled: inertia, viscosity (it sets speed, not the stopped shape), fibres,
 job: {"mold_job": path of the mold job (or "mold": {...} the job itself), "mold": dir of STLs, "fill_level"?: overrides the mold job, "res"?: 3.0,
       "feeds": [{"name", "first"?: {"litres", plus stations | arcs | points: where the first litres go}, "stations": n, "start_deg"?: 0} | {"name", "arcs": [[a0, a1], ..]} | {"name", "points": [[x, y], ..]}],
       "mix": {"slump_flow_mm": worst, "slump_flow_loss_mm": table as in pour_flow, "sf_floor_mm": 500, "end_of_pour_min": [..],
-              "density_kg_m3", "athix_pa_s"}, "vents"?: [[x, y, z], ..], "floor_z"?: everything below this z is the floor (reports if the first litres cover it), "chosen"?: {"feed", "end_of_pour_min"}, "min_margin"?: 1.2 (MY CHOICE),
+              "density_kg_m3", "athix_pa_s"}, "vents"?: [[x, y, z], ..], "floor_z"?: everything below this z is the floor (with a "first" stage, the first litres must cover it), "chosen"?: {"feed", "end_of_pour_min"}, "min_margin"?: 1.2 (MY CHOICE),
       "max_sealed_cm3"?: 1.0 (MY CHOICE)}"""
 import json
 import math
@@ -305,6 +305,11 @@ def pour_fill(job, out, log, **opts):
     checks = {"in_model_range": {"pass": len(good) == len(pick)},
               "fills": {"pass": bool(good) and all(r["margin"] >= need for r in good), "min_margin": need, "worst": min((r["margin"] for r in good), default=None)},
               "no_sealed_air": {"pass": bool(good) and all(r["sealed_cm3"] <= amax for r in good), "limit_cm3": amax, "worst": max((r["sealed_cm3"] for r in good), default=None)}}
+    if "floor_z" in job and any("first_stage_level_mm" in r for r in good):
+        checks["first_stage_covers_floor"] = {"pass": all(r["floor_covered_by_first_stage"] for r in good if "first_stage_level_mm" in r), "floor_z": float(job["floor_z"])}
+    if job.get("vents"):
+        shut = [v for v in job["vents"] if not vent_open(v, cast, keep["solid"], grid)]
+        checks["vents_exist"] = {"pass": not shut, "not_open_in_the_mold": shut}
     summary = {"name": job.get("name", "pour_fill"), "requirements": {k: v for k, v in job.items() if not k.startswith("_")}, "fill_level_mm": H, "rim_mm": rim,
                "res_mm": grid.res, "cast_l": cav.n * grid.res ** 3 / 1e6, "cast_l_below_rim": float(piece.sum()) * grid.res ** 3 / 1e6, "rows": rows,
                "note": "Simulation only, nothing poured."}
@@ -313,6 +318,19 @@ def pour_fill(job, out, log, **opts):
     with open(path, "w") as f:
         json.dump(summary, f, indent=1, default=float)
     return {"outputs": {"summary": path}, "checks": checks, "metrics": {"margin": checks["fills"]["worst"], "sealed_cm3": checks["no_sealed_air"]["worst"]}}
+
+
+def vent_open(v, cast, solid, grid, reach=2):
+    """a vent in the plan is a hole in the mold: near the point there is empty space that is not cavity, touches the cavity and leads outside"""
+    from scipy import ndimage
+    i = np.floor((np.asarray(v, float) - grid.lo) / grid.res).astype(int)[::-1]
+    if np.any(i < 0) or np.any(i >= cast.shape):
+        return False
+    lab, _ = ndimage.label(~solid & ~cast)
+    out = np.unique(np.concatenate([lab[-1].ravel(), lab[0].ravel(), lab[:, 0].ravel(), lab[:, -1].ravel(), lab[:, :, 0].ravel(), lab[:, :, -1].ravel()]))
+    box = tuple(slice(max(0, a - reach), a + reach + 1) for a in i)
+    free = np.isin(lab[box], out[out > 0])
+    return bool((ndimage.binary_dilation(cast[box]) & free).any())
 
 
 def _pockets(cav, mask, seal, keep=6):

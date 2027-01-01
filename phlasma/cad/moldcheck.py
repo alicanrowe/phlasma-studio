@@ -16,7 +16,9 @@ Physics (closed form, each cited):
   bolt_pullout      the pieces' push-off against the 1/4-20 joints (printed-thread pull-out strength is an input, to be
                     calibrated by one pull test).
   holddown          2x bridge bending (simple beam, centre load), rod tension on the tensile stress area (ASME B1.1), washer bearing
-                    perpendicular to grain (NDS 2018 table 4A, SPF No.2 Fc_perp = 425 psi), end distance of the rod hole (NDS 12.5.1).
+                    perpendicular to grain (NDS 2018 table 4A, SPF No.2 Fc_perp = 425 psi), end distance of the rod hole (NDS 12.5.1);
+                    then the rest of the loop in mold_gates.py: rod yield, preload, bench member, cap, rod length and holes from the model.
+  joints, bolts, clearance, pull features: mold_gates.py (its docstring lists the job keys).
   shrink_grip       drying/autogenous shrinkage restrained by the core: hoop stress sigma = phi E_eff eps (PCI MNL-128 GFRC
                     shrinkage 0.05 to 0.10 %, ACI 209R creep reduction), thin ring interface pressure p = sigma t / r, demold force
                     F = mu p A. A model for ranking the pieces and setting the demold window, not a prediction: calibrate it with
@@ -33,10 +35,13 @@ import re
 
 import numpy as np
 
+from . import mold_gates as MG
+from .mold import PETG_E_MPA, _roark, skin_thickness
+
 G = 9.81
 
 DEFAULTS = {
-    "print_E_mpa": 2000.0,          # PETG, XY, solid walls (datasheet 2.0 to 2.1 GPa); a PLA mold would be 3.5
+    "print_E_mpa": PETG_E_MPA,      # one value for every mold check (mold.py); job "pet": {"E_MPa"} changes it everywhere
     "print_flex_mpa": 50.0,         # PETG flexural strength
     "shell_span_mm": 120.0,         # unsupported span between bolts / ribs, long side
     "shell_span_short_mm": 60.0,
@@ -48,8 +53,9 @@ DEFAULTS = {
     "shrink_strain": 0.0005,        # 0.05 % in the first days (PCI MNL-128 lower end)
     "restraint": 0.3,               # fraction of the free shrinkage the mold prevents
     "gfrc_tensile_early_mpa": 1.5,  # early-age flexural/tensile crack limit
+    "shrink_margin": 1.25,          # MY CHOICE: every input above is assumed, so equality is not a pass
     "mu_release": 0.35,             # printed PETG sealed with XTC-3D and wax / Formcoat
-    "rods": {"count": 2, "d_mm": 9.525, "area_mm2": 50.0, "fy_mpa": 250.0, "x_mm": 380.0},
+    "rods": {"count": 2, "d_mm": 9.525, "area_mm2": 50.0, "fy_mpa": 250.0, "x_mm": 380.0, "parts": "(?i)_rod", "nut_mm": 8.6, "pitch_mm": 1.5875, "threads_past": 2},
     "bridge": {"b_mm": 38.0, "h_mm": 140.0, "length_mm": 820.0, "span_mm": 760.0, "E_mpa": 9000.0, "fb_mpa": 9.0},
     "washer": {"od_mm": 25.4, "id_mm": 9.9, "fc_perp_mpa": 2.93},
 }
@@ -69,12 +75,8 @@ def form_pressure(rho, depth_m):
 
 def plate_fixed_uniform(p_mpa, a_mm, b_mm, t_mm, E_mpa):
     """Roark Table 11.4 case 8a (rectangle, all edges fixed, uniform pressure). a long side, b short side, t thick.
-    sigma_max = beta q b^2 / t^2 at the middle of the long edge, y_max = alpha q b^4 / (E t^3). Coefficients at a/b 1, 1.5, 2, inf."""
-    r = a_mm / b_mm
-    ab = [(1.0, 0.3078, 0.0138), (1.5, 0.4543, 0.0188), (2.0, 0.4975, 0.0226), (1e9, 0.5000, 0.0284)]
-    xs = [x[0] for x in ab]
-    beta = float(np.interp(min(r, 5.0), xs[:3] + [5.0], [x[1] for x in ab[:3]] + [0.5]))
-    alpha = float(np.interp(min(r, 5.0), xs[:3] + [5.0], [x[2] for x in ab[:3]] + [0.0284]))
+    sigma_max = beta q b^2 / t^2 at the middle of the long edge, y_max = alpha q b^4 / (E t^3). Coefficients: the one table in mold.py."""
+    beta, alpha = _roark(a_mm / b_mm)
     return {"stress_mpa": beta * p_mpa * b_mm ** 2 / t_mm ** 2, "deflection_mm": alpha * p_mpa * b_mm ** 4 / (E_mpa * t_mm ** 3)}
 
 
@@ -86,6 +88,14 @@ def beam_centre(P, L, E, b, h):
 def thickness_of(mesh, wet_area_mm2):
     """a printed piece's mean wall: volume over (wet face + the same area on the back). Reports if the part is solid."""
     return abs(mesh.volume) / max(wet_area_mm2, 1.0)
+
+
+def skin_of(mesh, axis=None, z_max=None):
+    """the skin measured as mold.py does: 10th percentile of the sheet thickness, flange depth (12 mm and up) left out."""
+    t = skin_thickness(mesh, axis=axis, z_max=z_max if z_max is not None and mesh.bounds[0][2] < z_max - 1 else None)
+    if not len(t):
+        return None
+    return float(np.percentile(t[t < 12.0], 10)) if (t < 12.0).any() else float(np.percentile(t, 10))
 
 
 def shrink_grip(E, eps, phi, t_mm, r_mm, mu, area_mm2):
@@ -138,6 +148,8 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
     from scipy import ndimage
     from .assemble import _voxel as vx
     P = _deep(DEFAULTS, job.get("physics"))
+    if "E_MPa" in job.get("pet", {}):
+        P["print_E_mpa"] = float(job["pet"]["E_MPa"])
     units, up = job.get("units", "mm"), job.get("up", "z")
     sp = job.get("parts", {})
     wall = float(job.get("wall", 19.0))
@@ -266,6 +278,7 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
     # per part: wet face, form pressure force, draft/undercut, piece thickness
     groups = job.get("groups", {})
     gforce = {g: np.zeros(3) for g in groups}
+    force, moment, pulls = {}, {}, {}
     for n in mold_names:
         m = parts[n]
         if not rep["parts"][n]["closed_solid"]:
@@ -281,17 +294,21 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
         if not wet.any():
             continue
         pres = form_pressure(rho, (h - c[wet, 2]) / 1000.0)
-        F = -(nrm[wet] * (pres * A[wet] / 1e6)[:, None]).sum(0)
+        dF = -nrm[wet] * (pres * A[wet] / 1e6)[:, None]
+        F = dF.sum(0)
+        force[n], moment[n] = F, np.cross(c[wet], dF).sum(0)
         info["pressure_kpa_max"] = round(float(pres.max()) / 1000, 1)
         info["force_n"] = [round(float(v), 1) for v in F]
         for g, pat in groups.items():
             if re.search(pat, n):
                 gforce[g] += F
         info["mean_wall_mm"] = round(thickness_of(m, float(A[wet].sum())), 1)
+        info["skin_mm"] = round(skin_of(m, job.get("skin_axis"), job.get("skin_z_max")) or info["mean_wall_mm"], 2)
         dpull = vx.pull_of(n, sp)
         if dpull is None:
             continue
         info["pull"] = [round(float(v), 3) for v in dpull]
+        pulls[n] = dpull
         info["push_off_n"] = round(max(0.0, float(np.dot(F, dpull))), 1)
         w2 = wet & (c[:, 2] <= (rim if rim is not None else 1e9) + 0.5 * res)
         if not w2.any():
@@ -309,6 +326,14 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
 
     # ---- physics on the geometry
     E, safety = P["print_E_mpa"], P["safety"]
+    closed = [n for n in mold_names if rep["parts"][n]["closed_solid"]]
+    core = {n for n in closed if groups.get("core") and re.search(groups["core"], n)}
+
+    def cast_at(p):
+        i = np.floor((np.asarray(p) - grid.lo) / res).astype(int)
+        return bool(np.all(i >= 0) and np.all(i < grid.n) and cast[i[2], i[1], i[0]])
+    solid_parts = {n: parts[n] for n in names if n in closed or vx.role_of(n, sp) == "hardware"}
+    rep["assembly"], cons, bolts = MG.joint_gates(job, solid_parts, closed, core, force, moment, P, flag, cast_at)
     # 1. shell plate between bolts, and bolt pull-out per piece
     pmax = max((v.get("pressure_kpa_max", 0) for v in rep["parts"].values()), default=0) / 1000.0
     rep["pressure_max_kpa"] = round(pmax * 1000, 1)
@@ -317,7 +342,7 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
         if "mean_wall_mm" not in v:
             continue
         role = vx.role_of(n, sp)
-        pl = plate_fixed_uniform(v["pressure_kpa_max"] / 1000.0, P["shell_span_mm"], P["shell_span_short_mm"], v["mean_wall_mm"], E)
+        pl = plate_fixed_uniform(v["pressure_kpa_max"] / 1000.0, P["shell_span_mm"], P["shell_span_short_mm"], v["skin_mm"], E)
         v["plate"] = {k: round(x, 3) for k, x in pl.items()}
         kind = "base" if role == "base" else ("core" if re.search(groups.get("core", "^$"), n) else "shell")
         nb = P["bolts_per_piece"].get(kind, 3)
@@ -326,55 +351,63 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
                 nb = int(cnt)
         holes = bolt_holes(parts[n])
         v["bolt_holes"] = holes
+        by = [b["pair"] for b in bolts if n in (b["a"], b["b"])]
+        v["bolts_by_joint"] = {q: by.count(q) for q in sorted(set(by))}
         grp = next((g for g in job.get("braced_groups", []) if re.search(groups[g], n)), None)
         if grp:
             br = bracing(parts[n], v["force_n"], [parts[q] for q in mold_names if q != n])
             v["braced"] = {k: round(float(x), 3) for k, x in br.items()}
             if br["bearing_mpa"] * safety <= P["braced_bearing_mpa"]:
                 nb = 0
-        if job.get("count_holes", False) and holes < nb and v.get("push_off_n", 0) > 0:
-            flag("bolts_missing", n, f"{nb} bolts counted, {holes} holes in the STL")
+        if job.get("count_holes", False) and len(by) < nb and v.get("push_off_n", 0) > 0:       # a hole with no partner in the next piece is not a bolt
+            flag("bolts_missing", n, f"{nb} bolts counted, {len(by)} found in its joints ({holes} holes in the STL)")
         cap = nb * P["thread_pullout_n"]
         v["bolt_capacity_n"] = cap
         v["bolt_margin"] = round(cap / max(v.get("push_off_n", 0), 1e-6), 2) if nb else None      # None: braced, no bolts needed
         plate_rows[n] = pl
         if pl["stress_mpa"] * safety > P["print_flex_mpa"]:
-            flag("shell_stress", n, f"mold wall {v['mean_wall_mm']} mm: plate stress {pl['stress_mpa']:.1f} MPa x{safety} over {P['print_flex_mpa']} MPa")
+            flag("shell_stress", n, f"mold wall {v['skin_mm']} mm: plate stress {pl['stress_mpa']:.1f} MPa x{safety} over {P['print_flex_mpa']} MPa")
         if pl["deflection_mm"] > 0.5:
             flag("shell_deflection", n, f"mold wall bows {pl['deflection_mm']:.2f} mm under pour: the wall of the pot goes out of thickness")
         if v.get("push_off_n", 0) * safety > cap and not (grp and nb == 0):
             need = math.ceil(v["push_off_n"] * safety / P["thread_pullout_n"])
             flag("bolt_pullout", n, f"push-off {v['push_off_n']:.0f} N x{safety} over {nb} bolts ({cap:.0f} N); needs {need} bolts or clamps + clay", need_bolts=need)
     # 2. hold-down
-    up = rep["group_force_n"].get("core", [0, 0, 0])[2]
+    if not core and not job.get("no_core"):
+        afloat = sorted((MG.code(n) for n in force if force[n][2] > 0), key=str)
+        flag("holddown_no_core", "core", f"no part matches the core group {groups.get('core')!r}, so the uplift is unknown, not zero (parts pushed up: {', '.join(afloat) or 'none'}); fix groups.core or say why in no_core")
+    hurt = [MG.code(n) for n in mold_names if n not in closed and groups.get("core") and re.search(groups["core"], n)]
+    dry_core = bool(core) and not any(n in force for n in core)
+    if hurt or dry_core:
+        flag("holddown_no_core", "core", f"the uplift cannot be worked out: {'core pieces that are not closed solids: ' + ', '.join(hurt) if hurt else 'no core piece touches the pour'}")
+    up = float(sum(force[n][2] for n in core if n in force)) if core and not hurt and not dry_core else None
     R = P["rods"]
-    rep["holddown"] = {"core_uplift_n": up, "design_load_n": 2 * up}
-    if up > 0:
-        per_rod = 2 * up / R["count"]
-        sigma_rod = per_rod / R["area_mm2"]
+    rep["holddown"] = {"core_uplift_n": None if up is None else round(up, 1), "design_load_n": None if up is None else round(safety * up, 1)}
+    if up is not None and up > 0:
+        more, load = MG.holddown(up, P, solid_parts, flag)
+        sigma_rod = safety * up / R["count"] / R["area_mm2"]
         W = P["washer"]
-        a_w = math.pi / 4 * (W["od_mm"] ** 2 - W["id_mm"] ** 2)
+        a_w = MG.washer_area(W)
         Bm = P["bridge"]
-        bm = beam_centre(2 * up, Bm["span_mm"], Bm["E_mpa"], Bm["b_mm"], Bm["h_mm"])
+        bm = beam_centre(R["count"] * load, Bm["span_mm"], Bm["E_mpa"], Bm["b_mm"], Bm["h_mm"])
         end = (Bm["length_mm"] - 2 * R["x_mm"]) / 2.0
-        rep["holddown"].update({"rod_stress_mpa": round(sigma_rod, 1), "rod_yield_margin": round(R["fy_mpa"] / sigma_rod, 1),
-                                "washer_bearing_mpa": round(per_rod / a_w, 2), "washer_allow_mpa": W["fc_perp_mpa"],
+        rep["holddown"].update({"rod_stress_mpa": round(sigma_rod, 1), "rod_yield_margin": round(R["fy_mpa"] / sigma_rod, 2),
+                                "washer_bearing_mpa": round(load / a_w, 2), "washer_allow_mpa": W["fc_perp_mpa"],
                                 "bridge_bending": {k: round(x, 3) for k, x in bm.items()}, "bridge_end_distance_mm": end,
-                                "end_distance_needed_mm": round(7 * R["d_mm"], 1)})
-        if per_rod / a_w > W["fc_perp_mpa"]:
-            flag("holddown_bearing", "HD1", f"washer crushes the bridge: {per_rod / a_w:.1f} MPa at 2x uplift over {W['fc_perp_mpa']} MPa (SPF Fc_perp); use a steel plate")
+                                "end_distance_needed_mm": round(7 * R["d_mm"], 1), **more})
+        if load / a_w > W["fc_perp_mpa"]:
+            flag("holddown_bearing", "bridge", f"washer crushes the bridge: {load / a_w:.1f} MPa over {W['fc_perp_mpa']} MPa (SPF Fc_perp); use a steel plate")
         if end < 7 * R["d_mm"]:
-            flag("holddown_end_distance", "HD1", f"rod hole is {end:.0f} mm from the bridge end; {7 * R['d_mm']:.0f} mm needed (7 d, NDS) before it splits")
+            flag("holddown_end_distance", "bridge", f"rod hole is {end:.0f} mm from the bridge end; {7 * R['d_mm']:.0f} mm needed (7 d, NDS) before it splits")
         if bm["stress_mpa"] > Bm["fb_mpa"]:
-            flag("holddown_bridge", "HD1", f"bridge bending {bm['stress_mpa']:.1f} MPa over {Bm['fb_mpa']} MPa")
+            flag("holddown_bridge", "bridge", f"bridge bending {bm['stress_mpa']:.1f} MPa over {Bm['fb_mpa']} MPa")
     # 3. shrink grip on the core, per piece (demold force along the pull)
-    core_pat = groups.get("core")
     grip = {}
-    if core_pat:
+    if core:
         for n, v in rep["parts"].items():
-            if not re.search(core_pat, n) or "wet_cm2" not in v:
+            if n not in core or "wet_cm2" not in v:
                 continue
-            r_mm = 0.5 * float(np.mean(parts[n].extents[:2])) * 2 if False else float(np.hypot(*parts[n].centroid[:2])) + 1.0
+            r_mm = float(np.hypot(*parts[n].centroid[:2])) + 1.0
             g = shrink_grip(P["gfrc_E_mpa"], P["shrink_strain"], P["restraint"], wall, max(r_mm, 80.0), P["mu_release"], v["wet_cm2"] * 100.0)
             v["grip"] = {k: round(x, 2) for k, x in g.items()}
             grip[n] = g
@@ -382,8 +415,17 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
             hoop = next(iter(grip.values()))["hoop_mpa"]
             rep["shrink"] = {"hoop_mpa": round(hoop, 2), "early_tensile_mpa": P["gfrc_tensile_early_mpa"],
                              "total_core_demold_n": round(sum(g["demold_n"] for g in grip.values()), 0)}
-            if hoop > P["gfrc_tensile_early_mpa"]:
-                flag("shrink_crack", "pot", f"restrained shrinkage puts {hoop:.1f} MPa of hoop stress in the wall against {P['gfrc_tensile_early_mpa']} MPa early tensile strength: take the core out inside the demold window")
+            rep["shrink"]["margin"], rep["shrink"]["margin_wanted"] = round(P["gfrc_tensile_early_mpa"] / hoop, 2), P["shrink_margin"]
+            if not hoop * P["shrink_margin"] < P["gfrc_tensile_early_mpa"]:
+                flag("shrink_crack", "pot", f"not proven: restrained shrinkage puts {hoop:.2f} MPa of hoop stress in the wall against {P['gfrc_tensile_early_mpa']} MPa early tensile strength, "
+                     f"margin {P['gfrc_tensile_early_mpa'] / hoop:.2f} where more than {P['shrink_margin']} is wanted (all inputs assumed: measure them, or free the core earlier)")
+            rows = MG.release_gate(set(grip), cons, pulls, {n: g["demold_n"] for n, g in grip.items()}, MG.ring_layers(cast, grid.lo, res), res, wall, P["mu_release"], hoop, job,
+                                   {n: bolt_holes(parts[n]) for n in grip}, safety, flag)
+            for n, v in rows.items():
+                rep["parts"][n]["release"] = v
+    dry = [MG.code(n) for n in force if n not in core and vx.role_of(n, sp) != "base"]
+    if dry:
+        flag("release_unmodelled", "shell", f"sticking of {len(dry)} outer pieces is not modelled (shrinkage pulls the casting off them): prove it on a trial piece")
     rep["flags"] = flags
     return rep
 
@@ -399,7 +441,8 @@ def run(job, out, log, **opts):
     with open(path, "w") as f:
         json.dump(rep, f, indent=1, default=float)
     blocking = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout", "bolts_missing",
-                "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack"}
+                "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack", "holddown_no_core", "holddown_rod", "holddown_rod_length", "holddown_rod_hole",
+                "holddown_preload", "holddown_unchecked", "holddown_bench", "holddown_cap", "bolt_room", "unfastened_pair", "no_clearance", "joint_lift", "pull_feature", "puller", "demold_order"}
     bad = [f for f in rep["flags"] if f["kind"] in blocking]
     return {"outputs": {"report": path},
             "checks": {"mold_ok": {"pass": not bad, "blocking": [f"{f['kind']}:{f['where']}" for f in bad][:40],

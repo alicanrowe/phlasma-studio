@@ -20,11 +20,17 @@ import glob, math, os, re
 import numpy as np
 
 G = 9.80665
-# Roark table 11.4 case 8 (rectangular plate, all edges fixed, uniform load): a/b -> (beta stress at long-edge centre, alpha deflection)
-_ROARK = [(1.0, 0.308, 0.0138), (1.2, 0.383, 0.0188), (1.4, 0.436, 0.0226), (1.6, 0.468, 0.0251), (1.8, 0.487, 0.0267), (2.0, 0.497, 0.0277), (99.0, 0.500, 0.0284)]
+PETG_E_MPA = 1500.0     # the one PETG modulus of the mold checks (printed, below the 2.0 to 2.1 GPa of datasheets: safe side for deflection)
+# THE plate table of every mold check: rectangular plate, all edges fixed, uniform load, nu 0.3. a/b -> (beta: stress at the long-edge centre, alpha: deflection).
+# Source: Roark's Formulas for Stress and Strain, 8th ed., Table 11.4 case 8a. The book was not open when this was written; the values are re-derived
+# by a finite-difference solution of the clamped plate in tests/test_mold_gates.py (agreement within 0.5 %).
+_ROARK = [(1.0, 0.3078, 0.0138), (1.2, 0.3834, 0.0188), (1.4, 0.4356, 0.0226), (1.6, 0.4680, 0.0251), (1.8, 0.4872, 0.0267), (2.0, 0.4974, 0.0277)]
+_ROARK_LONG = (0.5000, 0.0284)     # a/b over 2: the infinite strip, exact (q b^2 / 12, q b^4 / 384 D)
 
 
 def _roark(ratio):
+    if ratio > 2.0:
+        return _ROARK_LONG
     r = [x[0] for x in _ROARK]
     return float(np.interp(ratio, r, [x[1] for x in _ROARK])), float(np.interp(ratio, r, [x[2] for x in _ROARK]))
 
@@ -166,7 +172,7 @@ def _plate(t, b, a, p_mpa, E):
     return beta * p_mpa * b * b / (t * t), alpha * p_mpa * b ** 4 / (E * t ** 3)
 
 
-def panel_fix(t, b, a, p_kpa, E=1500.0, allow=10.0, sdef=1.9):
+def panel_fix(t, b, a, p_kpa, E=PETG_E_MPA, allow=10.0, sdef=1.9):
     """smallest change that meets BOTH limits for one panel: the skin thickness alone (stress ~ 1/t^2, deflection ~ 1/t^3,
     found by bisection on the same plate formula), or 0, 1, 2 ribs across the long side (each rib splits the long side, the
     plate keeps its edges fixed, skin unchanged). Returns {'t_needed_mm', 'ribs_needed'}; ribs_needed is None if 2 is not enough."""
@@ -192,7 +198,7 @@ def panel_fix(t, b, a, p_kpa, E=1500.0, allow=10.0, sdef=1.9):
 
 def check_panels(job, parts, log):
     pet = job.get("pet", {})
-    E = pet.get("E_MPa", 1500.0); allow = pet.get("allow_MPa", 10.0); sdef = job.get("max_deflection_mm", 1.9)
+    E = pet.get("E_MPa", PETG_E_MPA); allow = pet.get("allow_MPa", 10.0); sdef = job.get("max_deflection_mm", 1.9)
     rows = {}
     for name, m in parts.items():
         if not re.match(job.get("skin_parts", r"^K?[A-D]\d$"), name):
