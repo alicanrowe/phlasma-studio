@@ -1,0 +1,461 @@
+{
+ "garment/cap-ease-12pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=5.25/10.78 no_penetration=0.0/0.0 stretch=3.23/34.61",
+  "commit": "f2e0447"
+ },
+ "garment/cap-ease-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=2.88/5.17 no_penetration=0.0/0.0 stretch=2.5/11.79",
+  "commit": "f2e0447"
+ },
+ "garment/cap-rotated": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.69/7.67 no_penetration=0.0/0.0 stretch=2.83/12.72",
+  "commit": "f2e0447"
+ },
+ "garment/caught-falling": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.05/0.06 no_penetration=0.0/0.0 stretch=0.13/0.23",
+  "commit": "f2e0447"
+ },
+ "garment/cm-as-mm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.05/0.06 no_penetration=0.0/0.0 stretch=0.13/0.16",
+  "commit": "f2e0447"
+ },
+ "garment/collar-fall-for-stand": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.97/3.93 no_penetration=0.0/0.0 stretch=2.82/12.19",
+  "commit": "f2e0447"
+ },
+ "garment/collar-seam-open": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=4.3/25.35 no_penetration=0.0/0.0 stretch=2.57/13.24",
+  "commit": "f2e0447"
+ },
+ "garment/density-10x": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.77/2.98 no_penetration=0.0/0.0 stretch=0.79/6.57",
+  "commit": "f2e0447"
+ },
+ "garment/ease-5pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.89/4.18 no_penetration=0.0/0.0 stretch=1.22/13.44",
+  "commit": "f2e0447"
+ },
+ "garment/extra-patch": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.26/3.25 no_penetration=0.0/0.0 stretch=1.82/37.25",
+  "commit": "f2e0447"
+ },
+ "garment/face-through-arm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=1.04/1210.64",
+  "commit": "f2e0447"
+ },
+ "garment/floating": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/hem-100-long": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.83/3.83 no_penetration=0.0/0.0 stretch=0.87/12.02",
+  "commit": "f2e0447"
+ },
+ "garment/hem-folded-up": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=16.73/101.39",
+  "commit": "f2e0447"
+ },
+ "garment/lr-labels-swapped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/m-as-mm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.11/0.11 no_penetration=0.0/0.0 stretch=0.0/0.0",
+  "commit": "f2e0447"
+ },
+ "garment/missing-front": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.24/1.73 no_penetration=0.0/0.0 stretch=0.53/4.23",
+  "commit": "f2e0447"
+ },
+ "garment/missing-sleeve": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.05/4.34 no_penetration=0.0/0.0 stretch=2.18/9.23",
+  "commit": "f2e0447"
+ },
+ "garment/no-collar": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.23/4.41 no_penetration=0.0/0.0 stretch=2.56/9.12",
+  "commit": "f2e0447"
+ },
+ "garment/no-seams": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.0/0.0 no_penetration=0.0/0.0 stretch=16.48/97.93",
+  "commit": "f2e0447"
+ },
+ "garment/notch-offset": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.18/4.08 no_penetration=0.0/0.0 stretch=1.09/10.5",
+  "commit": "f2e0447"
+ },
+ "garment/on-the-floor": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/one-nan": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=nan/nan",
+  "commit": "f2e0447"
+ },
+ "garment/panel-mirrored": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=7.81/19.52 no_penetration=0.0/0.0 stretch=9.88/44.09",
+  "commit": "f2e0447"
+ },
+ "garment/restate-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/shape-crumpled": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "r95=1.3965294779604636 edges=1680",
+  "commit": "f2e0447"
+ },
+ "garment/shape-face-soup": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "r95=inf edges=0",
+  "commit": "f2e0447"
+ },
+ "garment/shape-loose-tiles": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "r95=inf edges=1152",
+  "commit": "f2e0447"
+ },
+ "garment/shape-smooth-tube-good": {
+  "area": "cad/shape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "r95=44.78720636509625 edges=1680",
+  "commit": "f2e0447"
+ },
+ "garment/shape-sphere-good": {
+  "area": "cad/shape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "r95=71.45948364109735 edges=7680",
+  "commit": "f2e0447"
+ },
+ "garment/side-seam-forgotten": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.74/1.42 no_penetration=0.0/0.0 stretch=0.75/6.31",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-fell": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.21/0.51 no_penetration=0.0/0.0 stretch=0.54/7.84",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.47/0.67 no_penetration=0.0/0.0 stretch=0.47/2.14",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-long-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.69/2.25 no_penetration=0.0/0.0 stretch=0.67/3.11",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-twisted": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=28.77/38.84 no_penetration=0.0/0.0 stretch=17.06/77.61",
+  "commit": "f2e0447"
+ },
+ "garment/sleeve-80-short": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.42/3.68 no_penetration=0.0/0.0 stretch=2.5/8.67",
+  "commit": "f2e0447"
+ },
+ "garment/sleeve-upside-down": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=19.46/35.15 no_penetration=0.181/2.98 stretch=9.91/138.91",
+  "commit": "f2e0447"
+ },
+ "garment/sleeves-swapped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,no_penetration,stretch seams_closed=98.42/251.14 no_penetration=1.005/18.66 stretch=25.82/424.09",
+  "commit": "f2e0447"
+ },
+ "garment/spike": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=1.09/260.06",
+  "commit": "f2e0447"
+ },
+ "garment/stabbed-body": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.366/113.04 stretch=2.73/280.76",
+  "commit": "f2e0447"
+ },
+ "garment/stopped-moving": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.48/5.24 no_penetration=0.0/0.0 stretch=1.11/9.03",
+  "commit": "f2e0447"
+ },
+ "garment/three-sizes-down": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.61/3.71 no_penetration=0.0/0.0 stretch=1.89/16.89",
+  "commit": "f2e0447"
+ },
+ "garment/three-sizes-up": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.37/1.86 no_penetration=0.0/0.0 stretch=0.63/6.0",
+  "commit": "f2e0447"
+ },
+ "garment/top-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.0/0.0 stretch=2.57/8.63",
+  "commit": "f2e0447"
+ },
+ "garment/torn-4pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.63/59.99 no_penetration=0.0/0.0 stretch=0.97/102.67",
+  "commit": "f2e0447"
+ },
+ "garment/two-left-sleeves": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=13.34/24.02 no_penetration=0.274/4.42 stretch=6.12/110.71",
+  "commit": "f2e0447"
+ },
+ "garment/underarm-twisted": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=12.76/26.75 no_penetration=0.0/0.0 stretch=8.01/160.24",
+  "commit": "f2e0447"
+ },
+ "garment/vest-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/vest-plus-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.37/1.86 no_penetration=0.0/0.0 stretch=0.63/6.0",
+  "commit": "f2e0447"
+ },
+ "garment/whole-mirrored": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/3.47 no_penetration=0.0/0.0 stretch=0.93/8.25",
+  "commit": "f2e0447"
+ },
+ "garment/zero-frames": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,no_penetration,stretch seams_closed=258.54/290.23 no_penetration=1.479/15.93 stretch=23.08/645.35",
+  "commit": "f2e0447"
+ }
+}
