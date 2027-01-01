@@ -1,6 +1,6 @@
 """Exports. Everything leaves in millimetres except the GLB (glTF: metres, Y up) and the laser DXF (model units,
 $INSUNITS set). STEP holds only exact parts (brep + plates); sculpted mesh parts go out as STL/GLB."""
-import json, os
+import json, os, re
 import numpy as np
 
 from .part import color_of
@@ -12,15 +12,68 @@ def _scaled_mesh(p, s):
     return m
 
 
+def safe(name):
+    """a part or model name as a file name ('rail 3/4' -> 'rail 3_4')"""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(name)).strip() or "part"
+
+
+def scaled(shape, s):
+    """the shape in mm: geometry AND position scaled about the origin. (build123d's scale() works about each object's own location, which
+    leaves every part of an inch model at its inch coordinates.)"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Pnt, gp_Trsf
+    from build123d import Shape
+    t = gp_Trsf()
+    t.SetScale(gp_Pnt(0, 0, 0), float(s))
+    out = BRepBuilderAPI_Transform(shape.wrapped, t, True).Shape()
+    return Shape.cast(out)
+
+
+def step_readback(model, path):
+    """read the STEP again and compare it with the model's own meshes (a second route from the same parts): number of solids, volume,
+    centre of volume and overall box. Parts STEP cannot hold are named in `left_out`."""
+    from build123d import CenterOf, import_step
+    exact = [p for p in model.parts if p.kind != "mesh"]
+    out = {"pass": True, "parts": len(exact)}
+    gone = [p.name for p in model.parts if p.kind == "mesh"]
+    if gone:
+        out["left_out"] = gone
+        out["not_checked"] = f"not in the STEP: {gone[:8]} ({'is a mesh' if len(gone) == 1 else 'are meshes'}; use the STL or GLB)"
+    if not exact:
+        return out
+    s = import_step(path)
+    sol = s.solids()
+    ms = [p.mesh() for p in exact]
+    want_n = sum(len(p.brep().solids()) for p in exact)
+    v = sum(x.volume for x in sol)
+    vm = [abs(float(m.volume)) * model.mm ** 3 for m in ms]
+    c = sum((np.array([*x.center(CenterOf.MASS)]) * x.volume for x in sol), np.zeros(3)) / max(v, 1e-12)
+    cm = sum((np.asarray(m.center_mass) * model.mm * w for m, w in zip(ms, vm)), np.zeros(3)) / max(sum(vm), 1e-12)
+    bb = s.bounding_box()
+    box = np.array([[*bb.min], [*bb.max]])
+    bm = np.array([np.min([m.bounds[0] for m in ms], 0), np.max([m.bounds[1] for m in ms], 0)]) * model.mm
+    tol = max(0.01 * float(np.linalg.norm(bm[1] - bm[0])), 0.01)         # the meshes are facets of the same solids, so they agree to well under 1 %
+    bad = []
+    if len(sol) != want_n:
+        bad.append(f"{len(sol)} solids in the file, {want_n} in the model")
+    if abs(v - sum(vm)) > 0.03 * sum(vm):
+        bad.append(f"volume {v:.3f} mm3 in the file, {sum(vm):.3f} in the model")
+    if np.linalg.norm(c - cm) > tol:
+        bad.append(f"centre of volume is {np.linalg.norm(c - cm):.3f} mm off")
+    if np.abs(box - bm).max() > tol:
+        bad.append(f"overall box is {np.abs(box - bm).max():.3f} mm off")
+    return {**out, "pass": not bad, **({"why": bad} if bad else {})}
+
+
 def step(model, path):
-    from build123d import Compound, export_step, scale
+    from build123d import Compound, export_step
     shapes = []
     for p in model.parts:
         b = p.brep()
         if b is None:
             continue
         if model.mm != 1.0:
-            b = scale(b, model.mm)
+            b = scaled(b, model.mm)
         b.label = p.name
         shapes.append(b)
     if not shapes:
@@ -35,7 +88,9 @@ def stl(model, folder):
     os.makedirs(folder, exist_ok=True)
     out = []
     for p in model.parts:
-        f = os.path.join(folder, f"{p.name}.stl")
+        f = os.path.join(folder, f"{safe(p.name)}.stl")
+        if f in out:
+            f = os.path.join(folder, f"{safe(p.name)}_{len(out)}.stl")      # 'a/b' and 'a_b' must not share a file
         _scaled_mesh(p, model.mm).export(f)
         out.append(f)
     return out
@@ -97,7 +152,7 @@ def laser_sheets(model, folder, kerf=0.0, gap=None, dogbone_d=None, suffix=""):
                 pts = list(pg.exterior.coords)
                 msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CUT_OUTER"})
                 svg.append(_svg_path(pts, S, sh["h"], "#FF0000"))
-        f = os.path.join(folder, f"{model.name}{suffix}_sheet{si + 1}.dxf")
+        f = os.path.join(folder, f"{safe(model.name)}{suffix}_sheet{si + 1}.dxf")
         doc.saveas(f)
         fs = f[:-4] + ".svg"
         W, H = sh["w"] * S, sh["h"] * S

@@ -1,0 +1,7 @@
+{
+ "geometry/laser-thin-tooth": "a narrow tooth held at one end and shorter than 1.6 sheet thicknesses is not told apart from the rounded tip of a corner (checks._narrow)",
+ "geometry/cnc-narrow-notch": "same rule: a notch open at the edge, narrower than the bit but shorter than 1.6 bit widths, is not told apart from a corner (checks._narrow)",
+ "geometry/rail-shoulder-gap": "joinery.check looks at tenon and mortise only, not at whether the rail's shoulder meets the post",
+ "geometry/fit-bell-mouth": "Mech.check_fits measures the radial gap at mid height of the overlap only",
+ "geometry/pocket-floor-thin": "Mech.check_walls measures a plate_cut part's 2D web only; the 3D wall its docstring promises is not measured for that process"
+}
