@@ -9,7 +9,7 @@ from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
 UV = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}
-TIP = 8.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact. MY CHOICE
+TIP = 12.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for a lip or an edge. MY CHOICE
 
 
 def g(x):
@@ -120,6 +120,18 @@ class Frame:
         pat, n = f.get("pat"), f.get("n")
         key = f"interfaces.{iid}"
         k = {"id": iid, "role": role, "kind": "bolt_pattern", "normal": normal, "at": at, **hole}
+        if f.get("depth") and pat and pat["k"] == "grid" and hole["hole"] == "plain":          # blind round pockets in a grid
+            for i, (x, y) in enumerate(grid(pat)):
+                self.add(id=f"{iid}{i + 1}", role="mate", kind="cavity", normal="+z", at=[x, y, None], d_mm=hole["d_mm"], depth_mm=f["depth"])
+                p.assume(f"interfaces.{iid}{i + 1}.at", [x, y], "the grid is centred on the part")
+                if f.get("held"):
+                    p.assume(f"interfaces.{iid}{i + 1}.d_mm", hole["d_mm"], f"what it holds is {g(f['held'])} mm across; 0.5 mm clearance, MY CHOICE")
+            if f.get("held"):
+                p.assume("context.held_mm", f["held"], "stated diameter of what the pockets hold")
+            if n != pat["nu"] * pat["nv"]:
+                p.unsupported.append(f"{n} holes in a {pat['nu']} x {pat['nv']} grid")
+            p.assume("context.grid", [pat["nu"], pat["nv"], pat["d"]], "rows, columns and pitch of the pocket grid")
+            return None
         if f.get("depth"):
             p.unsupported.append(f"threaded hole depth {g(f['depth'])} mm")
         if n is None:
@@ -352,8 +364,20 @@ def fixed_group(fr):
 
 
 # ================================================================ frames
+def split_boxes(p):
+    """`50 mm OD x 12 mm wide` is a diameter and a width, not a rectangle"""
+    for b in p.find("box", op="eq"):
+        if b.names and {"od", "id", "diameter"} & set(b.names) and all(b.names):
+            b.used = True
+            for n, v in zip(b.names, b["v"]):
+                f = type(b)("dim" if n != "id" else "bore", **({"a": n, "of": None, "op": "eq", "v": v} if n != "id" else {"d": v, "what": "id", "own": True}))
+                f.at = set(b.at)
+                p.facts.append(f)
+
+
 def plate(fr, round_=False):
     p = fr.p
+    split_boxes(p)
     if p.find("nema"):
         stated_face(fr)
     X = Y = None
@@ -389,7 +413,9 @@ def plate(fr, round_=False):
         fr.set_size("x", X)
         fr.set_size("y", Y)
     else:
-        l, w = fr.dim("length", "height"), fr.dim("width")
+        l, w = fr.dim("length"), fr.dim("width")
+        if l is None and w and p.find("dim", a="thickness"):          # an upright plate: 200 tall, 100 wide, 5 thick
+            l = fr.dim("height")
         for a, f in (("x", l), ("y", w)):
             if f:
                 fr.set_size(a, f["v"], f.op)
@@ -397,7 +423,7 @@ def plate(fr, round_=False):
     if T:
         fr.set_size("z", T)
     else:
-        t = fr.dim("thickness", of=(None, "plate")) or fr.dim("height", "depth", "length" if round_ else "height")
+        t = fr.dim("thickness", of=(None, "plate")) or fr.dim("height", "depth", *(("length", "width") if round_ else ()))
         if t:
             fr.set_size("z", t["v"], t.op)
     fr.outer()
@@ -464,7 +490,7 @@ def plate(fr, round_=False):
             fr.load(f, on, {**BASIS, "away": (0, 0, 1), "into": (0, 0, -1), "axial": (0, 0, -1), "radial": (1, 0, 0), "horizontal": (1, 0, 0), "side": (1, 0, 0), "tension": (1, 0, 0), "compression": (-1, 0, 0)})
             if f.get("on") or f.get("tip"):
                 f["placed"] = True
-    if not fr.size.get("x") and not any(f["kind"] == "bolt_pattern" and f["layout"] != "single" for f in fr.ifs):
+    if not fr.size.get("x") and not any(f["kind"] == "bolt_pattern" and f["layout"] != "single" or f["kind"] == "cavity" and len(fr.ifs) > 3 for f in fr.ifs):
         p.ask("size", "How big is the plate (length x width x thickness)?")
     elif not fr.size.get("z") and p.frame in ("disc", "flange", "block", "plate") and not fr.loads:
         p.ask("thickness", "How thick is it?")
@@ -546,6 +572,7 @@ def flange(fr):
 
 def spacer(fr):
     p = fr.p
+    split_boxes(p)
     od = fr.dim("od", "diameter")
     bores = p.find("bore")
     idd = bores[0] if bores else None
@@ -799,7 +826,7 @@ def bracket(fr):
     second = next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
     main = both or next((h for h in hs if h is not second), None)
     ld = p.find("load")
-    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "length", "depth")
+    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "length", "depth", of=(None, "arm"))
     if arm and R is None:
         R = arm["v"]
     w = fr.dim("width", of=(None, "arm", "plate", "leg"))
@@ -1005,7 +1032,7 @@ def clevis(fr):
     fr.bore(b, "pin", "load" if p.find("load") else "mate", "+y", at, fit="clearance")
     gap = fr.dim("gap") or fr.dim("width", of=("gap",))
     if gap:
-        fr.stated("gap", gap, of="pin")
+        fr.stated("gap", gap)
     else:
         p.ask("gap", "How wide is the gap between the two ears?")
     for of, what in (("ear", "ear_thickness"), ("base", "base_thickness"), ("plate", "base_thickness"), (None, "ear_thickness")):
