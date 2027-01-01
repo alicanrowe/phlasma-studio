@@ -44,8 +44,12 @@ class Refused(Exception):
 
 def default_stages():
     """the other lanes' modules, imported on first use"""
-    from . import judge, parse, schema, synth
-    return {"parse": parse.parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge}
+    from . import judge, schema, synth
+
+    def parse(text):
+        from .parse import parse as f
+        return f(text)
+    return {"parse": parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge}
 
 
 def _judge_call(fn, spec, cand, params, level):
