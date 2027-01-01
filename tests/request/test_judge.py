@@ -319,6 +319,85 @@ def test_what_only_rests_cannot_be_pulled_up_or_pushed_aside():
     assert not bad(shelf([0, 0, -500]))
 
 
+# ---------------------------------------------------------------- rules of thumb against the person's own numbers
+def gear(**kw):
+    return cand([{"id": "g", "type": "gear", "at": [0, 0, 0], "axis": "+z", "module": 2, "teeth": 24, "face": 12}, {"id": "b", "type": "hole_at", "at": [0, 0, 12], "axis": "-z", "d": 10, "through": True}, *kw.get("more", ())])
+
+
+def test_gear_teeth_are_hobbed_not_milled():
+    assert not bad(J.judge(spec([]), gear()))
+    assert bad(J.judge(spec([], process="laser"), gear())) == {"make (narrowest web)"}  # the spline flanks are square to the sheet; 3.4 mm tooth tips in 12 mm plate are still too narrow
+    assert "24 gear teeth" in rows(J.judge(spec([]), gear()))["make (inside corners)"]["method"]
+    square = {**box("s", [-7, -7, 0], [14, 14, 12], "cut")}                              # a square broach through the same gear is still a cutter's problem, and the row says where
+    r = rows(J.judge(spec([]), gear(more=[square])))["make (inside corners)"]
+    assert not r["ok"] and "4 corners" in r["method"] and "at (" in r["method"]
+    hexa = {"id": "x", "type": "regular_prism", "n": 6, "across_flats": 14, "at": [0, 0, 0], "axis": "+z", "length": 12, "mode": "cut"}      # repeats at every fourth tooth, and is no tooth
+    assert "6 corners" in rows(J.judge(spec([]), gear(more=[hexa])))["make (inside corners)"]["method"]
+    assert Measured(FT.build(gear()["design"], {})["solid"]).tooth_roots([]) == (set(), 0)
+
+
+def test_a_through_hole_is_drilled_from_both_ends():
+    bar = lambda f: J.judge(spec([]), cand([box("b", [0, 0, 0], [25.4, 25.4, 101.6]), {"id": "h", "type": "hole_at", "at": [12.7, 12.7, 101.6], "axis": "-z", "d": 6.35, **f}]))
+    a, b = rows(bar({"through": True}))["make (hole depth)"], rows(bar({"depth": 90}))["make (hole depth)"]
+    assert a["ok"] and abs(a["value"] - 8) < 0.01 and not b["ok"] and abs(b["value"] - 90 / 6.35) < 0.01
+
+
+def corner_plate(force, size=True, t=8):
+    b = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M8", "hole": "clearance", "count": 4, "layout": "rect", "dx": 180, "dy": 180}
+    part = cand([box("p", [-100, -100, 0], [200, 200, t])] + [{"id": f"h{i}", "type": "hole_at", "at": [x, y, t], "axis": "-z", "d": 9, "through": True} for i, (x, y) in enumerate(((-90, -90), (90, -90), (-90, 90), (90, 90)))])
+    return J.judge(spec([b, pad("l", "load", "+z", [0, 0, t], 40, 40)], [{"on": "l", "force_n": [0, 0, -force]}], size_mm={"x": {"eq": 200}, "y": {"eq": 200}} if size else {}), part)
+
+
+def test_a_stated_edge_distance_warns_but_never_hides_physics():
+    a = corner_plate(490)
+    r = rows(a)["b: edge distance"]
+    assert r["ok"] and r["value"] < r["limit"] and "180 mm apart" in r["warning"] and r["warning"] in a["detail"]["warnings"] and not bad(a)
+    assert "b: edge distance" in bad(corner_plate(490, size=False))                     # the design chose the plate's size: no excuse
+    weak = bad(corner_plate(60000))
+    assert "strength (main)" in weak and "b: edge distance" in weak                     # a part that fails its physics keeps the rule too
+
+
+def test_stated_wall_warns_and_an_assumed_one_fails():
+    part = cand([box("p", [0, 0, 0], [60, 40, 0.5])])
+    s = dict(process="fdm", material="PLA", stated_dims=[{"what": "thickness", "value": 0.5}])
+    assert not bad(J.judge(spec([], **s), part)) and J.judge(spec([], **s), part)["detail"]["warnings"]
+    assert "minimum wall" in bad(J.judge(spec([], limits={"min_wall_mm": 1.0}, **s), part))      # a limit the person set is no rule of thumb
+
+
+def slow(s0, s1, tets=(3000, 7000), disp=0.01):
+    r, w = [J.row("mesh convergence (stress)", abs(s1 / s0 - 1), 0.1, "<=")], []
+    J._slow_peak(r, ({"c": {"von_mises_mpa": s0}}, {"tets": tets[0]}), ({"c": {"von_mises_mpa": s1}}, {"tets": tets[1]}), {"deflection": (disp, 0.05)}, 276.0, 2.0, ["c"], w)
+    return r[0]["ok"]
+
+
+def test_a_slow_peak_passes_only_with_room_for_all_that_can_come():
+    assert slow(50, 58)                                              # 58 (1 + .16 / .326) = 86 MPa, factor 3.2
+    assert not slow(100, 116)                                        # 276 / 116 = 2.4 passes now, 1.6 may be left
+    assert not slow(50, 58, disp=0.06) and not slow(50, 58, (7000, 7100)) and not slow(150, 60)
+
+
+def test_a_soft_shelf_on_two_rests_is_solved_not_called_sliding():
+    part = cand([box("b", [-600, -150, 0], [1200, 300, 3])])
+    ifs = [region(k, "fixed", "-z", [x - 10, -150, 0], [x + 10, 150, 0], restraint="supported") for k, x in (("a", -590), ("b", 590))] + [pad("m", "load", "+z", [0, 0, 3], 100, 100)]
+    r = J.judge(spec(ifs, [{"on": "m", "force_n": [0, 0, -784.5]}], limits={"max_deflection_mm": 2}), part)
+    d = rows(r)["deflection (main)"]
+    assert not d["ok"] and abs(d["value"] / (784.5 * 1160 ** 3 / (48 * E6 * 675)) - 1) < 0.08
+
+
+def test_cg_and_the_direct_solve_agree_and_a_stall_falls_back(monkeypatch):
+    part = cand([box("p", [0, -15, 0], [60, 30, 14])])
+    s = spec([pad("w", "fixed", "-x", [0, 0, 7], 30, 14), pad("t", "load", "+x", [60, 0, 7], 30, 14)], [{"on": "t", "force_n": [0, 0, -100]}], limits={"max_deflection_mm": 5})
+    got = {}
+    for k, v in (("direct", {}), ("cg", {"DIRECT_MAX": 10, "THIN": 2}), ("stalled", {"DIRECT_MAX": 10, "THIN": 2, "CG_MAX": 3})):
+        with monkeypatch.context() as m:
+            for a, b in v.items():
+                m.setattr(fem, a, b)
+            f = J.judge(s, part)["detail"]["fea"]
+            got[k] = (f["cases"]["main"]["deflection_mm"], f["meshes"][0]["solver"])
+    assert got["direct"][1] == "SuperLU" and "CG" in got["cg"][1] and got["stalled"][1] == "SuperLU, CG stalled"
+    assert all(abs(d / got["direct"][0] - 1) < 1e-5 for d, _ in got.values())
+
+
 def test_wall_push_against_mortar_contact():
     """An L bracket on a pin line through two holes side by side, pushed against a wall. cad/solid_contact.py (exact mortar contact, wall a 50 mm block of E 500 MPa, so 10 N/mm3; run 1 Jan 2027, 6 mm mesh):
     wall push 44.07 N, tip 0.1909 mm. The patches gave 43.1 N and 0.1931 mm: 2 % less push, 1 % more give"""

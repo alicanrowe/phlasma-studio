@@ -501,7 +501,9 @@ class Measured:
 
     def concave_edges(self):
         """sharp inside edges: [{"p": N x 3 points along it, "n1", "n2", "dir", "straight", "length"}]"""
-        out = []
+        if hasattr(self, "_concave"):
+            return self._concave
+        self._concave = out = []
         for e, f, g in self._edges2():
             m = e.position_at(0.5)
             n1, n2 = _v(f.normal_at(m)), _v(g.normal_at(m))
@@ -514,14 +516,14 @@ class Measured:
         return out
 
     def inside_corners(self):
-        """corners an end mill cannot cut square: [{"r", "depth", "at"}]. A sharp inside edge counts (r = 0) only when the view out of BOTH its faces is blocked, so the step at the
+        """corners an end mill cannot cut square: [{"r", "depth", "at", "dir"}]. A sharp inside edge counts (r = 0) only when the view out of BOTH its faces is blocked, so the step at the
         root of an L bracket, cut with the cutter's end and side, does not count and the upright corner of a pocket or a window does. Partial round inside corners count by the same view test."""
         out = []
         for c in self.concave_edges():
             m = c["p"][len(c["p"]) // 2] + 0.05 * (c["n1"] + c["n2"])
             d, _ = self.rays([m, m], [c["n1"], c["n2"]])
             if c["straight"] and np.isfinite(d).all():
-                out.append({"r": 0.0, "depth": c["length"], "at": m.tolist()})
+                out.append({"r": 0.0, "depth": c["length"], "at": m.tolist(), "dir": c["dir"]})
         for h in self.cyls:
             if h["kind"] == "hole" and 20 < h["arc_deg"] < 175:
                 m = h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2
@@ -530,8 +532,50 @@ class Measured:
                 p = m + h["mid"] * (h["d"] / 2 - 0.05)
                 d, _ = self.rays([p, p], [-h["mid"] * math.cos(math.pi / 2 - half) + s * t * math.sin(math.pi / 2 - half) for s in (1, -1)])
                 if np.isfinite(d).all():
-                    out.append({"r": h["d"] / 2, "depth": h["length"], "at": p.tolist()})
+                    out.append({"r": h["d"] / 2, "depth": h["length"], "at": p.tolist(), "dir": h["axis"]})
         return out
+
+    def tooth_roots(self, corners):
+        """which of `corners` are the tooth roots of an outside gear: (set of indices, number of teeth). Two curved flanks (neither flat nor round) to every tooth, all alike, evenly round one
+        axis, and a corner at the foot of the flanks that repeats round the gear. A star-shaped pocket, or a ring of pockets with flat or round walls, is none."""
+        out, teeth = set(), 0
+        flank = [f for f in self.faces if f.geom_type.name not in ("PLANE", "CYLINDER", "CONE", "SPHERE", "TORUS")]
+        if len(flank) < 12 or not corners:
+            return out, teeth
+        C, A = np.array([_v(f.center()) for f in flank]), np.array([f.area for f in flank])
+        N = np.array([_v(f.normal_at(f.center())) for f in flank])
+        for d in {tuple(np.round(_canon(c["dir"]), 6)) for c in corners}:
+            d = np.array(d)
+            u, v = basis(d)
+            ok = (np.abs(N @ d) < 1e-3) & (np.abs(A / np.median(A) - 1) < 0.01)
+            if ok.sum() < 12 or ok.sum() % 2:
+                continue
+            P, z = np.column_stack([C @ u, C @ v])[ok], int(ok.sum()) // 2
+            o = P.mean(0)
+            R = np.linalg.norm(P - o, axis=1)
+            turn = lambda X, t: np.asarray(X) @ np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]])
+            again = lambda q, X: np.mean([np.linalg.norm(X - turn(q, 2 * math.pi * k / z), axis=1).min() < 0.05 for k in range(z)])    # share of the teeth at which q repeats
+            outward = ((N @ np.column_stack([u, v]))[ok] * (P - o)).sum(1) > 0           # an outside gear's flanks look away from the axis, an inside spline's towards it
+            if np.ptp(R) > 0.02 or not outward.all() or again(P[0] - o, P - o) < 1:
+                continue
+            # every inside edge and round along d. Half the teeth are enough: where a flank meets its radial foot the kink is about the 14 degrees at which concave_edges starts to look
+            X = [e["p"][len(e["p"]) // 2] + 0.05 * (e["n1"] + e["n2"]) for e in self.concave_edges() if abs(e["dir"] @ d) > 1 - 1e-6]
+            X += [h["at"] + h["mid"] * (h["d"] / 2 - 0.05) for h in self.cyls if h["kind"] == "hole" and h["arc_deg"] < 175 and abs(h["axis"] @ d) > 1 - 1e-6]
+            X = np.array([[x @ u, x @ v] for x in X]).reshape(-1, 2) - o
+            for i, c in enumerate(corners):
+                q = np.array([np.array(c["at"]) @ u, np.array(c["at"]) @ v]) - o
+                if abs(c["dir"] @ d) > 1 - 1e-6 and R.min() * (1 - 3.2 / z) < np.linalg.norm(q) < R.min() and again(q, X) >= 0.5:      # a tooth's foot is 1.25 modules (2.5 R / z) below its middle; a bore's corners are farther in
+                    out.add(i)
+                    teeth = z
+        return out, teeth
+
+    def drill_depth(self, h):
+        """how deep a drill has to go for a round hole: half its length when both ends are open and a drill can come straight at either, else all of it"""
+        if h.get("ends") == ("open", "open"):
+            d, _ = self.rays([h["at"] + h["axis"] * (h["hi"] + 0.01), h["at"] + h["axis"] * (h["lo"] - 0.01)], [h["axis"], -h["axis"]])
+            if not np.isfinite(d).any():
+                return h["length"] / 2
+        return h["length"]
 
     def extent_hit(self, p, d):
         """distance from p along d to the last time the ray leaves the part (used for edge distances through other holes), and to the first surface"""

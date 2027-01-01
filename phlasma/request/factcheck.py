@@ -23,10 +23,13 @@ FTOL = 0.1                # mm. MY CHOICE: the judge's 0.05 plus 0.05 for a read
 ATOL = 0.5                # degrees, MY CHOICE
 WIDE = 0.03               # a wall counts for a `thickness` fact when its two faces are at least this share of the part's surface. MY CHOICE: a lip or a rib's end is not "the thickness"
 
-# major diameter and threads per inch (coarse, fine): en.wikipedia.org/wiki/Unified_Thread_Standard (read 1 Jan 2027); close and free clearance drills, inch: efunda.com/designstandards/screws/tapdrill.cfm (read)
-INCH = {"#2": (.086, (56, 64), .089, .096), "#4": (.112, (40, 48), .116, .1285), "#5": (.125, (40, 44), .1285, .136), "#6": (.138, (32, 40), .144, .1495), "#8": (.164, (32, 36), .1695, .177),
-        "#10": (.190, (24, 32), .196, .201), "#12": (.216, (24, 28), .221, .228), "1/4": (.25, (20, 28), .257, .266), "5/16": (.3125, (18, 24), .323, .332), "3/8": (.375, (16, 24), .386, .397),
-        "7/16": (.4375, (14, 20), .4531, .4687), "1/2": (.5, (13, 20), None, None), "5/8": (.625, (11, 18), None, None), "3/4": (.75, (10, 16), None, None), "1": (1.0, (8, 12), None, None)}
+# major diameter, threads per inch (coarse, fine): en.wikipedia.org/wiki/Unified_Thread_Standard (read 1 Jan 2027). Then the clearance hole from the tightest close fit to the widest loose fit, inch.
+# Upper end up to 1/4: ASME B18.2.8, largest hole of the loose class, omnicalculator.com/construction/clearance-hole (read; the standard itself was not); 1/4 agrees with eng-tips.com thread 523458 (extract).
+# Lower end: efunda.com/designstandards/screws/tapdrill.cfm (read), close drills, a little tighter than B18.2.8's close class (#10 .206, 1/4 .266).
+# Over 1/4 no inch table could be read: None takes the clearance of the nearest ISO 273 size, fine to coarse. MY CHOICE
+INCH = {"#2": (.086, (56, 64), .089, .126), "#4": (.112, (40, 48), .116, .156), "#5": (.125, (40, 44), .1285, .184), "#6": (.138, (32, 40), .144, .197), "#8": (.164, (32, 36), .1695, .225),
+        "#10": (.190, (24, 32), .196, .250), "#12": (.216, (24, 28), .221, None), "1/4": (.25, (20, 28), .257, .311), "5/16": (.3125, (18, 24), .323, None), "3/8": (.375, (16, 24), .386, None),
+        "7/16": (.4375, (14, 20), .4531, None), "1/2": (.5, (13, 20), None, None), "5/8": (.625, (11, 18), None, None), "3/4": (.75, (10, 16), None, None), "1": (1.0, (8, 12), None, None)}
 
 
 class Unmeasurable(Exception):
@@ -65,9 +68,10 @@ def screw_range(word, thread=False):
         if thread:
             n = [int(m[2])] if m[2] else tpi                     # pitch coarse or fine when none is named
             return min(D - 1.0825 / k for k in n) * 25.4, max(D - 0.85 / k for k in n) * 25.4, f"{m[1]} tapping drill"
-        if close is None:
-            return D * 25.4 + 0.2, D * 1.08 * 25.4, f"{m[1]} in clearance, MY CHOICE: 0.2 mm to 8 % over, no table row"
-        return close * 25.4, max(free, 1.08 * D) * 25.4, f"{m[1]} clearance, close fit to the free fit or 8 % over"
+        near = min(SCREWS, key=lambda k: abs(k - D * 25.4))
+        lo = close * 25.4 if close else D * 25.4 + SCREWS[near][0] - near
+        hi = free * 25.4 if free else D * 25.4 + SCREWS[near][2] - near
+        return lo, hi, f"{m[1]} clearance, close to loose fit, " + ("ASME B18.2.8" if free else f"the clearance ISO 273 gives M{near:g}")
     m = re.match(r"(\d+(?:\.\d+)?)(?:mm)?$", w)
     if m and not thread:                                         # "4 mm screws"
         return screw_range("M" + m[1])

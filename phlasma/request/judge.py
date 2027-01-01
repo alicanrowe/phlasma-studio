@@ -36,6 +36,13 @@ STRESS NEAR AN IDEALISED SUPPORT. The FEA number there depends on the idealisati
                         yields locally and sheds the peak. For brittle or repeatedly loaded parts it matters: give the corner a radius. `detail` counts these edges.
 The zone sizes are MY CHOICE. The strength row is factor = strength / highest node-averaged von Mises outside the zones, their borders included.
 
+ROWS THAT PASS AS WARNINGS (ok, margin 1, a "warning" text in the row and in detail["warnings"]; value and limit stay). Two kinds only, and never a row of physics:
+  a rule of thumb that the request's own numbers break whatever the design does, while every physics row passes   -> _soften, _edge_given
+  a stress peak still moving between the final meshes, when strength passes with room for all that could still come -> _slow_peak
+
+THE PEAK BESIDE A WASHER does not fall to nothing in a thick part. It follows the pull on that screw (moment / screw spacing), not the thickness: an 80 mm nylon finger on two M3 screws 10 mm apart reads
+19, 6.0, 3.2, 2.9, 2.5 MPa at 5, 10, 15, 20, 30 mm. Holding the part under the screw's head instead of at its contact face gives the same floor (2.5 MPa), so it is no artefact of the support.
+
 Measured against closed forms, 1 Jan 2027 (`python tests/request/test_judge.py` prints them again). Error of the judge, coarse / final:
   cantilever plate      tip deflection -1.4 / -1.1 %     bending stress -0.7 / +1.3 %     fixed-face row 0
   plate with a hole     peak stress +1.7 / -0.7 %        Kt 2.347
@@ -470,8 +477,66 @@ def _keepouts(M, spec):
 
 
 # ---------------------------------------------------------------- process rules
-def _rule(key, value, limit, op, unit, method, plain):
-    return dict(key=key, value=value, limit=limit, op=op, unit=unit, method=method, plain=plain)
+def _rule(key, value, limit, op, unit, method, plain, given=""):
+    """given: why the value follows from the request's own numbers alone, so that no design could do better; see _soften"""
+    return dict(key=key, value=value, limit=limit, op=op, unit=unit, method=method, plain=plain, given=given)
+
+
+def _xyz(p):
+    return "(" + ", ".join(f"{float(x):.1f}" for x in p) + ")"
+
+
+class _Given:
+    """the numbers the person gave: nothing the reader assumed, nothing the design chose"""
+
+    def __init__(self, spec):
+        self.spec, self.guess = spec, {str(a.get("key", "")) for a in spec.get("assumed") or []}
+        self.dims = [(str(d["what"]).lower(), float(d["value"])) for d in spec.get("stated_dims") or [] if d.get("op", "eq") == "eq"]
+        self.size = {k: float(c["eq"]) for k, c in (spec.get("size_mm") or {}).items() if c and c.get("eq") is not None and not any(g.startswith(f"size_mm.{k}") for g in self.guess)}
+        self.itf = {i["id"]: i for i in spec.get("interfaces") or []}
+
+    def of(self, iid, *keys):
+        """True when every one of these values of an interface is the person's own number"""
+        i = self.itf.get(iid) or {}
+        return all(isinstance(i.get(k), (int, float, list)) and i[k] is not None and f"interfaces.{iid}.{k}" not in self.guess for k in keys)
+
+    def spaced(self, iid):
+        """True when the distances between the holes of a pattern are all given"""
+        i = self.itf.get(iid) or {}
+        lay, n = i.get("layout"), int(i.get("count") or 1)
+        if self.of(iid, "points"):
+            return True
+        if i.get("bcd_mm") is not None or lay == "circle":
+            return self.of(iid, "bcd_mm")
+        return n == 1 or (self.of(iid, "dx", "dy") if lay == "rect" else self.of(iid, "dx") or self.of(iid, "dy"))
+
+    def bore(self, d):
+        return any(abs(v - d) < TOL for w, v in self.dims if "diam" in w or "hole" in w or "bore" in w or w in ("id", "d")) or any(self.of(i, "d_mm") and abs(x["d_mm"] - d) < TOL for i, x in self.itf.items())
+
+    def along(self, L, axis):
+        k = int(np.argmax(np.abs(axis)))
+        return abs(axis[k]) > 1 - 1e-6 and abs(self.size.get("xyz"[k], -1) - L) < TOL or any(abs(v - L) < TOL for w, v in self.dims if "thick" in w or "length" in w or "depth" in w or "height" in w)
+
+    def wall(self, t):
+        return any(abs(v - t) < TOL for v in self.size.values()) or any(abs(v - t) < TOL for w, v in self.dims if "thick" in w or "wall" in w)
+
+    def radius(self, r):
+        return any(abs(v - r) < TOL for w, v in self.dims if "rad" in w or "bend" in w or w.endswith("_r")) or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
+
+
+_PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "fixed face", "thread length")
+
+
+def _soften(rows, warn):
+    """A rule of thumb cannot fail what the person asked for. A failed rule row whose value follows from the request's own numbers alone ("given") becomes a warning: it passes with margin 1,
+    keeps its value and limit, and says so. Only when every row of physics in the same judgement passes, and physics rows themselves (strength, movement, bearing, tear-out) are never touched"""
+    sound = all(r["ok"] for r in rows if r["name"].startswith(("strength (", "deflection (")) or any(r["name"].endswith(k) for k in _PHYSICS))
+    for r in rows:
+        why = r.pop("given", "")
+        if why and not r["ok"] and r["source"] == "rule" and sound:
+            r["ok"], r["margin"], r["warning"] = True, 1.0, f"{r['name']}: {r['value']:g} {r['unit']} against the rule's {r['limit']:g}; {why}, so no design could meet the rule"
+            r["method"] = "WARNING, passed because the request's own sizes decide it: " + r["method"]
+            warn.append(r["warning"])
 
 
 BEND_T = {"6061_T6": (3.0, "MY CHOICE: 3 t for 6061-T6, between the 2 to 4 t of Aircraft Spruce's cold-bend chart (extract)"), "7075_T6": (6.0, "MY CHOICE: 7075-T6 is normally not bent cold"),
@@ -490,24 +555,33 @@ def _process(M, mat, process, spec, cand):
     """the rules of one process as a fixed set of keys, so that the rows keep their names whatever the shape"""
     t, where, nray = M._mw
     holes = M.holes()
-    dmin = min((h["d"] for h in holes), default=math.inf)
-    out = []
+    small = min(holes, key=lambda h: h["d"], default=None)
+    dmin = small["d"] if small else math.inf
+    G, out = _Given(spec), []
+    asked = f"the {dmin:g} mm hole was asked for" if small and G.bore(dmin) else ""
     if process == "cnc":
-        out.append(_rule("hole size", dmin, 1.0, ">=", "mm", f"smallest round hole; feasible from 1 mm, {HUBS}", "Can the holes be drilled?"))
-        deep = max((h["length"] / h["d"] for h in holes), default=0.0)
-        out.append(_rule("hole depth", deep, 10.0, "<=", "x d", f"deepest hole over its diameter; typical limit 10 d, {HUBS}", "Can a normal drill reach?"))
+        out.append(_rule("hole size", dmin, 1.0, ">=", "mm", f"smallest round hole; feasible from 1 mm, {HUBS}", "Can the holes be drilled?", asked))
+        deep = max(holes, key=lambda h: M.drill_depth(h) / h["d"], default=None)
+        both = deep is not None and M.drill_depth(deep) < deep["length"]
+        out.append(_rule("hole depth", M.drill_depth(deep) / deep["d"] if deep else 0.0, 10.0, "<=", "x d", f"deepest drilling over its diameter; typical limit 10 d, {HUBS}" + ("; open at both ends, so drilled half way from each" if both else ""),
+                         "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and G.along(deep["length"], deep["axis"]) else ""))
         ic = M.inside_corners()
-        worst = min((c["r"] / max(c["depth"] / 12.0, 0.5) for c in ic), default=10.0)
-        out.append(_rule("inside corners", worst, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
+        roots, teeth = M.tooth_roots(ic)
+        ic = [c for i, c in enumerate(ic) if i not in roots]
+        need = lambda c: max(c["depth"] / 12.0, 0.5)
+        tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
+        where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
+        hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
+        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
-        out.append(_rule("hole size", dmin, 2.0, ">=", "mm", "smallest round hole; ultimaker.com and Univ. Zurich FDM guides, 2 mm (extract)", "Will the holes print open?"))
+        out.append(_rule("hole size", dmin, 2.0, ">=", "mm", "smallest round hole; ultimaker.com and Univ. Zurich FDM guides, 2 mm (extract)", "Will the holes print open?", asked))
         pins = min((c["d"] for c in M.cyls if c["kind"] == "boss" and c["arc_deg"] > 350), default=math.inf)
         out.append(_rule("pin size", pins, 3.0, ">=", "mm", "thinnest round peg; Univ. Zurich FDM guide, 3 mm (extract)", "Will the pegs print?"))
     elif process == "laser":
         n, T, flat = _flatness(M)
         out.append(_rule("one flat profile", flat, 0.999, ">=", "", "share of the surface that is either the two sheet faces or a wall square to them (countersinks allowed as a second step)", "Can it be cut from one flat sheet?"))
-        out.append(_rule("hole size", dmin / T if T else 0.0, 0.5, ">=", "x t", SCS, "Are the holes big enough for the laser?"))
+        out.append(_rule("hole size", dmin / T if T else 0.0, 0.5, ">=", "x t", SCS, "Are the holes big enough for the laser?", asked if asked and G.wall(T) else ""))
         out.append(_rule("narrowest web", t / T if T else 0.0, 0.5, ">=", "x t", SCS, "Are the strips between cuts wide enough?"))
         if T:
             out.append(_rule("sheet thickness", T, 25.0 if mat["family"] == "metal" else 20.0, "<=", "mm", "MY CHOICE: thicker stock is not normally laser or router cut to size", "Is the sheet thin enough to cut?"))
@@ -525,7 +599,7 @@ def _process(M, mat, process, spec, cand):
         big = sum(p["area"] for p in M.planes) - edge
         out.append(_rule("one thickness", min(1.0, even / big) if big > 0 else 0.0, 0.98, ">=", "", f"share of the flat faces (sheet edges left out) that have the sheet's thickness, {T:.2f} mm, behind them", "Is it one thickness of sheet throughout?"))
         r = 0.0 if sharp else min((c["d"] / 2 for c in bends), default=math.inf)
-        out.append(_rule("bend radius", r / T if T else 0.0, K, ">=", "x t", f"smallest inside bend radius over thickness; {why}", "Will it bend without cracking?"))
+        out.append(_rule("bend radius", r / T if T else 0.0, K, ">=", "x t", f"smallest inside bend radius over thickness; {why}", "Will it bend without cracking?", f"the {r:g} mm bend and the {T:g} mm sheet were asked for" if not sharp and G.radius(r) and G.wall(T) else ""))
         gap = math.inf
         for h in holes:
             for b in bends:
@@ -545,7 +619,10 @@ def _flatness(M):
         lo, hi = lev[0], lev[-1]
         good = sum(q["area"] for q in M.planes if abs(q["n"] @ n) < 1e-6 or (abs(q["n"] @ n) > 1 - 1e-6 and min(abs(q["w"] * (q["n"] @ n) - lo), abs(q["w"] * (q["n"] @ n) - hi)) < 2e-3))
         good += sum(float(f.area) for c in M.cyls if abs(c["axis"] @ n) > 1 - 1e-6 for f in c["faces"])
-        good += sum(float(f.area) for f in M.faces if f.geom_type.name == "CONE")
+        for f in M.faces:                                    # cones are countersinks; any other curved wall (a gear's flank, a spline) has to stand square to the sheet all over
+            k = f.geom_type.name
+            if k == "CONE" or k not in ("PLANE", "CYLINDER") and max(abs(np.array([*f.normal_at(f.position_at(a, b))]) @ n) for a in (0.1, 0.5, 0.9) for b in (0.1, 0.5, 0.9)) < 2e-3:
+                good += float(f.area)
         if good / M.area > best[2] + 1e-9:
             best = (n, hi - lo, good / M.area)
     return best
@@ -559,8 +636,9 @@ def _make_rows(M, mat, spec, cand):
     for p in options:
         lim, src, why = _wall_limit(mat, p, spec)
         rows = [row("minimum wall", M._mw[0], lim, ">=", "mm", src, f"thinnest of the opposed flat faces and {M._mw[2]} rays; {why}", "", "Is every wall thick enough to make?")]
-        rows += [row(f"make ({r['key']})", r["value"], r["limit"], r["op"], r["unit"], "rule", f"{p}: {r['method']}", "", r["plain"]) for r in _process(M, mat, p, spec, cand)]
-        k = min(min(r["margin"], 1.0) for r in rows)
+        rows[0]["given"] = f"the {M._mw[0]:.3g} mm wall was asked for" if _Given(spec).wall(M._mw[0]) else ""
+        rows += [{**row(f"make ({r['key']})", r["value"], r["limit"], r["op"], r["unit"], "rule", f"{p}: {r['method']}", "", r["plain"]), "given": r["given"]} for r in _process(M, mat, p, spec, cand)]
+        k = min(1.0 if r["given"] else min(r["margin"], 1.0) for r in rows)
         if best is None or k > best[0] + 1e-9:
             best = (k, p, rows)
     return best[1], best[2]
@@ -992,7 +1070,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
             skip = "the geometry misses the request by too much"
         if skip is None:
             try:
-                rows += _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail)
+                rows += _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail, spec)
             except Exception as e:                      # a mesh or a region that fails is a failed design, with the reason
                 skip, worst = f"{type(e).__name__}: {str(e)[:160]}", min(worst, 1.0) * 0.5
         if skip:
@@ -1004,11 +1082,12 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         f = np.linalg.norm(L.get("force_n") or 0)
         if f and mass * 9.81e-3 > 0.05 * f:
             warn.append(f"the part's own weight, {mass * 9.81e-3:.2f} N, is more than 5 % of the {f:.3g} N load and is not in the strength rows")
+    _soften(rows, warn)
     detail["seconds"] = {"geometry": round(t1 - t0, 2), "fea": round(time.time() - t1, 2), "total": round(time.time() - t0, 2)}
     return {"rows": rows, "mass_g": round(mass, 4), "solid": M.solid if level == "final" else solid, "objectives": [mass], "detail": detail}
 
 
-def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail):
+def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail, spec):
     runs = []
     for target in MESH[level]:
         res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]) if runs else ()))
@@ -1020,7 +1099,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
     for c, r in res.items():
         s = r["von_mises_mpa"]
         rows.append(row(f"strength ({c})", mat["sy"] / max(s, 1e-9), sf, ">=", "x", sf_src,
-                        f"FEA, {info['tets']} tets: highest von Mises {s:.2f} MPa outside the support zones against {mat['sy']:g} MPa; raw maximum with them {r['raw_max_mpa']:.2f} MPa", base, "Is it strong enough?"))
+                        f"FEA, {info['tets']} tets: highest von Mises {s:.2f} MPa outside the support zones at {_xyz(r['at'])} against {mat['sy']:g} MPa{_at_washer(W, found, r)}; raw maximum with them {r['raw_max_mpa']:.2f} MPa", base, "Is it strong enough?"))
         if lim.get("max_deflection_mm"):
             rows.append(row(f"deflection ({c})", r["deflection_mm"], lim["max_deflection_mm"], "<=", "mm", "stated", f"FEA: largest movement of any point, give at the supports included", base, "Is it stiff enough?"))
         if r["balance_error"] > 1e-3:
@@ -1028,20 +1107,78 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
     rows += _hand(M, W, found, mat, _joint_loads(W, found, fixed, cases, res), sf, sf_src, sec, cases, res)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
-            k, n = math.inf, W[iid]["n"]
+            k, why, n = math.inf, "", W[iid]["n"]
             u, v = basis(n)
             for h in found[iid]:
                 th = np.linspace(0, 2 * math.pi, 48, endpoint=False)
                 D = np.cos(th)[:, None] * u + np.sin(th)[:, None] * v
                 d, _ = M.rays(h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + D * (h["d"] / 2 + 0.02), D, tmin=1e-3)
-                k = min(k, (float(d.min()) + 0.02) / h["d"] + 0.5)
-            rows.append(row(f"{iid}: edge distance", k, EDGE_MIN, ">=", "x d", "rule", "hole centre to the nearest edge or hole wall over the hole diameter; EN 1993-1-8 table 3.3 minimum 1.2 d0", "a steel rule used for every material", "Are the holes far enough from the edges?"))
+                q = (float(d.min()) + 0.02) / h["d"] + 0.5
+                if q < k:
+                    k, why = q, _edge_given(M, _Given(spec), W[iid], found[iid], h, D[int(d.argmin())], float(d.min()) + 0.02 + h["d"] / 2)
+            rows.append({**row(f"{iid}: edge distance", k, EDGE_MIN, ">=", "x d", "rule", "hole centre to the nearest edge or hole wall over the hole diameter; EN 1993-1-8 table 3.3 minimum 1.2 d0", "a steel rule used for every material", "Are the holes far enough from the edges?"), "given": why})
     if level == "final":
-        a, b = runs
+        (a, b), conv = runs, {}
         for what, k, tol in (("stress", "von_mises_mpa", CONV_STRESS), ("deflection", "deflection_mm", CONV_DISP)):
             ch = max(abs(b[0][c][k] / max(a[0][c][k], 1e-12) - 1) for c in cases)
+            conv[what] = (ch, tol)
             rows.append(row(f"mesh convergence ({what})", ch, tol, "<=", "", "rule", f"largest change from {a[1]['tets']} to {b[1]['tets']} tets; limit MY CHOICE", "", "Does the answer hold on a finer mesh?"))
+        _slow_peak(rows, a, b, conv, mat["sy"], sf, cases, detail["warnings"])
     return rows
+
+
+def _at_washer(W, found, r):
+    """a peak on a washer's rim comes from the pull on that screw, and a thicker part hardly lowers it: say so"""
+    for (iid, i), F, _, _ in r["reactions"]:
+        if iid in W and i != WALL and W[iid]["kind"] == "bolt_pattern":
+            h, n = found[iid][i], W[iid]["n"]
+            R, N = washer_d(W[iid], h["d"]) / 2, abs(float(F @ n))
+            if np.linalg.norm(np.cross(np.array(r["at"]) - h["at"], n)) < 1.25 * R and N > 0.3 * np.linalg.norm(F):
+                return f" (beside the washer of screw {i + 1} of {iid}, which carries {N:.0f} N along its axis; there the stress follows that force more than the thickness: set the screws farther apart or use more)"
+    return ""
+
+
+def _edge_given(M, G, w, holes, h, D, e):
+    """why the distance e from hole h to the edge in direction D follows from the request's own numbers, or "". An edge of the overall size counts when even a centred pattern in a
+    part of that size, with the smallest hole the screw passes, would break the rule; a neighbour of the same pattern when the spacing is given"""
+    if not G.spaced(w["id"]):
+        return ""
+    lo = _hole_range(w)[0]
+    k = int(np.argmax(np.abs(D)))
+    p = h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2
+    c = [float(x["at"][k]) for x in holes]
+    best = (G.size.get("xyz"[k], math.inf) - (max(c) - min(c))) / 2
+    if abs(D[k]) > 1 - 1e-6 and min(abs(p[k] + D[k] * e - M.bbox[i][k]) for i in (0, 1)) < TOL and best / lo < EDGE_MIN:
+        return f"{G.size['xyz'[k]]:g} mm overall with holes {max(c) - min(c):g} mm apart leaves {best:.3g} mm"
+    for o in holes:
+        a = o["at"] - h["at"]
+        a = a - h["axis"] * (a @ h["axis"])
+        L = float(np.linalg.norm(a))
+        if o is not h and a @ D > 0.98 * L and abs(L - o["d"] / 2 - e) < 0.05 * L and (L - lo / 2) / lo < EDGE_MIN:
+            return f"the holes were asked for {L:.3g} mm apart"
+    return ""
+
+
+def _slow_peak(rows, a, b, conv, sy, sf, cases, warn):
+    """A stress peak that has not settled does not block a part that has room for it. Needed: the strength rows pass on BOTH meshes, the movement (the whole field) has settled, and every case still
+    passes with the finer mesh's peak raised by change / (r - 1), r = the ratio of the element sizes. That is Richardson's estimate of everything still to come when the error falls only in
+    proportion to the element size. The peak's error falls faster than that wherever the stress is finite, because the elements are quadratic, so the raised figure is above the true one; where it
+    is not finite (a sharp inside corner), the corner's own zone is left out of the row on every mesh. The row keeps its value and passes as a warning; the strength row itself is never changed"""
+    r = next((x for x in rows if x["name"] == "mesh convergence (stress)"), None)
+    if r is None or r["ok"] or conv["deflection"][0] > conv["deflection"][1]:
+        return
+    grow = (b[1]["tets"] / a[1]["tets"]) ** (1 / 3) - 1
+    if grow < 0.1:                                           # two meshes this alike say nothing about the rest
+        return
+    worst = math.inf
+    for c in cases:
+        s0, s1 = a[0][c]["von_mises_mpa"], b[0][c]["von_mises_mpa"]
+        worst = min(worst, sy / max(s0, 1e-9), sy / max(s1 * (1 + abs(s1 / max(s0, 1e-12) - 1) / grow), 1e-9))
+    if worst >= sf:
+        r["ok"], r["margin"] = True, 1.0
+        r["warning"] = f"the stress peak still moves {100 * r['value']:.0f} % between the meshes; raised by all that could still come (Richardson, first order) the strength factor is {worst:.2f}, and {sf:g} is needed"
+        r["method"] = f"WARNING, passed with room to spare: {r['warning']}. " + r["method"]
+        warn.append(r["warning"])
 
 
 def _advice(M, W, found, mat, cases, fixed, rows, warn):
