@@ -9,6 +9,8 @@ import json
 import math
 import os
 
+from . import generator_contract as GC
+
 
 def build(req):
     from build123d import Box, Cylinder, Pos, Rot, Align, Plane, Location, Wire, Line, ThreePointArc, make_face, extrude, Axis, Compound, chamfer
@@ -72,6 +74,10 @@ def flat_guide(job, out, log, **opts):
     """verb: {"blade_width_mm", "blade_thickness_mm", optional sector and slot parameters, "compare_stl": path (optional)} -> wedge and jaw STL, STEP, report"""
     import trimesh
     os.makedirs(out, exist_ok=True)
+    GC.check_requirements("flat_guide", {k: v for k, v in job.items() if not k.startswith("_")}, known=(
+        "blade_width_mm", "blade_thickness_mm", "body_length_mm", "compare_stl", "drum_axis_to_blade_back_mm", "inner_radius_mm", "jaw_room_mm", "jaw_width_mm", "min_wall_mm", "outer_radius_mm",
+        "plunger_bore_bottom_below_blade_mm", "plunger_bore_d_mm", "plunger_counterbore_d_mm", "plunger_counterbore_depth_mm", "plunger_u_mm", "projection_mm", "sector_half_angle_deg",
+        "slot_depth_clearance_mm", "slot_side_clearance_mm", "stone_plane_deg"))
     body, jaw = build(job)
     from build123d import export_step, export_stl
     export_step(body, os.path.join(out, "guide_wedge.step"))

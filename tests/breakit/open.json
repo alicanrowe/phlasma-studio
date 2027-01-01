@@ -1,5 +1,6 @@
 {
  "blind/good-fall-collar": "drape: the free edge of a turned-down collar ends up through the fronts and back (100 edges on a 20 mm mesh). The check is right, the simulation is not: nothing keeps the collar outside the body pieces. Owner: garment sim",
+ "blind2/cross-drilled-oil-gallery": "good part, left rejected: step_edit cannot confirm a blind drilled hole once it breaks into the bore, and a drill that breaks into a cavity by accident is scrap. The op has no way to say the break-through is meant",
  "engineering/brittle-held-sideways": "solid_fea.py:313 von Mises against yield for a brittle material; the first principal stress is never judged (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/brittle-pulled-three-ways": "solid_fea.py:313 same: von Mises is zero under equal pull on three axes (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/coarse-mesh-hides-the-hole": "solid_fea.py:389 one mesh gives a pass with no discretisation error and no note that refine was not asked for (owner: 'Add contact, buckling and vibration simulation')",

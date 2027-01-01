@@ -318,6 +318,13 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
     from ..core.jobs import BadJob
     wf, hf, wt, ht = wh
     fxF, fxT = fxs
+    odd = sorted(set(g) - {"datums", "holes", "faces", "note"})
+    if odd:
+        raise BadJob(f"gdt: {odd} is not read; a block has datums, holes and faces")
+    for spec in [*g.get("holes", []), *g.get("faces", [])]:
+        for lab in [*spec.get("datums", []), *([spec["datum"]] if "datum" in spec else [])]:
+            if lab not in g.get("datums", {}):
+                raise BadJob(f"gdt: a callout refers to datum {lab!r}, which the drawing does not define (it has {sorted(g.get('datums', {}))})")
     placed = {}
     for lab, face in g.get("datums", {}).items():
         view, kind, hi = _FACE[face]

@@ -1122,6 +1122,15 @@ def build(job, params=None, fast=False):
         ok, err = False, "the history ends without a valid solid"
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"
+    grown = [i for i, h in enumerate(hist) if h["type"] == "extrude" and raw.get(h["id"], 0) > 0]
+    if ok and len(grown) > 1:
+        for i in grown:
+            fid = hist[i]["id"]
+            if any(raw.get(h["id"], 0) < 0 for h in hist[i + 1:]):
+                left = solid & made[fid]
+                if sum(s.volume for s in (left.solids() if left else [])) <= 1e-6 * made[fid].volume:
+                    ok, err = False, f"feature {fid}: nothing of it is left in the finished part, a later cut took all of it"
+                    break
     if ok and uneven:
         ok, err = False, f"FeatureError: {uneven[0]}"
     return {"solid": solid, "history": hist, "params": P, "threads": [{"id": k, **v, "count": len(v["at"])} for k, v in threads.items()], "ok": ok, "error": err}
