@@ -651,7 +651,7 @@ class Cloth:
 
     def _signed(self, x, n):
         d = wp.zeros(n, dtype=float, device=self.dev)
-        wp.launch(k_depth, n, [x, self.mesh.id, d], device=self.dev)
+        wp.launch(k_depth, n, [x, self.mesh.id, self.body_solid, d], device=self.dev)
         return d.numpy()
 
     def depth(self, P):
@@ -708,11 +708,16 @@ def _greedy_colour(C, n):
 
 
 @wp.kernel
-def k_depth(x: wp.array(dtype=wp.vec3), mesh: wp.uint64, out: wp.array(dtype=float)):
+def k_depth(x: wp.array(dtype=wp.vec3), mesh: wp.uint64, solid: int, out: wp.array(dtype=float)):
+    """Signed distance to the body, negative inside. solid: a point that reads as inside is confirmed by casting rays, as
+    in near_body. Both tests must say inside: rays alone called 9 of 85,000 coat points that rest 4 mm OUTSIDE the body inside."""
     i = wp.tid()
     q = wp.mesh_query_point_sign_normal(mesh, x[i], 0.5)
     if q.result:
-        cp = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-        out[i] = wp.length(x[i] - cp) * q.sign
+        d = wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))
+        side = q.sign
+        if solid == 1 and side < 0.0 and d > 1.0e-4:
+            side = wp.mesh_query_point(mesh, x[i], d + 1.0e-3).sign
+        out[i] = d * side
     else:
         out[i] = 1.0

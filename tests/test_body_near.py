@@ -74,3 +74,5 @@ def test_point_between_two_limbs_is_left_alone():
     cl._split(sx.k_body_near, [cl.x, cl.xp, cl.w, cl.mesh.id, 0.004, 0.0, cl.hit, cl.noparts, cl.near_p, cl.near_r, cl.near_f, cl.near_uv,
                                cl.near_pad, cl.body_solid])
     assert np.array_equal(cl.positions(), P.astype(np.float32).astype(float))
+    assert not cl.depth(P).any()  # the penetration check agrees: the gap between two limbs is not inside the body
+    assert np.allclose(cl.depth(P - [0.065, 0, 0]), 0.015, atol=1e-4)  # 15 mm inside an arm still counts
