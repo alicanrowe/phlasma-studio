@@ -67,25 +67,27 @@ float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); 
 float ph_n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(ph_h(i), ph_h(i+vec2(1,0)), f.x), mix(ph_h(i+vec2(0,1)), ph_h(i+vec2(1,1)), f.x), f.y); }
 float ph_streak(vec2 p, float fine){ // long along x, hair-thin across y; each octave fades before it can alias
   float w = length(vec2(dFdx(p.y), dFdy(p.y))) * fine, s = 0.0;
-  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.16 * (1.0 - smoothstep(0.04, 0.16, w));
-  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.62 * (1.0 - smoothstep(0.018, 0.06, w));
+  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.06 * (1.0 - smoothstep(0.04, 0.16, w));
+  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.45 * (1.0 - smoothstep(0.018, 0.06, w));
   s += (ph_n(vec2(p.x * 2.2 + 31.0, p.y * 47.0 * fine)) - 0.5) * 0.80 * (1.0 - smoothstep(0.008, 0.026, w));
   return s; }`;
 
 /** the softboxes stand near the work, not at infinity: what a face reflects shifts from one end of it to the other, which is what gives flat metal its falloff */
 export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
-const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv );`);
+const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
-  plate: { mode: 1, flat: 0.27, side: 0.40, lay: 0.36, mark: 0.10 },     // brushed along the sheet, its edge cut by a waterjet
-  turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.15 },    // rings round the axis
-  ground: { mode: 2, flat: 0.20, side: 0.18, lay: 0.42, mark: 0.07 },
+  plate: { mode: 1, flat: 0.27, side: 0.42, lay: 0.36, mark: 0.085 },     // brushed along the sheet, its edge cut by a waterjet
+  turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
+  ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
   drawn: { mode: 3, flat: 0.24, side: 0.24, lay: 0.50, mark: 0.10 },     // wire and bar pulled through a die
   blackoxide: { mode: 2, flat: 0.40, side: 0.38, lay: 0.25, mark: 0.08, color: [0.055, 0.056, 0.060] },
-  zinc: { mode: 2, flat: 0.30, side: 0.28, lay: 0.15, mark: 0.10, color: [0.60, 0.61, 0.63] },
-  bronze: { mode: 2, flat: 0.28, side: 0.30, lay: 0.45, mark: 0.07, color: [0.74, 0.43, 0.165] },
+  zinc: { mode: 2, flat: 0.32, side: 0.30, lay: 0.10, mark: 0.03, color: [0.60, 0.61, 0.63] },
+  bronze: { mode: 2, flat: 0.27, side: 0.30, lay: 0.30, mark: 0.012, color: [0.62, 0.325, 0.12] },
   painted: { mode: 0, flat: 0.42, side: 0.42, lay: 0, mark: 0.05, metalness: 0, color: [0.018, 0.018, 0.019], coat: 0.35 },
+  cast: { mode: 4, flat: 0.44, side: 0.44, lay: 0, mark: 0.10, color: [0.52, 0.525, 0.535] },   // die cast: a fine skin with no direction
+  rubber: { mode: 4, flat: 0.80, side: 0.80, lay: 0, mark: 0.06, metalness: 0, color: [0.020, 0.020, 0.021] },
 };
 const BY_MATERIAL = { '8.8_steel': 'blackoxide', bronze: 'bronze', motor: 'painted', bearing_steel: 'polished', music_wire: 'drawn', nickel: 'polished', zinc: 'zinc', zinc_steel: 'zinc' };
 
@@ -95,10 +97,11 @@ export function finishOf(part, box, geos = []) {
   const e = [0, 1, 2].map((k) => box.max.getComponent(k) - box.min.getComponent(k)), c = [0, 1, 2].map((k) => (box.max.getComponent(k) + box.min.getComponent(k)) / 2), near = (a, b) => Math.abs(a - b) < 0.03 * Math.max(a, b);
   const order = [0, 1, 2].sort((a, b) => e[a] - e[b]), pair = near(e[0], e[1]) ? 2 : near(e[0], e[2]) ? 1 : near(e[1], e[2]) ? 0 : -1;
   const round = pair >= 0 && isRound(geos, pair, c, e);
-  const id = FINISH[part?.finish] ? part.finish : BY_MATERIAL[part?.material?.id] || (round ? 'turned' : 'plate');
-  const f = FINISH[id], axis = [0, 0, 0], grain = [0, 0, 0];
+  const id = part?.material?.id === 'music_wire' ? 'drawn' : FINISH[part?.finish] ? part.finish : BY_MATERIAL[part?.material?.id] || (round ? 'turned' : 'plate');
+  const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
+  if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
-  return { id, ...f, axis, grain, mid: c };
+  return { id, ...f, axis, grain, mid: c, size: Math.max(...e), cut: part?.cut ?? null };
 }
 
 /** a real surface: the run's own colour, metalness and roughness, and the marks the tool left in it */
@@ -112,13 +115,13 @@ export function surface(m, cloth = false, fin = null) {
   mat.roughness = fin.flat;
   const lay = fin.lay > 0;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) } };
   mat.userData.grain = u.uGrain;
-  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}`;
+  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
       .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
@@ -132,10 +135,12 @@ export function surface(m, cloth = false, fin = null) {
         #elif PH_MODE == 3
           phDir = normalize(cross(vec3(0.0, 0.0, 1.0), oN) + 1e-4); sp = q.xz; fine = 0.0;
         #else
-          phDir = vec3(1.0, 0.0, 0.0); sp = q.xy; fine = 0.0;
+          phDir = vec3(1.0, 0.0, 0.0); sp = abs(oN.z) > 0.6 ? q.xy : abs(oN.x) > 0.6 ? q.yz : q.xz; fine = 0.0;
         #endif
         #if PH_MODE == 1
-          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 ? 0.22 : 0.7), sp.y), fine);
+          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 ? 0.22 : 0.7), sp.y), fine) * (end > 0.5 ? 1.0 : 0.45);
+        #elif PH_MODE == 4
+          sp *= uGrain; float mark = (ph_n(sp * 9.0) + ph_n(sp * 19.0) - 1.0) * (1.0 - smoothstep(0.02, 0.09, length(fwidth(sp))));
         #else
           sp *= uGrain; float mark = fine > 0.0 ? ph_streak(vec2(sp.x / uGrain * 0.25, sp.y), fine) : 0.0;
         #endif
@@ -147,8 +152,11 @@ export function surface(m, cloth = false, fin = null) {
         // no cut face is perfectly flat: the marks tip it a little, and a slow wave lets reflections drift
         normal = normalize(normal + normalize(normalMatrix * cross(oN, phDir) + 1e-5) * mark * uRough.z * 0.22 + 0.012 * vec3(ph_n(sp * 0.05 + 3.1) - 0.5, ph_n(sp * 0.065 + 17.7) - 0.5, 0.0));`)
       // light from overhead is blocked where parts sit on one another, and so is what the metal reflects
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nfloat shut = mix(1.0, 0.16 + 0.84 * getShadowMask(), smoothstep(0.35, 0.8, vUp)); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3; // the lamps are for shadows; the softboxes make the shine');
-    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n` + sh.fragmentShader;
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
+ float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02); reflectedLight.indirectSpecular *= mix(1.0, 0.34, cutF); reflectedLight.directSpecular *= mix(1.0, 0.3, cutF);
+#endif
+float shut = mix(1.0, 0.16 + 0.84 * getShadowMask(), smoothstep(0.35, 0.8, vUp)); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3; // the lamps are for shadows; the softboxes make the shine`);
+    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
 }
@@ -171,12 +179,13 @@ export function stressSurface(top, yieldMpa) {
   mat.userData.u = u;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float _von_mises; attribute vec3 _disp; uniform float uLoad, uBend; varying float vS;')
-      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vS = _von_mises * uLoad;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vS; uniform float uSpan, uYield;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
+      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield;
       vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
       vec3 ramp(float t){ t = clamp(t, 0.0, 1.0) * ${(RAMP.length - 1).toFixed(1)}; ${RAMP.slice(0, -1).map((c, i) => `if (t < ${i + 1}.0) return lin(mix(${glsl(c)}, ${glsl(RAMP[i + 1])}, t - ${i}.0));`).join(' ')} return lin(${glsl(RAMP[RAMP.length - 1])}); }`)
-      .replace('#include <color_fragment>', `float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.62;`)
+      .replace('#include <color_fragment>', `vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
+        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.62;`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.85;');
   };
   return mat;
@@ -206,7 +215,7 @@ export class Floor {
       vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D t; uniform float k; uniform vec2 view; varying vec2 u; float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
         void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.6), 2.0) * 0.055 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
-          vec2 e = gl_FragCoord.xy / view; e = min(e, 1.0 - e); pool *= smoothstep(0.02, 0.22, min(e.x, e.y)); // nothing of the floor ever reaches the edge of the picture
+          vec2 e = gl_FragCoord.xy / view * 2.0 - 1.0; pool *= smoothstep(0.92, 0.35, length(e)); // round, and gone well before the edge of the picture: no frame ever shows
           float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * step(0.003, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
     this.plane = new Mesh(new PlaneGeometry(1, 1), this.mat); this.plane.renderOrder = -5;
     this.group.add(this.plane);

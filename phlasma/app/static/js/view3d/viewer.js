@@ -5,6 +5,7 @@ import {
 import { loadGLB } from './glb.js';
 import { creases } from './edges.js';
 import { Orbit } from './orbit.js';
+import { bentCopy, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
 import { EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, rampCSS, stressSurface, studioLight, surface } from './studio.js';
 
@@ -48,13 +49,13 @@ export class Viewer {
   paint() {
     if (!this.w || this.lost) return;
     const o = this.orbit, rot = o.az - AZ;
-    o.apply();
+    o.apply(); if (this.spin()) this.draw();
     if (this.size) { this.cam.near = Math.max(0.5, o.dist - this.size * 4); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
     this.scene.environmentRotation.set(0, 0, rot); EDGE_ROT.value = rot; this.floor.mat.uniforms.view.value.set(this.canvas.width, this.canvas.height);
     if (this.size) for (const l of this.lamps) { // the lamps follow the camera round, like a turntable
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
       l.position.copy(this.mid).addScaledVector(d, this.size * 3); l.target.position.copy(this.mid); l.target.updateMatrixWorld();
-      Object.assign(c, { left: -q, right: q, top: q, bottom: -q, near: this.size, far: this.size * 5 }); c.updateProjectionMatrix();
+      Object.assign(c, { left: -q, right: q, top: q, bottom: -q, near: this.size, far: this.size * 5 }); l.shadow.normalBias = this.size * 0.004; c.updateProjectionMatrix();
       this.r.shadowMap.needsUpdate = true;
     }
     if (this.dirtyShadow && this.size) { this.dirtyShadow = false; this.floor.bake(this.scene, [this.floor.group, this.extra, ...this.lines()]); }
@@ -88,28 +89,33 @@ export class Viewer {
   }
 
   /** the finished parts. Resolves false when a newer call overtook it. */
-  async showParts(parts, joints, url, { ghost = false } = {}) {
-    const n = ++this.seq;
-    const geos = await Promise.all(parts.map((p) => loadGLB(url(p.glb)).catch(() => null)));
+  async showParts(parts, joints, url, { ghost = false, section = parts.some((p) => p.section_glb) } = {}) {
+    const n = ++this.seq, cut = (p) => section && p.section_glb;
+    const geos = await Promise.all(parts.map((p) => loadGLB(url(cut(p) || p.glb)).catch(() => null)));
     const bends = await Promise.all((joints || []).map((j) => (j.blend ? loadGLB(url(j.blend.glb)).catch(() => null) : null)));
     if (n !== this.seq) return false;
     if (ghost) this.keepGhost(); else this.clearGhost();
-    this.clear(); this.spread = spread(parts, joints); this.kit = { at: url(''), parts: parts.filter((p) => TRIM.includes(p.material?.id)), url };
+    const held = { ...this.values }, same = this.last?.parts === parts; this.clear(); this.last = { parts, joints, url, section }; this.spread = spread(parts, joints); this.kit = { at: url(''), parts: parts.filter((p) => TRIM.includes(p.material?.id)), url };
     parts.forEach((p, i) => {
       if (!geos[i]) return;
       const pose = [...p.pose];
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
-      const form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = surface(form ? FORM : p.material, cloth, form || cloth ? null : finishOf(p, boxOf(geos[i]), geos[i])); if (p.material?.normal_map) this.weave(mat, p.material, url);
-      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : p.context ? { edges: 0.6 } : k >= 0 ? { edges: 0 } : {});
-      if (form) g.userData.body = true; else if (p.context && !p.shown) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
+      const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = surface(form ? FORM : p.material, cloth, form || cloth ? null : finishOf(cut(p) ? { ...p, cut: boxOf(geos[i]).min.y } : p, cut(p) && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (p.material?.normal_map) this.weave(mat, p.material, url);
+      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : see ? { edges: 0.6 } : k >= 0 ? { edges: 0 } : {});
+      if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
+      else if (see) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
       if (k >= 0) { g.children.forEach((x) => { if (x.isMesh) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.joints = joints || [];
-    for (const j of this.joints) this.values[j.id] = j.value;
+    for (const j of this.joints) this.values[j.id] = same && j.id in held ? held[j.id] : j.value;
+    this.turns = new Map();
     this.solid = true; this.move(); this.measure();
     return geos.some(Boolean);
   }
+  /** open or close the parts that can be cut open, without moving the camera or the joints */
+  get section() { return !!this.last?.section; }
+  async setSection(on) { const l = this.last; if (!l || !!on === l.section) return false; const ok = await this.showParts(l.parts, l.joints, l.url, { section: !!on }); this.framed = true; this.draw(); return ok; }
   /** the new shape while a number is being changed, over an outline of the last finished one. The camera stays. */
   preview(parts, { joints, url, ghost = true } = {}) { return this.showParts(parts, joints || this.joints, url, { ghost }); }
   keepGhost() {
@@ -164,7 +170,7 @@ export class Viewer {
 
   /** stress on one part, its unbent outline kept as a faint line, the parts round it see-through */
   async showStress(sim, url, pose, { parts = null } = {}) {
-    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !(p.context && !p.shown));
+    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !p.context);
     const [geos, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
     if (n !== this.seq) return false;
     if (!geos) return null;
@@ -175,7 +181,7 @@ export class Viewer {
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
       if (!g.getAttribute('_disp')) g.setAttribute('_disp', new BufferAttribute(new Float32Array(c * 3), 3));
     }
-    const grp = this.add(sim.part || 'part', geos, mat, pose, { edges: 0.8 });
+    const grp = this.add(sim.part || 'part', geos.map(smoothStress), mat, pose, { edges: 0.8 });
     grp.children.forEach((x) => { if (x.isMesh) { x.castShadow = false; x.receiveShadow = false; } });
     this.stress = mat.userData.u; this.move(); this.measure(); // framed on the part under load, not on what stands beside it
     near.forEach((p, i) => { if (!rest[i]) return; const g = this.add(p.id, rest[i], new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.035, depthWrite: false }), p.pose, { edges: 0.9 }); g.userData.context = true; g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.renderOrder = 3; x.userData.noShadow = true; }); });
@@ -196,10 +202,16 @@ export class Viewer {
   stressAt(x, y) {
     const g = this.stress && this.parts.get(this.sim.part || 'part'); if (!g) return null;
     const ray = (this._ray ||= new Raycaster()); ray.setFromCamera({ x: (x / this.w) * 2 - 1, y: 1 - (y / this.h) * 2 }, this.cam);
-    const hit = ray.intersectObjects(g.children.filter((m) => m.isMesh), false)[0]; if (!hit) return null;
-    const geo = hit.object.geometry, s = geo.getAttribute('_von_mises'), p = geo.getAttribute('position'), f = [hit.face.a, hit.face.b, hit.face.c], q = hit.object.worldToLocal(hit.point.clone());
-    const [A, B, C] = f.map((i) => new Vector3().fromBufferAttribute(p, i)), all = B.clone().sub(A).cross(C.clone().sub(A)).length() || 1, wa = B.clone().sub(q).cross(C.clone().sub(q)).length() / all, wb = C.clone().sub(q).cross(A.clone().sub(q)).length() / all;
-    return { mpa: (s.getX(f[0]) * wa + s.getX(f[1]) * wb + s.getX(f[2]) * Math.max(0, 1 - wa - wb)) * this.stress.uLoad.value, at: hit.point.toArray() };
+    const u = this.stress, k = u.uBend.value * u.uLoad.value; let hit = null, geo = null;
+    for (const m of g.children) if (m.isMesh) { const q = bentCopy(m.geometry, k); (this._pick ||= new Mesh(undefined, new MeshBasicMaterial())).geometry = q; this._pick.matrixWorld.copy(m.matrixWorld); const h = ray.intersectObject(this._pick, false)[0]; if (h && (!hit || h.distance < hit.distance)) { hit = h; geo = m.geometry; } } // the bent shape, as it is drawn
+    if (!hit) return null; const f = hit.face.a, p = this._pickAt(hit, g);
+    return { mpa: smoothAt(geo, f, p.w) * u.uLoad.value, at: p.at };
+  }
+  /** where a hit on the bent shape sits in its triangle, and the same place on the part as it was made */
+  _pickAt(hit, g) {
+    const geo = hit.object.geometry, P = geo.getAttribute('position'), S = geo.userData.from.getAttribute('position'), i = hit.face.a, V = (a, k) => new Vector3().fromBufferAttribute(a, i + k), A = V(P, 0), B = V(P, 1), C = V(P, 2), q = hit.point.clone().applyMatrix4(hit.object.matrixWorld.clone().invert()), all = B.clone().sub(A).cross(C.clone().sub(A)).length() || 1;
+    const a = B.clone().sub(q).cross(C.clone().sub(q)).length() / all, b = C.clone().sub(q).cross(A.clone().sub(q)).length() / all, c = Math.max(0, 1 - a - b), m = g.children.find((x) => x.isMesh);
+    return { w: [a, b, c], at: V(S, 0).multiplyScalar(a).add(V(S, 1).multiplyScalar(b)).add(V(S, 2).multiplyScalar(c)).applyMatrix4(m.matrixWorld).toArray() };
   }
   /** loads as arrows with a real length, holds as small rings. Labels hang on viewer.loads. */
   arrows(sim, pose) {
@@ -283,7 +295,7 @@ export class Viewer {
       const j = by.get(id), m = new Matrix4();
       if (j && depth < 20) {
         if (j.blend) return m;
-        const a = new Vector3(...j.axis).normalize(), d = this.valueOf_(j) - j.value;
+        const a = new Vector3(...j.axis).normalize(), d = (this.turns?.get(j.id)?.at ?? this.valueOf_(j)) - j.value;
         if (j.kind === 'prismatic') m.makeTranslation(a.x * d, a.y * d, a.z * d);
         else { const o = new Vector3(...j.origin); m.makeTranslation(o.x, o.y, o.z).multiply(new Matrix4().makeRotationAxis(a, (d * Math.PI) / 180)).multiply(new Matrix4().makeTranslation(-o.x, -o.y, -o.z)); }
         if (j.parent) m.premultiply(motion(j.parent, depth + 1));
@@ -291,6 +303,17 @@ export class Viewer {
       memo.set(id, m); return m;
     };
     for (const [id, g] of this.parts) { g.matrix.multiplyMatrices(motion(id), g.userData.base); g.matrixWorldNeedsUpdate = true; this.flex(g); }
+  }
+  /** a screw driven along its travel can turn fifty times a second, which a screen shows as flicker. Past 1.5 turns a second it is drawn turning at that speed, and it settles on its true angle when the travel stops. */
+  spin() {
+    const now = performance.now(), dt = Math.min(0.05, (now - (this.spun || now)) / 1000), most = 540 * dt; let busy = false, any = false; this.spun = now;
+    for (const j of this.joints) {
+      if (j.kind !== 'revolute' || !j.ratio_of || this.joints.find((x) => x.id === j.ratio_of.joint)?.kind !== 'prismatic') continue; any = true;
+      const to = this.valueOf_(j), t = this.turns.get(j.id) || { at: to, to }, went = to - t.to; let d = to - t.at;
+      if (Math.abs(d) <= Math.max(most, 1e-6)) t.at = to; else { d %= 360; if (!went && Math.abs(d) > 180) d -= 360 * Math.sign(d); const step = went ? Math.sign(went) * most : Math.sign(d) * Math.min(Math.abs(d), most); t.at = to - d + step; busy = true; }
+      t.to = to; this.turns.set(j.id, t);
+    }
+    if (any) this.move(); if (!busy) this.spun = 0; return busy;
   }
   valueOf_(j) { if (!j.ratio_of) return this.values[j.id] ?? j.value; const q = this.joints.find((x) => x.id === j.ratio_of.joint); return q ? j.value + (this.valueOf_(q) - q.value) * j.ratio_of.ratio : j.value; }
   /** a part that bends rather than moves: its solved shape at one end of the travel, blended towards the other */
