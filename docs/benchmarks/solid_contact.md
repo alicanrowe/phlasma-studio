@@ -3,7 +3,7 @@
 `phlasma.cad.solid_contact`: each body its own Netgen mesh of 10-node tetrahedra, joined by segment-to-segment mortar contact with a
 continuous piecewise-linear pressure on the slave face, solved by a primal-dual active set. No penalty stiffness. Small displacement,
 small sliding, frictionless or Coulomb. Numbers come from `tests/test_solid_contact.py` unless marked (not in the test); 1 Jan 2027,
-Python 3.13; the whole test file took 42 s on a 4-core machine shared with three other jobs (load 3-4).
+Python 3.13; the whole test file (23 tests) took 46-48 s on a 4-core machine shared with other jobs (load 3-4).
 
 ## Summary
 
@@ -104,11 +104,65 @@ So published results span 2798-3176 and ours lies between: a plausibility check,
 
 A block under 10 kN with mu 0.1, held only by contact, is solved at 980 N sideways and found unable to hold 1020 N (limit 1000 N).
 
+## 7. Rigid cylinder
+
+Hertz line contact, p0 = sqrt(E* F / (pi R)) [5], local size 0.25 mm.
+
+| case | peak against Hertz | half-width against Hertz |
+|---|---|---|
+| rigid r 50 on an elastic block, 17.5 kN/mm | -0.7 % | +0.8 % |
+| same, 35 kN/mm (not in the test) | -1.1 % | +1.4 % |
+| same, 4.4 kN/mm, size 0.125 (not in the test) | -0.4 % | +0.3 % |
+| elastic r 50 roller in a rigid r 100 bore, 35 kN/mm | +0.5 % | -0.8 % |
+
+The first three do not improve with refinement (sizes 0.25, 0.125, 0.06 tried); they shrink with a/R instead. A rigid cylinder pushes along its own tilted
+normal, which puts an outward shear on the block. Hertz ignores that shear, so I read this as a difference in the problem, not a mesh error.
+
+## 8. Against the 17 Dec 2026 version
+
+The older frictionless solver (same mortar idea, written independently) and this one were run on the same jobs, so on identical meshes (not in the test).
+Dofs 4 k to 20 k.
+
+| model | quantity | old | new | difference |
+|---|---|---|---|---|
+| NAFEMS roller, size 0.5 | peak pressure (MPa) | 3615.900 | 3615.913 | 3.6e-6 |
+| NAFEMS roller, size 0.25 | peak pressure (MPa) | 3594.116 | 3594.123 | 2.1e-6 |
+| same | largest nodal pressure difference, of the peak | | | 2.1e-6 |
+| same | closed nodes | 36 | 36 | same set size |
+| same | contact force (N) | 17533.878 | 17533.878 | below 1e-9 |
+| same | largest overlap (mm) | 3.018e-3 | 3.018e-3 | none at 4 digits |
+| same | peak von Mises, roller / block (MPa) | 2017.1705 / 2110.6169 | 2017.1705 / 2110.6169 | none at 8 digits |
+| patch test, pair found automatically | pressure error | 3.5e-9 | below 1e-9 | |
+| blocks pulled apart | largest gap (mm) | 3.761847e-4 | 3.761847e-4 | none at 7 digits |
+| blocks pushed together | peak pressure (MPa) | 3.881325 | 3.881325 | 1.6e-14 |
+
+(Peaks are over both faces of the slab; the test reads the z = 0 face, where the 0.25 case gives 3591.3 MPa, +0.17 % on Hertz, as the old report had.)
+The contact matrices of the two codes agree to 3e-15. The 2e-6 that remains is solver round-off: the old code leaves 6.6e-9 mm of mean gap on
+closed nodes of the 0.25 roller, this one 3e-15 mm. The two share the same formulation, so this checks the code, not the method. This roller
+model (faceted gap, 100 x 100 block) is not the one in section 2.
+
+All old test cases and limits are kept in `tests/test_solid_contact.py`. Two behaviours changed. The old verb solved one mesh; this one solves two and judges the
+change, so a job with a fixed `mesh` is refused. The old verb limited overlap to 0.1 % of the displacement, which its own roller case would have failed.
+
 ## What the check refuses
 
-Solved on two meshes, finer one judged. It fails on: no convergence, a body that slides or lifts off, force or complementarity error above 1e-6, pointwise
-overlap above 5 % of the gap change, fewer than 10 nodes carrying pressure on a partly closed face, mesh change above 5 %. The node count matters: with 2-3 mm
+Solved on two meshes, finer one judged. It fails on: no convergence, a body that slides or lifts off, force or complementarity error above 1e-6, too much pointwise
+overlap, fewer than 10 nodes carrying pressure on a partly closed face, mesh change above 5 %. The node count matters: with 2-3 mm
 elements on a 0.5 mm Hertz patch BOTH meshes missed the contact and agreed on zero pressure, and an earlier version passed that part.
+
+**Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
+d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
+shortest wave the mesh holds. (That formula is textbook; I did not look up a source.) The first rule alone gave nanometres for faces that already touch and
+rejected a sound part. Measured overlap, as a fraction of the peak pressure by this formula:
+
+| case | fraction | verdict |
+|---|---|---|
+| closed clamped faces | 0.01 | accepted |
+| NAFEMS roller, 1.0 / 0.25 mm | 0.09 / 0.04 | accepted |
+| Hertz balls, size 0.5 a to 0.12 a | 0.10-0.20 | accepted here; the coarse ones fail on node count or mesh change |
+| jaw in `examples/cad/solid_checks` | 0.16 | accepted (4.5e-6 mm against 7.1e-6) |
+| punch, edge size 1.0 / 0.25 mm | 0.83 / 0.06 | rejected / accepted |
+| contact missed by the mesh | no pressure, so no allowance | rejected |
 
 ## Known limits
 
@@ -116,6 +170,7 @@ elements on a 0.5 mm Hertz patch BOTH meshes missed the contact and agreed on ze
 - Straight-sided tets. Curved contact faces need `surface_a` / `surface_b`, which covers spheres and cylinders only.
 - Sharp punch edges have infinite pressure in theory: a pressure limit there fails the mesh-change row, which is the right answer.
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
+- With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
 - Friction has no published check where a body slips as a whole; only benchmark 1 is checked to better than 1 %.
 - The stiffness factorisation dominates: 66 k dofs per body took 33 s and about 1.3 GB. Above 200 k dofs per body it refuses.
 

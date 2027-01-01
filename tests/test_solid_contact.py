@@ -6,8 +6,13 @@ Published numbers, all read on 1 Jan 2027:
   Contact" page 4; Code_Aster's own small-strain results (VALE_CALC) in gitlab.com/codeaster/src astest/ssnp154b.comm and ssnp154d.comm.
 * NAFEMS R0094 benchmark 2, punch with rounded edge: Code_Aster V6.01.122 (SSNA122) pages 2-7, https://ericca.uqtr.ca/fr14.4/man_v/v6/v6.01.122.pdf
 * Two hemispheres: Code_Aster V6.04.104 (SSNV104) pages 2-5, https://ericca.uqtr.ca/fr13.6/man_v/v6/v6.04.104.pdf
-* Hertz closed forms (sphere): https://en.wikipedia.org/wiki/Contact_mechanics, "Contact between a sphere and a half-space"."""
+* Hertz closed forms: https://en.wikipedia.org/wiki/Contact_mechanics, "Contact between a sphere and a half-space" and "... two cylinders with
+  parallel axes" (p0 = sqrt(E* F / (pi L R))).
+
+The section "cases and bars of the 17 Dec 2026 version" keeps every case and every limit of the frictionless solver this module replaced, run
+through its own job vocabulary (`parts`, `slave`/`master`, `refine`)."""
 import json
+import math
 
 import numpy as np
 import pytest
@@ -268,6 +273,143 @@ def test_nafems_punch():
     assert abs(s2 / ref_s - 1) < 0.08 and abs(s2 / s1 - 1) < 0.03
 
 
+# ---------------------------------------------------------------- cases and bars of the 17 Dec 2026 version, in its vocabulary
+R1, FL, T1, H1 = 50.0, 35e3, 1.0, 0.25  # roller radius mm, line load N/mm, slab thickness mm, mesh size along the contact mm
+PLANE = [{"select": {"plane": "z", "at": 0.0}, "dofs": "z"}, {"select": {"plane": "z", "at": T1}, "dofs": "z"}, {"select": {"plane": "x", "at": 0.0}, "dofs": "x"}]
+
+
+def roller_part(**kw):
+    return {"name": "roller", "geometry": {"slab": {"circle": [0, R1, R1], "clip": [[0, 0], [R1, R1]], "thickness": T1}}, "maxh_mm": 5.0, "E_mpa": 210e3,
+            "nu": 0.3, "refine": [{"line": [[0, 0, 0], [12, 1.5, 0]], "h": H1}], "fixes": PLANE,
+            "loads": [{"select": {"plane": "y", "at": R1}, "force": [0, -FL / 2 * T1, 0]}], **kw}
+
+
+def block_part(**kw):
+    return {"name": "block", "geometry": {"slab": {"rect": [[0, -100], [100, 0]], "thickness": T1}}, "maxh_mm": 10.0, "E_mpa": 70e3, "nu": 0.3,
+            "refine": [{"line": [[0, 0, 0], [12, 0, 0]], "h": H1}], "fixes": PLANE + [{"select": {"plane": "y", "at": -100.0}, "dofs": "y"}], **kw}
+
+
+ON_ROLLER = {"box": [[0, -1, -1], [20, 5, 2]]}
+
+
+def line_profile(p):
+    x = p.S.mesh.p[:, p.nodes]
+    m = np.nonzero(x[2] < 1e-9)[0]
+    m = m[np.argsort(x[0, m])]
+    return x[0, m], p.nodal_p[m]
+
+
+def hertz_fit(x, p):
+    """p = p0 sqrt(1 - x^2 / a^2), least squares of p^2 against x^2: (p0, a)."""
+    m = p > 0
+    c = np.linalg.lstsq(np.c_[np.ones(m.sum()), x[m] ** 2], p[m] ** 2, rcond=None)[0]
+    return math.sqrt(c[0]), math.sqrt(-c[0] / c[1])
+
+
+def test_old_roller_bars():
+    cm, r = SC.solve_spec({"parts": [roller_part(), block_part()], "contacts": [
+        {"slave": {"part": "roller", "select": ON_ROLLER}, "master": {"part": "block", "select": {"plane": "y", "at": 0.0}}}]})
+    Es = 1 / (0.91 / 210e3 + 0.91 / 70e3)
+    b = math.sqrt(4 * FL * R1 / (math.pi * Es))
+    p0 = 2 * FL / (math.pi * b)
+    assert abs(b - 6.21) < 0.01 and abs(p0 - 3585) < 1  # the published targets
+    xs, ps = line_profile(cm.pairs[0])
+    assert abs(ps.max() / p0 - 1) < 0.01
+    p0_fit, b_fit = hertz_fit(xs, ps)
+    assert abs(p0_fit / p0 - 1) < 0.01 and abs(b_fit / b - 1) < 0.02
+    last = np.nonzero(ps > 0)[0].max()
+    assert xs[last] <= b <= xs[last + 1]
+    c, k = r["contacts"][0], r["kkt"]
+    assert c["max_penetration_mm"] < 0.02 * H1
+    assert k["converged"] and k["global_force_error_rel"] < 1e-6 and k["body_force_moment_error_rel"] < 1e-6 and k["out_of_balance_rel"] < 1e-6
+    assert r["bodies"]["roller"]["rigid_modes_held_by_contact"] == 1  # and no spring exists that could carry a part of the load
+    assert abs(c["force_on_slave_n"][1] - FL / 2 * T1) < 1e-6 * FL and ps.min() >= 0
+
+
+def old_blocks(upper_loads, upper_fixes=None):
+    roll = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xy"]
+    return [{"name": "lower", "geometry": {"box": [[0, 0, 0], [10, 10, 5]]}, "maxh_mm": 2.5, "E_mpa": 200e3, "nu": 0.3,
+             "fixes": [{"select": {"plane": "z", "at": 0.0}, "dofs": "z"}] + roll},
+            {"name": "upper", "geometry": {"box": [[0, 0, 5], [10, 10, 10]]}, "maxh_mm": 1.7, "E_mpa": 70e3, "nu": 0.33, "fixes": upper_fixes or roll,
+             "loads": upper_loads}]
+
+
+PRESS = [{"select": {"plane": "z", "at": 10.0}, "pressure": 10.0}]
+
+
+def test_old_patch_bars_with_auto_pairs():
+    cm, r = SC.solve_spec({"parts": old_blocks(PRESS), "contacts": "auto"})
+    c, k = r["contacts"][0], r["kkt"]
+    assert len(r["contacts"]) == 1 and c["slave_body"] == "upper" and c["master_body"] == "lower"  # the finer side is the slave
+    assert np.abs(cm.pairs[0].nodal_p / 10 - 1).max() < 0.01 and abs(c["normal_force_n"] - 1000) < 1e-3
+    assert c["max_penetration_mm"] < 1e-9 and k["global_force_error_rel"] < 1e-6 and k["body_force_moment_error_rel"] < 1e-6
+    assert np.allclose(r["fix_reaction_n"], [0, 0, 1000], atol=1e-3)
+
+
+def test_old_gap_opens_without_tension():
+    def run(f):
+        return SC.solve_spec({"parts": old_blocks([{"select": {"plane": "z", "at": 5.0}, "force": [0, 0, f]}], [{"select": {"plane": "z", "at": 10.0}}]),
+                              "contacts": [{"slave": {"part": "upper", "select": {"plane": "z", "at": 5.0}},
+                                            "master": {"part": "lower", "select": {"plane": "z", "at": 5.0}}}]})
+    cm, r = run(500.0)
+    p = cm.pairs[0]
+    assert np.all(p.nodal_p == 0) and r["contacts"][0]["closed_nodes"] == 0 and p.nodal_g.min() > 0 and r["kkt"]["global_force_error_rel"] < 1e-6
+    cm, r = run(-500.0)
+    p = cm.pairs[0]
+    assert p.nodal_p.min() >= 0 and p.nodal_p.max() > 0 and r["contacts"][0]["max_penetration_mm"] < 1e-6 and r["kkt"]["global_force_error_rel"] < 1e-6
+
+
+def test_old_job_writes_outputs(tmp_path):
+    res = SC.solid_contact({"parts": old_blocks(PRESS), "contacts": "auto"}, str(tmp_path), lambda *a, **k: None)
+    assert all(c["pass"] for c in res["checks"].values()), res["checks"]
+    assert abs(res["metrics"]["max_contact_pressure_mpa"] - 10) < 1e-5
+    f = np.load(res["outputs"]["contact_npz"])
+    assert np.abs(f["pair0_pressure"] - 10).max() < 1e-6 and f["pair0_xyz"].shape == (len(f["pair0_pressure"]), 3) and len(f["pair0_point_gap"]) > 0
+    for body in ("upper", "lower"):
+        u = np.load(res["outputs"][f"{body}_results_npz"])
+        assert u["displacement"].shape == u["points"].shape and np.abs(u["von_mises"] - 10).max() < 1e-6
+        if f"{body}_results_vtu" in res["outputs"]:  # written when meshio is installed
+            assert open(res["outputs"][f"{body}_results_vtu"], "rb").read(5) == b"<?xml" or open(res["outputs"][f"{body}_results_vtu"]).read(4) == "<VTK"
+
+
+def test_mixed_vocabulary_is_refused():
+    P, C = old_blocks(PRESS), [{"slave": {"part": "upper", "select": {"plane": "z", "at": 5.0}}, "master": {"part": "lower", "select": {"plane": "z", "at": 5.0}}}]
+    cases = {"keep 'bodies'": {"parts": P, "bodies": {}, "contacts": C}, "refine_factor": {"parts": P, "contacts": C, "refine": 1.5},
+             "refine_at": {"parts": [{**P[0], "refine": 1.0}, P[1]], "contacts": C}, "'select_a'": {"parts": P, "contacts": [{**C[0], "a": "upper"}]},
+             "same name": {"parts": [P[0], P[0]], "contacts": C}, "keep 'max_penetration_mm'": {"parts": P, "contacts": C, "penetration_tol_mm": 1, "max_penetration_mm": 1},
+             "list that contact by name": {"parts": P, "contacts": "auto", "auto_contact": {"must_stay_closed": 0.9}}, "found no facing": {
+                 "parts": [P[0], {**P[1], "loads": [], "geometry": {"box": [[0, 0, 15], [10, 10, 20]]}}], "contacts": "auto"},
+             "cannot be refined": {"parts": [{**P[0], "mesh": {"points": [], "tets": []}}, P[1]], "contacts": C}}
+    for text, spec in cases.items():
+        with pytest.raises(BadJob, match=text):
+            SC.contact_check(spec)
+
+
+# ---------------------------------------------------------------- rigid cylinder, outside and bore
+@pytest.mark.parametrize("bore", [False, True])
+def test_rigid_cylinder_line_contact(bore):
+    """a rigid r 50 cylinder on an elastic block, and an elastic r 50 roller in a rigid r 100 bore: Hertz p0 = sqrt(E* F / (pi R)), 1/R = 1/R1 - 1/R2.
+    The block case runs at half the NAFEMS line load: the rigid cylinder pushes along its own normal, which Hertz ignores, and the peak then
+    sits below Hertz by about 0.1 a/R at every mesh size (-1.1 % at 35 kN/mm, -0.4 % at 4.4; see the report)."""
+    F = FL if bore else FL / 2
+    if bore:
+        bodies, E, R = {"roller": roller_part()}, 210e3, 100.0
+        sel = lambda x, y, z: (np.abs(np.hypot(x, y - R1) - R1) < 1e-5) & (x < 20)  # noqa: E731  only the round face
+        rigid = {"cylinder": {"point": [0, 100, 5], "axis": [0, 0, 2], "radius": 100}, "inside": True}
+        extra = {"surface_a": {"cylinder": {"point": [0, R1, 0], "axis": [0, 0, 1], "radius": R1}}}
+    else:
+        push = {"fixes": PLANE, "loads": [{"select": {"plane": "y", "at": -100.0}, "force": [0, F / 2 * T1, 0]}]}  # held up against the cylinder
+        bodies, sel, E, R, extra = {"block": block_part(**push)}, {"plane": "y", "at": 0.0}, 70e3, R1, {}
+        rigid = {"cylinder": {"point": [0, R1, 0], "axis": [0, 0, 1], "radius": R1}}
+    cm, r = SC.solve_spec({"bodies": bodies, "contacts": [{"a": list(bodies)[0], "select_a": sel, "rigid": rigid, **extra}]})
+    good(r)
+    p0 = math.sqrt(E / 0.91 * F / (math.pi * R))
+    xs, ps = line_profile(cm.pairs[0])
+    p0_fit, a_fit = hertz_fit(xs, ps)
+    assert abs(ps.max() / p0 - 1) < 0.01 and abs(a_fit / (2 * F / (math.pi * p0)) - 1) < 0.02, (ps.max() / p0, p0_fit / p0, a_fit)
+    assert abs(r["rigid_surface_force_n"][1]) == pytest.approx(F / 2 * T1, rel=1e-9)
+
+
 # ---------------------------------------------------------------- the check: accept, reject, fail loudly
 def ball_on_block(tmp_path, **over):
     """rigid 40 mm ball pressed on a steel block with 2 kN (quarter model): Hertz p0 = 3602 MPa, peak von Mises about 0.62 p0."""
@@ -278,7 +420,7 @@ def ball_on_block(tmp_path, **over):
     con = {"name": "ball", "a": "block", "select_a": {"plane": "z", "at": 0.0}, "rigid": {"sphere": {"center": [0, 0, 20.0], "radius": 20.0},
                                                                                          "move_mm": [0, 0, -0.0133]}, "max_pressure_mpa": 4000}
     con.update({k: over.pop(k) for k in list(over) if k in ("max_pressure_mpa", "must_stay_closed")})
-    return {"name": "race", "bodies": {"block": {"geometry": "block.step", "maxh_mm": 4, "refine_at": [{"near": [0, 0, 0], "radius": 1.3 * a, "maxh_mm": 0.2 * a}],
+    return {"name": "race", "bodies": {"block": {"geometry": "block.step", "maxh_mm": 4, "refine_at": [{"near": [0, 0, 0], "radius": 1.2 * a, "maxh_mm": 0.22 * a}],
                                                  "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 3000, "fixes": [
         {"select": {"plane": "x", "at": 0.0}, "dofs": "x"}, {"select": {"plane": "y", "at": 0.0}, "dofs": "y"}, {"select": {"plane": "z", "at": -12.0}}]}},
         "contacts": [con], "min_factor_of_safety": 1.1, "refine_factor": 1.3, **over}
@@ -324,6 +466,19 @@ def test_clamped_face_opens_under_eccentric_load():
     assert ok["pass"], [r["text"] for r in ok["rows"]]
     row = next(r for r in bad["rows"] if r["unit"] == "fraction")
     assert not bad["pass"] and not row["pass"] and row["value"] < 0.9
+
+
+def test_default_overlap_limit_on_touching_faces():
+    """faces that touch from the start: the gap hardly changes, so 5 % of it is nanometres; the pressure-based floor must take over."""
+    from netgen.occ import Box, Glue, Pnt
+    s = two_blocks([{"select": {"box": [[3.75, 0, 18], [6.25, 10, 18]]}, "force": [0, 0, -5000.0]}], h=(2.5, 3.0))
+    s["bodies"]["top"]["geometry"] = Glue([block(10, 10, 10, 18), Box(Pnt(3.75, 0, 17), Pnt(6.25, 10, 18))])
+    cm, r = SC.solve_spec(s)
+    c = r["contacts"][0]
+    change = np.abs(cm.pairs[0].qg - cm.pairs[0].q_gap).max()
+    lim = SC._overlap_limit(cm.pairs[0], c["peak_pressure_mpa"])
+    assert 0.05 * change < c["max_penetration_mm"] < 0.1 * lim and lim < 1e-3
+    assert SC._overlap_limit(cm.pairs[0], 0.0) < 0.06 * change  # no pressure, no floor: a missed contact stays rejected (test_failure_paths)
 
 
 def test_failure_paths(ball_tmp, monkeypatch):
