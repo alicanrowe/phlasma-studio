@@ -87,6 +87,11 @@ def solid2d(p, P):
         g = Polygon(c)
     else:
         g = unary_union([_circ(*r) for r in c]).convex_hull
+    if p.get("clip"):          # (profile axis 0|1, side kept +1|-1, where): what lies beyond is cut away
+        i, sd, x = p["clip"]
+        x, m, M = ev(x, P), [-2e3, -2e3], [2e3, 2e3]
+        (m if sd > 0 else M)[i] = x
+        g = g.intersection(box(*m, *M))
     return p["ax"], g, lo, hi
 
 
@@ -126,6 +131,10 @@ def overlap(s, t, eps=1e-3):
     return min(s[3], t[3]) - max(s[2], t[2]) > eps and s[1].intersection(t[1]).area > eps * eps * 10
 
 
+def _reach_of(p, k):
+    return Part._reach(None, p, k)
+
+
 # ---------------------------------------------------------------- the part
 THICK = {"wall_thickness", "wall", "plate_thickness", "thickness", "material_thickness", "sheet_thickness", "leg_thickness", "base_thickness", "flange_thickness"}
 
@@ -134,7 +143,7 @@ class Part:
     def __init__(self, spec, family):
         self.spec, self.family = spec, family
         self.params, self.free, self.walls, self.assumed, self.ifs = {}, {}, [], [], {}
-        self.adds, self.cuts, self.blends, self.space = [], [], [], []
+        self.adds, self.cuts, self.blends, self.space, self.ghosts = [], [], [], [], []
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
@@ -209,9 +218,9 @@ class Part:
         u, v = UV[ax]
         return self._add({"id": id, "kind": "cyl", "ax": ax, "pts": [[c[u], c[v], d]], "w": list(w), "skip": skip})
 
-    def cut(self, feat, prism=None, of=None, web=True):
+    def cut(self, feat, prism=None, of=None, web=True, early=False):
         """a cut as its feature json, with the prism it clears for the check; web=False: may run into other cuts (access pockets, openings)"""
-        self.cuts.append({"feat": feat, "prism": prism, "of": of, "web": web})
+        self.cuts.insert(0 if early else len(self.cuts), {"feat": feat, "prism": prism, "of": of, "web": web})
 
     def keep_clear(self, name, prism, but=()):
         """space no material may enter; `but` names the solids it does not apply to"""
@@ -220,6 +229,12 @@ class Part:
     def fillet(self, a, b, r, optional=True):
         # made right after the solids so far: a rib added later lands on the fillet, and there are fewer edges to search
         self.blends.append({"after": len(self.adds), "type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
+
+    def skirt(self, name, front, up, k, lo, hi, r):
+        """the ring a root fillet of radius r covers on a plate whose free side is at `front` (growing along up): checked against screw heads, never built"""
+        u, v = UV[k]
+        w = [S(front, K(up, 0.05)), S(front, K(up, 0.3))]
+        self.ghosts.append({"id": name, "kind": "box", "ax": k, "pts": [[S(lo[0], N(r)), S(lo[1], N(r))], [S(hi[0], r), S(hi[1], r)]], "w": w if up > 0 else w[::-1]})
 
     # ---- interfaces
     def register(self, i, at, **filled):
@@ -247,14 +262,17 @@ class Part:
             if s[3] - s[2] < 0.2 or s[1].area < 0.04 or not s[1].is_valid:
                 return f"{p['id']} has no thickness left"
             A[p["id"]] = s
+        G = {g["id"]: solid2d(g, P) for g in self.ghosts}
         for o in self.space:
             s = solid2d(o["prism"], P)
-            for k, a in A.items():
+            for k, a in [*A.items(), *(G.items() if "screw head" in o["name"] else ())]:
                 if s and k not in o["but"] and overlap(a, s):
                     return f"{k} runs into {o['name']}"
         C = [(c, solid2d(c["prism"], P)) for c in self.cuts if c["prism"] is not None and c["web"]]
         for i, (c, s) in enumerate(C):
             for d, t in C[:i]:
+                if c["of"] == d["of"] and s[1].centroid.distance(t[1].centroid) < 1e-6:          # a screw hole and its own pocket
+                    continue
                 if overlap((s[0], s[1].buffer(self.tmin * 0.999, ARC), s[2], s[3]), t):
                     return f"the holes of {c['of']} and {d['of']} leave less than {self.tmin:g} mm between them" if c["of"] != d["of"] else f"the holes of {c['of']} are closer than {self.tmin:g} mm to each other"
         seen, todo = set(), list(A)[:1]
@@ -341,7 +359,6 @@ class Part:
                 new = S(mid, -v / 2), S(mid, v / 2)
             else:
                 new = (None, S(lo, v)) if mode == "hi" else (S(hi, -v), None)
-            self.let(f"need_{a}", S(MAX(*[r[1] for r in own]), N(MIN(*[r[0] for r in own]))))
             own_lo, own_hi = MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])
             for p in mine:
                 i = None if k == p["ax"] else UV[p["ax"]].index(k)
@@ -374,7 +391,10 @@ class Part:
         if p["kind"] in ("box", "poly"):
             c = [r[i] for r in p["pts"]]
             return MIN(*c), MAX(*c)
-        return MIN(*[S(r[i], K(-0.5, r[2])) for r in p["pts"]]), MAX(*[S(r[i], K(0.5, r[2])) for r in p["pts"]])
+        lo, hi = MIN(*[S(r[i], K(-0.5, r[2])) for r in p["pts"]]), MAX(*[S(r[i], K(0.5, r[2])) for r in p["pts"]])
+        if p.get("clip") and p["clip"][0] == i:
+            lo, hi = (MAX(lo, p["clip"][2]), hi) if p["clip"][1] > 0 else (lo, MIN(hi, p["clip"][2]))
+        return lo, hi
 
     def _stated_shape(self):
         for i, f in enumerate(self.spec.get("features") or []):
@@ -412,7 +432,20 @@ class Part:
             feats += [{"id": f"blend{i}", **{k: v for k, v in b.items() if k != "after"}} for i, b in enumerate(self.blends) if b["after"] == n]
             for p in self.adds[n:n + 1]:
                 feats.append({"id": p["id"], **_json(p), **({"allow_overlap": True} if feats else {}), **({"skip_if": p["skip"]} if p.get("skip") is not None else {})})
-        feats += [{"id": f"cut{i}", **c["feat"]} for i, c in enumerate(self.cuts)]
+                if p.get("clip"):
+                    i, sd, x = p["clip"]
+                    lo, hi = [-FAR] * 3, [2 * FAR] * 3
+                    a = UV[p["ax"]][i]
+                    lo[a], hi[a] = (S(x, -FAR), FAR) if sd > 0 else (x, FAR)
+                    feats.append({"id": p["id"] + "_clip", "type": "box", "mode": "cut", "min": lo, "size": hi})
+        feats += [{"id": f"cut{i}", **c["feat"]} for i, c in enumerate(self.cuts) if c["feat"]]
+        if getattr(self, "verify", False):          # material is milled away from a body, which the 2D check does not follow: build it
+            from ...cad.features import build
+            for e in (0, 0.5, 1):
+                P = {k: round(v["low"] + e * (v["high"] - v["low"])) if isinstance(v, dict) else v[0] + e * (v[1] - v[0]) for k, v in self.free.items()}
+                got = build({"params": self.params, "features": feats}, P, fast=True)
+                if not got["ok"]:
+                    raise No(f"what is left after the clearances are cut away is not one sound body ({got['error']})")
         return {"id": id, "family": self.family, "why": why, "design": {"params": self.params, "features": feats}, "free": self.free, "interfaces": self.ifs,
                 "walls": [w for w in self.walls if w in self.params], "flat": flat, "assumed": self.assumed}
 
@@ -461,6 +494,9 @@ class Face:
             self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":
             self.d = SH.hole_dia(i, p)[0]
+            if i.get("fit") == "clearance":          # MY CHOICE: 2 % of the diameter, between 0.2 and 1 mm, so a tube or shaft slides in
+                self.d = self.fill["bore_mm"] = _f(self.d + min(1.0, max(0.2, 0.02 * self.d)))
+                p.assume(f"{self.id}.bore_mm", self.d, f"clearance on the {i['d_mm']:g} mm shaft or pipe; MY CHOICE 2 %, 0.2 to 1 mm")
             self.need = self.d / 2 + max(3.0, 0.15 * self.d)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
             self.tneed = i.get("min_length_mm") or 0.0
             self.head = self.d if self.role != "free" else 0.0
@@ -535,7 +571,7 @@ class Face:
         x, y = S(self.f, K(self.s, a)), S(self.f, K(self.s, b))
         return [x, y] if self.s > 0 else [y, x]
 
-    def make(self, t, mate=True, others=(), head_len=None, depth=None):
+    def make(self, t, mate=True, others=(), head_len=None, depth=None, pocket=None):
         """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part"""
         p, i = self.p, self.i
         p.register(i, self.at(), **self.fill)
@@ -550,7 +586,13 @@ class Face:
                     f = {"type": "hole_at", "at": self._on(q, S(self.f, K(-self.s, t))), "axis": self._dir(self.s), "d": self.d, "depth": S(t, 1.0)}
                     f.update(getattr(self, "sunk", {}))
                 p.cut(f, pr, self.id)
-                if self.head and not self.blind:
+                if pocket is not None and self.head and not self.blind:          # the head goes down an open pocket, from the part's far side to its seat
+                    f["at"], w = self._on(q, S(self.f, K(-self.s, pocket))), self.out(N(pocket), N(t))
+                    f["depth"], f["cbore"] = S(pocket, 1.0), {"d": self.head, "depth": S(pocket, N(t))}
+                    if f.pop("csk", None):
+                        raise No(f"{self.id} is countersunk, and its seat lies at the bottom of a pocket")
+                    p.cut(None, {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.head]], "w": w}, self.id)
+                elif self.head and not self.blind:
                     L = head_len or DRIVER(self.d)
                     p.keep_clear(f"the {'screw head and driver' if self.kind == 'bolt_pattern' else 'shaft'} at {self.id}",
                                  {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.head]], "w": self.out(S(N(t), N(L)), N(t))})
@@ -573,7 +615,8 @@ class Face:
     def mate(self, others, but=()):
         """the part this face touches: everything beyond the face when all other interfaces lie on the near side, else the column over its footprint"""
         p, P = self.p, self.p.values()
-        far = all(self.s * (ev(o.coord(self.k), P) - ev(self.f, P)) <= 1e-6 for o in others if o is not self)
+        reach = lambda o: max(self.s * x for x in o.span(self.k, need=False)) if o.k != self.k else 0.0
+        far = all(self.s * (ev(o.coord(self.k), P) - ev(self.f, P)) + reach(o) <= 1e-6 for o in others if o is not self)
         if far:
             pts = [[-FAR, -FAR], [FAR, FAR]]
         else:
@@ -609,15 +652,19 @@ def family(name, variants):
             todo = variants(spec)
         except No as e:
             return [], str(e)
-        out, why = [], []
+        out, why, seen = [], {}, set()
         for id, text, build in todo:
             p = Part(spec, name)
             try:
                 flat = build(p)
-                out.append(p.finish(id, text, flat))
+                c = p.finish(id, text, flat)
+                key = json.dumps(c["design"], sort_keys=True)
+                if key not in seen:          # two variants can come out the same
+                    out.append(c)
+                seen.add(key)
             except No as e:
-                why.append(f"{id}: {e}")
-        return out, "; ".join(dict.fromkeys(why))
+                why.setdefault(str(e), []).append(id)
+        return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
         return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process")}, sort_keys=True))
@@ -656,3 +703,10 @@ def stated_feature(p, kind, name, ids, keep_if_null=False):
             continue
         p.used_feats.add(n)
     return got
+
+
+def through(p, f):
+    """a bore as one cut along its whole axis: whatever it holds passes the entire part"""
+    at = [0, 0, 0]
+    at[f.k], at[f.uv[0]], at[f.uv[1]] = S(f.f, -FAR), *f.c
+    p.cut({"type": "cylinder", "mode": "cut", "base": at, "axis": "+" + AX[f.k], "d": f.d, "length": 2 * FAR}, {"kind": "cyl", "ax": f.k, "pts": [[*f.c, f.d]], "w": [S(f.f, -FAR), S(f.f, FAR)]}, f.id)

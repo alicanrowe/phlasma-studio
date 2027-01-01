@@ -164,9 +164,6 @@ def _finish(P, feats, p, cid, why, t="t", flat=True, walls=("t",), box=None, ext
                 feats.append(F.cyl(f"{it['id']}_hub", *it["uv"], d_hub, 0.0, q, allow_overlap=True))
                 flat, top[it["id"]] = False, q
     at = {id(h): top[x["id"]] for h in st.holes for x in [h["it"]] + h["others"] if x["id"] in top}
-    bosses = {h_id: it for it in st.items if it["kind"] == "boss" for h_id in [id(h) for h in st.holes if abs(h["u"] - it["uv"][0]) + abs(h["v"] - it["uv"][1]) < 1e-3]}
-    if any(h["it"]["head_h"] for h in st.holes if id(h) in bosses):
-        raise No("a sunk screw head on the axis of a boss")
     feats += st.cuts(t, lambda h: at.get(id(h), t))
     u0, v0, W, H = box
     feats += S.keepout_cuts(ask, F, u0, v0, S.add(u0, W), S.add(v0, H), t, st.regions)
@@ -233,6 +230,9 @@ def _skeleton(P, feats, cid, web, corner):
     if min(need) - 2 * b_hi < 2 * rt + 2 or b_hi < b_lo - S.EPS:
         return None
     p = _base(P, cid)
+    for j, n in ((0, "W"), (1, "H")):           # the corner seats have to stay on the rim, so the outline stays at what the interfaces need
+        p.free.pop(n, None)
+        p.pin(n, need[j])
     p.range("rim", b_lo, b_hi)
     if web:
         t_hi = st.t_pin or P["t"][1]
@@ -271,10 +271,12 @@ def _skeleton(P, feats, cid, web, corner):
             lines[1].add(round(g["c"][0], 4))
     if not lines[0]:                              # nothing inside: one bar each way through the middle
         lines = {0: {round(cv, 4)}, 1: {round(cu, 4)}}
-    for c in sorted(lines[0])[:4]:
+    if len(lines[0]) + len(lines[1]) > 8:         # more ribs than pocket
+        return None
+    for c in sorted(lines[0]):
         feats.append(F.box(f"rib_{n}", S.sub(cu, "W / 2 - rim / 2"), S.sub(c, "rib / 2"), "W - rim", "rib", 0.0, "t", allow_overlap=True))
         n += 1
-    for c in sorted(lines[1])[:4]:
+    for c in sorted(lines[1]):
         feats.append(F.box(f"rib_{n}", S.sub(c, "rib / 2"), S.sub(cv, "H / 2 - rim / 2"), "rib", "H - rim", 0.0, "t", allow_overlap=True))
         n += 1
     why = "thin web stiffened by a rim and ribs through each interface: most bending stiffness per gram when the load is square to the plate" if web else \
