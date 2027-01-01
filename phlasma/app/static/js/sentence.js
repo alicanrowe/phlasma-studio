@@ -165,7 +165,7 @@ export class Sentence {
   position() {
     const r = this.boxes.get(this.peekAt)?.el.getBoundingClientRect();
     if (!r) return;
-    const w = this.help.offsetWidth, x = Math.max(12, Math.min(innerWidth - w - 12, r.left - 2));
+    const w = this.help.offsetWidth, edge = this.auto && innerWidth > 900 ? this.el.getBoundingClientRect().right - w - 28 : r.left - 2, x = Math.max(12, Math.min(innerWidth - w - 12, edge)); // on the work page it keeps to the edge, clear of the part
     const foot = this.auto ? Math.max(r.bottom, this.el.getBoundingClientRect().bottom - 4) : r.bottom, below = foot + 12 + this.help.offsetHeight < innerHeight; // under the whole sentence, never over it
     Object.assign(this.help.style, { left: `${x}px`, top: `${below ? foot + 12 : Math.max(8, r.top - this.help.offsetHeight - 10)}px` });
   }

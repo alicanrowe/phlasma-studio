@@ -149,7 +149,7 @@ export class Stage {
     });
     for (const q of rows) q.phase = Math.acos(1 - 2 * Math.min(1, Math.max(0, (q.j.value - q.j.min) / (q.j.max - q.j.min || 1)))); // start from where it stands, and come back to it
     const go = this.player((t) => { const a = Math.min(Math.PI * 2, t * 1.25); rows.forEach((q, n) => q.set(q.j.min + ((1 - Math.cos(a * (n + 1) + q.phase)) / 2) * (q.j.max - q.j.min))); return a < Math.PI * 2; });
-    this.ctl.replaceChildren(go, ...rows.slice(0, 3).map((r) => r.el));
+    this.ctl.replaceChildren(go, h('div', { class: 'slides' }, rows.slice(0, 3).map((r) => r.el)));
     if (!calm.matches) go.click();
   }
 

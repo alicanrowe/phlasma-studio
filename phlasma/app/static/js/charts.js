@@ -28,10 +28,11 @@ export function chart(sim, W, H) {
     const last = q.values.findLastIndex((v) => v != null && isFinite(v)); ends.push({ y: py(q.values[last]), x: px(X[last]), text: q.label, cls: `name s${n % 4}` });
   });
   if (sim.limit) { svg.append(s('path', { class: 'limit', d: `M${L} ${py(sim.limit.value)}H${W - R}` })); ends.push({ y: py(sim.limit.value), x: W - R, text: sim.limit.label, cls: 'name lim' }); }
-  ends.sort((a, b) => a.y - b.y).forEach((e, i, a) => { if (i && e.y - a[i - 1].y < 18) e.y = a[i - 1].y + 18; });
+  for (const e of ends) { e.lines = ['']; for (const w of regroup(e.text).replace(/(\d)x\b/g, '$1×').split(' ')) { if ((e.lines.at(-1) + w).length > Math.max(14, R / 7.4)) e.lines.push(''); e.lines[e.lines.length - 1] += `${w} `; } e.tall = 4 + e.lines.length * 15; }
+  ends.sort((a, b) => a.y - b.y).forEach((e, i, a) => { if (i) e.y = Math.max(e.y, a[i - 1].y + a[i - 1].tall); });
+  let low = H - B + 8; for (const e of [...ends].reverse()) { e.y = Math.min(e.y, low - (e.lines.length - 1) * 15); low = e.y - 19; } // pushed back up when they'd run past the axis
   for (const e of ends) {
-    const words = String(e.text).split(' '), lines = ['']; for (const w of words) { if ((lines.at(-1) + w).length > Math.max(14, R / 8)) lines.push(''); lines[lines.length - 1] += `${w} `; }
-    lines.forEach((l, k) => svg.append(t(W - R + 12, e.y + 4 + k * 15, l.trim(), e.cls)));
+    e.lines.forEach((l, k) => svg.append(t(W - R + 12, e.y + 4 + k * 15, l.trim(), e.cls)));
   }
   if (sim.point) {
     const { x, y, label } = sim.point, words = regroup(label?.replace(/(\d)x\b/g, '$1×') || withU(y, sim.y.unit)), w = words.length * 7.2, cx = px(x), cy = py(y);

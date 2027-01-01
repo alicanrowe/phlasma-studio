@@ -50,7 +50,7 @@ a{color:inherit;text-decoration:none}
 /* ---- the sentence */
 .sentence{padding:6px 28px 14px var(--edge)}
 .say-main{font:400 var(--say)/1.32 var(--display);letter-spacing:-.018em;color:#b4b4b4;text-wrap:balance;max-width:32em}
-.say-tail{font:400 calc(var(--say)*.6)/1.6 var(--display);letter-spacing:-.004em;color:var(--mid);margin-top:.35em;max-width:53em;text-wrap:pretty}
+.say-tail{font:400 calc(var(--say)*.6)/1.6 var(--display);letter-spacing:-.004em;color:var(--mid);margin-top:.35em;max-width:53em;text-wrap:balance}
 .say-note{color:var(--low);font-size:.9rem;margin-top:.45em;display:flex;gap:.2em 2em;align-items:center;flex-wrap:wrap}
 .say-note:empty{display:none}
 .dash-key{display:inline-block;vertical-align:.3em;margin-right:.7em;width:24px;border-bottom:2px dashed #8d8d8d}
@@ -139,6 +139,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .picker{display:flex;flex-wrap:wrap;gap:4px 20px}.picker button{color:var(--mid);font-size:.95rem;padding:3px 0}.picker button:hover,.picker button[aria-pressed=true]{color:#fff}.picker button[aria-pressed=true]{box-shadow:0 1px 0 #fff}
 .play{padding:6px 0;text-decoration:underline;text-decoration-color:#777;text-underline-offset:.25em;min-width:3em;white-space:nowrap}
 .slide{flex:0 1 430px;display:grid;grid-template-columns:auto minmax(200px,1fr) 4.8em;gap:14px;align-items:center;font-size:.95rem;color:var(--mid)}
+.slides{flex:1;display:flex;flex-wrap:wrap;gap:4px 30px;min-width:0}
 .slide output{color:#fff}
 .legend{width:clamp(220px,21vw,330px);font-size:.86rem;color:var(--mid)}
 .ramp{height:6px;position:relative;background:var(--ramp)}.ramp-at{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 2px #000}
