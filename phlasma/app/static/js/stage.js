@@ -6,6 +6,7 @@ import { num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './for
 import { partName } from './plain.js';
 import { Dims, crosses, over } from './view3d/dims.js';
 import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
+import { snap } from './thumbs.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
 const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts', drape: 'Drape', pattern: 'Pattern' };
@@ -31,7 +32,7 @@ export class Stage {
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onRest: () => { if (this.v.moved && this.mode === 'part' && (this.view || this.cmp) && !this.figure.hidden === false) this.frame(true, true); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onRest: () => { if (this.v.moved && this.mode === 'part' && (this.view || this.cmp) && !this.figure.hidden === false) this.frame(true, true); }, onFit: () => { if (this.mode === 'trial') this.v.fit([], viewFor(this.kind, this.v.ext), false); else if (this.view || this.cmp) this.frame(false); } });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
@@ -69,6 +70,7 @@ export class Stage {
     const first = view.parts?.length ? 'part' : of('drape').length ? 'drape' : list[0]?.id;
     if (!same || this.sliced === undefined) this.sliced = !!view.section?.on;
     await this.pick(same && list.some((t) => t.id === this.tab) ? this.tab : first, view.failure?.chart || null, !!same);
+    if (this.gl && view.created && Date.now() / 1000 - view.created - (view.seconds || 0) < 90) setTimeout(() => { if (this.view === view && this.tab === 'part' && !this.v.moved && !this.v.orbit.busy && !this.sketching) snap(view.id, () => this.v.toBlob({ w: 480, h: 360, pad: 0.08 })); }, 1800);
   }
 
   renderTabs() {
@@ -360,13 +362,13 @@ export class Stage {
   /** the frame the search is trying, drawn from the sizes it reports */
   trial(sizes) {
     if (!this.gl) return;
-    this.canvas.style.visibility = ''; this.mode = 'trial'; this.dims.hide(true);
+    this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = 'clamp'; this.dims.hide(true);
     const misty = this.misty; this.misty = false; if (misty) this.caption('', ''); const fresh = this.v.showFrame(sizes), view = viewFor('clamp', this.v.ext); this.v.floor.group.visible = true;
     if (fresh && !misty) { this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], view, false); } else if (!this.v.framed) this.v.fit([], view, true, { keep: true }); // each size it tries keeps its whole outline in the picture
   }
   /** the first seconds of a part nobody has made before: a faint shape of its kind, at once. near: an earlier one to borrow, when there is one */
   async wait(verb, inputs, near, still) {
-    if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
+    if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = verb; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
     if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
     if (!near) return; const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
     const ok = await this.v.showParts(w.parts, w.joints, (p) => api.file(w.id, p)); if (!ok) return; if (!still() || this.mode === 'part') return; put(); say(false);

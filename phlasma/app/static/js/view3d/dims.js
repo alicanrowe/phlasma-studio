@@ -44,7 +44,8 @@ export class Dims {
   /** how far labels would spill past the stage if each sat in its first place */
   spill(v) {
     const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12; this.size(); const all = v.outlines();
-    for (const it of this.items) { const g = this.line(it, v, all), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
+    for (const it of this.items) { const g = this.line(it, v, all), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
+      o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
     return o;
   }
 

@@ -92,6 +92,13 @@ Added when a view is read, so older runs have them too. The window prints these 
 
 Input: `hint` (one sentence on a shop word, when it needs one) and `zero_say` (what to write instead of 0 inside a sentence: "no opposing force").
 
+### The picture (js/view3d, stage.js)
+- The part is framed in the free part of the window (`viewer.cover()` says what the words take) from every side: turning, zooming, a new size or a resize never moves it under text, and nothing is drawn there. Sliding stops before the part is lost. Sizes step back while it turns and are set out afresh when it stands still; a size seen end on, or behind the cloth, is left out.
+- `fit(points, view, glide, {keep: true})` reframes from the side it is looked at now. `trying()` lets several framings be measured before one is shown.
+- Stress is painted on the solved values, laid onto the part's own smooth mesh. One scale on every part, up to the limit: steel, pale, then warm near it, red past it. Nothing switches to a part's own range by itself. The point named `max_mpa` is marked: `peak_at` when the run gives it.
+- A chart whose marked point is over 8 times its limit is drawn as plain bars ("46× what it needs").
+- `stage.wait()` shows a faint shape of the same kind until the first real one, and says so. A part's small picture is saved when it finishes.
+
 ## Look (binding)
 Black ground (`#000`). Real materials under neutral light, no green or other tint on parts. Fonts served from `/fonts`: Space Grotesk (display), DM Sans (text), IBM Plex Mono (figures). Text is HTML over the canvas, never drawn in the render. No debug readouts: no raw keys, ids, hashes, JSON, fps, axis gizmo clutter or log lines on screen; the sealed record's digest is behind a disclosure. Plain English, sentence case. Everything is vendored: the page works with the network unplugged.
 

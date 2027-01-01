@@ -226,7 +226,7 @@ export class Viewer {
   showFrame({ O, T, a, t, d }) {
     const key = [O, T, a, t, d].join(); if (key === this.frameKey && this.parts.has('trial')) return;
     this.seq++; const fresh = !this.parts.has('trial'); this.clear(); this.frameKey = key; this.spread = null;
-    const W = T + 2 * a, H = O + 2 * a, s = new Shape(); P = [[0, 0], [W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]; // corners rounded as the finished frame's are
+    const W = T + 2 * a, H = O + 2 * a, s = new Shape(), P = [[0, 0], [W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]; // corners rounded as the finished frame's are
     P.forEach((p, k) => { const q = P[(k + 7) % 8], n = P[(k + 1) % 8], to = (o) => { const l = Math.hypot(o[0] - p[0], o[1] - p[1]), R = Math.min(l / 2, a * 0.42); return [p[0] + ((o[0] - p[0]) * R) / l, p[1] + ((o[1] - p[1]) * R) / l]; }, u = to(q), w = to(n), c = (i, j) => p[i] + (j[i] - p[i]) * 0.448; if (k) s.lineTo(...u); else s.moveTo(...u); s.bezierCurveTo(c(0, u), c(1, u), c(0, w), c(1, w), ...w); }); s.closePath();
     const own = (id, geos, part) => this.add(id, geos, surface(part.material, false, finishOf(part, boxOf(geos), geos)), null).children.forEach((x) => { x.userData.own = true; });
     own('trial', [new ExtrudeGeometry(s, { depth: t, bevelEnabled: false, curveSegments: 20 })], { finish: 'plate', grain: [0, 1, 0], material: { color: [0.78, 0.79, 0.8], metalness: 1 } });

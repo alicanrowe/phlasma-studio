@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
-const W = 480, H = 360, STORE = 'phlasma-pictures-3', mem = new Map(), want = new Map(), has = new Map(), line = [];
+const W = 480, H = 360, STORE = 'phlasma-pictures-4', mem = new Map(), want = new Map(), has = new Map(), line = [];
 let cam, box, busy = false, rest, off = false;
 const key = (id) => `/picture/${id}`;
 
@@ -17,6 +17,9 @@ async function keep(id, blob) {
   if (shelf) try { const image = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); }), r = await fetch(thumb(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) }); if (r.ok) return; if ([404, 405, 501].includes(r.status)) shelf = false; } catch { /* kept in the browser */ }
   try { await (await caches.open(STORE)).put(key(id), new Response(blob)); } catch { /* only kept until the page closes */ }
 }
+
+/** a part that has just been finished is on the page already: its picture is taken there, so the wall never has to make it. shoot() gives a blob */
+export async function snap(id, shoot) { if (mem.has(id) || has.get(id)) return; const b = await shoot().catch(() => null); if (!b) return; mem.set(id, URL.createObjectURL(b)); await keep(id, b); }
 
 async function take(id) {
   const v = await api.view(id); if (!v.parts?.length) return null;
