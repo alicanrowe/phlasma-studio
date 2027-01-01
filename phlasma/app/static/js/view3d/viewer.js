@@ -1,8 +1,9 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, EdgesGeometry, ExtrudeGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
+import { creases } from './edges.js';
 import { Orbit } from './orbit.js';
 import { Floor, lamps, stressSurface, studioLight, surface } from './studio.js';
 
@@ -72,7 +73,7 @@ export class Viewer {
     for (const geo of geos) {
       const m = new Mesh(geo, material); m.castShadow = true; m.receiveShadow = true; g.add(m);
       if (edges) {
-        geo.userData.edges ||= new EdgesGeometry(geo, 28);
+        geo.userData.edges ||= creases(geo, 28);
         g.add(new LineSegments(geo.userData.edges, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: edges, depthWrite: false })));
         m.material.polygonOffset = true; m.material.polygonOffsetFactor = 1; m.material.polygonOffsetUnits = 1;
       }

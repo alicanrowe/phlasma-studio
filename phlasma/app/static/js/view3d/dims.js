@@ -26,7 +26,7 @@ export class Dims {
   /** how far each label would spill past the stage if it sat in its first place */
   spill(v) {
     const o = { l: 0, r: 0, t: 0, b: 0 }; this.svg.parentNode && this.size();
-    for (const it of this.items) { const c = this.spots(it, v)[0], m = 10; o.l = Math.max(o.l, m - (c.p[0] - it.w / 2)); o.r = Math.max(o.r, c.p[0] + it.w / 2 + m - v.w); o.t = Math.max(o.t, m - (c.p[1] - it.hh / 2)); o.b = Math.max(o.b, c.p[1] + it.hh / 2 + 70 - v.h); }
+    for (const it of this.items) { const c = this.spots(it, v)[0], m = 10; o.l = Math.max(o.l, m - (c.p[0] - it.w / 2)); o.r = Math.max(o.r, c.p[0] + it.w / 2 + m - v.w); o.t = Math.max(o.t, m - (c.p[1] - it.hh / 2)); o.b = Math.max(o.b, c.p[1] + it.hh / 2 + (this.floor || 70) - v.h); }
     return o;
   }
   size() { if (!this.sized) { for (const it of this.items) { it.w = it.lab.offsetWidth; it.hh = it.lab.offsetHeight; } this.sized = true; } }
@@ -61,7 +61,7 @@ export class Dims {
       const front = a[2] < 1 && b[2] < 1;
       if (front) for (const { p } of all) {
         const q = [p[0] - w / 2, p[1] - hh / 2, p[0] + w / 2, p[1] + hh / 2];
-        if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > v.h - 4 || taken.some((z) => hit(q, z)) || this.items.some((o) => o !== it && o.lab.style.visibility !== 'hidden' && crosses(q, lines.get(o)))) continue;
+        if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > v.h - (this.floor ? this.floor - 16 : 4) || taken.some((z) => hit(q, z)) || this.items.some((o) => o !== it && o.lab.style.visibility !== 'hidden' && crosses(q, lines.get(o)))) continue;
         if (v.covers(q)) { over_ ||= { p, q }; continue; } // rather beside the part than on it
         best = { p, q }; break;
       }

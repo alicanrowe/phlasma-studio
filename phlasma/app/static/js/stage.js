@@ -93,6 +93,7 @@ export class Stage {
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.el.clientWidth;
     this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : this.mode === 'stress' ? { l: 90, r: Math.min(360, w * 0.3), t: 40, b: 84 } : { l: 64, r: 64, t: 22, b: Math.max(84, this.tabs.offsetHeight + 46) };
+    this.dims && (this.dims.floor = this.tabs.parentNode.offsetHeight + (w < 700 ? 20 : 34));
     const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : this.view.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
     this.v.fit(pts, view, false);
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -104,7 +105,7 @@ export class Stage {
   }
 
   caption(view) {
-    const t = this.v.spread ? 'Shown side by side, not assembled.' : view.parts.some((p) => p.context) ? 'See-through parts only show where it fits.' : '';
+    const t = this.v.spread ? 'Shown side by side, not assembled.' : '';
     this.ctl.replaceChildren(t ? h('p', { class: 'cap', text: t }) : '');
   }
 

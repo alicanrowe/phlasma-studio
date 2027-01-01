@@ -96,7 +96,7 @@ export function ratio(c) {
 }
 
 const times = (u) => /^x\b/.test(u || '');
-const fig = (v, u) => (times(u) ? `${Number(v) < 10 ? Number(v.toFixed(2)) : num(v)}×` : [num(v), unit(u)].filter(Boolean).join(' '));
+const fig = (v, u) => (times(u) ? `${Number(v) < 10 ? Number(v.toFixed(2)) : num(v)}×` : [num(v), unit(u)].filter(Boolean).join(' ').replace(/(\d) %/, '$1%'));
 
 /** the figure on the right of a row: what it reached, and what it was held to */
 export function figures(c) {
