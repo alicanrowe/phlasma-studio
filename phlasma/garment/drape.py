@@ -360,6 +360,9 @@ def drape(job, out, log, **opts):
         Gv = np.full(len(X), float(o["bend_G"]))
         if o.get("bend_G_collar"):
             Gv[stiff > 1.0] = float(o["bend_G_collar"])
+        if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
+            lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
+            Gv[lp] = float(o["bend_G_lapel"])
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
