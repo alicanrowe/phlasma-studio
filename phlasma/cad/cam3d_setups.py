@@ -272,21 +272,6 @@ def _inside(P, tri, off, ix, x0, y0, s, nx, ny, out):
         out[q] = n % 2 == 1
 
 
-def _short(t, most):
-    """facets halved across their longest edge until none is longer than `most`: a fan of long slivers would put every one of them into every cell"""
-    out = []
-    while len(t):
-        L = np.linalg.norm(t[:, [1, 2, 0]] - t, axis=2)
-        k, long = L.argmax(1), L.max(1) > most
-        out.append(t[~long])
-        t, k = t[long], k[long]
-        i = np.arange(len(t))
-        a, b, c = t[i, k], t[i, (k + 1) % 3], t[i, (k + 2) % 3]
-        m = 0.5 * (a + b)
-        t = np.concatenate([np.stack([a, m, c], 1), np.stack([m, b, c], 1)])
-    return np.ascontiguousarray(np.concatenate(out))
-
-
 class Solid:
     """the part: inside test and 3D distance to its surface for points anywhere in the block"""
 
