@@ -19,3 +19,18 @@ base mesh (`makehuman/data/3dobjs/base.obj`) and the compiled macro morph target
 ## Garment blocks (`phlasma/garment/draft.py`, `form.py`)
 
 - Drafting steps, default options and body proportions follow FreeSewing's Brian, Wahid and `models` packages (https://github.com/freesewing/freesewing), rewritten in Python. MIT License, Copyright (c) 2022 Joost De Cock. Permission is granted, free of charge, to deal in the software without restriction provided this notice is kept; it is provided "as is", without warranty of any kind. Each rule taken is named beside the code that uses it.
+
+## The window (`phlasma/app/static`)
+
+Copied into the repo, so the page works with the network unplugged. Each licence text sits beside what it covers and ships in the wheel.
+
+| What | Version | Licence | Copyright | Text |
+|---|---|---|---|---|
+| three.js (`vendor/three.*.js` and the examples in `vendor/jsm`), https://github.com/mrdoob/three.js | r188 | MIT | 2010-2026 three.js authors | `vendor/three.LICENSE` |
+| Space Grotesk, https://github.com/floriankarsten/space-grotesk | 2.000 | SIL OFL 1.1 | 2020 The Space Grotesk Project Authors | `fonts/SpaceGrotesk.OFL.txt` |
+| DM Sans, https://github.com/googlefonts/dm-fonts | 4.004 | SIL OFL 1.1 | 2014 The DM Sans Project Authors | `fonts/DMSans.OFL.txt` |
+| IBM Plex Mono, https://github.com/IBM/plex | 2.3 | SIL OFL 1.1, Reserved Font Name "Plex" | 2017 IBM Corp. | `fonts/IBMPlexMono.OFL.txt` |
+
+The fonts are the Latin subsets served by Google Fonts, unmodified by us; the OFL texts are from https://github.com/google/fonts. The app icon (`icon/`, `favicon.ico`) is our own drawing.
+
+What `pip install "phlasma-studio[app]"` adds is audited from the installed packages: `phlasma assure licenses` with `{"extras": ["app"]}`. CI runs it. OpenCascade (`nanocct`, `netgen-occt`) and Netgen are LGPL: separate packages, never vendored.

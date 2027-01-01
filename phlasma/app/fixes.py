@@ -214,9 +214,11 @@ def _full(app, root, fix):
     v = view.write(new, simulate=True)
     runs.set_state(new, state="done", run_status=run["status"])
     if v["status"] != "verified":
+        runs.release(new)
         shutil.rmtree(new, ignore_errors=True)
         return None
     sims.stress(new)
+    runs.release(new)
     return rid
 
 
@@ -300,8 +302,7 @@ class Fixer:
         with self.lock:
             for r, (p, t) in list(self.live.items()):
                 if p.poll() is None and time.time() - t > TOTAL_S + 120:
-                    p.kill()
-                    p.wait()
+                    runs.kill(p)
                 if p.poll() is not None:
                     del self.live[r]
                     old = runs.root_of(r)
@@ -313,15 +314,14 @@ class Fixer:
             if len(self.live) < self.at_once:
                 p = self.spawn()
                 p.stdin.write(f"fixes {root}\n")
-                p.stdin.close()
+                p.stdin.flush()  # and stays open: the search stops when the server is gone
                 self.live[rid] = (p, time.time())
             return {"state": "searching", "fixes": []}
 
     def close(self):
         with self.lock:
             for p, _ in self.live.values():
-                p.kill()
-                p.wait()
+                runs.kill(p)
 
 
 if __name__ == "__main__":      # python -m phlasma.app.fixes RUN_ROOT
