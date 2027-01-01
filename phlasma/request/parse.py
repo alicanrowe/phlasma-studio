@@ -19,7 +19,7 @@ ADJ = (r"(?:clearance|tapped|countersunk|countersink|csk|counterbored|counterbor
        r"screw|bolt|fastener|small|smooth|threaded|matching|same|corner|button|pan|flat-head|size|diameter|close|normal|clear|free|fit|pilot|wood|lag|anchor)")
 NOUN = r"(?:hole|bolt|screw|fastener|thread|stud|anchor|drilling|cap-screw)"
 PARTS = [          # first match in this order wins; (pattern over lemmas, frame, shape words it carries)
-    (r"(?:c|g)-clamp|(?:c|g) clamp", "verb:clamp"), (r"(?:compression |coil |helical |return )*spring", "verb:spring"), (r"(?:screw jack|screw-jack|jack screw|jackscrew|lead screw jack)", "verb:screw_jack"),
+    (r"(?:c|g)-clamp|(?:c|g) clamp", "verb:clamp"), (r"(?:round |dowel |clevis |hinge |solid |straight |plain |steel )*(?:pin|dowel|axle|rod)(?= |$)(?! (?:holder|hanger|support|bracket|mount|clamp|clip|stay|standoff|stand-off|end|hook|block|hole|bore))", "shaft"), (r"(?:compression |coil |helical |return )*spring", "verb:spring"), (r"(?:screw jack|screw-jack|jack screw|jackscrew|lead screw jack)", "verb:screw_jack"),
     (r"(?:spur )?gear (?:pair|set)|spur gear|gear", "verb:spur_gear"), (r"(?:pressure vessel|pressure-vessel|pressure tube|pressure chamber|pressure housing|pressure tank)", "verb:pressure_vessel"),
     (r"(?:xy|x-y|two-axis|2 axis|xy-stage) (?:stage|table|gantry)|stage", "verb:stage"), (r"honing (?:guide|jig)|sharpening (?:guide|jig)", "verb:honing_guide"), (r"(?:shaft |parallel |drive )key(?! holder| hook)|key joint|keyed joint|key(?= for)", "verb:shaft_key"),
     (r"pillow[- ]block(?: bearing)?|bearing (?:block|housing|support|mount|pedestal|holder)|shaft (?:support|block)|plummer block|support block", "pillow"),
@@ -548,7 +548,7 @@ def _mounts(p):
     def mk(m, where=None, through=False):
         w = where or m["w"]
         side = "wall" if w in WALL else "ceiling" if w in CEIL or re.search(r"\bunder(?:neath|side)?\b", m[0]) else "floor"
-        return Fact("mount", side=side, word=w)
+        return Fact("mount", side=side, word=m.groupdict().get("w") or w)
     R(r"(?:(?:bolt|screw|fix|mount|attach|fasten|to|on|onto|against|a|an|the|it|sensor|goe|go) )*(?:side|front|vertical face|back) of (?:a |an |the |my )?(?P<w>" + surf + r"|machine|cabinet|box|workbench)(?= |$)", lambda m: mk(m, "wall"))
     R(r"wall[- ]mount(?: bracket)?(?= |$)|wall-hung", lambda m: mk(m, "wall"))
     R(r"(?:(?:one|the|first|vertical|back) (?:leg|side|flange|face) )?(?:(?:it|that|which|and|to|be|will|is|gets?|can|,|down|flat|directly|i'll) )*(?:" + V + r")(?: (?:down|up|flat|directly|it|straight|securely|flush|the (?:bracket|part|plate|thing)))*(?: (?P<h>(?:with |by |using )@holes\d+))?(?: (?:to|on|onto|into|against|off|from|in|under|underneath|over))+ (?:(?:a|an|the|my|our|some|flat|solid|brick|concrete|wooden|wood|steel|@material\d+|@dim\d+|thick|existing|vertical|machine|t-slot) )*(?P<w>" + surf + r")(?= |$)(?! (?:plate|bracket))", lambda m: mk(m), keep=("h",))
@@ -567,6 +567,8 @@ def _parts(p):
             # the part is usually named first: the earliest name wins, the longest at the same place, then the table order
             k = (m.start(), -(m.end() - m.start()), n)
             pre = s[:m.start()].split()[-3:]
+            if n == 1 and not re.fullmatch(r"(?:(?:i|we|need|want|make|design|me|a|an|the|simple|please|C\d+|@material\d+|M\d+|L\d+) )*", s[:m.start()]):          # a pin or a rod is the part only when the request opens with it
+                continue
             if re.search(r"(?:for|to|on|onto|from|under|hold|into|support|of|with|between|carry|has|and|,) (?:the |a |an |my |our |each |C\d+ )?$", s[:m.start()]) and best is None:
                 k = (k[0] + 100000, k[1], n)
             if m[0] in ("mount", "support", "holder", "arm", "bar", "panel", "tab", "strap", "stage", "gear", "brace", "housing", "stub", "collar", "tray"):          # also ordinary words: only when nothing else names the part
@@ -588,6 +590,8 @@ def _parts(p):
     p.atoms[idx[0]:idx[-1] + 1] = [[f"@part{len(p.facts) - 1}", f.at]]
     p.rule(r"(?P<p>@part\d+) (?:(?:l|angle|l-shape|mount|flat) )*(?:bracket|plate|mount|block|piece|holder)(?= |$)", lambda m: p.head)
     p.rule(r"(?:gusset|rib|stiffened)(?: |, )(?P<p>@part\d+)", lambda m: Fact("feature", kind="rib", v=None), keep=("p",))
+    if p.frame == "enclosure":
+        p.rule(r"(?:for|to (?:hold|fix|take|fasten|secure|attach|screw on)) (?:the |a |its )?(?:lid|cover)(?= |$)|(?:for the |with a |and a )?(?:separate|no) lid|without (?:a )?lid", lambda m: Fact("context", key="lid", why="the lid is a separate part, not made here"))
     p.rule(r"(?:nothing fancy|nothing special|keep it simple|no frill)", lambda m: None)
     p.rule(r"(?:(?:with|has|have|in|at|,) )*(?:an? |the )?(?:(?P<a>A\d+)(?: degree)?|right angle|right-angle)(?: (?:bend|angle|corner|bracket))*", lambda m: Fact("context", key="bend", value=90.0, why="an angle bracket is square unless told otherwise") if p.frame == "bracket" and (not m["a"] or p.val(m["a"]) == 90) and not re.search(r"[FK]\d+ $", m.string[:m.start()]) else False)
     if p.frame == "spacer":

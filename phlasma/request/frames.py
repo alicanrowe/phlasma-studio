@@ -213,13 +213,16 @@ class Frame:
                 k.update(layout="line", **{("dx", "dy")[w]: d[w]})
                 p.derive(key + (".dx", ".dy")[w], d[w], f"{g(host[w])} - 2*{g(inset)}", "hole centres in from both ends")
         elif n in (2, 3, 4):
-            s = round(8 * nom, 3)
             sq = n == 4
             way = {"h": "dx", "v": "dy"}.get(f.get("line")) or direction or "dx"
-            k.update(layout="rect" if sq else "line", **({"dx": s, "dy": s} if sq else {way: s}))
-            p.assume(key + ".dx" if sq or way == "dx" else key + ".dy", s, "hole spacing not stated: 8 screw diameters, MY CHOICE")
-            if sq:
-                p.assume(key + ".dy", s, "hole spacing not stated: 8 screw diameters, MY CHOICE")
+
+            def space(w):          # 8 diameters, less when the stated size leaves no room for 2 diameters to each edge
+                full = self.size.get(u if w == "dx" else v, {})
+                full = full.get("eq") or full.get("max")
+                return round(min(8 * nom, max(2.5 * nom, (full - 4 * nom) / (1 if sq else n - 1))) if full else 8 * nom, 3)
+            k.update(layout="rect" if sq else "line", **({"dx": space("dx"), "dy": space("dy")} if sq else {way: space(way)}))
+            for w in ("dx", "dy") if sq else (way,):
+                p.assume(f"{key}.{w}", k[w], "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE")
         else:
             p.ask(key + ".spacing", f"Where do the {n} holes go (bolt circle or spacing)?")
             k.update(count=1, layout="single")
@@ -1093,6 +1096,13 @@ def channel(fr):
         fr.bolts(h, f"side{i or ''}", "load" if p.find("load") else "mate", "+y", [None, None, None])
     fr.outer()
     ld = p.find("load")
+    if not ld and len(fr.ifs) < 2:
+        y = round(gap["v"] / 2 + t["v"], 6) if gap and t else None
+        for n, i in (("-y", 1), ("+y", 2)):
+            fr.add(id=f"side{i}", role="mate", kind="pad", normal=n, at=[None, y and (-y if i == 1 else y), None])
+            if y:
+                p.derive(f"interfaces.side{i}.at.1", -y if i == 1 else y, f"{'-' if i == 1 else ''}({g(gap['v'])}/2 + {g(t['v'])})", "outer face of the wall: half the inside width and the sheet")
+        p.assume("interfaces.side", "two plain walls", "nothing is said about the sides of the channel: plain faces")
     if ld:
         if len(fr.ifs) < 2:
             fr.add(id="load", role="load", kind="pad", normal="+z", at=[0, None, None])
@@ -1123,6 +1133,9 @@ def hook(fr):
     k = {"wall": 0, "floor": 2, "ceiling": 2}[side]
     at = [None, 0, None]
     at[k] = r if side != "ceiling" else -r
+    if side == "ceiling" and not any(b.get("bcd_mm") or b.get("dx") for b in fr.ifs):          # under a single screw the hook would block the driver
+        at[0] = round(r / 2 + 10, 3)
+        p.assume("interfaces.load.at.0", at[0], "the hook hangs beside its only screw so that a driver reaches the screw, MY CHOICE")
     fr.add(id="load", role="load", kind="pad", normal="+z", at=at)
     for a, n in (("y", "width"), ("z", "height")):
         fr.size_dim(a, n)
