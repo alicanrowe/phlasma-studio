@@ -621,7 +621,7 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
     return tops
 
 
-def finalists(tops, judge, log, tries=FINAL_TRIES):
+def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
     """the lightest design that passes the final judge -> (topology, record, final result) or (None, None, [failures])"""
     heap, n, fails, t0 = [], 0, [], time.time()
 
@@ -632,7 +632,7 @@ def finalists(tops, judge, log, tries=FINAL_TRIES):
     for t in tops:
         push(t)
     while heap and n < tries:
-        if n and time.time() - t0 > FINAL_S:
+        if n and time.time() - t0 > seconds:
             judge.stopped = True
             break
         _, _, _, t, rec = heapq.heappop(heap)
@@ -725,7 +725,7 @@ def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET, keep=1):
         if not cands:
             return None
         tops = search_all(spec, cands, judge, log, budget, seed, keep=keep)
-        t, rec, fin = finalists(tops, judge, log, tries=2)
+        t, rec, fin = finalists(tops, judge, log, tries=2, seconds=20)
     except Exception as e:  # noqa: BLE001
         log("relax_error", "warn", tried=tag, error=f"{type(e).__name__}: {e}")
         return None
@@ -753,7 +753,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 bad = [w["name"] for w in r["rows"] if g[w["name"]] > 1e-9]
                 if bad and all(mine(w) and w.get("value") for w in r["rows"] if w["name"] in bad):
                     near.append((max(g[n] for n in bad), r["mass_g"], t, r, bad))
-        for _, _, t, r, bad in sorted(near, key=lambda x: x[:2])[:2]:
+        for _, _, t, r, bad in sorted(near, key=lambda x: x[:2])[:2] if not judge.late() else []:
             vals = [w["value"] for w in r["rows"] if w["name"] in bad]
             s2 = copy.deepcopy(spec)
             up = key.startswith("max")
@@ -1073,7 +1073,9 @@ def _make(spec, doc, out, log, stages, judge, opts):
         d = diagnose(tops, fin)
         b = d.get("blocking") or {}
         fixed = bool(spec.get("solid")) and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space for t in tops)
-        if fixed:                                                 # the described numbers themselves break a rule: no limit, envelope or material changes that
+        if b.get("name", "").startswith("mesh convergence"):
+            d["reason"] += ". The simulation has not settled at a sharp corner or a small contact, so the part is not proved; rounding inside corners helps"
+        elif fixed:                                               # the described numbers themselves break a rule: no limit, envelope or material changes that
             d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it"
         elif str(opts.get("relax", True)).lower() not in ("false", "0"):
             judge.stop_at = time.time() + RELAX_S
