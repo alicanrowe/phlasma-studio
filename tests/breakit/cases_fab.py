@@ -485,9 +485,9 @@ def sm(**kw):
     return {"name": "p", "t": 2.0, "w": 40.0, "k": 0.4, "material": "5052-H32", "segments": [60, 40], "bends": [{"angle": 90, "r": 2.0}], **kw}
 
 
-@case("sm-self-collision", "sheetmetal", "bad", "dev", "four 90 degree bends the same way, last flange longer than the gap: it passes through the first flange")
+@case("sm-self-collision", "sheetmetal", "bad", "dev", "four 90 degree bends the same way: the fourth flange is 70 long in a 60 high box and passes through the base")
 def _():
-    return said("sheetmetal", sm(segments=[40, 60, 40, 50, 30], bends=[{"angle": 90, "r": 2.0}] * 4))
+    return said("sheetmetal", sm(segments=[40, 60, 30, 70, 30], bends=[{"angle": 90, "r": 2.0}] * 4))
 
 
 @case("sm-flange-through-base", "sheetmetal", "bad", "heldout", "bends of 90 and 130 degrees with a 120 mm return: the return flange comes back down through the base")
