@@ -315,13 +315,46 @@ def points(i, ask, reach=None):
 
 
 def edge_min(d, screw, wall, seat=True):
-    """smallest distance from a hole's centre to the edge a family starts from: 1.2 d0, room for the washer, and a wall"""
-    return max(EDGE_D0 * d if screw or not seat else 0.0, SCREWS[screw]["washer"] / 2 if screw and seat else 0.0, d / 2 + wall)
+    """smallest distance from a hole's centre to the edge a family starts from: 1.2 d0 (and 0.05 mm, so a measurement does not land just under it), room
+    for the washer, and a wall"""
+    return max(EDGE_D0 * d + 0.05 if screw or not seat else 0.0, SCREWS[screw]["washer"] / 2 if screw and seat else 0.0, d / 2 + wall)
 
 
 def slot_circles(u, v, w, l, along):
     h = (l - w) / 2
     return [[u - h, v, w], [u + h, v, w]] if along != "v" else [[u, v - h, w], [u, v + h, w]]
+
+
+def milled_r(dims, depth, process):
+    """radius of the inside corners of an opening: none for print, laser and sheet; for a cutter 3 mm or a twelfth of the depth (a cutter six times as deep
+    as wide), and never more than a fifth of the opening"""
+    if process in ("fdm", *FLAT):
+        return 0.0
+    return emin(0.2 * min(dims), emax(TOOL_R, mul(1 / 11.5, depth)))
+
+
+def cell(lo, hi, r, seats=()):
+    """circles whose hull is the rectangle lo..hi with corners rounded to r, each corner that holds a seat cut across so that the seat stays whole.
+    seats: {(0|1, 0|1): (centre u, centre v, k)}: the cut runs at 45 degrees, k = reach(...) from the seat's centre. One convex cut, so a cutter
+    of radius r can make every corner of it."""
+    out = []
+    for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+        su, sv = (1, -1)[a], (1, -1)[b]                       # direction from this corner into the cell
+        cu, cv = add((lo, hi)[a][0], mul(su, r)), add((lo, hi)[b][1], mul(sv, r))
+        s = dict(seats).get((a, b))
+        if s is None:
+            out.append([cu, cv, mul(2, r)])
+            continue
+        hu, hv = mul(su, sub(cu, s[0])), mul(sv, sub(cv, s[1]))     # from the seat to the corner circle, measured into the cell
+        out.append([cu, add(s[1], mul(sv, emax(hv, sub(s[2], hu)))), mul(2, r)])
+        out.append([add(s[0], mul(su, emax(hu, sub(s[2], hv)))), cv, mul(2, r)])
+    return out
+
+
+def reach(seat, r):
+    """how far along u + v from the seat's centre a cut has to stay: seat = radius, or [half u, half v] of a rectangle"""
+    flat = add(*seat) if isinstance(seat, (list, tuple)) else mul(math.sqrt(2), seat)
+    return add(flat, mul(math.sqrt(2), r))
 
 
 # ---------------------------------------------------------------------------------------------------------------- face frame and features
@@ -729,9 +762,9 @@ class Stack:
                 if "d" in it:
                     out.append(F.hull(it["id"], [[*it["uv"], it["d"]]], q0, dp, "cut"))
                 else:
-                    r = 0.0 if it["depth"] is None or it["depth"] == t and self.ask.process != "cnc" or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
+                    r = 0.0 if it["depth"] in (None, t) and self.ask.process != "cnc" else milled_r((it["w"], it["l"]), dp, self.ask.process)
                     if r:
-                        self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled pocket")
+                        self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled opening")
                     out.append(F.rrect(it["id"], *it["uv"], it["w"], it["l"], r, q0, dp, "cut"))
         return out
 
@@ -762,7 +795,9 @@ def keepout_cuts(ask, frame, u0, v0, u1, v1, q1, regions):
         if isnum(gap) and gap <= EPS:
             continue
         q0 = max(q[0], 0.0)
-        out.append(frame.box(f"keepout_{n}", a[0], a[1], b[0] - a[0], b[1] - a[1], q0, q[1] - q0, "cut", **({} if isnum(gap) else {"skip_if": gap})))
+        r = 0.0 if ask.process in ("fdm", *FLAT) else max(TOOL_R, (q[1] - q0 if isnum(q1) and q[1] < q1 else q1 if isnum(q1) else 12.0) / 11.5)
+        g = 0.3 * r                   # rounded by r and grown by 0.3 r, so that no material is left in the corners of the keep-out
+        out.append(frame.rrect(f"keepout_{n}", (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, max(b[0] - a[0], 2 * r) + 2 * g, max(b[1] - a[1], 2 * r) + 2 * g, r, q0, q[1] - q0, "cut", **({} if isnum(gap) else {"skip_if": gap})))
     return out
 
 

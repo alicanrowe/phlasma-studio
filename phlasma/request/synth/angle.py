@@ -2,7 +2,7 @@
 
 Leg A carries the faces of the first normal (the fixed one), leg B those of the other. Both legs span one common width. The corner is where the two contact planes meet; a rib fills the inside
 of the L, so it is offered only when that side is free (the mating parts are then on the outside of both legs)."""
-from ._build import AX, CLR, THICK, K, MAX, MIN, N, No, Part, S, family, faces, process_ok, thick
+from ._build import arm_end, AX, bend, CLR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, family, faces, process_ok, sheet_r, thick
 
 
 def _legs(p, spec):
@@ -63,6 +63,7 @@ def _make(p, spec, ribs):
         for c in (w,):
             if f.coord(c) is None:
                 f.set(c, first.coord(w) if f is not first and first.coord(w) is not None else 0.0, "position along the bracket's width not stated; centred on the fixed face")
+    arm = arm_end(p, B, a, pa)
     reach = max([abs(f.coord(a) - pa) + max(map(abs, f.span(a))) for f in B if f.coord(a) is not None] + [30.0])
     width = max(f.span(w)[1] - f.span(w)[0] for f in A + B)
     hi = thick(spec, reach, width, p.tmin)
@@ -73,14 +74,21 @@ def _make(p, spec, ribs):
     else:
         tA = p.var("t_fixed", lowA, max(hi, lowA * 1.5), THICK, idA, wall=True)
         tB = p.var("t_load", lowB, max(hi, lowB * 1.5), THICK, idB, wall=True)
-    r = p.var("r", 1.0, max(3.0, min(12.0, 0.2 * reach)), {"fillet_r", "fillet", "inside_radius", "bend_radius"}, idA + idB)
-    pinned = [(i, f) for i, f in enumerate(spec.get("features") or []) if f["kind"] == "fillet" and f.get("value_mm") and (f.get("of") is None or f["of"] in idA + idB)]
+    pinned = []
+    if sheet:
+        stated = next((f["value_mm"] for f in spec.get("features") or [] if f["kind"] == "fillet" and f.get("value_mm")), None)
+        if stated:
+            raise No(f"a {stated:g} mm fillet is stated on a bent part; say bend radius instead")
+        r = sheet_r(p, tA, idA + idB)
+    else:
+        r = p.var("r", 1.0, max(3.0, min(12.0, 0.2 * reach)), {"fillet_r", "fillet", "inside_radius"}, idA + idB)
+        pinned = [(i, f) for i, f in enumerate(spec.get("features") or []) if f["kind"] == "fillet" and f.get("value_mm") and (f.get("of") is None or f["of"] in idA + idB)]
     if pinned:
         p.used_feats.add(pinned[0][0])
         p.free.pop(r, None)
         p.params[r] = pinned[0][1]["value_mm"]
     inA = [f for f in A if f.coord(b) is not None]          # faces of leg A with a known height
-    gap = S(r, CLR)
+    gap = S(K(2, r), K(2.5, tA), CLR) if sheet else S(r, CLR)          # a bend needs its holes further off
     if pb is None:          # the corner goes just past leg A's screws, on the side that leaves the inside of the L free
         if not inA:
             raise No("neither leg says where the other one is")
@@ -93,12 +101,13 @@ def _make(p, spec, ribs):
         if f.f is None:
             f.set(a, pa, "plane not stated; on the fixed face")
         if f.coord(b) is None:
-            f.set(b, K(-sb, S(K(-sb, pb), tB, gap, _out(f, b))), "height not stated; placed just clear of the other leg")
+            f.set(b, K(-sb, S(K(-sb, pb), tB, gap, max(_out(g, b) for g in A if g.coord(b) is None))), "height not stated; placed just clear of the other leg")
+    outA = max([_out(g, a) for g in B if g.coord(a) is None] or [0])          # faces that share an unknown place keep one centre
     for f in B:
         if f.f is None:
             f.set(b, pb, "plane not stated; on the same face as the rest of its leg")
         if f.coord(a) is None:
-            f.set(a, K(-sa, S(K(-sa, pa), tA, gap, _out(f, a))), "distance from the fixed face not stated; the nearest place its screws clear the corner")
+            f.set(a, K(-sa, S(K(-sa, pa), tA, gap, outA)), "distance from the fixed face not stated; the nearest place its screws clear the corner")
     now = p.now
     for f in B:          # leg B must lie on the part's side of the fixed face
         if -sa * (now(f.coord(a)) - now(pa)) <= 0:
@@ -137,6 +146,14 @@ def _make(p, spec, ribs):
     wlo, whi = S(MIN(*lo), N(ew)), S(MAX(*hiw), ew)
     far_a = _far(A, b, qa, eA)
     far_b = _far(B, a, qb, eB)
+    if arm:          # the leg ends where the request says: measured from the fixed face
+        v, op = arm
+        end = S(pa, K(-sa, v))
+        if op == "eq":
+            p.never(f"its stated length of {v:g} mm: what sits on the leg needs more", p._spill(a, 1 if qb > 0 else 0, end, far_b))
+            far_b = end
+        else:
+            far_b = (MIN if (op == "max") == (qb > 0) else MAX)(far_b, end)
     backA, backB = S(pa, K(-sa, tA)), S(pb, K(-sb, tB))
     # leg A runs from the far end through leg B's thickness; leg B from the fixed face outward
     la, lb = [0] * 3, [0] * 3
@@ -157,11 +174,18 @@ def _make(p, spec, ribs):
     free = [S(K(qa, S(f.coord(b), N(pb))), N(_headroom(f, b)), N(tB) if qa == -sb else 0) for f in A if f.kind != "pad"]
     free += [S(K(qb, S(f.coord(a), N(pa))), N(_headroom(f, a)), N(tA) if qb == -sa else 0) for f in B if f.kind != "pad"]
     rr = r if pinned or not free or r not in p.free else p.let("r_in", MAX(0, MIN(r, *free)))
-    if pinned and free:
-        p.keep_clear("the stated fillet under a screw head", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(r, N(MIN(*free)), -1e-3)})
-    if sheet and not pinned:
-        rr = MAX(tA, rr)          # inside bend radius of one thickness: the usual least for aluminium and mild steel press-brake work. MY CHOICE
-    p.fillet("leg_fixed", "leg_load", rr, optional=not pinned)
+    if not sheet and r not in p.free and free:
+        p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
+    if sheet:
+        c0, c1 = [0] * 3, [0] * 3
+        c0[a], c1[a], c0[b], c1[b], c0[w], c1[w] = la[a], ha[a], lb[b], hb[b], wlo, whi
+        bend(p, "leg_fixed", "leg_load", c0, c1, w, tA, r)
+        for f in A:
+            hole_to_bend(p, f, b, pb if inside else backB, tA, r)
+        for f in B:
+            hole_to_bend(p, f, a, pa if inside else backA, tA, r)
+    else:
+        p.fillet("leg_fixed", "leg_load", rr, optional=r in p.free)
     if ribs:
         ga, gb = p.var("g_fixed", 0.35, 0.95), p.var("g_load", 0.35, 0.95)
         midA, midB = S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))

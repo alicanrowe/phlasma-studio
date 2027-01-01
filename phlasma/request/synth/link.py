@@ -115,6 +115,8 @@ def plan(spec):
     size = [ask.size(F.u), ask.size(F.v)]
     b = ask.dim(*ARM_W)
     b_lim = ask.bounds(*ARM_W)
+    if all("eq" in s for s in size) and not any(n["D"] for n in nodes):
+        raise No("the overall length and width are stated but no eye diameter, which describes a rectangular bar; the plate family makes that")
     lim = math.inf
     for j, s in enumerate(size):
         c = [n["uv"[j]] for n in nodes]

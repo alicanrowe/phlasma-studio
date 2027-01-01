@@ -133,7 +133,7 @@ def _par(p, spec, solid):
             else:          # the screw goes in from the top down to a seat, in an open pocket
                 f.make(seat, others=base + bores, pocket=H)
     else:
-        foot = p.var("web_foot", 0.0, max(d, 10.0))
+        foot = p.var("web_foot", -0.35 * d, max(d, 10.0))          # how much wider (or narrower) than the ring the web is at the foot, each side
         zb = S(pa, K(up / 2, tb))
         a, b = [0] * 3, [0] * 3
         a[c], b[c], a[m], b[m] = MIN(c0, b0c), MAX(c1, b1c), MIN(b0m, left), MAX(b1m, right)

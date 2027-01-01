@@ -1,0 +1,291 @@
+"""request/judge.py, measure.py, fem.py and matdb.py against closed forms and hand-made feature trees.
+
+Closed forms and the errors seen on 1 Jan 2027 (coarse mesh unless said): printed by `python tests/request/test_judge.py`, pinned below with the tolerances written there."""
+import math
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("build123d")
+pytest.importorskip("netgen")
+pytest.importorskip("skfem")
+
+from phlasma.cad import features as FT  # noqa: E402
+from phlasma.request import fem, judge as J, matdb  # noqa: E402
+from phlasma.request.measure import Measured, normal  # noqa: E402
+
+E6, SY6 = 68900.0, 276.0
+
+
+def pad(i, role, n, at, w, h, **kw):
+    return {"id": i, "role": role, "kind": "pad", "normal": n, "at": at, "w_mm": w, "h_mm": h, **kw}
+
+
+def spec(ifs, loads=(), **kw):
+    return {"schema": "phlasma.request/1", "material": kw.pop("material", "6061_T6"), "process": kw.pop("process", "cnc"), "interfaces": ifs, "loads": list(loads), "limits": kw.pop("limits", {}), **kw}
+
+
+def cand(features, params=None, ifs=None):
+    return {"id": "t", "family": "t", "design": {"params": params or {}, "features": features}, "interfaces": ifs or {}}
+
+
+def box(i, lo, size, mode="add"):
+    return {"id": i, "type": "box", "min": lo, "size": size, "mode": mode}
+
+
+def rows(r):
+    return {x["name"]: x for x in r["rows"]}
+
+
+def err(a, b):
+    return a / b - 1
+
+
+# ---------------------------------------------------------------- the closed forms: each returns {name: relative error}
+def cantilever(level="coarse"):
+    L, b, t, P = 100.0, 20.0, 8.0, 100.0
+    s = spec([pad("root", "fixed", "-x", [0, 0, 0], b, t), pad("tip", "load", "+x", [L, 0, 0], b, t)], [{"on": "tip", "force_n": [0, 0, -P]}], limits={"max_deflection_mm": 5})
+    r = J.judge(s, cand([box("a", [0, -b / 2, -t / 2], [L, b, t])]), None, level)
+    R, I = rows(r), b * t ** 3 / 12
+    G = E6 / (2 * 1.33)
+    d = P * L ** 3 / (3 * E6 * I) + 1.2 * P * L / (G * b * t)               # Timoshenko
+    e = 0.1 * math.sqrt(b * t)                                                   # the strength row reads the stress from the border of the zone left out
+    hand = math.sqrt((6 * P * L / (b * t * t)) ** 2 + 3 * (1.5 * P / (b * t)) ** 2)
+    return {"tip deflection": err(R["deflection (main)"]["value"], d), "bending stress": err(SY6 / R["strength (main)"]["value"], 6 * P * (L - e) / (b * t * t)),
+            "fixed-face row": err(SY6 / R["root: strength at the fixed face"]["value"], hand)}, r
+
+
+def plate_hole(level="coarse"):
+    L, D, d, t, P = 160.0, 40.0, 12.0, 5.0, 4000.0
+    s = spec([pad("a", "fixed", "-x", [-L / 2, 0, 0], D, t), pad("b", "load", "+x", [L / 2, 0, 0], D, t), {"id": "h", "role": "free", "kind": "bore", "normal": "+z", "at": [0, 0, t / 2], "d_mm": d, "fit": "plain"}],
+             [{"on": "b", "force_n": [P, 0, 0]}])
+    r = J.judge(s, cand([box("p", [-L / 2, -D / 2, -t / 2], [L, D, t]), {"id": "h", "type": "hole_at", "at": [0, 0, t / 2], "axis": "-z", "d": d, "through": True}]), None, level)
+    x = d / D
+    kt = 3.0 - 3.140 * x + 3.667 * x ** 2 - 1.527 * x ** 3                       # Pilkey 2005, on the net section, as printed at amesweb.info (read 1 Jan 2027)
+    return {"peak stress (Kt %.3f)" % kt: err(r["detail"]["fea"]["cases"]["main"]["von_mises_mpa"], kt * P / ((D - d) * t))}, r
+
+
+def l_bracket(level="coarse"):
+    H, L, b, t, P, rf = 80.0, 100.0, 24.0, 6.0, 60.0, 4.0
+    s = spec([pad("foot", "fixed", "-z", [t / 2, 0, 0], t, b), pad("tip", "load", "+x", [L, 0, H - t / 2], b, t)], [{"on": "tip", "force_n": [0, 0, -P]}], limits={"max_deflection_mm": 50})
+    r = J.judge(s, cand([box("v", [0, -b / 2, 0], [t, b, H]), box("h", [t, -b / 2, H - t], [L - t, b, t]), {"id": "f", "type": "fillet", "r": rf, "edges": {"between": ["v", "h"]}}]), None, level)
+    I, a = b * t ** 3 / 12, L - t / 2
+    dz = P * a ** 3 / (3 * E6 * I) + P * a * a * (H - t / 2) / (E6 * I)          # two bars on their centre lines: the arm bends, and turns with the post's top
+    dx = P * a * (H - t / 2) ** 2 / (2 * E6 * I)
+    sf = P / (b * t) + P * a * 6 / (b * t * t)                                       # the post: N / A + M / S, the same all the way up
+    return {"tip deflection": err(rows(r)["deflection (main)"]["value"], math.hypot(dz, dx)), "post bending, fixed-face row": err(SY6 / rows(r)["foot: strength at the fixed face"]["value"], sf),
+            "peak over the post's nominal": r["detail"]["fea"]["cases"]["main"]["von_mises_mpa"] / sf - 1}, r
+
+
+def lug(level="coarse"):
+    D, d, t, L, e, P = 40.0, 16.0, 8.0, 80.0, 44.0, 6000.0                           # square end, e > D as the published fit needs
+    s = spec([pad("root", "fixed", "-x", [-L, 0, 0], D, t), {"id": "pin", "role": "load", "kind": "bore", "normal": "+z", "at": [0, 0, t / 2], "d_mm": d, "fit": "plain"}], [{"on": "pin", "force_n": [P, 0, 0]}])
+    r = J.judge(s, cand([box("b", [-L, -D / 2, -t / 2], [L + e, D, t]), {"id": "h", "type": "hole_at", "at": [0, 0, t / 2], "axis": "-z", "d": d, "through": True}]), None, level)
+    R, x = rows(r), d / D
+    kt = 12.882 - 52.714 * x + 89.762 * x ** 2 - 51.667 * x ** 3                 # Pilkey 2005, closely fitting pin, on the net section, as printed at amesweb.info pin-joint (read 1 Jan 2027)
+    return {"bearing row": err(SY6 / R["pin: bore bearing"]["value"], P / (d * t)), "tear-out row": err(0.577 * SY6 / R["pin: bore tear-out"]["value"], P / (2 * (e - d / 2) * t)),
+            "peak stress (Kt %.3f)" % kt: err(r["detail"]["fea"]["cases"]["main"]["von_mises_mpa"], kt * P / ((D - d) * t))}, r
+
+
+CLOSED = (cantilever, plate_hole, l_bracket, lug)
+
+
+TOLS = {          # (coarse, final): the largest error allowed; what was seen is in judge.py's docstring
+    "tip deflection": (0.07, 0.06), "bending stress": (0.03, 0.03), "peak stress": (0.20, 0.08), "fixed-face row": (1e-3, 1e-3), "post bending": (1e-3, 1e-3), "bearing row": (1e-3, 1e-3), "tear-out row": (1e-3, 1e-3)}
+
+
+@pytest.mark.parametrize("case", CLOSED, ids=lambda f: f.__name__)
+def test_closed_form_coarse(case):
+    e, r = case()
+    for k, v in e.items():
+        tol = next((t[0] for n, t in TOLS.items() if k.startswith(n)), None)
+        if tol:
+            assert abs(v) < tol, (k, v)
+    assert r["detail"]["fea"]["cases"]["main"]["balance_error"] < 1e-5
+
+
+def test_final_level_reopens_the_step_and_converges():
+    e, r = plate_hole("final")
+    assert abs(next(iter(e.values()))) < 0.05 and all(x["ok"] for x in r["rows"]), [x for x in r["rows"] if not x["ok"]]
+    R = rows(r)
+    assert R["mesh convergence (stress)"]["value"] < 0.1 and len(r["detail"]["fea"]["meshes"]) == 2
+
+
+def test_stiffness_equals_scikit_fem():
+    from skfem.models.elasticity import lame_parameters, linear_elasticity
+    f = fem.Fem(fem.mesh_part(FT.build({"features": [box("a", [0, 0, 0], [30, 20, 10])]})["solid"], 12))
+    K, K2 = f.stiffness(7e4, 0.33), linear_elasticity(*lame_parameters(7e4, 0.33)).assemble(f.M.basis).tocsr()
+    assert abs(K - K2).max() < 1e-12 * abs(K2).max()
+
+
+def test_loads_have_the_asked_resultant():
+    s = FT.build({"features": [box("a", [0, 0, 0], [40, 30, 10]), {"id": "h", "type": "hole_at", "at": [20, 15, 10], "axis": "-z", "d": 12, "through": True}]})["solid"]
+    f = fem.Fem(fem.mesh_part(s, 8))
+    sums = lambda v: (v.reshape(-1, 3).sum(0), np.cross(f.X, v.reshape(-1, 3)).sum(0))
+    r = f.flat(normal("+z"), 10.0, lambda x: (x[:, 0] < 9.3) & (x[:, 1] > 4.7))           # a patch that fits no element edge
+    F, M, at = np.array([3.0, -5, 11]), np.array([40.0, 7, -9]), np.array([4.0, 17, 10])
+    got = sums(f.wrench(r, F, M, about=at))
+    assert np.allclose(got[0], F) and np.allclose(got[1], M + np.cross(at, F), atol=1e-6)
+    h = Measured(s).holes()[0]
+    got = sums(f.bearing(f.round(h["at"], h["axis"], h["d"], h["lo"], h["hi"]), np.array([100.0, 0, 0])))
+    assert abs(got[0][0] - 100) < 1e-6 and abs(got[0][1]) < 2 and abs(got[0][2]) < 1e-6
+
+
+# ---------------------------------------------------------------- measuring
+BLOCK = [box("b", [0, 0, 0], [100, 60, 20]), {"id": "h", "type": "hole_at", "at": [15, 15, 20], "axis": "-z", "d": 6.6, "through": True, "cbore": {"d": 11, "depth": 6}},
+         {"id": "t", "type": "hole_at", "at": [85, 15, 20], "axis": "-z", "d": 5.0, "depth": 12}, box("c", [40, 20, 12], [24, 16, 8], "cut"),
+         {"id": "s", "type": "hull_prism", "normal": "z", "circles": [[20, 45, 7], [38, 45, 7]], "from": 0, "depth": 20, "mode": "cut"}, {"id": "p", "type": "cylinder", "base": [85, 45, 20], "axis": "+z", "d": 9, "length": 14}]
+
+
+@pytest.fixture(scope="module")
+def block():
+    b = FT.build({"features": BLOCK})
+    assert b["ok"], b["error"]
+    return b["solid"]
+
+
+@pytest.mark.parametrize("reopened", [False, True])
+def test_measured_reads_back_what_was_made(block, tmp_path, reopened):
+    if reopened:
+        from build123d import export_step
+        export_step(block, str(tmp_path / "b.step"))
+        M = Measured.from_step(tmp_path / "b.step")
+    else:
+        M = Measured(block)
+    assert np.allclose(M.size, [100, 60, 34]) and M.bodies == 1 and M.valid
+    hole = {round(h["d"], 3): h for h in M.holes()}
+    assert set(hole) == {6.6, 11.0, 5.0} and "closed" in hole[5.0]["ends"] and "closed" not in hole[6.6]["ends"]
+    assert abs(hole[5.0]["length"] - 12) < 1e-6 and M.sunk(hole[6.6])["cbore"] == pytest.approx(11)
+    boss = [c for c in M.cyls if c["kind"] == "boss"]
+    assert len(boss) == 1 and boss[0]["d"] == pytest.approx(9) and boss[0]["length"] == pytest.approx(14)
+    s = M.slot_at(normal("+z"), [29, 45, 20], "u")
+    assert s["w"] == pytest.approx(7, abs=1e-3) and s["l"] == pytest.approx(25, abs=1e-3) and s["through"]
+    c = M.cavity_at(normal("+z"), [52, 28, 20])
+    assert (c["u"], c["v"], c["depth"]) == pytest.approx((24, 16, 8), abs=1e-3)
+    assert len(M.inside_corners()) == 4 and M.slot_at(normal("+z"), [70, 50, 20]) is None
+
+
+def test_thin_web_beside_a_hole_is_found():
+    M = Measured(FT.build({"features": [box("b", [0, 0, 0], [40, 30, 8]), {"id": "h", "type": "hole_at", "at": [20, 4, 8], "axis": "-z", "d": 6.6, "through": True}]})["solid"])
+    assert M.min_wall()[0] == pytest.approx(0.7, abs=0.02)
+
+
+def test_an_l_bracket_root_is_not_a_cutter_problem():
+    M = Measured(FT.build({"features": [box("a", [0, 0, 0], [60, 30, 6]), box("b", [0, 0, 6], [6, 30, 40])]})["solid"])
+    assert M.inside_corners() == [] and len(M.concave_edges()) == 1
+
+
+# ---------------------------------------------------------------- interface rows: a right part passes, a wrong one fails on the right row
+def plate(dx=40.0, d=5.5, t=6.0):
+    return cand([box("p", [-40, -20, -t], [80, 40, t])] + [{"id": f"h{i}", "type": "hole_at", "at": [x, 0, 0], "axis": "-z", "d": d, "through": True} for i, x in enumerate((-dx / 2, dx / 2))])
+
+
+BOLTS = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "+z", "at": [0, 0, 0], "screw": "M5", "hole": "clearance", "count": 2, "layout": "line", "dx": 40.0, "dy": None}
+
+
+def bad(r):
+    return {x["name"] for x in r["rows"] if not x["ok"]}
+
+
+def test_bolt_pattern_rows():
+    s = spec([BOLTS])
+    assert bad(J.judge(s, plate())) == set()
+    assert bad(J.judge(s, plate(dx=40.4))) == {"b: hole position error"}
+    assert bad(J.judge(s, plate(d=6.6))) == {"b: hole diameter error"}
+    r = J.judge(s, cand(plate()["design"]["features"][:2]))
+    assert "b: holes found" in bad(r)
+    assert "no load" in r["detail"]["fea_skipped"]
+
+
+def test_nulls_come_from_the_candidate_and_stated_numbers_win():
+    i = {**BOLTS, "at": [0, 0, None], "dx": 40.0}
+    s, c = spec([i]), plate()
+    c["interfaces"] = {"b": {**i, "at": ["e", 0, "-t + t"], "dx": 41}}
+    c["design"]["params"] = {"t": 6, "e": 3}
+    assert bad(J.judge(s, c)) == set()                                              # x = 0 and dx = 40 are the request's; only z was the candidate's to choose
+    c["interfaces"]["b"]["at"] = [0, 0, None]
+    with pytest.raises(ValueError, match="no position"):
+        J.judge(s, c)
+
+
+def test_sizes_stated_dims_keepout_and_mass():
+    s = spec([BOLTS], size_mm={"x": {"eq": 80}, "y": {"max": 39}}, stated_dims=[{"what": "plate_thickness", "value": 6, "of": None}, {"what": "plate_thickness", "value": 7, "of": None}],
+             keepouts=[{"min": [-50, -50, -10], "max": [-35, 50, 10], "why": "cable"}], limits={"max_mass_g": 40})
+    assert bad(J.judge(s, plate())) == {"size y max", "plate_thickness 7", "keep-out 1: intrusion", "mass"}
+
+
+def test_geometry_far_off_skips_the_fea_and_grades_it():
+    i = {"id": "t", "role": "load", "kind": "pad", "normal": "-z", "at": [30, 0, -6], "w_mm": 10, "h_mm": 10}
+    s = spec([BOLTS, i], [{"on": "t", "force_n": [0, 0, 50]}])
+    a, b = (J.judge(s, plate(dx=x)) for x in (44.0, 41.0))
+    sa, sb = rows(a)["strength (main)"], rows(b)["strength (main)"]
+    assert "too much" in a["detail"]["fea_skipped"] and not sa["ok"] and 0 < sa["margin"] < sb["margin"] < 1
+    assert {n for n in rows(a)} >= {"b: bolt bearing", "b: screw strength", "strength (main)"}
+
+
+def test_a_bolted_plate_passes_and_scales_with_the_load():
+    i = {"id": "t", "role": "load", "kind": "pad", "normal": "-z", "at": [0, 0, -6], "w_mm": 10, "h_mm": 10}
+    go = lambda F: rows(J.judge(spec([BOLTS, i], [{"on": "t", "force_n": [0, 0, -F]}], limits={"max_deflection_mm": 1}), plate()))
+    a, b = go(100.0), go(1000.0)
+    assert a["strength (main)"]["value"] == pytest.approx(10 * b["strength (main)"]["value"], rel=1e-3)
+    assert b["deflection (main)"]["value"] == pytest.approx(10 * a["deflection (main)"]["value"], rel=1e-3)
+    assert a["b: head pull-through"]["ok"] and a["b: edge distance"]["ok"]
+
+
+def test_cases_are_judged_apart():
+    i = {"id": "t", "role": "load", "kind": "pad", "normal": "-z", "at": [0, 0, -6], "w_mm": 10, "h_mm": 10}
+    R = rows(J.judge(spec([BOLTS, i], [{"on": "t", "force_n": [0, 0, -100], "case": "a"}, {"on": "t", "force_n": [0, 0, -200], "case": "b"}]), plate()))
+    assert R["strength (a)"]["value"] == pytest.approx(2 * R["strength (b)"]["value"], rel=1e-3)
+
+
+# ---------------------------------------------------------------- processes and materials
+def test_process_rules():
+    win = cand([box("p", [0, 0, 0], [60, 40, 3]), box("w", [20, 10, 0], [20, 20, 3], "cut")])
+    assert "make (inside corners)" in bad(J.judge(spec([], process="cnc"), win))
+    assert bad(J.judge(spec([], process="laser"), win)) == set()
+    r = J.judge(spec([], process=None), win)
+    assert r["detail"]["process"] == "laser" and bad(r) == set()                     # nothing stated: the process that suits the shape
+    step = cand([box("p", [0, 0, 0], [60, 40, 3]), box("q", [0, 0, 3], [20, 40, 5])])
+    assert "make (one flat profile)" in bad(J.judge(spec([], process="laser"), step))
+    assert "minimum wall" in bad(J.judge(spec([], process="fdm", material="PLA"), cand([box("p", [0, 0, 0], [60, 40, 0.5])])))
+
+
+def test_sheet_rules():
+    from build123d import Axis, Box, Pos, fillet
+    t, r = 2.0, 2.0
+    L = (Pos(25, 15, 1) * Box(50, 30, t) + Pos(1, 15, 15) * Box(t, 30, 30)).solid()
+    at = lambda x, z: [e for e in L.edges().filter_by(Axis.Y) if abs(e.center().X - x) < 1e-6 and abs(e.center().Z - z) < 1e-6]
+    good = fillet(at(t, t), r)
+    L = good
+    good = fillet(at(0, 0), r + t).solid()
+    s = spec([], process="sheet", material="5052_H32")
+    assert bad(J.judge_solid(good, s, cand([]), {})) == set()
+    assert bad(J.judge_solid(good, {**s, "material": "6061_T6"}, cand([]), {})) == {"make (bend radius)"}
+    sharp = (Pos(25, 15, 1) * Box(50, 30, t) + Pos(1, 15, 15) * Box(t, 30, 30)).solid()
+    assert "make (bend radius)" in bad(J.judge_solid(sharp, s, cand([]), {}))
+
+
+def test_every_material_has_what_the_judge_needs():
+    for k in matdb.MATERIALS:
+        m = matdb.get(k)
+        assert 0.2 < m["nu"] < 0.45 and m["E"] > 500 and m["sy"] > 1 and 0.5 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
+        assert m["isotropic"] or m["basis"]
+    assert matdb.MATERIALS["PLA"]["layer_knockdown"] == pytest.approx(37.6 / 50.8, abs=1e-3)
+    assert matdb.resolve("Stainless steel") == "304_annealed"
+    with pytest.raises(KeyError, match="no material record"):
+        matdb.get("unobtainium")
+
+
+def test_a_shape_that_cannot_be_built_is_a_failed_row():
+    r = J.judge(spec([]), cand([box("a", [0, 0, 0], [0, 5, 5])]))
+    assert not r["rows"][0]["ok"] and r["mass_g"] is None and "could not be built" in r["rows"][0]["method"]
+
+
+if __name__ == "__main__":
+    fem.mesh_part(FT.build({"features": [box("a", [0, 0, 0], [9, 9, 9])]})["solid"], 9)
+    for lv in ("coarse", "final"):
+        for f in CLOSED:
+            t0 = time.time()
+            e, r = f(lv)
+            print(lv, f.__name__, {k: round(v, 4) for k, v in e.items()}, f"{time.time() - t0:.1f} s", [m["tets"] for m in r["detail"]["fea"]["meshes"]], [(x["name"], x["value"]) for x in r["rows"] if not x["ok"]])

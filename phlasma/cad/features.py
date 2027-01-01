@@ -409,10 +409,11 @@ def _tool_faces(entry):
 
 def _on(entry, p, n):
     """does any face this feature's tools made pass through p with normal +-n"""
-    from OCP.gp import gp_Pnt
-    from OCP.TopAbs import TopAbs_OUT
-    for lo, hi, sas, surf, cls in _tool_faces(entry):
-        if all(l <= c <= h for l, c, h in zip(lo, p, hi)):
+    x, y, z = p
+    for (x0, y0, z0), (x1, y1, z1), sas, surf, cls in _tool_faces(entry):
+        if x0 <= x <= x1 and y0 <= y <= y1 and z0 <= z <= z1:
+            from OCP.gp import gp_Pnt
+            from OCP.TopAbs import TopAbs_OUT
             uv = sas.ValueOfUV(gp_Pnt(*p), 1e-6)
             if sas.Gap() < 1e-3 and abs(_dot(_normal(surf, uv.X(), uv.Y()), n)) > 1 - 1e-4 and cls.Perform(uv) != TopAbs_OUT:
                 return True

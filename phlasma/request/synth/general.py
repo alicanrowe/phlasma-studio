@@ -76,7 +76,9 @@ def _pads(p, spec, n, side=None):
             first.set(a, 0.0, "position not stated; taken as the origin")
     for f in F:
         for a in f.uv:
-            if f.coord(a) is None:
+            if f.coord(a) is None and a == first.k and f.k != first.k and first.kind != "bore":
+                f.set(a, S(first.f, -first.s * (max(abs(x) for x in f.span(a)) + f.head / 2 + 10.0)), f"distance from {first.id} not stated; MY CHOICE: 10 mm of clear space between them")
+            elif f.coord(a) is None:
                 f.set(a, first.coord(a), f"position not stated; in line with {first.id}")
         if f.f is None:
             if f.kind == "bore":
@@ -260,12 +262,12 @@ def _webs(p, spec, n, count):
             p.hull(f"web_{j + 1}a", m, c, (lo, S(lo, tw)))
             p.hull(f"web_{j + 1}b", m, c, (S(up, N(tw)), up))
             hi = max(hi, 0.4 * (p.now(up) - p.now(lo)))
-            p.keep_clear("its twin: two webs fill the whole width", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(K(2, tw), lo, N(up))})
+            p.never("its twin: two webs fill the whole width", S(K(2, tw), lo, N(up)))
         else:
             mid = _clear(p, (a, b), m, lo, up)
             p.hull(f"web_{j + 1}", m, c, (S(mid, K(-0.5, tw)), S(mid, K(0.5, tw))))
             hi = max(hi, p.now(up) - p.now(lo))
-            p.keep_clear("the edge of its pad", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": MAX(S(mid, K(0.5, tw), N(up)), S(lo, K(0.5, tw), N(mid)))})
+            p.never("the edge of its pad", MAX(S(mid, K(0.5, tw), N(up)), S(lo, K(0.5, tw), N(mid))))
     if tw in p.free:
         p.free[tw][1] = round(min(hi, 40.0), 3)
     _blend(p, spec, pads)
@@ -324,6 +326,7 @@ def _blend(p, spec, pads):
         for q in hit:
             if s in A and overlap(A[s], A[q]):
                 p.fillet(q, s, r, optional=True)
+    p.round = struts, r
     if fix:
         p.assume("fillet", p.params[r], "the stated fillet is put where the struts meet the pads; where the geometry leaves no room for it that corner stays sharp")
     p.stretch = {}
@@ -485,7 +488,10 @@ def _block(p, spec, n):
     lo, hi = MIN(*[q.lo[n] for q in pads]), MAX(*[q.hi[n] for q in pads])
     wide = p.var("fill", 0.35, 1.0)
     mid, hf = K(0.5, S(lo, hi)), f"{wide} * {K(0.5, S(hi, N(lo)))}"
-    c = [[x, y, 0] for q in pads for x in (q.lo[u], q.hi[u]) for y in (q.lo[v], q.hi[v])]
+    def ends(q, a):          # 0.5 mm inside a round hub: a face that only touches the cylinder leaves a seam line on the solid
+        d = 0.5 if q.kind == "hub" and a != q.face.k else 0
+        return S(q.lo[a], d), S(q.hi[a], -d)
+    c = [[x, y, 0] for q in pads for x in ends(q, u) for y in ends(q, v)]
     p.hull("body", n, c, (S(mid, N(hf)), S(mid, hf)))
     _blend(p, spec, pads)
     body = p.adds[-1]
@@ -493,7 +499,7 @@ def _block(p, spec, n):
     def met():
         """[(space, does the block run into it at the low, high and middle sizes)]"""
         ends = [p.values({k: (v if isinstance(v, list) else [v["low"], v["high"]])[e] for k, v in p.free.items()}) for e in (0, 1)] + [p.values()]
-        return [(o, [s is not None and overlap(solid2d(body, P), s) for P in ends for s in [solid2d(o["prism"], P)]]) for o in p.space if "skip" not in o["prism"]]
+        return [(o, [s is not None and overlap(solid2d(body, P), s) for P in ends for s in [solid2d(o["prism"], P)]]) for o in p.space]
     for low in (0.35, 0.5, 0.65, 0.8, 1.0) if wide in p.free else (1.0,):          # every clearance is a cut, and a cut must always remove something
         if wide in p.free:
             p.free[wide], p.params[wide] = [low, 1.0], (low + 1.0) / 2
