@@ -51,9 +51,9 @@ def barycentric_map(uv_f, uv_c, tris_c, X_c, limit=1.0):
     return (X_c[tris_c[k]] * w[..., None]).sum(1), out
 
 
-def map_state(src, meshes, log=print):
+def map_state(src, meshes, log=print, near=0.005):
     """Positions of the fine garment (pattern.build meshes) from a coarse drape's garment_state.npz (or its run folder).
-    Raises ValueError when the coarse drape is not the same pattern."""
+    Raises ValueError when the coarse drape is not the same pattern: a piece whose extent differs by more than `near` [m]."""
     path = os.path.join(src, "garment_state.npz") if os.path.isdir(src) else src
     with np.load(path) as z:
         Xc, uvc, Tc, pc = z["X"], z["uv"], z["tris"], z["piece"]
@@ -66,7 +66,7 @@ def map_state(src, meshes, log=print):
         own = np.flatnonzero(pc == i)
         u = uvc[own]
         off = max(np.abs(u.min(0) - M["uv"].min(0)).max(), np.abs(u.max(0) - M["uv"].max(0)).max())
-        if off > 0.005:  # corners are sampled exactly at any h; only a curve's extreme moves, by its sagitta
+        if off > near:  # corners are sampled exactly at any h; only a curve's extreme moves, by its sagitta
             raise ValueError(f"warm_start: piece {i} ({M['name']}) is {off * 1000:.1f} mm different in {path}: not the same pattern")
         loc = np.full(len(pc), -1)
         loc[own] = np.arange(len(own))

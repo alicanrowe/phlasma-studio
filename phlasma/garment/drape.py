@@ -629,6 +629,7 @@ def drape(job, out, log, **opts):
     # `warm_pose=true`: the coarse drape is sewn but its arms are still up (run it with pose_s=0, settle_s=0); only sew is
     # skipped and the fine mesh makes its own folds as the arms come down. Closer to the cold run (mean 0.5 mm at 8
     # iterations, 2.8 mm at 32) but not proven equal: at 32 iterations the left sleeve still differed beyond a 5 % dt change.
+    # `warm_near_mm` (default 5) lets it start from a neighbouring pattern, for a search over small pattern changes; confirm the winner cold.
     warm, arms_up = bool(o.get("warm_start")), bool(o.get("warm_pose"))
     if arms_up and not warm:
         raise ValueError("warm_pose needs warm_start")
@@ -636,7 +637,7 @@ def drape(job, out, log, **opts):
         if o.get("from_state"):
             raise ValueError("warm_start and from_state can't be combined")
         from .warm import map_state
-        x0 = map_state(o["warm_start"], G["meshes"], log=log).astype(np.float32)
+        x0 = map_state(o["warm_start"], G["meshes"], log=log, near=float(o.get("warm_near_mm", 5.0)) / 1000).astype(np.float32)
         cl.x.assign(x0)
         cl.xp.assign(x0)
         cl.v.zero_()

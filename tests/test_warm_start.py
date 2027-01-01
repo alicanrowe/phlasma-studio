@@ -80,6 +80,8 @@ def test_other_pattern_is_refused(tmp_path):
         q[1] *= 1.05
     with pytest.raises(ValueError, match="front_L"):
         map_state(str(tmp_path / "s.npz"), pattern.build(other, h=0.008, log=lambda *a, **k: None)["meshes"], log=lambda *a, **k: None)
+    X = map_state(str(tmp_path / "s.npz"), pattern.build(other, h=0.008, log=lambda *a, **k: None)["meshes"], log=lambda *a, **k: None, near=1.0)  # a neighbouring pattern, when asked for
+    assert np.isfinite(X).all()
 
 
 def _run(rule, speed, metrics, n=100, dt=0.01):
