@@ -76,7 +76,7 @@ def test_what_does_not_build_is_said_at_once():
 HT = "Steel arm for a hex rod 10 mm across flats, one metre long, load of 300 lbf at the end, 45 degree bevel, at least 30 mm wide, 5/16 bolt hole"
 HS = {"name": "arm", "material": "A36", "dims": {"L": {"value": 1000, "quote": "one metre long"}, "w": {"value": 36, "quote": "at least 30 mm wide"}, "d": {"value": 8.4, "quote": "5/16 bolt hole"}, "af": {"value": 10, "quote": "hex rod 10 mm across flats"}, "t": 20},
       "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["L", "w", "t"], "quote": "arm"}, {"id": "hex", "type": "regular_prism", "n": 6, "across_flats": "af", "length": "t", "at": [20, "w/2", 0], "axis": "+z", "mode": "cut", "quote": "hex rod 10 mm across flats"},
-                {"id": "h", "type": "hole_at", "at": [500, "w/2", "t"], "axis": "-z", "d": "d", "through": True, "quote": "5/16 bolt hole"}, {"id": "c", "type": "chamfer", "r": 3, "edges": "vertical", "quote": "45 degree bevel"}],
+                {"id": "h", "type": "hole_at", "at": [500, "w/2", "t"], "axis": "-z", "d": "d", "through": True, "quote": "5/16 bolt hole"}, {"id": "c", "type": "chamfer", "r": 3, "edges": {"parallel": "z", "of": "b"}, "quote": "45 degree bevel"}],
       "interfaces": [{"id": "end", "role": "fixed", "kind": "region", "normal": "-x", "min": [-0.1, 0, 0], "max": [0.1, "w", "t"]}, {"id": "tip", "role": "load", "kind": "pad", "normal": "+z", "at": ["L - 5", "w/2", "t"]}],
       "loads": [{"on": "tip", "force_n": [0, 0, -1334.4666], "quote": "300 lbf at the end"}], "derived": [{"key": "loads.0.force_n", "value": [0, 0, -1334.4666], "expr": "-300*4.448222"}]}
 

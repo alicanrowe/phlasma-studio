@@ -1172,9 +1172,10 @@ def ground(spec, text=None, collect=False):
         for i in mine:
             hits[i].add(path)
     for it in items:          # the quote has a number the item does not, and the item has a number the request does not: the one was written for the other
-        mine = [x for x in chosen if _under(x["key"], it["key"])]
-        for t in q if mine and it["short"] and not it["why"] else ():
-            if it["key"] in t["quoted"] and t["k"] in "LA" and not hits[q.index(t)]:
+        own = [x for x in chosen if _under(x["key"], it["key"])]
+        for t in q if own and it["short"] and not it["why"] else ():
+            mine = [x for x in own if ("deg" in x["key"]) == (t["k"] == "A") and not x["key"].endswith("count")]
+            if mine and it["key"] in t["quoted"] and t["k"] in "LA" and not hits[q.index(t)]:
                 bad.append(f"{it['key']} has {', '.join(format(x['value'], 'g') if not isinstance(x['value'], str) else x['value'] for x in mine)}, which is not in the request, and its quote says {_say(t)}; correct it, or add a why")
                 break
     if loose:
