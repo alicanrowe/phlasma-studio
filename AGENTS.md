@@ -9,3 +9,11 @@
 - Judging is deterministic code. Do not call an LLM from library code.
 - Label results "simulation only, nothing built". Do not copy unlicensed public CAD into the repo.
 - Commit as the repo owner's identity already configured; no co-author or tool trailers.
+
+## Several branches at once
+
+- This repository is public. No client or garment measurements, traced photos, job or cut files of private pieces, host names or keys. Test with invented shapes; load private targets from a path at run time.
+- New code goes in a new module; shared files get a call site only. A new `cad` verb is one line in `VERBS` (phlasma/cad/verbs.py), in alphabetical order.
+- CI runs every `tests/test_*.py`; do not edit workflow files to add a test. A slow test file can be listed in `tests/durations.json`, otherwise it counts as 10 s.
+- `docs/VERBS.md` is generated: on a merge conflict, regenerate it instead of editing it.
+- A skipped test is not a pass. Read the `-rs` list before reporting green.

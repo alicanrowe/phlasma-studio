@@ -61,7 +61,7 @@ All numbers below were read from the repo unless marked.
 | Claim | Result | Where |
 |---|---|---|
 | Test suite | 342 test functions, including property and fuzz tests for the constraint, mate and drive code | `tests/` |
-| CI on `main` (16 Dec) | ci, docker, regression, repro green. **`portable` (Windows/macOS/Linux matrix) is red.** | `.github/workflows/` |
+| CI on `main` | every test file, the four flagship designs, licence and security audit, reproducible wheel, offline container, Windows/macOS/Linux core | `.github/workflows/` |
 | Solver self-checks | Cantilever stress and deflection, minimum-jerk torque and Monte Carlo probability must match textbook answers on every record | `phlasma/cad/benchmarks.py` |
 | Stinger r14b, `phlasma verify` | 28 requirements, 0 failed, 0 unverified, record status `verified`. All 28 are "verified imported": stage results produced in that run and imported into the record, not per-requirement simulations. Drive margins: pitch 2.13x, Z 1.75x, Y stroke 3.14x, X 5.22x, Geneva crank 11.04x. | `examples/mech/stinger_r14/` |
 | Stinger drive sensitivity | Monte Carlo on assumed inputs (48 samples, seed 14): with the 16-tooth Y pulley all drives pass in 77 % of samples. Y stroke was the fragile one (0.99x at doubled stone friction before the fix). | `reports/monte_carlo.md`, `reports/tolerance_sweep.md` |

@@ -4,9 +4,14 @@ render_views(items, out_dir, views=("front","back","side","34"), ...) where item
   {"name", "V": (n,3) m, "F": (m,3), "mat": "leather"|"denim"|"mannequin"|"clay"|"metal", "color": (r,g,b) linear,
    "smooth": True, "thick": 0.0013 (solidify, m)}
 or trimesh objects (rendered as clay). Z up, the subject faces +Y. Output: PNGs composited on white + run metadata.
+
+style="dark_product": black goods on a black ground. Black world, the light rig of phlasma.render.rig (soft key, rim strips,
+top strip, graded card), quiet mannequin, AgX. mat="steerhide": oiled black steer; its pebble grain follows the item's "uv"
+(pattern METRES, per vertex (n,2) or per face corner (m,3,2)) when present, else object space.
 """
 import math
 import os
+import time
 
 import numpy as np
 
@@ -42,8 +47,17 @@ def _mat(bpy, kind, color):
         bsdf.inputs["Metallic"].default_value = 1.0
         bsdf.inputs["Roughness"].default_value = 0.25
         return m
+    if kind in ("form", "nickel"):  # dark_product's mannequin and metal parts
+        from phlasma.render.scene import material
+        q = material(kind, color)
+        for n, v in (("Base Color", (*map(float, q[:3]), 1)), ("Roughness", q[3]), ("Metallic", q[4]), ("Specular IOR Level", q[7])):
+            bsdf.inputs[n].default_value = v
+        return m
     if kind == "denim":
         _denim(nt, bsdf, color or (0.045, 0.054, 0.080))
+        return m
+    if kind == "steerhide":
+        _steerhide(nt, bsdf, color or STEER)
         return m
     # leather: cloudy hand-dye colour, grain bump, waxy (not lacquer) sheen
     c = color or (0.16, 0.022, 0.026)
@@ -74,6 +88,101 @@ def _mat(bpy, kind, color):
     bsdf.inputs["Coat Roughness"].default_value = 0.5
     bsdf.inputs["Specular IOR Level"].default_value = 0.35
     return m
+
+
+STEER = (0.0130, 0.0140, 0.0155)  # black aniline dye, a touch cool
+CUT_EDGE = 2.2  # a raw cut edge shows undyed fibre: this much lighter than the face
+
+
+def _steerhide(nt, bsdf, c):
+    """Oiled black steer. Nearly all the light comes back as specular: a dielectric (IOR 1.5) face of medium roughness
+    under a partial, smoother oil/wax film. Grain: the height tile of phlasma.render.grain, in metres, as bump."""
+    bpy = _bpy()
+    from phlasma.render import grain
+    from phlasma.render.scene import STEERHIDE_P as Q
+    N, ln = nt.nodes.new, nt.links.new
+    co = N("ShaderNodeVectorMath")  # metres -> tiles; _grain_uv swaps object space for the item's pattern coordinates
+    co.name, co.operation = "grain_co", "SCALE"
+    co.inputs["Scale"].default_value = 1.0 / grain.TILE
+    obj = N("ShaderNodeTexCoord").outputs["Object"]
+    ln(obj, co.inputs[0])
+    cloud = N("ShaderNodeTexNoise")
+    cloud.inputs["Scale"].default_value = Q["cloud"]
+    cloud.inputs["Detail"].default_value = 2.0
+    ln(obj, cloud.inputs["Vector"])
+    tint = N("ShaderNodeValToRGB")
+    for el, k in zip(tint.color_ramp.elements, (1 - Q["var"], 1 + Q["var"])):
+        el.color = (*(min(1.0, x * k) for x in c), 1)
+    ln(cloud.outputs[0], tint.inputs[0])
+    ln(tint.outputs[0], bsdf.inputs["Base Color"])
+    rough = N("ShaderNodeMapRange")
+    for k, v in zip(("From Min", "From Max", "To Min", "To Max"), (0.3, 0.7, *Q["rough"])):
+        rough.inputs[k].default_value = v
+    ln(cloud.outputs[0], rough.inputs["Value"])
+    ln(rough.outputs["Result"], bsdf.inputs["Roughness"])
+    tex = N("ShaderNodeTexImage")
+    tex.name, tex.projection, tex.projection_blend = "grain_tex", "BOX", 0.3
+    H = grain.height()
+    im = bpy.data.images.get("steer_grain")
+    if im is None:
+        im = bpy.data.images.new("steer_grain", H.shape[1], H.shape[0], float_buffer=True, is_data=True)
+        px = np.ones((H.size, 4), np.float32)
+        px[:, :3] = (H.reshape(-1, 1) / GRAIN_H)
+        im.pixels.foreach_set(px.ravel())
+        im.pack()
+    tex.image = im
+    ln(co.outputs[0], tex.inputs[0])
+    bump = N("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 1.0
+    bump.inputs["Distance"].default_value = GRAIN_H * Q["grain"]
+    ln(tex.outputs["Color"], bump.inputs["Height"])
+    # break: the soft creasing of worn hide, 1 to 3 cm apart, in patches. Material relief in the shading only: it never moves
+    # the cloth, and at 0.3 mm it is far below a drape fold
+    fine, patch = N("ShaderNodeTexNoise"), N("ShaderNodeTexNoise")
+    for t, wave, det, dist in ((fine, Q["crease_wave"], 2.0, 1.2), (patch, 0.11, 1.0, 0.0)):
+        t.inputs["Scale"].default_value, t.inputs["Detail"].default_value, t.inputs["Distortion"].default_value = grain.TILE / wave, det, dist
+        ln(co.outputs[0], t.inputs["Vector"])
+    vee = N("ShaderNodeMapRange")  # |noise - 1/2|: narrow valleys between soft pillows
+    ab, mn, mul = N("ShaderNodeMath"), N("ShaderNodeMath"), N("ShaderNodeMath")
+    mn.operation, ab.operation, mul.operation = "SUBTRACT", "ABSOLUTE", "MULTIPLY"
+    mn.inputs[1].default_value = 0.5
+    ln(fine.outputs[0], mn.inputs[0]), ln(mn.outputs[0], ab.inputs[0]), ln(ab.outputs[0], vee.inputs["Value"])
+    vee.interpolation_type = "SMOOTHSTEP"
+    vee.inputs["From Max"].default_value = 0.12
+    where = N("ShaderNodeMapRange")
+    where.inputs["From Min"].default_value, where.inputs["From Max"].default_value, where.inputs["To Min"].default_value = 0.40, 0.62, 0.25
+    ln(patch.outputs[0], where.inputs["Value"])
+    ln(vee.outputs["Result"], mul.inputs[0]), ln(where.outputs["Result"], mul.inputs[1])
+    crease = N("ShaderNodeBump")
+    crease.name = "crease"
+    crease.inputs["Distance"].default_value = Q["crease"]
+    ln(mul.outputs[0], crease.inputs["Height"])
+    ln(crease.outputs["Normal"], bump.inputs["Normal"])
+    ln(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    ln(bump.outputs["Normal"], bsdf.inputs["Coat Normal"])
+    bsdf.inputs["Specular IOR Level"].default_value = 0.5
+    bsdf.inputs["Coat Weight"].default_value = Q["coat"]
+    bsdf.inputs["Coat Roughness"].default_value = Q["coat_rough"]
+    bsdf.inputs["Coat IOR"].default_value = 1.5
+
+
+GRAIN_H = 2e-4  # the tile is stored as height / GRAIN_H
+
+
+def _grain_uv(me, mats, uv):
+    """Pattern coordinates (metres) -> the steerhide grain. uv: per vertex (n,2) or per face corner (m,3,2)."""
+    uv = np.asarray(uv, float)
+    if uv.ndim == 2:
+        vi = np.zeros(len(me.loops), int)
+        me.loops.foreach_get("vertex_index", vi)
+        uv = uv[vi]
+    me.uv_layers.new(name="grain").data.foreach_set("uv", uv.reshape(-1))
+    for m in mats:
+        nt = m.node_tree
+        u = nt.nodes.new("ShaderNodeUVMap")
+        u.uv_map = "grain"
+        nt.links.new(u.outputs[0], nt.nodes["grain_co"].inputs[0])
+        nt.nodes["grain_tex"].projection = "FLAT"
 
 
 def _denim(nt, bsdf, c):
@@ -239,6 +348,8 @@ def _add_mesh(bpy, it):
             pass
         mod = ob.modifiers.new("sub", "SUBSURF")
         mod.levels = mod.render_levels = it["subsurf"]
+        if it.get("limit_surface") is False:  # plain subdivision: same look, and 44k vertices take 0.4 GB, not over 6
+            mod.use_limit_surface = False
     ob.data.materials.append(_mat(bpy, it.get("mat", "clay"), it.get("color")))
     if it.get("image") and it.get("uv") is not None:
         # a CAD part's own texture (wood grain, etched graduations, decals): per-vertex UVs + image into Base Color
@@ -264,6 +375,8 @@ def _add_mesh(bpy, it):
         rim = _mat(bpy, it.get("mat", "clay"), it["rim_color"])
         rim.node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value = 0.25  # burnished edge
         ob.data.materials.append(rim)
+    if it.get("mat") == "steerhide" and it.get("uv") is not None and not it.get("image"):
+        _grain_uv(me, ob.data.materials, it["uv"])
     if it.get("woodlib"):  # an external wood library's material (e.g. a hardwood skill's woodlib_bl.apply)
         _woodlib(ob, it["woodlib"])
     return ob
@@ -287,13 +400,29 @@ def _woodlib(ob, spec):
 
 
 def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(1080, 1350), samples=96,
-                 target=None, height=None, device=None, log=print, prefix="view", floor=True, elev=0.0, lens=85, ground="#ffffff"):
+                 target=None, height=None, device=None, log=print, prefix="view", floor=None, elev=0.0, lens=85, ground=None,
+                 style="studio", exposure=0.0, mats=None, mask=False, crop=None):
+    """style "studio" (default) | "dark_product" (ground #000000, no floor). mats: {"leather": "steerhide"} swaps materials
+    by kind. exposure: stops. mask=True also writes <prefix>_<view>_mask.png (R hide, G metal, B mannequin) for
+    phlasma.render.measure. crop: (x0, y0, x1, y1) fractions of the frame, origin top left: that part only, at full scale."""
+    if style not in ("studio", "dark_product"):
+        raise ValueError(f"unknown style {style!r}")
+    dark = style == "dark_product"
+    floor = (not dark) if floor is None else floor
+    ground = ground or ("#000000" if dark else "#ffffff")
+    if dark or mats:
+        from phlasma.render.scene import restyle
+        items = restyle(items, style, mats)
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.samples = samples
     sc.cycles.use_denoising = True
+    if dark:  # convex dark goods: light past the third bounce is under a display step; adaptive sampling stops lit-flat areas early
+        cy = sc.cycles
+        cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces, cy.adaptive_threshold = 4, 2, 3, 0.02
+        cy.caustics_reflective = cy.caustics_refractive = False
     try:
         prefs = bpy.context.preferences.addons["cycles"].preferences
         prefs.compute_device_type = "OPTIX"
@@ -305,6 +434,10 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
     except Exception:
         sc.cycles.device = "CPU"
     sc.render.resolution_x, sc.render.resolution_y = size
+    if crop:
+        r = sc.render
+        r.use_border = r.use_crop_to_border = True
+        r.border_min_x, r.border_max_x, r.border_min_y, r.border_max_y = crop[0], crop[2], 1 - crop[3], 1 - crop[1]
     sc.render.film_transparent = True
     sc.view_settings.view_transform = "AgX"
     try:
@@ -320,12 +453,13 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
     lo, hi = allV.min(0), allV.max(0)
     ctr = (lo + hi) / 2 if target is None else np.asarray(target, float)
     h = (hi - lo).max() if height is None else height
-    # world: neutral grey studio
+    # world: neutral grey studio (dark_product: black, so every reflection is one of the rig's lights)
     w = bpy.data.worlds.new("studio")
     sc.world = w
     w.use_nodes = True
     w.node_tree.nodes["Background"].inputs["Color"].default_value = (0.55, 0.55, 0.55, 1)
-    w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
+    w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0 if dark else 0.55
+    sc.view_settings.exposure = exposure
     # key: big soft source front-above; fill from camera side; floor catcher for a contact shadow
     def area(name, loc, rot, size_, power):
         L = bpy.data.lights.new(name, "AREA")
@@ -339,12 +473,20 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
     rig = bpy.data.objects.new("rig", None)
     sc.collection.objects.link(rig)
     rig.location = (ctr[0], ctr[1], 0)
-    k = area("key", (ctr[0] + 1.2, ctr[1] + 2.2, ctr[2] + 2.0), (math.radians(-50), 0, math.radians(150)), 2.5, 900)
-    f = area("fill", (ctr[0] - 2.2, ctr[1] + 1.8, ctr[2] + 0.3), (math.radians(-80), 0, math.radians(-130)), 3.0, 350)
-    b = area("top", (ctr[0], ctr[1] - 0.5, ctr[2] + 2.6), (0, 0, 0), 3.0, 300)
-    for o in (k, f, b):
+    if dark:
+        from mathutils import Matrix
+        from phlasma.render import rig as _rig
+        ls = [_area(bpy, f"L{i}", L) for i, L in enumerate(_rig(ctr, h, np.array([0.0, 1.0, 0.0]), style))]
+    else:
+        k = area("key", (ctr[0] + 1.2, ctr[1] + 2.2, ctr[2] + 2.0), (math.radians(-50), 0, math.radians(150)), 2.5, 900)
+        f = area("fill", (ctr[0] - 2.2, ctr[1] + 1.8, ctr[2] + 0.3), (math.radians(-80), 0, math.radians(-130)), 3.0, 350)
+        b = area("top", (ctr[0], ctr[1] - 0.5, ctr[2] + 2.6), (0, 0, 0), 3.0, 300)
+        ls = (k, f, b)
+    for o in ls:
         o.parent = rig
         o.matrix_parent_inverse = rig.matrix_world.inverted()
+        if dark:  # matrix_world is stale here (identity): the studio look depends on that, an off-centre subject must not
+            o.matrix_parent_inverse = Matrix.Translation(-rig.location)
     if floor:  # contact shadow for things that stand (boots, bags); off for jackets on a form
         bpy.ops.mesh.primitive_plane_add(size=20, location=(ctr[0], ctr[1], lo[2]))
         bpy.context.active_object.is_shadow_catcher = True
@@ -371,13 +513,71 @@ def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(10
         rig.rotation_euler = (0, 0, -ang)
         raw = os.path.join(out_dir, f"_{prefix}_{v}_rgba.png")
         sc.render.filepath = raw
+        t0 = time.time()
         bpy.ops.render.render(write_still=True)
+        secs = round(time.time() - t0, 1)
         final = os.path.join(out_dir, f"{prefix}_{v}.png")
         _on_white(raw, final, ground)
         os.remove(raw)
+        if mask:
+            _mask(bpy, sc, os.path.join(out_dir, f"{prefix}_{v}_mask.png"))
         outs.append(final)
-        log("render", view=v, file=final)
+        log("render", view=v, file=final, seconds=secs)
     return outs
+
+
+def _area(bpy, name, L):
+    """A phlasma.render rect light (centre, half-sides, radiance) as a Blender area light of the same radiance."""
+    from mathutils import Matrix
+    hu, hv, rgb = (np.asarray(L[k], float) for k in ("hu", "hv", "rgb"))
+    w, hh = 2 * np.linalg.norm(hu), 2 * np.linalg.norm(hv)
+    d = bpy.data.lights.new(name, "AREA")
+    d.shape, d.size, d.size_y = "RECTANGLE", w, hh
+    d.color = rgb / rgb.max()
+    d.energy = WATT * rgb.max() * w * hh
+    o = bpy.data.objects.new(name, d)
+    z = np.cross(hu, hv)  # rig lights emit along hu x hv, Blender's along -Z
+    M = np.eye(4)
+    M[:3, :3] = np.c_[hu / np.linalg.norm(hu), -hv / np.linalg.norm(hv), -z / np.linalg.norm(z)]
+    M[:3, 3] = L["center"]
+    o.matrix_world = Matrix(M.tolist())
+    o.visible_camera = False
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+
+WATT = math.pi  # Blender area light: radiance = watts / (pi * area)
+
+
+def _mask(bpy, sc, path):
+    """What is hide (R), metal (G), mannequin (B) in the shot just rendered: flat emission, a few samples, then put back."""
+    flat = {}
+    for k, c in {"hide": (1, 0, 0), "metal": (0, 1, 0), "mannequin": (0, 0, 1), "other": (0, 0, 0)}.items():
+        m = flat[k] = bpy.data.materials.new("mask_" + k)
+        m.use_nodes = True
+        b = m.node_tree.nodes["Principled BSDF"]
+        b.inputs["Base Color"].default_value = (0, 0, 0, 1)
+        b.inputs["Specular IOR Level"].default_value = 0.0
+        b.inputs["Emission Color"].default_value = (*c, 1)
+        b.inputs["Emission Strength"].default_value = 1.0
+    old = []
+    for ob in sc.objects:
+        for sl in getattr(ob, "material_slots", []):
+            k = sl.material.name.split(".")[0] if sl.material else ""
+            old.append((sl, sl.material))
+            sl.material = flat[{"leather": "hide", "steerhide": "hide", "nickel": "metal", "form": "mannequin"}.get(k, k if k in flat else "other")]
+    vs, cy, r = sc.view_settings, sc.cycles, sc.render
+    keep = vs.view_transform, vs.look, vs.exposure, cy.samples, cy.use_denoising, r.filepath
+    vs.view_transform, vs.exposure, cy.samples, cy.use_denoising, r.filepath = "Standard", 0.0, 8, False, path
+    lights = [o for o in sc.objects if o.type == "LIGHT"]
+    for o in lights:
+        o.hide_render = True
+    bpy.ops.render.render(write_still=True)
+    for o in lights:
+        o.hide_render = False
+    vs.view_transform, vs.look, vs.exposure, cy.samples, cy.use_denoising, r.filepath = keep
+    for sl, m in old:
+        sl.material = m
 
 
 def _on_white(src, dst, ground="#ffffff"):
