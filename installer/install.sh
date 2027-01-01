@@ -26,8 +26,8 @@ if [ -n "$UN" ]; then
     exit 0
   fi
   if [ -x "$DIR/bin/phlasma" ]; then
-    "$DIR/bin/phlasma" app --stop || true
-    "$DIR/bin/phlasma" install --uninstall
+    "$DIR/bin/phlasma" app --stop 2>/dev/null || true
+    "$DIR/bin/phlasma" install --uninstall || echo "This install is damaged, so its icon and its entries in your LLM clients may still be there."
   fi
   [ "$(readlink "$LINK" 2>/dev/null)" != "$DIR/bin/phlasma" ] || rm -f "$LINK"
   # the marks that say it is ours go last, so an interrupted removal can be run again
