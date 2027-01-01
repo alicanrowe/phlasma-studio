@@ -20,8 +20,12 @@ import json
 import math
 import os
 import re
+import threading
 import time
 import traceback
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as Late
+from concurrent.futures.process import BrokenProcessPool
 
 from ..core.jobs import BadJob
 
@@ -33,7 +37,8 @@ SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its
 KEEP = 3                 # topologies that get search budget
 SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
 GIVE_UP = 2.0            # a topology whose first passing designs weigh this many times the best part so far is dropped (the searches measured here took 0.5 to 0.8 off a first design)
-GLOBAL_PART = 0.4        # of a topology's budget for optimize2, the rest for the pattern search
+MODEL_PART = 0.7         # of a topology's budget for the fitted model, the rest for the pattern search
+ROUND = (1.0, 1.04, 1.1, 1.2)          # how much more than needed each design of a round should have by the fit. MY CHOICE
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
 RETRY_BUDGET = 14        # coarse judge calls after a design failed the final judge
@@ -142,7 +147,7 @@ def _keep_field(cand, params, level):
 def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
     """runs in the worker; the solid stays there (it does not pickle). The facts of the second reading are measured on the same solid as the spec's own rows"""
     try:
-        spec = in_numbers(spec, params)
+        spec, t0 = in_numbers(spec, params), time.process_time()
         field = _keep_field(cand, params, level)
         r = fn(spec, cand, params, level=level)
         field()
@@ -152,7 +157,7 @@ def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
             if not extra and facts.get("facts"):
                 raise RuntimeError("the facts of the second reading were not checked")
             rows = rows + [{**w, "source": "fact"} for w in extra]
-        return {"rows": rows, "mass_g": r["mass_g"], "detail": r.get("detail"), "unmeasured": (r.get("detail") or {}).get("unmeasured") or []}
+        return {"rows": rows, "mass_g": r["mass_g"], "detail": r.get("detail"), "unmeasured": (r.get("detail") or {}).get("unmeasured") or [], "cpu_s": time.process_time() - t0}
     except Exception as e:  # noqa: BLE001 - a design the judge cannot build or measure is a failed design that says why
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
@@ -171,29 +176,140 @@ def _quick_call(fn, facts, spec, cand, params):
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
 
-class Judge:
-    """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run"""
+class Lanes:
+    """`n` worker processes, each with its own queue place, so that a crash or a hang costs the one design it was on. What the search is waiting for goes before what was only sent ahead"""
 
-    def __init__(self, fn, log, isolate=True, mass=None, facts=None, facts_fn=None, quick=None):
+    def __init__(self, n):
+        self.n, self.heap, self.count, self.cv, self.open, self.threads, self.pools = n, [], 0, threading.Condition(), True, [], [None] * n
+
+    def put(self, level, call, args, ahead=False):
+        f = Future()
+        f.what = (level, call, args)
+        with self.cv:
+            self.count += 1
+            heapq.heappush(self.heap, (int(ahead), self.count, f))
+            if len(self.threads) < self.n and len(self.threads) < len(self.heap):
+                self.threads.append(threading.Thread(target=self._work, args=(len(self.threads),), daemon=True))
+                self.threads[-1].start()
+            self.cv.notify()
+        return f
+
+    def hurry(self, f):
+        """someone waits for it now"""
+        with self.cv:
+            self.count += 1
+            if any(g is f for a, _, g in self.heap if a):
+                heapq.heappush(self.heap, (0, self.count, f))          # the later copy is passed over once the first has run
+
+    def _work(self, k):
+        while True:
+            with self.cv:
+                while self.open and not self.heap:
+                    self.cv.wait()
+                if not self.open:
+                    return
+                f = heapq.heappop(self.heap)[2]
+                if f.running() or f.done():          # the earlier of two copies, see hurry
+                    continue
+                f.set_running_or_notify_cancel()
+            level, call, args = f.what
+            f.set_result(self._one(k, level, call, args))
+
+    def _one(self, k, level, call, args):
+        try:
+            if self.pools[k] is None:
+                with _STARTING:
+                    from ..cad.optimize2 import _start_pool
+                    self.pools[k] = _start_pool(1)
+            return self.pools[k].submit(call, *args).result(timeout=CALL_TIMEOUT_S[level])
+        except Late:
+            self._end(k)
+            return {"error": f"Timeout: the {level} judge took over {CALL_TIMEOUT_S[level]} s on this design and was stopped"}
+        except BrokenProcessPool:
+            self._end(k)
+            return {"error": "Crash: the geometry or FEA library crashed on this design (worker process died)"}
+        except Exception as e:  # noqa: BLE001 - the lanes were closed under it, or the design does not pickle
+            return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+    def _end(self, k):
+        pool, self.pools[k] = self.pools[k], None
+        if pool is not None:
+            for p in list((getattr(pool, "_processes", None) or {}).values()):
+                p.terminate()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def close(self):
+        with self.cv:
+            self.open, self.heap = False, []
+            self.cv.notify_all()
+        with _STARTING:
+            for k in range(self.n):
+                self._end(k)
+
+
+_STARTING = threading.Lock()          # the main module is hidden while a worker starts, so they start one at a time
+
+
+def lanes():
+    """worker processes for one request: the processors this process may use, four at most (beyond that the search has nothing to send ahead), or $PHLASMA_MAKE_JOBS"""
+    try:
+        have = len(os.sched_getaffinity(0))
+    except AttributeError:          # not on macOS or Windows
+        have = os.cpu_count() or 1
+    try:
+        have = int(os.environ.get("PHLASMA_MAKE_JOBS") or have)
+    except ValueError:
+        pass
+    return max(1, min(4, have))
+
+
+class Judge:
+    """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run. Several designs are judged at once: `ahead` sends the ones the search
+    is likely to ask for next, and the answer is the same whenever it comes, so what is found does not depend on how many there are or which ends first"""
+
+    def __init__(self, fn, log, isolate=True, mass=None, facts=None, facts_fn=None, quick=None, jobs=None):
         self.quickfn = quick
         self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
         self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
-        self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
-
+        self.lanes, self.sent, self.cache, self.calls = None, {}, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
+        self.jobs, self.lock = (jobs or lanes()) if isolate else 1, threading.RLock()
         self.watch = False          # True: one log line for each design judged, for a window that shows the work
 
+    @staticmethod
+    def _key(spec, cand, params, level):
+        return hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
+
+    def _send(self, spec, cand, params, level, ahead):
+        with self.lock:
+            if self.lanes is None:
+                self.lanes = Lanes(self.jobs)
+            key = self._key(spec, cand, params, level)
+            if key not in self.sent:
+                self.sent[key] = self.lanes.put(level, _judge_call, (self.fn, spec, cand, params, level, self.facts, self.facts_fn), ahead)
+            elif not ahead:
+                self.lanes.hurry(self.sent[key])
+            return self.sent[key]
+
+    def ahead(self, spec, cand, many, level="coarse"):
+        """start judging designs that will probably be asked for. Nothing is counted or logged until they are"""
+        if self.jobs > 1:
+            for p in many:
+                self._send(spec, cand, p, level, True)
+
     def __call__(self, spec, cand, params, level="coarse"):
-        key = hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
+        key = self._key(spec, cand, params, level)
         if key not in self.cache:
-            self.calls[level] += 1
             t0 = time.time()
-            r = _clean(self._run(level, _judge_call, self.fn, spec, cand, params, level, self.facts, self.facts_fn))
-            self.calls[level + "_s"] = round(self.calls[level + "_s"] + time.time() - t0, 1)
-            if "error" in r:
-                self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
-            if self.watch:
-                self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"))
-            self.cache[key] = r
+            args = (self.fn, spec, cand, params, level, self.facts, self.facts_fn)
+            r = _clean(self._send(spec, cand, params, level, False).result() if self.isolate else _judge_call(*args))
+            with self.lock:
+                self.calls[level] += 1
+                self.calls[level + "_s"] = round(self.calls[level + "_s"] + r.get("cpu_s", time.time() - t0), 1)          # of a processor: on a busy machine the clock says little
+                if "error" in r:
+                    self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
+                if self.watch:
+                    self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"))
+                self.cache[key] = r
         return self.cache[key]
 
     def late(self):
@@ -203,37 +319,29 @@ class Judge:
 
     def mass(self, spec, cand, params):
         """grams, or None when it cannot be told without the judge"""
-        return self._run("coarse", _mass_call, self.massfn, spec, cand, params).get("mass_g") if self.massfn else None
+        return self.masses(spec, cand, [params])[0]
+
+    def masses(self, spec, cand, many):
+        return [r.get("mass_g") for r in self._all([(_mass_call, self.massfn, spec, cand, p) for p in many])] if self.massfn else [None] * len(many)
 
     def quick(self, spec, cand, params):
         """{fact row name: margin, at least 1 when it holds} of a design that is only built and measured; {} when that cannot be told"""
-        r = self._run("coarse", _quick_call, self.quickfn, self.facts, spec, cand, params) if self.quickfn and self.facts else {}
+        r = self._all([(_quick_call, self.quickfn, self.facts, spec, cand, params)])[0] if self.quickfn and self.facts else {}
         return {w["name"]: (1.0 if w["ok"] else min(0.999, float(w["margin"] or 0.0))) for w in r.get("rows") or []}
 
-    def _run(self, level, call, *args):
+    def _all(self, calls):
         if not self.isolate:
-            return call(*args)
-        from concurrent.futures import TimeoutError as Late
-        from concurrent.futures.process import BrokenProcessPool
-        if self.pool is None:
-            from ..cad.optimize2 import _start_pool
-            self.pool = _start_pool(1)
-        try:
-            return self.pool.submit(call, *args).result(timeout=CALL_TIMEOUT_S[level])
-        except Late:
-            self.close(kill=True)
-            return {"error": f"Timeout: the {level} judge took over {CALL_TIMEOUT_S[level]} s on this design and was stopped"}
-        except BrokenProcessPool:
-            self.close(kill=True)
-            return {"error": "Crash: the geometry or FEA library crashed on this design (worker process died)"}
+            return [c[0](*c[1:]) for c in calls]
+        with self.lock:
+            if self.lanes is None:
+                self.lanes = Lanes(self.jobs)
+            fs = [self.lanes.put("coarse", c[0], c[1:]) for c in calls]
+        return [f.result() for f in fs]
 
-    def close(self, kill=False):
-        if self.pool is not None:
-            if kill:
-                for p in list((getattr(self.pool, "_processes", None) or {}).values()):
-                    p.terminate()
-            self.pool.shutdown(wait=not kill, cancel_futures=True)
-            self.pool = None
+    def close(self):
+        if self.lanes is not None:
+            self.lanes.close()
+            self.lanes, self.sent = None, {}
 
 
 def _clean(r):
@@ -495,6 +603,10 @@ class Topology:
             self.seen[k] = {"params": p, "free": dict(free), **r}
         return self.seen[k]
 
+    def ahead(self, frees):
+        """have these judged while the search thinks about the first of them"""
+        self.judge.ahead(self.spec, self.cand, [p for p in ({**self.fixed, **f} for f in frees) if self.key(p) not in self.seen])
+
     def g(self, rec):
         if "error" in rec:
             return {"build": 10.0}
@@ -520,6 +632,8 @@ class Topology:
             if m is not None:
                 self.seen[self.key(self.fixed)] = {"params": dict(self.fixed), "free": {}, "rows": [], "mass_g": m, "unjudged": True}
                 return
+        if self.space:
+            self.ahead([self.point(u) for u in SCREEN_U])
         r = self.ev(self.point(SCREEN_U[0]))
         if self.space:
             self.ev(self.point(SCREEN_U[2] if self.rank(r)[0] == 0 else SCREEN_U[1]))
@@ -599,19 +713,61 @@ class Topology:
         if r == 0 and m > GIVE_UP * beat:
             self.why = f"not searched further: {m:.4g} g after its first designs, against {beat:.4g} g for the best part by then"
             return
-        size = math.prod(s.get("_bins") or 10 ** 6 for s in self.space.specs)
-
-        def fn(free):
-            if self.judge.late():
-                raise RuntimeError("out of time")
-            r = self.ev(free)
-            if "error" in r:
-                raise RuntimeError(r["error"])
-            return {"objectives": [r["mass_g"]], "constraints": _grouped(self.g(r))}
-        n = min(int((start + budget - len(self.seen)) * GLOBAL_PART), size)
-        if n >= 4:
-            minimize_problem(fn, self.space, budget=n, seed=seed, options={"n_candidates": 512, "max_proposals": 40 * n})
+        self.model(start + int(budget * MODEL_PART), seed)
         self.pattern(start + budget)
+
+    def model(self, stop, seed):
+        """a straight-line fit of the log of every margin and of the mass over the free values, near the best design, and the lightest designs it believes in judged four at a time: ROUND designs that
+        ask a little more of the fit each, so that one of them holds even where it is somewhat off. Only what was judged counts; the fit only chooses what to judge. The same few rows that bind in
+        a bracket or a plate go nearly as powers of its thicknesses, which is why this needs fewer designs than a search that knows nothing about them"""
+        import numpy as np
+        specs, n, rng, reach, idle = self.space.specs, self.space.n, np.random.default_rng(seed), 0.35, 0
+        bins = np.array([s["_bins"] for s in specs], float)
+        unit = lambda f: np.array([self._index(s, f[s["name"]]) for s in specs]) / np.maximum(bins - 1, 1)
+        scattered = [{s["name"]: self._value(s, min(s["_bins"] - 1, int(x * s["_bins"]))) for s, x in zip(specs, q)} for q in rng.permuted(np.tile((np.arange(8) + 0.5) / 8, (n, 1)), axis=1).T]          # a Latin square over the whole box
+        while len(self.seen) < stop and idle < 3 and not self.judge.late():
+            b = self.best()
+            if scattered and self.rank(b)[0]:                     # nothing holds yet, or nothing could be built where the search began: look elsewhere too
+                some, scattered = scattered[:4][:stop - len(self.seen)], scattered[4:]
+                self.ahead(some)
+                for f in some:
+                    self.ev(f)
+                continue
+            if "error" in b or not b["rows"]:
+                return
+            good = [r for r in self.seen.values() if "error" not in r and r["rows"]]
+            u0 = unit(b["free"])
+            D = np.array([unit(r["free"]) - u0 for r in good])
+            w = np.exp(-(D ** 2).sum(1) / (2 * 0.35 ** 2)) + 1e-3          # near designs count most. MY CHOICE
+            names = [r["name"] for r in b["rows"] if all(any(q["name"] == r["name"] for q in x["rows"]) for x in good)]
+            G = np.array([[g.get(k, 1.0) for k in names] for g in map(self.g, good)])          # g = 1 - margin/need, so 1 - g is the margin over the need
+            Y = np.column_stack([np.log(np.clip(1 - G, 1e-3, 50.0)), np.log([r["mass_g"] for r in good])])
+            A = np.column_stack([np.ones(len(D)), D])
+            W = A * w[:, None]
+            coef = np.linalg.solve(W.T @ A + np.diag([1e-9] + [2e-3] * n), W.T @ Y)
+            free = bins > 1
+            P = np.round((u0 + rng.uniform(-reach, reach, (4000, n)) * (rng.random((4000, n)) < 0.7)) * (bins - 1)) / np.maximum(bins - 1, 1)
+            P = np.unique(np.clip(np.where(free, P, u0), 0, 1), axis=0)
+            pred = np.column_stack([np.ones(len(P)), P - u0]) @ coef
+            slack, mass = (pred[:, :-1].min(1) if names else np.zeros(len(P))), pred[:, -1]
+            pick, seen = [], {tuple(np.round(unit(r["free"]), 9)) for r in self.seen.values()}
+            for more in ROUND:
+                for i in np.argsort(np.where(slack >= math.log(more), mass, 10 + mass - slack)):
+                    k = tuple(np.round(P[i], 9))
+                    if k not in seen and all(np.abs(P[i] - q).max() > 0.12 * reach for q in pick):
+                        seen.add(k)
+                        pick.append(P[i])
+                        break
+            frees = [{s["name"]: self._value(s, int(round(x * max(s["_bins"] - 1, 1)))) for s, x in zip(specs, q)} for q in pick][:stop - len(self.seen)]
+            if not frees:
+                return
+            self.ahead(frees)
+            was = self.rank(b)
+            for f in frees:
+                self.ev(f)
+            now = self.rank(self.best())
+            better = now[0] < was[0] or now[1] < was[1] * (0.99 if was[0] == 0 else 0.9)
+            reach, idle = (reach, 0) if better else (reach / 2, idle + 1)
 
     def pattern(self, stop, start=None):
         """Hooke-Jeeves exploratory moves on the grid: step about an eighth of each range, halved down to one grid increment. Ends at a design no single increment improves, or at the budget"""
@@ -622,6 +778,7 @@ class Topology:
         step = {n: max(1, k // 8) for n, k in bins.items()}
         while len(self.seen) < stop and not self.judge.late():
             moved = False
+            self.ahead(self._next(b, bins, step))
             for s in self.space.specs:
                 n = s["name"]
                 for sign in (-1, 1):
@@ -636,12 +793,29 @@ class Topology:
                     r = self.ev(p)
                     if self.rank(r) < self.rank(b):
                         b, moved = r, True
+                        self.ahead(self._next(b, bins, step, n))
                         break
             if not moved:
                 if all(v == 1 for v in step.values()):
                     break
                 step = {n: max(1, v // 2) for n, v in step.items()}
         return b
+
+    def _next(self, b, bins, step, after=None):
+        """the moves the pattern search will look at next, as many as can be judged at once, if none before them is better. Only these are sent ahead"""
+        out, names = [], [s["name"] for s in self.space.specs]
+        specs = self.space.specs[names.index(after) + 1 if after else 0:]
+        moves = [{**b["free"], s["name"]: self._value(s, i)} for s in specs for i in (self._index(s, b["free"][s["name"]]) + d * step[s["name"]] for d in (-1, 1)) if 0 <= i < bins[s["name"]]]
+        if self.judge.jobs < 2:
+            return []
+        if not self.rank(b)[0]:
+            new = [m for m in moves if self.key({**self.fixed, **m}) not in self.masses and self.key({**self.fixed, **m}) not in self.seen]
+            for m, g in zip(new, self.judge.masses(self.spec, self.cand, [{**self.fixed, **m} for m in new])):
+                self.masses[self.key({**self.fixed, **m})] = g
+        for m in moves:
+            if len(out) < self.judge.jobs and self.key({**self.fixed, **m}) not in self.seen and not self.heavier(m, b):
+                out.append(m)
+        return out
 
     def heavier(self, free, b):
         """True when b already meets every row and this design weighs as much or more: it cannot win, so it is not judged"""
@@ -662,49 +836,49 @@ class Topology:
         return s["choices"][i] if s["type"] == "cat" else s["low"] + i if s["type"] == "int" else round(s["low"] + i * float(s["step"]), 12)
 
 
-def _grouped(g):
-    """the rows as a few constraints for the optimizer's surrogate: strength, deflection and mass alone, everything else by its worst row (one Gaussian process per row is slow
-    and most rows are constant)"""
-    out = {}
-    for k, v in g.items():
-        n = k.lower()
-        c = "deflection" if n.startswith("deflection") else "strength" if n.startswith("strength") else "mass" if "mass" in n else "other"
-        out[c] = max(out.get(c, -math.inf), v)
-    return out
-
-
 def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
     """screen every topology, search the promising ones. -> [Topology] in rank order"""
-    tops = []
-    for c in cands:
-        if tops and judge.late():
+    def start(c):
+        if judge.late():
             log("candidate_skipped", "warning", candidate=c.get("id"), why="time limit")
-            continue
+            return None
         try:
             t = Topology(c, spec, judge, log)
             t.screen()
+            return t
         except Exception as e:  # noqa: BLE001 - a malformed candidate loses, it does not stop the others
             log("candidate_error", "error", candidate=c.get("id"), error=f"{type(e).__name__}: {e}")
-            continue
+            return None
+    tops = [t for t in _together(start, cands, judge) if t is not None]
+    for t in tops:
         b = t.best()
-        log("screened", candidate=c["id"], best=t.rank(b), params=b["params"], error=b.get("error"))
-        tops.append(t)
+        log("screened", candidate=t.cand["id"], best=t.rank(b), params=b["params"], error=b.get("error"))
     tops.sort(key=lambda t: (t.rank(t.best()), t.cand["id"]))
     most = max((len(t.vars) for t in tops), default=0)
     if most < 2:
         budget = min(budget, BUDGET_ONE)
     left = max(0, budget - sum(len(t.seen) for t in tops))
-    share, beat = SHARE[:min(keep, len(tops))], math.inf
-    for i, t in enumerate(tops):
+    share = SHARE[:min(keep, len(tops))]
+    beat = min((t.rank(t.best())[1] for t in tops if t.rank(t.best())[0] == 0), default=math.inf)          # the lightest of the first designs: fixed before the searches start, so that none waits for another
+
+    def search(it):
+        i, t = it
         if i >= len(share):
             t.why = "not searched further: screening ranked it behind the topologies that were"
-            continue
+            return
         t.search(int(left * share[i] / sum(share)), seed, beat)
         b = t.best()
-        if t.rank(b)[0] == 0:
-            beat = min(beat, b["mass_g"])
         log("searched", candidate=t.cand["id"], judged=len(t.seen), best=t.rank(b), params=b["params"], error=b.get("error"))
+    _together(search, list(enumerate(tops)), judge)
     return tops
+
+
+def _together(f, items, judge):
+    """f of every item, each in its own thread when there is more than one worker process. The results come in the order of the items"""
+    if judge.jobs < 2 or len(items) < 2:
+        return [f(x) for x in items]
+    with ThreadPoolExecutor(len(items)) as ex:
+        return list(ex.map(f, items))
 
 
 def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
@@ -718,6 +892,8 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
     for t in tops:
         push(t)
     while heap and n < tries:
+        for m, _, _, t, rec in sorted(heap, key=lambda h: h[:3])[:3]:          # the next ones in line, and of each one with strength to spare, are judged beside it
+            judge.ahead(t.spec, t.cand, [rec["params"]], "final")
         if n and time.time() - t0 > seconds:
             judge.stopped = True
             break

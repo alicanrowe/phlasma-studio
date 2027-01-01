@@ -52,7 +52,7 @@ def judge_final_is_worse(spec, cand, params, level="coarse"):
 
 
 def judge_dies(spec, cand, params, level="coarse"):
-    if params["t"] > 12:
+    if params["t"] > 10.5:                                         # the middle of the range and all above it: where the search looks first
         os._exit(11)                                              # what a segfault in the geometry kernel looks like from outside
     return judge(spec, cand, params, level)
 
@@ -128,7 +128,7 @@ def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):
 
 def test_a_crash_of_the_worker_costs_one_design(tmp_path, nofiles):
     d = go(tmp_path, j=judge_dies, isolate=True, budget=14)
-    assert d["status"] == "verified" and d["params"]["t"] <= 12
+    assert d["status"] == "verified" and d["params"]["t"] <= 10.5
     assert d["candidates"][0]["errors"] >= 1
 
 
