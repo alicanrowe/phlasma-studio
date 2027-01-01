@@ -167,3 +167,16 @@ def test_drape_with_pose_arms_ignores_the_sweep(tmp_path):
     assert np.abs(got - pose_arms(dict(np.load(body)), ARMS)["V"]).max() < 1e-5 and "pose" not in log
     with pytest.raises(ValueError, match="pose_arms"):
         drape(j, str(tmp_path / "out2"), QUIET, **o)
+
+
+def test_faced_area_bends_stiffer():
+    pytest.importorskip("warp")
+    from phlasma.garment.drape import faced
+    area = [[60, -1], [121, -1], [121, 61], [60, 61]]
+    M = pattern.build(job(faced=dict(G=0.013, poly=area)), h=0.01, log=QUIET)["meshes"]
+    uv = M[0]["uv"]; G = np.full(len(uv), 0.004)
+    faced(G, M, np.zeros(len(uv), int), uv)
+    x = uv[:, 0] * 1000
+    assert (G[x > 60.5] == 0.013).all() and (G[x < 59.5] == 0.004).all()
+    with pytest.raises(ValueError, match="no mesh point"):
+        faced(G, pattern.build(job(faced=dict(G=0.013, poly=[[500, 0], [510, 0], [510, 9]])), h=0.01, log=QUIET)["meshes"], np.zeros(len(uv), int), uv)
