@@ -251,6 +251,8 @@ def contradictions(spec):
             out.append(f"the overall {a} size must be at least {lo:g} mm and at most {hi:g} mm at the same time")
     span = {a: [] for a in AX}                                    # known material extents along each axis
     for itf in spec.get("interfaces") or []:
+        if itf["kind"] == "region" or not itf.get("normal"):      # a box that picks a surface, not a shape of its own
+            continue
         n = itf["normal"][-1]
         ext = _extent_uv(itf)
         for j, e in zip(_FACE_UV[n], ext[:2]):

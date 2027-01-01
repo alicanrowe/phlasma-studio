@@ -3,6 +3,12 @@
   python tools/score_requests.py REQUESTS.json --out DIR            run `python -m phlasma --out DIR/<id> cad make job.json` per entry, then score
   python tools/score_requests.py REQUESTS.json --out DIR --score-only   score the folders that are already there
 
+  python tools/score_requests.py REQUESTS.json --prompts READS        write READS/<id>/prompt_spec.md and prompt_facts.md (two separate readers, who see only their own prompt)
+  python tools/score_requests.py REQUESTS.json --out DIR --reads READS  run with the answers READS/<id>/spec.json and facts.json (retries: spec.2.json, facts.2.json, then .3), then score
+
+After a --reads run that was refused or failed for a reason a reader can mend, READS/<id>/retry_spec.md and/or retry_facts.md hold the whole message for the next try (prompt, last answer,
+what went wrong). Save the answer as the next number and run the same command again: requests with no new answer keep their result, the older result moves to DIR/<id>.try<n>.
+
 REQUESTS.json: [{"id","text","expect":"part"|"refuse"|"impossible","why","facts":[...]}]. The tool's own rows are never used. The STEP file is re-opened with
 OpenCascade and every fact is measured here; loads are checked by a brick finite-element model written for this file (incompatible-mode hexahedra on a grid
 snapped to the part's flat faces), not by phlasma's solvers. Taken from the tool: the status, the STEP path and which material it says it used.
@@ -23,7 +29,7 @@ Facts ("k" names the measurement; ranges are [lo, hi], null = open; lengths mm; 
   slot w len n / corner r n / plane_angle deg / runs n (most solid runs on a straight scan line) / ring n (solid runs on a circle round the axis)
   volume v / mass max / material any
   load N fix on dir sf defl_max    see strength()"""
-import argparse, concurrent.futures as cf, itertools, json, math, multiprocessing, os, re, signal, subprocess, sys, time
+import argparse, concurrent.futures as cf, itertools, json, math, multiprocessing, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 import numpy as np
 
@@ -769,13 +775,67 @@ def score(entry, out, run=None):
     return {**r, "outcome": WORST if bad else "correct_part", "facts": rows, "unchecked": sum(x["ok"] is None for x in rows), "marginal": any("MARGINAL" in x["measured"] for x in rows)}
 
 
-def run_one(entry, out, src, timeout, python):
+MAX_TRIES = 3            # CONTRACT.md section 6: a first answer and at most two retries
+
+
+def answers(folder):
+    """{"spec": text, "facts": text, "try": n} from a reader's folder, the newest answer of each kind; None when there is no spec answer"""
+    got = {"try": 1}
+    for kind in ("spec", "facts"):
+        for n in range(1, MAX_TRIES + 1):
+            f = Path(folder) / (f"{kind}.json" if n == 1 else f"{kind}.{n}.json")
+            if f.exists():
+                got[kind], got["try"] = f.read_text(), max(got["try"], n)
+    return got if "spec" in got else None
+
+
+def loads(text):
+    """the JSON object in an answer, or the raw text when there is none (the tool then says so and the reader is asked again)"""
+    i, j = text.find("{"), text.rfind("}")
+    try:
+        return json.loads(text[i:j + 1])
+    except ValueError:
+        return text
+
+
+def ask(src, python, kind, text):
+    """the prompt of one reader, from the phlasma under test"""
+    code = "import sys; from phlasma.request import llm_spec as L; sys.stdout.write(getattr(L, 'prompt_' + sys.argv[1])(sys.stdin.read()))"
+    r = subprocess.run([python, "-c", code, kind], input=text, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(src)})
+    if r.returncode:
+        raise SystemExit(f"prompt_{kind} failed: {r.stderr[-400:]}")
+    return r.stdout
+
+
+def write_retry(entry, folder, got, made, src, python):
+    for kind, notes in (("spec", made.get("feedback")), ("facts", made.get("feedback_facts"))):
+        f = Path(folder) / f"retry_{kind}.md"
+        f.unlink(missing_ok=True)
+        if notes and kind in got and got["try"] < MAX_TRIES and made.get("status") != "verified":
+            f.write_text(ask(src, python, kind, entry["text"]) + f"\n\nYour last answer was:\n{got[kind].strip()}\n\nWhat went wrong with it:\n" + "\n".join("- " + n for n in notes)
+                         + f"\n\nAnswer again with the whole corrected JSON object. (Save as {kind}.{got['try'] + 1}.json)\n")
+
+
+def run_one(entry, out, src, timeout, python, reads=None):
     out = Path(out).resolve()
-    if (out / "make.json").exists() or (out.exists() and any(out.iterdir())):
+    body, got, old = {"text": entry["text"]}, None, out / "make.json"
+    if reads is not None:
+        got = answers(Path(reads) / entry["id"])
+        if got:
+            body.update(spec=loads(got["spec"]), **({"facts": loads(got["facts"])} if "facts" in got else {}), **{"try": got["try"]})
+        if out.exists() and (out / "job.json").exists():
+            before = json.loads((out / "job.json").read_text())
+            if before == body and old.exists():
+                return json.loads((out / "runner.json").read_text()) if (out / "runner.json").exists() else None
+            keep = out.with_name(f"{out.name}.try{before.get('try', 1)}")
+            if keep.exists():
+                shutil.rmtree(keep)
+            out.rename(keep)
+    if old.exists() or (out.exists() and any(out.iterdir())):
         raise SystemExit(f"{out} is not empty: use a new --out, or --score-only")
     out.mkdir(parents=True, exist_ok=True)
     job = out / "job.json"
-    job.write_text(json.dumps({"text": entry["text"]}))
+    job.write_text(json.dumps(body))
     env = {**os.environ, "PYTHONPATH": str(src), "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
     t = time.time()
     with open(out / "run.log", "w") as log:
@@ -787,12 +847,16 @@ def run_one(entry, out, src, timeout, python):
             os.killpg(p.pid, signal.SIGKILL)
             p.wait()
             late = True
-    return {"seconds": round(time.time() - t, 1), "exit": p.returncode, "timeout": late}
+    run = {"seconds": round(time.time() - t, 1), "exit": p.returncode, "timeout": late, **({"tries": body.get("try", 1), "read": bool(got)} if reads is not None else {})}
+    (out / "runner.json").write_text(json.dumps(run))
+    if got and old.exists():
+        write_retry(entry, Path(reads) / entry["id"], got, json.loads(old.read_text()), src, python)
+    return run
 
 
 def job(a):
-    entry, out, src, timeout, python, only = a
-    run = None if only else run_one(entry, out, src, timeout, python)
+    entry, out, src, timeout, python, only, reads = a
+    run = None if only else run_one(entry, out, src, timeout, python, reads)
     return score(entry, out, run)
 
 
@@ -831,9 +895,11 @@ def table(rs, s):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("requests")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
     ap.add_argument("--src", default=str(Path(__file__).resolve().parents[1]), help="source tree of the phlasma to test")
     ap.add_argument("--score-only", action="store_true")
+    ap.add_argument("--reads", help="folder with the readers' answers, <id>/spec.json and <id>/facts.json")
+    ap.add_argument("--prompts", help="only write the readers' prompts to this folder")
     ap.add_argument("--timeout", type=float, default=900)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--only", help="comma separated ids")
@@ -842,10 +908,20 @@ def main(argv=None):
     es = json.loads(Path(a.requests).read_text())
     if a.only:
         es = [e for e in es if e["id"] in a.only.split(",")]
+    if a.prompts:
+        for e in es:
+            d = Path(a.prompts) / e["id"]
+            d.mkdir(parents=True, exist_ok=True)
+            for kind in ("spec", "facts"):
+                (d / f"prompt_{kind}.md").write_text(ask(a.src, a.python, kind, e["text"]))
+        print(f"{len(es)} requests: prompts in {a.prompts}")
+        return 0
+    if not a.out:
+        ap.error("--out is needed")
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(v, "1")
     with cf.ProcessPoolExecutor(a.jobs, mp_context=multiprocessing.get_context("spawn")) as ex:
-        rs = list(ex.map(job, [(e, Path(a.out) / e["id"], a.src, a.timeout, a.python, a.score_only) for e in es]))
+        rs = list(ex.map(job, [(e, Path(a.out) / e["id"], a.src, a.timeout, a.python, a.score_only, a.reads) for e in es]))
     s = summary(rs)
     table(rs, s)
     Path(a.out).mkdir(parents=True, exist_ok=True)
