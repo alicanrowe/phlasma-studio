@@ -119,18 +119,19 @@ def holes(shape, min_d=0.5):
     return out
 
 
-def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None):
+def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None):
     """One sheet for one shape: out_svg, the same page as a PDF beside it, and out_dxf when asked. -> {size_mm, scale, holes, views, sizes, driving, clear, pdf, gdt?}
 
     gdt: {"datums": {"A": "-z", ...}, "holes": [{d_min, d_max, size_tol, modifier, position, datums, tapped: "M6"}], "faces": [{face, flatness} | {face, parallelism, datum}]}
     driving: the generator's own sizes, drawn first: [{label, value, from, to, side?, text?, dia?}], points in the part's frame; side is left, right, top or bottom
     meta: {part, material, thickness, quantity, date, note} in plain words for the title block; main: "x", "y" or "z" to force the axis the main view looks along
+    tapped: {drawn diameter: "M3"}, for holes that get a thread; a thread is never guessed from a diameter
     data: [(name, value)] rows for a small table, such as a gear's tooth data. `clear` is False when something had no free place at any scale."""
     from . import sheet as S
     if not hasattr(shape, "project_to_viewport"):           # a generic Shape from a STEP read
         from build123d import Compound
         shape = Compound(shape.wrapped)
-    pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data)
+    pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped)
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     with open(out_svg, "w", encoding="utf-8") as f:
         f.write(S.svg(pg, (meta or {}).get("part") or title, _said(out, gdt)))

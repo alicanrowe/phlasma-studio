@@ -148,3 +148,44 @@ def test_scale_on_the_sheet_is_the_scale_drawn(tmp_path):
     import ezdxf          # the DXF is full size
     e = ezdxf.readfile(tmp_path / "s.dxf").modelspace().query('LWPOLYLINE[layer=="VISIBLE"]')
     assert any(abs(max(p[0] for p in q.get_points("xy")) - min(p[0] for p in q.get_points("xy")) - 100) < 1e-6 for q in e)
+
+
+def rail_plate():
+    """a stage plate: two rows of tap drill holes and four counterbored ones"""
+    s = Box(380, 310, 15)
+    for x in (-152, 152):
+        for k in range(15):
+            s -= Pos(x, -140 + 20 * k, 0) * Cylinder(1.25, 15)
+    for x in (-50, 50):
+        for y in (-40, 40):
+            s -= Pos(x, y, 0) * Cylinder(1.7, 15) + Pos(x, y, 7.5 - 1.7) * Cylinder(3.25, 3.4)
+    return s
+
+
+def words(path):
+    return re.sub(r"<[^>]+>", "\n", path.read_text(encoding="utf-8"))
+
+
+def test_plate_full_of_holes_says_threads_steps_and_rows_once(tmp_path):
+    svg = tmp_path / "p.svg"
+    r = DR.sheet(rail_plate(), "Base plate", str(svg), tapped={2.5: "M3"}, meta={"material": "6061_T6", "thickness": "15"})
+    text = words(svg)
+    assert r["clear"]
+    for want in ("30\u00d7 M3 \u00d7 0.5 tapped, through", "4\u00d7 \u00d83.4 through", "counterbore \u00d86.5, 3.4 deep", "14 \u00d7 20 = 280", "6061-T6 aluminium"):
+        assert text.count(want) == 1, want
+    assert "6061_T6" not in text and "\nTop\n" in text and "\nFront\n" not in text          # a plate that lies flat is seen from above
+
+
+def test_thread_is_never_guessed_from_a_diameter(tmp_path):
+    svg = tmp_path / "p.svg"
+    DR.sheet(rail_plate(), "Base plate", str(svg))
+    assert "tapped" not in words(svg) and "30\u00d7 \u00d82.5 through" in words(svg)
+
+
+def test_thread_comes_from_the_words_of_the_part(tmp_path, monkeypatch):
+    from phlasma.cad import deliver as DL
+    assert DL.drills(3.0) == (2.5, 2.459) and DL.drills(6.0) == (5.0, 4.918)
+    seen = {}
+    monkeypatch.setattr(DR, "sheet", lambda *a, **k: seen.update(k) or {"clear": True, "scale": "1:2"})
+    DL.part(str(tmp_path), "base", Box(20, 20, 5), "Base plate", [], "16 holes 3.4 mm. Tap 30 holes M3 for the Y rails.", None, None, lambda *a, **k: None)
+    assert seen["tapped"] == {2.5: "M3", 2.459: "M3"}

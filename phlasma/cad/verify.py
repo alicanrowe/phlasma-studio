@@ -297,6 +297,7 @@ def _declare_function(mech, spec):
     other two extents), cast a ray toward the other direction (min: toward -axis) onto part `to` and measure the distance to its first surface. A clamp's opening, for example,
     is the distance from the screw tip to the lower jaw with the screw fully retracted."""
     import numpy as np
+    from .mech import _ray_hits
 
     def fn(m):
         W = m.pose(spec.get("at"))
@@ -307,10 +308,10 @@ def _declare_function(mech, spec):
         o[ax] = a.bounds[0][ax] if lo_side else a.bounds[1][ax]
         d = np.zeros(3)
         d[ax] = -1.0 if lo_side else 1.0
-        loc, _, _ = b.ray.intersects_location([o - 1e-6 * d], [d], multiple_hits=False)
+        loc, _ = _ray_hits(b, np.array([o - 1e-6 * d]), np.array([d]))
         if not len(loc):
             return False, {"error": "the ray hit nothing"}
-        dist = float(np.linalg.norm(loc[0] - o))
+        dist = float(np.linalg.norm(loc - o, axis=1).min())
         lo, hi = spec["expect"]
         return bool(lo <= dist <= hi), {"measured_mm": round(dist, 3), "expect_mm": [lo, hi], "at": spec.get("at")}
     mech.expect(spec["name"], fn)

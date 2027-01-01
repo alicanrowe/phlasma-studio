@@ -104,7 +104,7 @@ def clash_rows(mech, cfg, n=5):
     for j in mech.drivers():
         lo, hi = (0.0, 360.0) if j.limits is None else j.limits
         for v in np.linspace(lo, hi, n, endpoint=j.limits is not None):
-            for a, b, vol, gap in mech.interference({j.name: float(v)}, search=0.0, moving_only=True):
+            for a, b, vol, gap in mech.interference({j.name: float(v)}, search=0.0, moving_only=True, gaps=False):
                 k = tuple(sorted((a, b)))
                 worst[k] = max(worst.get(k, 0.0), float(vol))
     for (a, b), vol in sorted(worst.items()):
