@@ -30,7 +30,6 @@ def rod(r, z0, z1, x=0.0):
 
 
 # ---------------------------------------------------------------- solid_plastic
-@pytest.mark.xfail(strict=True, reason="finding 1: the buckling screen leaves out the growth of bending by the axial load")
 @pytest.mark.parametrize("bar, pcr_over_p, side", [(1.0, 1.62, 250.0), (1.5, 2.35, 170.0)])
 def test_1_strut_with_side_load_is_past_collapse(tmp_path, bar, pcr_over_p, side):
     """cantilever 20 x 10 x 300, axial P and side load H at the tip. Elastic beam-column: root moment = H tan(kL) / k, which at `bar` x the load is above the full plastic moment"""
@@ -45,7 +44,6 @@ def test_1_strut_with_side_load_is_past_collapse(tmp_path, bar, pcr_over_p, side
     assert not r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 4: the mesh change of the plastic strain is never held to a limit")
 def test_4_strain_at_a_sharp_corner_does_not_pass(tmp_path):
     """perfectly sharp inside corner: strain grows with every finer mesh (0.0049 at 0.8 mm, 0.0088 at 0.4 mm elements in the corner); at 8 mm the check says 0.0005 and passes a limit of 0.001"""
     bd.export_step(bd.Box(40, 10, 8, align=MIN3) + bd.Box(8, 10, 40, align=MIN3), str(tmp_path / "L.step"))
