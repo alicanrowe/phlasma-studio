@@ -64,12 +64,16 @@ def _ring(wire, u, v):
     # the first edge may have been walked backwards
     if len(out) > 1 and np.linalg.norm(out[0][-1] - out[1][0]) > 1e-3 and np.linalg.norm(out[0][0] - out[1][0]) < 1e-3:
         out[0] = out[0][::-1]
-    return np.vstack(out)
+    q = np.vstack(out)                                       # each corner comes twice, 1e-15 apart: left in, that is a self-crossing and the whole face is thrown away
+    q = q[np.append(True, np.linalg.norm(np.diff(q, axis=0), axis=1) > 1e-7)]
+    return q[:-1] if len(q) > 3 and np.linalg.norm(q[0] - q[-1]) < 1e-7 else q
 
 
 def _poly(face, u, v):
     from shapely.geometry import Polygon
-    p = Polygon(_ring(face.outer_wire(), u, v), [_ring(w, u, v) for w in face.inner_wires()])
+    inner = [_ring(w, u, v) for w in face.inner_wires()]
+    # an inner wire of one straight edge (a seam or a scar left by a fillet that runs out in the face) bounds no hole
+    p = Polygon(_ring(face.outer_wire(), u, v), [q for q in inner if len(q) > 2 and Polygon(q).area > 1e-9])
     return p if p.is_valid else p.buffer(0)
 
 
@@ -184,6 +188,11 @@ class Measured:
             if arc > 350 and g["hole"]:
                 r["ends"] = (self._end(r, r["lo"], -1), self._end(r, r["hi"], 1))
             out.append(r)
+        on = lambda a, b: abs(a["axis"] @ b["axis"]) > 1 - 1e-6 and np.linalg.norm(a["at"] - b["at"]) < 0.02
+        for r in out:                                        # a "step" with no smaller round hole going on behind it is the cone a drill leaves: a floor
+            if "ends" in r:
+                goes = [any(c is not r and c["kind"] == "hole" and on(c, r) and c["d"] < r["d"] and abs((c["lo"] - r["hi"]) if k else (c["hi"] - r["lo"])) < r["d"] for c in out) for k in (0, 1)]
+                r["ends"] = tuple("closed" if e == "step" and not g else e for e, g in zip(r["ends"], goes))
         return out
 
     def _end(self, c, w, sgn):
@@ -284,12 +293,20 @@ class Measured:
         if g.contains(c):
             return None
         L, out = 1e4, {}
-        for k, e in (("u", (1, 0)), ("v", (0, 1))):
+
+        def free(c, e):
             t = []
             for s in (1, -1):
                 x = LineString([c, (c.x + s * L * e[0], c.y + s * L * e[1])]).intersection(g)
                 t.append(c.distance(x) if not x.is_empty else math.inf)
-            out[k] = sum(t)
+            return t
+        ax = {"u": (1, 0), "v": (0, 1)}
+        first = {k: free(c, e) for k, e in ax.items()}
+        for (k, e), o in zip(ax.items(), ("v", "u")):            # beside the middle line too: a bore in a wall may lie exactly on it
+            side = [Point(c.x + f * r * ax[o][0], c.y + f * r * ax[o][1]) for r, f in zip(first[o], (1, -1)) if math.isfinite(r) for f in (0.3 * f, 0.6 * f)]
+            t = [first[k]] + [free(q, e) for q in side if not g.contains(q)]
+            m = [sorted(x[i] for x in t) for i in (0, 1)]
+            out[k] = sum(x[len(x) // 2] for x in m)
         return {"closed": False, **out, "round": None, "void": None, "centre": (c.x, c.y)}
 
     def slot_at(self, n, centre, along="u"):
@@ -301,7 +318,16 @@ class Measured:
         u, v = basis(n)
         d, _ = self.rays([centre + n * 0.01], [-n])
         w, l = (g["v"], g["u"]) if along == "u" else (g["u"], g["v"])
-        return {"w": w, "l": l, "through": not math.isfinite(d[0]), "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v)), "closed": g["closed"]}
+        # through: the ray leaves the part, or goes on past the thickness of the wall beside the opening (the side wall of a box has another wall behind it)
+        return {"w": w, "l": l, "through": not math.isfinite(d[0]) or g["void"] is not None and d[0] - 0.01 > self._rim(n, centre, g["void"]) + 0.05, "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v)), "closed": g["closed"]}
+
+    def _rim(self, n, centre, void):
+        """thickness of the material beside an opening: straight down through the metal 0.2 mm outside it, median of 16"""
+        u, v = basis(n)
+        ring = void.buffer(0.2).exterior
+        d, _ = self.rays([q.x * u + q.y * v + n * (centre @ n - 0.01) for q in (ring.interpolate(i / 16, normalized=True) for i in range(16))], [-n] * 16)
+        d = d[np.isfinite(d)]
+        return float(np.median(d)) + 0.01 if len(d) else 0.0
 
     def cavity_at(self, n, centre):
         """{"u", "v", "d" (round), "depth", "off_mm", "through"} of the pocket whose open side is the face with normal n at `centre`, or None. An opening without a floor is as deep as the
@@ -315,14 +341,16 @@ class Measured:
             g = self.gap_at(n, float(centre @ n) - 0.05, centre)
             if g is None or g["void"] is None:
                 return None
-            rim = g["void"].buffer(0.2).exterior             # straight down through the metal, 0.2 mm outside the opening
-            d, _ = self.rays([q.x * u + q.y * v + n * (centre @ n - 0.01) for q in (rim.interpolate(i / 16, normalized=True) for i in range(16))], [-n] * 16)
-            hit = np.isfinite(d)
-            d = d + 0.02
-        if not hit.any() or d[hit].min() < 0.05:
+            depth = self._rim(n, centre, g["void"])
+        elif not hit.any() or d[hit].min() < 0.05:
             return None
-        depth = float(np.median(d[hit])) - 0.01
-        g = self.gap_at(n, float(centre @ n) - depth / 2, centre)
+        else:
+            depth = float(np.median(d[hit])) - 0.01
+        if depth < 0.05:
+            return None
+        gs = [x for x in (self.gap_at(n, float(centre @ n) - f * depth, centre) for f in (0.5, 0.25, 0.75)) if x]
+        whole = [x for x in gs if x["closed"]]                   # a bore through a wall opens one level or widens it: take the level where the walls stand closest
+        g = min(whole or gs, key=lambda x: round(x["u"] * x["v"], 4), default=None)
         if g is None:
             return None
         return {"u": g["u"], "v": g["v"], "d": g["round"], "depth": depth, "through": through, "closed": g["closed"], "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v))}
@@ -349,6 +377,91 @@ class Measured:
             dirs.append(-p["n"])
         d, _ = self.rays(org, dirs)
         return sorted(({"t": float(t), "area": float(o.area), "n": p["n"]} for (t, o, p), x in zip(cand, d) if abs(x - t) < 0.02 + 1e-3 * t), key=lambda r: r["t"])
+
+    def round_walls(self):
+        """walls between a hole and an outside round on one axis (tubes, eyes, hubs): [{"t", "area" (of the hole's wall, where both run side by side), "n" None}]"""
+        out = []
+        for h in self.cyls:
+            for b in self.cyls:
+                if h["kind"] == "hole" and b["kind"] == "boss" and h["arc_deg"] > 90 and b["arc_deg"] > 90 and abs(h["axis"] @ b["axis"]) > 1 - 1e-6 and b["d"] > h["d"] and np.linalg.norm(h["at"] - b["at"]) < 0.02:
+                    L = min(h["hi"], b["hi"]) - max(h["lo"], b["lo"])
+                    t = (b["d"] - h["d"]) / 2
+                    if L > 0.05 and self.inside(h["at"] + h["axis"] * (max(h["lo"], b["lo"]) + L / 2) + b["mid"] * (h["d"] / 2 + t / 2)):
+                        out.append({"t": float(t), "area": math.radians(min(h["arc_deg"], b["arc_deg"])) * h["d"] / 2 * L, "n": None})
+        return sorted(out, key=lambda r: r["t"])
+
+    def gaps(self):
+        """air between two flat walls that face each other (slots, notches, pockets, channels):
+        [{"w", "at" (middle), "n" (across), "a", "b": (direction, length, open ends 0|1|2) along the two other ways}]. A length is read from rays along the middle plane, so round ends count in
+        full; where the gap is open it runs to the end of the walls"""
+        if hasattr(self, "_gaps"):
+            return self._gaps
+        out = []
+        for i, p in enumerate(self.planes):
+            for q in self.planes[i + 1:]:
+                if p["n"] @ q["n"] > -1 + 1e-6:
+                    continue
+                w = -(p["w"] + q["w"])
+                if w < 1e-3:
+                    continue
+                o = p["poly"].intersection(q["poly"])
+                for g in _geoms(o):
+                    if g.area < 0.25:
+                        continue
+                    u, v = basis(p["n"])
+                    rc = np.array(g.minimum_rotated_rectangle.exterior.coords)[:3] if g.minimum_rotated_rectangle.geom_type == "Polygon" else None
+                    if rc is None:
+                        continue
+                    b0 = g.bounds
+                    box = (b0[2] - b0[0]) * (b0[3] - b0[1])
+                    e1 = np.array([1.0, 0.0]) if g.area > 0.9 * box else (rc[1] - rc[0]) / max(np.linalg.norm(rc[1] - rc[0]), 1e-12)
+                    e2 = np.array([-e1[1], e1[0]])
+                    X = np.asarray(g.exterior.coords)
+                    c = (np.array([(X @ e1).min() + (X @ e1).max(), (X @ e2).min() + (X @ e2).max()]) / 2) @ np.array([e1, e2])
+                    at = c[0] * u + c[1] * v + p["n"] * (p["w"] + w / 2)
+                    d, _ = self.rays([at, at], [p["n"], -p["n"]])
+                    if abs(d.sum() - w) > 0.02 + 1e-3 * w:       # something stands between them, or a hole in a wall lies on the line: look beside it
+                        off = [at + a * np.ptp(X @ e1) * (e1[0] * u + e1[1] * v) + b * np.ptp(X @ e2) * (e2[0] * u + e2[1] * v) for a, b in ((.3, .3), (-.3, .3), (.3, -.3), (-.3, -.3))]
+                        d, _ = self.rays(off + off, [p["n"]] * 4 + [-p["n"]] * 4)
+                        if (np.abs(d[:4] + d[4:] - w) < 0.02 + 1e-3 * w).sum() < 2:
+                            continue
+                    r = {"w": float(w), "at": at, "n": p["n"], "area": float(g.area)}
+                    for k, e, f in (("a", e1, e2), ("b", e2, e1)):
+                        E, H, half, side = e[0] * u + e[1] * v, f[0] * u + f[1] * v, np.ptp(X @ e) / 2, np.ptp(X @ f)
+                        P = [at + s * side * H for s in (0, 0.2, -0.2, 0.35, -0.35)]
+                        ends = []
+                        for s in (1, -1):
+                            d, _ = self.rays(P, [s * E] * 5)
+                            near = d[d < half + w + 1e-3]        # a floor or an end: no farther out than the walls reach, round ends allowed for
+                            ends.append((float(np.median(near)), 0) if len(near) >= 3 else (half, 1))
+                        r[k] = (E, ends[0][0] + ends[1][0], ends[0][1] + ends[1][1])
+                    out.append(r)
+        self._gaps = out
+        return out
+
+    def directions(self, cap=14):
+        """the part's own directions: normals of its larger flats and axes of its larger rounds, then x, y, z. Lines, not arrows"""
+        c = [(p["area"], _canon(p["n"])) for p in self.planes] + [(math.pi * x["d"] * x["length"], x["axis"]) for x in self.cyls]
+        out = []
+        for _, d in sorted(c, key=lambda x: -x[0]) + [(0, e) for e in np.eye(3)]:
+            if len(out) >= cap and not np.abs(d).max() > 1 - 1e-9:
+                continue
+            if all(abs(d @ e) < 1 - 1e-7 for e in out):
+                out.append(d)
+        return out
+
+    def extent(self, d):
+        """exact overall size along direction d (OpenCascade's optimal box of the turned part)"""
+        d = np.asarray(d, float)
+        k = int(np.argmax(np.abs(d)))
+        if abs(d[k]) > 1 - 1e-9:
+            return float(self.size[k])
+        from build123d import Plane, Vector
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        b = Bnd_Box()
+        BRepBndLib.AddOptimal_s(Plane(origin=(0, 0, 0), z_dir=Vector(*d)).to_local_coords(self.solid).wrapped, b, False, False)
+        return float(b.CornerMax().Z() - b.CornerMin().Z())
 
     def min_wall(self, n=500, seed=0):
         """(thinnest wall mm, where, rays used): from points on the surface straight in to the far side, kept when the far side faces back (within 25 deg), so that a chamfer's or a

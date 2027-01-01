@@ -13,6 +13,8 @@ Direction. The FEA is isotropic, so a material that is not is judged on its WEAK
 `sy` is what the safety factor is taken against. For plastics and wood it is the breaking or yield strength the source gives (`basis` says which).
 `sf` is the safety factor used when the request states none: 2 for ductile metals, 3 for plastics and wood (MY CHOICE: the plastics creep, the printed and
 wood values scatter by tens of percent between batches, and neither yields gently)."""
+import re
+
 from ..cad.materials import MATERIALS as _CAD
 
 MY = "MY CHOICE"
@@ -51,6 +53,18 @@ MATERIALS = {
     "brass_C360": _m("metal", 96500, 0.31, 103, 360, 8.5, "C36000 half hard bar: McMaster-Carr 8954K517 (yield 15 ksi, E 14000 ksi, the lowest of the yields listed by three sellers, 15 to 25 ksi); ultimate makeitfrom.com",
                      "onlinemetals.com alloy 360 (0.31)", checked="extract"),
     "Ti_6Al_4V": _m("metal", 113800, 0.342, 880, 950, 4.43, "aerospacemetals.com Titanium-Ti-6Al-4V-Grade-5-Annealed.pdf; ultimate 950 is the textbook typical value, not re-read and not used by a check", "same sheet", checked="extract"),
+    "S235": _m("metal", 210000, 0.30, 225, 360, 7.8, "S235JR, minimum yield 235 MPa to 16 mm and 225 above, ultimate 360 to 510: salzgitter-flachstahl.de non-alloy structural steels; the value above 16 mm is used. E and density from Ovako's S355J2 sheet",
+               "steelnavigator.ovako.com S355J2 (0.3, all carbon steels there)"),
+    "S355": _m("metal", 210000, 0.30, 345, 470, 7.8, "S355J2, minimum yield 355 MPa to 16 mm and 345 to 40, ultimate 490 to 630: steelnavigator.ovako.com S355J2 data sheet and salzgitter-flachstahl.de; the value for 16 to 40 mm is used. Thicker than 40 mm it is lower (335, 325)",
+               "same sheet (0.3)"),
+    "C45": _m("metal", 210000, 0.30, 280, 590, 7.8, "C45 as rolled (+AR), steelnavigator.ovako.com C45 data sheet, variant SB1672: minimum yield 320 to 16 mm, 310 to 40, 300 to 63, 280 to 120; the lowest is used. Quenched and tempered it is 430 and over, and then needs to be said",
+              "same sheet (0.3)"),
+    "galvanised_CS": _m("metal", 200000, 0.29, 140, 270, 7.85, "galvanised commercial sheet: EN 10346 DX51D states no minimum yield (Tata Steel table, ultimate 270 to 500, extract), so the low end of plain cold rolled sheet is used, as A1008_CS. "
+                        "The structural grade A653 SS33 has 33 ksi = 227 MPa (steeldynamics.com, read) and has to be asked for. Zinc adds nothing to the strength", "as A1008_CS (0.29)"),
+    "bronze_C932": _m("metal", 100000, 0.35, 138, 241, 8.91, "C93200 (SAE 660) bearing bronze, ASTM B505 minimum yield 20 ksi = 138 MPa and ultimate 241, E 100 GPa: concast.com/c93200.php", "makeitfrom.com UNS C93200 (0.35, extract)"),
+    # ------------------------------------------------------------ flat laminate
+    "cfrp_plate": _m("composite", 10300, 0.30, 443, 443, 1.47, "Easy Composites CFS-RI quasi-isotropic sheet, technical data sheet v2.3: the LOWEST tensile strength (3 mm, 45 deg) and the lowest E of any kind (3 mm in bending, 10.3; in tension it is 27 to 47 GPa), the highest density. "
+                     "Flat plate only. Compression, bearing and the strength between the plies are not in the sheet and not checked", MY + ": 0.30; a quasi-isotropic laminate's own value", basis="break", isotropic=False, sf=4.0),
     # ------------------------------------------------------------ machined plastics
     "delrin": _m("plastic", 3100, 0.35, 76.5, 76.5, 1.42, "Delrin 150, plasticsintl.com delrin-150-data-sheet.pdf: tensile yield 11,100 psi, modulus 450,000 psi, 1.42", MY + ": 0.35, no measured value found for acetal; 0.30 to 0.40 moves these results by a few percent"),
     "acrylic_cast": _m("plastic", 3100, 0.35, 72.4, 72.4, 1.19, "Plexiglas G data sheet 2021 (10,500 psi, 450,000 psi); density McMaster-Carr 8560K172. Brittle: this is the breaking strength", "same sheet (0.35)", checked="extract",
@@ -75,9 +89,23 @@ ALIASES = {
     "316": "316_annealed", "316l": "316_annealed", "1018": "1018_cold_drawn", "steel": "A36", "mild steel": "A36", "low carbon steel": "A36", "a36": "A36", "sheet steel": "A1008_CS", "cold rolled steel": "A1008_CS",
     "cold rolled sheet": "A1008_CS", "a1008": "A1008_CS", "4140": "4140_annealed", "brass": "brass_C360", "360 brass": "brass_C360", "c360": "brass_C360", "titanium": "Ti_6Al_4V", "ti-6al-4v": "Ti_6Al_4V",
     "delrin": "delrin", "acetal": "delrin", "pom": "delrin", "acrylic": "acrylic_cast", "plexiglass": "acrylic_cast", "pmma": "acrylic_cast", "pla": "PLA", "petg": "PETG", "abs": "ABS", "nylon": "nylon_PA6", "pa6": "nylon_PA6",
+    "s235": "S235", "s235jr": "S235", "s355": "S355", "s355j2": "S355", "s355jr": "S355", "c45": "C45", "c45e": "C45", "1045": "C45", "galvanised": "galvanised_CS", "galvanized": "galvanised_CS", "galvanised steel": "galvanised_CS",
+    "galvanized steel": "galvanised_CS", "galvanised sheet": "galvanised_CS", "galvanized sheet": "galvanised_CS", "galvanised steel sheet": "galvanised_CS", "galvanized steel sheet": "galvanised_CS", "dx51d": "galvanised_CS",
+    "bronze": "bronze_C932", "bearing bronze": "bronze_C932", "sae 660": "bronze_C932", "c932": "bronze_C932", "c93200": "bronze_C932", "carbon fibre": "cfrp_plate", "carbon fiber": "cfrp_plate", "carbon fibre plate": "cfrp_plate",
+    "carbon fiber plate": "cfrp_plate", "cfrp": "cfrp_plate", "pa66": "nylon_PA6", "nylon 66": "nylon_PA6", "nylon 6": "nylon_PA6", "copolymer acetal": "delrin", "plexiglas": "acrylic_cast", "perspex": "acrylic_cast",
+    "aluminum alloy": "6061_T6", "aluminium alloy": "6061_T6", "alu": "6061_T6", "carbon steel": "A36", "structural steel": "A36",
     "birch plywood": "birch_ply", "plywood": "birch_ply", "ply": "birch_ply", "birch ply": "birch_ply", "oak": "white_oak", "white oak": "white_oak",
 }
-PROCESSES = {"metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
+# words that name no one material: what the request has to say instead. resolve() refuses them with this sentence
+TOO_WIDE = {"plastic": "say which plastic: printed PLA, PETG, ABS or nylon, or machined acetal (Delrin) or acrylic; their strengths differ by a factor of five", "metal": "say which metal: aluminium, steel, stainless steel, brass, bronze or titanium",
+            "wood": "say which wood: birch plywood or white oak are on record", "resin": "no printed or cast resin is on record", "rubber": "rubber is not a linear elastic material, so this judge cannot check it",
+            "composite": "say which composite: carbon fibre plate is on record"}
+# a bare family name in a request is met by any of these
+GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235"),
+          "aluminium": ("6061_T6", "5052_H32", "7075_T6"), "stainless": ("304_annealed", "316_annealed")}
+GROUPS.update({"stainless steel": GROUPS["stainless"], "aluminum": GROUPS["aluminium"], "aluminium alloy": GROUPS["aluminium"], "aluminum alloy": GROUPS["aluminium"], "alu": GROUPS["aluminium"], "carbon steel": GROUPS["steel"],
+               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "nylon_PA6"), "wood": ("birch_ply", "white_oak")})
+PROCESSES = {"composite": ("laser", "cnc"), "metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
 
 
 def resolve(name):
@@ -87,9 +115,25 @@ def resolve(name):
     low = str(name).strip().lower()
     by_low = {k.lower(): k for k in MATERIALS}
     key = by_low.get(low) or by_low.get(low.replace(" ", "_").replace("-", "_")) or ALIASES.get(low)
+    if key is None and low in TOO_WIDE:
+        raise KeyError(f"{name!r} names no one material: {TOO_WIDE[low]}")
     if key is None:
         raise KeyError(f"no material record for {name!r}; known: {', '.join(MATERIALS)}")
     return key
+
+
+def family(words):
+    """every key that would satisfy a request's words ("black ABS", "steel", "6061 aluminium plate"): all of a bare family, one for a grade. KeyError when they name nothing on record"""
+    low = " ".join(re.findall(r"[a-z0-9.-]+", str(words).lower()))
+    names = {**{k: (k,) for k in MATERIALS}, **{a: (k,) for a, k in ALIASES.items()}, **GROUPS}
+    keys = {k.lower().replace("_", " "): v for k, v in names.items()}
+    if str(words) in MATERIALS:
+        return [str(words)]
+    hit = [(n in GROUPS, -len(n), v) for n, v in keys.items() if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", low.replace("_", " "))]
+    if not hit:
+        resolve(words)                                           # its KeyError says what is on record
+        return [resolve(words)]
+    return list(min(hit)[2])                                     # a grade beats a family, the longer name beats the shorter
 
 
 def get(name):

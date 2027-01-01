@@ -254,7 +254,8 @@ def _pad_shape(w):
 
 def _pad(M, w, iid):
     sh = _pad_shape(w)
-    r = M.pad_at(w["n"], w["at"], sh)
+    # a round outline is tried 0.5 % smaller: both circles are polygons, and a pad as big as the part's own round face must not miss it by a chord's height
+    r = M.pad_at(w["n"], w["at"], sh.buffer(-0.0025 * w["d_mm"]) if sh is not None and w.get("d_mm") else sh)
     src = "stated" if sh is not None else "assumed"
     name = f"{iid}: flat face there"
     if r is None:
@@ -357,14 +358,14 @@ def _stated(M, spec, W):
         what, v, op = str(s["what"]), float(s["value"]), s.get("op", "eq")
         low = what.lower()
         if "thick" in low or "wall" in low:
-            w = M.walls()
-            pool, how = np.array([x["t"] for x in w]), "thickness between opposed flat faces"
+            w = M.walls() + M.round_walls()
+            pool, how = np.array([x["t"] for x in w]), "thickness between opposed flat faces or coaxial round ones"
             main = max(w, key=lambda x: x["area"])["t"] if w else None
         elif low.endswith("_r") or "radius" in low or "fillet" in low or "round" in low:
             pool, how, main = np.array([r for r, _ in M.radii()]), "radii of partial round faces", None
         elif "diam" in low or low in ("od", "id", "outer_d", "outside_d", "inner_d"):
-            pool, how = np.array([c["d"] for c in M.cyls if c["arc_deg"] > 350]), "diameters of full round faces"
-            main = max((c["d"] for c in M.cyls if c["kind"] == "boss" and c["arc_deg"] > 350), default=None)
+            pool, how = np.array([c["d"] for c in M.cyls if c["arc_deg"] > 150]), "diameters of round faces of 150 degrees and over (an arm or a split takes the rest of an eye)"
+            main = max((c["d"] for c in M.cyls if c["kind"] == "boss" and c["arc_deg"] > 150), default=None)
         elif "count" in low or low.startswith("n_") or low.startswith("number"):
             pool, how, main = np.array([]), "a count cannot be read from a length", None
         else:
@@ -961,6 +962,12 @@ def _advice(M, W, found, mat, cases, fixed, rows, warn):
                 rows.append(row(f"{iid}: thread length", L / d, need, ">=", "x d", "rule", why, "", "Is there enough thread?"))
             elif L / d < need:
                 warn.append(f"{iid}: only {L / d:.2f} d of thread; {why}")
+
+
+def fact_rows(solid_or_step, facts, spec=None, cand=None, params=None, result=None):
+    """the second reading of the request against the part: request/facts.py"""
+    from .facts import fact_rows as f
+    return f(solid_or_step, facts, spec, cand, params, result)
 
 
 def verdict(rows):
