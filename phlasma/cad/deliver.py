@@ -46,6 +46,13 @@ def _metal(material):
     return "aluminium" if m.startswith(("6", "alu")) else "steel" if m[:4] in ("1018", "8.8_") else ""
 
 
+def _sold(thickness, material):
+    """the plate to buy for this thickness: itself, or the next one sold when the metal is aluminium and the list has one (clamp.PLATE)"""
+    from .clamp import PLATE
+    t = float(thickness)
+    return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
+
+
 def stock(shape, material, thickness=None):
     """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is turned, else a block"""
     from .drawing import holes
@@ -59,8 +66,9 @@ def stock(shape, material, thickness=None):
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
+        t, sold = float(thickness), _sold(thickness, material)
         w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
-        return {"shape": "plate", "say": f"{fig(thickness)} mm thick, {w} x {h} mm", "kg": kg(w * h * float(thickness)), "spare": f"With {SPARE:g} mm to spare all round for cutting, which is our choice."}
+        return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"That includes {SPARE:g} mm to spare all round for cutting, our choice."}
     for i in range(3):
         o = [j for j in range(3) if j != i]
         D = max(ext[j] for j in o)
@@ -69,7 +77,7 @@ def stock(shape, material, thickness=None):
             L = math.ceil(ext[i] + FACING)
             return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
-    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"With {FACING:g} mm on each size for facing, which is our choice."}
+    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"That includes {FACING:g} mm on each size for facing, our choice."}
 
 
 def item(name, qty, spec, note=""):
@@ -255,6 +263,8 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
         got = None if bought or not mat else stock(shape, mat, kw.get("thickness"))
         if got and got["shape"] == "round bar" and got.get("d"):
             meta["thickness"] = f"{got['d']:g} mm round bar"
+        if got and got["shape"] == "plate" and _sold(kw["thickness"], mat) > float(kw["thickness"]) + 1e-6:
+            meta["thickness"] = f"{_sold(kw['thickness'], mat):g} mm plate, milled"
         path = os.path.join(out, "made.json")
         made = {}
         if os.path.exists(path):

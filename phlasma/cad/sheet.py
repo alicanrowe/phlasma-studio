@@ -804,6 +804,11 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
     disc_ = kind == "plate"
     threads = threads or {}
     thread_of = lambda h: next((t for d_, t in threads.items() if h["kind"] == "boss" and abs(h["d"] - d_) < 0.02), None)
+    M.table = []
+    full = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], M.V["d"])) > 0.999]
+    ring_ = abs((M.b[2] - M.b[0]) - (M.b[3] - M.b[1])) < 0.01 * (M.b[2] - M.b[0]) and not any(len(p) == 2 and math.dist(*p) > 0.3 * (M.b[2] - M.b[0]) for p in M.straight)          # a disc
+    many = kind == "plate" and not ring_ and not fast and len({tuple(round(c, 1) for c in M.flat(h["at"])) for h in full}) >= MANY and not (gdt or {}).get("holes")
+    at_hole = lambda P: any(math.dist(M.flat(P), M.flat(h["at"])) < 0.03 for h in full)
     rounds_ = hs + ([] if fast else _keyed(shape))
     for q in driving or []:          # the generator's own sizes come first
         if q.get("from") is None or q.get("to") is None:
@@ -811,6 +816,9 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
         P, Q = (np.array(q[k], float) for k in ("from", "to"))
         if q.get("side") == "radius" and any(abs(r - float(q["value"])) < 0.02 for r in arcs) or q.get("side") == "diameter" and _noted(hs, kind, M, mid, P, Q):
             used.append(q.get("label"))          # its own note on the sheet says it, once
+            continue
+        if many and at_hole(P) and at_hole(Q):
+            used.append(q.get("label"))          # the table of holes says it
             continue
         text = q.get("text") or (("\u00d8" if q.get("dia") or _across(rounds_, P, Q) or re.match(r"[\u2300\u00d8]", str(q.get("label", ""))) else "") + size(q["value"]))
         for v in views:
@@ -915,12 +923,11 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 for a, e in zip(cs, cs[1:]):
                     if v.join(way, a, e):
                         v.add(way, a, e, size(e - a))
-    M.table = []
-    full = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], M.V["d"])) > 0.999]
-    many = kind == "plate" and not disc and not fast and len({tuple(round(c, 1) for c in M.flat(h["at"])) for h in full}) >= MANY and not (gdt or {}).get("holes")
-    if many:          # seen from the side, all those holes are a fence of dashes that says nothing the table doesn't
+    if many:          # seen from the side, all those holes are a fence of dashes that says nothing the table doesn't; a step or a pocket keeps its lines
         for v in views[1:]:
-            v.hid = []
+            k = 1 if abs(np.dot(M.V["d"], v.V["x"])) > 0.999 else 0
+            bands = [(v.flat(h["at"])[k] - h["d"] / 2 - 0.02, v.flat(h["at"])[k] + h["d"] / 2 + 0.02) for h in full]
+            v.hid = [p for p in v.hid if not any(a <= min(q[k] for q in p) and max(q[k] for q in p) <= b for a, b in bands)]
     for v in views:          # holes: a note on the view that sees them end on, their places from the edges, centre lines on every view
         d = v.V["d"]
         here = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], d)) > 0.999]
