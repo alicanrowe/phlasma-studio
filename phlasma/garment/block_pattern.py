@@ -35,7 +35,8 @@ def layout(pieces, sa, width):
 def sewn(p, edges, folds=()):
     """the same letters and lengths for the window's pattern view: [{text, at, turn}], the edges that are sewn to another piece and the centre back. A band is too low for its words to sit
     along its edge: they go in the middle of it"""
-    band, mid = np.ptp(p.outline()[:, 1]) <= 90, p.outline()[:, 1].mean()
+    low, high = p.outline()[:, 1].min(), p.outline()[:, 1].max()
+    band, mid = high - low <= 90, (low + high) / 2
     out = []
     for e, a, b, t in edges:
         t = re.sub(r"^Centre back.*, ", "Centre back ", t)
@@ -107,7 +108,8 @@ def marks(pieces, seams, unit="cm"):
         if ea == "back":          # a skirt's zip ends at the notch; the seam goes on
             tag = "Centre back, zip above the notch,"
         out[a.name].append((ea, a0, a1, f"{tag} {cm(mm, unit)}"))
-        out[b.name].append((eb, b0, b1, f"{tag} {cm(draft.length(b.line(eb)) * (b1 - b0), unit)}"))
+        other = draft.length(b.line(eb)) * (b1 - b0)
+        out[b.name].append((eb, b0, b1, f"{tag} {cm(mm if abs(other - mm) < 0.5 else other, unit)}"))          # one seam, one figure: 197.49 and 197.51 are not 19.7 and 19.8
     for p in pieces:
         for e in p.edges:
             if e not in used[p.name] and draft.length(p.line(e)) > 60:

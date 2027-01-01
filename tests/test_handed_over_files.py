@@ -54,6 +54,19 @@ def test_printed_sheets_show_all_of_every_piece_and_none_is_almost_empty(verb, j
                 assert x2 - x == pytest.approx(tile[0] - PR.LAP) and y2 == pytest.approx(y)
 
 
+def test_the_window_marks_the_centre_back_and_keeps_a_bands_words_off_its_lines():
+    BP, pieces, _, edges, *_ = _pattern("skirt", {"waist_mm": 770})
+    at = {p.name: BP.sewn(p, edges[p.name]) for p in pieces}
+    assert all(any(m["text"].startswith("Centre back") for m in at[n]) for n in ("back left", "back right"))
+    band = next(p for p in pieces if p.name == "waistband")
+    low, high = band.outline()[:, 1].min(), band.outline()[:, 1].max()
+    x = [g[0] for g in band.grain]
+    assert len(at["waistband"]) == 3 and all(m["at"][1] == pytest.approx((low + high) / 2, abs=0.1) and m["turn"] == 0 for m in at["waistband"])
+    assert all(m["at"][0] + 50 < min(x) or m["at"][0] - 50 > max(x) for m in at["waistband"])
+    both = [m["text"] for v in at.values() for m in v if m["text"][1] == " "]
+    assert sorted(both)[::2] == sorted(both)[1::2]          # the two edges of a seam say the same figure
+
+
 @pytest.mark.parametrize("unit", ["cm", "in"])
 @pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760})])
 def test_no_word_is_cut_by_a_join_or_lies_on_another(verb, job, unit):
