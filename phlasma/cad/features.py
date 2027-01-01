@@ -9,6 +9,20 @@
         {"id": "rim", "type": "fillet", "edges": "vertical", "r": 2},
         {"id": "row", "type": "pattern_linear", "of": "holes", "count": 3, "step": [20, 0, 0]}]}
 
+Any number may also be a parameter name or an expression string ("t + 2*e", functions as in design.py), and a parameter may be an expression
+of earlier parameters. Solids that need no sketch, all in mm in the part frame ("mode": "add" (default) or "cut"):
+    box          min [x,y,z], size [a,b,c]
+    cylinder     base [x,y,z] = centre of the start face, axis "+x".."-z" = growth direction, d, length
+    prism        normal x|y|z, points [[u,v],...], from, depth       (u, v): x -> (y, z), y -> (x, z), z -> (x, y); from `from` to `from`+`depth`
+    hull_prism   normal, circles [[u,v,d],...], from, depth          convex hull of the circles; d = 0 is a sharp corner
+    revolve      axis x|y|z, at [x,y,z], profile [[r,w],...]         full turn, w along the axis from `at`
+    hole_at      at [x,y,z] on the surface, axis = drilling direction, d, depth or through, cbore {d, depth} or csk {d, angle_deg}
+    pattern_rect of, du, dv, nu, nv;  pattern_circular of, axis, at, count (full circle)
+    fillet, chamfer   r, edges: "vertical" | "all" | {"parallel": "x"[, "of": id]} | {"between": [id, id]}[, "optional": true]; r = 0 does nothing
+"of" takes edges whose two faces that feature made; "between" takes edges where a face only one feature made meets a face only the other
+made. A pattern's id stands for the original and all its copies. "skip_if": expr leaves a feature out when expr <= 0, and with it whatever
+refers to it. "allow_overlap": true lets an add land wholly inside existing material.
+
 Every reference is by feature, sketch or entity NAME, never by a face or edge index, so editing a dimension upstream cannot silently
 re-point a later feature (the topological-naming failure of index-based histories): a missing name stops the rebuild at that feature
 and says which. Each sketch is solved by the constraint solver and must be fully constrained. After every feature the solid's volume
@@ -19,6 +33,7 @@ Needs build123d (OpenCascade)."""
 import math
 
 from . import constraints as K
+from . import design as D
 
 
 class FeatureError(Exception):
@@ -29,13 +44,32 @@ _PLANES = {"XY", "XZ", "YZ"}
 
 
 def _num(v, params, what):
+    """a number, "$name", or an expression string of the parameters -> finite float"""
     if isinstance(v, str):
-        neg = v.startswith("-")
-        n = v[1:] if neg else v
-        if not n.startswith("$") or n[1:] not in params:
-            raise FeatureError(f"{what}: unknown parameter {v!r}")
-        return -float(params[n[1:]]) if neg else float(params[n[1:]])
-    return float(v)
+        if v.startswith("$") and v[1:] in params:      # also covers names that are not valid in an expression
+            v = params[v[1:]]
+        else:
+            try:
+                v = D._eval(v.replace("$", "").strip(), {"pi": math.pi, **params})
+            except (D.DesignError, SyntaxError, ArithmeticError, ValueError, TypeError) as e:
+                m = str(e)
+                raise FeatureError(f"{what}: unknown parameter {v!r}" if m.startswith("unknown name") else f"{what}: cannot evaluate {v!r} ({m[:80]})")
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise FeatureError(f"{what}: expected a number, got {v!r}")
+    if not math.isfinite(x):
+        raise FeatureError(f"{what}: {v!r} is not finite")
+    return x
+
+
+def resolve(job, params=None):
+    """the job's parameters as numbers: overrides applied, then each expression string evaluated from the parameters before it"""
+    P = {**job.get("params", {}), **(params or {})}
+    seen = {}
+    for k, v in P.items():
+        seen[k] = _num(v, seen, f"parameter {k}") if isinstance(v, str) else v
+    return seen
 
 
 def _plane(f, params):
@@ -54,25 +88,375 @@ def _need(d, key, fid):
     return d[key]
 
 
-def build(job, params=None):
-    """run the history. Returns {"solid", "history": [...], "params", "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks."""
-    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, fillet, Axis, Location
+# ---- solids that need no sketch: each maker returns (tool, closed-form volume of the tool)
+
+_AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+_MODE = {"mode", "allow_overlap"}
+_KEYS = {"box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "d", "length"} | _MODE, "prism": {"normal", "points", "from", "depth"} | _MODE,
+         "hull_prism": {"normal", "circles", "from", "depth"} | _MODE, "revolve": {"axis", "at", "profile"} | _MODE,
+         "hole_at": {"at", "axis", "d", "depth", "through", "cbore", "csk"}, "pattern_rect": {"of", "du", "dv", "nu", "nv"},
+         "pattern_circular": {"of", "axis", "at", "count"}, "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
+_COMMON = {"id", "type", "skip_if", "why", "note"}
+
+
+class _Args:
+    """reads one feature's fields: every number may be an expression and every error names the feature"""
+
+    def __init__(self, f, params):
+        self.f, self.P, self.id = f, params, f["id"]
+
+    def fail(self, msg):
+        raise FeatureError(f"feature {self.id}: {msg}")
+
+    def num(self, key, src=None, positive=False):
+        v = _num(_need(self.f if src is None else src, key, self.id), self.P, f"feature {self.id} {key}")
+        if positive and v <= 0:
+            self.fail(f"{key} must be positive, got {v:g}")
+        return v
+
+    def vec(self, key, n=3):
+        return self._row(_need(self.f, key, self.id), key, n)
+
+    def _row(self, v, key, n):
+        if not isinstance(v, (list, tuple)) or len(v) != n:
+            self.fail(f"{key} needs {n} numbers, got {v!r}")
+        return [_num(x, self.P, f"feature {self.id} {key}") for x in v]
+
+    def rows(self, key, n):
+        v = _need(self.f, key, self.id)
+        if not isinstance(v, (list, tuple)):
+            self.fail(f"{key} must be a list")
+        return [self._row(r, key, n) for r in v]
+
+    def count(self, key):
+        v = self.num(key)
+        if abs(v - round(v)) > 1e-6 or round(v) < 1:
+            self.fail(f"{key} must be a whole number of at least 1, got {v:g} (use skip_if to leave the feature out)")
+        return int(round(v))
+
+    def axis(self, key="axis", signed=True):
+        v = _need(self.f, key, self.id)
+        a = v if isinstance(v, str) else ""
+        if a in _AXES:
+            return _AXES[a]
+        if signed and len(a) == 2 and a[0] in "+-" and a[1] in _AXES:
+            return tuple(c if a[0] == "+" else -c for c in _AXES[a[1]])
+        self.fail(f"{key} must be one of {'+x -x +y -y +z -z' if signed else 'x y z'}, got {v!r}")
+
+
+def _ring(pts, a, what):
+    """polygon corners without repeated or in-line points (parametric profiles collapse edges), and its area; refuses a self-crossing one"""
     from shapely.geometry import Polygon as SPoly
-    P = {**job.get("params", {}), **(params or {})}
-    sketches, solid, hist, made = {}, None, [], {}
-    ok, err = True, None
+    pts = [tuple(p) for i, p in enumerate(pts) if math.dist(p, pts[i - 1]) > 1e-7]
+    out = []
+    for i, q in enumerate(pts):
+        p, r = pts[i - 1], pts[(i + 1) % len(pts)]
+        cr = (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0])
+        if abs(cr) > 1e-9 * math.dist(p, q) * math.dist(q, r) or (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]) < 0:
+            out.append(q)
+    if len(out) < 3:
+        a.fail(f"{what} encloses no area")
+    poly = SPoly(out)
+    if not poly.is_valid or poly.area <= 1e-9:
+        a.fail(f"{what} is not a simple closed polygon")
+    return out, poly
+
+
+def _face_plane(normal, w0, d):
+    """(plane, sign) whose local (x, y) are the (u, v) of the face axes; y -> (x, z) is left-handed, so it is drawn on the far side facing -y"""
+    from build123d import Plane
+    if normal[0]:
+        return Plane(origin=(w0, 0, 0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))
+    if normal[1]:
+        return Plane(origin=(0, w0 + d, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
+    return Plane(origin=(0, 0, w0))
+
+
+def hull_arcs(circles):
+    """convex hull of circles [(u, v, r)] as [(u, v, r, start, sweep)] counter-clockwise (radians), straight tangents between them, and its exact area"""
+    cs = [c for i, c in enumerate(circles) if not any(
+        math.dist(c[:2], o[:2]) + c[2] <= o[2] + 1e-9 and (j < i or math.dist(c[:2], o[:2]) + o[2] > c[2] + 1e-9) for j, o in enumerate(circles) if j != i)]
+    if len(cs) == 1:
+        return [(*cs[0], 0.0, 2 * math.pi)], math.pi * cs[0][2] ** 2
+    brk = []      # directions in which two circles reach equally far: the only places the outermost circle can change
+    for i, (x1, y1, r1) in enumerate(cs):
+        for x2, y2, r2 in cs[i + 1:]:
+            D0, ph = math.hypot(x1 - x2, y1 - y2), math.atan2(y1 - y2, x1 - x2)
+            if abs(r2 - r1) <= D0:
+                h = math.acos((r2 - r1) / D0)
+                brk += [(ph - h) % (2 * math.pi), (ph + h) % (2 * math.pi)]
+    brk.sort()
+    spans = []
+    for k, a0 in enumerate(brk):
+        a1 = brk[k + 1] if k + 1 < len(brk) else brk[0] + 2 * math.pi
+        if a1 - a0 < 1e-9:
+            continue
+        m = (a0 + a1) / 2
+        i = max(range(len(cs)), key=lambda j: cs[j][0] * math.cos(m) + cs[j][1] * math.sin(m) + cs[j][2])
+        if spans and spans[-1][0] == i:
+            spans[-1][2] = a1
+        else:
+            spans.append([i, a0, a1])
+    if len(spans) > 1 and spans[0][0] == spans[-1][0]:
+        last = spans.pop()
+        spans[0][1] = last[1] - 2 * math.pi
+    arcs = [(*cs[i], a0, a1 - a0) for i, a0, a1 in spans]
+    ends = [(x + r * math.cos(t), y + r * math.sin(t)) for x, y, r, a0, sw in arcs for t in (a0, a0 + sw)]
+    area = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(ends, ends[1:] + ends[:1])) / 2 + sum(r * r * (sw - math.sin(sw)) / 2 for _, _, r, _, sw in arcs)
+    return arcs, area
+
+
+def _hull_wire(arcs):
+    from build123d import Edge, Wire
+    if len(arcs) == 1:
+        x, y, r, _, _ = arcs[0]
+        from build123d import Pos
+        return Wire([Pos(x, y) * Edge.make_circle(r)])
+    at = lambda x, y, r, t: (x + r * math.cos(t), y + r * math.sin(t))
+    edges = []
+    for k, (x, y, r, a0, sw) in enumerate(arcs):
+        if r > 1e-9:
+            edges.append(Edge.make_three_point_arc(at(x, y, r, a0), at(x, y, r, a0 + sw / 2), at(x, y, r, a0 + sw)))
+        n = arcs[(k + 1) % len(arcs)]
+        p, q = at(x, y, r, a0 + sw), at(*n[:3], n[3])
+        if math.dist(p, q) > 1e-7:
+            edges.append(Edge.make_line(p, q))
+    return Wire(edges)
+
+
+def _box(a, body):
+    from build123d import Box, Pos
+    lo, sz = a.vec("min"), a.vec("size")
+    if min(sz) <= 0:
+        a.fail(f"size must be positive, got {[round(v, 6) for v in sz]}")
+    return Pos(*[l + s / 2 for l, s in zip(lo, sz)]) * Box(*sz), sz[0] * sz[1] * sz[2]
+
+
+def _cylinder(a, body):
+    from build123d import Cylinder, Plane, Pos
+    r, L = a.num("d", positive=True) / 2, a.num("length", positive=True)
+    return Plane(origin=a.vec("base"), z_dir=a.axis()).location * (Pos(0, 0, L / 2) * Cylinder(r, L)), math.pi * r * r * L
+
+
+def _prism(a, body):
+    from build123d import Polygon as BPoly, extrude
+    w0, d = a.num("from"), a.num("depth", positive=True)
+    pts, poly = _ring(a.rows("points", 2), a, "points")
+    return _face_plane(a.axis("normal", signed=False), w0, d).location * extrude(BPoly(*pts, align=None), amount=d, dir=(0, 0, 1)), poly.area * d
+
+
+def _hull_prism(a, body):
+    from build123d import Face, extrude
+    w0, d = a.num("from"), a.num("depth", positive=True)
+    cs = [(u, v, dd / 2) for u, v, dd in a.rows("circles", 3)]
+    if not cs or min(c[2] for c in cs) < 0:
+        a.fail("circles needs at least one [u, v, d] with d >= 0")
+    arcs, area = hull_arcs(cs)
+    if area <= 1e-9:
+        a.fail("circles enclose no area")
+    return _face_plane(a.axis("normal", signed=False), w0, d).location * extrude(Face(_hull_wire(arcs)), amount=d, dir=(0, 0, 1)), area * d
+
+
+def _spin(rw, at, z_dir):
+    """full revolution of an (r, w) ring about the line through `at` along z_dir"""
+    from build123d import Axis, Plane, Polygon as BPoly, revolve
+    return Plane(origin=at, z_dir=z_dir).location * revolve(Plane.XZ * BPoly(*rw, align=None), axis=Axis.Z)
+
+
+def _revolve(a, body):
+    rw = a.rows("profile", 2)
+    if min((r for r, _ in rw), default=0) < -1e-9:
+        a.fail("profile radii must not be negative")
+    rw, poly = _ring([(max(r, 0.0), w) for r, w in rw], a, "profile")
+    return _spin(rw, a.vec("at"), a.axis(signed=False)), 2 * math.pi * poly.centroid.x * poly.area      # Pappus
+
+
+def _hole_at(a, body):
+    f, at, ax, r = a.f, a.vec("at"), a.axis(), a.num("d", positive=True) / 2
+    if body is None:
+        a.fail("a hole needs a body before it")
+    if bool(f.get("through")) == (f.get("depth") is not None):
+        a.fail("give either depth or through")
+    if f.get("through"):
+        bb = body.bounding_box()
+        far = sum(max(c * l, c * h) for c, l, h in zip(ax, bb.min, bb.max))      # how far the body reaches along the drilling direction
+        L = far - sum(c * p for c, p in zip(ax, at))
+        if L <= 1e-6:
+            a.fail("the hole drills away from the body (axis is the drilling direction, into the part)")
+        L += 1.0
+    else:
+        L = a.num("depth", positive=True)
+    cb, cs = f.get("cbore"), f.get("csk")
+    if cb and cs:
+        a.fail("give cbore or csk, not both")
+    if not cb and not cs:
+        from build123d import Cylinder, Plane, Pos
+        tool, V = Plane(origin=at, z_dir=ax).location * (Pos(0, 0, L / 2) * Cylinder(r, L)), math.pi * r * r * L
+    else:
+        R = a.num("d", cb or cs, positive=True) / 2
+        if R <= r:
+            a.fail(f"the {'cbore' if cb else 'csk'} diameter {2 * R:g} must be larger than the hole {2 * r:g}")
+        if cb:
+            h = a.num("depth", cb, positive=True)
+            extra, prof = math.pi * (R * R - r * r) * h, [(0, 0), (R, 0), (R, h), (r, h), (r, L), (0, L)]
+        else:
+            ang = a.num("angle_deg", cs)
+            if not 0 < ang < 180:
+                a.fail(f"csk angle_deg must be between 0 and 180, got {ang:g}")
+            h = (R - r) / math.tan(math.radians(ang / 2))
+            extra, prof = math.pi * h * ((R * R + R * r + r * r) / 3 - r * r), [(0, 0), (R, 0), (r, h), (r, L), (0, L)]
+        if h >= L:
+            a.fail(f"the {'cbore' if cb else 'csk'} is {h:g} deep but the hole only {L:g}")
+        tool, V = _spin(prof, at, ax), math.pi * r * r * L + extra
+    if body.solids() and any(s.is_inside(tuple(p - 1e-3 * c for p, c in zip(at, ax)), 1e-6) for s in body.solids()):
+        a.fail("the hole starts inside the material, so no drill can reach it (at must be on the surface)")
+    return tool, V
+
+
+_SOLID = {"box": _box, "cylinder": _cylinder, "prism": _prism, "hull_prism": _hull_prism, "revolve": _revolve, "hole_at": _hole_at}
+
+
+# ---- named edge selections
+
+def _edge_faces(solid):
+    """[(edge, face, face)] for every edge where two different faces meet"""
+    m = {}
+    for fc in solid.faces():
+        for e in fc.edges():
+            m.setdefault(e, []).append(fc)
+    return [(e, fs[0], fs[1]) for e, fs in m.items() if len(fs) == 2 and not fs[0].is_same(fs[1])]
+
+
+def _samples(e, f1, f2, ts=(0.5, 0.04, 0.96, 0.27, 0.73)):
+    """points a hair inside each face beside the edge, with the face normals: [((p1, n1), (p2, n2), turn)], turn < 0 convex, > 0 concave, 0 smooth"""
+    eps = min(0.01, e.length * 0.02)
+    for t in ts:
+        m, tg, out = e.position_at(t), e.tangent_at(t), []
+        for fc in (f1, f2):
+            n = fc.normal_at(m)
+            d = n.cross(tg).normalized() * eps
+            p = min((m + d, m - d), key=fc.distance_to)
+            out.append((p, n, (p - m) / eps))
+        yield out[0][:2], out[1][:2], out[0][2].dot(out[1][1])
+
+
+def _on(tools, p, n):
+    """does any face of these tools pass through p with normal +-n"""
+    for tl in tools:
+        for fc in tl.faces():
+            if fc.distance_to(p) < 1e-3 and abs(fc.normal_at(p).dot(n)) > 1 - 1e-4:
+                return True
+    return False
+
+
+def select_edges(solid, which, made, fail):
+    """edges of `solid` for a named selection; smooth edges and seams are never selected by the dict forms or "all" """
+    from build123d import Axis
+    if which == "vertical":
+        return list(solid.edges().filter_by(Axis.Z))
+    ef = _edge_faces(solid)
+    sharp = lambda e, a, b: abs(next(_samples(e, a, b, (0.5,)))[2]) > 1e-3
+    if which == "all":
+        return [e for e, a, b in ef if sharp(e, a, b)]
+    if isinstance(which, dict) and set(which) in ({"parallel"}, {"parallel", "of"}) and which["parallel"] in _AXES:
+        ax = {"x": Axis.X, "y": Axis.Y, "z": Axis.Z}[which["parallel"]]
+        keep = set(solid.edges().filter_by(ax))
+        ef = [x for x in ef if x[0] in keep and sharp(*x)]
+        if "of" in which:
+            tl = made[which["of"]]["tools"]
+            ef = [x for x in ef if any(_on(tl, *p) and _on(tl, *q) for p, q, _ in _samples(*x))]
+        return [x[0] for x in ef]
+    if isinstance(which, dict) and set(which) == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2:
+        A, B = (made[i]["tools"] for i in which["between"])
+        def owner(p, n):
+            a, b = _on(A, p, n), _on(B, p, n)
+            return None if a == b else "A" if a else "B"
+        return [x[0] for x in ef if sharp(*x) and any({owner(*p), owner(*q)} == {"A", "B"} for p, q, _ in _samples(*x))]
+    fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]} (named selections, not indices)")
+
+
+def _refs(f):
+    """names this feature refers to"""
+    e = f.get("edges")
+    return [x for x in [f.get("sketch"), f.get("of")] + ([e.get("of"), *(e.get("between") or [])] if isinstance(e, dict) else []) if isinstance(x, str)]
+
+
+def _solids(x):
+    return [] if x is None else list(x.solids())
+
+
+def _sketch_numbers(sk, P, fid):
+    """a sketch job with every numeric field evaluated, so sketches take expressions too; names of points, lines and circles are left alone"""
+    n = lambda v: v if v is None else _num(v, P, f"sketch {fid}")
+    sk = dict(sk)
+    if "points" in sk:
+        sk["points"] = {k: [n(x), n(y)] for k, (x, y) in sk["points"].items()}
+    if "circles" in sk:
+        sk["circles"] = {k: [c, n(r)] for k, (c, r) in sk["circles"].items()}
+    if "constraints" in sk:
+        sk["constraints"] = [{k: n(v) if k in ("x", "y", "d", "r", "deg", "k") else v for k, v in c.items()} for c in sk["constraints"]]
+    return sk
+
+
+def _body(x):
+    """boolean results come back as Part, Compound or a list; always one shape"""
+    from build123d import Compound
+    return Compound(list(x)) if isinstance(x, (list, tuple)) else x
+
+
+def build(job, params=None, fast=False):
+    """run the history. Returns {"solid", "history": [...], "params", "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks.
+    fast=True leaves out the per-feature bounding box and validity check (the final solid is still checked); every add/cut/volume check stays."""
+    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, fillet, chamfer, Rot, Plane
+    from shapely.geometry import Polygon as SPoly
+    try:
+        P = resolve(job, params)
+    except FeatureError as e:
+        return {"solid": None, "history": [], "params": {**job.get("params", {}), **(params or {})}, "ok": False, "error": f"FeatureError: {e}"}
+    sketches, solid, hist, made, skipped = {}, None, [], {}, set()
+    ok, err, volume = True, None, 0.0
 
     def rec(f, new, extra=None):
-        nonlocal solid
-        old = solid.volume if solid is not None else 0.0
-        solid_new = new
-        vol = solid_new.volume
-        row = {"id": f["id"], "type": f["type"], "volume_mm3": round(vol, 3), "delta_mm3": round(vol - old, 3),
-               "bbox_mm": [round(v, 3) for v in (solid_new.bounding_box().size.X, solid_new.bounding_box().size.Y, solid_new.bounding_box().size.Z)],
-               "valid": bool(solid_new.is_valid)}
+        nonlocal solid, volume
+        new = _body(new)
+        vol, old = new.volume, volume
+        row = {"id": f["id"], "type": f["type"], "volume_mm3": round(vol, 3), "delta_mm3": round(vol - old, 3)}
+        if not fast:
+            sz = new.bounding_box().size
+            row.update(bbox_mm=[round(v, 3) for v in (sz.X, sz.Y, sz.Z)], valid=bool(new.is_valid))
         row.update(extra or {})
-        solid = solid_new
+        solid, volume = new, vol
         hist.append(row)
+        return row
+
+    def skip(f, why):
+        skipped.add(f["id"])
+        hist.append({"id": f["id"], "type": f.get("type"), "skipped": why})
+
+    def place(f, tools, want, cut, extra=None):
+        """add or cut tools whose closed-form total volume is `want`; an add adds at most that, a cut removes at most that, and neither may do nothing"""
+        fid = f["id"]
+        if cut and solid is None:
+            raise FeatureError(f"feature {fid}: a cut needs a body before it")
+        if solid is None:
+            new, tools = tools[0], tools[1:]
+        else:
+            new = solid
+        if tools:
+            new = new - tools if cut else new + tools
+        row = rec(f, new, extra)
+        d = -row["delta_mm3"] if cut else row["delta_mm3"]
+        row["expected_mm3"] = round(want, 3)
+        if d <= 1e-6 and cut:
+            raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
+        if cut and row["volume_mm3"] <= 1e-6:
+            raise FeatureError(f"feature {fid}: the cut removed the whole body")
+        if d <= 1e-6 and not f.get("allow_overlap"):
+            raise FeatureError(f"feature {fid}: the {f['type']} added no material (it lies inside the body; say allow_overlap if that is meant)")
+        row["check_removes_material" if cut else "check_adds_material"] = True
+        row["check_closed_form"] = -1e-3 <= d <= want * (1 + 1e-3) + 1e-3
+        if not row["check_closed_form"]:
+            raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d} mm3, outside the closed-form 0 to {want:.3f}")
         return row
 
     for f in job["features"]:
@@ -80,8 +464,19 @@ def build(job, params=None):
         f = {**f, "id": fid}
         t = f.get("type")
         try:
+            if fid in made or fid in sketches or fid in skipped:
+                raise FeatureError(f"feature {fid}: two features have this id")
+            if t in _KEYS and set(f) - _KEYS[t] - _COMMON:
+                raise FeatureError(f"feature {fid}: unknown key {sorted(set(f) - _KEYS[t] - _COMMON)} for {t}")
+            if f.get("skip_if") is not None and _num(f["skip_if"], P, f"feature {fid} skip_if") <= 0:
+                skip(f, f"skip_if {f['skip_if']} <= 0")
+                continue
+            gone = [x for x in _refs(f) if x in skipped]
+            if gone:
+                skip(f, f"{gone[0]} was skipped")
+                continue
             if t == "sketch":
-                sk = {k: f[k] for k in ("points", "lines", "circles", "constraints") if k in f}
+                sk = _sketch_numbers({k: f[k] for k in ("points", "lines", "circles", "constraints") if k in f}, P, fid)
                 s = K.from_job(sk, P)
                 rep = s.solve()
                 if rep["status"] != "fully_constrained":
@@ -129,7 +524,7 @@ def build(job, params=None):
                 else:
                     new = tool if solid is None else solid + tool
                 row = rec(f, new)
-                made[fid] = tool
+                made[fid] = {"tools": [tool], "cut": cut, "volume": area * depth}
                 if cut:
                     row["check_removes_material"] = row["delta_mm3"] < -1e-6
                     if not row["check_removes_material"]:
@@ -144,36 +539,92 @@ def build(job, params=None):
                     if not row["check_closed_form"]:
                         raise FeatureError(f"feature {fid}: added {row['delta_mm3']} mm3, more than area x depth {want:.3f}")
                 continue
-            if t == "fillet":
+            if t in _SOLID:
+                a = _Args(f, P)
+                mode = "cut" if t == "hole_at" else f.get("mode", "add")
+                if mode not in ("add", "cut"):
+                    a.fail(f"mode must be add or cut, got {mode!r}")
+                tool, want = _SOLID[t](a, solid)
+                if not fast and abs(tool.volume - want) > 1e-5 * want + 1e-6:
+                    a.fail(f"the {t} came out as {tool.volume:.6g} mm3, not the closed-form {want:.6g}")
+                place(f, [tool], want, mode == "cut")
+                made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want}
+                continue
+            if t in ("fillet", "chamfer"):
                 if solid is None:
-                    raise FeatureError(f"feature {fid}: no body to fillet")
-                r = _num(_need(f, "r", fid), P, f"feature {fid} r")
+                    raise FeatureError(f"feature {fid}: no body to {t}")
+                a = _Args(f, P)
+                r = a.num("r")
+                if r < 0:
+                    a.fail(f"r must not be negative, got {r:g}")
+                if r == 0:
+                    skip(f, "r = 0")
+                    continue
                 which = f.get("edges", "vertical")
-                edges = {"vertical": lambda: solid.edges().filter_by(Axis.Z), "all": lambda: solid.edges()}.get(which)
-                if edges is None:
-                    raise FeatureError(f"feature {fid}: edges must be 'vertical' or 'all' (named selections, not indices)")
+                for x in _refs(f):
+                    if x not in made:
+                        a.fail(f"no earlier solid feature named {x!r}")
                 try:
-                    new = fillet(edges(), r)
-                except Exception as e:      # OpenCascade refuses a radius larger than the geometry allows
-                    raise FeatureError(f"feature {fid}: fillet r={r} failed ({str(e)[:80]})")
-                row = rec(f, new)
+                    edges = select_edges(solid, which, made, a.fail)
+                    if not edges:
+                        a.fail(f"no edge matches {which!r}")
+                    try:
+                        new = _body(fillet(edges, r) if t == "fillet" else chamfer(edges, r))
+                        good = new.is_valid and abs(new.volume - volume) > 1e-9
+                    except Exception as e:      # OpenCascade refuses a radius larger than the geometry allows
+                        raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:80]})")
+                    if not good:
+                        a.fail(f"{t} r={r:g} failed (the result is not a valid changed solid)")
+                except FeatureError as e:
+                    if f.get("optional") and isinstance(which, (str, dict)):
+                        skip(f, f"optional: {e}")
+                        continue
+                    raise
+                row = rec(f, new, {"edges": len(edges)})
                 row["check_removes_material"] = row["delta_mm3"] < 0
                 continue
             if t == "pattern_linear":
                 of = _need(f, "of", fid)
                 if of not in made:
                     raise FeatureError(f"feature {fid}: no earlier extrude or hole named {of!r}")
+                src = made[of]
                 n = int(_num(_need(f, "count", fid), P, f"feature {fid} count"))
                 step = [_num(v, P, f"feature {fid} step") for v in _need(f, "step", fid)]
-                src = [h for h in hist if h["id"] == of][0]
-                cutting = src["delta_mm3"] < 0
-                new = solid
-                for i in range(1, n):
-                    tool = Pos(*[v * i for v in step]) * made[of]
-                    new = new - tool if cutting else new + tool
+                cutting = src["cut"]
+                copies = [Pos(*[v * i for v in step]) * tl for i in range(1, n) for tl in src["tools"]]
+                new = solid if not copies else solid - copies if cutting else solid + copies
                 row = rec(f, new, {"copies": n})
                 if (cutting and row["delta_mm3"] > 1e-6) or (not cutting and row["delta_mm3"] < -1e-6):
                     raise FeatureError(f"feature {fid}: the pattern moved material the wrong way")
+                made[fid] = {"tools": src["tools"] + copies, "cut": cutting, "volume": src["volume"] * max(n, 1)}
+                continue
+            if t in ("pattern_rect", "pattern_circular"):
+                a = _Args(f, P)
+                of = _need(f, "of", fid)
+                if of not in made:
+                    a.fail(f"no earlier solid feature named {of!r}")
+                src = made[of]
+                if t == "pattern_rect":
+                    du, dv, nu, nv = a.vec("du"), a.vec("dv"), a.count("nu"), a.count("nv")
+                    locs = [Pos(*[i * p + j * q for p, q in zip(du, dv)]) for i in range(nu) for j in range(nv) if i or j]
+                    n = nu * nv
+                else:
+                    n, pl = a.count("count"), Plane(origin=a.vec("at"), z_dir=a.axis(signed=False)).location
+                    locs = [pl * Rot(0, 0, 360.0 * i / n) * pl.inverse() for i in range(1, n)]
+                if n == 1:
+                    made[fid] = src
+                    hist.append({"id": fid, "type": t, "copies": 1, "volume_mm3": round(volume, 3), "delta_mm3": 0.0})
+                    continue
+                copies = [[lc * tl for tl in src["tools"]] for lc in locs]
+                flat = [tl for c in copies for tl in c]
+                before = solid
+                row = place(f, flat, src["volume"] * (n - 1), src["cut"], {"copies": n})
+                if abs(abs(row["delta_mm3"]) - src["volume"] * (n - 1)) > 1e-3:      # some copy is partly outside or overlapping: each must still do something
+                    for i, c in enumerate(copies):
+                        inside = sum(s.volume for tl in c for s in _solids(before & tl))
+                        if (inside if src["cut"] else sum(tl.volume for tl in c) - inside) <= 1e-6:
+                            a.fail(f"copy {i + 2} of {n} {'removes' if src['cut'] else 'adds'} no material")
+                made[fid] = {"tools": src["tools"] + flat, "cut": src["cut"], "volume": src["volume"] * n}
                 continue
             raise FeatureError(f"feature {fid}: unknown type {t!r}")
         except (FeatureError, K.SketchError) as e:
