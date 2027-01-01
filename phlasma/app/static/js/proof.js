@@ -59,7 +59,7 @@ export class Proof {
     return h('div', { class: 'check-body', id },
       h('p', {}, c.question ? `${regroup(c.question)} ` : '', h('strong', { text: answer(c) })),
       w.why && w.why !== c.question ? h('p', { class: 'check-why', text: w.why }) : null,
-      all.length ? h('p', { class: 'drives' }, 'Change it with ', ...all.flatMap((i, n) => [n ? (n === all.length - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: i.label })]), '.') : null,
+      all.length ? h('p', { class: 'drives' }, 'Change it with ', ...all.flatMap((i, n) => [n && n === all.length - 1 ? 'or ' : '', h('span', { class: 'hold' }, h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: i.label }), n === all.length - 1 ? '.' : n === all.length - 2 ? '' : ','), ' '])) : null,
       wk && (wk.lines.length || wk.sources.length) ? h('details', { class: 'working' }, h('summary', { text: 'How it was worked out' }), ...wk.lines.map((t, n) => h('p', { class: n && /[=×/]/.test(t) && !/^Taken/.test(t) ? 'sum' : null, text: t })), wk.sources.length ? h('p', {}, wk.sources.length > 1 ? 'Sources: ' : 'Source: ', ...wk.sources.flatMap((q, n) => [n ? '; ' : '', q.url ? h('a', { class: 'link', href: q.url, target: '_blank', rel: 'noopener', text: q.title }) : q.title]), '.') : null) : null);
   }
 }
