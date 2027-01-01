@@ -218,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         if v.get("failure"):
                             v["failure"]["fixes"] = fixes.read(root)["fixes"]
-                        v = words.dress(v, root)
+                        from . import view          # here and not at the top: it brings numpy, which the window's first page doesn't wait for
+                        v = view.working(words.dress(v, root), root)
                     if v.get("parts"):
                         self.server.preview.warm()
                     return self._send(200, sims.settle(v))

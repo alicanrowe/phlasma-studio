@@ -52,3 +52,10 @@ export function hints() {
   addEventListener('pointerdown', hide, true); addEventListener('keydown', hide, true); addEventListener('scroll', hide, true); addEventListener('popstate', hide);
   new MutationObserver(() => { if (on && (!on.isConnected || tip.textContent !== on.dataset.hint) && tip.matches(':popover-open')) hide(); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hint'] });
 }
+
+/** set maths from the server: only the few tags a formula needs are kept, and everything else becomes its text */
+const KEEP = { SPAN: ['frac', 'root'], I: [], SUB: [], SUP: [] };
+export function maths(html) {
+  const copy = (from, to) => { for (const n of from.childNodes) { if (n.nodeType === 3) to.append(n.data); else if (n.nodeType === 1) { const k = KEEP[n.tagName], el = k ? document.createElement(n.tagName) : to; if (k?.includes(n.className)) el.className = n.className; copy(n, el); if (k) to.append(el); } } };
+  const out = document.createDocumentFragment(); copy(new DOMParser().parseFromString(html, 'text/html').body, out); return out;
+}

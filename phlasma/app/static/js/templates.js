@@ -6,7 +6,7 @@ const T = {
   clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n}', tail: 'Tightened by hand with {hand_torque_nm} of torque, built to hold {n_frame} the load, and cut from {frame_material}' },
   stage: { main: 'A two-axis stage with {x_travel_mm} by {y_travel_mm} of travel, carrying {payload_kg} at {max_speed_mm_s}',
     tail: 'Speeding up at {accel_mm_s2}, against {process_force_n}, in steps of {resolution_mm}, with motors {required_margin} as strong as needed' },
-  spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, leaving {min_id_mm} clear inside for a rod' },
+  spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },
   shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} at {rpm} for {required_life_h}',
     tail: 'Turning against {torque_nm}, loaded {load_position} along, at least {min_bore_mm} thick, in {shaft_material}' },
   screw_jack: { main: 'A screw jack that lifts {load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
@@ -18,8 +18,8 @@ const T = {
 };
 
 /** what a quantity says when 0 means it isn't there */
-const OFF = { process_force_n: 'no opposing force', resolution_mm: 'any size', min_id_mm: 'nothing', torque_nm: 'nothing', min_key_length_mm: 'of any length', flare_mm: 'nothing' };
-export const offWord = (i, v) => (v === 0 && i.zero_say ? i.zero_say : i.key === 'load_position' && v === 0.5 ? 'halfway' : v === 0 && (i.zero || i.key === 'flare_mm') ? OFF[i.key] || i.zero : '');
+const OFF = { process_force_n: 'no opposing force', resolution_mm: 'any size', min_id_mm: 'no space', torque_nm: 'nothing', min_key_length_mm: 'of any length', flare_mm: 'nothing' };
+export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].includes(i.key) ? OFF[i.key] : v === 0 && i.zero_say ? i.zero_say : i.key === 'load_position' && v === 0.5 ? 'halfway' : v === 0 && (i.zero || i.key === 'flare_mm') ? OFF[i.key] || i.zero : '');
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
