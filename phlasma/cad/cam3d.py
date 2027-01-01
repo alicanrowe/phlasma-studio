@@ -28,7 +28,7 @@ there (the report gives that point and the axes in the part frame), and starts f
 part's lowest point there; "breakout_mm" puts it that much lower. "region" (cam3d_setups.region; setup or op): the cutter's edge stays inside that polygon; without it
 a setup works on everything it sees. Holes of drill and bore may be [x, y, z] in the part frame. stock.margin_mm may be [x, y]. Gouge and leftover are judged once, on the
 part that all setups leave (cam3d_setups.judge_all); collisions per setup, on the stock that is there. "hold_min_mm" (0.5): after every setup but the last the part must
-still be joined to raw faces of the block by material this thick; the report says which faces. "features": [{"name", "box"}] names leftover by place."""
+still be joined to raw faces of the block by material this thick; the report says which faces. "features": [{"name", "box"}] names leftover by place; it still fails ("unreachable": "report" has no effect here)."""
 from __future__ import annotations
 
 import dataclasses
@@ -616,8 +616,8 @@ def many_setups(job, cid, out, log):
         moves.append(mv)
         log("cam3d_setup_done", setup=k + 1, ok=all(c["pass"] for c in ch.values()))
     v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"])
-    for k, m in enumerate(v.pop("_maps")):
-        outs[f"deviation_{k + 1}_png"] = S3.picture(m, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
+    for k, (pose, _) in enumerate(done):
+        outs[f"deviation_{k + 1}_png"] = S3.picture(pose, mesh, block, done, px, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
     checks["gouge"] = {"pass": not v["gouge"]["islands"], "depth_mm": v["gouge"]["depth_mm"]}
     checks["leftover"] = {"pass": not v["leftover"]["islands"], "depth_mm": v["leftover"]["depth_mm"], "islands": v["leftover"]["count"],
                           "named": {q["name"]: q["depth_mm"] for q in v["leftover"]["islands"] if "name" in q}}

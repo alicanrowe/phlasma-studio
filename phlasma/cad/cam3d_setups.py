@@ -505,15 +505,11 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     a_s = [A[on]]
     Ps, Ds, Vs = [lP], [lD], [np.zeros(len(on))]
     # (b) cut surfaces and block faces
-    below, above, maps = [0.0, None], [0.0, None], []
+    below, above = [0.0, None], [0.0, None]
 
     def add(p, skip=-1):
-        """-> signed distance per point, nan where the finished part has no surface"""
-        sd = np.full(len(p), np.nan)
-        on = np.flatnonzero(stock_has(p, block, done, skip=skip))
-        p = p[on]
+        p = p[stock_has(p, block, done, skip=skip)]
         into, d = solid.inside(p), solid.dist(p)
-        sd[on] = np.where(into, -d, d)
         for w, m in ((below, into), (above, ~into)):
             if skip >= 0 and m.any() and d[m].max() > w[0]:
                 at = p[m][int(np.argmax(d[m]))]
@@ -522,8 +518,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
         Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.zeros(int(ok.sum())))
     for k, (s, hf) in enumerate(done):
         j, i = np.nonzero(np.isfinite(hf.z) & (hf.z > -FAR / 2))
-        maps.append(np.full(hf.z.shape, np.nan))
-        maps[-1][j, i] = add(s.to_part(np.column_stack([hf.xc[i], hf.yc[j], hf.z[j, i]])), k)
+        add(s.to_part(np.column_stack([hf.xc[i], hf.yc[j], hf.z[j, i]])), k)
     for c in range(3):
         u, v = [w for w in range(3) if w != c]
         m = np.meshgrid(*[b[0, w] + (np.arange(max(1, math.ceil((b[1, w] - b[0, w]) / px - 1e-9))) + 0.5) * (b[1, w] - b[0, w]) / max(1, math.ceil((b[1, w] - b[0, w]) / px - 1e-9))
@@ -533,7 +528,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
             p[:, u], p[:, v], p[:, c] = m[0].ravel(), m[1].ravel(), b[e, c]
             add(p)
     # (c) lattice
-    s, ax = grid_points(block, lattice)
+    s, ax = grid_points(block, lattice, max(px, 0.1))
     cell = float(np.prod([x[1] - x[0] if len(x) > 1 else w for x, w in zip(ax, b[1] - b[0])]))
     p = np.empty([len(a) for a in ax] + [3])
     left = _lattice(ax, lambda p: stock_has(p, block, done, sure=False), p)
@@ -562,7 +557,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     w = max([hf.px for _, hf in done] + [0.0])
     r2 = math.sqrt(2.0)
     return {"note": NOTE, "pass": not len(gD) and not len(Ds), "gouge": gouge, "leftover": leftover, "gouge_tol_mm": gouge_tol, "leftover_limit_mm": L,
-            "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done), "_maps": maps,
+            "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done),
             **{n: {"mm": round(w[0], 5), "at": None if w[1] is None else [round(float(v), 3) for v in w[1]]} for n, w in (("worst_below", below), ("worst_above", above))},
             "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * w, 4), "skin_width_mm": round(3 * step + 2 * r2 * w, 4), "lump_radius_mm": round(1.74 * s + r2 * w, 4),
                        "px_mm": w, "surface_step_mm": round(step, 4), "lattice_mm": round(s, 4),
@@ -600,11 +595,25 @@ def _causes(groups, mesh, done, radii):
                  cause="wall_hidden" if r is None or (best < 0).mean() > 0.5 else "sharp_internal_corner" if r <= 2 * w else "tool_too_big" if radii and r < min(radii) - 0.75 * w else "rest_missing")
 
 
-def picture(signed, path, gouge_tol, leftover_limit):
-    """cam_sim3d.deviation_png of one setup's own cut surface (an entry of judge_all's "_maps"): black = on the part, cut away later, or not cut here"""
-    d = np.nan_to_num(signed)
-    return J.deviation_png({"gouge_tol_mm": gouge_tol, "leftover_limit_mm": leftover_limit,
-                            "_maps": {"signed": d, "dist": d, "gouge": d < -gouge_tol, "left": d > leftover_limit, "stuck": np.zeros(d.shape, bool)}}, path)
+def picture(setup, mesh, block, done, px, path, gouge_tol, leftover_limit):
+    """cam_sim3d.deviation_png of the finished part as seen in `setup`: signed 3D distance of its top surface from the part, walls in grey. What lies under other material is not
+    in it, and a rim up to a pixel wide where the earlier setups' pixels leave the edge open stays black"""
+    hf = stock_top(setup, done, block, px)
+    X, Y = np.meshgrid(hf.xc, hf.yc)
+    low, D = float(hf.z.min()), np.zeros(hf.z.shape)
+    on = hf.z > low + FILM
+    P = setup.to_part(np.column_stack([X[on], Y[on], hf.z[on] - 2 * FILM]))
+    sure = stock_has(P, block, done)
+    P = setup.to_part(np.column_stack([X[on], Y[on], hf.z[on]]))[sure]
+    solid = Solid(mesh, block)
+    w = np.zeros(int(on.sum()))
+    w[sure] = np.where(solid.inside(P), -1.0, 1.0) * solid.dist(P, 20 * max(px, leftover_limit))
+    D[on] = w
+    E = np.zeros(D.shape, bool)
+    E[:, 1:] |= np.abs(np.diff(hf.z, axis=1)) > 3 * px
+    E[1:] |= np.abs(np.diff(hf.z, axis=0)) > 3 * px
+    return J.deviation_png({"gouge_tol_mm": gouge_tol, "leftover_limit_mm": leftover_limit, "_maps": {
+        "signed": D, "dist": D, "edges": E, "gouge": D < -gouge_tol, "left": D > leftover_limit, "stuck": np.zeros(D.shape, bool)}}, path)
 
 
 # ---------------------------------------------------------------- where a setup may cut
