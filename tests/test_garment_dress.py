@@ -176,3 +176,14 @@ def test_a_saved_drape_is_adopted_when_only_the_places_differ(tmp_path):
     log = []
     drape.drape(job, str(tmp_path / "o"), lambda e, *a, **k: log.append(e), from_state=str(tmp_path / "s.npz"), h=0.03, render=False, device="cpu")
     assert "mesh_from_state" in log and np.allclose(np.load(tmp_path / "o" / "garment_state.npz")["uv"], uv)
+
+
+def test_a_slider_just_under_an_edge_is_drawn_where_the_zip_comes_out():
+    """covered by 20 mm the slider shows at the edge of the cover; covered by 80 mm it is really under it"""
+    def metal(y0):
+        job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[],
+                   hardware=[dict(kind="zip", piece="front_main", side="L", pts=[[145, y0], [145, 350]], pull="start")])
+        return flat(job, rgb=lambda c: (0.5, 0.5, 0.5))[0]
+    near, deep = metal(170), metal(110)
+    size = lambda d: sum(len(it["V"]) for n, it in d.items() if n.startswith("zip0"))
+    assert size(near) > size(deep) * 1.1
