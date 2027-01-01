@@ -32,6 +32,11 @@ length. Cloth runs over the shoulder blades and chest, so a worn coat drops less
 the worn layout by (its own pattern's length / its drop), the same convention, limited to DROP_X. It is computed from the candidate's
 own pattern, not fitted to the reference, so a coat cut too short still reads short. Edges are measured before it.
 
+Calibration, 1 Jan 2027: blind judges put the lead coat 1.7 points under this score, and named what it forgave. Hence: every detail is also graded on the HEIGHT of its
+top and bottom (`height`, no slack for a worn coat), the outline
+and taper of a worn coat are graded more strictly (`sil_assd_worn`, `taper_worn`), and a clean edge earns nothing for a wrong shape.
+A pass of a worn coat (`score_both`) needs the numbers AND at least three blind judges with a median of 8 or more; without them `pass` is false and `numbers_pass` tells.
+
 Blind spot, by construction: a coat whose girth is wrong by the same share at every height is caught only by the chart, and a worn coat
 has no chart check. A drape therefore passes only together with its flat pattern (`score_both`; `--state` on the command line).
 Small parts of a worn coat get 1.5x tolerance for folds; outline and edges get none.
@@ -66,6 +71,7 @@ DROP_X = (1.0, 1.04)    # pattern length / drop when worn; more than this is clo
 GIRTH_RATIO = 1.15      # flat / hanging width assumed for a worn coat scored without its pattern
 RAMP = (-40.0, -250.0)  # mm, height range over which the factor comes in (shoulder line to underarm)
 PASS_SIL, PASS_GROUP = 9.0, 8.0
+JUDGES, PASS_JUDGES = 3, 8.0     # blind judges needed, and their median out of 10
 
 GROUPS = {              # group: (weight, parts)
     "silhouette": (0.30, ()),
@@ -86,6 +92,7 @@ TOL = {
     "assd": (3.0, 22.0), "iou": (0.10, 0.60), "frechet": (8.0, 60.0), "angle": (3.0, 25.0), "len_ratio": (0.06, 0.5),
     "point": (6.0, 40.0), "corner": (8.0, 30.0), "rise": (8.0, 35.0), "rough": (0.45, 1.3),
     "wiggle": (0.40, 1.3),
+    "height": (5.0, 30.0), "sil_assd_worn": (4.0, 20.0), "taper_worn": (6.0, 18.0),
 }
 
 
@@ -418,7 +425,7 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
     sil["length"] = abs(R["body"].bounds[1] - C["body"].bounds[1] + t[1])
     sh = lambda D: max(D["sleeve_wL"].exterior.coords, key=lambda p: p[1])[0] - max(D["sleeve_wR"].exterior.coords, key=lambda p: p[1])[0]
     sil["shoulder"] = abs(sh(R) - sh(C))
-    g = {"assd": grade(sil["assd"], "sil_assd"), "iou": grade(1 - sil["iou"], "sil_iou"), "width": grade(sil["width"], "taper"),
+    g = {"assd": grade(sil["assd"], "sil_assd_worn" if worn else "sil_assd"), "iou": grade(1 - sil["iou"], "sil_iou"), "width": grade(sil["width"], "taper_worn" if worn else "taper"),
          "length": grade(sil["length"], "length"), "shoulder": grade(sil["shoulder"], "shoulder")}
     chest = (ref.get("measures") or {}).get("chest_flat")
     if chest and not worn and not (cand.get("measures") or {}).get("sides_hidden"):                 # size chart (a photo trace has its sides hidden): widest flat body width at underarm height
@@ -479,6 +486,14 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
             else:
                 d = float(np.hypot(*(R[k][0] - C[k][0])))
                 parts[k] = {"score": grade(d, "point", slack), "dist": d}
+    # height of each detail: mean error of its top and its bottom. People see a zip that starts 30 mm too high long before they see 10 mm sideways
+    for grp, (_, names) in GROUPS.items():
+        for k in names:
+            if k in parts and not parts[k].get("missing") and not k.startswith(("hem", "epaulette")):
+                a, b = (np.array(q[k].exterior.coords)[:, 1] if isinstance(q[k], Polygon) else q[k][:, 1] for q in (R, C))
+                e = (abs(a.max() - b.max()) + abs(a.min() - b.min())) / 2
+                parts[k]["height"] = float(e)
+                parts[k]["score"] = 0.5 * parts[k]["score"] + 0.5 * grade(e, "height")
     # edges: on the candidate as given, before any pose change
     rough, wiggle = {}, {}
     for k, v in cand["parts"].items():
@@ -504,7 +519,9 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
         else:
             groups[grp] = parts[grp]["score"]
     w = {k: GROUPS[k][0] for k in groups}
-    mean = sum(w[k] * groups[k] for k in groups) / sum(w.values())
+    rest = [k for k in groups if k != "edges"]
+    shape = sum(w[k] * groups[k] for k in rest) / sum(w[k] for k in rest)
+    mean = sum(w[k] * (min(groups[k], shape) if k == "edges" else groups[k]) for k in groups) / sum(w.values())     # a clean outline earns nothing for a wrong shape
     total = min(mean, groups["silhouette"] + 1.0, min(groups.values()) + 3.0)
     ok = groups["silhouette"] >= PASS_SIL and all(v >= PASS_GROUP for k, v in groups.items() if k != "silhouette") and not missing and not faults
     return {"total": round(total, 2), "pass": bool(ok), "weighted_mean": round(mean, 2), "groups": {k: round(v, 2) for k, v in groups.items()},
@@ -512,12 +529,32 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
             "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "drop_scale": round(dx, 3), "drop_scale_raw": round(drop_raw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
 
 
-def score_both(ref, flat, worn, posed=None):
-    """A drape and the pattern it came from: both must pass, the lower total counts."""
+def score_both(ref, flat, worn, posed=None, judges=(), through=()):
+    """A drape and the pattern it came from: both must pass, the lower total counts.
+    judges: overall marks (0..10) of blind judges who saw the reference and the coat; through: pieces found passing through each other (`crossing_faults`)."""
     a = score(ref, flat)
     b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed,
               pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]))
-    return {"total": min(a["total"], b["total"]), "pass": a["pass"] and b["pass"], "flat": a, "worn": b}
+    if through:
+        b["faults"] += list(through)
+        b["pass"] = False
+    n, med = len(judges), float(np.median(judges)) if len(judges) else None
+    num = a["pass"] and b["pass"]
+    why = [] if num else ["numbers"]
+    if n < JUDGES:
+        why.append(f"needs {JUDGES} blind judges, has {n}")
+    elif med < PASS_JUDGES:
+        why.append(f"blind judges' median {med:.1f} is under {PASS_JUDGES:.0f}")
+    return {"total": min(a["total"], b["total"]), "pass": bool(not why), "numbers_pass": bool(num), "judges": {"marks": list(judges), "median": med}, "not_passed_because": why, "flat": a, "worn": b}
+
+
+def crossing_faults(job, state):
+    """Pieces that pass through each other in a drape state (truth_check.crossings), as fault texts."""
+    from . import truth_check as tc
+    z = np.load(state)
+    names = [p["name"] for p in job["patterns"]]
+    return [f"{names[a]} passes through {names[b]} ({k} edges)" for (a, b), (k, n) in tc.crossings(z["X"], z["tris"], z["piece"], z["pairs"]).items()
+            if k > 1 and k > tc.LIMITS["crossing_pct"] / 100 * n]
 
 
 def report(r):
@@ -559,6 +596,7 @@ def main(argv=None):
     a.add_argument("candidate", help="layout JSON, or a garment job JSON (flat pattern; add --state for its drape)")
     a.add_argument("--state", help="garment_state.npz of the job's drape")
     a.add_argument("--parts-map", help='JSON piece-name to part map, e.g. {"chest_D*": "d_panel"}')
+    a.add_argument("--judges", type=float, nargs="*", default=[], help="overall marks 0..10 of blind judges; a drape passes only with at least three")
     a.add_argument("--json")
     a.add_argument("--overlay")
     o = a.parse_args(argv)
@@ -577,9 +615,9 @@ def main(argv=None):
             for n in d.get("notes", []):
                 print("note:", n)
     if worn:
-        r = score_both(ref, cand, worn, posed)
+        r = score_both(ref, cand, worn, posed, judges=o.judges, through=crossing_faults(job, o.state))
         print("FLAT PATTERN\n" + report(r["flat"]) + "\nDRAPE\n" + report(r["worn"]))
-        print(f"COMBINED {r['total']:.1f} / 10  {'PASS' if r['pass'] else 'FAIL'}")
+        print(f"COMBINED {r['total']:.1f} / 10  {'PASS' if r['pass'] else 'NOT PASSED: ' + '; '.join(r['not_passed_because'])}")
     else:
         r = score(ref, cand, posed=posed)
         print(report(r))

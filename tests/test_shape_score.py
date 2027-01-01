@@ -171,7 +171,11 @@ def test_wrong_flare_fails(ref):
         return mapped(ref, lambda x, y: (x * (1 + k * max(-y - 300, 0) / 400), y), set(ref["parts"]) - {"sleeve_wR", "sleeve_wL", "silhouette"})
     for c in (flare(0.35), worn(flare(0.35))):
         assert S.score(ref, c)["groups"]["silhouette"] < S.PASS_SIL
-    assert S.score_both(ref, ref, worn(ref))["pass"]
+    r = S.score_both(ref, ref, worn(ref))
+    assert r["numbers_pass"] and not r["pass"]          # numbers alone never pass a worn coat
+    assert S.score_both(ref, ref, worn(ref), judges=(9, 8, 8))["pass"]
+    assert not S.score_both(ref, ref, worn(ref), judges=(9, 7, 7.5))["pass"]
+    assert not S.score_both(ref, ref, worn(ref), judges=(9, 9, 9), through=["sleeve passes through front"])["pass"]
 
 
 def test_frechet_known_value():
@@ -204,3 +208,10 @@ def test_drop_of_a_worn_coat_is_scaled_by_its_own_pattern_only(ref):
     assert r["pose"]["drop_scale"] == 1.0 and r["parts"]["silhouette"]["length"] > 15
     # cloth that bunches up by 10 % is credited only up to the limit
     assert S.score_both(ref, ref, mapped(worn(ref), lambda x, y: (x * 0.9, y * 0.9)))["worn"]["pose"]["drop_scale"] == S.DROP_X[1]
+
+
+def test_details_hung_too_high_lose_marks_worn_or_flat(ref):
+    up = mapped(worn(ref), lambda x, y: (x, y + 30), keys=("zip_main_lower", "pocket", "d_panel"))
+    a, b = S.score(ref, worn(ref)), S.score(ref, up)
+    assert b["parts"]["zip_main_lower"]["height"] == pytest.approx(30, abs=3)
+    assert b["groups"]["zips"] < a["groups"]["zips"] - 0.5 and b["groups"]["d_panel"] < 6
