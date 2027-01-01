@@ -23,17 +23,21 @@ _D = {"d_mm": "p", "d_min": "p", "d_max": "p"}
 _HOLE = {**_D, "screw": "s", "thread": "s"}
 FACTS = {          # fact -> (its keys, [groups of which one key at least is needed])
     "size": ({**_RANGE, "which": WHICH}, [tuple(_RANGE)]), "thickness": (_RANGE, [tuple(_RANGE)]),
-    "holes": ({"count": "i", "count_min": "i", **_HOLE, "through": "b", "depth_mm": "p", "countersunk": "b", "counterbored": "b"}, [("count", "count_min"), tuple(_HOLE)]),
+    "holes": ({"count": "i", "count_min": "i", **_HOLE, "through": "b", "depth_mm": "p", "countersunk": "b", "counterbored": "b"}, [("count", "count_min", *_HOLE)]),
     "spacing": ({"mm": "p", **_HOLE, "pattern": PATTERNS, "dx": "p", "dy": "p", "bcd_mm": "p"}, [("mm", "dx", "bcd_mm")]),
     "bore": ({**_D, "depth_mm": "p"}, [tuple(_D)]), "outer_d": ({**_D, "length_mm": "p"}, [tuple(_D)]),
-    "slot": ({"count": "i", "count_min": "i", "w_mm": "p", "l_mm": "p"}, [("w_mm",)]), "pocket": ({"w_mm": "p", "l_mm": "p", "d_mm": "p", "depth_mm": "p"}, [("w_mm", "d_mm")]),
+    "slot": ({"count": "i", "count_min": "i", "w_mm": "p", "l_mm": "p", "screw": "s"}, [("w_mm", "l_mm", "screw")]), "pocket": ({"w_mm": "p", "l_mm": "p", "d_mm": "p", "depth_mm": "p"}, [("w_mm", "l_mm", "d_mm", "depth_mm")]),
     "across_flats": ({"mm": "p", "n": "i"}, [("mm",)]), "angle": ({"deg": "p"}, [("deg",)]),
+    "edge": (_RANGE, [tuple(_RANGE)]),
     "distance": ({**_RANGE, "from": "s", "to": "s"}, [tuple(_RANGE), ("from",), ("to",)]),
     "load": ({"force_n": "p", "mass_kg": "p", "torque_nmm": "p", "arm_mm": "p", "direction": DIRECTIONS}, [("force_n", "mass_kg", "torque_nmm")]),
     "limit": ({"deflection_mm": "p", "mass_g": "p", "safety_factor": "p"}, [("deflection_mm", "mass_g", "safety_factor")]),
     "material": ({"name": "s"}, [("name",)]), "process": ({"name": "s"}, [("name",)]),
 }
 DEFAULT = {"which": "any", "pattern": None, "direction": "any"}
+# What a distance may go from and to. "pattern M3" is the centre of a group of equal holes
+ENDS = re.compile(r"(?:the )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
+GROUP = re.compile(r"\b(?:pattern|group|set|block)s?\b", re.I)
 _UNIT = {"force_n": "FK", "mass_kg": "K", "torque_nmm": "T", "mass_g": "K"}
 
 
@@ -79,6 +83,8 @@ def _fact(f, n, text, q):
             how = "error"
         elif kind == "across_flats" and k == "n":          # a hexagon has six
             continue
+        elif keys[k] == "i":          # "each leg", three prongs with two gaps: a count often follows from the words, and the solid is counted anyway
+            how = "doubt"
         else:
             how, says = S.fair(v, out["quote"], at, q) if at or k != "count" else ("doubt", says)
         if how == "error" or k.endswith(("_min", "_max")) and "a limit that it keeps" in says:          # the fact is the limit itself
@@ -92,6 +98,33 @@ def _fact(f, n, text, q):
     return out
 
 
+def form(f):
+    """the name of a way to state a fact that the measuring may not know yet (factcheck.FORMS lists those it does); None for the plain ones"""
+    k = f["fact"]
+    if k == "edge":
+        return "edge"
+    if k == "slot" and f.get("w_mm") is None:
+        return "slot.screw" if f.get("screw") else "slot.open"
+    if k == "pocket" and f.get("w_mm") is None and f.get("l_mm") is None and f.get("d_mm") is None:
+        return "pocket.depth"
+    n = sum(f[e].lower().removeprefix("the ").startswith("pattern") for e in ("from", "to")) if k == "distance" else 0
+    return (None, "distance.pattern-to-other", "distance.pattern")[n]
+
+
+def _unmeasured(facts, text, q):
+    """requirements the reader could not say in this vocabulary: [{"quote", "why"}]. A load or a limit can always be said"""
+    out, told = [], [s for f in facts.get("facts") or [] if isinstance(f, dict) and f.get("fact") in ("load", "limit") and isinstance(f.get("quote"), str) for s in S.spans(f["quote"], text)]
+    for n, u in enumerate(S._list(facts, "unmeasured")):
+        u = {"quote": u} if isinstance(u, str) else u
+        S._keys(u, ("quote", "why"), f"unmeasured[{n}]")
+        u = {"quote": S._words(u.get("quote"), f"unmeasured[{n}].quote"), "why": S._words(u.get("why") or "no kind of fact says this", f"unmeasured[{n}].why")}
+        for t in q:
+            if t["k"] in "FKT" and not t.get("code") and S._in(t, S.spans(u["quote"], text)) and not S._in(t, told):
+                raise BadJob(f"unmeasured[{n}] has {t['raw']!r}, a load or a mass; give it as a load or a limit")
+        out.append(u)
+    return out
+
+
 def _says(t, k, v):
     if k in _UNIT:
         return t["k"] in _UNIT[k] and S._close(v, t["v"] * (G0 / 1000 if t["k"] == "K" and k == "force_n" else 1e-3 if k == "mass_kg" else 1))
@@ -102,17 +135,32 @@ def validate(facts, text, doubts=None):
     """`doubts`, a list, gets what is odd about a fact and proves nothing"""
     if not isinstance(facts, dict):
         raise BadJob(f"the facts must be one object, got {type(facts).__name__}")
-    S._keys(facts, ("schema", "facts", "contradictions", "vague", "not_one_part", "notes"), "facts")
+    S._keys(facts, ("schema", "facts", "contradictions", "vague", "not_one_part", "unmeasured", "notes"), "facts")
     if facts.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {facts['schema']!r}")
-    c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": []}
+    c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": [], "unmeasured": []}
     for n, f in enumerate(S._list(facts, "facts")):
         with c:
             g = _fact(f, n, text, q)
             odd = g.pop("_odd", [])
             if doubts is not None:
                 doubts += odd
+            if g["fact"] == "distance":
+                for e in ("from", "to"):
+                    if not ENDS.match(g[e]) and GROUP.search(g[e]):          # "centre of one hole pattern"
+                        g[e] = "pattern"
+                lost = [g[e] for e in ("from", "to") if not ENDS.match(g[e])]
+                if lost:
+                    out["unmeasured"].append({"quote": g["quote"], "why": f"no measurement for a distance to {' and '.join(repr(x) for x in lost)}"})
+                    continue
+            if form(g):
+                from .factcheck import __dict__ as known          # only here: this module is pure data otherwise
+                if form(g) not in known.get("FORMS", ()):
+                    out["unmeasured"].append({"quote": g["quote"], "why": f"no measurement for this kind of fact ({form(g)})"})
+                    continue
             out["facts"].append(g)
+    with c:
+        out["unmeasured"] += [u for u in _unmeasured(facts, text, q) if u not in out["unmeasured"]]
     for k in ("contradictions", "vague", "notes"):
         with c:
             out[k] = S._list(facts, k)
@@ -137,7 +185,7 @@ def refusal(facts):
 
 
 def unused(facts, text):
-    at = [s for f in facts["facts"] for s in S.spans(f["quote"], text)] + [s for n in facts.get("notes", []) for s in S.spans(n, text)]
+    at = [s for f in facts["facts"] for s in S.spans(f["quote"], text)] + [s for u in facts.get("unmeasured", []) for s in S.spans(u["quote"], text)] + [s for n in facts.get("notes", []) for s in S.spans(n, text)]
     return [f"{S._near(t, text)} is in the request and no fact quotes it" for t in S.readings(text)
             if not t["code"] and not t["soft"] and not (t["k"] == "C" and t["v"] == 1) and not any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
 
@@ -223,7 +271,7 @@ def cross(spec, facts):
             elif f["torque_nmm"] and not any(w == "moment_nmm" and abs(v - f["torque_nmm"]) <= 0.01 * v for w, v in loads):
                 soft.append(f"{say(f)} is a torque of {f['torque_nmm']:g} N mm; no moment in the spec has that size (a force with an arm gives it too)")
         elif k == "holes" and (spec.get("solid") or hs):
-            n, d = f["count"] or f["count_min"], f.get("screw") or f.get("thread") or "diameter " + "-".join(format(f[x], "g") for x in ("d_mm", "d_min", "d_max") if f.get(x))
+            n, d = f["count"] or f["count_min"] or 1, f.get("screw") or f.get("thread") or "diameter " + "-".join(format(f[x], "g") for x in ("d_mm", "d_min", "d_max") if f.get(x))
             got = sum(h["count"] for h in hs if _match(f, h))
             if got < n:
                 soft.append(f"{say(f)} has {n} holes of {d}; the spec has {got}")          # the judge counts them on the solid
