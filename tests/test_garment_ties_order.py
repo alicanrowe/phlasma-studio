@@ -55,7 +55,7 @@ def test_swapped_sheets_are_put_back_in_order():
     body = trimesh.creation.box(extents=(.4, .1, .6))
     cl = Cloth(X, uv, tris, pid, np.zeros((0, 2), int), np.array(body.vertices), np.array(body.faces), device="cpu", **QUIET)
     cl.order = LayerOrder(cl, G["meshes"], [["under", "over"]], X)
-    assert cl.order.n == len(G["meshes"][0]["uv"]) and cl.order.wrong_side() == 0
+    assert cl.order.n == 2 * len(G["meshes"][0]["uv"]) and cl.order.wrong_side() == 0
     swapped = place({"under": 0.110, "over": 0.102}).astype(np.float32)
     for use in (False, True):
         cl.x.assign(swapped), cl.xp.assign(swapped), cl.v.zero_()
@@ -66,3 +66,19 @@ def test_swapped_sheets_are_put_back_in_order():
         assert (cl.order.wrong_side() == 0) == use
     with pytest.raises(ValueError):
         LayerOrder(cl, G["meshes"], [["under", "nope"]], X)
+
+
+def test_a_strap_held_at_two_points_can_be_longer_than_its_span():
+    pytest.importorskip("warp")
+    from phlasma.garment.drape import glue_pairs
+    strap = rect("strap", 20, 100, 20, layer=2, glue_at=[dict(p=[20, 10], r=12), dict(p=[120, 10], r=12, pull=[-10, 0])], glue_to=["host"])
+    G = pattern.build(dict(patterns=[rect("host", 0, 200, 60), strap], seams=[]), h=0.01, **QUIET)
+    uv = np.vstack([m["uv"] for m in G["meshes"]]) * 1000
+    pid = np.repeat([0, 1], [len(m["uv"]) for m in G["meshes"]])
+    q = glue_pairs(G, np.c_[uv, 0 * uv[:, 0]] / 1000, pid, lambda *a, **k: None)
+    q = q[pid[q[:, 0]] == 1]                                                # the host has no seam here either, so it is glued back; not the point
+    a, b = uv[q[:, 0]], uv[q[:, 1]]
+    left = a[:, 0] < 70
+    assert left.any() and (~left).any() and (pid[q[:, 1]] == 0).all()
+    assert ((a[:, 0] < 33) | (a[:, 0] > 107)).all()                         # the middle is free
+    assert np.abs((b - a)[left]).max() < 8 and np.abs((b - a)[~left] - [-10, 0]).max() < 8

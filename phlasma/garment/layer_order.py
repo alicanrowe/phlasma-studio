@@ -3,7 +3,7 @@
 The cloth's own collision is between vertices only (4 mm reach on an 8-12 mm mesh), so two sheets can pass through each
 other while the seams close and then stay swapped. Here the order is stated, not discovered. Each vertex of a lower piece
 is matched once, in the closed flat layout, to the triangle of the higher piece that covers it there; in every iteration
-the vertex is kept at least `gap` below that triangle (one-sided, mass-weighted position projection, as a contact in
+the vertex is kept at least `gap` below that triangle, and each vertex of the higher piece as far above the lower one (one-sided, mass-weighted position projection, as a contact in
 Mueller et al. 2007, Position Based Dynamics). The pairs are fixed, so it only suits sheets that do not slide far over each other.
 
 Layout: pattern x runs round the body from centre back, so left and right pieces share one strip of length 2 * 0.57 m;
@@ -86,6 +86,14 @@ class LayerOrder:
                         p = L["offset"] + q
                         if root[p] not in root[T[k[q]]]:                         # not where the two are sewn together
                             v.append(p), t.append(T[k[q]]), b.append(c[q]), s.append(out)
+                    U = L["tris"] + L["offset"]                                  # and the other way: no vertex of the upper piece below the lower one
+                    k, c = cover(layout(H), layout(L), L["tris"])
+                    N = np.cross(X[U[:, 1]] - X[U[:, 0]], X[U[:, 2]] - X[U[:, 0]])
+                    out = 1.0 if (N[:, :2] * X[U].mean(1)[:, :2]).sum() > 0 else -1.0
+                    for q in np.flatnonzero(k >= 0):
+                        p = H["offset"] + q
+                        if root[p] not in root[U[k[q]]]:
+                            v.append(p), t.append(U[k[q]]), b.append(c[q]), s.append(-out)
         self.cl, self.n, self.gap = cl, len(v), float(gap)
         if self.n:
             self.v, self.t = wp.array(np.array(v, np.int32), dtype=int, device=cl.dev), wp.array(np.array(t, np.int32), dtype=wp.vec3i, device=cl.dev)
