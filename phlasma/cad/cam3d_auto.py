@@ -23,6 +23,7 @@ import numpy as np
 from . import cam3d_parts as Q, cam3d_setups as S3, cam_finish as F
 from .cam3d_core import NOTE, HeightField, Tool3, cl_surface, height_field
 
+GAP = 0.31                                                          # mm that cam3d's planner keeps shank and holder off everything
 HOLDER_D, HOLDER_L = 28.0, 40.0                                      # assumed: a slim ER collet nut / shrink holder
 CRIB_NOTE = "crib is assumed, not a maker's catalogue: diameters, flute and neck lengths, shanks, holder, speeds and chip loads"
 
@@ -30,25 +31,24 @@ CRIB_NOTE = "crib is assumed, not a maker's catalogue: diameters, flute and neck
 # ---------------------------------------------------------------- crib
 
 def default_crib():
-    """[tool dict]: flats and balls 0.5..16 mm in a short (flutes 2.5 d) and a long-neck version (flutes 1.5 d, neck 0.94 d up to 6 d, 8 d under 3 mm), drills
-    1..13 mm by 0.1, point 118 deg, flutes 10 d. All lengths are assumed round numbers that keep L/D where such tools are sold, not read from a catalogue."""
+    """[tool dict]: flats and balls 0.5..16 mm, each with short flutes (2.5 d), long flutes (5 d under 3 mm, 6 d from there) and, under 3 mm, a long neck (flutes 1.5 d,
+    neck 0.94 d up to 10 d); drills 1..13 mm by 0.1, point 118 deg, flutes 10 d. All lengths are assumed round numbers, not read from a catalogue."""
     out = []
     for kind, sizes in (("flat", (0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0)), ("ball", (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0))):
         for d in sizes:
-            sh = 4.0 if d < 3 else max(d, 6.0) if d != 3 else 3.0
-            com = {"d": d, "flutes": 2 if kind == "ball" or d < 3 else 3, "kind": kind, "vc_m_min": 200.0, "fz_mm": round(0.008 * d, 4) if d < 6 else 0.05, "max_rpm": 24000.0}
-            fl = round(2.5 * d, 2)
-            stick = max(fl + 3.0, 15.0)
-            out.append({**com, "flute_len": fl, "shank_d": d, "holder": [[fl + 0.5 * (sh - d), stick, sh], [stick, stick + HOLDER_L, HOLDER_D]] if sh > d else
-                        [[stick, stick + HOLDER_L, HOLDER_D]], "name": f"{kind} {d:g}"})
-            neck = round((8 if d < 3 else 6) * d, 2)
-            stick = max(neck + 3.0, 15.0)
-            out.append({**com, "flute_len": round(1.5 * d, 2), "shank_d": round(0.94 * d, 3), "fz_mm": round(0.7 * com["fz_mm"], 4),
-                        "holder": ([[neck, stick, sh]] if sh > d or neck < stick else []) + [[stick, stick + HOLDER_L, HOLDER_D]], "name": f"{kind} {d:g} long neck"})
+            sh = 4.0 if d < 3 else max(d, 6.0)
+            fz = 0.008 * d if d < 6 else 0.05
+            for name, fl, neck, sd, q in (("", 2.5 * d, 2.5 * d, d, 1.0), (" long", (5 if d < 3 else 6) * d, (5 if d < 3 else 6) * d, d, 0.7), (" neck", 1.5 * d, 10 * d, 0.94 * d, 0.5)):
+                if name == " neck" and d >= 3:
+                    continue
+                z = round(neck + 0.5 * (sh - d), 2)                 # the cone from the cutter up to the shank counts as shank from half way
+                stick = max(z + 3.0, 15.0)
+                out.append({"name": f"{kind} {d:g}{name}", "d": d, "flutes": 2 if kind == "ball" or d < 3 else 3, "kind": kind, "vc_m_min": 200.0, "fz_mm": round(q * fz, 5),
+                            "max_rpm": 24000.0, "flute_len": round(fl, 2), "shank_d": round(sd, 3), "holder": ([[z, stick, sh]] if sh > d else []) + [[stick, stick + HOLDER_L, HOLDER_D]]})
     for k in range(10, 131):
         d = k / 10
-        out.append({"d": d, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": round(0.02 * d, 3), "max_rpm": 18000.0, "flute_len": 10.0 * d,
-                    "holder": [[10.0 * d + 3, 10.0 * d + 3 + HOLDER_L, HOLDER_D]], "name": f"drill {d:g}"})
+        out.append({"name": f"drill {d:g}", "d": d, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": round(0.02 * d, 3), "max_rpm": 18000.0,
+                    "flute_len": 10.0 * d, "holder": [[10.0 * d + 3, 10.0 * d + 3 + HOLDER_L, HOLDER_D]]})
     return out
 
 
@@ -225,16 +225,16 @@ class View:
             self._s[k] = F.Surface(self.mesh, Tool3(0, 2 * r, 1, "flat" if rc == 0 else "ball" if rc >= r - 1e-9 else "bull", corner_r=rc), z_floor=self.bot - 1000)
         return self._s[k]
 
-    def tip(self, c, tool, bodies=True):
-        """lowest tip height at centres c (n, 2) with cutter, shank and holder out of the part"""
+    def tip(self, c, tool, bodies=True, gap=0.0):
+        """lowest tip height at centres c (n, 2) with cutter, shank and holder out of the part, shank and holder `gap` clear of it"""
         z = self._surf(tool.r, tool.corner_r).z(c)
         if bodies:
             for zl, r, _ in tool.body():
-                if zl < self.top - self.bot and (r > tool.r + 1e-9):   # a neck as thin as the cutter or thinner goes where the cutter went
-                    z = np.maximum(z, self._surf(r, 0.0).z(c) - zl)
+                if zl < self.top - self.bot and r > tool.r - 5e-3:    # a shank as wide as the cutter rubs beside a wall (the judge's rule), a thinner neck does not
+                    z = np.maximum(z, self._surf(r + max(gap, 0.01 * (r < tool.r + 0.01)), 0.0).z(c) - zl)
         return z
 
-    def over(self, q, n, tool, bodies=True, hard=True, good=1e-3):
+    def over(self, q, n, tool, bodies=True, hard=True, good=1e-3, gap=0.0):
         """height (m,) by which the lowest sweep of the tool over points q (m, 3), setup frame, stays above them: <= 0 = reached. hard: ring and pattern search"""
         if not len(q):
             return np.zeros(0)
@@ -245,7 +245,7 @@ class View:
         c = q[:, :2] + d * (max(r - rc, 0) - (lim if rc < r - 1e-9 else 0)) + rc * 0.999 * n[:, :2]
 
         def val(q, c):
-            return self.tip(c, tool, bodies) + np.where((p := np.hypot(*(c - q[:, :2]).T)) <= r, tool.profile(np.minimum(p, r)), 1e6) - q[:, 2]
+            return self.tip(c, tool, bodies, gap) + np.where((p := np.hypot(*(c - q[:, :2]).T)) <= r, tool.profile(np.minimum(p, r)), 1e6) - q[:, 2]
         best, at = val(q, c), c.copy()
         if not hard:
             return best
@@ -453,7 +453,7 @@ def _left_by(T, tool, pad_low):
     P = HeightField(T.x0 - n * T.px, T.y0 - n * T.px, T.px, np.pad(T.z, n, constant_values=pad_low))
     cl = cl_surface(P, tool).z
     for zl, r, _ in tool.body():
-        if zl < T.z.max() - T.z.min() and r > tool.r + 1e-9:
+        if zl < T.z.max() - T.z.min() and r > tool.r - 5e-3:
             cl = np.maximum(cl, cl_surface(P, Tool3(0, 2 * r, 1, "flat")).z - zl)
     return T.like(-cl_surface(P.like(-cl), tool).z[n:-n, n:-n])
 
@@ -465,10 +465,11 @@ def _rough_ladder(T, top, mills, finest, biggest, share=0.9):
     flats = flats or [min((t for t in mills if t["kind"] == "flat"), key=lambda t: t["d"])]
     low = float(T.z.min())
     best = {}
-    for t in flats:                                                  # short or long: whichever takes more, the short one on a tie
+    deep = top - low
+    for t in sorted(flats, key=lambda t: t["flute_len"] if t["flute_len"] >= deep else 1e3 - t["flute_len"]):       # shortest flutes that are as long as the cut is deep, else the longest
         z = _left_by(T, _tool(t), low).z
         v = float(np.maximum(top - z, 0).sum())
-        if t["d"] not in best or v > 1.005 * best[t["d"]][0]:
+        if t["d"] not in best:
             best[t["d"]] = (v, t, z)
     all_ = max(v for v, _, _ in best.values())
     sizes = sorted(best, reverse=True)
@@ -507,7 +508,7 @@ def choose_tools(mesh, view, S, own, crib, T, top, biggest):
 
     def reach(t):
         if t["name"] not in got:
-            got[t["name"]] = view.over(q, n, _tool(t)) <= 1e-3
+            got[t["name"]] = view.over(q, n, _tool(t), gap=GAP) <= 1e-3
         return got[t["name"]]
     curved, plane = _classes(mesh, view, S, own)
     kind = "ball" if curved > 0.03 or plane > 0.25 else "flat"
@@ -564,7 +565,8 @@ def setup_ops(mesh, view, S, own, crib, stock, drilled, name_id, opts):
     ops = []
     for t in ch["rough"]:
         sd = _stepdown(t)
-        ops.append({"op": "rough", "tool": name_id(t), "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.2 if t["d"] >= 2 else 0.1})
+        ops.append({"op": "rough", "tool": name_id(t), "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.2 if t["d"] >= 2 else 0.1,
+                    **({"z_floor": round(top - t["flute_len"], 3)} if t["flute_len"] < top - floor else {})})
     new = []
     drills = [t for t in crib if t["kind"] == "drill"]
     posed = mesh.copy()
@@ -664,11 +666,12 @@ def auto_job(mesh, crib=None, controller="linuxcnc", stock=None, sim=None, **opt
 LAST = ("sharp_internal_corner", "tool_too_big", "too_deep", "wall_hidden")
 
 
-def _fit(view, q, n, tools, bodies=True):
-    """index of the first tool that reaches the one point, or None"""
-    for i, t in enumerate(tools):
-        if view.over(q[None], n[None], _tool(t), bodies=bodies)[0] <= 1e-3:
-            return i
+def _fit(view, q, n, tools):
+    """index of the first tool that reaches the one point, with room for shank and holder if any does; or None"""
+    for gap in (GAP, 0.0):
+        for i, t in enumerate(tools):
+            if view.over(q[None], n[None], _tool(t), gap=gap)[0] <= 1e-3:
+                return i
     return None
 
 
@@ -684,15 +687,47 @@ def _largest(view, q, n, kind, hi):
     return lo
 
 
+def demands(P, at):
+    """points that have to be free of stock for the place `at` to be in tolerance, each (point, direction away from the surface): at itself, the point 1.15 limits off the
+    surface below it, and 1.15 limits off both faces of a concave edge beside it"""
+    import trimesh
+    m, L = P.mesh, 1.15 * P.opts["lim"]
+    p, d, f = trimesh.proximity.closest_point(m, at[None])
+    n = (at - p[0]) / float(d[0]) if d[0] > 1e-6 else m.face_normals[f[0]]
+    out = [(at, n)] + ([(p[0] + L * n, n)] if d[0] > L else [])
+    k = np.flatnonzero(~m.face_adjacency_convex & (m.face_adjacency_angles > math.radians(20)) & (m.face_adjacency_angles < math.radians(175)))
+    if len(k):
+        a, b = (m.vertices[m.face_adjacency_edges[k, i]] for i in (0, 1))
+        u = b - a
+        t = np.clip(((at - a) * u).sum(1) / np.maximum((u * u).sum(1), 1e-18), 0, 1)
+        r = np.linalg.norm(a + t[:, None] * u - at, axis=1)
+        for i in np.argsort(r, kind="stable")[:3]:
+            if r[i] < 4 * float(d[0]) + 0.05:
+                n1, n2 = m.face_normals[m.face_adjacency[k[i]]]
+                s = min(max(t[i], L / max(np.linalg.norm(u[i]), 1e-9)), 1 - L / max(np.linalg.norm(u[i]), 1e-9)) if np.linalg.norm(u[i]) > 2 * L else 0.5
+                o = (n1 + n2) / max(1 + float(n1 @ n2), 0.05)
+                out.append((a[i] + s * u[i] + L * o, o / np.linalg.norm(o)))
+    solid = S3.Solid(m, np.concatenate(m.bounds + [[-1], [1]]))
+    q = np.array([x for x, _ in out])
+    ok = (solid.dist(q, 1.0) > P.opts["lim"] * 1.02) & ~solid.inside(q)
+    ok[0] = True
+    return [x for x, g in zip(out, ok) if g]
+
+
 def trace(P, at):
     """why stock is left at a place (part frame): dict(cause, setup (index) | None, tool, text). Tools of the job in the setups there are, then the crib in them, then the
-    crib from every candidate direction; only when all of that fails is the place called impossible, with the size and reach it would take"""
-    solid = S3.Solid(P.mesh, np.concatenate(P.mesh.bounds + [[-1], [1]]))
-    import trimesh
-    at = np.asarray(at, float)
-    p, d, f = trimesh.proximity.closest_point(P.mesh, at[None])
-    n = (at - p[0]) / max(float(d[0]), 1e-9) if d[0] > 1e-6 else P.mesh.face_normals[f[0]]
-    del solid
+    crib from every candidate direction; only when all of that fails for a point that has to be free is the place called impossible, with the size and reach it would take"""
+    got = []
+    for q, n in demands(P, np.asarray(at, float)):
+        c = _trace(P, q, n)
+        got.append(c)
+    no = [c for c in got if not c["possible"]]
+    if no:
+        return min(no, key=lambda c: (LAST.index(c["cause"]), c.get("needs_d_mm", 0.0)))
+    return max(got, key=lambda c: (("rest_missing", "tool_too_big", "wall_hidden").index(c["cause"]), -c["tool"]["d"]))      # the hardest of them
+
+
+def _trace(P, at, n):
     crib = sorted(_mills(P.crib), key=lambda t: (-t["d"], t["kind"] == "ball", t["flute_len"] < 2 * t["d"]))
     mine = [t for t in crib if t["name"] in P.ids]
     views = [P.cover["views"][k] for k in P.order]

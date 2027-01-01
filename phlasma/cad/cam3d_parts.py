@@ -64,9 +64,9 @@ def _off_surface(pts, faces):
 
 def find_holes(mesh, tol=0.01, max_turn_deg=25.0):
     """Vertical round holes of a mesh: runs of vertical facets joined at less than max_turn_deg whose corners lie on one circle within tol, go all the way
-    round and face the axis. -> [{"x", "y", "d", "z_top", "z_bottom", "through", "open_above", "chord"}] by size, place. A counterbored hole gives one entry per
+    round and face the axis. -> [{"x", "y", "d", "z_top", "z_bottom", "through", "open_above", "z_flat", "chord"}] by size, place. A counterbored hole gives one entry per
     diameter. through: nothing of the part on the axis, seen from +Z; open_above: a cutter of this size gets in from +Z;
-    chord: largest sagitta of the facets, the circle goes through their corners."""
+    z_flat: as low as a flat cutter of 0.9 of the diameter gets (a step or a floor; under the part: nothing there); chord: largest sagitta of the facets, the circle goes through their corners."""
     import trimesh
     n, tri = mesh.face_normals, mesh.triangles
     wall = np.abs(n[:, 2]) < 2e-3
@@ -93,7 +93,7 @@ def find_holes(mesh, tol=0.01, max_turn_deg=25.0):
         clear = float(F.Surface(ix, _probe(0.9 * r), z_floor=floor).z([c])[0])
         out.append({"x": round(float(c[0]), 5), "y": round(float(c[1]), 5), "d": round(2 * r, 4), "z_top": round(float(P[:, 2].max()), 4),
                     "z_bottom": round(float(P[:, 2].min()), 4), "through": under <= floor + 1e-6, "z_axis": None if under <= floor + 1e-6 else round(under, 4),
-                    "open_above": clear < float(P[:, 2].max()) - 1e-4,
+                    "open_above": clear < float(P[:, 2].max()) - 1e-4, "z_flat": round(clear, 4),
                     "chord": round(float(r * (1 - math.cos(0.5 * np.diff(np.r_[a, a[0] + 2 * math.pi]).max()))), 5)})
     return sorted(out, key=lambda h: (h["d"], h["x"], h["y"]))
 
@@ -180,7 +180,7 @@ def bore_op(prog, tool, op, mesh, stock_top, box_bottom, pose=None, top_at=None)
         raise BadJob(f"cam3d: op bore: tool {tool.id} has no feed")
     d, tag, out, todo = op.get("d"), op.get("tag", "bore"), float(op.get("breakthrough_mm", 0.2)), {}
     for h in _pick(op, find_holes(mesh), d, pose, "z" not in op):
-        z = float(op["z"]) if "z" in op else box_bottom - out if h["through"] and pose is None else max(-math.inf if h["through"] else h["z_axis"], h["z_bottom"] - out)
+        z = float(op["z"]) if "z" in op else max(h["z_flat"], box_bottom - out if h["through"] and pose is None else h["z_bottom"] - out)
         todo[(h["x"], h["y"])] = (z, float(d if d and "z" in op else h["d"]) - h["chord"])
     prog.use(tool)
     rep = []

@@ -272,6 +272,21 @@ def _inside(P, tri, off, ix, x0, y0, s, nx, ny, out):
         out[q] = n % 2 == 1
 
 
+def _short(t, most):
+    """facets halved across their longest edge until none is longer than `most`: a fan of long slivers would put every one of them into every cell"""
+    out = []
+    while len(t):
+        L = np.linalg.norm(t[:, [1, 2, 0]] - t, axis=2)
+        k, long = L.argmax(1), L.max(1) > most
+        out.append(t[~long])
+        t, k = t[long], k[long]
+        i = np.arange(len(t))
+        a, b, c = t[i, k], t[i, (k + 1) % 3], t[i, (k + 2) % 3]
+        m = 0.5 * (a + b)
+        t = np.concatenate([np.stack([a, m, c], 1), np.stack([m, b, c], 1)])
+    return np.ascontiguousarray(np.concatenate(out))
+
+
 class Solid:
     """the part: inside test and 3D distance to its surface for points anywhere in the block"""
 
@@ -280,19 +295,34 @@ class Solid:
         self.tri = t[np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) > 1e-12]
         lo = np.minimum(self.tri.min((0, 1)), block[:3])[:2] - 0.01
         w = np.maximum(self.tri.max((0, 1)), block[3:])[:2] + 0.01 - lo
-        s = max(float(np.sqrt(w[0] * w[1] / 2e4)), 0.25)
+        s = max(float(np.sqrt(w[0] * w[1] / 4e4)), 0.2)
         grid = HeightField(float(lo[0]), float(lo[1]), s / 4, np.zeros([int(math.ceil(v / s)) * 4 for v in w[::-1]]))
         self.near = J._Near(J.Target(None, self.tri, False), grid)
         t, _nz, off, ix, _z, x0, y0, s, nx, ny = self.near.a
         self.a = (t, off, ix, x0, y0, s, nx, ny)
+        self.tree, self.exact = None, 0.0
+
+    def sampled(self, P, step, limit):
+        """surface samples of surface_points(mesh, step). A point whose nearest sample is so far that the surface must be over `limit` away (no surface point is more than 1.5
+        steps from a sample) then gets that distance: too big by less than 1.5 steps, by 1.1 step^2 / d at a distance d of several steps. All others stay exact"""
+        from scipy.spatial import cKDTree
+        self.tree = cKDTree(P, balanced_tree=False, compact_nodes=False)
+        self.exact = math.hypot(1.5 * step, 1.05 * limit)
 
     def inside(self, P):
         out = np.zeros(len(P), bool)
         _inside(np.ascontiguousarray(P), *self.a, out)
         return out
 
-    def dist(self, P, cap=FAR):
-        return self.near(np.ascontiguousarray(P), np.broadcast_to(np.asarray(cap, float), (len(P),)).copy())[0]
+    def dist(self, P, cap=None):
+        """3D distance, exact; with cap: no more than that; without, points surely over the limit from the samples (see sampled)"""
+        P = np.ascontiguousarray(P)
+        if cap is not None or self.tree is None or not len(P):
+            return self.near(P, np.full(len(P), FAR if cap is None else float(cap)))[0]
+        d = self.tree.query(P)[0]
+        k = np.flatnonzero(d <= self.exact)
+        d[k] = self.near(P[k], d[k] + 1e-6)[0]
+        return d
 
 
 def stock_has(P, block, done, sure=True, skip=-1):
@@ -302,14 +332,48 @@ def stock_has(P, block, done, sure=True, skip=-1):
     return out
 
 
+@nb.njit(cache=True)
+def _columns(tri, h, P, A, F):
+    """count, or with room in P write, samples: the longest edge cut into equal columns, each column into equal heights. Long thin facets get one row and no more"""
+    n = 0
+    for f in range(tri.shape[0]):
+        best, e = -1.0, 0
+        for k in range(3):
+            d = tri[f, (k + 1) % 3] - tri[f, k]
+            L = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+            if L > best:
+                best, e = L, k
+        a, u = tri[f, e], (tri[f, (e + 1) % 3] - tri[f, e]) / best
+        w = tri[f, (e + 2) % 3] - a
+        foot = w[0] * u[0] + w[1] * u[1] + w[2] * u[2]
+        v = w - foot * u
+        H = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        v = v / H
+        m = max(1, int(math.ceil(best / h)))
+        n0, tot = n, 0.0
+        for k in range(m):
+            x = (k + 0.5) * best / m
+            y = H * min(x / max(foot, 1e-12), (best - x) / max(best - foot, 1e-12), 1.0)
+            j = max(1, int(math.ceil(y / h)))
+            tot += y
+            if len(P):
+                for i in range(j):
+                    P[n + i], A[n + i], F[n + i] = a + x * u + (i + 0.5) / j * y * v, y / j, f
+            n += j
+        if len(P):
+            A[n0:n] *= 0.5 * best * H / tot
+    return n
+
+
 def surface_points(mesh, h):
-    """(points, outward normals, area each stands for) at most about h apart, on every facet"""
-    import trimesh
-    t, n = mesh.triangles, mesh.face_normals
+    """(points, outward normals, area each stands for): every point of the surface has one on its facet within 1.5 h
+    (usually 0.71 h; the worst is the tip of an equilateral facet)"""
     ok = mesh.area_faces > 1e-12
-    v, f, ix = trimesh.remesh.subdivide_to_size(t[ok].reshape(-1, 3), np.arange(3 * ok.sum()).reshape(-1, 3), max(1.2 * h, 1e-3), max_iter=16, return_index=True)
-    q = v[f]
-    return q.mean(1), n[ok][ix], 0.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1)
+    t = np.ascontiguousarray(mesh.triangles[ok], dtype=float)
+    n = _columns(t, h, np.zeros((0, 3)), np.zeros(0), np.zeros(0, np.int64))
+    P, A, F = np.zeros((n, 3)), np.zeros(n), np.zeros(n, np.int64)
+    _columns(t, h, P, A, F)
+    return P, mesh.face_normals[ok][F], A
 
 
 # ---------------------------------------------------------------- judge
@@ -348,7 +412,7 @@ def _islands(P, size):
     return lab[tuple(k.T)] - 1, n
 
 
-def _groups(P, D, size, most, **weights):
+def _groups(solid, P, D, size, most, **weights):
     """islands, worst first: place, depth, size of the bounding box and sums of the weights"""
     if not len(P):
         return []
@@ -360,8 +424,8 @@ def _groups(P, D, size, most, **weights):
         m = np.flatnonzero(g == k)
         w = m[int(np.argmax(D[m]))]
         lo, hi = P[m].min(0), P[m].max(0)
-        out.append({"at": [round(float(v), 3) for v in P[w]], "depth_mm": round(float(D[w]), 4), "box": [round(float(v), 2) for v in (*lo, *hi)],
-                    **{q: round(float(v[m].sum()), 3) for q, v in weights.items()}})
+        out.append({"at": [round(float(v), 3) for v in P[w]], "depth_mm": round(float(solid.dist(P[w:w + 1], FAR)[0]), 4), "box": [round(float(v), 2) for v in (*lo, *hi)],
+                    **{q: round(float(v[m].sum()), 3) for q, v in weights.items()}, "_P": np.vstack([P[w], P[m[np.argsort(D[m])[:12]]], P[m[:: max(1, len(m) // 30)]]])})
     return out
 
 
@@ -373,13 +437,20 @@ def grid_points(block, most=1.2e7, least=0.1):
     return s, [b[0, c] + (np.arange(max(1, int(w[c] / s))) + 0.5) * (w[c] / max(1, int(w[c] / s))) for c in range(3)]
 
 
-def _lattice(ax, fn):
-    """fn(points) -> bool, slab by slab over the lattice"""
+def _lattice(ax, fn, moved=None):
+    """fn(points) -> bool, slab by slab over the lattice. moved: array that takes the points, each then moved within its own cell, evenly spread (multiples of 1/g, 1/g^2, 1/g^3 with g^4 = g + 1): a face along the
+    lattice would else count half a cell too much or too little in the volume"""
     out = np.zeros([len(a) for a in ax], bool)
+    w = [a[1] - a[0] if len(a) > 1 else 0.0 for a in ax]
     Y, Z = np.meshgrid(ax[1], ax[2], indexing="ij")
     P = np.column_stack([np.zeros(Y.size), Y.ravel(), Z.ravel()])
     for i, x in enumerate(ax[0]):
         P[:, 0] = x
+        if moved is not None:
+            q = (np.outer(i * len(Y.ravel()) + np.arange(Y.size) + 1.0, [0.8191725134, 0.6710436067, 0.5497004779]) % 1.0 - 0.5) * w
+            moved[i] = (P + q).reshape(*Y.shape, 3)
+            out[i] = fn(moved[i].reshape(-1, 3)).reshape(Y.shape)
+            continue
         out[i] = fn(P).reshape(Y.shape)
     return out
 
@@ -392,7 +463,8 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     leftover_limit from it: (a) the part's surface sampled at most `surface_step_mm` apart and pushed out by the limit, then on along the normal to see how deep it goes;
     (b) every cut pixel of every setup, and the faces of the block at px; (c) a lattice through the whole block, which also gives the volumes. px: of the samples
     on the block's faces and, at least, of the surface samples. An island lists its depth, its bounding box, area_mm2 (part surface covered by it) and volume_mm3.
-    names: [{"name", "box": [x0, y0, z0, x1, y1, z1]}] puts all leftover in a box under that name. cutters: radii in the job, for the cause at the worst point.
+    Whether a point is over the limit is exact; the deepest point of an island is picked by sampled distances, its depth_mm is exact again. volume_mm3: a sum over the lattice,
+    each wall to half a pixel. names: [{"name", "box": [x0, y0, z0, x1, y1, z1]}] puts all leftover in a box under that name. cutters: radii in the job, for the cause at the worst point.
     worst_below / worst_above: largest 3D distance, in tolerance or not, of any cut point of the finished surface from the part."""
     block = np.asarray(block, float)
     b = block.reshape(2, 3)
@@ -405,13 +477,15 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
         P, D = _gouges(solid, mesh, s, hf, gouge_tol)
         gP.append(P), gD.append(D), gS.append(np.full(len(P), k)), gA.append(np.full(len(P), hf.px ** 2))
     gP, gD, gS, gA = (np.concatenate(v) if v else np.zeros((0, 3)[:2 - (i > 0)]) for i, v in enumerate((gP, gD, gS, gA)))
-    gouge = {"depth_mm": round(float(gD.max(initial=0.0)), 4), "area_mm2": round(float(gA.sum()), 3), "islands": _groups(gP, gD, size, most, seen_mm2=gA)}
+    gouge = {"depth_mm": round(float(gD.max(initial=0.0)), 4), "area_mm2": round(float(gA.sum()), 3), "islands": _groups(solid, gP, gD, size, most, seen_mm2=gA)}
     for q in gouge["islands"]:
+        q.pop("_P")
         q["setup"] = int(gS[int(np.argmin(((gP - q["at"]) ** 2).sum(1)))]) + 1
     # (a) offset surface
     L = leftover_limit
     step = max(px, math.sqrt(mesh.area / 1.5e6))
     P, N, A = surface_points(mesh, step)
+    solid.sampled(P, step, L)
     q = P + N * (L + 1e-6)
     on = np.flatnonzero(stock_has(q, block, done))
     on = on[~solid.inside(q[on])]
@@ -442,7 +516,8 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
         sd[on] = np.where(into, -d, d)
         for w, m in ((below, into), (above, ~into)):
             if skip >= 0 and m.any() and d[m].max() > w[0]:
-                w[:] = float(d[m].max()), p[m][int(np.argmax(d[m]))]
+                at = p[m][int(np.argmax(d[m]))]
+                w[:] = float(solid.dist(at[None], FAR)[0]), at
         ok = ~into & (d > L + 1e-7)
         Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.zeros(int(ok.sum())))
     for k, (s, hf) in enumerate(done):
@@ -460,10 +535,10 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     # (c) lattice
     s, ax = grid_points(block, lattice)
     cell = float(np.prod([x[1] - x[0] if len(x) > 1 else w for x, w in zip(ax, b[1] - b[0])]))
-    left = _lattice(ax, lambda p: stock_has(p, block, done, sure=False))
+    p = np.empty([len(a) for a in ax] + [3])
+    left = _lattice(ax, lambda p: stock_has(p, block, done, sure=False), p)
     vol = float(left.sum()) * cell
-    idx = np.argwhere(left)
-    p = np.column_stack([ax[c][idx[:, c]] for c in range(3)])
+    p = p[left]
     far = np.zeros(len(p), bool)
     for a in range(0, len(p), 2000000):
         far[a:a + 2000000] = ~solid.inside(p[a:a + 2000000])
@@ -479,26 +554,27 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
         u = np.array(q["box"], float).reshape(2, 3)
         m = free & (Ps >= u[0] - 1e-9).all(1) & (Ps <= u[1] + 1e-9).all(1)
         free &= ~m
-        groups += [{"name": q["name"], **g} for g in _groups(Ps[m], Ds[m], FAR, 1, area_mm2=a_s[m], volume_mm3=Vs[m])]
-    groups += _groups(Ps[free], Ds[free], size, most, area_mm2=a_s[free], volume_mm3=Vs[free])
+        groups += [{"name": q["name"], **g} for g in _groups(solid, Ps[m], Ds[m], FAR, 1, area_mm2=a_s[m], volume_mm3=Vs[m])]
+    groups += _groups(solid, Ps[free], Ds[free], size, most, area_mm2=a_s[free], volume_mm3=Vs[free])
     _causes(groups, mesh, done, list(cutters))
-    leftover = {"depth_mm": round(float(Ds.max(initial=0.0)), 4), "area_mm2": round(float(a_s.sum()), 3), "volume_mm3": round(float(Vs.sum()), 3),
+    leftover = {"depth_mm": max([q["depth_mm"] for q in groups], default=0.0), "area_mm2": round(float(a_s.sum()), 3), "volume_mm3": round(float(Vs.sum()), 3),
                 "islands": groups, "count": len(groups) + max(0, (int(_islands(Ps[free], size)[1]) if free.any() else 0) - most)}
     w = max([hf.px for _, hf in done] + [0.0])
     r2 = math.sqrt(2.0)
     return {"note": NOTE, "pass": not len(gD) and not len(Ds), "gouge": gouge, "leftover": leftover, "gouge_tol_mm": gouge_tol, "leftover_limit_mm": L,
             "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done), "_maps": maps,
             **{n: {"mm": round(w[0], 5), "at": None if w[1] is None else [round(float(v), 3) for v in w[1]]} for n, w in (("worst_below", below), ("worst_above", above))},
-            "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * w, 4), "skin_width_mm": round(step + 2 * r2 * w, 4), "lump_radius_mm": round(0.87 * s + r2 * w, 4),
+            "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * w, 4), "skin_width_mm": round(3 * step + 2 * r2 * w, 4), "lump_radius_mm": round(1.74 * s + r2 * w, 4),
                        "px_mm": w, "surface_step_mm": round(step, 4), "lattice_mm": round(s, 4),
                        "text": "a gouge up to gouge_mm deep can pass (beside a wall; into a floor only up to the tolerance). Stock on a face passes unseen only if thinner than skin_mm "
                                "or narrower than skin_width_mm; stock away from the surface only if no ball of lump_radius_mm fits in it"}}
 
 
 def _causes(groups, mesh, done, radii):
-    """for every island: the setups that look at its worst point, and the largest cutter radius that covers that point from one of them and touches nothing higher
-    (pixel accurate). wall_hidden: no setup sees it. sharp_internal_corner: under a pixel. tool_too_big: smaller than every cutter given. rest_missing: a cutter
-    would fit in the plan view, so reach, nose radius or the plan is to blame"""
+    """for every island, from up to 43 of its points (the deepest, the 12 nearest to the part, a spread): the setups that look at more than a tenth of them, and the radius that a
+    cutter may have to get at all those seen without touching anything higher (the best setup for each point; to about a pixel). wall_hidden: no setup looks at most of it.
+    sharp_internal_corner: that radius is no more than two pixels. tool_too_big: smaller than every cutter given. rest_missing: a cutter would fit in plan view, so reach, nose
+    radius or the plan is to blame"""
     tops = []
     for s, hf in done if groups else ():
         T = np.full(hf.z.shape, -np.inf)
@@ -506,18 +582,22 @@ def _causes(groups, mesh, done, radii):
         tops.append(T)
     big = max([1.0, *radii])
     for g in groups:
-        seen, best = [], 0.0
+        P = g.pop("_P")
+        best, seen = np.full(len(P), -1.0), []
         for k, ((s, hf), T) in enumerate(zip(done, tops)):
-            x, y, z = s.to_setup(np.array(g["at"]))
-            i, j = int((x - hf.x0) / hf.px), int((y - hf.y0) / hf.px)
-            if not (0 <= i < T.shape[1] and 0 <= j < T.shape[0]) or T[j, i] > z + 1e-3:
-                continue
-            seen.append(k + 1)
-            W = np.where(T > z + 1e-3, 1.0, 0.0)                     # what stands higher than the point
-            best = max(best, Q.corner_radius(W, hf.px, j, i, 1.5 * big))
-        g.update(seen_in_setups=seen, largest_cutter_radius_mm=round(best, 2) if seen else None,
-                 cause="wall_hidden" if not seen else "sharp_internal_corner" if best <= 1.5 * max(hf.px for _, hf in done) else
-                 "tool_too_big" if radii and best < min(radii) - 0.75 * max(hf.px for _, hf in done) else "rest_missing")
+            q, n = s.to_setup(P), 0
+            for e, (x, y, z) in enumerate(q):
+                i, j = int((x - hf.x0) / hf.px), int((y - hf.y0) / hf.px)
+                if 0 <= i < T.shape[1] and 0 <= j < T.shape[0] and T[j, i] <= z + 1e-3:
+                    n += 1
+                    m = int(1.5 * big / hf.px) * 2 + 4               # only what can matter
+                    a, b = max(0, j - m), max(0, i - m)
+                    best[e] = max(best[e], Q.corner_radius(np.where(T[a:j + m + 1, b:i + m + 1] > z + 1e-3, 1.0, 0.0), hf.px, j - a, i - b, 1.5 * big))
+            if n > 0.1 * len(P):
+                seen.append(k + 1)
+        r, w = float(best[best >= 0].min()) if seen else None, max(hf.px for _, hf in done) if done else 0.0
+        g.update(seen_in_setups=seen, largest_cutter_radius_mm=None if r is None else round(r, 2),
+                 cause="wall_hidden" if r is None or (best < 0).mean() > 0.5 else "sharp_internal_corner" if r <= 2 * w else "tool_too_big" if radii and r < min(radii) - 0.75 * w else "rest_missing")
 
 
 def picture(signed, path, gouge_tol, leftover_limit):
@@ -563,7 +643,8 @@ def region(spec, mesh, setup, holes=()):
             raise ValueError(f"region: point {q[int(np.argmax(d))].tolist()} is {d.max():.2f} mm off the part")
         on |= np.isin(lab, lab[f])
     t = setup.to_setup(mesh.triangles[on])[:, :, :2]
-    a = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    a = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
     G += [g.buffer(1e-4) for g in shapely.polygons(t[np.abs(a) > 1e-6])]
     g = shapely.union_all(G).buffer(float(spec.get("grow_mm", 0.0)), quad_segs=32)
     if g.is_empty:
