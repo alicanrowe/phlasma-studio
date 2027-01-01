@@ -1,11 +1,9 @@
 """Practice round for reading drawings (docs/READING_DRAWINGS.md): jobs and dimension lists for sheets that were already used, written after `read_sheet` had checked the readings.
 Not a one-shot score and never part of a headline number. Run: tools/bench_cadgenbench.py --sample read3. Nothing of the benchmark's is stored here but the numbers read off the sheets."""
-import json
 import math
-import os
 
-from bench_cadgenbench import E, face, round_
-from cadgenbench_fresh import polar
+from bench_cadgenbench import E
+from cadgenbench_fresh import g128, polar
 
 DEG = math.pi / 180
 
@@ -117,5 +115,11 @@ def g129():
             "uncertain": "bend lines taken as the middle of each bend; the pattern taken as seen from above (the pictorial agrees)"}
 
 
-JOBS = {129: g129}
-NOT_BUILT = {}
+JOBS = {128: g128, 129: g129}         # 128 is the earlier job, unchanged: 21 of 22. The sheet gives R68.00 to an arrow that ends where nothing is drawn
+NOT_BUILT = {
+    111: "not finished: 50 lengths read and checked, kidney grooves, lug, sections and two details not modelled",
+    113: "pressed gussets: no operation for them in this branch. The flat pattern was read and checked (27 lengths), not folded",
+    123: "not finished: 27 lengths read and checked, the ribbed casting with its chosen-edge radii not modelled",
+    143: "not finished: about 200 dimensions, legible, not transcribed; its arrowheads are too small for read_sheet to find most spans",
+    145: "not finished: the roller seats are dimensioned on a second sheet, input2.png, that the first attempt never opened; not transcribed",
+}

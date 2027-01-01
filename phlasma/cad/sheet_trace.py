@@ -361,7 +361,7 @@ def heads_on(ink, P, N):
                 continue
             # the stroke it points at, where one crosses: the middle of the first spike past the thick half of the head
             z = big if g == 1 else big[::-1]
-            hit = np.nonzero(z[int(top + 0.45 * (tip - top)):int(tip + 0.3 * (tip - top)) + 4] > max(7.0, 1.7 * peak))[0]
+            hit = np.nonzero(z[int(top + 0.45 * (tip - top)):int(tip + 0.3 * (tip - top)) + 4] > max(3.0, 2.5 * peak))[0]
             if len(hit):
                 hit += int(top + 0.45 * (tip - top))
                 run = hit[:np.argmax(np.diff(np.r_[hit, hit[-1] + 9]) > 1) + 1]
@@ -506,7 +506,8 @@ def settle(hs, lines, arcs):
     L, A = tables(lines, arcs)
     for h in hs:
         size = lambda w: L["len"][w[1]] if w[0] == "line" else A["r"][w[1]]
-        c = [(abs(t), t, w) for t, w in crossings(h["tip"], h["dir"], L, A, 0.1 * h["len"] + 1.5, 0.1 * h["len"] + 1.5) if w != h["on"] and size(w) > 0.8 * h["len"]]
+        # of two strokes close together the head stops at the first it meets, coming from its back
+        c = [(t, t, w) for t, w in crossings(h["tip"], h["dir"], L, A, 0.1 * h["len"] + 1.5, 0.1 * h["len"] + 1.5) if w != h["on"] and size(w) > 0.8 * h["len"]]
         h["touches"] = None
         if c:
             _, t, w = min(c)

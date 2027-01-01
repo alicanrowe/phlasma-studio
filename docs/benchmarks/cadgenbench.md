@@ -10,6 +10,7 @@ scored locally, on a fixed seeded sample, with the benchmark's own validity gate
 | Samples | seed 20270101: 8 of 49 drawings, 8 of 32 edits. Seed 20270103: 8 and 8 more. 49 of 81 tasks not run |
 | Who read the drawings | a Claude agent, which wrote each PHLASMA job by hand in `tools/bench_cadgenbench.py`. So this measures agent plus PHLASMA; the script replays the jobs |
 | Kernel | first run: build123d 0.12.0 / OCP 7.9.3.1. Second sample and repeat: build123d 0.14.0 / OCP 8.0.1.2, with the benchmark's gate run under OCP 7.9 (it breaks on 8.0) |
+| Why drawings were missed | [drawing_reading.md](drawing_reading.md): causes of the 13 misses, and a practice round |
 | Attempts | first sample: jobs were revised against PHLASMA's checks, the gate and the dimension list, several times for some ids. No ground truth was seen. It is not a one-shot score. Second sample: first attempts reported on their own |
 
 Run it: `python tools/bench_cadgenbench.py --data DIR --cgb CADGENBENCH_CLONE --out OUT [--sample first/fresh] [--attempt 1/2/3] [--gate-python PY] [--part gen edit fixtures planted] [--only 132]`, with PHLASMA and the clone's `src` on the path.

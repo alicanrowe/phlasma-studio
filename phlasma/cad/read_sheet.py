@@ -523,8 +523,10 @@ def chains(rows, scales):
             gap, room = pos[b][0] - pos[a][0] - val, R["half"] + sum(r["half"] for r in path)
             n += 1
             if abs(gap) > room * 1.0001 + 1e-9:
+                apart = abs(gap) * (scales.get(g[0]) or {}).get("px_per_unit", 99)
+                tip = f". Or two lines {apart:.1f} px apart were taken for one: look, then give from/to with exact" if apart < 4 else ""
                 bad.append({"ids": [R["id"]] + [r["id"] for r in path], "view": g[0], "off_by": round(abs(gap), 4), "rounding_allows": round(room, 4),
-                            "say": f"{R['id']} = {R['value']:g} but the others between the same lines make {abs(pos[b][0] - pos[a][0]):.6g}: reread these"})
+                            "say": f"{R['id']} = {R['value']:g} but the others between the same lines make {abs(pos[b][0] - pos[a][0]):.6g}: reread these{tip}"})
             elif abs(gap) > 1e-6:
                 near.append({"ids": [R["id"]] + [r["id"] for r in path], "off_by": round(abs(gap), 4)})
     return {"pass": not bad, "loops": n, "wrong": bad, "closes_only_by_rounding": near}

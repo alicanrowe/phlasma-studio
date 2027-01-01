@@ -374,12 +374,16 @@ def jobs(a):
     return F.FIRST if a.attempt == 1 else {**F.FIRST, **F.SECOND}, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
 
 
+SECOND_SHEET = {127: ("input2.png",), 145: ("input2.png",)}       # description.yaml lists the files; known for the 16 drawings used so far
+
+
 def gen(a, ids):
     rows = []
     JOBS, NOT_BUILT = jobs(a)[:2]
     for i in ids:
         i = int(i)
-        fetch(a.data, f"{i}/input.png")
+        for f in ("input.png", *SECOND_SHEET.get(i, ())):
+            fetch(a.data, f"{i}/{f}")
         if i not in JOBS:
             rows.append({"id": i, "result": "not expressible", "missing": NOT_BUILT[i]})
             continue
