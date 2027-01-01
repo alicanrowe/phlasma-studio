@@ -3,10 +3,13 @@ It must never return a part that fails its own rows (found 13 Dec: the shaft gen
 GRIDS lists every generator with a base requirement and input grids; tools/sweep_generators.py runs the full grids, tests/test_generator_contract.py runs the corners and fails if a verb
 that writes a `"verified"` summary is missing here. A new generator must be added to GRIDS (and so gets the same test)."""
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+
+from ..core.jobs import BadJob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -22,6 +25,22 @@ GRIDS = {
     "pressure_vessel": ({"name": "pv", "material": "6061_T6"}, {"pressure_mpa": [0.2, 1, 5, 20], "inner_diameter_mm": [20, 60, 200], "length_mm": [50, 150, 400]}),
 }
 
+
+
+def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions=()):
+    """every generator's first step: numbers it divides by or sizes from are finite and above zero (`zero_ok`: or zero), safety factors are at least 1, fractions are in (0, 1].
+    A negative torque or pressure used to pick the smallest part in the table and call it verified. Keys that are absent are skipped."""
+    for keys, ok, want in ((positive, lambda x: x > 0, "above zero"), (zero_ok, lambda x: x >= 0, "zero or more"), (factors, lambda x: x >= 1, "at least 1 (a smaller factor accepts an overloaded part)"),
+                           (fractions, lambda x: 0 < x <= 1, "above 0 and at most 1")):
+        for k in keys:
+            if req.get(k) is None:
+                continue
+            try:
+                x = float(req[k])
+            except (TypeError, ValueError):
+                raise BadJob(f"{verb}: {k} must be a number, got {req[k]!r}") from None
+            if not (math.isfinite(x) and ok(x)):
+                raise BadJob(f"{verb}: {k} = {req[k]} must be {want}")
 
 
 SLOW = ("clamp", "stage")          # 30 s or more a case

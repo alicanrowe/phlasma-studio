@@ -1,0 +1,3 @@
+{
+  "verifier/unit-gpa-for-mpa": "E = 207 typed for 207 GPa where MPa is meant is also a real soft plastic (207 MPa), and nothing else in this job says which one was meant. Refusing it would refuse good polymer jobs. The plausibility guard catches values no material has; this one needs a named material or a unit field in the manifest."
+}
