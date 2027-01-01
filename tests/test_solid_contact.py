@@ -361,7 +361,8 @@ def test_old_gap_opens_without_tension():
 
 
 def test_old_job_writes_outputs(tmp_path):
-    res = SC.solid_contact({"parts": old_blocks(PRESS), "contacts": "auto"}, str(tmp_path), lambda *a, **k: None)
+    parts = [{**p, "maxh_mm": 5} for p in old_blocks(PRESS)]
+    res = SC.solid_contact({"parts": parts, "contacts": "auto"}, str(tmp_path), lambda *a, **k: None)
     assert [k for k, c in res["checks"].items() if not c["pass"]] == ["requirement_given"], res["checks"]  # solved, but never a silent pass
     assert "NOT judged" in json.dumps(res["checks"])  # no yield strength given
     assert abs(res["metrics"]["max_contact_pressure_mpa"] - 10) < 1e-5 and res["metrics"]["requirement_given"] is False
@@ -424,7 +425,7 @@ def ball_on_block(tmp_path, **over):
     con = {"name": "ball", "a": "block", "select_a": {"plane": "z", "at": 0.0}, "rigid": {"sphere": {"center": [0, 0, 20.0], "radius": 20.0},
                                                                                          "move_mm": [0, 0, -0.0133]}, "max_pressure_mpa": 4000}
     con.update({k: over.pop(k) for k in list(over) if k in ("max_pressure_mpa", "must_stay_closed")})
-    return {"name": "race", "bodies": {"block": {"geometry": "block.step", "maxh_mm": 4, "refine_at": [{"near": [0, 0, 0], "radius": 1.2 * a, "maxh_mm": 0.22 * a}],
+    return {"name": "race", "bodies": {"block": {"geometry": "block.step", "maxh_mm": 4, "refine_at": [{"near": [0, 0, 0], "radius": 1.05 * a, "maxh_mm": 0.24 * a}],
                                                  "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 3000, "fixes": [
         {"select": {"plane": "x", "at": 0.0}, "dofs": "x"}, {"select": {"plane": "y", "at": 0.0}, "dofs": "y"}, {"select": {"plane": "z", "at": -12.0}}]}},
         "contacts": [con], "min_factor_of_safety": 1.1, **over}
@@ -435,7 +436,24 @@ def ball_tmp(tmp_path_factory):
     return tmp_path_factory.mktemp("ball")
 
 
-def test_check_accepts_and_writes(ball_tmp):
+@pytest.fixture(scope="module")
+def solve_once():
+    """the same bodies judged against other limits: solve_spec runs once per mesh, for speed."""
+    kept, real = {}, SC.solve_spec
+
+    def solve(spec, base=".", scale=1.0, hot=None):
+        key = (json.dumps(spec["bodies"], default=repr), scale)
+        if key not in kept:
+            kept[key] = real(spec, base, scale, hot)
+        cm, res = kept[key]
+        for p, c in zip(cm.pairs, spec["contacts"]):
+            p.spec = {**p.spec, **c}  # where the limits are read
+        return cm, res
+    return solve
+
+
+def test_check_accepts_and_writes(ball_tmp, solve_once, monkeypatch):
+    monkeypatch.setattr(SC, "solve_spec", solve_once)
     job = ball_on_block(ball_tmp)
     job["_dir"] = str(ball_tmp)
     res = SC.solid_contact(job, str(ball_tmp / "out"), lambda *a, **k: None)
@@ -447,9 +465,9 @@ def test_check_accepts_and_writes(ball_tmp):
     assert abs(res["metrics"]["peak_pressure_mpa"] / 3602 - 1) < 0.08
 
 
-def test_check_rejects(ball_tmp):
+def test_check_rejects(ball_tmp, solve_once, monkeypatch):
+    monkeypatch.setattr(SC, "solve_spec", solve_once)
     job = ball_on_block(ball_tmp, max_pressure_mpa=3000, min_factor_of_safety=1.6)
-    job["bodies"]["block"]["refine_at"][0]["maxh_mm"] = 0.15  # coarser, for speed: the two strength rows fail by a wide margin
     res = SC.contact_check(job, str(ball_tmp))
     bad = [r["text"] for r in res["rows"] if not r["pass"]]
     assert not res["pass"] and "peak contact pressure" in bad[0] and "factor of safety" in bad[1], bad
@@ -458,7 +476,7 @@ def test_check_rejects(ball_tmp):
 def test_clamped_face_opens_under_eccentric_load():
     """a clamp load over the middle keeps the joint closed; the same load at the edge lifts the far side."""
     def check(x):
-        s = two_blocks([{"select": {"box": [[x, 0, 18], [x + 2.5, 10, 18]]}, "force": [0, 0, -5000.0]}], must_stay_closed=0.95, h=(2.5, 3.0))
+        s = two_blocks([{"select": {"box": [[x, 0, 18], [x + 2.5, 10, 18]]}, "force": [0, 0, -5000.0]}], must_stay_closed=0.95, h=(2.5, 4.0))
         s["bodies"]["top"].update(geometry=pad(x), bonded=True)
         s["max_mesh_change"] = 0.1
         return SC.contact_check(s)
@@ -717,7 +735,7 @@ def test_job_file_through_the_command_line(tmp_path):
 
 def test_known_yield_is_always_judged():
     """1200 MPa on a yield of 250 was verified when only must_stay_closed was asked."""
-    s = two_blocks([{"select": Z(18.0), "pressure": 1200}], must_stay_closed=0.5)
+    s = two_blocks([{"select": Z(18.0), "pressure": 1200}], h=(5.0, 5.0), must_stay_closed=0.5)
     assert "Strength was NOT judged" in json.dumps(SC.contact_check(s)["rows"])
     s["bodies"]["top"]["yield_mpa"] = 250
     res = SC.contact_check(s)
@@ -725,7 +743,7 @@ def test_known_yield_is_always_judged():
     assert not res["pass"] and not row["pass"] and row["limit"] == 1 and row["value"] == pytest.approx(250 / 1200, rel=1e-3) and "NOT judged for 'bottom'" in row["text"]
 
 
-@pytest.mark.parametrize("h, sizes", [(20, 1.5), (3, 1.5), (4, 2)])
+@pytest.mark.parametrize("h, sizes", [(10, 1.5), (3, 1.5), (4, 2)])
 def test_thin_web_between_round_holes(h, sizes):
     """a 0.4 mm web between two r 9.6 holes, 167 MPa nominal: straight-sided tets filled in the holes and reported 100 MPa. Yield 130, so factor 0.8 at best."""
     from netgen.occ import Axes, Box, Cylinder, Pnt, Vec
@@ -740,18 +758,27 @@ def test_thin_web_between_round_holes(h, sizes):
     assert not rows_with(res, "factor of safety")[0]["pass"] and res["result"]["fine"]["bodies"]["col"]["max_von_mises_mpa"] > 125
 
 
-def test_sharp_edge_far_from_its_limit_passes_and_near_it_does_not():
-    res = SC.contact_check({**pressed(6, 8, 10, max_pressure_mpa=150), "min_factor_of_safety": 2})
+def test_sharp_edge_far_from_its_limit_passes_and_near_it_does_not(solve_once, monkeypatch):
+    monkeypatch.setattr(SC, "solve_spec", solve_once)
+    part = pressed(6, 8, 10)
+    limits = lambda p, sf: {**part, "contacts": [{**part["contacts"][0], "max_pressure_mpa": p}], "min_factor_of_safety": sf}  # noqa: E731
+    res = SC.contact_check(limits(150, 2))
     row = rows_with(res, "refining the mesh")[0]
     assert res["pass"] and "Not counted" in row["text"] and "peak pressure" in row["text"] and row["value"] < 0.05, [r["text"] for r in res["rows"]]
     peak = rows_with(res, "peak contact pressure")[0]["value"]
-    res = SC.contact_check({**pressed(6, 8, 10, max_pressure_mpa=peak * 1.02), "min_factor_of_safety": 2})  # clears the limit, but by less than the mesh moves it
+    res = SC.contact_check(limits(peak * 1.02, 2))  # clears the limit, but by less than the mesh moves it
     row = rows_with(res, "refining the mesh")[0]
     assert rows_with(res, "peak contact pressure")[0]["pass"] and not row["pass"] and "peak pressure" in row["text"].split(";")[0]
 
 
 def test_ordinary_block_on_block_passes_at_defaults():
     res = SC.contact_check({**pressed(5, 8, 10, top=(10, 10)), "min_factor_of_safety": 1.5})
+    assert res["pass"], [r["text"] for r in res["rows"]]
+
+
+def test_sizes_larger_than_the_part_still_give_a_finer_second_mesh():
+    """maxh 20 and 13 mm on a 10 mm pad gave the same mesh twice, which refused a sound part."""
+    res = SC.contact_check({**pressed(20, 10, 10, top=(10, 10)), "min_factor_of_safety": 1.5})
     assert res["pass"], [r["text"] for r in res["rows"]]
 
 

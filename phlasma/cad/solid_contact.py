@@ -19,8 +19,9 @@ Friction (`friction`: mu) is Coulomb with the same P1 field for the two tangenti
 proportional steps.
 
 Small displacement and small sliding: the gap is measured once, on the unloaded shape, along the slave normal; facets never change
-partner. Straight-sided tets facet a curved face, which spoils a Hertz gap by the sagitta h^2/8R; give `surface_a` / `surface_b` (sphere
-or cylinder) and the gap and normal are measured to the exact surface instead. Refine locally with `refine_at`.
+partner. Meshes made from CAD have their mid-edge nodes on the true curved faces, also where they touch; an STL or a given mesh is
+straight-sided, and its facets spoil a Hertz gap by the sagitta h^2/8R. `surface_a` / `surface_b` (sphere or cylinder) measure the gap and
+normal to the exact surface. Refine locally with `refine_at`.
 
 `"contacts": "auto"` finds the facing surfaces of different bodies within `search_mm`; the finer mesh is the slave. Such pairs may stay open (at
 least one must touch); `auto_contact` holds the settings every pair gets, e.g. {"friction": 0.1, "max_pressure_mpa": 200}. Name the pair yourself
@@ -37,6 +38,11 @@ Every key is read strictly: an unknown or misspelt key, a selector with two shap
 states no requirement (`min_factor_of_safety`, `max_pressure_mpa`, `must_stay_closed`) is BadJob in `contact_check`. The stand-alone verb still
 solves such a job and says that nothing was judged. A file with several solids needs "bonded": true in its body (they are welded where they touch).
 
+Where a yield strength is known the check always asks for a factor of at least 1 against it; where none is given a row says that strength was not
+judged. The second mesh is made finer everywhere, at curved faces, and where the first one holds most strain energy or stress. A local peak
+(pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
+its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
+
 Besides the requirements the check refuses what this small-sliding, small-strain method cannot answer: surfaces that slide more than 5 % of the
 contact patch, bodies that end up inside each other away from any declared contact, strain above 5 % or rotation above 0.1 rad, and a second
 mesh that is not really finer. A limit is judged on the finer value moved to the unsafe side by the change between the two meshes.
@@ -48,9 +54,9 @@ Spec (mm, N, MPa), selectors / fixes / loads / materials as in solid_fea:
   "contacts": [{"name", "a": "<id>", "select_a": sel, "b": "<id>", "select_b": sel   or   "rigid": {"plane": {"point","normal"}} |
       {"sphere": {"center","radius"}} | {"cylinder": {"point","axis","radius"}} [+ "inside": true for a bore] [+ "move_mm": [dx,dy,dz]],
       "slave": "a"|"b" (default: the smaller face, then the finer mesh), "surface_a"/"surface_b": {"sphere"|"cylinder": ...},
-      "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu, "may_stay_open": true if never touching is fine,
+      "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu (at most 1.5), "may_stay_open": true if never touching is fine,
       "max_pressure_mpa", "must_stay_closed": minimum closed fraction of the WHOLE face select_a}],
-  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5), "max_mesh_change" (0.05, at most 0.5), "load_steps" (8 with friction)}"""
+  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction)}"""
 import json
 import math
 import os
@@ -161,14 +167,27 @@ def _mid_nodes(ngm, tets):
 def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
     """tets from a CAD file, a shape or a primitive, with local element size: refine_at = [{"near": [x,y,z], "radius": r, "maxh_mm": h} |
     {"line": [[..],[..]], "maxh_mm": h}], hot = [((x, y, z), h)]. CAD meshes carry `mid`, mid-edge nodes on the true curved faces. scale < 1
-    (the second mesh) also asks Netgen for finer elements at curved faces."""
+    (the second mesh) also asks Netgen for finer elements at curved faces. A curved mesh whose volume is off the CAD volume by more than
+    solid_common.MAX_VOLUME_ERROR is another part: it is made again finer."""
+    tried = []
+    for k in range(6):
+        c = 0.75 ** k
+        m = _mesh_once(src, maxh * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in refine_at], grading, scale * c, [(q, h * c) for q, h in hot])
+        err = CM.volume_error(m) if m.get("mid") else 0.0
+        if err <= CM.MAX_VOLUME_ERROR:
+            return m
+        tried.append(f"{100 * err:.2g} % at {maxh * c:.3g} mm")
+    raise ValueError(f"the mesh does not fill the part to {100 * CM.MAX_VOLUME_ERROR:g} % of its volume ({', '.join(tried)}): use a smaller maxh_mm")
+
+
+def _mesh_once(src, maxh, refine_at, grading, scale, hot):
     prim = isinstance(src, dict)
     if hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: through a STEP file, as solid_fea does
         import tempfile
         from build123d import export_step
         with tempfile.TemporaryDirectory() as d:
             export_step(src, os.path.join(d, "shape.step"))
-            return mesh_body(os.path.join(d, "shape.step"), maxh, refine_at, grading, scale, hot)
+            return _mesh_once(os.path.join(d, "shape.step"), maxh, refine_at, grading, scale, hot)
     try:
         import build123d  # noqa: F401  load build123d's OpenCASCADE before Netgen's (see solid_fea.mesh_geometry)
     except ImportError:
@@ -201,7 +220,8 @@ def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
     p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
     if len(t) == 0:
         raise ValueError("the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": {} if stl else _mid_nodes(ngm, t)}
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": {} if stl else _mid_nodes(ngm, t),
+            "cad_volume": None if stl else float(sum(q.mass for q in geo.shape.solids))}
 
 
 # ---------------------------------------------------------------- linear solver: geometric nested dissection + SuperLU
@@ -1504,7 +1524,8 @@ def _normalise(spec):
 
 
 def _build(spec, base, scale=1.0, hot=None):
-    """scale < 1 refines every size in the spec; hot = {body: (points, sizes)} asks for elements of scale x those sizes there."""
+    """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
+    elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
     spec = _normalise(spec)
     bodies, src = {}, []
     bl = spec["bodies"]
@@ -1534,9 +1555,18 @@ def _build(spec, base, scale=1.0, hot=None):
             if solids > 1 and d.get("bonded"):
                 src.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
             CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
-            loc = [{**r, "maxh_mm": float(r["maxh_mm"]) * scale} for r in d.get("refine_at") or ()]
-            mesh = mesh_body(geo, float(d["maxh_mm"]) * scale, loc, float(d.get("grading", 0.3)), scale,
-                             [(q, 1.2 * h * scale) for q, h in zip(*hot[bn])] if hot else ())  # Netgen's elements come out at about 0.8 x the size asked for
+            loc = [{**r, "maxh_mm": float(r["maxh_mm"])} for r in d.get("refine_at") or ()]
+            points, sizes, b1 = hot[bn] if hot else ((), (), None)
+            faces = [c[f"select_{x}"] for c in spec["contacts"] if isinstance(c, dict) for x in "ab" if c.get(x) == bn and f"select_{x}" in c]
+            for k in range(7):  # a maxh above the size of the part, or of its features, says nothing: go on until the mesh really is finer
+                c = scale * 0.8 ** k
+                mesh = mesh_body(geo, float(d["maxh_mm"]) * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in loc], float(d.get("grading", 0.3)), c,
+                                 [(q, 1.2 * h * c) for q, h in zip(points, sizes)])  # Netgen's elements come out at about 0.8 x the size asked for
+                if b1 is None:
+                    break
+                b = Body(bn, mesh, E, nu, sy)
+                if b.basis.N >= MIN_DOF_RATIO * b1.basis.N and all(len(b.facets(q)) >= 1.2 * len(b1.facets(q)) for q in faces):
+                    break
         b = bodies[bn] = Body(bn, mesh, E, nu, sy)
         for fx in d.get("fixes") or ():
             fx = dict(fx)
@@ -1638,7 +1668,7 @@ def _judge(spec, base, need_requirement=True):
         fac = float(spec.get("refine_factor", REFINE_FACTOR))
         want_fos = spec.get("min_factor_of_safety")
         cm, r1 = solve_spec(spec, base, 1.0)
-        cm, r2 = solve_spec(spec, base, 1.0 / fac, {bn: cm.hot(b) for bn, b in cm.bodies.items()})
+        cm, r2 = solve_spec(spec, base, 1.0 / fac, {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()})
         if want_fos is not None and not all("yield_mpa" in b for b in r2["bodies"].values()):
             raise ValueError("min_factor_of_safety needs a yield strength (material or yield_mpa) on every body")
     except (ValueError, KeyError, TypeError) as e:
