@@ -92,9 +92,24 @@ def mass_of(spec, cand, params):
     return b["solid"].volume * MATERIALS[spec["material"]]["rho"] / 1000.0
 
 
+def in_numbers(spec, params):
+    """the spec with every position and size that is an expression of dims worked out for one design"""
+    if not spec.get("dims"):
+        return spec
+    from . import schema as S
+    E = S.env(spec, **{k: v for k, v in params.items() if k in spec["dims"]})
+    def go(v):
+        if isinstance(v, list):
+            return [go(x) for x in v]
+        return S._value(v, E, "interface") if isinstance(v, str) else v
+    num = lambda i: {k: go(v) if k in ("at", "dx", "dy", "min", "max", "points", "count") or k.endswith("_mm") else v for k, v in i.items()}
+    return {**spec, "interfaces": [num(i) for i in spec.get("interfaces") or []]}
+
+
 def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
     """runs in the worker; the solid stays there (it does not pickle). The facts of the second reading are measured on the same solid as the spec's own rows"""
     try:
+        spec = in_numbers(spec, params)
         r = fn(spec, cand, params, level=level)
         rows = r["rows"]
         if facts is not None and r.get("mass_g") is not None:
@@ -410,7 +425,7 @@ class Topology:
         self.vars, self.fixed, self.notes = variables(cand, spec)
         self.space = Space(self.vars) if self.vars else None
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
-        self.why, self.stop_at = None, 0
+        self.why, self.stop_at, self.fast = None, 0, []
 
     def key(self, p):
         return tuple((k, p[k]) for k in sorted(p))
@@ -463,11 +478,32 @@ class Topology:
             u = (min(ok) + max(no or [0.0])) / 2
             at[u] = self.ev(self.point(u))
 
+    def stuck(self):
+        """names of failing rows that read the same at five designs from one end of the box to the other: no free value moves them, so a search cannot mend them"""
+        if self.space is None or self.rank(self.best())[0] == 0:
+            return []
+        same = None
+        for u in (*SCREEN_U, 1.0, 0.0):
+            if self.judge.late():
+                return []
+            r = self.ev(self.point(u))
+            if "error" in r:
+                return []
+            bad = {w["name"]: w["value"] for w in r["rows"] if not w["ok"] and isinstance(w.get("value"), (int, float)) and w.get("source") in ("stated", "rule", "fact")}
+            same = bad if same is None else {k: v for k, v in same.items() if k in bad and abs(bad[k] - v) <= 1e-9 * max(1.0, abs(v))}
+            if not same:
+                return []
+        return sorted(same)
+
     def search(self, budget, seed, beat=math.inf):
         """optimize2 over the grid, then a pattern search from its best design; `budget` counts new judge calls"""
         if not self.space:
             return
         from ..cad.optimize2 import minimize_problem
+        self.fast = self.stuck()
+        if self.fast:
+            self.why = f"not searched further: {', '.join(self.fast)} fails by the same amount whatever the free dimensions are"
+            return
         start = len(self.seen)
         self.stop_at = start + budget
         self.diagonal()
@@ -915,10 +951,10 @@ def feedback(doc, refused=None):
     for r in rows[:12]:
         if r.get("source") == "fact":
             q = f" (words in the request: {r['quote']!r})" if r.get("quote") else ""
-            spec.append(_sentence(f"a separate reading of the request disagrees with the part built from this spec: {_say(r)}{q}"))
+            spec.append(_sentence(f"a separate reading of the request disagrees with the part built from this spec: {_say(r)}{q}. How it was measured: {str(r.get('method') or 'not stated')[:300]}"))
             facts.append(_sentence(f"this fact did not hold on the part made from the other reading; read its words again and correct it only if the words say otherwise: {r.get('fact_plain') or r['name']}{q}"))
         else:
-            spec.append(_sentence(_say(r) if _say(r) != r["name"] else f"{r['name']}: {r.get('method') or 'not met'}"))
+            spec.append(_sentence(f"{_say(r)}. How it was measured: {str(r['method'])[:300]}" if r.get("method") else _say(r)))
     if not spec:
         spec.append(_sentence(doc["reason"]))
     free = [k for k, v in ((doc.get("spec") or {}).get("dims") or {}).items() if isinstance(v, dict) and v.get("free")]
@@ -1006,7 +1042,11 @@ def _make(spec, doc, out, log, stages, judge, opts):
     win, rec, fin = finalists(tops, judge, log)
     if win is None:
         d = diagnose(tops, fin)
-        if str(opts.get("relax", True)).lower() not in ("false", "0"):
+        b = d.get("blocking") or {}
+        fixed = bool(spec.get("solid")) and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space for t in tops)
+        if fixed:                                                 # the described numbers themselves break a rule: no limit, envelope or material changes that
+            d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it"
+        elif str(opts.get("relax", True)).lower() not in ("false", "0"):
             judge.stop_at = time.time() + RELAX_S
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
             m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)
