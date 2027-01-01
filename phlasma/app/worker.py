@@ -1,9 +1,51 @@
-"""One run in its own process: read a run root from stdin, run the verb exactly as the CLI does, then write the view the window draws."""
+"""One run in its own process: read a run root from stdin, run the verb exactly as the CLI does, then write the view the window draws.
+
+`app-worker ROOT...` only writes the views of runs that are already done (an agent's or the CLI's)."""
 import os
+import signal
 import sys
+import threading
 
 
-def main():
+def _quit_with_parent():
+    """the server keeps our stdin open; it closes when the server is gone, and then nobody wants this run"""
+    while os.read(0, 4096):
+        pass
+    if os.name == "posix" and os.getpgrp() == os.getpid():
+        os.killpg(os.getpid(), signal.SIGKILL)  # with whatever the verb started
+    os._exit(1)
+
+
+def finish(root):
+    """write view.json. A view that can't be made must not hide the result: the run keeps its own status"""
+    from . import runs, view
+    run = runs._obj(os.path.join(root, "out", "run.json"))
+    try:
+        view.write(root)
+        runs.set_state(root, state="done", run_status=run.get("status"))
+    except Exception as e:  # noqa: BLE001
+        runs.set_state(root, state=runs.FINISHED.get(run.get("status"), "error"), run_status=run.get("status"), view_error=repr(e))
+
+
+def work(root):
+    from ..core.cli import verbs
+    from ..core.jobs import run_verb
+    from . import runs
+    a = runs._obj(os.path.join(root, "app.json"))
+    if not os.path.exists(os.path.join(root, "out", "run.json")):
+        run_verb(a["module"], a["verb"], verbs(a["module"])[a["verb"]], {**a["job"], "_dir": a.get("job_dir") or root}, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
+    finish(root)
+
+
+def main(argv=()):
+    from . import runs
+    for root in argv:
+        runs.hold(root)
+    for root in argv:
+        finish(root)
+        runs.release(root)
+    if argv:
+        return 0
     for m in ("numpy", "scipy.optimize", "trimesh", "build123d", "phlasma.cad.verbs"):  # warm: the slow imports happen before the job arrives
         try:
             __import__(m)
@@ -12,17 +54,11 @@ def main():
     root = sys.stdin.readline().strip()
     if not root:
         return 0
-    from ..core.cli import verbs
-    from ..core.jobs import run_verb
-    from . import runs, view
-    a = runs._read(os.path.join(root, "app.json"))
-    job = {**a["job"], "_dir": a.get("job_dir") or root}
-    V = verbs(a["module"])
-    run = run_verb(a["module"], a["verb"], V[a["verb"]], job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
-    view.write(root)
-    runs.set_state(root, state="done", run_status=run["status"])
+    threading.Thread(target=_quit_with_parent, daemon=True).start()
+    runs.hold(root)
+    work(root)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

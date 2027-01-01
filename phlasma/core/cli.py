@@ -33,7 +33,7 @@ def main(argv=None):
         return 0
     if argv[0] in ("app", "app-worker"):  # the window people open (phlasma/app); app-worker is its run process in the frozen build
         from ..app import server, worker
-        return server.main(argv[1:]) if argv[0] == "app" else worker.main()
+        return server.main(argv[1:]) if argv[0] == "app" else worker.main(argv[1:])
     if argv[0] == "install":
         from .install import main as imain
         return imain(argv[1:])
@@ -46,7 +46,7 @@ def main(argv=None):
     ap.add_argument("module", choices=MODULES)
     ap.add_argument("verb")
     ap.add_argument("job", nargs="?", default=None, help="job.json, - for stdin, omit for {}")
-    ap.add_argument("--out", default=None)
+    ap.add_argument("--out", default=None, help="run folder (default: a new run in the window's run store, so `phlasma app` shows it)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--set", action="append", default=[], help="override opts, key=value (JSON value)")
@@ -65,9 +65,10 @@ def main(argv=None):
     if a.device:
         opts["device"] = a.device
     if a.out is None:
-        import tempfile
-        a.out = tempfile.mkdtemp(prefix=f"phlasma_{a.module}_{a.verb}_")
-    run = run_verb(a.module, a.verb, V[a.verb], a.job, a.out, echo=not a.json, **opts)
+        from ..app.agent import run as shared
+        run = shared(a.module, a.verb, V[a.verb], a.job, opts, echo=not a.json, later=False)[0]
+    else:
+        run = run_verb(a.module, a.verb, V[a.verb], a.job, a.out, echo=not a.json, **opts)
     if a.json:
         print(json.dumps(run, default=str))
     return EXIT.get(run["status"], 4)

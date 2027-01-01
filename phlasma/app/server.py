@@ -1,14 +1,22 @@
 """`phlasma app`: the local server behind the window. Standard library only. Routes and shapes: CONTRACT.md.
 
 Loopback by default. Another address (`--host`, for reading the tower from the Mac over a private network) needs a key: the address printed at
-start carries it once, then a cookie holds it. Requests must name a host we serve and, when they change something, come from our own page."""
+start carries it once, then a cookie holds it. Requests must name a host we serve and, when they change something, come from our own page.
+One server per home folder: a second `phlasma app` opens the window that is already there (instance.py)."""
 import argparse
+import errno
 import hmac
 import io
 import json
+import math
 import mimetypes
 import os
+import re
 import secrets
+import signal
+import socket
+import socketserver
+import sys
 import threading
 import time
 import webbrowser
@@ -16,14 +24,44 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import catalog, parse, runs
+from .. import __version__
+from . import catalog, instance, parse, runs
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-LOOP = ("127.0.0.1", "localhost", "[::1]")
+LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
+MAX_BODY = 4_000_000
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("model/gltf-binary", ".glb")
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+CSP_RUN = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"  # a run's own HTML or SVG never runs scripts as our page
+
+
+def dumps(o):
+    """JSON a browser can read: NaN and infinity, which JSON doesn't have, become null"""
+    def clean(x):
+        if isinstance(x, float):
+            return x if math.isfinite(x) else None
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items()}
+        return [clean(v) for v in x] if isinstance(x, (list, tuple)) else x
+    try:
+        return json.dumps(o, default=str, allow_nan=False)
+    except ValueError:
+        return json.dumps(clean(o), default=str)
+
+
+def attach(name):
+    return 'attachment; filename="' + re.sub(r'[^\w .()+-]', "_", name, flags=re.ASCII) + '"'
+
+
+def inside(top, *parts):
+    """the real path of an existing file under `top`, else None (.., absolute parts and links that lead out all end here)"""
+    try:
+        top, f = os.path.realpath(top), os.path.realpath(os.path.join(top, *parts))
+        return f if f.startswith(top + os.sep) and os.path.isfile(f) else None
+    except ValueError:  # a NUL in the name
+        return None
 
 
 class Problem(Exception):
@@ -34,40 +72,62 @@ class Problem(Exception):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "phlasma"
+    sys_version = ""
+    timeout = 60  # a stalled or idle connection gives its thread back
+    answered = False
 
     def log_message(self, *a):
         pass
 
     # ---- plumbing
+    def end_headers(self):
+        self.answered = True
+        super().end_headers()
+
+    def _head(self, code, ctype, size, csp=CSP, cache="no-store", **h):
+        self.send_response(code)
+        for k, v in {"Content-Type": ctype, "Content-Length": str(size), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": csp, "Cache-Control": cache, **h}.items():
+            self.send_header(k.replace("_", "-"), v)
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+
     def _send(self, code, body, ctype="application/json", **h):
         if not isinstance(body, (bytes, bytearray)):
-            body = json.dumps(body, default=str).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", CSP)
-        self.send_header("Cache-Control", h.pop("cache", "no-store"))
-        for k, v in h.items():
-            self.send_header(k.replace("_", "-"), v)
-        self.end_headers()
+            body = dumps(body).encode()
+        self._head(code, ctype, len(body), **h)
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _file(self, f, **h):
+        """a file from disk in pieces, exactly as long as announced even if it is still growing"""
+        with open(f, "rb") as fh:
+            left = os.fstat(fh.fileno()).st_size
+            self._head(200, mimetypes.guess_type(f)[0] or "application/octet-stream", left, **h)
+            while left and self.command != "HEAD":
+                b = fh.read(min(left, 1 << 20))
+                if not b:
+                    self.close_connection = True  # it shrank: the client must see a short answer, not wait
+                    return
+                self.wfile.write(b)
+                left -= len(b)
+
     def _guard(self, q):
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0] if not (self.headers.get("Host") or "").endswith("]") else self.headers["Host"]
+        host = re.sub(r":\d*$", "", (self.headers.get("Host") or "").strip().lower())
         s = self.server
         if s.key is None and host not in LOOP:
             raise Problem(403, "unknown host")
         if s.key is not None:
             jar = dict(p.strip().split("=", 1) for p in (self.headers.get("Cookie") or "").split(";") if "=" in p)
             given = q.get("key", [None])[0] or jar.get("phlasma_key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-            if not hmac.compare_digest(str(given), s.key):
+            if not hmac.compare_digest(str(given).encode(), s.key.encode()):
                 raise Problem(401, "open the address printed where the app was started")
-            if "key" in q:
+            if "key" in q and self.command != "POST":
                 self.send_response(303)
                 self.send_header("Location", urlsplit(self.path).path)
-                self.send_header("Set-Cookie", f"phlasma_key={s.key}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Set-Cookie", f"phlasma_key={s.key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return False
@@ -75,31 +135,49 @@ class Handler(BaseHTTPRequestHandler):
             o = self.headers.get("Origin")
             if o and urlsplit(o).netloc != self.headers.get("Host"):
                 raise Problem(403, "cross-site request refused")
-            if (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 raise Problem(415, "send application/json")
         return True
 
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 4_000_000:
+        n = self.headers.get("Content-Length") or "0"
+        if self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,12}", n):
+            raise Problem(411, "send a Content-Length")
+        if int(n) > MAX_BODY:
+            for _ in range(min(int(n), 4 * MAX_BODY) >> 16):  # read some of it, so the sender sees this answer and not a broken connection
+                if not self.rfile.read(1 << 16):
+                    break
             raise Problem(413, "too large")
+        raw = self.rfile.read(int(n))
+        self.close_connection = self.keep  # the body is read, so the connection can carry another request
         try:
-            b = json.loads(self.rfile.read(n) or b"{}")
-        except ValueError:
+            b = json.loads(raw or b"{}")
+        except (ValueError, RecursionError):
             raise Problem(400, "not JSON") from None
         if not isinstance(b, dict):
             raise Problem(400, "send a JSON object")
         return b
 
     def _go(self, fn):
-        u = urlsplit(self.path)
+        self.answered, self.keep = False, self.close_connection
+        if self.command == "POST":
+            self.close_connection = True  # until the body has been read: what is left of it must never be taken for a request
         try:
-            if self._guard(parse_qs(u.query)):
-                fn(unquote(u.path), parse_qs(u.query))
+            u = urlsplit(self.path)
+            q = parse_qs(u.query, keep_blank_values=True)  # ?download has no value
+            if self._guard(q):
+                fn(unquote(u.path), q)
         except Problem as e:
             self._send(e.code, {"error": e.msg})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except Exception as e:  # noqa: BLE001 - one bad request never ends in silence
+            if self.answered:
+                self.close_connection = True
+                return
+            full = isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
+            print(f"{self.command} {urlsplit(self.path).path}: {e!r}", file=sys.stderr, flush=True)
+            self._send(507 if full else 500, {"error": "The disk is full, so nothing could be saved." if full else f"Something broke: {e}"})
 
     def do_GET(self):
         self._go(self._get)
@@ -113,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, p, q):
         if p.startswith("/api/"):
             seg = p.split("/")[2:]
+            if seg == ["app"]:
+                return self._send(200, {"app": "phlasma", "version": __version__, "instance": self.server.instance, "unavailable": instance.missing()})
             if seg == ["catalog"]:
                 return self._send(200, catalog.public())
             if seg == ["runs"]:
@@ -124,31 +204,32 @@ class Handler(BaseHTTPRequestHandler):
                 if len(seg) == 2:
                     return self._send(200, runs.info(seg[1]))
                 if seg[2] == "view":
-                    v = runs._read(os.path.join(root, "view", "view.json"))
+                    v = runs._obj(os.path.join(root, "view", "view.json"))
                     if not v:
-                        a = runs._read(os.path.join(root, "app.json"), {})
+                        if runs.needs_view(seg[1]):
+                            self.server.pool.submit(seg[1])
+                        a = runs._obj(os.path.join(root, "app.json"))
                         c = catalog.CATALOG.get(a.get("verb"), {})
-                        v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})), "error": a.get("error")}
+                        v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {}))}
                     return self._send(200, v)
                 if seg[2] == "events":
                     return self._events(seg[1], root)
                 if seg[2] == "job.json":
-                    return self._send(200, runs._read(os.path.join(root, "app.json"), {}).get("job", {}), Content_Disposition='attachment; filename="job.json"')
+                    return self._send(200, runs._obj(os.path.join(root, "app.json")).get("job", {}), Content_Disposition=attach("job.json"))
                 if seg[2] == "export.zip":
                     return self._zip(seg[1], root)
                 if seg[2] == "files":
-                    f = os.path.realpath(os.path.join(root, *seg[3:]))
-                    if not f.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(f):
+                    f = inside(root, *seg[3:])
+                    if not f:
                         raise Problem(404, "no such file")
-                    h = {"Content_Disposition": f'attachment; filename="{os.path.basename(f)}"'} if "download" in q else {}
-                    with open(f, "rb") as fh:
-                        return self._send(200, fh.read(), mimetypes.guess_type(f)[0] or "application/octet-stream", **h)
+                    return self._file(f, csp=CSP_RUN, **({"Content_Disposition": attach(os.path.basename(f))} if "download" in q else {}))
             raise Problem(404, "no such route")
-        f = os.path.realpath(os.path.join(STATIC, p.lstrip("/") or "index.html"))
-        if not f.startswith(os.path.realpath(STATIC) + os.sep) or not os.path.isfile(f):
+        f = inside(STATIC, *(p.strip("/") or "index.html").split("/"))
+        if not f:
+            if os.path.splitext(p)[1]:
+                raise Problem(404, "no such file")
             f = os.path.join(STATIC, "index.html")
-        with open(f, "rb") as fh:
-            self._send(200, fh.read(), mimetypes.guess_type(f)[0] or "application/octet-stream", cache="max-age=86400" if "/vendor/" in f or "/fonts/" in f else "no-cache")
+        self._file(f, cache="max-age=86400" if p.startswith(("/vendor/", "/fonts/")) else "no-cache")
 
     def _post(self, p, q):
         b = self._body()
@@ -156,30 +237,38 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, parse.parse(str(b.get("text", ""))[:4000]))
         if p == "/api/runs":
             verb = b.get("verb")
-            if verb not in catalog.CATALOG:
+            if not isinstance(verb, str) or verb not in catalog.CATALOG:
                 raise Problem(400, f"unknown verb {verb!r}")
             if not isinstance(b.get("job"), dict):
                 raise Problem(400, "job must be an object")
+            for k, t in (("request", str), ("stated", list), ("why", dict)):
+                if b.get(k) is not None and not isinstance(b[k], t):
+                    raise Problem(400, f"{k} has the wrong type")
             if b.get("parent") and not runs.root_of(b["parent"]):
                 raise Problem(400, "no such parent run")
-            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated", []), why=b.get("why", {}), title=catalog.CATALOG[verb]["title"])
+            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.CATALOG[verb]["title"])
             self.server.pool.submit(rid)
             return self._send(201, runs.info(rid))
         seg = p.split("/")[2:]
         if len(seg) == 3 and seg[0] == "runs" and seg[2] == "cancel" and runs.root_of(seg[1]):
-            return self._send(200, {"cancelled": self.server.pool.cancel(seg[1])})
+            ok = self.server.pool.cancel(seg[1])
+            if not ok and runs.info(seg[1])["status"] in runs.LIVE:
+                raise Problem(409, "An agent started this run, so it can only be stopped there.")
+            return self._send(200, {"cancelled": ok})
         raise Problem(404, "no such route")
 
     def _events(self, rid, root):
-        """server-sent events: every log line of the run as it lands, then one `done` with the final status"""
+        """server-sent events: every log line of the run as it lands, then one `done` with the final status. Each log line's id is its place
+        in the log, so a browser that reconnects (Last-Event-ID) gets the rest and nothing twice"""
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close")):
             self.send_header(k, v)
         self.end_headers()
         self.close_connection = True
-        pos, last, log = 0, time.time(), os.path.join(root, "out", "log.jsonl")
+        again = self.headers.get("Last-Event-ID") or ""
+        pos, last, log = int(again) if re.fullmatch(r"[0-9]{1,15}", again) else 0, time.time(), os.path.join(root, "out", "log.jsonl")
         state = None
-        while True:
+        while not self.server.closing:
             i = runs.info(rid)
             if i is None:
                 return
@@ -190,10 +279,11 @@ class Handler(BaseHTTPRequestHandler):
                 with open(log, "rb") as f:
                     f.seek(pos)
                     chunk = f.read()
-                whole = chunk[:chunk.rfind(b"\n") + 1]
-                pos += len(whole)
-                for line in whole.decode(errors="replace").splitlines():
-                    self._ev("log", line)
+                if state in runs.LIVE:  # a line still being written waits; of a stopped run it is all there will be
+                    chunk = chunk[:chunk.rfind(b"\n") + 1]
+                for line in chunk.splitlines(True):
+                    pos += len(line)
+                    self._ev("log", line.decode(errors="replace").strip("\r\n"), pos)
                     last = time.time()
             if state not in runs.LIVE:
                 return self._ev("done", i)
@@ -203,33 +293,56 @@ class Handler(BaseHTTPRequestHandler):
                 last = time.time()
             time.sleep(0.12)
 
-    def _ev(self, name, data):
-        self.wfile.write(f"event: {name}\ndata: {data if isinstance(data, str) else json.dumps(data, default=str)}\n\n".encode())
+    def _ev(self, name, data, at=None):
+        text, where = data if isinstance(data, str) else dumps(data), "" if at is None else f"id: {at}\n"
+        self.wfile.write(f"event: {name}\n{where}data: {text}\n\n".encode())
         self.wfile.flush()
 
     def _zip(self, rid, root):
-        v = runs._read(os.path.join(root, "view", "view.json"))
+        v = runs._obj(os.path.join(root, "view", "view.json"))
         if not v:
             raise Problem(409, "the run has not finished")
-        buf = io.BytesIO()
+        buf, used = io.BytesIO(), {"job.json"}
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("job.json", json.dumps(runs._read(os.path.join(root, "app.json"))["job"], indent=1))
-            for f in v["files"]:
-                z.write(os.path.join(root, *f["path"].split("/")), f["group"] + "/" + "_".join(f["path"].split("/")[1:]))
-        self._send(200, buf.getvalue(), "application/zip", Content_Disposition=f'attachment; filename="{v["verb"]}-{rid}.zip"')
+            z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
+            for f in v.get("files", []):
+                src, name = inside(root, *f["path"].split("/")), f["group"] + "/" + "_".join(f["path"].split("/")[1:])
+                while name in used:
+                    name = name.replace("/", "/_", 1)
+                if src:
+                    used.add(name)
+                    z.write(src, name)
+        self._send(200, buf.getvalue(), "application/zip", Content_Disposition=attach(f"{v.get('verb')}-{rid}.zip"))
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 64
+    allow_reuse_address = os.name != "nt"  # on Windows that would let two servers share a port
 
     def __init__(self, addr, workers=None, key=None):
+        if ":" in addr[0]:
+            self.address_family = socket.AF_INET6
         super().__init__(addr, Handler)
-        self.key, self.pool = key, runs.Pool(workers)
+        self.key, self.instance, self.closing, self.pool = key, secrets.token_hex(8), False, runs.Pool(workers)
+
+    def server_bind(self):  # HTTPServer's own looks up the machine's name, which can take seconds on a Mac
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
 
     def close(self):
+        self.closing = True
         self.shutdown()
         self.pool.close()
         self.server_close()
+
+
+def _stop(*_):
+    raise KeyboardInterrupt
 
 
 def main(argv=None):
@@ -237,27 +350,67 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8760)
     ap.add_argument("--host", default="127.0.0.1", help="another address needs the key printed at start")
     ap.add_argument("--workers", type=int, default=None)
-    ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--no-open", action="store_true", help="don't open the browser")
+    ap.add_argument("--background", action="store_true", help="start it without keeping this terminal (the app icon does this)")
+    ap.add_argument("--stop", action="store_true", help="close the one that is running")
     a = ap.parse_args(argv)
-    key = None if a.host in LOOP else secrets.token_urlsafe(24)
+    try:
+        if a.stop:
+            print("PHLASMA is closed." if instance.stop() else "PHLASMA was not running.")
+            return 0
+        if a.background:
+            w = instance.start("--port", str(a.port), "--host", a.host, *(["--workers", str(a.workers)] if a.workers else []))
+            return _already(w, a)
+        lock = instance.claim()
+        if not lock:
+            w = instance.wait(15)
+            if w:
+                return _already(w, a)
+            print("PHLASMA is already running but does not answer. Close it with: phlasma app --stop, or end its process.")
+            return 4
+        key = None if a.host in LOOP else instance.kept_key()
+    except (OSError, RuntimeError) as e:
+        print(e if isinstance(e, RuntimeError) else f"PHLASMA can't use its folder {runs.home()}: {e}")
+        return 4
     for port in range(a.port, a.port + 20):
         try:
             s = Server((a.host, port), a.workers, key)
             break
-        except OSError:
-            continue
+        except OSError as e:
+            if e.errno not in (errno.EADDRINUSE, errno.EACCES):
+                print(f"This machine can't serve at {a.host}: {e.strerror or e}")
+                return 4
     else:
         print(f"no free port from {a.port} to {a.port + 19}")
         return 4
-    url = f"http://{a.host}:{port}/" + (f"?key={key}" if key else "")
-    print(f"PHLASMA is open at {url}\nRuns are kept in {runs.runs_dir()}\nPress Ctrl+C to stop.", flush=True)
-    if not a.no_open:
-        threading.Timer(0.4, webbrowser.open, (url,)).start()
+    w = {"host": a.host, "port": port, "pid": os.getpid(), "key": key, "instance": s.instance}
     try:
+        for sig in ("SIGTERM", "SIGHUP"):  # closing the terminal or stopping the service ends the runs in order
+            if hasattr(signal, sig) and threading.current_thread() is threading.main_thread():
+                signal.signal(getattr(signal, sig), _stop)
+        instance.private("window.json", json.dumps(w))
+        print("\n".join([f"PHLASMA is open at {instance.address(w)}", f"Runs are kept in {runs.runs_dir()}", *instance.missing(), "Press Ctrl+C to stop."]), flush=True)
+        if not a.no_open:
+            threading.Timer(0.4, webbrowser.open, (instance.address(w),)).start()
         s.serve_forever()
     except KeyboardInterrupt:
         pass
+    except OSError as e:
+        print(f"PHLASMA can't use its folder {runs.home()}: {e}")
+        return 4
     finally:
+        s.closing = True
         s.pool.close()
         s.server_close()
+        lock.close()
+    return 0
+
+
+def _already(w, a):
+    if a.host != w["host"] and a.host not in LOOP:
+        print(f"PHLASMA is already running at {instance.address(w, key=False)}. Close it first: phlasma app --stop")
+        return 4
+    print(f"PHLASMA is open at {instance.address(w)}")
+    if not a.no_open:
+        webbrowser.open(instance.address(w))
     return 0

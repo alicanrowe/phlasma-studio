@@ -3,19 +3,32 @@
 <home>/runs/<id>/app.json   what was asked: module, verb, job, request text, parent run, who started it ("app" or "agent")
 <home>/runs/<id>/out/       an ordinary PHLASMA run folder (run.json, log.jsonl, outputs)
 <home>/runs/<id>/view/      view.json plus the meshes the window draws (made by view.py from the run folder)
+<home>/runs/<id>/lock       held by the process working on the run. The system drops it when that process dies, so a run nobody holds has stopped
 
 One worker process per run, so a stop is a kill and a crash cannot take the window down. A spare worker is kept warm (CAD kernel already
-imported), which takes the import time off every edit."""
+imported), which takes the import time off every edit. Nothing here ever deletes a run."""
+import contextlib
+import functools
 import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
 import time
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
 LIVE = ("queued", "running")
+FINISHED = {"ok": "done", "check_failed": "failed", "bad_job": "refused", "error": "error"}  # run.json status -> ours, for a run with no view yet
+STOPPED = "PHLASMA was closed before this finished."
+HELD = {}  # run root -> open lock file
 
 
 def home():
@@ -24,15 +37,72 @@ def home():
 
 def runs_dir():
     d = os.path.join(home(), "runs")
+    os.makedirs(home(), mode=0o700, exist_ok=True)
     os.makedirs(d, exist_ok=True)
     return d
 
 
+def _lock(f, alone):
+    """take the lock on an open file: shared (wait for it) or alone (OSError when anyone has it)"""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB if alone else fcntl.LOCK_SH)
+    else:  # no shared locks here: each holder takes one byte, "alone" needs them all
+        f.seek(0 if alone else 1 + (os.getpid() % 100_000) * 10 + len(HELD) % 10)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK if alone else msvcrt.LK_LOCK, 1_000_010 if alone else 1)
+
+
+def hold(root):
+    """say that this process is working on the run, until release() or the process ends"""
+    if root not in HELD:
+        f = open(os.path.join(root, "lock"), "a")
+        _lock(f, False)
+        HELD[root] = f
+
+
+def release(root):
+    f = HELD.pop(root, None)
+    if f:
+        f.close()
+
+
+def held(root):
+    try:
+        f = open(os.path.join(root, "lock"), "r+")
+    except OSError:
+        return False
+    with f:
+        try:
+            _lock(f, True)
+            return False
+        except OSError:
+            return True
+
+
+def kill(p):
+    """stop a worker and everything it started"""
+    with contextlib.suppress(OSError):
+        os.killpg(p.pid, signal.SIGKILL) if os.name == "posix" else p.kill()
+    p.wait()
+    with contextlib.suppress(OSError):
+        p.stdin.close()
+
+
 def _write(path, obj):
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(obj, f, indent=1, default=str)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w") as f:
+            json.dump(obj, f, indent=1, default=str)
+        for wait in (0.02, 0.1, 0.5, None):
+            try:
+                return os.replace(tmp, path)
+            except PermissionError:  # Windows, while someone reads the old file
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def _read(path, default=None):
@@ -43,42 +113,96 @@ def _read(path, default=None):
         return default
 
 
+def _obj(path):
+    """a JSON object from disk; {} when it is missing, broken or something else"""
+    o = _read(path)
+    return o if isinstance(o, dict) else {}
+
+
 def new_run(module, verb, job, **meta):
-    """make the folder and app.json; -> (id, run folder root)"""
+    """make the folder and app.json, held by this process until release(); -> (id, run folder root)"""
     rid = time.strftime("%y%m%d-%H%M%S-") + secrets.token_hex(3)
     root = os.path.join(runs_dir(), rid)
     os.makedirs(os.path.join(root, "out"))
+    hold(root)
     _write(os.path.join(root, "app.json"), {"id": rid, "module": module, "verb": verb, "job": {k: v for k, v in job.items() if not k.startswith("_")},
                                              "created": time.time(), "origin": "app", "state": "queued", **meta})
     return rid, root
 
 
 def root_of(rid):
-    if not re.fullmatch(r"[0-9]{6}-[0-9]{6}-[0-9a-f]{6}", rid or ""):
+    if not isinstance(rid, str) or not re.fullmatch(r"[0-9]{6}-[0-9]{6}-[0-9a-f]{6}", rid):
         return None
     p = os.path.join(runs_dir(), rid)
     return p if os.path.isfile(os.path.join(p, "app.json")) else None
+
+
+@functools.lru_cache(4096)
+def _head(path, mtime_ns, size):
+    v = _obj(path)
+    return {k: v.get(k) for k in ("title", "status", "seconds", "headline")} if v.get("status") else None
+
+
+def _view_head(root):
+    """the few fields of view.json a list needs (views can be large, so they are read once)"""
+    p = os.path.join(root, "view", "view.json")
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return _head(p, st.st_mtime_ns, st.st_size)
 
 
 def info(rid):
     root = root_of(rid)
     if not root:
         return None
-    a = _read(os.path.join(root, "app.json"), {})
-    v = _read(os.path.join(root, "view", "view.json"))
-    status = v["status"] if v else a.get("state", "queued")
-    return {"id": rid, "module": a.get("module"), "verb": a.get("verb"), "title": (v or {}).get("title") or a.get("title") or a.get("verb"), "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": (v or {}).get("seconds"), "headline": (v or {}).get("headline", "")}
+    alive = held(root)  # before the files: a run that finishes in between must not look stopped
+    a, v = _obj(os.path.join(root, "app.json")), _view_head(root)
+    status, error = (v or a).get("status" if v else "state"), None if v else a.get("error")
+    if not v and not alive and (status in LIVE or not status):
+        status = FINISHED.get(_obj(os.path.join(root, "out", "run.json")).get("status"))
+        if not status:
+            status, error = ("cancelled", STOPPED) if a else ("error", "This run's file can't be read.")
+    v = v or {}
+    return {"id": rid, "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error}
 
 
 def listing(limit=200):
-    ids = sorted((d for d in os.listdir(runs_dir()) if root_of(d)), reverse=True)[:limit]
-    return [info(i) for i in ids]
+    out = []
+    for d in sorted(os.listdir(runs_dir()), reverse=True):
+        i = info(d)
+        if i:
+            out.append(i)
+            if len(out) == limit:
+                break
+    return out
 
 
 def set_state(root, **kw):
     p = os.path.join(root, "app.json")
-    _write(p, {**_read(p, {}), **kw})
+    a = _obj(p)
+    if not a:
+        raise OSError("this run's app.json is gone or can't be read")  # never write a stub over it
+    _write(p, {**a, **kw})
+
+
+def needs_view(rid):
+    """True for a run that finished but whose drawing was never made (its maker was closed in between)"""
+    root = root_of(rid)
+    return bool(root) and not _view_head(root) and not _obj(os.path.join(root, "app.json")).get("view_error") and not held(root) and os.path.isfile(os.path.join(root, "out", "run.json"))
+
+
+def command(*args):
+    """-> (argv, env) that runs `phlasma ARGS` with this interpreter and this copy of phlasma"""
+    src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dict(os.environ)
+    if os.path.basename(src) not in ("site-packages", "dist-packages"):  # a checkout: the child must find it too
+        env["PYTHONPATH"] = os.pathsep.join(x for x in (src, env.get("PYTHONPATH")) if x)
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args], env
+    return [sys.executable, "-P", "-m", "phlasma", *args], env  # -P: never import from the folder we happen to be in
 
 
 class Pool:
@@ -87,18 +211,24 @@ class Pool:
     def __init__(self, workers=None):
         self.n = workers or max(1, min(4, (os.cpu_count() or 2) // 2))
         self.lock, self.wake = threading.Lock(), threading.Event()
-        self.queue, self.live, self.spare, self.stopped = [], {}, None, False
+        self.queue, self.live, self.spare, self.spare_born, self.stopped = [], {}, None, 0.0, False
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
     def _spawn(self):
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep)}
-        cmd = [sys.executable, "app-worker"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "phlasma.app.worker"]
-        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, env=env)
+        cmd, env = command("app-worker")
+        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=env, start_new_session=True)
 
     def submit(self, rid):
+        root = root_of(rid)
+        if not root:
+            return
         with self.lock:
-            self.queue.append(rid)
+            if rid in self.live or rid in self.queue:
+                return
+            if not self.stopped:
+                hold(root)
+                self.queue.append(rid)
         self.wake.set()
 
     def cancel(self, rid):
@@ -106,11 +236,41 @@ class Pool:
             if rid in self.queue:
                 self.queue.remove(rid)
             elif rid in self.live:
-                self.live[rid].kill()
+                kill(self.live.pop(rid))
             else:
                 return False
-        set_state(root_of(rid), state="cancelled")
+            self._end(rid, state="cancelled", error=None)
+        self.wake.set()
         return True
+
+    def _end(self, rid, **state):
+        """this pool is finished with a run; a full disk or a removed folder must not stop the others"""
+        root = os.path.join(runs_dir(), rid)
+        try:
+            if _obj(os.path.join(root, "app.json")).get("state") in LIVE:
+                set_state(root, **state)
+        except OSError:
+            pass  # not held any more, so it reads as stopped
+        release(root)
+
+    def _start(self, rid):
+        root = os.path.join(runs_dir(), rid)
+        for _ in range(2):  # the warm worker may have died; a fresh one may not
+            p, self.spare = self.spare if self.spare and self.spare.poll() is None else None, None
+            if p:
+                self.spare_born = 0.0  # it did its job: the next one can come at once
+            try:
+                p = p or self._spawn()
+                set_state(root, state="running", started=time.time())
+                p.stdin.write(root + "\n")
+                p.stdin.flush()  # and stays open: the worker stops when this process is gone
+                self.live[rid] = p
+                return
+            except OSError as e:
+                why = str(e)
+                if p:
+                    kill(p)
+        self._end(rid, state="error", error=f"The run could not start: {why}")
 
     def _loop(self):
         while not self.stopped:
@@ -118,30 +278,26 @@ class Pool:
                 for rid, p in list(self.live.items()):
                     if p.poll() is not None:
                         del self.live[rid]
-                        root = root_of(rid)
-                        a = _read(os.path.join(root, "app.json"), {}) if root else {}
-                        if a.get("state") in LIVE:
-                            set_state(root, state="error", error="The worker stopped before it finished.")
+                        kill(p)  # anything it left running
+                        self._end(rid, state="error", error="The worker stopped before it finished.")
                 while self.queue and len(self.live) < self.n:
-                    rid = self.queue.pop(0)
-                    p = self.spare if self.spare and self.spare.poll() is None else self._spawn()
-                    self.spare = None
+                    self._start(self.queue.pop(0))
+                if (self.spare is None or self.spare.poll() is not None) and time.time() - self.spare_born > 2:  # not in a tight loop if workers die at birth
+                    self.spare_born = time.time()
                     try:
-                        set_state(root_of(rid), state="running", started=time.time())
-                        p.stdin.write(root_of(rid) + "\n")
-                        p.stdin.close()
-                        self.live[rid] = p
+                        self.spare = self._spawn()
                     except OSError:
-                        self.queue.insert(0, rid)
-                if self.spare is None or self.spare.poll() is not None:
-                    self.spare = self._spawn()
+                        self.spare = None
             self.wake.wait(0.1 if self.live else 1.0)
             self.wake.clear()
 
     def close(self):
         self.stopped = True
         self.wake.set()
-        self.thread.join(2)
-        for p in [*self.live.values(), *([self.spare] if self.spare else [])]:
-            p.kill()
-            p.wait()
+        self.thread.join(5)
+        with self.lock:
+            for p in [*self.live.values(), *([self.spare] if self.spare else [])]:
+                kill(p)
+            for rid in [*self.live, *self.queue]:
+                self._end(rid, state="cancelled", error=STOPPED)
+            self.live, self.queue, self.spare = {}, [], None
