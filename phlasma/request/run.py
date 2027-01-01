@@ -42,11 +42,11 @@ CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
 
 
 class Refused(Exception):
-    """the request was not accepted: missing, unsupported, contradictory, or no family for it. reader: whose answer a retry could mend ("spec", "facts"), or "final" when none could"""
+    """the request was not accepted: missing, unsupported, contradictory, or no family for it. feedback, facts: sentences for the two readers' next tries; none when there is nothing to read again"""
 
-    def __init__(self, why, reader=None):
+    def __init__(self, why, feedback=None, facts=None):
         super().__init__(why)
-        self.reader = reader
+        self.feedback, self.facts = list(feedback or []), list(facts or [])
 
 
 # ------------------------------------------------------------------------------------------------------------- stages
@@ -58,7 +58,16 @@ def default_stages():
     def parse(text):
         from .parse import parse as f
         return f(text)
-    return {"parse": parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+    def read(answer, text, facts):
+        from .llm_spec import accept
+        return accept(answer, text, facts)
+    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+
+
+def measure_facts(result, facts, spec, cand, params, level):
+    """the second reading's facts measured on the judge's own solid (at the final level the one from the re-opened STEP file)"""
+    from .judge import fact_rows
+    return fact_rows(result["solid"], facts, spec, cand, params, result=result)
 
 
 def mass_of(spec, cand, params):
@@ -77,7 +86,7 @@ def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
         r = fn(spec, cand, params, level=level)
         rows = r["rows"]
         if facts is not None and r.get("mass_g") is not None:
-            extra = facts_fn(r, facts, spec, cand, level)
+            extra = facts_fn(r, facts, spec, cand, params, level)
             if not extra and facts.get("facts"):
                 raise RuntimeError("the facts of the second reading were not checked")
             rows = rows + [{**w, "source": "fact"} for w in extra]
@@ -820,31 +829,28 @@ def requirements(spec):
 MAX_TRIES = 3            # CONTRACT.md section 6: a first answer and at most two retries
 
 
-def read_facts(facts, text, stages):
-    """the second reading, checked for form; raises Refused when it says the request contradicts itself, is vague, or is not one part"""
-    if not isinstance(facts, dict):
-        raise Refused("the facts reading is not a JSON object")
-    try:
-        facts = stages["validate_facts"](facts, text)
-    except BadJob as e:
-        raise Refused(f"the facts reading is not valid: {e}", reader="facts") from None
-    if facts.get("not_one_part"):
-        raise Refused(f"not one part: {facts['not_one_part']}", reader="final")
-    for k, say in (("contradictions", "the request contradicts itself"), ("vague", "the request is too vague")):
-        if facts.get(k):
-            raise Refused(f"{say}: " + "; ".join(x if isinstance(x, str) else str(x.get("why") or x.get("question") or x.get("quote") or x) for x in facts[k]), reader="final")
-    return facts
+def read_outside(job, stages):
+    """a spec, and usually a facts reading, from outside readers -> (spec, facts). Form, grounding, the words of the request and the two readings against each other are llm_spec.accept's work;
+    Refused carries its sentences for the next try, or none when a reading itself says that no such part can be made"""
+    text = str(job.get("text") or "")
+    if not text.strip():
+        raise Refused("a facts reading needs the text it was read from")
+    r = stages["read"](job["spec"], text, job.get("facts"))
+    if r.get("refused"):
+        raise Refused(str(r["refused"]), feedback=r.get("feedback"), facts=r.get("feedback_facts"))
+    facts = r["job"].get("facts")
+    if job.get("facts") is not None and facts is None:
+        raise Refused("the facts reading was given and did not come through its check")
+    return r["job"]["spec"], facts
 
 
 def read_request(job, stages):
-    """-> ("make", spec, parse result) or ("route", None, parse result); raises Refused with the reason"""
+    """-> ("make", spec, parse result, facts) or ("route", None, parse result, None); raises Refused with the reason"""
     res = None
+    if job.get("spec") is not None and (job.get("text") or job.get("facts") is not None):
+        return ("make", *(lambda sf: (sf[0], None, sf[1]))(read_outside(job, stages)))
     if job.get("spec") is not None:
-        spec = copy.deepcopy(job["spec"])
-        if not isinstance(spec, dict):
-            raise Refused("the spec reading is not a JSON object", reader="spec")
-        if job.get("text"):                                       # the request itself, never the reader's copy of it
-            spec["text"] = job["text"]
+        spec = copy.deepcopy(job["spec"])                         # a spec with no request behind it: the spec is the request
     elif str(job.get("text") or "").strip():
         res = stages["parse"](job["text"])
         if res.get("refused"):
@@ -852,28 +858,28 @@ def read_request(job, stages):
         if res.get("missing"):
             raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) if isinstance(m, dict) else str(m) for m in res["missing"]))
         if res.get("verb") != "make":
-            return "route", None, res
+            return "route", None, res, None
         spec = res["job"]["spec"]
     else:
         raise BadJob("make: needs 'text' (the request in plain English) or 'spec' (see phlasma/request/CONTRACT.md)")
     try:
         spec = stages["validate"](spec)
     except BadJob as e:
-        raise Refused(f"the request does not make a valid spec: {e}", reader="spec") from None
+        raise Refused(f"the request does not make a valid spec: {e}") from None
     if spec.get("unsupported"):
-        raise Refused("cannot do: " + "; ".join(map(str, spec["unsupported"])), reader="final")
+        raise Refused("cannot do: " + "; ".join(map(str, spec["unsupported"])))
     if spec.get("missing"):
-        raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) for m in spec["missing"]), reader="final")
+        raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) for m in spec["missing"]))
     if spec.get("text"):
         try:
             g = stages["ground"](spec, spec["text"]) or {}
         except BadJob as e:
-            raise Refused(f"a number does not trace back to the request: {e}", reader="spec") from None
+            raise Refused(f"a number does not trace back to the request: {e}") from None
         if isinstance(g, dict) and g.get("ungrounded"):
-            raise Refused(f"these numbers in the spec are not in the request and not listed as assumed: {g['ungrounded']}", reader="spec")
+            raise Refused(f"these numbers in the spec are not in the request and not listed as assumed: {g['ungrounded']}")
         if isinstance(g, dict) and g.get("unused_numbers"):
-            raise Refused(f"the request has numbers nothing uses: {', '.join(map(str, g['unused_numbers']))}. Say what they mean or leave them out", reader="spec")
-    return "make", spec, res
+            raise Refused(f"the request has numbers nothing uses: {', '.join(map(str, g['unused_numbers']))}. Say what they mean or leave them out")
+    return "make", spec, res, None
 
 
 # ------------------------------------------------------------------------------------------------------------- feedback for the reader
@@ -887,12 +893,7 @@ def feedback(doc, refused=None):
     """plain sentences for the spec reader's next try, and apart from them those for the facts reader, who must never see the spec: -> (for spec, for facts)"""
     spec, facts = [], []
     if refused is not None:
-        who = getattr(refused, "reader", None)
-        if who == "facts":
-            facts.append(_sentence(refused))
-        elif who != "final":                                      # "final": the reading itself says no part should be made, and there is nothing to read again
-            spec.append(_sentence(refused))
-        return spec, facts
+        return getattr(refused, "feedback", []), getattr(refused, "facts", [])
     d = doc.get("diagnosis") or {}
     cands = doc.get("candidates") or []
     for c in cands:
@@ -927,16 +928,15 @@ def make(job, out, log, **opts):
         stages = {**(default_stages() if not opts.get("stages") or len(opts["stages"]) < 6 else {}), **(opts.get("stages") or {})}
         doc["tries"] = int(job.get("try") or 1)
         if doc["tries"] > MAX_TRIES:
-            raise Refused(f"try {doc['tries']} of at most {MAX_TRIES}", reader="final")
-        facts = None
-        if job.get("facts") is not None:
-            facts = doc["facts"] = read_facts(job["facts"], job.get("text") or "", stages)
-        kind, spec, res = read_request(job, stages)
+            raise Refused(f"try {doc['tries']} of at most {MAX_TRIES}")
+        if job.get("facts") is not None and job.get("spec") is None:
+            raise Refused("a facts reading needs a spec reading beside it")
+        kind, spec, res, facts = read_request(job, stages)
+        if facts is not None:
+            doc["facts"] = facts
         doc["parse"] = res
         if kind == "route":
             doc["assumed"] = res.get("assumed") or []
-            if facts is not None:
-                raise Refused(f"the request was routed to {res['verb']!r}, whose part cannot be held against a facts reading yet; give a spec")
             doc.update(run_generator(res, out, log, opts))
         else:
             judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"), facts=facts, facts_fn=stages.get("facts"))
@@ -977,11 +977,12 @@ def _make(spec, doc, out, log, stages, judge, opts):
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     bad = contradictions(spec)
     if bad:
-        raise Refused("the request contradicts itself: " + "; ".join(bad))
+        raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
     cands = stages["candidates"](spec)
     log("candidates", ids=[c["id"] for c in cands])
     if not cands:
-        raise Refused(f"no part family here can do this: {stages['why_none'](spec)}")
+        why = stages["why_none"](spec)
+        raise Refused(f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
     cands, out_of_shape, what = named_shape(spec, cands)
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)

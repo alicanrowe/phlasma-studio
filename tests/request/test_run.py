@@ -215,9 +215,17 @@ def test_a_named_shape_is_kept_even_when_another_family_is_lighter(tmp_path, nof
 FACTS = {"schema": "phlasma.facts/1", "facts": [{"fact": "thickness", "mm_min": 9, "mm_max": 30, "quote": "at least 9 mm thick"}], "contradictions": [], "vague": [], "not_one_part": None}
 
 
-def fact_rows(result, facts, spec, cand, level):
+def fact_rows(result, facts, spec, cand, params, level):
     t = result["t"]
     return [{"name": "fact: thickness", "value": t, "limit": 9.0, "op": ">=", "unit": "mm", "ok": t >= 9, "margin": t / 9, "required": 1.0, "plain": "thickness", "quote": "at least 9 mm thick"}]
+
+
+def read(answer, text, facts):
+    """stands in for llm_spec.accept"""
+    if not isinstance(answer, dict):
+        return {"refused": "not one JSON object", "feedback": ["not one JSON object"], "feedback_facts": []}
+    own = facts and (facts["not_one_part"] or facts["contradictions"] or facts["vague"])
+    return {"refused": str(own), "feedback": [], "feedback_facts": []} if own else {"refused": None, "job": {"spec": answer, **({"facts": facts} if facts else {})}}
 
 
 def judge_t(spec, cand, params, level="coarse"):
@@ -225,7 +233,7 @@ def judge_t(spec, cand, params, level="coarse"):
 
 
 def two(tmp, facts=FACTS, s=None, **st):
-    return go(tmp, job={"text": "a plate", "spec": s or spec(), "facts": copy.deepcopy(facts), **st.pop("job", {})}, j=judge_t, validate_facts=lambda f, t: f, facts=fact_rows, **st)
+    return go(tmp, job={"text": "a plate", "spec": s or spec(), "facts": copy.deepcopy(facts), **st.pop("job", {})}, j=judge_t, read=read, facts=fact_rows, **st)
 
 
 def test_facts_are_rows_the_search_has_to_meet(tmp_path, nofiles):
@@ -241,7 +249,7 @@ def test_a_disagreement_between_the_readings_fails_and_names_both(tmp_path, nofi
 
 
 def test_facts_that_nothing_checked_are_not_a_pass(tmp_path, nofiles):
-    d = go(tmp_path, job={"text": "a plate", "spec": spec(), "facts": FACTS}, j=judge_t, validate_facts=lambda f, t: f, facts=lambda *a: [])
+    d = go(tmp_path, job={"text": "a plate", "spec": spec(), "facts": FACTS}, j=judge_t, read=read, facts=lambda *a: [])
     assert d["status"] == "failed" and "not checked" in d["reason"]
 
 
@@ -252,7 +260,7 @@ def test_a_reading_that_says_no_part_refuses_without_a_retry(tmp_path, key, val)
 
 
 def test_a_bad_answer_gets_feedback_and_a_fourth_try_is_refused(tmp_path):
-    assert go(tmp_path / "a", job={"text": "a plate", "spec": "sorry, I cannot"})["feedback"]
+    assert go(tmp_path / "a", job={"text": "a plate", "spec": "sorry, I cannot"}, read=read)["feedback"]
     d = two(tmp_path / "b", job={"try": 4})
     assert d["status"] == "refused" and "at most 3" in d["reason"] and not d["feedback"]
 
@@ -291,7 +299,7 @@ def test_runner_reads_answers_and_writes_the_retry(tmp_path):
     (src / "request").mkdir(parents=True)
     (src / "__init__.py").write_text("")
     (src / "request" / "__init__.py").write_text("")
-    (src / "request" / "llm_spec.py").write_text("prompt_spec = lambda t: 'SPEC PROMPT ' + t\nprompt_facts = lambda t: 'FACTS PROMPT ' + t\n")
+    (src / "request" / "llm_spec.py").write_text("prompt_spec = lambda t: 'SPEC PROMPT ' + t\nprompt_facts = lambda t: 'FACTS PROMPT ' + t\nprompt_retry = lambda t, a, f, k: prompt_spec(t) + a + str(f) + k\n")
     (src / "__main__.py").write_text("import json, sys\nj = json.load(open(sys.argv[-1]))\njson.dump({'status': 'refused', 'reason': 'x', 'seen': j, 'feedback': ['too thin'], 'feedback_facts': []}, open(sys.argv[2] + '/make.json', 'w'))\n")
     req, reads, out = tmp_path / "r.json", tmp_path / "reads", tmp_path / "out"
     req.write_text(json.dumps([{"id": "a1", "text": "a thing", "expect": "refuse", "facts": []}]))
@@ -308,7 +316,7 @@ def test_runner_reads_answers_and_writes_the_retry(tmp_path):
     job = json.loads((out / "a1" / "job.json").read_text())
     assert job == {"text": "a thing", "spec": {"name": "p"}, "facts": {"facts": []}, "try": 1}
     retry = (reads / "a1" / "retry_spec.md").read_text()
-    assert "SPEC PROMPT a thing" in retry and "- too thin" in retry and "spec.2.json" in retry and not (reads / "a1" / "retry_facts.md").exists()
+    assert "SPEC PROMPT a thing" in retry and "too thin" in retry and "Here it is" in retry and not (reads / "a1" / "retry_facts.md").exists()
     (reads / "a1" / "spec.2.json").write_text('{"name": "q"}')
     call("--reads", str(reads), "--out", str(out))
     assert json.loads((out / "a1" / "job.json").read_text())["try"] == 2 and (out / "a1.try1" / "make.json").exists()
