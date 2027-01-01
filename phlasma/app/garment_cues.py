@@ -12,6 +12,7 @@ WORD = {"chest_mm": r"chest|bust", "waist_mm": r"waist(?!band|coat)", "hip_mm": 
 COLOUR = {"black": "black", "oxblood|burgundy|dark red": "oxblood", "natural|tan|camel": "natural", "brown|chocolate": "brown", "navy|dark blue": "navy", "stone|beige|sand": "stone"}
 NEAREST = {"red|wine|maroon": ("oxblood", "oxblood, a dark red, is the nearest colour here"), "blue|indigo": ("navy", "navy is the nearest blue here")}
 LENGTHS = {"mini": 400, "knee[- ]length": 560, "midi": 720}
+KNOWN = r"\b(?:" + "|".join([*NOUN.values(), *WORD.values(), *COLOUR, *(k for k in NEAREST), *LENGTHS, "leather|suede|hide|twill|cotton|denim|canvas|wool|linen|fabric|cloth", r"(?:round|crew|v)[- ]?neck\w*", "round", "white|cream|gr[ae]y|silver|green|olive|khaki|yellow|gold|orange|pink|purple"]) + r")\b"          # every word read below
 NUM = r"(\d+(?:[.,]\d+)?)\s*(mm|cm|centimet(?:er|re)s?|millimet(?:er|re)s?|in(?:ch(?:es)?)?\b|\")?"
 
 
@@ -81,5 +82,12 @@ def parse(text, verb=None):
         from ..garment.form import hip_for
         assumed.append({"key": "hip_mm", "value": round(hip_for(job.get("waist_mm", 760), "woman")), "why": "the hip EN 13402-3 pairs with this waist"})
     assumed += [{"key": k, "value": i["default"], "why": "not in the request; a common starting value"} for k, i in keys.items() if i["required"] and k not in job]
-    unread = [n[0].strip() for j, n in enumerate(nums) if j not in used]
-    return {"verb": verb, "module": "garment", "job": job, "assumed": assumed, "missing": [], "refused": None, "unread": unread}
+    unread, missing = [n[0].strip() for j, n in enumerate(nums) if j not in used], []
+    if not given:          # a size nobody can be: said, and never used
+        from .parse import _question
+        from .words import length_unit
+        for k in [k for k, v in job.items() if keys[k]["type"] == "number" and not keys[k]["min"] <= v <= keys[k]["max"]]:
+            missing.append({"key": k, "question": _question(keys[k], job.pop(k), length_unit(verb, text)), "min": keys[k]["min"], "max": keys[k]["max"]})
+        gone = {m["key"] for m in missing}
+        assumed = [a for a in assumed if a["key"] not in gone and not (a["key"] == "waist_mm" and "chest_mm" in gone) and not (a["key"] == "hip_mm" and "waist_mm" in gone)]
+    return {"verb": verb, "module": "garment", "job": job, "assumed": assumed, "missing": missing, "refused": None, "unread": unread}

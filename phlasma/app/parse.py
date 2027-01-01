@@ -249,7 +249,12 @@ def _say(v, unit):
     return f"{v:,.6g}".replace(",", "") + (f" {unit}" if unit and unit not in (": 1", "x") else (" to 1" if unit == ": 1" else ""))
 
 
-def _question(inp, got=None):
+def _question(inp, got=None, unit=None):
+    """`unit`: the unit a garment's sizes are said in (words.length_unit)"""
+    if unit and inp["unit"] == "mm" and inp["type"] == "number":
+        from .words import MM_IN
+        f = MM_IN[unit]
+        inp, got = {**inp, "unit": unit, "min": round(inp["min"] / f, 1), "max": round(inp["max"] / f, 1)}, round(got / f, 2)
     if inp["type"] == "choice":
         return f"{inp['label']}: I don't have {got}. Should it be " + " or ".join(c["label"] for c in inp["choices"]) + "?"
     return f"{inp['label']} can be {_say(inp['min'], '')} to {_say(inp['max'], inp['unit'])}, and the text says {_say(got, inp['unit'])}. What should it be?"
@@ -365,14 +370,19 @@ def adapter(text):
 
 
 # ---------------------------------------------------------------- a change to a part that is already open
-GROW = r"more|longer|wider|deeper|taller|higher|larger|bigger|faster|stronger|harder|heavier|thicker|further|greater"
+GROW = r"more|longer|wider|deeper|taller|higher|larger|bigger|faster|stronger|sturdier|tougher|harder|heavier|thicker|further|greater"
 SHRINK = r"less|shorter|narrower|shallower|lower|smaller|slower|weaker|softer|lighter|thinner|closer|fewer"
 SAID = {  # a word of comparison -> the input it is about, when no other word says
-    "clamp": {"wider|narrower|larger|bigger|smaller|taller|higher": "opening_mm", "deeper|shallower|longer|shorter|further": "throat_mm", "stronger|weaker|harder|softer": "force_n"},
-    "stage": {"faster|slower": "max_speed_mm_s", "heavier|lighter": "payload_kg"}, "spring": {"stronger|weaker|harder|softer": "force_n", "wider|narrower": "max_od_mm"}, "shaft_bearing": {"longer|shorter|further|closer": "span_mm", "faster|slower": "rpm"},
-    "screw_jack": {"longer|shorter|higher|taller|further": "stroke_mm", "faster|slower": "speed_mm_s", "heavier|stronger|lighter": "load_n"}, "spur_gear": {"faster|slower": "pinion_rpm", "stronger|weaker": "torque_nm"},
-    "pressure_vessel": {"longer|shorter": "length_mm", "wider|narrower|larger|bigger|smaller": "inner_diameter_mm", "higher|lower": "pressure_mpa"}, "shaft_key": {"stronger|weaker": "torque_nm", "longer|shorter": "hub_length_mm"},
+    "clamp": {"wider|narrower|larger|bigger|smaller|taller|higher": "opening_mm", "deeper|shallower|longer|shorter|further": "throat_mm", "strong|stronger|sturdier|tougher|weaker|lighter": "n_frame", "harder|softer": "force_n"},
+    "stage": {"faster|slower": "max_speed_mm_s", "heavier|lighter": "payload_kg", "strong|stronger|weaker": "required_margin"}, "spring": {"stronger|weaker|harder|softer": "force_n", "wider|narrower": "max_od_mm"}, "shaft_bearing": {"longer|shorter|further|closer": "span_mm", "faster|slower": "rpm"},
+    "screw_jack": {"longer|shorter|higher|taller|further": "stroke_mm", "faster|slower": "speed_mm_s", "heavier|lighter": "load_n", "strong|stronger|sturdier|tougher|weaker": "strength_factor"}, "spur_gear": {"faster|slower": "pinion_rpm", "strong|stronger|sturdier|tougher|weaker|lighter": "design_factor"},
+    "pressure_vessel": {"longer|shorter": "length_mm", "wider|narrower|larger|bigger|smaller": "inner_diameter_mm", "higher|lower": "pressure_mpa", "strong|stronger|sturdier|tougher|weaker|lighter": "yield_factor"}, "shaft_key": {"strong|stronger|sturdier|tougher|weaker|lighter": "safety_factor", "longer|shorter": "hub_length_mm"},
     "vest": {"longer|shorter": "length_mm", "deeper|shallower": "neck_drop_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}, "skirt": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}}
+HOW = {"a (?:little )?bit|a little|slightly|somewhat|a touch|a tad": 0, "much|far|a lot|way|a great deal|considerably": 2}          # how much, when no number says
+BY = ((1.1, 1.25, 1.5), (1.25, 1.5, 2.0))          # a size or a load; a safety margin
+PLAIN = set("""a an the it its it's this that these those to of in by for with and or but then also make made making be is are was should can could would will you please i i'd i'll we want need like me my our us have has give gives set change let get put use using go up down out so if at from on off as into than now just same only instead rather
+    about around maybe perhaps bit little much lot far way slightly somewhat very too touch tad great deal considerably part piece thing one some all any new value number size sizes there here when while which what ok okay yes no not do does don't keep leave stay still again next try bring take turn turned add build built design called each both per
+    increase raise extend lengthen widen deepen open reduce lower decrease shorten cut drop more less hold held holding let's made from material version another different""".split())
 TIMES = {"double": 2.0, "twice": 2.0, "triple": 3.0, "halve": 0.5, "half": 0.5}
 PARTS = {"clamp": {"a_mm": r"frame(?: width)?|spine|arms?", "t_mm": r"plate(?: thickness)?"}}          # sizes the generator picks, which a person may hold
 
@@ -432,7 +442,7 @@ def edit(text, verb, job):
     def compared(near):
         return next((k for rx, k in SAID.get(verb, {}).items() if re.search(rf"\b(?:{rx})\b", near)), None)
     for m in list(re.finditer(r"\b(double|twice|triple|halve|half)\b|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(" + GROW + "|" + SHRINK + r"|looser|tighter)", t)):
-        k = compared(m[0]) or key_near(m.start(), m.end()) or compared(t[m.end():m.end() + 20])
+        k = compared(m[0]) or (compared(re.match(r"(?:\s+\w+){0,2}", t[m.end():])[0]) if m[1] else None) or key_near(m.start(), m.end()) or compared(t[m.end():m.end() + 20])
         if k and isinstance(now.get(k), (int, float)):
             f = TIMES[m[1]] if m[1] else 1 + float(m[2]) / 100 * (-1 if re.fullmatch(SHRINK + "|tighter", m[3]) else 1)
             put[k] = now[k] * f
@@ -458,7 +468,10 @@ def edit(text, verb, job):
             if after or by:
                 sign = -1 if (re.fullmatch(SHRINK, after[1]) if after else by[1] in ("reduce", "lower", "decrease", "shorten", "cut", "drop")) else 1
                 near = key_near(q["at"], q["end"], {q["kind"]} if q["kind"] != "bare" else None) if not after or re.fullmatch("more|less|fewer|greater|higher|lower|larger|smaller", after[1]) else None
-                k = near or (compared(after[1]) if after else None) or next((k for k, i in spec.items() if q["kind"] in READS.get(i["unit"], {})), None)
+                k = near or (compared(after[1]) if after else None)
+                if k and q["kind"] != "bare" and q["kind"] not in READS.get(spec[k]["unit"], {}):          # "stronger by 500 N": a force, whatever "stronger" usually moves
+                    k = None
+                k = k or next((k for k, i in spec.items() if q["kind"] in READS.get(i["unit"], {})), None)
                 if k and (q["kind"] in READS.get(spec[k]["unit"], {}) or q["kind"] == "bare"):
                     steps.append((k, sign * q["v"] * READS[spec[k]["unit"]].get(q["kind"], (1, None))[0]))
                     qs.remove(q)
@@ -473,22 +486,180 @@ def edit(text, verb, job):
         unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
         chosen, missing = _choose(t, verb)
         put.update(chosen)
+    left = t if CATALOG[verb]["module"] == "garment" else re.sub(r"(?<![\w.])-?\d[\d./]*\s*(?:" + "|".join({f"(?:{rx.pattern})" for rx, _, _ in UNITS}) + ")?", lambda m: " ; " if m[0].strip() else m[0], t)
+    used = set(put)
+    left, sized = _bare(left, verb, spec, now, used, key_near, compared, re.search(r"\d", t))
+    for k, (v, why) in sized.items():
+        put[k], notes[k] = v, why
+    unread += _leftover(left, verb, spec)
+    unit = words.length_unit(verb, text) if CATALOG[verb]["module"] == "garment" else None
     for k in list(put):
         i, v = spec.get(k), put[k]
         if i and i["type"] == "number":
             v = round(v, 4)
             if not i["min"] <= v <= i["max"]:
-                missing.append({"key": k, "question": _question(i, round(v, 4))})
+                missing.append({"key": k, "question": _question(i, round(v, 4), unit), "min": i["min"], "max": i["max"]})
                 del put[k]
             else:
                 put[k] = int(v) if v == int(v) else v
     new = {k: v for k, v in {**job, **put}.items() if v is not None}
-    unit = words.length_unit(verb, text) if CATALOG[verb]["module"] == "garment" else None
     diff = words.changes(verb, job, new, unit)
     same = [words.low(spec[k]["label"]) for k in put if k in spec and now[k] == put[k]]
     said = (words.label(diff) + "." if len(diff) < 3 else words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
     why = None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
-    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "refused": why}
+    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": _unread_say(unread), "refused": why}
+
+
+def _bare(left, verb, spec, now, used, key_near, compared, numbers):
+    """"a bit stronger", "much longer", "a wider opening": a comparison without a number moves its input by a stated amount; -> (the text that is left, {key: (value, why)})"""
+    out = {}
+    for m in list(re.finditer(rf"\b(?:({'|'.join(HOW)})\s+)?({GROW}|{SHRINK}|looser|roomier|tighter|slimmer)\b", left)):
+        word, here = m[2], re.split(r"[,;.]|\band\b|\bbut\b", left[m.end():])[0][:30]
+        vague = re.fullmatch("more|less|fewer|greater|higher|lower|larger|smaller|bigger", word)
+        near = key_near(m.start(), m.end()) if vague or re.match(r"\s+[a-z]", here) else None
+        k = (near or compared(word)) if vague else (compared(word) or near)
+        blank = left[:m.start()] + " " * (m.end() - m.start()) + left[m.end():]
+        if re.search(r";\s*$", left[:m.start()]):          # right after a number that has been read: "stronger by 500 N"
+            left = blank
+            continue
+        if not k or not isinstance(now.get(k), (int, float)) or spec[k]["type"] != "number":
+            continue
+        if k in used:          # its number has been read already ("20 mm deeper")
+            left = blank
+            continue
+        i, was, margin = spec[k], now[k], spec[k]["unit"] == "x"
+        f = BY[margin][next((n for rx, n in HOW.items() if m[1] and re.fullmatch(rx, m[1])), 1)]
+        down = bool(re.fullmatch(SHRINK + "|tighter|slimmer", word))
+        floor = max(i["min"], min(was, 1.2)) if margin and down else i["min"]
+        step = 0.5 if margin else i["step"]
+        to = min(i["max"], max(floor, round(was * (1 / f if down else f) / step) * step))
+        to = round(to, 4)
+        if to == was:
+            continue
+        left = blank
+        used.add(k)
+        out[k] = to, "no number in the text, so this is a guess to start from"
+    return left, out
+
+
+def _leftover(left, verb, spec):
+    """the words of a change that nothing here read, joined where they stood together: ["nicer", "in red"] says more than silence"""
+    from .garment_cues import KNOWN
+    garment = CATALOG[verb]["module"] == "garment"
+    known = [rx.pattern for rows in CUE_RX.get(verb, {}).values() for rx, _, _ in rows] + ([KNOWN] if garment else [rx for rx, _ in MATERIALS] + [NO_MATERIAL] * ("material" in " ".join(spec)))
+    known += [rx for (v, _), rows in CHOICES.items() if v == verb for rx, _ in rows] + [r"\b(?:" + "|".join(re.escape(n) for n in CATALOG[verb]["noun"]) + r")s?\b"] + [rf"\b(?:{n})\b" for n in PARTS.get(verb, {}).values()]
+    for rx in known:
+        left = re.sub(rx, lambda m: " " * len(m[0]), left)
+    left = re.sub(r"\b(?:double|twice|triple|halve|half|times|percent|wide|thick|deep|long|tall|high|strong|amount)\b", lambda m: " " * len(m[0]), left)
+    out = []
+    for run in re.findall(r"[a-z][a-z'-]*(?: [a-z][a-z'-]*)*", left):
+        w = run.split(" ")
+        while w and (w[0] in PLAIN or len(w[0]) == 1):
+            w.pop(0)
+        while w and (w[-1] in PLAIN or len(w[-1]) == 1):
+            w.pop()
+        if w:
+            out.append(" ".join(w))
+    return out
+
+
+def _unread_say(unread):
+    """what was not understood, said out loud; "" when everything was"""
+    from .words import joined
+    return f"I didn't understand {joined([f'\u201c{u}\u201d' for u in unread])}, so {'that changed' if len(unread) == 1 else 'those changed'} nothing." if unread else ""
+
+
+# ---------------------------------------------------------------- one field
+_OPS = re.compile(r"\s*([-+*/()])")
+
+
+def value(verb, key, text, unit=None):
+    """what someone typed into one value: a number, a sum, and any unit that fits: "4 in", "80 + 15", "3/4 in", "2 * 40", "2 kN" -> {"value" (in the input's own unit), "error"}.
+    `unit`: the length unit a bare number is in, when that is not millimetres (garments)."""
+    i = next((i for i in CATALOG[verb]["inputs"] if i["key"] == key and i["type"] == "number"), None)
+    if not i:
+        return {"value": None, "error": "That isn't a number here."}
+    from .words import MM_IN, low
+    reads, t, base = READS.get(i["unit"], {}), _clean(text).strip(), MM_IN.get(unit, 1.0) if i["unit"] == "mm" else 1.0
+    bad = {"value": None, "error": f"I can't read that as {'an' if re.match('[aeiou]', low(i['label'])) else 'a'} {low(i['label'])}. Try {_say(i['default'] / base, unit if i['unit'] == 'mm' and unit else i['unit'])}."}
+    toks, at, kinds = [], 0, []
+    while at < len(t):
+        m = NUM.match(t[at:]) if t[at].isdigit() or t[at] == "." else None
+        if m:
+            v = float(m["x"].replace(",", ".")) if m["x"] else int(m["whole"] or 0) + int(m["n"] or m["n2"]) / (int(m["d"] or m["d2"]) or math.nan)
+            v, at = v * (1000 if m["k"] else 1), at + m.end()
+            gap, mine = re.match(r"\s*", t[at:]).end(), False
+            for rx, kind, f in UNITS:
+                u = rx.match(t, at + gap)
+                if u:
+                    if kind not in reads:
+                        return bad
+                    v, at, mine = v * f * reads[kind][0], u.end(), True
+                    kinds.append(f * reads[kind][0])
+                    break
+            toks.append((v, mine))
+            continue
+        m = _OPS.match(t, at)
+        if m:
+            toks.append(m[1])
+            at = m.end()
+        elif t[at] == "x" and toks:
+            toks.append("*")
+            at += 1
+        elif t[at].isspace():
+            at += 1
+        elif i["unit"] == ": 1" and re.match(r"(?:to|:)\s*1$", t[at:]):
+            break
+        else:
+            return bad
+    each = kinds[-1] if kinds else base          # "3 + 1 in": a bare number beside a unit is in that unit
+
+    def fit(a, b):
+        return (a[0] if a[1] else a[0] * each), (b[0] if b[1] else b[0] * each)
+
+    def total(n):
+        a, n = product(n)
+        while n < len(toks) and toks[n] in ("+", "-"):
+            b, m2 = product(n + 1)
+            x, y = fit(a, b) if a[1] or b[1] else (a[0], b[0])
+            a, n = (x + y if toks[n] == "+" else x - y, a[1] or b[1]), m2
+        return a, n
+
+    def product(n):
+        a, n = atom(n)
+        while n < len(toks) and toks[n] in ("*", "/"):
+            b, m2 = atom(n + 1)
+            if a[1] and b[1] or (toks[n] == "/" and b[1]):
+                raise ValueError("two sizes multiplied")
+            a, n = (a[0] * b[0] if toks[n] == "*" else a[0] / b[0], a[1] or b[1]), m2
+        return a, n
+
+    def atom(n):
+        if toks[n] == "(":
+            a, n = total(n + 1)
+            if toks[n] != ")":
+                raise ValueError("a bracket is open")
+            return a, n + 1
+        if toks[n] == "-":
+            a, n = atom(n + 1)
+            return (-a[0], a[1]), n
+        if isinstance(toks[n], str):
+            raise ValueError("an operator without a number")
+        return toks[n], n + 1
+    try:
+        (v, mine), n = total(0)
+        if n != len(toks):
+            return bad
+    except (ValueError, IndexError, ZeroDivisionError, RecursionError):
+        return bad
+    v = round(v if mine else v * each, 4)
+    if not math.isfinite(v):
+        return bad
+    if not i["min"] <= v <= i["max"]:
+        if v == 0 and i.get("zero"):
+            return {"value": 0, "error": None}
+        return {"value": None, "error": _question(i, v, unit if i["unit"] == "mm" else None).split(", and the text")[0] + "."}
+    return {"value": int(v) if v == int(v) else v, "error": None}
 
 
 def _like(verb, now):

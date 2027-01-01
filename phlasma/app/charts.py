@@ -151,7 +151,55 @@ def stage(job, out, s):
     return res
 
 
+def jack_best(job):
+    """what the listed screws and motors manage, by the generator's own rules (cad/screw_jack.py): {screw, motor, rpm, need, have, ratio, load, speed} of the pair that comes
+    nearest, where `load` is the most they raise at this speed and `speed` the fastest they raise this load (0: not at any speed). None when no screw is strong enough."""
+    from ..cad import friction as FR, friction_data as FD, materials as MAT, screw_jack as J, vendor as V
+    mu_lo, mu_hi = FD.mu_range("steel", job.get("nut", "bronze"), job.get("lubrication", "oiled"))
+    m, K, nf, margin = MAT.MATERIALS[job.get("screw_material", "1018_cold_drawn")], J.K_END[job.get("end_condition", "pinned")], float(job.get("strength_factor", 3.0)), float(job.get("margin", 1.5))
+
+    def best(F, v):
+        got = None
+        for d, P in J.SCREWS:
+            g = J.geometry(d, P)
+            T = FR.power_screw_torque(F, P, g["d2"], mu_hi)
+            vm = math.hypot(4 * F / (math.pi * g["d3"] ** 2), math.sqrt(3) * 16000 * T / (math.pi * g["d3"] ** 3))
+            if m["sy"] / vm < nf or math.pi ** 2 * m["E"] * 1000 * math.pi * g["d3"] ** 4 / 64 / (K * float(job["stroke_mm"])) ** 2 / F < nf or math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P:
+                continue
+            for name, mt in V.PULLOUT.items():
+                if not mt.get("output_is_gearbox"):
+                    have = V.pullout_nm(name, v / P * 60, 0.7 * mt["rated_a"])
+                    if got is None or have / T > got["ratio"]:
+                        got = {"screw": f"Tr{d}x{P}", "motor": name, "rpm": v / P * 60, "need": T, "have": have, "ratio": have / T}
+        return got
+    F, v = float(job["load_n"]), float(job["speed_mm_s"])
+    b = best(F, v)
+    if not b:
+        return None
+
+    def most(top, step, ok):
+        return next((round(n * step, 4) for n in range(int(round(top / step)), 0, -1) if ok(n * step)), 0)
+
+    def enough(q):
+        return bool(q) and q["ratio"] >= margin
+    return {**b, "load": most(F, 10, lambda x: enough(best(x, v))), "speed": most(v, 0.1, lambda x: enough(best(F, x)))}
+
+
+def _jack_refused(job):
+    """the motor that comes nearest, and what lifting needs: why there is no such jack"""
+    from ..cad import vendor as V
+    b = jack_best(job)
+    if not b or b["ratio"] >= float(job.get("margin", 1.5)):
+        return []
+    m, marg = V.PULLOUT[b["motor"]], float(job.get("margin", 1.5))
+    xs = sorted({p[0] for p in m["points_rpm_ncm"]} | {round(b["rpm"], 3)})
+    return [chart("motor", "The strongest motor here, and what lifting needs", ("Motor speed", "rpm", xs), [(f"{b['motor']} can give", [V.pullout_nm(b["motor"], q, 0.7 * m["rated_a"]) for q in xs]), ("Lifting needs", [b["need"]] * len(xs))], ("Torque", "N m"),
+                  (f"Needed with the {marg:g}× margin", marg * b["need"], "above"), (b["rpm"], b["have"], f"At {b['rpm']:.0f} rpm: {b['ratio']:.2g}× what it needs"), f"From the maker's own chart, scaled to the {0.7 * m['rated_a']:.2f} A it runs at.")]
+
+
 def screw_jack(job, out, s):
+    if not s:
+        return _jack_refused(job)
     from ..cad import materials as MAT, screw_jack as J, vendor as V
     m = V.PULLOUT[s["motor"]]
     cur, need, rpm, marg = 0.7 * m["rated_a"], s["raising_torque_nm"], s["rpm"], float(job.get("margin", 1.5))
@@ -256,7 +304,7 @@ CHARTS = {"clamp": clamp, "stage": stage, "screw_jack": screw_jack, "spring": sp
 def build(verb, job, out):
     """the charts of a finished run (an empty list when there is nothing true to draw)"""
     s = _read(os.path.join(out, verb + ".json"), {})
-    if verb not in CHARTS or (not s and verb != "clamp"):
+    if verb not in CHARTS or (not s and verb not in ("clamp", "screw_jack")):
         return []
     try:
         return [c for c in CHARTS[verb]({k: v for k, v in job.items() if v is not None}, out, s) if c][:2]

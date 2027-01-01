@@ -270,6 +270,15 @@ def _gear(job, m, say):
     return f"Even the largest teeth here can't carry {say('torque_nm')} at a ratio of {say('ratio')} in this material with the margin asked for.", ["torque_nm", "ratio", "material", "design_factor"], None
 
 
+def _jack(job, m, say):
+    from .charts import jack_best
+    b, extra = jack_best(job), ""
+    if b:
+        least = f"{exact(b['load'])} N" if b["load"] else ""
+        extra = f" The strongest motor in the list, {b['motor']}, " + (f"raises {least} at that speed" if least else "raises nothing at that speed") + (f", or {say('load_n')} at up to {exact(b['speed'])} mm/s." if b["speed"] else ". Going slower doesn't help: that load is too much for it at any speed." if least else ".")
+    return f"No motor in the list can raise {say('load_n')} at {say('speed_mm_s')} with {say('margin')} the torque it takes.{extra}", ["load_n", "speed_mm_s", "lubrication"], "motor"
+
+
 REFUSE = {  # verb -> [(words in the engine's own message, (job, match, say) -> (reason, inputs that clash, chart))]
     "clamp": [(r"no M6-M12 screw", _clamp), (r"no frame with arm", _frame)],
     "stage": [(r"base plate sags more than (\S+) mm", _base), (r"drives the (\w)_?\w* axis", lambda j, m, say: (f"No motor and lead screw in the list can move {say('payload_kg')} along {m[1].upper()} at {say('max_speed_mm_s')} with {say('required_margin')} the torque to spare.", ["max_speed_mm_s", "payload_kg", "accel_mm_s2", "process_force_n"], None))],
@@ -277,7 +286,7 @@ REFUSE = {  # verb -> [(words in the engine's own message, (job, match, say) -> 
     "shaft_bearing": [(r"no listed bearing", lambda j, m, say: (f"None of the bearings here, 10 to 20 mm bore, lasts {say('required_life_h')} under {say('radial_load_n')} at {say('rpm')}.", ["required_life_h", "radial_load_n", "rpm"], None)),
                       (r"but no shaft the size", lambda j, m, say: (f"The bearings would last, but a shaft thin enough to fit them bends too much under {say('radial_load_n')} across {say('span_mm')}.", ["radial_load_n", "span_mm"], None))],
     "screw_jack": [(r"no listed screw", lambda j, m, say: (f"No screw in the list, 10 to 24 mm across, pushes {say('load_n')} over {say('stroke_mm')} without bowing, and stays put when the power is off.", ["load_n", "stroke_mm"], None)),
-                   (r"no listed motor", lambda j, m, say: (f"No motor in the list can raise {say('load_n')} at {say('speed_mm_s')} with enough torque to spare.", ["speed_mm_s", "load_n"], None))],
+                   (r"no listed motor", _jack)],
     "spur_gear": [(r"no module up to", _gear)],
     "pressure_vessel": [(r"no wall within", lambda j, m, say: (f"No sensible wall holds {say('pressure_mpa')} in a {say('inner_diameter_mm')} bore in this material.", ["pressure_mpa", "inner_diameter_mm", "material"], None)),
                         (r"no bolt count", lambda j, m, say: (f"Even 32 bolts can't hold the caps on at {say('pressure_mpa')} across a {say('inner_diameter_mm')} bore.", ["pressure_mpa", "inner_diameter_mm"], None))],

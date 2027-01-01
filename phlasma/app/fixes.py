@@ -6,6 +6,10 @@ sizes are also tried released, and materials and end types swapped. The best few
 those are "verified". One that was sized and passed its rows but was not run in full for lack of time is "buildable". A candidate that fails its
 full run is dropped.
 
+The list starts with the change that leaves most of the request as it was: letting go of a held size, then something that was never asked for (an assumed
+value, a material), then the smallest change to a number that was. A change to less than half or more than twice what was asked is not offered, because that is
+another part; the note says what it would have taken.
+
 Safety factors and margins are never offered: lowering one hides a problem, it does not cure it.
 One process per search, at most two searches at once, kept in <run>/fixes.json."""
 import json
@@ -18,7 +22,7 @@ import time
 from . import catalog, runs
 from .runs import _read, _write
 
-PROBE_S, TOTAL_S, VERIFY, SHOW = 75.0, 300.0, 3, 5      # time for the quick search, for everything, full runs at most, fixes kept
+PROBE_S, TOTAL_S, VERIFY, SHOW, FAR = 75.0, 300.0, 3, 5, 2.0      # time for the quick search, for everything, full runs at most, fixes kept, and how many times larger or smaller a number may get
 DOWN, UP, BOTH = (-1,), (1,), (1, -1)
 HELPS = {  # which way each input can cure a run. One way = easier all the way to the end of the range; BOTH = there may be a window, so walk outwards
     "clamp": {"hand_torque_nm": BOTH, "force_n": DOWN, "throat_mm": DOWN, "opening_mm": DOWN},
@@ -165,28 +169,40 @@ def merged(job, change):
     return {k: v for k, v in {**job, **change}.items() if v is not None}
 
 
-def candidates(verb, job, q):
-    """yield every single change that works: {text, set, change}; `change` is the relative size of it (0 when nothing that was asked for moves)"""
+def candidates(verb, job, q, stated=None):
+    """yield every single change that works: {text, set, change, far}; `change` is how much of the request it gives up (0 when nothing that was asked for moves),
+    `far` is true for a number that would have to more than double or halve. `q.none` collects the inputs that were tried and cure nothing."""
+    asked = set(job) if stated is None else set(stated)
+    q.none = []
     spec = {i["key"]: i for i in catalog.CATALOG[verb]["inputs"]}
     held = _held(job, spec)
     names = {k: HELD.get(k, _label(k)) for k in held}
     for k in held:
         if q.works(merged(job, {k: None})):
-            yield {"text": f"Let PHLASMA choose the {names[k].lower()} again (held at {job[k][0]:g} mm)", "set": {k: None}, "change": 0.0}
+            yield {"text": f"Let PHLASMA choose the {names[k].lower()} again (held at {job[k][0]:g} mm)", "set": {k: None}, "change": 0.0, "far": False}
     if len(held) > 1 and not any(q.works(merged(job, {k: None})) for k in held) and q.works(merged(job, dict.fromkeys(held))):
-        yield {"text": "Let PHLASMA choose the sizes you held: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0}
+        yield {"text": "Let PHLASMA choose the sizes you held: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0, "far": False}
     for k, i in spec.items():
         if i["type"] == "choice":
             now = job.get(k, i["default"])
             label = {c["value"]: c["label"] for c in i["choices"]}
+            n = 0
             for c in label:
                 if c != now and q.works(merged(job, {k: c})):
-                    yield {"text": f"{i['label']} from {label.get(now, now)} to {label[c]}", "set": {k: c}, "change": 0.0}
+                    n += 1
+                    yield {"text": f"{i['label']} from {label.get(now, now)} to {label[c]}", "set": {k: c}, "change": 0.3 if k in job and k in asked else 0.1, "far": False}
+            if not n:
+                q.none.append(k)
     numbers = [(k, spec[k]["label"], spec[k]["unit"], float(job[k]), spec[k]["min"], spec[k]["max"], spec[k]["step"], ways, lambda v: v) for k, ways in HELPS.get(verb, {}).items() if isinstance(job.get(k), (int, float))]
     numbers += [(k, names[k], "mm", float(job[k][0]), 0.5, 4 * float(job[k][0]), 0.5, BOTH, lambda v: [v, v]) for k in held]
     for k, label, unit, now, lo, hi, step, ways, wrap in numbers:
-        for v in smallest_move(lambda x: q.works(merged(job, {k: wrap(x)})), now, lo, hi, step, ways):  # noqa: B023 - used before the loop moves on
-            yield {"text": _text(label, unit, now, v), "set": {k: wrap(v)}, "change": round(abs(v - now) / abs(now), 4) if now else 1.0}
+        moves = smallest_move(lambda x: q.works(merged(job, {k: wrap(x)})), now, lo, hi, step, ways)  # noqa: B023 - used before the loop moves on
+        if not moves:
+            q.none.append(k)
+        for v in moves:
+            size = round(abs(v - now) / abs(now), 4) if now else 1.0
+            far = k not in held and bool(now) and not 1 / FAR <= v / now <= FAR
+            yield {"text": _text(label, unit, now, v), "set": {k: wrap(v)}, "change": size if k in asked and k not in held else round(size / 2, 4), "far": far}
 
 
 def _label(key):
@@ -203,7 +219,18 @@ def read(root):
     got = _read(_path(root)) or {"state": "none", "fixes": []}
     for f in got["fixes"]:
         f["key"] = next(iter(f["set"]), None)
+        f["says"] = "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
+    n, sure = len(got["fixes"]), all(f["result"] == "verified" for f in got["fixes"])
+    got["title"] = (("This fixes it" if sure else "This should fix it") if n == 1 else "Any one of these fixes it" if sure else "These should fix it") if n else "No small change fixes it" if got["state"] == "done" else "Looking for a change that fixes it"
     return got
+
+
+def _others(verb, none, job):
+    """the inputs that were tried and cure nothing on their own, as a sentence: what someone would otherwise try next"""
+    label = {i["key"]: i["label"].lower() for i in catalog.CATALOG[verb]["inputs"]}
+    names = [label[k] for k in none if k in label and k in {**job, **dict.fromkeys(i["key"] for i in catalog.CATALOG[verb]["inputs"] if i["type"] == "choice")}]
+    from .words import joined
+    return f"Changing only the {names[0]} doesn't help." if len(names) == 1 else f"Changing just one of these doesn't help: {joined(names)}." if names else ""
 
 
 def _full(app, root, fix):
@@ -229,11 +256,11 @@ def _full(app, root, fix):
 def search(root):
     """find the fixes of one failed or refused run, writing fixes.json as they come"""
     t0, app = time.time(), _read(os.path.join(root, "app.json"))
-    found, note, tried = [], "", 0
+    found, note, tried, far, other = [], "", 0, [], ""
 
     def save(state):
         found.sort(key=lambda f: (f["change"], f["text"]))
-        _write(_path(root), {"state": state, "fixes": found[:SHOW], "tried": tried, "note": note, "seconds": round(time.time() - t0, 1)})
+        _write(_path(root), {"state": state, "fixes": found[:SHOW], "tried": tried, "note": note, "others": other, "seconds": round(time.time() - t0, 1)})
     save("searching")
     if app["verb"] not in HELPS:
         note = "This kind of part has no search for fixes yet."
@@ -245,13 +272,19 @@ def search(root):
             if q.works(job):
                 note = "What failed here only shows in a full run, so there was no quick way to search for a fix."
             else:
-                for c in candidates(app["verb"], job, q):
+                for c in candidates(app["verb"], job, q, app.get("stated") or None):
+                    if c["far"]:
+                        far.append(c)
+                        continue
                     found.append({"text": c["text"], "set": c["set"], "result": "buildable", "run": None, "change": c["change"]})
                     tried = q.tried
                     save("searching")
         except TimeoutError:
             note = "The search ran out of time, so there may be other fixes."
         tried = q.tried
+        other = _others(app["verb"], getattr(q, "none", []), job)
+    far.sort(key=lambda f: f["change"])
+    found.sort(key=lambda f: (f["change"], f["text"]))
     del found[SHOW:]
     full, slowest = 0, 0.0
     for f in list(found):
@@ -269,7 +302,9 @@ def search(root):
         slowest = max(slowest, time.time() - t1)
         save("searching")
     if not found and not note:
-        note = f"No single change cures this. {tried} designs were tried, and safety factors were left alone."
+        note = f"No single change cures this. {tried} designs were tried, and safety margins were left alone."
+        if far:
+            note = f"It would take a big change: {' or '.join(c['text'][:1].lower() + c['text'][1:] for c in far[:2])}. That is another part, so it isn't offered here."
     save("done")
     return 0
 
