@@ -59,7 +59,51 @@ SHELL_PATCH = 3.0              # MY CHOICE: a thin curved patch smaller than 3 R
 CG_TOL, CG_MAXITER = 1e-11, 400
 
 
+CORNER_CAD = 25.0              # degrees. MY CHOICE: a fillet facet that spans 90 degrees still reads tangent to within 6 (120 degrees: 11), so more than this is a corner
+CORNER_FLAT = 75.0             # degrees. MY CHOICE: flat facets round a 90 degree fillet turn by at most 45 an edge, so only more than this is surely a corner; less counts in full
+# Known error of the peak stress after it is moved by the change between the two meshes, measured 1 Jan 2027 on parts with a known answer at 8-14 starting sizes each,
+# the largest as big as the part (table in docs/benchmarks/solid_buckling.md). The peak is raised by it before it meets its limit; a spec may raise it, never lower it.
+STRESS_BAND = 0.40             # STEP/BREP: worst 25.3 % low, true / judged 1.34 (0.4 mm web, 7 mm elements); holes, notches and fillets at worst 11.1 % low, 1.13
+STRESS_BAND_FACETS = 0.50      # STL, whose flat facets leave out part of a fillet: worst 28.9 % low, true / judged 1.41 (hole d 8, elements as big as the part)
+SCRAP_ELEMENTS, SCRAP_VOLUME = 10, 1e-3  # MY CHOICE: a mode with half its energy in so few elements AND in so small a share of the part is a wrinkle of a sliver,
+SCRAP_SURE = 1e-6              # or in this small a share whatever their number (slivers of the K mold: 1-9 elements, 1e-9 to 1e-3; its real modes: over 88 elements, over 1e-2; a d 4 to 8 pin on a 100 mm block: 12 or more)
+SLIVER = 2e-4                  # MY CHOICE: an STL facet lower than this x the part size is called a sliver in a message
+
 BucklingError = SC.SolidError
+
+
+# ---------------------------------------------------------------- what an STL file itself says
+def _on_segments(x, seg, tol):
+    """for points x (k, n, 3): True for each n whose k points all lie within tol of some segment in seg (m, 2, 3)"""
+    from scipy.spatial import cKDTree
+    if len(seg) == 0 or x.shape[1] == 0:
+        return np.zeros(x.shape[1], dtype=bool)
+    a, d = seg[:, 0], seg[:, 1] - seg[:, 0]
+    L = np.linalg.norm(d, axis=1)
+    step = max(float(np.median(L)), tol)
+    n = np.maximum(np.ceil(L / step).astype(int), 1)
+    own = np.repeat(np.arange(len(seg)), n)
+    t = (np.arange(len(own)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[own]
+    tree = cKDTree(a[own] + t[:, None] * d[own])
+    ok = np.ones(x.shape[1], dtype=bool)
+    for p in x:
+        for i, near in enumerate(tree.query_ball_point(p, 0.5 * step + tol)):
+            if ok[i]:
+                j = np.unique(own[near]) if near else []
+                ok[i] = bool(len(j)) and float(np.linalg.norm(p[i] - a[j] - np.clip(np.einsum("ij,ij->i", p[i] - a[j], d[j]) / L[j] ** 2, 0, 1)[:, None] * d[j], axis=1).min()) <= tol
+    return ok
+
+
+def stl_facts(path):
+    """{"corners": inside edges of the file that turn by more than CORNER_FLAT, (m, 2, 3); "slivers": facets lower than SLIVER x the part; "thinnest_mm"}"""
+    import trimesh
+    m = trimesh.load(str(path), file_type="stl", process=False)
+    t = m.triangles
+    high = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / np.maximum(np.linalg.norm(t - np.roll(t, 1, axis=1), axis=2).max(axis=1), 1e-300)
+    limit = SLIVER * float(np.ptp(t.reshape(-1, 3), axis=0).max())
+    m.merge_vertices()
+    k = (m.face_adjacency_angles > math.radians(CORNER_FLAT)) & ~m.face_adjacency_convex
+    return {"corners": m.vertices[m.face_adjacency_edges[k]], "slivers": int((high < limit).sum()), "sliver_mm": limit, "thinnest_mm": float(high.min())}
 
 
 # ---------------------------------------------------------------- closed-form helpers used by the checks
@@ -257,8 +301,12 @@ def _rigid_modes(comp, x):
 class BucklingModel(SF.Model):
     """solid_fea.Model with curved elements, constant and scaled load sets, gravity, and the buckling eigenproblem."""
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, **_):  # **_: so that a mesh dict can be passed whole
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, **_):  # **_: so that a mesh dict can be passed whole
         super().__init__(points, tets, faces, face_ids)
+        self._mid = mid or {}
+        self.from_cad = cad_volume is not None and self._face_of is not None  # solid_common.mesh_curved gives it for STEP/BREP only: face_ids are then real CAD faces
+        self.stl_corners = stl_corners
+        self.exact_facets = mid is None and faces is None  # a mesh built by hand, not by a mesher from a file: its facets are the part
         from skfem import Basis
         self.density = density
         self.straightened = 0
@@ -725,18 +773,75 @@ class BucklingModel(SF.Model):
         w = self.mode_w[mode] if mode else None
         return max(level(self.w, STRESS_QUANTILE), level(w, MODE_QUANTILE) if w is not None else 0.0)
 
+    def _corner_edges(self):
+        """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a
+        value that must be counted however few elements there are around it.
+
+        CAD: facets of two different CAD faces whose surface normals, taken at the shared edge from the true points of the CAD faces and not from the flat
+        facets, turn by more than CORNER_CAD; a fillet is tangent there, a fillet facet of the same face never counts. Two flat CAD faces (a part redrawn from
+        facets) and any other mesh turn by more than CORNER_FLAT, and an STL must itself have such an edge at that place. Anything else is counted in full.
+        Returns (those pairs, vertices on hollow surfaces: fillets, holes, and inside edges too blunt to be a corner)."""
+        m, fac = self.mesh, self.bfacets
+        nv, P, T = m.nvertices, m.p.T, m.facets[:, fac].T  # (facets, 3)
+        sides = ((0, 1, 2), (1, 2, 0), (2, 0, 1))  # edge a b, far corner c
+        off = np.zeros((len(fac), 3, 3))  # how far the CAD puts each mid-edge node off its chord, also where curve_mesh had to hold it back
+        if self._mid:
+            q = np.array(list(self._mid), dtype=np.int64)
+            key = q[:, 0] * nv + q[:, 1]
+            o = np.argsort(key)
+            key, val = key[o], (np.array(list(self._mid.values())) - 0.5 * (P[q[:, 0]] + P[q[:, 1]]))[o]
+            for k, (a, b, _) in enumerate(sides):
+                want = np.minimum(T[:, a], T[:, b]).astype(np.int64) * nv + np.maximum(T[:, a], T[:, b])
+                i = np.minimum(np.searchsorted(key, want), len(key) - 1)
+                off[:, k] = np.where((key[i] == want)[:, None], val[i], 0.0)
+        out = P[T].mean(axis=1) - P[m.t[:, m.f2t[0, fac]].T].mean(axis=1)
+        bent = np.linalg.norm(off, axis=2).max(axis=1) > 1e-9 * self.scale
+        ed, own, nn, tt = [], [], [], []
+        for k, (a, b, c) in enumerate(sides):
+            along = P[T[:, b]] - P[T[:, a]]
+            into = P[T[:, c]] - 0.5 * (P[T[:, a]] + P[T[:, b]]) - 2 * off[:, k] + 2 * off[:, (k + 1) % 3] + 2 * off[:, (k + 2) % 3]  # of the quadratic facet
+            n = np.cross(along, into)
+            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+            n[np.einsum("ij,ij->i", n, out) < 0] *= -1
+            ed.append(np.sort(T[:, [a, b]], axis=1))
+            own.append(np.arange(len(fac)))
+            nn.append(n)
+            tt.append(into / np.maximum(np.linalg.norm(into, axis=1), 1e-300)[:, None])
+        ed, own, nn, tt = (np.concatenate(q) for q in (ed, own, nn, tt))
+        o = np.lexsort(ed.T)
+        ed, own, nn, tt = ed[o], own[o], nn[o], tt[o]
+        k = np.nonzero((ed[1:] == ed[:-1]).all(axis=1))[0]
+        turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", nn[k], nn[k + 1]), -1, 1)))
+        inside = (np.einsum("ij,ij->i", nn[k], tt[k + 1]) > 0) & (np.einsum("ij,ij->i", nn[k + 1], tt[k]) > 0)  # both: a flat facet beside a small hole can fold in its own plane
+        f, g = own[k], own[k + 1]
+        if self.from_cad:
+            sharp = (self._face_of[f] != self._face_of[g]) & (turn > np.where(bent[f] | bent[g], CORNER_CAD, CORNER_FLAT))
+        elif self.stl_corners is None:
+            sharp = np.zeros(len(k), dtype=bool) if not self.exact_facets else turn > CORNER_FLAT
+        else:
+            a, b = P[ed[k, 0]], P[ed[k, 1]]
+            sharp = turn > CORNER_FLAT - 15  # the facets beside it may cut the corner a little; the file decides
+            sharp[sharp] = _on_segments(np.stack([a, 0.5 * (a + b), b])[:, sharp], self.stl_corners, 1e-3 * self.scale)
+        hollow = np.zeros(nv, dtype=bool)
+        flat = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        flat *= (np.sign(np.einsum("ij,ij->i", flat, out)) / np.maximum(np.linalg.norm(flat, axis=1), 1e-300))[:, None]
+        hollow[T[(np.einsum("fki,fi->fk", off, flat) < -1e-6 * self.scale).any(axis=1)]] = True  # the CAD face lies inside the chord: a hollow
+        hollow[ed[k[inside & ~sharp & (turn > 2)]]] = True
+        return ed[k[sharp & inside]], hollow
+
     def peak_stress(self, c, s):
-        """largest von Mises stress for c x constant + s x scaled loads, corners of the elements included. Elastic stress is infinite at the rim of a
-        held face, at point supports and at sharp inside corners, so an element touching one counts with its volume-mean stress instead: a small
-        member made only of such elements still shows its load / area."""
+        """largest von Mises stress for c x constant + s x scaled loads: the larger of the values at the quadrature points and of the values at the 10 nodes of
+        every element, averaged between the elements that meet there (one element alone overshoots by up to half on a coarse fillet). Elastic stress is infinite at
+        the rim of a held face, at point supports and at sharp inside corners: nodes there are left out, and elements touching one count with their
+        volume-mean stress, so a small member made only of them shows its load / area; but their nodes on a fillet or hole count where nothing else reaches them.
+        See _corner_edges for what a sharp corner is, and STRESS_BAND for how low this can come out."""
         if getattr(self, "_peak", None) is None:
             from skfem import Basis
             m, fac = self.mesh, self.bfacets
-            X = np.array([[0.0, 1, 0, 0], [0.0, 0, 1, 0], [0.0, 0, 0, 1]])
-            b = Basis(m, self.elem, quadrature=(X, np.full(4, 1.0 / 24)))
-            corner = {k: self._stress_q(self.u_sets[k], b) for k in (False, True)}
+            X = SC._NODES10
+            b = Basis(m, self.elem, quadrature=(X, np.full(10, 1.0 / 60)))
+            at = {k: self._stress_q(self.u_sets[k], b) for k in (False, True)}
             T = m.facets[:, fac]
-            P = m.p[:, :m.nvertices]
             sharp = np.zeros(m.nvertices, dtype=bool)
             held = np.zeros(self.basis.N, dtype=bool)
             held[self.D] = True
@@ -749,26 +854,35 @@ class BucklingModel(SF.Model):
                 inner = np.zeros(m.nvertices, dtype=bool)
                 inner[T[:, ~part]] = True
                 sharp |= hv[:, a] & ~inner  # points and lines
-            n = np.cross((P[:, T[1]] - P[:, T[0]]).T, (P[:, T[2]] - P[:, T[0]]).T)
-            n /= np.linalg.norm(n, axis=1)[:, None]
-            cen = P[:, T].mean(axis=1).T
-            n[np.einsum("ij,ij->i", n, cen - P[:, m.t[:, m.f2t[0, fac]]].mean(axis=1).T) < 0] *= -1
-            ed = np.sort(np.concatenate([T[[0, 1]], T[[1, 2]], T[[2, 0]]], axis=1), axis=0)
-            own = np.tile(np.arange(len(fac)), 3)
-            o = np.lexsort(ed)
-            ed, own = ed[:, o], own[o]
-            k = np.nonzero((ed[:, 1:] == ed[:, :-1]).all(axis=0))[0]
-            f, g = own[k], own[k + 1]
-            inside = (np.einsum("ij,ij->i", n[f], cen[g] - cen[f]) > 0) & (np.einsum("ij,ij->i", n[f], n[g]) < math.cos(math.radians(40)))
-            sharp[ed[:, k[inside]]] = True
+            corners, hollow = self._corner_edges()
+            sharp[corners] = True
+            ends = np.array([[0, 1, 2, 3, 0, 1, 0, 0, 1, 2], [0, 1, 2, 3, 1, 2, 2, 3, 3, 3]])  # of the 10 nodes: corners, then edges in the order of t2e
+            node = np.concatenate([m.t.T, m.nvertices + m.t2e.T], axis=1)
+            skip = sharp[m.t[ends[0]].T] & sharp[m.t[ends[1]].T]
             touch = sharp[m.t].any(axis=0)
+            clear = np.zeros(m.nvertices + m.edges.shape[1], dtype=bool)
+            clear[node[~touch]] = True  # has an element without a sharp node: only those are averaged there
             vol = self.w.sum(axis=1)
-            mean = {k: np.einsum("ijeq,eq->ije", self.sig[k], self.w) / vol for k in (False, True)}
-            self._peak = corner, mean, touch
-        corner, mean, touch = self._peak
-        at = self.von_mises(c * corner[True] + s * corner[False]).max(axis=1)
-        av = self.von_mises(c * mean[True] + s * mean[False])
-        return float(np.where(touch, av, at).max())
+            fillet = (hollow[m.t[ends[0]].T] & hollow[m.t[ends[1]].T]) & ~skip & ~clear[node]  # no element there is free of sharp nodes, but a fillet is never left out
+            e, q = np.nonzero(~touch[:, None] | fillet)
+            w = np.bincount(node[e, q], vol[e], len(clear))
+
+            def parts(k):
+                """quadrature points, averaged nodes, element means: (3, 3, n) each"""
+                avg = np.stack([np.bincount(node[e, q], at[k][i, j, e, q] * vol[e], len(clear))[w > 0] / w[w > 0] for i in range(3) for j in range(3)]).reshape(3, 3, -1)
+                return self.sig[k][:, :, ~touch].reshape(3, 3, -1), avg, np.einsum("ijeq,eq->ije", self.sig[k][:, :, touch], self.w[touch]) / vol[touch]
+            self._peak = {k: parts(k) for k in (False, True)}
+        return max(float(self.von_mises(c * p + s * q).max(initial=0.0)) for p, q in zip(self._peak[True], self._peak[False]))
+
+    def mode_home(self, sign=1):
+        """where the lowest mode (sign 1, or -1 for the reversed load) lives: {"elements": how many of them hold half its strain energy, "volume": their share of
+        the part's volume, "at": the most strained one}. None without a mode."""
+        if self.mode_w[sign] is None:
+            return None
+        W, vol = self.mode_w[sign].sum(axis=1), self.w.sum(axis=1)
+        o = np.argsort(-W)
+        k = int(np.searchsorted(np.cumsum(W[o]), 0.5 * W.sum())) + 1
+        return {"elements": k, "volume": float(vol[o[:k]].sum() / vol.sum()), "at": self.mesh.p[:, self.mesh.t[:, o[0]]].mean(axis=1).tolist()}
 
     def yield_factor(self, sy, mode=None):
         """factor on the scaled loads at which the typical stress reaches sy (0 when the constant loads alone do)."""
@@ -790,7 +904,7 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
     """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
     if mesh is None:
         mesh = SC.mesh_curved(geometry, maxh, grading, curvature)
-    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density)
+    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"))
     for fx in fixes:
         M.fix(**fx)
     for fx in buckling_fixes:
@@ -798,6 +912,15 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
     for ld in loads:
         M.load(**ld)
     return M, M.buckle(float(E), float(nu), modes=modes, solver=solver, bound=bound, prove_reverse=prove_reverse, sy=sy, symmetry=symmetry, reverse=reverse)
+
+
+def _no_area(mesh):
+    """tets of a mesh that are flat to round-off, or have a face that is; they come from facets without area in an STL"""
+    V = np.asarray(mesh["points"])[np.asarray(mesh["tets"])]
+    size = np.linalg.norm(V[:, [0, 0, 0, 1, 1, 2]] - V[:, [1, 2, 3, 2, 3, 3]], axis=2).max(axis=1)
+    vol = np.abs(np.linalg.det(V[:, 1:] - V[:, :1]))
+    face = np.stack([np.linalg.norm(np.cross(V[:, b] - V[:, a], V[:, c] - V[:, a]), axis=1) for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))]).min(axis=0)
+    return int(((vol < 1e-12 * size ** 3) | (face < 1e-9 * size ** 2)).sum())
 
 
 # ---------------------------------------------------------------- the check
@@ -821,7 +944,7 @@ def _number(spec, key, default=None, lo=0.0, hi=math.inf, lo_open=True):
 
 
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
-         "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "reversible", "symmetry", "bonded", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "stress_error_band", "reversible", "symmetry", "bonded", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 _FIX_KEYS, _LOAD_KEYS = {"select", "dofs", "on"}, {"select", "force", "pressure", "gravity", "constant", "follower"}
@@ -871,7 +994,7 @@ def buckling_check(spec, base):
     spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material or E_mpa + nu, yield_mpa (required unless the material has
     one), fixes, loads (see the module docstring), min_load_factor (default 3, labelled as a default), knockdown (0-1, multiplies the elastic
     factor; needed for thin curved shells), max_mesh_change (default 0.05), reversible (true: the reversed load must pass as well), modes (default 3), min_peak_yield_factor (first yield at the worst point, default
-    min_load_factor), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
+    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, STL 0.5), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
     modes are solved too; false = it really is a frictionless guide), bonded (true: several solids in the file are one welded part)."""
     return _check(spec, base)[0]
 
@@ -915,10 +1038,18 @@ def _check(spec, base, need_yield=True):
         if not 10 <= density <= 25000:
             raise BadJob(f"solid_buckling: density_kg_m3 = {density:g} is not a solid's density in kg/m3 (10 to 25000)")
     peak_bar = _number(spec, "min_peak_yield_factor", bar, lo=1.0, lo_open=False)
+    least = STRESS_BAND_FACETS if str(geo).lower().endswith(".stl") else STRESS_BAND
+    band = _number(spec, "stress_error_band", least, hi=10.0)
+    if band < least:
+        raise BadJob(f"solid_buckling: stress_error_band = {band:g} is below the known error {least:g}; a spec may only raise it")
     if reversible and any(ld.get("constant") for ld in spec["loads"]):
         raise BadJob("solid_buckling: reversible with constant loads is not supported; write a second spec with the reversed load")
     name = spec.get("name", "buckling")
     runs, M, fail = [], None, None
+    facts, slivers = None, ""
+    if isinstance(geo, (str, os.PathLike)) and str(geo).lower().endswith(".stl"):
+        facts = stl_facts(geo)
+        slivers = f"; the STL has {facts['slivers']} sliver facets (under {facts['sliver_mm']:.2g} mm high), its thinnest facet is {facts['thinnest_mm']:.2g} mm high"
     for h in (h1, h2):
         try:
             mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
@@ -930,6 +1061,11 @@ def _check(spec, base, need_yield=True):
                 mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
             else:
                 raise BucklingError("could not make a second mesh with at least 1.5 x the elements")
+            if facts:
+                mesh["stl_corners"] = facts["corners"]
+            flat = _no_area(mesh)
+            if flat:
+                raise BucklingError(f"cannot be judged: {flat} mesh elements have no volume or a face without area{slivers}. Repair the file")
             M, r = run(None, None, spec["fixes"], spec["loads"], E, nu, mesh=mesh, modes=modes, density=density, solver=spec.get("solver", "auto"),
                        bound=PROOF_SPAN * bar / kd, prove_reverse=reversible, buckling_fixes=spec.get("buckling_fixes") or (), sy=sy, symmetry=symmetry, reverse=reversible or not need_yield)
         except BucklingError as e:
@@ -946,7 +1082,14 @@ def _check(spec, base, need_yield=True):
             r["yield_factor"] = M.yield_factor(sy, 1)
             r["reverse_yield_factor"] = sy / max(M.typical_stress(0.0, 1.0, -1), 1e-300) if reversible else None
             r["peak_yield_factor"] = sy / max(r["peak_von_mises_mpa"], 1e-300)
+        r["mode_home"], r["reverse_mode_home"] = (None, None) if r["buckled_under_constant_load"] else (M.mode_home(1), M.mode_home(-1) if reversible else None)
         runs.append(r)
+        scrap = [q for q in (r["mode_home"], r["reverse_mode_home"]) if q and (q["elements"] < SCRAP_ELEMENTS and q["volume"] < SCRAP_VOLUME or q["volume"] < SCRAP_SURE)]
+        if scrap:
+            q = scrap[0]
+            fail = (f"cannot be judged: the lowest buckling shape is a wrinkle of {q['elements']} elements near ({', '.join(f'{x:.4g}' for x in q['at'])}), {100 * q['volume']:.2g} % of "
+                    f"the part, not of the part itself. That is a sliver left in the file, or a feature too thin for this mesh{slivers}. Clean the file there, or use a smaller maxh_mm")
+            break
     res = {"label": LABEL, "E_mpa": E, "nu": nu, "yield_mpa": sy, "material_source": src, "knockdown": kd, "min_load_factor": bar,
            "min_load_factor_is_default": default_bar, "runs": runs, "error": fail}
     perfect = ("perfect shape, linear elastic, no contact; linear buckling ignores imperfections, so a real part buckles lower. "
@@ -1034,14 +1177,21 @@ def _check(spec, base, need_yield=True):
         pairs.append(("constant-load factor", c1, c))
     if sy:
         pk, pk1 = fine["peak_yield_factor"], first["peak_yield_factor"]
-        v = moved(pk1, pk)
-        res["judged"]["peak_yield"] = v
+        alone = moved(pk1, pk)
+        v = alone / (1 + band)
+        res["judged"]["peak_yield"], res["judged"]["peak_yield_before_band"], res["stress_error_band"] = v, alone, band
         names.append("peak_yield")
-        rows.append(_row(f"No spot may yield below {peak_bar:g} x load: the worst one yields at {both(pk, v)}, {fine['peak_von_mises_mpa']:.3g} MPa against {sy:g} MPa."
+        rows.append(_row(f"No spot may yield below {peak_bar:g} x load: the worst one yields at {v:.3g} ({pk:.3g} on the finer mesh, less the change between the meshes, divided by "
+                         f"{1 + band:g}, the error band of a peak stress), {fine['peak_von_mises_mpa']:.3g} MPa against {sy:g} MPa."
+                         + (f" It would clear the limit without the band ({alone:.3g}), so the margin is INSIDE the known error: not shown to be safe. Finer fillets in the mesh do not "
+                            "lower the band; a thicker part, a larger radius or a stronger material does help." if v < peak_bar <= alone else "")
                          + (f" The spec sets this limit below the load factor limit of {bar:g}." if peak_bar < bar else ""),
                          "Is every small part of it strong enough?", v >= peak_bar, v, peak_bar, ">=", "x load",
-                         "largest von Mises stress in any element, all loads together; elements at the rim of a support, at a point support or at a sharp inside corner "
-                         "count with their mean stress; local peaks at holes count in full, set min_peak_yield_factor lower if local yield there is acceptable"))
+                         f"largest von Mises stress at any node or quadrature point, all loads together. The error band {band:g} is "
+                         + ("set in the spec" if band > least else f"the worst this tool was measured low ({'1.41' if least == STRESS_BAND_FACETS else '1.34'} x) on parts with a known answer, "
+                            "plus an allowance; see docs/benchmarks/solid_buckling.md")
+                         + ". Only sharp inside corners, support rims and point supports, where elastic stress has no limit, count with the mean stress of their elements; fillets and holes "
+                         "count in full, set min_peak_yield_factor lower if local yield there is acceptable"))
         if lam is None:
             pairs.append(("yield factor", first["yield_factor"], fine["yield_factor"]))
     strain = bar * max(M.typical_stress(1.0, 1.0, 1), M.typical_stress(1.0, 1.0)) / E
