@@ -16,7 +16,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import catalog, parse, runs
+from . import catalog, parse, preview, runs
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]")
@@ -129,6 +129,8 @@ class Handler(BaseHTTPRequestHandler):
                         a = runs._read(os.path.join(root, "app.json"), {})
                         c = catalog.CATALOG.get(a.get("verb"), {})
                         v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})), "error": a.get("error")}
+                    if v.get("parts"):
+                        self.server.preview.warm()
                     return self._send(200, v)
                 if seg[2] == "events":
                     return self._events(seg[1], root)
@@ -165,6 +167,13 @@ class Handler(BaseHTTPRequestHandler):
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated", []), why=b.get("why", {}), title=catalog.CATALOG[verb]["title"])
             self.server.pool.submit(rid)
             return self._send(201, runs.info(rid))
+        if p == "/api/preview":
+            root = runs.root_of(b.get("base"))
+            if not root:
+                raise Problem(404, "no such run")
+            if b.get("verb") != runs._read(os.path.join(root, "app.json"), {}).get("verb") or not isinstance(b.get("job"), dict):
+                raise Problem(400, "send the run's own verb and a job object")
+            return self._send(200, self.server.preview.ask(root, b["verb"], {k: v for k, v in b["job"].items() if not k.startswith("_")}))
         seg = p.split("/")[2:]
         if len(seg) == 3 and seg[0] == "runs" and seg[2] == "cancel" and runs.root_of(seg[1]):
             return self._send(200, {"cancelled": self.server.pool.cancel(seg[1])})
@@ -224,11 +233,12 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, addr, workers=None, key=None):
         super().__init__(addr, Handler)
-        self.key, self.pool = key, runs.Pool(workers)
+        self.key, self.pool, self.preview = key, runs.Pool(workers), preview.Previewer()
 
     def close(self):
         self.shutdown()
         self.pool.close()
+        self.preview.close()
         self.server_close()
 
 
@@ -259,5 +269,6 @@ def main(argv=None):
         pass
     finally:
         s.pool.close()
+        s.preview.close()
         s.server_close()
     return 0
