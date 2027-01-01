@@ -46,6 +46,9 @@ def part_polygon(spec, base="."):
     for f in spec.get("features", []):
         op = f["op"]
         if op in ("tab", "slot"):
+            lack = [k for k in ("center", "width_mm", "length_mm") if k not in f]
+            if lack:
+                raise BadJob(f"lasercut: part {name}: the {op} needs {', '.join(lack)}")
             c = f["center"]
             w, l = float(f["width_mm"]), float(f["length_mm"])        # width along the edge, length = how far it sticks out (tab) or goes in (slot)
             r = box(-w / 2, -l / 2, w / 2, l / 2) if op == "slot" else box(-w / 2, 0.0, w / 2, l)

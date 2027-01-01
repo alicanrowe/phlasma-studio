@@ -38,6 +38,12 @@ def _sel(op, kind, tag):
     odd = sorted(set(s) - SEL[kind]) if isinstance(s, dict) else ["not an object"]
     if odd or not s:
         raise BadJob(f"{tag}: select has unknown keys {odd}; a {kind} is selected by {sorted(SEL[kind])}")
+    for k in ("at", "axis", "normal"):
+        v = s.get(k)
+        if v is not None and not isinstance(v, str) and (not isinstance(v, (list, tuple)) or len(v) != 3 or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in v)):
+            raise BadJob(f"{tag}: select {k} needs three numbers [x, y, z], got {v!r}")
+    if isinstance(s.get("at"), str):
+        raise BadJob(f"{tag}: select at needs three numbers [x, y, z], got {s['at']!r}")
     return s
 
 

@@ -79,10 +79,11 @@ def flat_guide(job, out, log, **opts):
         "plunger_bore_bottom_below_blade_mm", "plunger_bore_d_mm", "plunger_counterbore_d_mm", "plunger_counterbore_depth_mm", "plunger_u_mm", "projection_mm", "sector_half_angle_deg",
         "slot_depth_clearance_mm", "slot_side_clearance_mm", "stone_plane_deg"))
     body, jaw = build(job)
-    from build123d import export_step, export_stl
+    from build123d import export_step
+    from ._occ import write_stl
     export_step(body, os.path.join(out, "guide_wedge.step"))
     export_step(jaw, os.path.join(out, "moving_jaw.step"))
-    export_stl(body, os.path.join(out, "guide_wedge.stl"))
+    closed = bool(write_stl(body, os.path.join(out, "guide_wedge.stl")).is_watertight)
     w, t = float(job["blade_width_mm"]), float(job["blade_thickness_mm"])
     gap_side = float(job.get("slot_side_clearance_mm", 0.05))
     depth_room, bore = float(job.get("slot_depth_clearance_mm", 1.5)), float(job.get("plunger_bore_d_mm", 6.1))
@@ -93,7 +94,7 @@ def flat_guide(job, out, log, **opts):
     half = RC * math.tan(math.radians(float(job.get("sector_half_angle_deg", 28.5))))          # half width of the sector in the blade-back plane
     wall = round(half - (w / 2 + float(job.get("jaw_width_mm", 10.0)) + 0.2 + jaw_room), 2)              # what is left of the sector wall beside the jaw
     rep["wall_beside_jaw_mm"] = wall
-    checks = {"jaw_side_wall_at_least_1p5_mm": {"pass": wall >= float(job.get("min_wall_mm", 1.5)), "wall_mm": wall}, "wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
+    checks = {"jaw_side_wall_at_least_1p5_mm": {"pass": wall >= float(job.get("min_wall_mm", 1.5)), "wall_mm": wall}, "wedge_stl_is_closed": {"pass": closed}, "wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
               "jaw_clears_slot": {"pass": jaw_room > 0.0},
               # the jaw's underside sits 0.1 mm above the slot floor, so the slot must be deeper than that below the blade
               "blade_fits_slot": {"pass": gap_side >= 0.0 and depth_room > 0.1, "side_clearance_mm": gap_side, "depth_clearance_mm": depth_room},

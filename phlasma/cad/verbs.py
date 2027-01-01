@@ -836,7 +836,8 @@ def part_from_sketch(job, out, log, **opts):
     checks = {"sketch": {"pass": rep["status"] == "fully_constrained", "status": rep["status"], "dof": rep.get("dof"), "culprit": rep.get("culprit"), "free": rep.get("free")}}
     if rep["status"] == "no_solution":
         return {"outputs": {}, "checks": checks, "metrics": {}}
-    from build123d import Plane, Pos, Cylinder, Polygon as BPoly, extrude, fillet, Axis, export_step, export_stl
+    from build123d import Plane, Pos, Cylinder, Polygon as BPoly, extrude, fillet, Axis, export_step
+    from ._occ import write_stl
     from shapely.geometry import Polygon as SPoly
     pts = s.loop(outer)
     solid = extrude(BPoly(*pts, align=None), amount=depth)
@@ -854,7 +855,7 @@ def part_from_sketch(job, out, log, **opts):
     checks["valid"] = {"pass": bool(solid.is_valid)}
     step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
     export_step(solid, step)
-    export_stl(solid, stl)
+    checks["mesh"] = {"pass": bool(write_stl(solid, stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
     outputs = {"step": step, "stl": stl}
     _stated(job, step, out, outputs, checks)
     return {"outputs": outputs, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
@@ -880,11 +881,12 @@ def feature_tree(job, out, log, **opts):
     checks = {"history": {"pass": res["ok"], "error": res["error"], "features": len(res["history"])}}
     metrics = {}
     if res["ok"]:
-        from build123d import export_step, export_stl
+        from build123d import export_step
+        from ._occ import write_stl
         name = job.get("name", "part")
         step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
         export_step(res["solid"], step)
-        export_stl(res["solid"], stl)
+        checks["mesh"] = {"pass": bool(write_stl(res["solid"], stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
         outputs.update(step=step, stl=stl)
         _stated(job, step, out, outputs, checks)
         bb = res["solid"].bounding_box().size
