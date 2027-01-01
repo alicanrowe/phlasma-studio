@@ -353,9 +353,10 @@ def reach_any(view, q, n, tools, good=1e-3, want=None):
     return out
 
 
-def cover(mesh, crib, S, free, log=None):
+def cover(mesh, crib, S, free, sawn=False):
     """-> dict(views, reach (directions, samples) bool, chosen [index], hidden (samples) bool no direction and cutter of the crib gets). Greedy on area plus edge
-    samples; then every choice is dropped again that the others make up for; ties go to the direction with the larger resting face"""
+    samples; then every choice is dropped again that the others make up for; ties go to the direction with the larger resting face.
+    sawn: the blank has the part's outline already, so look from the top and bottom first"""
     tools, drills = _by_reach(crib), [t for t in crib if t["kind"] == "drill"]
     views, reach, holes = [], [], []
     need, few = ~free, [t for t in tools if t["kind"] == "flat" and t["d"] in (16.0, 6.0, 3.0, 1.0)] or tools
@@ -377,7 +378,7 @@ def cover(mesh, crib, S, free, log=None):
     slack = max(2, int(0.0007 * need.sum()))                         # one or two odd samples do not buy a setup; if they are real the judge brings them back
     D = directions(mesh)
     pairs = [[D[2 * i], D[2 * i + 1]] for i in range(3)]
-    for p in sorted(pairs, key=lambda p: -round(max(resting(mesh, -u)[0] for u in p), 1)):       # one or two opposite sides are enough for most parts: stop there
+    for p in sorted(pairs, key=lambda p: -1e9 * (sawn and p is pairs[0]) - round(max(resting(mesh, -u)[0] for u in p), 1)):       # one or two opposite sides are enough for most parts: stop there
         look(p)
         if min((need & ~reach[-1]).sum(), (need & ~reach[-2]).sum(), (need & ~(reach[-1] | reach[-2])).sum()) <= slack:
             break
@@ -512,7 +513,9 @@ def choose_tools(mesh, view, S, own, crib, T, top, biggest):
         return got[t["name"]]
     curved, plane = _classes(mesh, view, S, own)
     kind = "ball" if curved > 0.03 or plane > 0.25 else "flat"
-    line = sorted([t for t in mills if t["d"] <= biggest + 1e-9], key=lambda t: (-t["d"], t["flute_len"] < 2 * t["d"]))       # big first, short before long neck
+    deep = top - float(T.z.min())
+    line = sorted([t for t in mills if t["d"] <= biggest + 1e-9], key=lambda t: (-t["d"], t["flute_len"] if t["flute_len"] >= deep else 1e3 - t["flute_len"]))
+    # big first; of one size the shortest flutes that are as long as the cut is deep: stock may still stand beside the shank
     line = line or sorted(mills, key=lambda t: t["d"])[:2]
     mine = [t for t in line if t["kind"] == kind and t["d"] >= 1.0]
     part = {t["name"]: float(w[reach(t)].sum()) for t in mine}
@@ -641,7 +644,7 @@ def make_plan(path, crib=None, controller="linuxcnc", stock=None, sim=None, step
     P = Plan(mesh, path, crib, controller, stock, sim, {"lim": lim, "scallop": 0.35 * lim, "plan_px": 0.25, **opts})
     P.rotate, P.step_tol = rotate, step_tol_mm
     P.S = samples(mesh, lim)
-    P.cover = cover(mesh, crib, P.S, free_samples(mesh, P.S, lim, stock["margin_mm"], stock["top_mm"], stock["bottom_mm"]))
+    P.cover = cover(mesh, crib, P.S, free_samples(mesh, P.S, lim, stock["margin_mm"], stock["top_mm"], stock["bottom_mm"]), sawn=stock["margin_mm"] <= 0)
     P.order, P.rest = order(mesh, P.cover, stock)
     build(P)
     return P
@@ -692,9 +695,9 @@ def _largest(view, q, n, kind, hi):
     return lo
 
 
-def demands(P, at):
+def demands(P, at, box=None):
     """points that have to be free of stock for the place `at` to be in tolerance, each (point, direction away from the surface): at itself, the point 1.15 limits off the
-    surface below it, and 1.15 limits off both faces of a concave edge beside it"""
+    surface below it, 1.15 limits off both faces of a concave edge beside it, and, straight below at in every setup that looks at it, the lowest point in the island's box"""
     import trimesh
     m, L = P.mesh, 1.15 * P.opts["lim"]
     p, d, f = trimesh.proximity.closest_point(m, at[None])
@@ -713,17 +716,27 @@ def demands(P, at):
                 o = (n1 + n2) / max(1 + float(n1 @ n2), 0.05)
                 out.append((a[i] + s * u[i] + L * o, o / np.linalg.norm(o)))
     solid = S3.Solid(m, np.concatenate(m.bounds + [[-1], [1]]))
+    for k_ in P.order if box is not None else ():
+        u = P.cover["views"][k_].up
+        b = np.array(box, float).reshape(2, 3) + [[-0.02] * 3, [0.02] * 3]
+        x = at - np.linspace(0, float(np.abs(b[1] - b[0]) @ np.abs(u)), 60)[:, None] * u
+        ok = ((x >= b[0]) & (x <= b[1])).all(1) & (solid.dist(x, 1.0) > P.opts["lim"] * 1.02) & ~solid.inside(x)
+        j = len(ok) if ok.all() else int(np.argmin(ok))             # down to where the part, or its tolerance, begins
+        if j > 1:
+            y = x[j - 1]
+            c, e, _ = trimesh.proximity.closest_point(m, y[None])
+            out.append((y, (y - c[0]) / max(float(e[0]), 1e-9)))
     q = np.array([x for x, _ in out])
     ok = (solid.dist(q, 1.0) > P.opts["lim"] * 1.02) & ~solid.inside(q)
     ok[0] = True
     return [x for x, g in zip(out, ok) if g]
 
 
-def trace(P, at):
+def trace(P, at, box=None):
     """why stock is left at a place (part frame): dict(cause, setup (index) | None, tool, text). Tools of the job in the setups there are, then the crib in them, then the
     crib from every candidate direction; only when all of that fails for a point that has to be free is the place called impossible, with the size and reach it would take"""
     got = []
-    for q, n in demands(P, np.asarray(at, float)):
+    for q, n in demands(P, np.asarray(at, float), box):
         got.append({**_trace(P, q, n), "spot": [round(float(v), 4) for v in q]})       # the very point that the claim is about
     no = [c for c in got if not c["possible"]]
     if no:
@@ -775,7 +788,7 @@ def _trace(P, at, n):
             "text": f"{where}: needs {need:.1f} mm of reach with a cutter of at most {best[0]:.2f} mm, from {up}; the crib's longest neck that thin is {have:.1f} mm"}
 
 
-def _corner(mesh, at, sharp=20.0, near=0.6):
+def _corner(mesh, at, sharp=20.0, near=0.3):
     """is the place at a sharp concave edge"""
     k = ~mesh.face_adjacency_convex & (mesh.face_adjacency_angles > math.radians(sharp))
     if not k.any():
@@ -826,7 +839,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
         rep = run(job, out)
         left = rep["finished_part"]["leftover"]
         bad = [k for k, c in rep["checks"].items() if not c["pass"] and k != "leftover"]
-        cs = [{**trace(P, i["at"]), "at": i["at"], "depth_mm": i["depth_mm"], "area_mm2": i.get("area_mm2"), "box": i["box"]} for i in left["islands"]]
+        cs = [{**trace(P, i["at"], i["box"]), "at": i["at"], "depth_mm": i["depth_mm"], "area_mm2": i.get("area_mm2"), "box": i["box"]} for i in left["islands"]]
         hist.append({"failed": bad, "islands": left["count"], "fixable": sum(c["possible"] for c in cs)})
         say("cam3d_auto_round", round=r, **hist[-1])
         todo = [c for c in cs if c["possible"]]
