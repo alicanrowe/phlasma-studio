@@ -255,6 +255,24 @@ def on_the_floor(z, r):
     return X
 
 
+def collar_flopped(z, r):
+    """the stand collar turned down outside the neckline: every collar vertex reflected through its seam level and set 15 mm further out. No edge changes length much"""
+    X, k = z["X"].copy(), len(g.top()["patterns"]) - 1
+    m = z["piece"] == k
+    y = z["uv"][m, 1]
+    sewn = np.intersect1d(np.flatnonzero(m), z["pairs"].ravel())
+    P = X[m]
+    d = P[:, None, :2] - X[sewn][None, :, :2]
+    s = X[sewn][np.argmin(np.linalg.norm(d, axis=2), axis=1)]
+    c = X[sewn, :2].mean(0)
+    u = (P[:, :2] - c) / np.linalg.norm(P[:, :2] - c, axis=1, keepdims=True)
+    f = y / y.max()
+    P[:, 2] = np.where(f > 0, s[:, 2] - 0.9 * y, P[:, 2])
+    P[:, :2] += u * (0.02 * f)[:, None]
+    X[m] = P
+    return X
+
+
 # ------------------------------------------------------------------------------------------------ dev
 case("vest-good", "good", "dev", "three panels, every seam equal in length, full sew/pose/settle", lambda: B(vest(), key="base_vest"))
 case("top-good", "good", "dev", "sleeved pullover with a 45 mm stand collar, seams equal in length", lambda: B(tp(), key="base_top"))
@@ -282,6 +300,7 @@ case("zero-frames", "bad", "dev", "no step was simulated: flat pieces at their s
 case("no-seams", "bad", "dev", "no seams at all: three loose panels", no_seams)
 case("floating", "bad", "dev", "the garment hangs in the air 0.9 m in front of the body", lambda: B(vest(), plant=("vest", floated)))
 case("spike", "bad", "dev", "a patch of the back pulled out 120 mm into a spike", lambda: B(vest(), plant=("vest", pulled_patch)))
+case("collar-flopped", "bad", "dev", "the stand collar lies turned down on the coat: another collar type, every seam closed", lambda: B(tp(), plant=("top", collar_flopped)))
 
 # ------------------------------------------------------------------------------------------------ held out
 case("vest-plus-good", "good", "heldout", "the larger vest (1260 mm) that was asked for", lambda: B((g.top(**VEST, chest=1260.0), g.top_spec(**VEST, chest=1260.0))))
