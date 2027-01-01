@@ -402,7 +402,7 @@ class Stack:
             if w is None:
                 continue
             q, same = -s * (w - w0), parse_normal(i)[1] == s
-            thru = i["kind"] in ("bore", "slot", "bolt_pattern") and i.get("hole") != "tapped" and not i.get("depth_mm")
+            thru = i["kind"] in ("bore", "slot", "window", "bolt_pattern") and i.get("hole") != "tapped" and not i.get("depth_mm")
             if abs(q) < EPS and (same or thru):
                 if not same:
                     ask.assume(f"{i['id']}.at.{AXES[k]}", "the opposite face", f"{i['id']} goes right through, so its own face is the far one")
@@ -530,6 +530,11 @@ class Stack:
                     c = [uv[0] + p[0], uv[1] + p[1]]
                     hu, hv = (l / 2, w / 2) if al == "u" else (w / 2, l / 2)
                     self.regions.append({"id": i["id"], "c": c, "half": [hu + wall, hv + wall], "open": [hu, hv], "hole": True})
+            elif kind == "window":               # a rectangular opening right through: from here on a pocket without a floor
+                if not (i.get("w_mm") and i.get("h_mm")):
+                    raise No(f"interface {i['id']}: the window needs its width and height")
+                it.update(kind="cavity", depth=None, w=float(i["w_mm"]), l=float(i["h_mm"]))
+                self.regions.append({"id": i["id"], "c": uv, "half": [it["w"] / 2 + wall, it["l"] / 2 + wall], "open": [it["w"] / 2, it["l"] / 2], "hole": True})
             elif kind == "cavity":
                 it["depth"] = i.get("depth_mm")
                 if i.get("d_mm"):
@@ -729,9 +734,9 @@ class Stack:
                 if "d" in it:
                     out.append(F.hull(it["id"], [[*it["uv"], it["d"]]], q0, dp, "cut"))
                 else:
-                    r = 0.0 if it["depth"] is None or it["depth"] == t and self.ask.process != "cnc" or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
+                    r = 0.0 if it["depth"] in (None, t) and self.ask.process != "cnc" or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
                     if r:
-                        self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled pocket")
+                        self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled opening")
                     out.append(F.rrect(it["id"], *it["uv"], it["w"], it["l"], r, q0, dp, "cut"))
         return out
 

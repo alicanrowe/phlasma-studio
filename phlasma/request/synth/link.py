@@ -51,7 +51,7 @@ def plan(spec):
     ks = {S.parse_normal(i)[0] for i in ask.ifaces}
     if len(ks) == 1:
         for i in ask.ifaces:
-            if i["kind"] in ("slot", "cavity"):
+            if i["kind"] in ("slot", "cavity", "window"):
                 raise No(f"{i['id']} is a {i['kind']}; a link joins round bores and pins only")
             if i["kind"] == "bolt_pattern" and not 1 <= int(i.get("count") or 1) <= 3:
                 raise No(f"{i['id']} has {i['count']} holes; a link's eyes have one hole each")
@@ -115,6 +115,8 @@ def plan(spec):
     size = [ask.size(F.u), ask.size(F.v)]
     b = ask.dim(*ARM_W)
     b_lim = ask.bounds(*ARM_W)
+    if all("eq" in s for s in size) and not any(n["D"] for n in nodes):
+        raise No("the overall length and width are stated but no eye diameter, which describes a rectangular bar; the plate family makes that")
     lim = math.inf
     for j, s in enumerate(size):
         c = [n["uv"[j]] for n in nodes]

@@ -46,7 +46,7 @@ def plan(spec):
     h_st = ask.dim(*HEIGHT)
     if h_st and "eq" in sz[2] and abs(h_st - sz[2]["eq"]) > 1e-3:
         raise No(f"the height is stated as {h_st:g} mm and as {sz[2]['eq']:g} mm")
-    thru = lambda i: i["kind"] in ("bore", "slot")          # goes through the floor, whichever way its normal points
+    thru = lambda i: i["kind"] in ("bore", "slot", "window")          # goes through the floor, whichever way its normal points
     bottoms = [i for i in ask.ifaces if S.parse_normal(i) == (k, -s) or S.parse_normal(i)[0] == k and thru(i)]
     rims = [i for i in ask.ifaces if S.parse_normal(i) == (k, s) and i not in cav and i not in bottoms]
     w_bot = next((at(i)[k] for i in bottoms if at(i)[k] is not None and S.parse_normal(i)[1] == -s), None)
@@ -176,6 +176,14 @@ def plan(spec):
 
 def match(spec):
     return S.reason(make, spec)
+
+
+def _corner_r(ask, i):
+    if ask.process == "fdm":
+        return 0.0
+    r = min(S.TOOL_R, 0.2 * min(i["w_mm"], i["h_mm"]))
+    ask.assume(f"{i['id']}.corner_r", r, "inside corners of a milled opening")
+    return r
 
 
 def _place(i, P, axes_c):
@@ -330,6 +338,12 @@ def make(spec):
             circ = [[S.add(u, -h), v, w], [S.add(u, h), v, w]] if al == "u" else [[u, S.add(v, -h), w], [u, S.add(v, h), w]]
             holes.append(F.hull(iid, circ, 0.0, "floor", "cut"))
             obst.append((iid, val(u), val(v), max(half)))
+        elif kind == "window":
+            half = (i["w_mm"] / 2, i["h_mm"] / 2)
+            if not (inside(val(u) - half[0], val(v) - half[1], 0) and inside(val(u) + half[0], val(v) + half[1], 0)):
+                raise No(f"{iid}: the window runs under a wall")
+            holes.append(F.rrect(iid, u, v, i["w_mm"], i["h_mm"], _corner_r(ask, i), 0.0, "floor", "cut"))
+            obst.append((iid, val(u), val(v), max(half)))
         elif kind == "pad":
             if q_side != "floor":
                 raise No(f"{iid}: a flat face on the open side is only the rim of the walls; give it as the lid's screw holes instead")
@@ -472,6 +486,9 @@ def _side(i, P, p, val, holes, posts, faces, obst):
         clear(0, 0, l / 2 if al == "u" else w / 2, w / 2 if al == "u" else l / 2, "the slot")
         circ = [[S.add(u, -h), v, w], [S.add(u, h), v, w]] if al == "u" else [[u, S.add(v, -h), w], [u, S.add(v, h), w]]
         holes.append(G.hull(iid, circ, 0.0, name, "cut"))
+    elif i["kind"] == "window":
+        clear(0, 0, i["w_mm"] / 2, i["h_mm"] / 2, "the window")
+        holes.append(G.rrect(iid, u, v, i["w_mm"], i["h_mm"], _corner_r(ask, i), 0.0, name, "cut"))
     elif i["kind"] == "pad":
         room = {other: (P["IN"][1 - j], ("wall_v", "wall_u")[j]), F.k: (P["depth"], "floor")}
         for key, ax in (("w_mm", G.u), ("h_mm", G.v)):
