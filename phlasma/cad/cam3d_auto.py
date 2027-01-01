@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from . import cam3d_parts as Q, cam3d_setups as S3, cam_finish as F
+from . import cam3d_parts as Q, cam3d_setups as S3, cam_finish as F, cam_sim3d as J
 from .cam3d_core import NOTE, Tool3, height_field
 
 GAP = 0.31                                                          # mm that cam3d's planner keeps shank and holder off everything
@@ -122,6 +122,7 @@ def own_frame(mesh):
     w = np.array([a for _, a in c])
     s = (np.abs(D @ D.T) > 1 - 1e-5) @ w
     z = D[int(np.argmax(s))]
+    z = z * (-1 if z @ [1e-6, 1e-3, 1] < 0 else 1)                   # top stays top
     p = np.abs(D @ z) < 1e-4
     x = None
     if p.any():                                                      # of the planes at right angles to it the one that gives the smallest blank
@@ -133,7 +134,7 @@ def own_frame(mesh):
         return np.eye(3)
     if x is None:
         x = rot_to_z(z)[0]
-    x = x - z * (x @ z)
+    x = (x - z * (x @ z)) * (-1 if x @ [1, 1e-3, 1e-6] < 0 else 1)
     x /= np.linalg.norm(x)
     return np.array([x, np.cross(z, x), z])
 
@@ -373,7 +374,7 @@ def cover(mesh, crib, S, free, sawn=False):
             d, _ = drill_cover(v, h, drills, q, 0.05)
             i = np.flatnonzero(need & ~d)
             r[i] = reach_any(v, S["q"][i], S["n"][i], few) >= 0
-            i = np.flatnonzero(need & ~d & ~r & ~(np.any(reach, 0) if reach else False))    # the whole crib only for what no direction gets so far
+            i = np.flatnonzero(need & ~d & ~r & ~np.any([r, *reach], 0))      # the whole crib only for what no direction gets so far
             r[i] = reach_any(v, S["q"][i], S["n"][i], tools) >= 0
             views.append(v)
             holes.append(h)
@@ -432,8 +433,9 @@ def resting(mesh, down):
     return (float(MultiPoint(t[k][..., :2].reshape(-1, 2)).convex_hull.area), float(mesh.area_faces[k].sum())) if k.any() else (0.0, 0.0)
 
 
-def order(mesh, C, stock):
-    """order of the chosen setups in which the worst resting face is largest. A setup rests on the blank's face as long as no earlier one has cut from that side, then
+def order(mesh, C, stock, skip=()):
+    """order of the chosen setups (none of `skip`; None when all are used up): a side is opened from both ends as late as can be, for that is what cuts the part loose from
+    the blank; then the order in which the worst resting face is largest. A setup rests on the blank's face as long as no earlier one has cut from that side, then
     on what the part offers there. Later: the setup that makes most of the part first, so that the last one only opens the back"""
     e = mesh.extents + [2 * stock["margin_mm"], 2 * stock["margin_mm"], stock["top_mm"] + stock["bottom_mm"]]
     up = [C["views"][k].up for k in C["pick"]]
@@ -442,13 +444,18 @@ def order(mesh, C, stock):
     made = [float(C["reach"][k].sum()) for k in C["pick"]]
     best = None
     for p in itertools.permutations(range(len(up))) if len(up) < 7 else [range(len(up))]:
+        if tuple(C["pick"][k] for k in p) in skip:
+            continue
         f = []
         for i, k in enumerate(p):
             cut = any(up[j] @ up[k] < -0.5 for j in p[:i])
             f.append(part[k] if cut else max(block[k], part[k]))
-        s = (round(min(f)), *[round(made[k]) for k in p])
+        loose = sum(any(up[a] @ up[b] < -0.5 for a, b in itertools.combinations(p[:i], 2)) for i in range(2, len(p)))
+        s = (-loose, round(min(f)), *[round(made[k]) for k in p])
         if best is None or s > best[0]:
             best = (s, p, f)
+    if best is None:
+        return None
     return [C["pick"][k] for k in best[1]], [round(x, 1) for x in best[2]]
 
 
@@ -685,14 +692,27 @@ def auto_job(mesh, crib=None, controller="linuxcnc", stock=None, sim=None, **opt
 LAST = ("sharp_internal_corner", "tool_too_big", "too_deep", "wall_hidden")
 
 
+def _exact(view, q, tool, bodies):
+    """cam_sim3d.fits for one point: branch and bound over the tool centre, so a no is a proof; what is open at 1 um counts as yes"""
+    return J.fits(view.mesh, tool, q[None, :2], np.array([view.top + 1.0]), q[None, 2], view.bot - 10.0, px=0.01, bodies=bodies, finest=1e-3)[0][0] != 0
+
+
 def _fit(view, q, n, tools, gap=0.0):
-    """index of the first tool that reaches the one point, or None"""
-    return next((i for i, t in enumerate(tools) if view.over(q[None], n[None], _tool(t), gap=gap)[0] <= 1e-3), None)
+    """index of the first tool that reaches the one point, or None. With no gap a None is proved: the pattern search first, then the exact one"""
+    k = next((i for i, t in enumerate(tools) if view.over(q[None], n[None], _tool(t), gap=gap)[0] <= 1e-3), None)
+    if k is not None or gap > 0 or not tools:
+        return k
+    thin = [min((t for t in tools if t["kind"] == kind), key=lambda t: t["d"], default=None) for kind in ("flat", "ball")]
+    if not any(_exact(view, q, _tool(t), False) for t in thin if t):  # a wider cutter that takes the point holds a thinner one that does
+        return None
+    return next((i for i, t in enumerate(tools) if _exact(view, q, _tool(t), True)), None)
 
 
 def _largest(view, q, n, kind, hi):
     """largest diameter of a bare cutter (no shank, no holder) that reaches the point, 0 = under 0.02 mm"""
-    f = lambda d: view.over(q[None], n[None], Tool3(0, d, 1, kind), bodies=False)[0] <= 1e-3
+    def f(d):
+        t = Tool3(0, d, 1, kind)
+        return view.over(q[None], n[None], t, bodies=False)[0] <= 1e-3 or _exact(view, q, t, False)
     if not f(0.02):
         return 0.0
     lo = 0.02
@@ -840,7 +860,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
     left are in causes with possible = True). "fail": anything else, with the reason."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
-    tried, hist = set(), []
+    tried, hist, orders = set(), [], set()
     for r in range(rounds + 1):
         job = P.job()
         rep = run(job, out)
@@ -850,6 +870,14 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
         hist.append({"failed": bad, "islands": left["count"], "fixable": sum(c["possible"] for c in cs)})
         say("cam3d_auto_round", round=r, **hist[-1])
         todo = [c for c in cs if c["possible"]]
+        if r < rounds and any(k.endswith("still_held") for k in bad):   # cut loose too early: another order of the same setups, if there is one
+            orders.add(tuple(P.order))
+            nxt = order(P.mesh, P.cover, P.stock, orders)
+            if nxt:
+                P.order, P.rest = nxt
+                build(P)
+                tried = set()
+                continue
         if rep["pass"] or not todo or r == rounds or not _repair(P, todo, tried):
             break
     res = "pass" if rep["pass"] else "impossible" if not bad and len(todo) < len(cs) else "fail"
