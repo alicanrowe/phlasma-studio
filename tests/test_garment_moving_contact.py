@@ -66,3 +66,14 @@ def test_body_grid_cache_is_moved_in_whole(tmp_path):
     a = body_mesh.Body(str(f))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["b.npz", f"b_sdf{body_mesh.PITCH}.npz"]      # no temporary file left
     assert np.array_equal(body_mesh.Body(str(f)).g, a.g)
+
+
+def test_lines_shot_in_chunks_meet_the_same_triangles():
+    pytest.importorskip("warp")
+    from phlasma.garment.layer_contact import _shoot, shoot
+    r = np.random.default_rng(0)
+    P, N, A = r.random((300, 3)), r.normal(size=(300, 3)), r.random((80, 3))
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    B, C = A + .2 * r.normal(size=A.shape), A + .2 * r.normal(size=A.shape)
+    whole, parts = _shoot(P, N, A, B, C, .5), shoot(P, N, A, B, C, .5, chunk=37)
+    assert (whole[0] >= 0).sum() > 50 and all(np.allclose(a, b) for a, b in zip(whole, parts))
