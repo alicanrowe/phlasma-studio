@@ -21,6 +21,7 @@ pytest.importorskip("netgen")
 pytest.importorskip("skfem")
 
 from phlasma.cad import solid_buckling as SB  # noqa: E402
+from phlasma.cad import solid_common as SC  # noqa: E402
 from phlasma.cad import solid_fea as SF  # noqa: E402
 from phlasma.core.jobs import BadJob  # noqa: E402
 
@@ -55,18 +56,34 @@ def test_uniform_rod_lsdyna_039():
         assert M.loads[0]["resultant_n"][0] == pytest.approx(-1e4, rel=1e-9)  # curved end face: the full load goes in
         e.append(err(r, 60.56))
         assert r["factors"][1] == pytest.approx(r["factors"][0], rel=2e-3)   # round section: the first mode is a pair
-    assert abs(e[1]) < 0.005 and abs(e[1]) < abs(e[0]), e
+    assert abs(e[1]) < 0.005 and abs(e[1] - e[0]) < 0.001, e                  # settled: both meshes now keep the rod's volume
     assert abs(r["factors"][2] / (9 * 60.56) - 1) < 0.02                      # third root: Euler 9 x, less about 1 % shear
 
 
+def stepped_beam(r1, E=2e5, n=40):
+    """exact Euler factor of the stepped column: Hermite beam elements, 1000 N compression below the step, 1000 N tension above"""
+    from scipy.linalg import eigh
+    K, G = np.zeros((2, 4 * n + 2, 4 * n + 2))
+    for e in range(2 * n):
+        h, r, N = (200 / n, r1, -1000.0) if e < n else (100 / n, 5.0, 1000.0)
+        d = slice(2 * e, 2 * e + 4)
+        K[d, d] += E * math.pi * r ** 4 / 4 / h ** 3 * np.array([[12, 6 * h, -12, 6 * h], [6 * h, 4 * h * h, -6 * h, 2 * h * h], [-12, -6 * h, 12, -6 * h], [6 * h, 2 * h * h, -6 * h, 4 * h * h]])
+        G[d, d] += N / (30 * h) * np.array([[36, 3 * h, -36, 3 * h], [3 * h, 4 * h * h, -3 * h, -h * h], [-36, -3 * h, 36, -3 * h], [3 * h, -h * h, -3 * h, 4 * h * h]])
+    return 1 / eigh(-G[2:, 2:], K[2:, 2:], eigvals_only=True)[-1]
+
+
 def test_stepped_rod_lsdyna_040():
-    rod = bd.Plane.YZ * bd.Cylinder(5.991, 200, align=MINX) + bd.Plane.YZ.offset(200) * bd.Cylinder(5, 100, align=MINX)
-    e = []
-    for h in (12, 8):
-        _, r = SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3, modes=1)
-        e.append(err(r, 22.50))
-        assert r["reverse_factor"] < 0  # mixed tension and compression: the reversed load buckles too
-    assert abs(e[1]) < 0.005 and abs(e[1]) < abs(e[0]), e
+    """The published 22.50 is Roark's tabulated K for I2 / I1 = 2, which is D 11.892 mm. The manual prints D 11.982 (ratio 2.06), for which the exact
+    beam factor is 23.09. Until 1 Jan 2027 this test used 11.982 and met 22.50 only because the mesh had lost 1 % of the volume (see the doc)."""
+    def solve(radius, h):
+        rod = bd.Plane.YZ * bd.Cylinder(radius, 200, align=MINX) + bd.Plane.YZ.offset(200) * bd.Cylinder(5, 100, align=MINX)
+        return SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3, modes=1)[1]
+    r1 = 5 * 2 ** 0.25
+    assert stepped_beam(r1) == pytest.approx(22.50, rel=1e-3)  # the published number, from the beam equation
+    r = solve(r1, 8)
+    assert abs(err(r, 22.50)) < 0.005, err(r, 22.50)
+    assert r["reverse_factor"] < 0  # mixed tension and compression: the reversed load buckles too
+    assert abs(err(solve(5.991, 8), stepped_beam(5.991))) < 0.01  # as printed in the manual; +2.0 % against 22.50
 
 
 def plate(n):
@@ -443,3 +460,31 @@ def test_old_job_keys_and_outputs(tmp_path):
     job = {**{k: v for k, v in job.items() if k != "material"}, "E_mpa": 207e3, "nu": 0.29, "maxh_mm": 25.0, "refine": 15.0}
     res = SB.solid_buckling(job, str(tmp_path / "buck2"), lambda *a, **k: None)
     assert res["checks"]["load_factor"]["pass"] and not res["checks"]["load_factor_with_yield"]["pass"] and os.path.exists(res["outputs"]["modes_npz"])
+
+
+# ---------------------------------------------------------------- review 2, 1 Jan 2027
+def test_review_folding_elements_keep_their_volume(tmp_path, monkeypatch):
+    """10 x 600 mm rod: whole elements went back on their chords, 8 % of the volume went with them and the factor came out 0.85 of Euler's"""
+    from skfem import MeshTet
+    path = str(tmp_path / "rod.step")
+    bd.export_step(bd.Cylinder(5, 600, align=MINX), path)
+    raw = SC._mesh_once(path, 8, 0.3, 1.5, ())
+    assert raw["cad_volume"] == pytest.approx(math.pi * 25 * 600, rel=1e-9)
+    m = MeshTet(raw["points"].T, raw["tets"].T)
+    c, touched = SC.curve_mesh(m, raw["mid"])
+    assert touched > 1000 and abs(SC.mesh_volume(c) / raw["cad_volume"] - 1) < 0.01  # was 0.078
+    good = SC.mesh_curved(path, 8, curvature=1.5)  # still over 0.5 %: meshed again, finer
+    assert good["maxh_used"] < 8 and SC.volume_error(good) < 0.0005
+    monkeypatch.setattr(SC, "MAX_VOLUME_ERROR", 1e-9)
+    with pytest.raises(SC.SolidError, match="does not fill the part"):
+        SC.mesh_curved(bd.Cylinder(5, 5), 12, curvature=0.5)
+
+
+def test_review_thin_web_is_not_filled_in(tmp_path):
+    """a straightened edge on a hole's wall fills the hole: the unsafe side"""
+    s = bd.Box(120, 20, 3, align=(bd.Align.MIN,) * 3)
+    for x in (50.2, 69.8):
+        s -= bd.Pos(x, 10, 0) * bd.Cylinder(9.6, 10)
+    for h in (20, 8):
+        g = SC.mesh_curved(s, h)
+        assert SC.volume_error(g) < 0.005  # was 0.013 at both sizes

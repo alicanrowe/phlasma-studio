@@ -186,7 +186,7 @@ def _rigid_modes(comp, x):
 class BucklingModel(SF.Model):
     """solid_fea.Model with curved elements, constant and scaled load sets, gravity, and the buckling eigenproblem."""
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, solids=1):  # solids: so that a mesh dict can be passed whole
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, **_):  # **_: so that a mesh dict can be passed whole
         super().__init__(points, tets, faces, face_ids)
         from skfem import Basis
         self.density = density
@@ -872,7 +872,7 @@ def _check(spec, base, need_yield=True):
             if type(e).__module__.split(".")[0] in ("netgen", "pyngcore") or "netgen" in type(e).__name__.lower():
                 raise BadJob(f"solid_buckling: meshing failed: {e}")
             raise
-        r["maxh_mm"] = h
+        r["maxh_mm"] = mesh.get("maxh_used", h)
         if sy and not r["buckled_under_constant_load"]:
             r["yield_factor"] = M.yield_factor(sy, 1)
             r["reverse_yield_factor"] = sy / max(M.typical_stress(0.0, 1.0, -1), 1e-300) if reversible else None

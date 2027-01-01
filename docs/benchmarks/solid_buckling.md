@@ -8,8 +8,9 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
 
 | case | reference | ours coarse | error | ours fine | error |
 |---|---|---|---|---|---|
-| 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.63 (3 280) | +0.11 % |
-| 2 stepped rod, tension + compression | 22.50 published | 23.05 (459) | +2.44 % | 22.56 (1 613) | +0.27 % |
+| 1 uniform rod, load multiplier | 60.56 published | 60.63 (1 537 tets) | +0.11 % | 60.63 (3 280) | +0.11 % |
+| 2 stepped rod, I2 / I1 = 2 (D 11.892) | 22.50 published | 22.46 (1 178) | -0.17 % | 22.39 (1 608) | -0.47 % |
+| 2 same, D 11.982 as the manual prints | 23.09 beam equation | 23.04 (1 185) | -0.22 % | 22.96 (1 613) | -0.55 % |
 | 3 square plate, mode 1 (N/mm) | 379.6 published | 391.3 (384) | +3.07 % | 380.2 (1 944) | +0.15 % |
 | 3 square plate, 2nd symmetric mode | 1054.44 published | 1124.8 | +6.68 % | 1058.2 | +0.36 % |
 | 4 ring, external pressure (psi) | 7.5 published | 7.549 (72) | +0.65 % | 7.502 (288) | +0.02 % |
@@ -22,11 +23,15 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
 1. **Fixed-free rod**, D 100, L 2000 mm, E 200 GPa, nu 0.3, 10 kN. Target 60.56; LS-DYNA's own solids give 60.39.
    Ansys LS-DYNA Verification Manual 2026 R1, VM-LSDYNA-SOLVE-039, "Results Comparison" table:
    https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/lsdyna_vm/vm-lsdyna-solve-039.html
-   The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). The coarse mesh is low, not high: about six curved
-   elements around give a section 0.5 % small, so convergence is not always from above on round parts.
-2. **Stepped rod**, D 11.982 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
-   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`). A finer mesh (3 176 tets) gives 22.53, +0.12 %. Reversed load:
-   factor -9.60 on that mesh, no reference found.
+   The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). Both meshes now keep
+   the rod's volume (see "Meshed volume"), so they agree to 0.01 %.
+2. **Stepped rod**, D2 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
+   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`).
+   **Corrected 1 Jan 2027.** The manual prints D2 = 11.982 mm, and this test used it and reported +0.27 %. That agreement was luck: the mesh had lost
+   1 % of its volume. With the volume kept, D2 = 11.982 converges to 22.98, +2.1 % over 22.50. The beam equation gives 22.51 for I2 / I1 = 2
+   (D2 = 11.892 mm) and 23.09 for D2 = 11.982 mm (ratio 2.06), so the published 22.50 belongs to ratio 2, Roark's table entry; 11.982 may be a
+   misprint of 11.892 (our reading, the manual does not say). The published bar (0.5 %) is unchanged and now judged at ratio 2: 22.41 on finer
+   meshes (4 742 tets), -0.42 %. The printed size is judged against the beam equation. Reversed load: -9.92, no reference found.
 3. **Simply supported square plate**, 500 x 500 x 5 mm, E 210 GPa, nu 0.3, edge load. Code_Aster V3.03.110 SSLS110, section 3.3, p. 5: 379.600
    and 1054.44 N/mm (thin-plate theory, k = 4.00 and 11.11; mode 2 of the quarter model is mode 3 of the plate):
    https://ericca.uqtr.ca/fr13.6/man_v/v3/v3.03.110.pdf
@@ -46,6 +51,17 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
 6. **Fixed-pinned column** 200 x 20 x 10 mm, E 200 GPa, nu 0.3. CLOSED FORM, derived here from the column equation, not a published number:
    Euler tan(kL) = kL (168 256 and 497 329 N); with Engesser shear, k^2 = P / (EI (1 - P/S)), tan(kL) = (1 - P/S) kL, S = Cowper k G A.
    Against plain Euler the fine mesh is -1.1 % and -4.0 %, i.e. shear. Haringx was not evaluated.
+
+## Meshed volume
+
+Mid-edge nodes go onto the CAD surface. Where that folds an element, only the edge that folds it is pulled back, and only as far as needed; until
+1 Jan 2027 all edges of the element went back on their chords. If the mesh still misses the CAD volume by more than 0.5 % it is made again finer
+(at most five times), then the check fails.
+
+| part | mesh asked for | volume before | volume now | factor / Euler before | now |
+|---|---|---|---|---|---|
+| rod D 10 x 600 mm | 8 mm, curvature 1.5 | -7.8 % | -0.9 %, so remeshed: -0.01 % | 0.851 | 1.0007 |
+| strip 120 x 20 x 3, 0.4 mm web between two R 9.6 holes | 20 mm | +1.4 % | +0.6 %, so remeshed: +0.4 % | | |
 
 ## Cross-check against the older solver
 
