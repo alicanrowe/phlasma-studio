@@ -124,6 +124,8 @@ def short(c):
     if c.get("actual_text"):
         return c["actual_text"]
     r = room(c)
+    if c.get("limit") == 0 and c["op"][0] == "<" and not c.get("yes_no"):          # nothing is allowed, so there is no multiple of it
+        return c["value_text"] if c.get("value") else "None"
     if r is None:
         return "No" if c["status"] == "fail" else "Yes"
     return "over 10\u00d7 what's needed" if r > 10 else f"{times(r)} what's needed"

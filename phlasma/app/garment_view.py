@@ -60,7 +60,7 @@ def build(root, a, run):
     checks = []
     for k, c in sm.get("checks", {}).items():
         checks.append({"id": k, "name": c["name"], "question": c["question"], "status": "pass" if c["pass"] else "fail", "value": c["value"], "limit": c["limit"], "op": c["op"], "unit": c["unit"], "margin": None, "yes_no": False,
-                       "method": c["method"], "source": c["source"], "assumes": " ".join(sm["assumptions"]) if k in ("stretch", "at_rest") else "", "inputs": c["inputs"]})
+                       "method": c["method"], "source": c["source"], "assumes": "; ".join(sm["assumptions"]) if k in ("stretch", "at_rest") else "", "inputs": c["inputs"]})
     parts, sims, pattern = [], [], None
     if sm:
         mat = _materials(root, sm["material"])
@@ -69,7 +69,7 @@ def build(root, a, run):
         parts = [{"id": "body", "name": "Body", "glb": "out/live/body.glb", "context": True, "material": FORM, "bbox": b, "pose": ONE, "step": None, "volume_mm3": None}]
         parts += [{"id": p["id"], "name": p["name"], "glb": "out/" + p["glb"], "material": mat[p["kind"]], "bbox": p["bbox"], "pose": ONE, "step": None, "volume_mm3": None} for p in sm["parts"]]
         sims = [{"id": "drape", "kind": "drape", "title": "Sewn and hung", "body_glb": "out/live/body.glb", "glb": "out/live/cloth.glb", "frames": sm["frames"], "dt": sm["frame_dt"], "material": mat["cloth"], "strain": sm.get("strain")}]
-        pattern = {"unit": "mm", "pieces": [{"name": p["name"][:1].upper() + p["name"][1:], "outline": p["cut"], "seam": [*p["outline"], p["outline"][0]], "grain": p["grain"], "count": p.get("count", 1), "notches": p.get("notches", []), "size": [float(x) for x in np.ptp(np.array(p["cut"]), axis=0).round(1)]} for p in sm["pieces"]]}
+        pattern = {"unit": "mm", "pieces": [{"name": p["name"][:1].upper() + p["name"][1:], "outline": p["cut"], "seam": [*p["outline"], p["outline"][0]], "grain": p["grain"], "count": p.get("count", 1), "notches": p.get("notches", []), "marks": p.get("marks", []), "size": [float(x) for x in np.ptp(np.array(p["cut"]), axis=0).round(1)]} for p in sm["pieces"]]}
     failed = [c for c in checks if c["status"] == "fail"]
     n = len(checks)
     return {"id": a["id"], "title": spec.get("title") or verb, "module": a["module"], "verb": verb, "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request"),

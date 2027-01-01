@@ -230,11 +230,12 @@ export class Stage {
 
   placeTags() {
     if (this.notches && this.tab === 'pattern') this.notches.path.setAttribute('d', this.notches.at.map((q) => `M${q.map((a) => { const p = this.v.project(a); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join('L')}`).join(''));
+    for (const t of this.notches?.text || []) { const p = this.v.project(t.at), q = this.v.project(t.to); t.el.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${(Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI).toFixed(1)})`); }
     const taken = [], area = this.v.area, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     for (const l of this.labels || []) {
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight; let bx, by;
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
-      if (l.under) { const p = this.v.project(l.under); put(el, p.x - w / 2, p.y - 2); continue; } // the name of a flat piece
+      if (l.under) { const p = this.v.project(l.under), row = this.labels.filter((o) => o.under).map((o) => this.v.project(o.under).y).filter((y) => Math.abs(y - p.y) < 24); put(el, p.x - w / 2, Math.max(...row) - 2); continue; } // the name of a flat piece
       const { x, y, side } = l.load, P = this.v.screenBox(), held = l.load.kind === 'fixed' && x > P[0] && x < P[2] && y > P[1] && y < P[3]; l.wire ||= held ? this.tags.appendChild(h('i', { class: 'wire' })) : null;
       const away = { left: [-w - 10, -hh / 2], right: [10, -hh / 2], top: [-w / 2, -hh - 8], bottom: [-w / 2, 8] }; [bx, by] = [x + away[side][0], y + away[side][1]];
       if (held) { const right = P[2] + w + 24 < W; bx = right ? P[2] + 16 : P[0] - w - 16; by = y - hh / 2; } // beside the metal, not on it
@@ -256,6 +257,8 @@ export class Stage {
     // the marks that are matched up when it's sewn, drawn over the picture
     const ns = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(ns.namespaceURI, 'path'); ns.setAttribute('class', 'notches'); ns.setAttribute('aria-hidden', 'true'); ns.append(path); this.tags.append(ns);
     this.notches = { path, at: view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, n) => { const o = out[n]?.box; if (!o || !p.notches?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.notches.map((q) => q.map(([x, y]) => [x + dx, y + dy, 2])); }) };
+    // two edges sewn together carry the same letter, and how long the seam is
+    this.notches.text = view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, k) => { const o = out[k]?.box; if (!o || !p.marks?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.marks.map((q) => { const el = document.createElementNS(ns.namespaceURI, 'text'), r = q.turn * Math.PI / 180, x = q.at[0] + dx, y = q.at[1] + dy; el.textContent = q.text.replace(/[\d.]+ cm$/, (c) => withUnit(parseFloat(c) * 10 / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); ns.append(el); return { el, at: [x, y, 2], to: [x + 20 * Math.cos(r), y + 20 * Math.sin(r), 2] }; }); });
     this.pieces = out; this.frame(false); this.v.draw(); this.onFrame?.();
   }
 

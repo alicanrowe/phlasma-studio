@@ -134,6 +134,8 @@ def _room(c):
 def _answer(c):
     """the value in the answer's own words: "Yes", or "Yes: 2.1x, at least 2x" """
     yes = "No" if c["status"] == "fail" else "Yes"
+    if c.get("limit") == 0 and c.get("value") == 0 and c["op"][0] == "<":
+        return f"{yes}: none found"
     if c.get("actual_text"):
         return f"{yes}: {c['actual_text']}" + (f" ({c['asked_text']})" if c.get("asked_text") else "")
     return yes if c.get("yes_no") or c["value_text"] in ("Yes", "No") else f"{yes}: {c['value_text']}" + (f", {c['limit_text']} needed" if c["limit_text"].startswith("at least") else f", {c['limit_text']} allowed" if c["limit_text"] else "")
@@ -210,20 +212,23 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     cases = sb.get("cases") or []
     what = {k: re.sub(r"\s*\((?:[^()]|\([^()]*\))*\)", "", str((v or {}).get("what") or k).split(";")[0]).strip() for k, v in (cal.get("parameters") or {}).items()}
     trust = [_e(x) for x in uncovered or rec.get("limits_of_this_record", [])]
-    if cal.get("still_assumed"):
-        trust.append("Assumed, not measured: " + _e("; ".join(what.get(k, k) for k in cal["still_assumed"])) + ".")
     if cases:
         trust.append(f"The solvers were run on {_s(len(cases), 'textbook problem')} with known answers: {'all came out right' if sb.get('pass_') else '<span class=fail>not all came out right</span>'}.")
     trust += [_e(w["text"]) + (f" Accepted because: {_e(w['override'])}." if w.get("override") else "") for w in rec.get("rule_warnings", [])]
     facts = [("Record", f"{d.get('name') or ''} {d.get('revision') or ''}, {d.get('date') or ''}".strip(" ,")), ("Supersedes", d.get("supersedes")), ("Result", str(rec.get("status") or "").replace("_", " ")), ("Kind of data", dh.get("declared_class")), ("Code", tr.get("code_commit")),
              ("Libraries", ", ".join(f"{k} {v}" for k, v in (tr.get("libraries") or {}).items()) if isinstance(tr.get("libraries"), dict) else tr.get("libraries"))] + [(k, v) for k, v in (tr.get("input_sha256") or {}).items()]
     checked = ""
+    if cal.get("still_assumed"):
+        checked = "<p>Assumed by the solvers, not measured, whether or not this design uses it: " + _e(re.sub(r"\bpeak_nm and hold_s\b", "a peak torque and a time to hold it", "; ".join(what.get(k, k) for k in cal["still_assumed"]))) + ".</p>"
     if findings is not None:
         wrong = [f for f in findings if not f["ok"]]
-        checked = (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong)
+        checked += (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong)
                    + (f"<p>In order: {_e('; '.join(f['text'] for f in findings if f['ok']))}.</p>" if len(wrong) < len(findings) else ""))
+    proof = f"""<h2>Evidence record</h2><p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
+<div class="small" style="margin-top:1.5rem">{checked}</div>
+""" if s.get("digest") else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
-<title>{_e(title)}: evidence record</title><style>{_fonts()}{CSS}{T.CSS}</style></head><body><main>
+<title>{_e(title)}: check report</title><style>{_fonts()}{CSS}{T.CSS}</style></head><body><main>
 <h1>{_e(title)}</h1>{f'<p class="lead mid">{_e(asked)}</p>' if asked else ''}
 <p class="lead{' fail' if bad else ''}">{_e(verdict)}</p>
 <p class="mid">Everything here is calculated. Nothing has been built, tested or measured{'' if not open_ else f', and {_s(len(open_), "question")} {"is" if len(open_) == 1 else "are"} still open'}.</p>
@@ -234,9 +239,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
 {'<h2>Still open</h2><ul>' + ''.join(f'<li><h3>{_e(c["name"])}</h3><p class="mid">{_e((reqs[c["id"]].get("result") or {}).get("why") or c.get("question") or "Calculation alone cannot settle this.")}</p>{"".join(f"<p class=mid>{_e(x)}</p>" for x in _given(reqs[c["id"]]))}</li>' for c in open_) + '</ul>' if open_ else ''}
 <h2>The working and its sources</h2><ol class="work">{working}</ol>
 <h2>How far to trust it</h2><ul>{''.join(f'<li>{x}</li>' for x in trust)}</ul>
-<h2>Evidence record</h2><p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
-<div class="small" style="margin-top:1.5rem">{checked}</div>
-<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this record has not been sealed')}</span></p></div>
+{proof}<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this page was made from the run itself, which has no sealed record')}</span></p></div>
 </main></body></html>"""
 
 

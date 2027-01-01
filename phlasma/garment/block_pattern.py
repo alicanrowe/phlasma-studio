@@ -32,6 +32,11 @@ def layout(pieces, sa, width):
     return out, y + shelf
 
 
+def sewn(p, edges, folds=()):
+    """the same letters and lengths for the window's pattern view: [{text, at, turn}], only the edges that are sewn to another piece"""
+    return [{"text": t, "at": np.round(c, 1).tolist(), "turn": round(float(r), 1)} for e, a, b, t in edges if t[1:2] == " " or t.startswith("Zip") for c, r in [along(p, e, a, b, 8.0, SMALL)]]
+
+
 PLAIN = {"hem_f": "Hem", "hem_s": "Hem", "armhole_l": "Armhole", "armhole_r": "Armhole", "top": "Top edge", "neck": "Neckline"}          # an edge that is sewn to nothing
 
 

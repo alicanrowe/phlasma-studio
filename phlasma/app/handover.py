@@ -39,6 +39,8 @@ def files(v):
         group, label, about = KIND.get(ext, ("more", f.get("label") or _nice(stem), ""))
         if f["name"] in ONE:
             part, group, label, about = ONE[f["name"]]
+            if f["name"] == "buy.csv" and v.get("verb") in ("vest", "skirt"):
+                about = "Everything to buy, with how much and what size. Opens in a spreadsheet."
         elif f["name"] == "pattern.pdf":
             n = f.get("sheets")
             part, group, label, about = "Pattern pieces", "print", "PDF pattern to print" + (f" at home, {n} sheets" if n else " at home"), "Full size on A4, to tape together. Print at 100%, then measure the square on the first sheet."
