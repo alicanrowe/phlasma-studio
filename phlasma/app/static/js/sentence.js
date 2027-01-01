@@ -38,7 +38,7 @@ export class Sentence {
     // a quantity keeps the punctuation that follows it, so a comma never starts a line
     const lay = (toks) => toks.flatMap((t, n) => {
       if (t.key) { const p = /^[,.]/.exec(toks[n + 1]?.text || ''); return this.token(this.by.get(t.key), p?.[0] || (n === toks.length - 1 ? '.' : '')); }
-      return toks[n - 1]?.key ? t.text.replace(/^[,.]/, '') : t.text;
+      return (toks[n - 1]?.key ? t.text.replace(/^[,.]/, '') : t.text) + (n === toks.length - 1 ? '.' : '');
     });
     this.main.replaceChildren(...lay(c.main));
     this.tail.replaceChildren(...lay(c.tail));
@@ -56,6 +56,7 @@ export class Sentence {
       this.wire(i.key, b);
     }
     b.input.addEventListener('focus', () => this.open(i.key));
+    b.input.addEventListener('click', () => this.open(i.key));
     b.input.addEventListener('blur', (e) => this.maybeClose(e));
     b.fit = h('span', { class: 'fit' }, b.input);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
@@ -82,16 +83,16 @@ export class Sentence {
     let drag = null, idle;
     const step = (n) => {
       const d = i(), v = this.drafts[k] ?? d.value ?? d.default, st = d.step || 1;
-      b.typing = false; this.draft(k, Math.min(d.max, Math.max(d.min, snap(v + n * st, st))));
+      b.typing = false; this.open(k); this.draft(k, Math.min(d.max, Math.max(d.min, snap(v + n * st, st))));
       clearTimeout(idle); if (this.auto) idle = setTimeout(() => { if (document.activeElement === el) this.commit(); }, 1100);
     };
     el.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); step((e.key.endsWith('Up') ? 1 : -1) * (e.shiftKey || e.key.startsWith('Page') ? 10 : 1)); }
-      else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(idle); if (this.read(k, b)) { this.commit(); el.select(); } }
+      else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(idle); if (this.read(k, b)) { this.commit(); this.close(); el.select(); } }
       else if (e.key === 'Escape') { clearTimeout(idle); b.typing = false; this.bad(k, b, ''); delete this.drafts[k]; this.paint(k, b); this.onDraft?.(k, i().value); this.close(); el.blur(); }
       else clearTimeout(idle);
     });
-    el.addEventListener('input', () => { clearTimeout(idle); b.typing = true; b.fit.dataset.v = el.value || '0'; this.bad(k, b, ''); });
+    el.addEventListener('input', () => { clearTimeout(idle); this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; this.bad(k, b, ''); });
     el.addEventListener('blur', () => { clearTimeout(idle); if (b.typing && !this.read(k, b, true)) return; if (this.auto) setTimeout(() => { if (!this.help.contains(document.activeElement)) this.commit(); }, 0); });
     // drag the number sideways to change it; a plain click types over it
     b.input.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.pointerType !== 'touch') drag = { x: e.clientX, v: this.drafts[k] ?? i().value ?? i().default, on: false }; });
