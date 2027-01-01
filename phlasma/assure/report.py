@@ -24,11 +24,12 @@ ol,ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--rule);pad
 .bar{position:relative;height:4px;margin:.7rem 0 .1rem}.bar b,.bar u,.bar i{position:absolute;top:0;bottom:0}.bar b{left:0;background:var(--ink)}.bar i{left:40%;width:1px;top:-4px;bottom:-4px;background:var(--mid)}
 .fail .bar b{background:var(--fail)}.fail .bar u{background:repeating-linear-gradient(135deg,var(--fail) 0 1px,transparent 1px 4px)}
 .fig{position:relative;margin:2rem 0}.fig img{display:block;width:100%}.fig i{position:absolute;transform:translate(-50%,-50%);font:500 .8rem/1.5rem "DM Sans",sans-serif;width:1.5rem;text-align:center;background:var(--bg);border:1px solid var(--ink);border-radius:50%}
+.shot{margin:2rem 0}.shot img{display:block;width:100%;height:auto}.lines{display:none;margin:2rem 0}.lines.only{display:block}.lines svg{display:block;width:100%;max-height:26rem}
 .work li{break-inside:auto}.work h3{margin-bottom:.4rem;break-after:avoid}.formula{break-after:avoid}.small{font-size:.86rem;line-height:1.5;color:var(--mid)}.small p{margin:0 0 .5rem;overflow-wrap:anywhere}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1.25rem;margin:0;font-size:.86rem;color:var(--mid)}dt,dd{margin:0;overflow-wrap:anywhere}dd{min-width:0}
 .seal{margin-top:3.5rem;border-top:1px solid var(--rule);padding-top:1rem}.seal span{overflow-wrap:anywhere}
 @media(max-width:34rem){.top{flex-direction:column;gap:.1rem}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
-@media print{:root{--bg:#fff;--ink:#000;--mid:#444;--rule:#bbb;--fail:#b3300c}@page{margin:16mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
+@media print{:root{--bg:#fff;--ink:#000;--mid:#444;--rule:#bbb;--fail:#b3300c}@page{margin:16mm}.shot.both{display:none}.shot img{max-width:60%}.lines{display:block;margin:1rem 0}.lines svg{max-height:70mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
 
 
 def _e(x):
@@ -102,6 +103,7 @@ def _rows(rec, run):
     if rows is None:
         return [_plain_row(r) for r in reqs.values()], []
     for c in rows:
+        c.setdefault("short", None)
         plain = _plain_row(reqs[c["id"]])
         if c.get("unit") == "x" and isinstance(c.get("value"), (int, float)) and c["value"] >= 1e4:          # a ratio to an error of nothing
             c.update(yes_no=True, value_text="Yes", limit_text="")
@@ -121,9 +123,21 @@ def _bar(c):
     return f'<div class="bar"><b style="width:{x:.1f}%"></b>{short}<i></i></div>'
 
 
+def _room(c):
+    """how many times over the limit is met; the tightest check is read first. A yes or no comes after every number"""
+    v, lim = c.get("value"), c.get("limit")
+    if c.get("yes_no") or not isinstance(v, (int, float)) or not isinstance(lim, (int, float)):
+        return float("inf")
+    return (lim / v if v > 0 else 1e9) if c["op"][0] == "<" else (v / lim if lim > 0 else 1e9)
+
+
 def _answer(c):
     """the value in the answer's own words: "Yes", or "Yes: 2.1x, at least 2x" """
     yes = "No" if c["status"] == "fail" else "Yes"
+    if c.get("limit") == 0 and c.get("value") == 0 and c["op"][0] == "<":
+        return f"{yes}: none found"
+    if c.get("actual_text"):
+        return f"{yes}: {c['actual_text']}" + (f" ({c['asked_text']})" if c.get("asked_text") else "")
     return yes if c.get("yes_no") or c["value_text"] in ("Yes", "No") else f"{yes}: {c['value_text']}" + (f", {c['limit_text']} needed" if c["limit_text"].startswith("at least") else f", {c['limit_text']} allowed" if c["limit_text"] else "")
 
 
@@ -148,24 +162,38 @@ def _s(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
-def to_html(rec, findings=None, image=None, callouts=None, run=None):
-    """the page. run: the folder of the finished run the record came from, for the window's own names and the numbers in the formulas"""
+def _shot(path):
+    """a picture from disk as a data: address, so the page stays one file"""
+    try:
+        with open(path, "rb") as f:
+            return f"data:image/{os.path.splitext(path)[1][1:].replace('jpg', 'jpeg')};base64,{base64.b64encode(f.read()).decode()}"
+    except (OSError, TypeError):
+        return None
+
+
+def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, about=None, shot=None, lines=None, uncovered=None):
+    """the page. run: the folder of the finished run the record came from, for the window's own names and the numbers in the formulas.
+    From the app: rows (the window's own checks), about (title, what was asked), shot (path of the window's picture of the part), lines (the same part as an SVG line
+    drawing, which is what gets printed) and uncovered (what the checks don't cover)"""
     d, s, reqs = rec.get("design") or {}, rec.get("seal") or {}, {r["id"]: r for r in rec.get("requirements", [])}
-    title, asked = _about(rec, run)
+    title, asked = about if about and about[0] else _about(rec, run)
+    asked = asked or ""
     asked = re.sub(r"(?<=\d) (?=(?:[a-zA-Z]{1,3}|hours?|kilos?)\b)", "\u00a0", asked)          # a number keeps its unit on the same line
-    rows, skipped = _rows(rec, run)
+    rows, skipped = (list(rows), []) if rows else _rows(rec, run)
+    rows.sort(key=lambda c: (c["status"] != "fail", _room(c)))
     done, open_ = [c for c in rows if c["status"] != "open"], [c for c in rows if c["status"] == "open"]
     bad = [c for c in done if c["status"] == "fail"]
     verdict = ("No check has been run." if not done else f"All {len(done)} checks pass." if not bad and len(done) > 1 else "The check passes." if not bad else f"{_s(len(bad), 'check')} of {len(done)} {'fails' if len(bad) == 1 else 'fail'}: {'; '.join(c['name'] for c in bad)}.")
     names = T.run_names(run) if run else {"": {}}
+    picture = _shot(shot)
     marks, items, work = [], [], []
     for k, c in enumerate(done, 1):
         r, at = reqs[c["id"]], (callouts or {}).get(c["id"])
         if at and image:          # the same number sits on the picture where that part is
             marks.append(f'<i style="left:{100 * at[0]:.2f}%;top:{100 * at[1]:.2f}%">{k}</i>')
         q = c.get("question") or ""
-        items.append(f'<li{" class=fail" if c["status"] == "fail" else ""}><div class="top"><h3>{f"{k}. " if at and image else ""}{_e(c["name"])}</h3><span class="v">{_e(c["value_text"])}</span></div>'
-                     f'<p class="mid">{_e(q) + " " if q else ""}{_e(_answer(c))}.</p>{_bar(c)}</li>')
+        items.append(f'<li{" class=fail" if c["status"] == "fail" else ""}><div class="top"><h3>{f"{k}. " if at and image else ""}{_e(c["name"])}</h3><span class="v">{_e(c.get("short") or c["value_text"])}</span></div>'
+                     f'<p class="mid">{_e(q) + " " if q else ""}{_e(_answer(c))}.</p>{_bar(c) if c.get("kind") != "match" else ""}</li>')
         m = re.search(r"'([^']+)'", r.get("text", ""))
         res = r.get("result") or {}
         w = T.working(r.get("method") or "", names.get(m[1] if m else "", names[""]), res.get("value"), res.get("unit") or "", c.get("source") or "")
@@ -183,33 +211,35 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None):
     cal, sb, tr, dh = (rec.get(k) or {} for k in ("calibration", "solver_benchmarks", "traceability", "data_handling"))
     cases = sb.get("cases") or []
     what = {k: re.sub(r"\s*\((?:[^()]|\([^()]*\))*\)", "", str((v or {}).get("what") or k).split(";")[0]).strip() for k, v in (cal.get("parameters") or {}).items()}
-    trust = [_e(x) for x in rec.get("limits_of_this_record", [])]
-    if cal.get("still_assumed"):
-        trust.append("Assumed, not measured: " + _e("; ".join(what.get(k, k) for k in cal["still_assumed"])) + ".")
+    trust = [_e(x) for x in uncovered or rec.get("limits_of_this_record", [])]
     if cases:
         trust.append(f"The solvers were run on {_s(len(cases), 'textbook problem')} with known answers: {'all came out right' if sb.get('pass_') else '<span class=fail>not all came out right</span>'}.")
     trust += [_e(w["text"]) + (f" Accepted because: {_e(w['override'])}." if w.get("override") else "") for w in rec.get("rule_warnings", [])]
     facts = [("Record", f"{d.get('name') or ''} {d.get('revision') or ''}, {d.get('date') or ''}".strip(" ,")), ("Supersedes", d.get("supersedes")), ("Result", str(rec.get("status") or "").replace("_", " ")), ("Kind of data", dh.get("declared_class")), ("Code", tr.get("code_commit")),
              ("Libraries", ", ".join(f"{k} {v}" for k, v in (tr.get("libraries") or {}).items()) if isinstance(tr.get("libraries"), dict) else tr.get("libraries"))] + [(k, v) for k, v in (tr.get("input_sha256") or {}).items()]
     checked = ""
+    if cal.get("still_assumed"):
+        checked = "<p>Assumed by the solvers, not measured, whether or not this design uses it: " + _e(re.sub(r"\bpeak_nm and hold_s\b", "a peak torque and a time to hold it", "; ".join(what.get(k, k) for k in cal["still_assumed"]))) + ".</p>"
     if findings is not None:
         wrong = [f for f in findings if not f["ok"]]
-        checked = (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong)
+        checked += (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong)
                    + (f"<p>In order: {_e('; '.join(f['text'] for f in findings if f['ok']))}.</p>" if len(wrong) < len(findings) else ""))
+    proof = f"""<h2>Evidence record</h2><p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
+<div class="small" style="margin-top:1.5rem">{checked}</div>
+""" if s.get("digest") else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
-<title>{_e(title)}: evidence record</title><style>{_fonts()}{CSS}{T.CSS}</style></head><body><main>
+<title>{_e(title)}: check report</title><style>{_fonts()}{CSS}{T.CSS}</style></head><body><main>
 <h1>{_e(title)}</h1>{f'<p class="lead mid">{_e(asked)}</p>' if asked else ''}
 <p class="lead{' fail' if bad else ''}">{_e(verdict)}</p>
 <p class="mid">Everything here is calculated. Nothing has been built, tested or measured{'' if not open_ else f', and {_s(len(open_), "question")} {"is" if len(open_) == 1 else "are"} still open'}.</p>
+{f'<div class="shot{" both" if lines else ""}"><img alt="{_e(title)}" src="{picture}"></div>' if picture else ''}{f'<div class="lines{" only" if not picture else ""}">{lines}</div>' if lines else ''}
 {f'<div class="fig"><img alt="The design, seen from outside" src="{image}">{"".join(marks)}</div>' if image else ''}
-<h2>{_s(len(done), 'check')}</h2><p class="mid">The line on each bar is the limit. A bar that reaches past it passes, and longer is safer.</p><ol>{''.join(items)}</ol>
+<h2>{_s(len(done), 'check')}</h2><p class="mid">{"The tightest comes first. " if len(done) > 1 else ""}The line on each bar is the limit. A bar that reaches past it passes, and longer is safer.</p><ol>{''.join(items)}</ol>
 {f'<p class="small">Not counted, because this design has nothing for them to look at: {_e("; ".join(skipped))}.</p>' if skipped else ''}
 {'<h2>Still open</h2><ul>' + ''.join(f'<li><h3>{_e(c["name"])}</h3><p class="mid">{_e((reqs[c["id"]].get("result") or {}).get("why") or c.get("question") or "Calculation alone cannot settle this.")}</p>{"".join(f"<p class=mid>{_e(x)}</p>" for x in _given(reqs[c["id"]]))}</li>' for c in open_) + '</ul>' if open_ else ''}
 <h2>The working and its sources</h2><ol class="work">{working}</ol>
 <h2>How far to trust it</h2><ul>{''.join(f'<li>{x}</li>' for x in trust)}</ul>
-<h2>Evidence record</h2><p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
-<div class="small" style="margin-top:1.5rem">{checked}</div>
-<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this record has not been sealed')}</span></p></div>
+{proof}<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this page was made from the run itself, which has no sealed record')}</span></p></div>
 </main></body></html>"""
 
 

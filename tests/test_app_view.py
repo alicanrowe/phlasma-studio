@@ -153,10 +153,9 @@ ROWTEXT = {"bearing": "bearing 'bearing'", "fatigue": "load point, rotating", "p
 @pytest.mark.parametrize("verb", [v for v in assembly.PLACED])
 def test_each_check_lists_every_input_that_moves_it(verb, tmp_path, monkeypatch):
     """run the sizing with one input changed at a time and compare the rows; the judge is stubbed, only its inputs matter here"""
-    import build123d
-    from phlasma.cad import lifecycle as LC, verbs as VB, verify as VF
+    from phlasma.cad import deliver as DL, lifecycle as LC, verbs as VB, verify as VF
     monkeypatch.setattr(VF, "verify", lambda *a, **k: {"outputs": {}, "checks": {"no_requirement_failed": {"pass": True}, "sealed_and_accepted": {"pass": True}}, "metrics": {"record_status": "verified"}})
-    monkeypatch.setattr(build123d, "export_step", lambda *a, **k: None)
+    monkeypatch.setattr(DL, "step", lambda shape, path, *a, **k: path)
     n = itertools.count()
 
     def rows(job):

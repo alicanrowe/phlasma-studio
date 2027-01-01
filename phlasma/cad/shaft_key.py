@@ -72,8 +72,9 @@ def shaft_key(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     files = {}
     try:
-        from build123d import Box, export_step
-        export_step(Box(L, b, h), os.path.join(out, "key.step"))
+        from build123d import Box
+        from . import deliver as DL
+        DL.step(Box(L, b, h), os.path.join(out, "key.step"), "Key")
         files = {"key_step": os.path.join(out, "key.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])

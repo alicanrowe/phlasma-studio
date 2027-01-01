@@ -1,0 +1,141 @@
+"""What a finished run hands over: its files under the names and headings a person looks for, the shopping list as a spreadsheet, and the check report as a page.
+
+Each file gets `group`: "cut" (goes straight to a laser, waterjet, router or knife), "send" (what a machine shop asks for), "print" (to lay on
+the table), "buy", "proof" (the check report) or "more" (the same again in other formats, and the record for a computer), with a plain `label`, `about` in one sentence and the name to save it under."""
+import os
+import re
+
+from . import catalog
+from .runs import _obj, _read
+
+GROUPS = ["cut", "send", "print", "buy", "proof", "more"]
+FOLDER = {"cut": "1 Cut it", "send": "2 Send to a shop", "print": "3 Print at home", "buy": "4 Buy", "proof": "5 Keep with it", "more": "More formats"}          # inside export.zip
+NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring", "pad": "Swivel pad"}
+RANK = ["DXF pattern to cut", "DXF cutting file", "DXF tooth outline", "G-code toolpath", "STEP solid", "STEP whole assembly", "PDF drawing", "PDF pattern to print", "CSV shopping list", "HTML check report", "STL mesh", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model"]
+ONE = {  # files with a name of their own -> (part, group, label, about)
+    "pattern.dxf": ("Pattern pieces", "cut", "DXF pattern to cut", "Every piece at full size, in mm, for a laser or knife cutter. Cut lines, stitch lines and marks are on layers of their own."),
+    "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "The same pieces at full size, black on white."),
+    "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render."),
+    "assembly.step": ("All parts", "send", "STEP whole assembly", "Every part you make, named and in its place. Bought parts aren't in it."),
+    "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
+    "sealed_record.json": ("Proof", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
+KIND = {  # ending -> (group, label, about)
+    ".step": ("send", "STEP solid", "The part itself, in mm. What a machine shop or another CAD program asks for."), ".pdf": ("send", "PDF drawing", "Views, sizes and notes on one A3 sheet. Send it with the solid."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."),
+    ".stl": ("more", "STL mesh", "For a 3D printer."), ".svg": ("more", "SVG drawing", "The drawing again, for a web page or a vector program."), ".dxf": ("more", "DXF drawing", "The drawing again, to scale, for a CAD program. Not a cutting file."),
+    ".glb": ("more", "GLB 3D model", "For a viewer or a render."), ".html": ("proof", "HTML check report", "Every check with its numbers, method and source, to print or read.")}
+
+
+def _nice(s):
+    s = re.sub(r"[_-]+", " ", s).strip()
+    return s[:1].upper() + s[1:]
+
+
+def files(v):
+    """the view's files again, grouped, named and in the order to show. A version that fails has nothing to cut or send: its drawings stay, under "more\""""
+    out, failed = [], v.get("status") == "failed" and v.get("verb") in catalog.CATALOG
+    for f in v.get("files") or []:
+        path, (stem, ext) = f["path"], os.path.splitext(f["name"])
+        part = "Proof" if ext == ".html" else NAMES.get(stem, _nice(stem))
+        group, label, about = KIND.get(ext, ("more", f.get("label") or _nice(stem), ""))
+        if f["name"] in ONE:
+            part, group, label, about = ONE[f["name"]]
+            if f["name"] == "buy.csv" and v.get("verb") in ("vest", "skirt"):
+                about = "Everything to buy, with how much and what size. Opens in a spreadsheet."
+        elif f["name"] == "pattern.pdf":
+            n = f.get("sheets")
+            part, group, label, about = "Pattern pieces", "print", "PDF pattern to print" + (f" at home, {n} sheets" if n else " at home"), "Full size on A4, to tape together. Print at 100%, then measure the square on the first sheet."
+        elif "/cut/" in path and ext == ".dxf":
+            inner = path.split("/cut/")[1].split("/")
+            part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
+            group, label, about = ("cut", "DXF tooth outline", "The true teeth and bore at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
+        elif f["name"] == f"{v.get('verb')}.json":
+            part, group, label, about = "Proof", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
+        if failed and group in ("cut", "send", "buy"):
+            if ext != ".pdf":
+                continue          # a part that fails its checks is there to be looked at, not to be made
+            group, about = "more", "Views and sizes, to look at. It fails a check, so don't make it from this."
+        what = re.sub(r" at home.*", "", label.split(" ", 1)[-1])
+        out.append({**f, "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy", "Pattern pieces", "All parts") else "") + what).lower() + ext})          # the ending says the format
+    order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
+    rank = lambda f: next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
+    return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("All parts", "Proof", "To buy"), order[f["part"]], rank(f)))
+
+
+def to_buy(out):
+    """the rows of buy.json. A generator marks a figure of its own with "(ours)", which is for whoever reads the source, not for whoever goes shopping"""
+    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    return [{k: w.replace(" (ours)", "") if isinstance(w, str) else w for k, w in r.items()} for r in rows]
+
+
+def shopping(out):
+    """a generator's buy.json [{name, qty, spec, note, kg?}] as buy.csv beside it; -> the rows"""
+    import csv
+    rows = to_buy(out)
+    path = os.path.join(out, "buy.csv")
+    if rows and not os.path.exists(path):
+        heavy = any(r.get("kg") for r in rows)
+        with open(path + ".part", "w", newline="", encoding="utf-8-sig") as f:          # the mark at the start makes Excel read \u00b2 and \u00d7 as they are
+            w = csv.writer(f)
+            w.writerow(("What", "How many", "Size and type", *(("Weight, kg",) if heavy else ()), "Note"))
+            w.writerows([r["name"], r.get("qty", 1), r.get("spec", ""), *((f"{r['kg']:g}" if r.get("kg") else "",) if heavy else ()), r.get("note", "")] for r in rows)
+        os.replace(path + ".part", path)
+    return rows
+
+
+# ---------------------------------------------------------------- the check report
+def report(root):
+    """the run's check report as one HTML page, from the same checks, names and numbers the window shows; None when there is nothing to report or it can't be made (the file the run wrote still stands)"""
+    from ..assure import report as R
+    from . import nearest, runs, view, words
+    v = _obj(os.path.join(root, "view", "view.json"))
+    if not v.get("checks"):
+        return None
+    try:
+        v = view.working(words.dress(v, root), root)
+        out = nearest.folder(root)
+        rec = _obj(os.path.join(out, "verify", "seal", "sealed_record.json")) or unsealed(v)
+        found = _read(os.path.join(out, "verify", "verify", "verification.json"), None)
+        found = found if isinstance(found, list) else found.get("findings") if isinstance(found, dict) else None
+        return R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))
+    except (ImportError, KeyError, TypeError, ValueError, OSError, AttributeError) as e:
+        import sys
+        print(f"report of {os.path.basename(root)}: {e!r}", file=sys.stderr, flush=True)
+        return None
+
+
+def unsealed(v):
+    """a garment's checks in the shape of a record: the drape's own measurements, which nobody has sealed"""
+    st = {"pass": "verified_simulated", "fail": "failed"}
+    return {"design": {"name": v.get("verb"), "date": "", "revision": ""}, "status": v.get("status"), "limits_of_this_record": [v["note"]] if v.get("note") else [],
+            "requirements": [{"id": c["id"], "text": c["name"], "status": st.get(c["status"], "unverified"), "method": "", "result": {k: c.get(k) for k in ("value", "limit", "op", "unit", "assumes")}} for c in v["checks"]]}
+
+
+def _text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def deliver(root, specs, title, out):
+    """after a view's parts are placed: out/assembly.step, and view/lines.svg for the printed report"""
+    from ..cad import deliver as DL, sheet as S
+    from build123d import Location
+    made = []
+    for p in specs:
+        if p.get("step") and not p.get("shown"):
+            solid = p["solid"] if not isinstance(p["solid"], tuple) else DL.read_step(os.path.join(out, p["step"]))          # a mesh stands in for it in the window: the file is the part
+            made.append((NAMES.get(os.path.splitext(p["step"])[0], p["name"].split(",")[0]), solid, p["pose"]))
+    if not made:
+        return
+    from OCP.gp import gp_Trsf
+    placed = []
+    for _, s, pose in made:
+        t = gp_Trsf()
+        t.SetValues(*[float(x) for x in pose[:12]])
+        placed.append(s.moved(Location(t)))
+    if len(made) > 1:
+        DL.assembly(os.path.join(out, "assembly.step"), title, made)
+    with open(os.path.join(root, "view", "lines.svg"), "w", encoding="utf-8") as f:
+        f.write(S.picture(placed))

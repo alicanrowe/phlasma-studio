@@ -233,11 +233,12 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         json.dump(sew, fh)
     placed, used = BP.layout(pieces, sa, width)
     sizes = " / ".join(f"{k} {m[k] / 10:g}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
-    title = f"{verb}, {sizes} cm, seam allowance {sa:g} mm"
+    title = f"{verb.capitalize()}, {sizes} cm, seam allowance {sa:g} mm"
     sheet = "leather" if mat == "leather" else "cloth"
     zip_edge, zip_mm = ("front", draft.length(pieces[1].line("front"))) if verb == "vest" else ("back", facts["hip_drop"] + m["band"])
     folds = [(zip_edge, 1000.0 * Z.SETBACK, None if verb == "vest" else facts["hip_drop"])]
-    drawn = [(*BP.lines(p, sa, sheet, folds), np.array([dx, dy])) for p, dx, dy in placed]
+    edges, key = BP.marks(pieces, seams)
+    drawn = [(*BP.lines(p, sa, sheet, folds, edges[p.name]), np.array([dx, dy])) for p, dx, dy in placed]
     area = sum(p.cut * 0.5 * abs(np.sum(C[:, 0] * np.roll(C[:, 1], -1) - np.roll(C[:, 0], -1) * C[:, 1])) for p in pieces for C in [p.cut_line(sa)]) / 1e6
     todo = BP.order(verb, pieces, sa, mat == "leather", zip_mm, 1000.0 * Z.SETBACK)
     sewn_mm = 2.0 * sum(draft.length(L) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e))  # each edge: once in its seam or hem, once as topstitching
@@ -247,7 +248,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
             json.dump(rows, fh, indent=1)
     BP.write_dxf(os.path.join(out, "pattern.dxf"), drawn, title)
     BP.write_svg(os.path.join(out, "pattern.svg"), drawn, title, width, used)
-    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo)
+    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo, key)
 
     # the body, drawn and collided with: one mesh
     bV, bF = body.mesh()
@@ -355,7 +356,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     still = c["settled"]
     checks["at_rest"]["pass"] = bool(checks["at_rest"]["pass"] and still["pass"])
     checks["at_rest"]["method"] += f"; and its mean place over the last quarter second drifts by less than 25 mm a second (95 % of points; {still.get('p95_mm_s', 0):.0f} here)"
-    checks["pieces_crossing"] = chk("No piece through another", "Does any piece pass through another?", c["pieces_crossing"]["edges"], 0, "<=", "", c["pieces_crossing"]["pass"], "mesh edges of one piece that pass through a face of another; fails above 0.05 % of a piece's edges", "", ["flare_mm"] if verb == "skirt" else ["ease_mm"])
+    checks["pieces_crossing"] = chk("No piece through another", "Do the pieces stay clear of each other?", c["pieces_crossing"]["edges"], 0, "<=", "", c["pieces_crossing"]["pass"], "mesh edges of one piece that pass through a face of another; fails above 0.05 % of a piece's edges", "", ["flare_mm"] if verb == "skirt" else ["ease_mm"])
     worn = c["worn"]
     checks["worn"] = chk("Worn where it belongs", "Is it on the body at the right height?", abs(worn.get("top_mm", 0) - top), 60 if verb == "vest" else 25, "<=", "mm", worn["pass"], f"how far its top edge hangs from the {'shoulder' if verb == 'vest' else 'waist'} it was cut for; its hem is {worn.get('bottom_mm', 0)} mm over the floor. " + "; ".join(worn.get("problems", [])), "", ["length_mm"])
     for k, v in c.items():  # anything else the drape engine found wrong is a failure here too
@@ -398,7 +399,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     res += [{"label": "Hem height varies by", "value": round(float(np.ptp(hem[:, 2])), 1), "unit": "mm"}, {"label": f"{'Hide' if mat == 'leather' else 'Cloth'} in the pieces", "value": round(area, 3), "unit": "m²"}, {"label": "Weight", "value": round(area * M["density"], 2), "unit": "kg"},
             {"label": "Length of " + ("hide" if mat == "leather" else "cloth") + " in the layout", "value": round(used), "unit": "mm"}]
     sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k not in ("profile", "ridge")}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
-          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
+          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "marks": BP.sewn(p, edges[p.name], folds), "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
           "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
           "assumptions": [*(["garment leather 0.8 mm thick, 0.53 kg/m2, bending as measured on 0.6 mm goat nappa (Phebe 2012, JALCA 107:78, Table I)"] if mat == "leather" else ["the cloth's bending (a bending length of 2.2 cm) is ours, not measured"]), "seams bend like the sheet beside them, at rest flat"],
           "limits": ["simulation only, nothing built", "the body is a tailor's form that matches the girths asked for, not a scan", "one layer of cloth: no lining, interfacing or facings"]}

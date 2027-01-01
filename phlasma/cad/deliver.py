@@ -5,6 +5,7 @@ buy.json   [{"name", "qty", "spec", "note"}]
 todo.json  ["Do this.", ...]
 driving    [{"label", "value", "from": [x, y, z], "to": [x, y, z], "unit", "side"}]: the sizes that make the part, in its own frame, for the drawing (drawing.sheet)"""
 import json
+import math
 import os
 import re
 
@@ -23,6 +24,52 @@ def drills(m):
     return (round(m - p, 3), round(m - 1.0825 * p, 3)) if p else ()
 
 
+# ---------------------------------------------------------------- stock: what the made parts are cut from
+# Round bar a stockist cuts to length, mm. Steel: bright EN1A, metric, themetalstore.co.uk/products/en1a-mild-steel-round-bar-metric (8 to 50), with 6 from RS PRO's list
+# (uk.rs-online.com 4243380 and its neighbours) and 15 from bmsteel.co.uk/15mm-bright-round-bar. Aluminium: the stock list at 1stchoicemetals.co.uk/category/aluminium/round-bar
+# (metric sizes, and the inch ones over 40). Read from those pages on 1 Jan 2027. Other metals: no list was read, so the size is given as "at least".
+BARS = {"steel": (6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 45, 50), "aluminium": (10, 12, 15, 20, 25, 30, 40, 44.45, 50.8, 57.15, 63.5, 69.85, 76.2, 82.55, 88.9, 101.6, 114.3, 127, 139.7, 152.4, 177.8, 203.2)}
+FACING = 3.0          # mm added to a bar's length for sawing and facing both ends (ours)
+PINS = (4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 45, 50)          # lengths of slotted spring pins, ISO 8752 (fasteners.eu/standards/ISO/8752)
+DENSITY = {"bronze": 8800.0}          # kg/m3, tin bronze, a rounded handbook figure used for the weight on the shopping list only; the rest are in materials.py
+
+
+def spring_pin(d, across):
+    """(length, what to do with it): the longest listed pin that does not stand out of a hub this wide"""
+    L = max((x for x in PINS if x <= across), default=PINS[0])
+    return L, f"The longest that stays inside the {across:g} mm hub."
+
+
+def _metal(material):
+    m = str(material or "")
+    return "aluminium" if m.startswith(("6", "alu")) else "steel" if m[:4] in ("1018", "8.8_") else ""
+
+
+def stock(shape, material, thickness=None):
+    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is turned, else a block"""
+    from .drawing import holes
+    from .materials import MATERIALS
+    from .sheet import look, size as fig
+    hs = holes(shape)
+    bb = shape.bounding_box()
+    ext = [bb.size.X, bb.size.Y, bb.size.Z]
+    rho = MATERIALS[material]["rho"] if material in MATERIALS else DENSITY.get(str(material))
+    kg = lambda mm3: round(mm3 * 1e-9 * rho, 3) if rho else None
+    if thickness:
+        k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
+        w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
+        return {"shape": "plate", "say": f"{fig(thickness)} mm thick, at least {fig(w)} x {fig(h)} mm", "kg": kg(w * h * float(thickness))}
+    for i in range(3):
+        o = [j for j in range(3) if j != i]
+        D = max(ext[j] for j in o)
+        if abs(ext[o[0]] - ext[o[1]]) < 0.01 * D and any(h["kind"] == "boss" and abs(h["axis"][i]) > 0.999 and abs(h["d"] - D) < 0.02 for h in hs):
+            got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
+            L = math.ceil(ext[i] + FACING)
+            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
+    a, b, c = sorted(ext, reverse=True)
+    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c)}
+
+
 def item(name, qty, spec, note=""):
     return {"name": name, "qty": int(qty), "spec": spec, "note": note}
 
@@ -32,31 +79,173 @@ def size(label, value, a, b, side="", unit="mm"):
 
 
 def lists(out, buy, todo):
-    """write both lists -> {"buy": path, "todo": path}"""
+    """write both lists -> {"buy": path, "todo": path}. The metal for every part made here (made.json, from `part`) comes first, then what the generator names; equal rows become one"""
+    from .sheet import material
+    try:
+        with open(os.path.join(out, "made.json"), encoding="utf-8") as f:
+            made = json.load(f)
+    except (OSError, ValueError):
+        made = {}
+    rows = []
+    for m in made.values():
+        if m.get("stock"):
+            q, t = m["stock"], m["title"]
+            rows.append({**item(f"{q['shape'].capitalize()}, {material(m['material'])}", m["quantity"], q["say"], f"For the {t[:1].lower() + t[1:] if t[1:2].islower() else t}." + (f" {'Each' if m['quantity'] > 1 else 'It'} weighs {weight(m['kg'])} when finished." if m.get("kg") else "")), **({"kg": round(q["kg"] * m["quantity"], 3)} if q.get("kg") else {})})
+    for r in buy:
+        same = next((x for x in rows if (x["name"], x["spec"], x["note"]) == (r["name"], r["spec"], r["note"])), None)
+        if same:
+            same["qty"] += r["qty"]
+        else:
+            rows.append(dict(r))
     files = {}
-    for k, v in (("buy", buy), ("todo", todo)):
+    for k, v in (("buy", rows), ("todo", todo)):
         files[k] = os.path.join(out, k + ".json")
         with open(files[k], "w") as f:
             json.dump(v, f, indent=1)
     return files
 
 
-def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, log=None, **kw):
-    """<name>.step, and <name>.svg and .dxf of `draw` (the solid itself when left out) -> (files, sheet report). A drawing that fails is reported, never hidden."""
+def weight(kg):
+    return f"{1000 * kg:.0f} g" if kg < 1 else f"{kg:.2g} kg" if kg < 10 else f"{kg:.0f} kg"
+
+
+# ---------------------------------------------------------------- STEP
+def step(shape, path, name):
+    """one part as STEP, in mm, under its own name: a shape of one solid is written as that solid, so it opens as a part and not as an assembly holding a "COMPOUND\""""
+    from build123d import Compound, Solid
+    got = list(shape.solids())
+    if len(got) == 1:
+        s = Solid(_still(got[0].wrapped))
+        s.label = name
+    else:
+        for i, q in enumerate(got, 1):
+            q.label = f"{name} {i}"
+        s = Compound(children=got, label=name)
+    _write_step(s, path, name)
+    from OCP.BinTools import BinTools
+    BinTools.Write_s(s.wrapped, os.path.splitext(path)[0] + ".brep")
+    return path
+
+
+def read_step(path):
+    """the solids of a STEP file written here, from the kernel's own copy beside it (reading a gear back from STEP takes 20 s, the copy 0.1 s)"""
+    from build123d import Shape
+    from OCP.BinTools import BinTools
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopoDS import TopoDS_Shape
+    own = os.path.splitext(path)[0] + ".brep"
+    if os.path.exists(own) and os.path.getmtime(own) >= os.path.getmtime(path):
+        s = TopoDS_Shape()
+        if BinTools.Read_s(s, own):
+            return Shape.cast(s)
+    r = STEPControl_Reader()
+    r.ReadFile(path)
+    r.TransferRoots()
+    return Shape.cast(r.OneShape())
+
+
+def _still(shape):
+    """a shape with its placement worked into its geometry: with one left on it, the writer makes an assembly of one part"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.TopLoc import TopLoc_Location
+    at = shape.Location()
+    return shape if at.IsIdentity() else BRepBuilderAPI_Transform(shape.Located(TopLoc_Location()), at.Transformation(), True).Shape()
+
+
+def assembly(path, name, parts):
+    """every part in its place, as one STEP file. parts: [(name, solid, 4 x 4 pose, row by row in one list)]; the same part twice is one part placed twice"""
+    from build123d import Compound, Location, Solid
+    from OCP.gp import gp_Trsf
+    kids = []
+    for n, solid, pose in parts:
+        t = gp_Trsf()
+        t.SetValues(*[float(x) for x in pose[:12]])
+        for q in solid.solids():
+            s = Solid(q.wrapped).moved(Location(t))
+            s.label = n
+            kids.append(s)
+    return _write_step(Compound(children=kids, label=name), path, name)
+
+
+def _write_step(shape, path, name):
     from build123d import export_step
+    export_step(shape, path)
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        text = f.read()
+    safe = name.encode("ascii", "replace").decode().replace("'", "''")
+    head, sep, rest = text.partition("ENDSEC;")          # the header's own words: what it is and what wrote it, not "Open CASCADE Shape Model" by "Author"
+    head = head.replace("'Open CASCADE Model'", f"'{safe}, millimetres'").replace("'Open CASCADE Shape Model'", f"'{safe}'").replace("('Author')", "('PHLASMA')")
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(head + sep + rest)
+    return path
+
+
+def cut_file(path, loops):
+    """closed outlines at full size, in mm, as one DXF. loops: [(points, layer)]; holes on CUT_INNER, so a machine can cut them first"""
+    import ezdxf
+    doc = ezdxf.new("R2010")
+    doc.units = ezdxf.units.MM
+    doc.layers.add("CUT_INNER", color=5), doc.layers.add("CUT_OUTER", color=1)
+    for pts, layer in sorted(loops, key=lambda q: q[1]):
+        doc.modelspace().add_lwpolyline([tuple(map(float, p)) for p in pts], close=True, dxfattribs={"layer": layer})
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    doc.saveas(path)
+    return path
+
+
+# ---------------------------------------------------------------- one part
+def threads(text):
+    """({drawn diameter of a tapped hole: thread}, {outside diameter: thread}) that a part's own words name: "Tap the hole M6", "Thread both ends M4", "then tap Tr10x2\""""
+    size_ = r"((?:M\d+(?:\.\d+)?|Tr\d+ ?x ?\d+))\b"
+    text = str(text or "")
+    tap, rod = (set(re.findall(r"\b" + w + r"\b[^.;]*?\b" + size_, text)) for w in ("[Tt]ap", "[Tt]hread"))
+    holes_, rods = {}, {}
+    for t in tap:
+        if t[0] == "M":
+            holes_.update({d: t for d in drills(float(t[1:]))})
+        else:
+            d, p = map(float, re.findall(r"\d+", t))
+            holes_[d - p] = f"Tr{d:g} \u00d7 {p:g}"          # the nut's minor diameter is d - P (ISO 2904)
+    for t in rod:
+        n = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", t)]
+        rods[n[0]] = t if t[0] == "M" else f"Tr{n[0]:g} \u00d7 {n[1]:g}"
+    return holes_, rods
+
+
+def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, log=None, bought=False, **kw):
+    """<name>.step, and <name>.svg and .dxf of `draw` (the solid itself when left out) -> (files, sheet report). A drawing that fails is reported, never hidden.
+    bought: the metal for it is already on the generator's own shopping list. data, rings: a gear's table and circles (drawing.sheet)"""
     from . import drawing as DR
-    files = {f"{name}_step": os.path.join(out, name + ".step")}
-    export_step(solid, files[f"{name}_step"])
+    from .materials import MATERIALS
+    files = {f"{name}_step": step(solid, os.path.join(out, name + ".step"), title)}
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
+    shape, mat, qty = draw if draw is not None else solid, kw.get("material"), int(kw.get("quantity") or 1)
     meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}}
-    made = {float(m) for m in re.findall(r"\b[Tt]ap\b[^.;]*?\bM(\d+(?:\.\d+)?)\b", str(info or ""))} | ({float(str(kw["tapped"])[1:])} if kw.get("tapped") else set())
-    tapped = {d: f"M{m:g}" for m in made for d in drills(m)}          # the part's own text names its threads; the holes that have their drill's size are those
+    got = None
+    try:
+        got = None if bought or not mat else stock(shape, mat, kw.get("thickness"))
+        if got and got["shape"] == "round bar" and got.get("d"):
+            meta["thickness"] = f"{got['d']:g} mm round bar"
+        path = os.path.join(out, "made.json")
+        made = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                made = json.load(f)
+        made[name] = {"title": title, "material": mat, "quantity": qty, "kg": round(float(solid.volume) * 1e-9 * MATERIALS[mat]["rho"], 4) if mat in MATERIALS else None, "stock": got}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(made, f, indent=1)
+    except Exception as e:  # noqa: BLE001 - a shopping row is not worth a part
+        if log:
+            log("stock_failed", part=name, error=str(e)[:200])
+    tapped, rods = threads(info)          # the part's own text names its threads; the holes that have their drill's size are those
     if kw.get("tapped"):          # a part that says it has one thread may draw that hole at the thread's own size
-        tapped.setdefault(float(str(kw["tapped"])[1:]), str(kw["tapped"]))
+        m = str(kw["tapped"])
+        tapped.update({d: m for d in drills(float(m[1:]))})
+        tapped.setdefault(float(m[1:]), m)
     if kw.get("tapped") and gdt and gdt.get("holes"):          # the sheet names the thread, not the drill
         gdt = {**gdt, "holes": [{**h, "tapped": h.get("tapped", kw["tapped"])} for h in gdt["holes"]]}
     try:
-        rep = DR.sheet(draw if draw is not None else solid, title, svg, dxf, gdt=gdt, driving=[dict(x) for x in driving], meta=meta, tapped=tapped)
+        rep = DR.sheet(shape, title, svg, dxf, gdt=gdt, driving=[dict(x) for x in driving], meta=meta, tapped=tapped, threads=rods, data=kw.get("data"), rings=kw.get("rings"), picture=solid if draw is not None else None)
         files[f"{name}_drawing"] = svg
     except Exception as e:  # noqa: BLE001 - see above
         rep = {"error": str(e)[:200]}

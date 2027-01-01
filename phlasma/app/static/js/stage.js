@@ -236,11 +236,12 @@ export class Stage {
   placeTags() {
     const say = this.el.classList.contains('has-say') && this.v.orbit.zoom_ < 0.99; this.shade.hidden = !say; if (say) { const o = this.canvas.getBoundingClientRect(), q = [...this.say.children].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect()), x0 = Math.min(...q.map((e) => e.left)) - o.left - 4, y0 = Math.min(...q.map((e) => e.top)) - o.top - 2, x1 = Math.max(...q.map((e) => e.right)) - o.left + 4, y1 = Math.max(...q.map((e) => e.bottom)) - o.top + 2; Object.assign(this.shade.style, { transform: `translate(${x0}px,${y0}px)`, width: `${x1 - x0}px`, height: `${y1 - y0}px` }); }
     if (this.notches && this.tab === 'pattern') this.notches.path.setAttribute('d', this.notches.at.map((q) => `M${q.map((a) => { const p = this.v.project(a); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join('L')}`).join(''));
+    for (const t of this.notches?.text || []) { const p = this.v.project(t.at), q = this.v.project(t.to); t.el.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${(Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI).toFixed(1)})`); }
     const taken = this.mode === 'stress' ? this.keep() : [], lines = [], metal = this.mode === 'stress' ? this.v.outlines() : [], area = this.v.area, top = area ? area.y0 : 0, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     for (const l of this.labels || []) {
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight;
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
-      if (l.under) { const p = this.v.project(l.under); put(el, p.x - w / 2, p.y - 2); continue; } // the name of a flat piece
+      if (l.under) { const p = this.v.project(l.under), row = this.labels.filter((o) => o.under).map((o) => this.v.project(o.under).y).filter((y) => Math.abs(y - p.y) < 24); put(el, p.x - w / 2, Math.max(...row) - 2); continue; } // the name of a flat piece
       // beside the metal, never on it: the nearest clear place on any side, and a fine line back to the point
       const { x, y } = l.load; l.wire ||= this.tags.appendChild(h('i', { class: 'wire' })); let best = null; if (x < L || x > W || y < top || y > H) { el.style.visibility = 'hidden'; l.wire.hidden = true; continue; }
       for (const a of TURNS) { const c = Math.cos(a), n = Math.sin(a), rx = Math.abs(c) * (w / 2) + Math.abs(n) * (hh / 2); for (const k of [12, 22, 36, 54, 76, 102, 132, 168, 210, 260, 320, 390]) {
@@ -262,6 +263,8 @@ export class Stage {
     // the marks that are matched up when it's sewn, drawn over the picture
     const ns = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(ns.namespaceURI, 'path'); ns.setAttribute('class', 'notches'); ns.setAttribute('aria-hidden', 'true'); ns.append(path); this.tags.append(ns);
     this.notches = { path, at: view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, n) => { const o = out[n]?.box; if (!o || !p.notches?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.notches.map((q) => q.map(([x, y]) => [x + dx, y + dy, 2])); }) };
+    // two edges sewn together carry the same letter, and how long the seam is
+    this.notches.text = view.pattern.pieces.filter((p) => p.outline?.length > 2).flatMap((p, k) => { const o = out[k]?.box; if (!o || !p.marks?.length) return []; const dx = o[0] - Math.min(...p.outline.map((a) => a[0])), dy = o[1] - Math.min(...p.outline.map((a) => a[1])); return p.marks.map((q) => { const el = document.createElementNS(ns.namespaceURI, 'text'), r = q.turn * Math.PI / 180, x = q.at[0] + dx, y = q.at[1] + dy; el.textContent = q.text.replace(/[\d.]+ cm$/, (c) => withUnit(parseFloat(c) * 10 / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')); ns.append(el); return { el, at: [x, y, 2], to: [x + 20 * Math.cos(r), y + 20 * Math.sin(r), 2] }; }); });
     this.pieces = out; this.frame(false); this.v.draw(); this.onFrame?.();
   }
 

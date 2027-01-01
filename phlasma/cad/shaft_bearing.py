@@ -156,11 +156,11 @@ def _deliver(s, req, mat, out, log, rf, xs):
     b, h, L, S = s["bearing_data"], s["housing"], float(req["span_mm"]), DL.size
     d, B, D, Db = s["shaft_diameter_mm"], float(b["B"]), float(b["D"]), s["body_diameter_mm"]
     long, x, top = L + 2 * B + 10, h["length"] / 2, h["R"]
-    files = {}
+    files = {}          # the seats: j5 up to 18 mm, k5 over it, H6 in a housing that is not split: normal load, inner ring turning (nhbb.com, shaft and housing fits, tables II and III, read 1 Jan 2027)
     step = [S("Body", Db, (-Db / 2, 0, 0), (Db / 2, 0, 0), "diameter"), S("Body length", L - 2 * xs, (Db / 2, 0, xs - L / 2), (Db / 2, 0, L / 2 - xs), "right"), S("Shoulder fillet", rf, (d / 2, 0, L / 2 - xs), (d / 2 + rf, 0, L / 2 - xs), "radius")] if Db else []
     for nm, solid, title, m, info, dims in (
-            ("shaft", shaft_solid(d, L, B, Db, rf, xs), "Shaft", mat, f"Ground to the bearing's fit at both ends, {s['bearing']}.", [S("Length", long, (d / 2, 0, -long / 2), (d / 2, 0, long / 2), "right"), S("Seat", d, (-d / 2, 0, long / 2), (d / 2, 0, long / 2), "diameter"), *step]),
-            ("housing", housing_solid(h, L), "Bearing housing", "1018_cold_drawn", f"Bore both seats {D:g} mm in one setting. Ring grooves {h['ring_d']:g} mm by {h['ring_w']:g} wide (DIN 472). Four holes {h['hole']:g} mm.",
+            ("shaft", shaft_solid(d, L, B, Db, rf, xs), "Shaft", mat, f"Grind both bearing seats to {d:g} {'j5' if d <= 18 else 'k5'}, for {s['bearing']} bearings turning with the shaft.", [S("Length", long, (d / 2, 0, -long / 2), (d / 2, 0, long / 2), "right"), S("Seat", d, (-d / 2, 0, long / 2), (d / 2, 0, long / 2), "diameter"), *step]),
+            ("housing", housing_solid(h, L), "Bearing housing", "1018_cold_drawn", f"Bore both seats {D:g} H6 in one setting. Ring grooves {h['ring_d']:g} mm by {h['ring_w']:g} wide (DIN 472). Four holes {h['hole']:g} mm.",
              [S("Between bearings", L, (-L / 2, 0, top), (L / 2, 0, top), "top"), S("Length", 2 * x, (-x, 0, -h["axis"]), (x, 0, -h["axis"]), "bottom"), S("Width", h["base_w"], (x, -h["base_w"] / 2, -h["axis"]), (x, h["base_w"] / 2, -h["axis"]), "bottom"),
               S("Shaft height", h["axis"], (x, 0, -h["axis"]), (x, 0, 0), "left"), S("Seat", D, (x, -D / 2, 0), (x, D / 2, 0), "diameter"), S("Seat depth", h["upright"] - LIP, (x - h["upright"] + LIP, 0, D / 2), (x, 0, D / 2), "top"), S("Base", h["base_t"], (-x, 0, -h["axis"]), (-x, 0, h["base_t"] - h["axis"]), "left"),
               S("Holes along", 2 * h["hole_x"], (-h["hole_x"], h["hole_y"], -h["axis"]), (h["hole_x"], h["hole_y"], -h["axis"]), "bottom"), S("Holes across", 2 * h["hole_y"], (h["hole_x"], -h["hole_y"], -h["axis"]), (h["hole_x"], h["hole_y"], -h["axis"]), "bottom")])):

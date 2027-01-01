@@ -9,7 +9,7 @@ import os
 import re
 import statistics
 
-from . import catalog, working
+from . import catalog, handover, working
 from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
@@ -125,6 +125,8 @@ def short(c):
     if c.get("actual_text"):
         return c["actual_text"]
     r = room(c)
+    if c.get("limit") == 0 and c["op"][0] == "<" and not c.get("yes_no"):          # nothing is allowed, so there is no multiple of it
+        return c["value_text"] if c.get("value") else "None"
     if r is None:
         return "No" if c["status"] == "fail" else "Yes"
     return "over 10\u00d7 what's needed" if r > 10 else f"{times(r)} what's needed"
@@ -442,92 +444,18 @@ def about(seconds):
 
 
 # ---------------------------------------------------------------- files
-NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring"}
-GROUPS = ("cut", "send", "print", "buy", "proof", "more")          # where a file stands in the window, in this order: what cuts it, what a shop asks for, what is printed at home, what is bought, the checks, and the same things in other formats
-SOLID = "The 3D solid. What a machine shop or another CAD program asks for."
-CUT = "The outline at full size, for a laser, waterjet or router."
-PROOF = "Every check with its numbers, method and source, to print or read."
-EVERY = {"pattern.dxf": ("Pattern pieces", "cut", "DXF cutting file", "Every piece at full size, for a laser or knife cutter."), "pattern.pdf": ("Pattern", "print", "PDF pattern to print at home", "Full size on A4. Print at 100%, tape the sheets together and cut round the line."),
-         "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "Every piece at full size, with seams and grain."), "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render.")}
-
-
-def _sheets(root, path):
-    """how many pages a PDF has, from the PDF itself; 0 when it can't be told"""
-    try:
-        with open(os.path.join(root, *path.split("/")), "rb") as f:
-            return len(re.findall(rb"/Type\s*/Page\b", f.read()))
-    except (OSError, TypeError):
-        return 0
-
-
-def _nice(s):
-    s = re.sub(r"[_-]+", " ", s).strip()
-    return s[:1].upper() + s[1:]
-
-
-def _to_buy(out):
-    """the rows of buy.json. A generator marks a figure of its own with "(ours)", which is for whoever reads the source, not for whoever goes shopping"""
-    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
-    return [{k: v.replace(" (ours)", "") if isinstance(v, str) else v for k, v in r.items()} for r in rows]
-
-
 def shopping(out):
-    """a generator's buy.json [{name, qty, spec, note}] as buy.csv beside it; -> the rows"""
-    import csv
-    rows = _to_buy(out)
-    path = os.path.join(out, "buy.csv")
-    if rows and not os.path.exists(path):
-        with open(path + ".part", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(("What", "How many", "Size and type", "Note"))
-            w.writerows([r["name"], r.get("qty", 1), r.get("spec", ""), r.get("note", "")] for r in rows)
-        os.replace(path + ".part", path)
-    return rows
+    return handover.shopping(out)
 
 
 def to_do(root):
     """(what is still to be done by hand, what is still to be bought), as the generator wrote them"""
     out = os.path.join(root, "out")
-    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], _to_buy(out)
+    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], handover.to_buy(out)
 
 
-def files(v, root=None):
-    """the files again, with what each is: {part, label, about, save_as} and the group it stands in (GROUPS). A cutting file is only ever the outline of a flat plate;
-    a drawing's DXF is the same views as the drawing, to scale. By group, then part, in the order the parts are drawn. A generator that names its own group and label keeps them."""
-    out, gear = [], v["verb"] == "spur_gear"
-    outlines = {f["path"].split("/cut/")[1].split("/")[0] for f in v.get("files") or [] if "/cut/" in f["path"]}
-    for f in v.get("files") or []:
-        path, name, own = f["path"], f["name"], f["group"] in GROUPS and f["group"] not in ("proof", "buy") and not f.get("part")
-        stem, ext = os.path.splitext(name)
-        if (f["group"] in ("make", "cut", "print") or f["group"] == "send" and ext not in (".pdf", ".svg")) and v.get("status") == "failed" and v["verb"] in catalog.CATALOG:
-            continue          # a part that fails its checks is there to be looked at, not to be cut
-        if name in EVERY:
-            part, group, lab, what = EVERY[name]
-            n = _sheets(root, path) if name == "pattern.pdf" and root else 0
-            lab += f", {n} sheets" if n > 1 else ""
-        elif "/cut/" in path and ext == ".dxf":
-            inner = path.split("/cut/")[1].split("/")
-            part, group, lab, what = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"], "cut", "DXF cutting file", CUT
-        elif name == "buy.csv":
-            part, group, lab, what = "To buy", "buy", "CSV shopping list", "Everything to buy, with how many and what size. Opens in a spreadsheet."
-        elif name == "sealed_record.json":
-            part, group, lab, what = "Checks", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered."
-        elif name == v["verb"] + ".json":
-            part, group, lab, what = "Checks", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
-        elif ext == ".html":
-            part, group, lab, what = "Checks", "proof", "HTML check report", PROOF
-        else:
-            part = NAMES.get(stem, _nice(stem))
-            flat = ext == ".dxf" and gear          # a gear's DXF is its true outline, not views
-            group, lab, what = {".step": ("send", "STEP solid", SOLID), ".stl": ("print", "STL mesh", "For a 3D printer."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."), ".svg": ("more", "SVG drawing", "Views and sizes, to print."), ".pdf": ("send", "PDF drawing", "Views and sizes, to print or send to a shop."),
-                                ".dxf": ("more" if stem in outlines else "cut", "DXF outline", "The tooth outline at full size, for wire cutting or a laser.") if flat else ("more", "DXF drawing", "The same views, to scale, for a CAD program. Not a cutting file."),
-                                ".glb": ("more", "GLB 3D model", "For a viewer or a render.")}.get(ext, (f["group"] if f["group"] in GROUPS else "more", f["label"], ""))
-        if own:
-            group, lab = f["group"], f["label"]
-        out.append({**f, "part": part, "group": group, "label": lab, "about": f.get("about") or what, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Checks", "To buy", "Pattern") else "") + re.sub(r"^(?:DXF|STEP|STL|PDF|SVG|GLB|CSV|JSON|HTML) ", "", lab)).strip("-").lower() + ext})          # the ending says the format
-    order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
-    rank = ["CSV shopping list", "DXF cutting file", "DXF outline", "STEP solid", "STL mesh", "G-code toolpath", "PDF drawing", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model", "HTML check report"]
-    return sorted(out, key=lambda f: (GROUPS.index(f["group"]), order[f["part"]], rank.index(f["label"]) if f["label"] in rank else 99))
+def files(v):
+    return handover.files(v)
 
 
 CAVEAT = {  # the one thing about a kind of part that its checks leave out and that matters before anyone uses it: (a check that would cover it, the sentence), said beside the verdict
@@ -617,7 +545,7 @@ def dress(v, root):
         elif s.get("note"):
             s["note"] = once(s["note"], s.get("compare"))
     if v.get("files"):
-        v["files"] = files(v, root)
+        v["files"] = files(v)
         v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
     f = v.get("failure")
     if f and v["status"] == "failed":

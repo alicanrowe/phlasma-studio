@@ -111,7 +111,7 @@ def test_only_a_flat_plates_outline_is_called_a_cutting_file():
         return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
     v = {"verb": "clamp", "title": "C-clamp", "parts": [{"id": "frame", "name": "Frame"}, {"id": "screw", "name": "Screw"}], "files": [f("screw.dxf"), f("frame.dxf"), f("frame.step"), f("cut/profile.dxf"), f("screw.step"), f("verify/seal/sealed_record.json", "proof")]}
     got = W.files(v)
-    assert [(q["part"], q["label"]) for q in got if q["group"] in ("cut", "send")] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")]
+    assert [(q["part"], q["label"]) for q in got if q["group"] != "more"] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")] and [q["group"] for q in got] == ["cut", "send", "send", "more", "more", "more"]
     assert all("Not a cutting file" in q["about"] for q in got if q["name"] in ("screw.dxf", "frame.dxf")) and len({q["save_as"] for q in got}) == len(got)
     assert W.files({**v, "files": got}) == got
 

@@ -164,30 +164,38 @@ def wheel_solid(w, m, F, teeth=True):
     return s - Pos(0, 0, -1) * Cylinder(d / 2, top + 1, align=low) - Pos(0, (d / 2 + k["t2"]) / 2, -1) * Box(k["b"], d / 2 + k["t2"], top + 1, align=low)
 
 
-def write_gear_files(out, m, w, face, tag, mat=None, log=None):
+def span(m, N, phi_deg=20.0):
+    """(teeth, mm) between a disc micrometer's flat faces over that many teeth: k - 1 base pitches and one base tooth thickness, W = m cos(phi) (pi (k - 1/2) + N inv(phi))
+    (KHK gear technical reference, tooth thickness, table 5.10, for no profile shift; the test measures it on the drawn outline)"""
+    k = max(2, round(N * phi_deg / 180.0 + 0.5))
+    return k, m * math.cos(math.radians(phi_deg)) * (math.pi * (k - 0.5) + N * GP.inv(math.radians(phi_deg)))
+
+
+def tooth_table(m, N, mate=None):
+    """what a gear cutter reads off the sheet"""
+    k, W = span(m, N)
+    return [("Teeth", f"{N}"), ("Module", f"{m:g} mm"), ("Pressure angle", "20\u00b0"), ("Tooth form", "full depth, no shift"), ("Pitch diameter", f"{m * N:g} mm"), ("Root diameter", f"{m * (N - 2.5):g} mm"), ("Tooth depth", f"{2.25 * m:g} mm"),
+            (f"Across {k} teeth", f"{W:.3f} mm"), *([("Mating gear", f"{mate} teeth"), ("Centre distance", f"{m * (N + mate) / 2:g} mm")] if mate else []), ("Backlash", "none, as drawn"), ("Accuracy class", "none asked for")]
+
+
+def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
     pts, N, S = GP.tooth_outline(m, w["teeth"]), w["teeth"], DL.size
     d, ra = w["shaft_mm"], m * (w["teeth"] / 2 + 1)
-    data = f"{N} teeth, module {m:g}, 20 degree full depth, pitch diameter {m * N:g} mm. Drawn without its teeth; the outline file has them."
+    data = "Tooth outline: see the cutting file and the solid. The views show the blank, with its pitch circle (chain line) and root circle (thin line)."
     dims = [S("Outside", 2 * ra, (-ra, 0, face), (ra, 0, face), "diameter"), S("Face", face, (ra, 0, 0), (ra, 0, face), "right")]
     if w["kind"] == "shaft":
         z = w["stub"]
         dims += [S("Shaft", d, (-d / 2, 0, face + z), (d / 2, 0, face + z), "diameter"), S("Shaft each side", z, (d / 2, 0, face), (d / 2, 0, face + z), "right"), S("Overall", face + 2 * z, (-d / 2, 0, -z), (-d / 2, 0, face + z), "left")]
     else:
         k, top = w["key"], face + w["hub_l"]
-        data += f" Key seat {k['b']:g} wide, {d + k['t2']:g} mm across bore and seat (DIN 6885-1)."
+        data += f" Key seat {k['b']:g} wide, {d + k['t2']:g} mm across bore and seat (DIN 6885-1). Bore H7, to slide on h6 ground bar; fit the seat to the key."
         dims += [S("Bore", d, (-d / 2, 0, top), (d / 2, 0, top), "diameter"), S("Key seat", k["b"], (-k["b"] / 2, d / 2 + k["t2"], top), (k["b"] / 2, d / 2 + k["t2"], top), "top"), S("Bore and key seat", d + k["t2"], (0, -d / 2, top), (0, d / 2 + k["t2"], top), "left")]
         if w["hub_l"]:
             dims += [S("Boss", w["hub_d"], (-w["hub_d"] / 2, 0, top), (w["hub_d"] / 2, 0, top), "diameter"), S("Overall", top, (-ra, 0, 0), (-ra, 0, top), "left")]
-    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat)
+    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
+    path = os.path.join(out, "cut", tag, "profile.dxf")
     try:
-        import ezdxf
-        doc = ezdxf.new("R2010")
-        doc.modelspace().add_lwpolyline(pts, close=True)
-        if w["kind"] == "bore":
-            doc.modelspace().add_lwpolyline(bore_outline(w), close=True)
-        path = os.path.join(out, "cut", tag, "profile.dxf")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        doc.saveas(path)
+        DL.cut_file(path, [(pts, "CUT_OUTER"), *([(bore_outline(w), "CUT_INNER")] if w["kind"] == "bore" else [])])
         files[f"{tag}_dxf"] = path
     except ImportError:
         files[f"{tag}_dxf_error"] = "ezdxf not installed"
@@ -321,7 +329,7 @@ def spur_gear(job, out, log, **opts):
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
     files = {}
     for tag, w in W.items():
-        files.update(write_gear_files(out, p["m"], w, p["F"], tag, mat, log))
+        files.update(write_gear_files(out, p["m"], w, p["F"], tag, mat, log, mate=next(x["teeth"] for t, x in W.items() if t != tag)))
     files.update(DL.lists(out, *_lists(req, W, p, mat)))
     return {"outputs": {"summary": os.path.join(out, "spur_gear.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"module_mm": p["m"], "teeth": [p["Np"], p["Ng"]], "face_mm": p["F"], "verified": summary["verified"]}}
