@@ -27,8 +27,8 @@ export class Stage {
     this.back = h('button', { type: 'button', class: 'quiet', hidden: true, onclick: () => this.v.home(), text: 'Reset the view' });
     this.cut = h('button', { type: 'button', class: 'switch', hidden: true, role: 'switch', 'aria-checked': 'false', onclick: () => this.slice() });
     this.old = h('button', { type: 'button', class: 'quiet', hidden: true, 'aria-pressed': 'false', onclick: () => this.toggleOld() });
-    this.msg = h('div', { class: 'stage-msg', hidden: true });
-    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.shade, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.back, this.old, this.cut)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
+    this.msg = h('div', { class: 'stage-msg', hidden: true }); this.first = h('img', { class: 'first', alt: '', hidden: true }); this.first.onerror = () => { this.first.hidden = true; };
+    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.first, this.shade, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.back, this.old, this.cut)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
@@ -51,7 +51,7 @@ export class Stage {
   /** the part's outline box on the page */
   partBox() { if (!this.gl || !this.v.size) return null; const r = this.canvas.getBoundingClientRect(), q = this.v.screenBox(); return [q[0] + r.left, q[1] + r.top, q[2] + r.left, q[3] + r.top]; }
 
-  blank() { this.labels = []; this.notches = null; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
+  blank() { this.first.hidden = true; this.labels = []; this.notches = null; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
   clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
   /** the words at the top left of a view: one heading, at most one line, the rest folded away */
@@ -60,7 +60,7 @@ export class Stage {
 
   async show(view, prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
-    this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
+    this.typed_ = null; this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
@@ -135,7 +135,7 @@ export class Stage {
   setDims(view, prev) {
     if (this.edit_) prev = null;
     const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
-    this.dims.set(list, before); this.dims.light(this.lit || new Set());
+    this.dims.set(list, before); this.dims.light(this.lit || new Set()); this.typed();
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
@@ -225,6 +225,13 @@ export class Stage {
     this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, key, bar, ends), Y ? sw : null, go].filter(Boolean));
     loads(); this.frame(false); set(1); this.v.spotPeak(); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
+  /** open one stress picture and come close to a place on it */
+  async see(sim) {
+    await this.pick('stress', sim.id); if (this.item !== sim.id || this.mode !== 'stress' || !sim.look) return; const V = this.v, p = V.project(sim.look.at), A = V.area, mid = [(A.x0 + A.x1) / 2, (A.y0 + A.y1) / 2];
+    V.orbit.zoom(0.55, [p.x - V.w / 2, p.y - V.h / 2]); V.orbit.pan(mid[0] - p.x, mid[1] - p.y);
+  }
+  /** numbers being typed show on the part at once */
+  typed(job = this.typed_) { this.typed_ = job; if (job && this.gl && this.tab === 'part' && this.view?.dims && !this.cmp) { for (const [k, v] of Object.entries(job)) if (typeof v === 'number') this.dims.typed(k, v); this.v.draw(); } }
   /** the load the open check is about, or the one that was asked for */
   caseFor(cases) { const l = this.check?.load; if (!cases) return null; return (l && (cases.find((c) => c.id === l.id || c.label === l.label) || cases.find((c) => l.value && c.value && Math.abs(c.value - l.value) < 1))) || cases[0]; }
   /** the open check decides which load the stress is shown at */
@@ -331,7 +338,7 @@ export class Stage {
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */
-  async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
+  async unsketch() { this.typed_ = null; if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
 
   /** a part whose new shape can't be drawn ahead of its checks keeps the old one, and says so */
   before(on, words = 'The shape from before your change. It’s drawn again when you solve.') { const w = on ? words : ''; if ((this.old_ || '') === w || !this.gl || (this.tab !== 'part' && on)) return; this.old_ = w; if (this.tab === 'part') this.caption('', w); this.v.draw(); }
@@ -366,14 +373,14 @@ export class Stage {
     if (!this.gl) return;
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
-    this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
+    this.first.hidden = true; this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
     this.dims.set(this.local(this.view, p.dims, false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
     this.caption('', 'A first shape. Only the sizes you asked for are settled.');
   }
   /** the frame the search is trying, drawn from the sizes it reports */
   trial(sizes) {
     if (!this.gl) return;
-    this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = 'clamp'; this.dims.hide(true);
+    this.first.hidden = true; this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = 'clamp'; this.dims.hide(true);
     const misty = this.misty; this.misty = false; if (misty) this.caption('', ''); const fresh = this.v.showFrame(sizes), view = viewFor('clamp', this.v.ext); this.v.floor.group.visible = true;
     if (fresh && !misty) { this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], view, false); } else if (!this.v.framed) this.v.fit([], view, true, { keep: true }); // each size it tries keeps its whole outline in the picture
   }
@@ -381,7 +388,7 @@ export class Stage {
   async wait(verb, inputs, near, still) {
     if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = verb; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
     if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
-    if (!near) { if (verb === 'make') this.caption('', 'Your part is drawn here as soon as a design passes its checks.'); return; } const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
+    if (!near) { const A = this.v.area, k = Math.min(1, (A.x1 - A.x0) / 760, (A.y1 - A.y0) / 560); this.first.src = `/img/${verb}.webp`; Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${640 * k}px` }); this.first.hidden = false; this.caption('', verb === 'make' ? 'A part of this kind. Yours is drawn here as soon as a design passes its checks.' : 'A part of this kind, not yet yours. Its sizes are being worked out.'); return; } // the very first of its kind: its home picture, faint, until there is a shape const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
     const ok = await this.v.showParts(w.parts, w.joints, (p) => api.file(w.id, p)); if (!ok) return; if (!still() || this.mode === 'part') return; put(); say(false);
   }
   light(keys) { this.lit = keys; if (this.gl) this.dims.light(keys); }

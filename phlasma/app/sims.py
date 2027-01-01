@@ -219,7 +219,7 @@ def _tube(job, out, s, k=1.0):
     vm, u = _even_round(M, vm, u, 0.25 * (ro - ri))
     note = note.replace("{most}", f"{vm.max():.0f} MPa there (single points of the mesh read up to {rough:.0f})")
     return _done(M, vm, u, [(0, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [-ri, 0, 0], "vec": [-1, 0, 0], "label": "", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
-                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, solid=_behind(part, 2))
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
 
 
 def _behind(quarter, folds):

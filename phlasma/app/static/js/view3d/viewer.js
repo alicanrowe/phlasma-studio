@@ -139,7 +139,7 @@ export class Viewer {
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
       const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(cut(p) ? { ...p, cut: boxOf(geos[i]).min.y } : p, (cut(p) || p.glb === p.section_glb) && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
-      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : ['motor', 'cast_aluminium'].includes(p.material?.id) ? { edges: 0.3 } : {});
+      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || ['thread', 'music_wire'].includes(p.material?.id) ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : ['motor', 'cast_aluminium'].includes(p.material?.id) ? { edges: 0.3 } : {});
       g.userData.round = ['motor', 'cast_aluminium'].includes(p.material?.id) || !form && !cloth && (!!p.section_glb && (!!cut(p) || p.glb === p.section_glb) || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
       else if (see) { g.userData.context = true; this.faint(g, 0.07, 0.42); }
       if (k >= 0) { g.children.forEach((x) => { if (solid(x)) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
@@ -167,7 +167,7 @@ export class Viewer {
     for (const [id, o] of this.old || []) {
       const n = now?.get(id); if (n && same3(o, n)) continue;
       const put = (x, k) => { x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = k; g.add(x); };
-      for (const q of o.geos) { put(new Mesh(q, mask(0.0005)), 5); put(new Mesh(q, veil(0.012, 0.30, 0.00048)), 6); }
+      for (const q of o.geos) { put(new Mesh(q, mask(0.0005)), 5); put(new Mesh(q, veil(0.030, 0.85, 0.00048)), 6); }
       for (const e of o.edges) { const P = e.getAttribute('position').array, out = [], far = this.oldSize * 0.05; for (let i = 0; i < P.length; i += 6) if (Math.hypot(P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]) > far) out.push(...P.subarray(i, i + 6)); if (!out.length) continue; const q = new BufferGeometry(); q.setAttribute('position', new BufferAttribute(new Float32Array(out), 3)); put(new LineSegments(q, outline()), 7); }
     }
     this.extra.add(g);
@@ -339,7 +339,7 @@ export class Viewer {
     const own = cloth.map(copy);
     this.cloth = own;
     own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], this.weave(surface(sim.material || { color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), sim.material, url), null, { edges: 0 }); grp.children[0].userData.own = true; });
-    this.stand(); this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; return bindTrim(g, own); }));
+    this.stand(); this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; const ride = bindTrim(g, own); ride.mesh = grp.children[0]; return ride; }));
     this.move(); this.measure();
     return true;
   }
@@ -359,7 +359,7 @@ export class Viewer {
       if (at + p.array.length > f.length) return;
       p.array.set(f.subarray(at, at + p.array.length)); at += p.array.length; p.needsUpdate = true; g.computeVertexNormals();
     }
-    for (const t of this.trim || []) t();
+    for (const t of this.trim || []) { const far = t(), k = Math.min(1, Math.max(0, (34 - far) / 22)), m = t.mesh.material; t.mesh.visible = k > 0.02; if (m.transparent !== k < 1) { m.transparent = k < 1; m.needsUpdate = true; } m.opacity = k; t.mesh.castShadow = k > 0.6; } // sewn once the edges have met: until then a stitch would hang in the air
     this.dirtyShadow = true; this.draw();
   }
 
@@ -423,7 +423,7 @@ export class Viewer {
     g.children.filter((x) => solid(x)).forEach((m, i) => { const p = m.geometry.getAttribute('position'), a = f.a[i], b = f.b[i]; if (!b || b.length !== a.length) return; for (let n = 0; n < a.length; n++) p.array[n] = a[n] + (b[n] - a[n]) * k; p.needsUpdate = true; m.geometry.computeVertexNormals(); });
   }
 
-  grain() { if (this.mark) this.root.traverse((x) => { if (x.material?.userData.grain) x.material.userData.grain.value = this.mark; }); }
+  grain() { if (this.mark) this.root.traverse((x) => { if (x.material?.userData.grain) x.material.userData.grain.value = this.mark * (x.material.userData.fine || 1); }); }
   measure() {
     this.grain();
     this.root.updateMatrixWorld(true); this.extra.matrix.copy(this.root.matrix); this.extra.updateMatrixWorld(true);

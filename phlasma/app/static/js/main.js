@@ -124,13 +124,14 @@ let noShape = new Set(), pt, ps = 0;
 function drafted() {
   if (staged() && get().note === STOPPED) set({ note: '' });
   paint(); clearTimeout(pt); const n = ++ps, { view, job, live } = get();
-  if (!staged()) { stage.before(false); stage.unsketch(); return; }
+  if (!staged()) { stage.typed(null); stage.before(false); stage.unsketch(); return; }
   if (view?.parts?.length && noShape.has(view.verb) && !live) stage.before(true);
   if (!view?.parts?.length || noShape.has(view.verb) || live || get().cmp) return;
+  stage.typed(waiting());
   pt = setTimeout(async () => {
     const next = { ...job, ...waiting() }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
     try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) stage.before(true); return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
-  }, 140);
+  }, 60);
 }
 
 /** everything on the picture that has to stay readable: the sizes with their lines, and the words over it */
@@ -413,7 +414,7 @@ function finished(s) {
   const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
-  if (v.caveat) kids.push(h('p', { class: 'caveat', text: regroup(v.caveat) }));
+  if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
   if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Get the report' }));

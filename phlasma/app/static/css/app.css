@@ -111,6 +111,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .stage-main{position:relative;flex:1;min-height:0}
 .canvas-box{position:absolute;inset:0;overflow:hidden}
 .canvas-box canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;display:block;transition:opacity .35s}
+.canvas-box .first{position:absolute;transform:translate(-50%,-50%);opacity:.34;filter:grayscale(1);pointer-events:none}
 .canvas-box canvas:active{cursor:grabbing}
 .canvas-box canvas:focus-visible{outline-offset:-6px}
 .stage.busy canvas{opacity:.72}.stage.busy .tabs,.stage.busy .ctl,.staged .tabs,.staged .ctl{visibility:hidden}

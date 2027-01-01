@@ -295,7 +295,7 @@ def spur_gear(job, out, s):
     sc, sf = s.get("surface_strength_mpa"), s.get("contact_stress_mpa")
     faces = []
     if sc and sf and s.get("contact_load_factor"):          # Hertz stress goes with the square root of the load
-        xs, most = _xs(0, 1.6 * T), sc / math.sqrt(s["contact_load_factor"])
+        xs, most = [x * x / (1.6 * T) for x in _xs(0, 1.6 * T)], sc / math.sqrt(s["contact_load_factor"])
         faces = [chart("faces", "How hard the tooth faces press on each other", ("Pinion torque", "N m", xs), [("Tooth faces", [sf * math.sqrt(x / T) for x in xs])], ("Stress", "MPa"), ("Most before they wear into pits, with its margin", most, "below"), (T, sf, f"At {T:g} N m: {sf:.0f} MPa"))]
     return faces + [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}× margin")]
 

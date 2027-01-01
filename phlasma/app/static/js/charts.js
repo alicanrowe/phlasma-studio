@@ -18,7 +18,7 @@ const wrap = (text, px, lim) => { const out = []; for (const w of text.split(' '
 export function chart(sim, W, H) {
   const F = Math.max(13, parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.87), lh = F * 1.25, X = sim.x.values, [x0, x1] = sim.range.x, all = sim.series.flatMap((q) => q.values).filter((v) => v != null && isFinite(v)), lim = sim.limit?.value;
   // a need far below what there is would lie on the floor of the scale and say nothing: two plain bars say it at a glance
-  if (sim.point && sim.y.scale !== 'log' && lim > 0 && sim.limit.good === 'above' && sim.point.y > 8 * lim) return bars(sim, W, F);
+  if (sim.point && sim.y.scale !== 'log' && lim > 0 && sim.limit.good === 'above' && sim.point.y > 8 * lim && !/^motor/.test(sim.id || '')) return bars(sim, W, F);
   const log = sim.y.scale === 'log', y0 = log ? 10 ** Math.floor(Math.log10(Math.min(lim, ...all) * 0.999)) : sim.range.y[0], y1 = log ? 10 ** Math.ceil(Math.log10(Math.max(...all, lim) * 1.001)) : sim.range.y[1], f = log ? Math.log10 : (v) => v;
   const alone = sim.series.length === 1 && (sim.series[0].label === sim.y.label || !sim.series[0].label), ends = []; // said once, on the axis
   sim.series.forEach((q, n) => { if (!alone) { let k = q.values.length - 1; while (k > 0 && (q.values[k] == null || !isFinite(q.values[k]))) k--; ends.push({ text: regroup(q.label), v: q.values[k], x: X[k], cls: `name n${n % 4}` }); } });
