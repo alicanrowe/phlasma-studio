@@ -643,3 +643,427 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), material=None, mesh=None, 
         M.load(**ld)
     M.start()
     return M
+
+
+# ---------------------------------------------------------------- one mesh of a check
+def element_size(vol):
+    """edge of the regular tetrahedron of the same volume"""
+    return (6 * math.sqrt(2) * np.asarray(vol)) ** (1 / 3)
+
+
+def _hot(M, state):
+    """(centres, sizes) of the elements that do half of the plastic work, or hold half of the strain energy when nothing yields"""
+    V = M.w.sum(1)
+    e = (M.w * state.p).sum(1)
+    if not e.any():
+        e = (M.w * von_mises(state.stress) ** 2).sum(1)
+    o = np.argsort(-e / V)
+    n = int(np.searchsorted(np.cumsum(e[o]), 0.5 * e.sum())) + 1
+    pick = o[:n]
+    return M.mesh.p[:, M.mesh.t[:4, pick]].mean(1).T, element_size(V[pick])
+
+
+def _second_mesh(geo, h, h1, hot, tets):
+    """a mesh that is finer everywhere and where the plastic flow sits: small features can otherwise keep their elements whatever maxh is"""
+    from scipy.spatial import cKDTree
+    centres, sizes = hot
+    step = max(1, len(centres) // 150)
+    shrink = 1.5
+    for _ in range(5):
+        local = [(c, max(s / shrink, h / 8)) for c, s in zip(centres[::step], sizes[::step])]
+        m = SC.mesh_curved(geo, h, curvature=h1 / h, local=local)
+        P = m["points"][m["tets"]]
+        new = element_size(np.abs(np.linalg.det(P[:, 1:] - P[:, :1])) / 6)[cKDTree(P.mean(1)).query(centres)[1]]
+        if len(m["tets"]) >= MIN_MORE_TETS * tets and np.mean(new / sizes) <= HOT_RATIO:
+            return m
+        h, shrink = 0.8 * h, 1.25 * shrink
+    raise PlasticError("could not make a second mesh that is finer where the part yields")
+
+
+def solve_mesh(mesh, mat, fixes, loads, cap, strain_cap=None, log=None):
+    """load path, service state (load factor 1) and unloading on one mesh. Returns (model, dict of results)."""
+    M = PlasticModel(mesh, mat)
+    for fx in fixes:
+        M.fix(**fx)
+    held = np.zeros(M.basis.N, bool)
+    held[list(M.fixed)] = True
+    for k, ld in enumerate(loads):
+        fv = M.load(**ld)
+        if not np.linalg.norm(fv) > 0:
+            raise ValueError(f"loads[{k}] is zero")
+        if np.linalg.norm(fv[~held]) < 1e-9 * np.linalg.norm(fv):
+            raise ValueError(f"loads[{k}] acts only on faces that are held in its direction, so it loads nothing")
+    M.start()
+    r = M.trace(cap=cap, marks=(1.0,), strain_cap=strain_cap, log=log)
+    out = {"tets": int(len(M.nodes)), "dofs": int(len(M.free)), "curve": [(a * M.c, b) for a, b in r["curve"]], "end": r["end"], "why": r["why"],
+           "first_yield_factor": r["first_yield"], "collapse_factor": r["last"].lam if r["end"] != "strain" else r["curve"][-2][1],
+           "maxh_mm": mesh.get("maxh_used"), "newton_steps": M.iterations, "factorisations": M.lin.factorisations, "linear_solver": M.lin.kind,
+           "straightened_elements": M.straightened, "service": None}
+    last = r["last"]
+    reac, app = M.reactions(last), last.lam * M.f
+    bal = [abs(float(reac[c::3][held[c::3]].sum() + app[c::3].sum())) for c in range(3)]
+    out["equilibrium_error"] = max(float(np.linalg.norm(reac[M.free])), max(bal)) / max(float(np.linalg.norm(app[M.free])), float(np.linalg.norm(app.reshape(-1, 3).sum(0))))
+    s1 = r["states"].get(1.0)
+    if s1 is not None:
+        U = np.linalg.norm(s1.u.reshape(-1, 3), axis=1)
+        sv = {"max_plastic_strain": float(M.corner_max(s1.p).max()), "max_von_mises_mpa": M.peak_mises(s1.stress), "max_displacement_mm": float(U.max()),
+              "yielded_volume": float(M.w[s1.p > TINY_STRAIN].sum() / M.w.sum()), "permanent_set_mm": 0.0, "residual_von_mises_mpa": 0.0, "reverse_plastic_strain": 0.0}
+        sv["max_von_mises_mpa"] = min(sv["max_von_mises_mpa"], float(mat.flow(np.array([sv["max_plastic_strain"]]))[0][0]) + mat.C * sv["max_plastic_strain"]) if sv["max_plastic_strain"] else sv["max_von_mises_mpa"]
+        i = int(M.corner_max(s1.p).argmax())
+        sv["max_plastic_strain_at"] = M.mesh.p[:, M.mesh.t[:4, i]].mean(1).tolist() if sv["max_plastic_strain"] else None
+        M.service = M.unloaded = s1
+        if s1.p.any():
+            s0 = M.to_load(s1, 0.0)
+            sv["permanent_set_mm"] = float(np.linalg.norm(s0.u.reshape(-1, 3), axis=1).max())
+            sv["residual_von_mises_mpa"] = float(von_mises(s0.stress).max())
+            sv["reverse_plastic_strain"] = float(M.corner_max(s0.p - s1.p).max())
+            M.unloaded = s0
+        out["service"] = sv
+    M.last = last
+    return M, out
+
+
+def _curve_change(a, b):
+    """relative difference of two load paths: of the collapse factors when both have a plateau, else the largest one at equal displacement (work of the loads)"""
+    if a["end"] == b["end"] == "plateau":
+        return abs(a["collapse_factor"] / b["collapse_factor"] - 1)
+    ca, cb = np.array(a["curve"]), np.array(b["curve"])
+    top = min(ca[-1, 0], cb[-1, 0])
+    x = np.unique(np.concatenate([ca[:, 0], cb[:, 0], [top]]))
+    x = x[(x > 0) & (x <= top)]
+    return float(np.max(np.abs(np.interp(x, *ca.T) / np.interp(x, *cb.T) - 1)))
+
+
+# ---------------------------------------------------------------- the check
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "ultimate_mpa", "hardening_mpa", "stress_strain", "kinematic_mpa", "fixes", "loads",
+         "min_collapse_factor", "max_plastic_strain", "max_permanent_set_mm", "repeated", "max_mesh_change", "symmetry", "bonded", "trace_to_collapse", "_dir", "note", "why"}
+_FIX_KEYS, _LOAD_KEYS = {"select", "dofs", "on"}, {"select", "force", "pressure"}
+W = "solid_plastic"
+
+
+def _number(spec, key, default=None, lo=0.0, hi=math.inf, lo_open=True, where=W):
+    from phlasma.core.jobs import BadJob
+    v = spec.get(key, default)
+    if v is None:
+        raise BadJob(f"{where}: spec needs {key!r}")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise BadJob(f"{where}: {key} must be a number, got {v!r}")
+    v = float(v)
+    if not (math.isfinite(v) and (v > lo if lo_open else v >= lo) and v <= hi):
+        raise BadJob(f"{where}: {key} = {v:g} is out of range ({lo:g} to {hi:g})")
+    return v
+
+
+def _read_lists(spec):
+    """strict reading of fixes and loads: a misspelt or mistyped entry is refused, never dropped or guessed"""
+    from phlasma.core.jobs import BadJob
+
+    def finite(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    def selector(sel, where):
+        SC.check_select(sel, where)
+        if isinstance(sel, dict) and isinstance(sel.get("plane"), dict):
+            SC.known_keys(sel["plane"], {"point", "normal"}, where + " select plane")
+    for key in ("fixes", "loads"):
+        if not isinstance(spec[key], (list, tuple)):
+            raise BadJob(f"{W}: {key} must be a list")
+    for k, fx in enumerate(spec["fixes"]):
+        where = f"{W}: fixes[{k}]"
+        SC.known_keys(fx, _FIX_KEYS, where)
+        selector(fx.get("select"), where)
+        d = fx.get("dofs", "xyz")
+        if not (isinstance(d, str) and d and set(d) <= set("xyz")):
+            raise BadJob(f"{where}: dofs must be made of x, y and z, got {d!r}")
+        if fx.get("on", "faces") not in ("faces", "points"):
+            raise BadJob(f"{where}: on must be faces or points, got {fx['on']!r}")
+    for k, ld in enumerate(spec["loads"]):
+        where = f"{W}: loads[{k}]"
+        SC.known_keys(ld, _LOAD_KEYS, where)
+        selector(ld.get("select"), where)
+        if (ld.get("force") is None) == (ld.get("pressure") is None):
+            raise BadJob(f"{where}: give exactly one of force and pressure")
+        v = ld.get("force")
+        if v is not None and not (isinstance(v, (list, tuple)) and len(v) == 3 and all(map(finite, v))):
+            raise BadJob(f"{where}: force must be 3 finite numbers, got {v!r}")
+        if v is None and not finite(ld["pressure"]):
+            raise BadJob(f"{where}: pressure must be a finite number, got {ld['pressure']!r}")
+
+
+def _material(spec):
+    """(Material, text about where the numbers come from, has hardening, source list)"""
+    from phlasma.core.jobs import BadJob
+    name = spec.get("material")
+    for k in ("E_mpa", "nu", "yield_mpa"):
+        if spec.get(k) is not None:
+            _number(spec, k, lo=-1.0 if k == "nu" else 0.0, hi=0.499 if k == "nu" else math.inf)
+    try:
+        E, nu, sy, src = SF.material_props(name, spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+    except (ValueError, KeyError, TypeError) as e:
+        raise BadJob(f"{W}: material: {e}")
+    if sy is None:
+        raise BadJob(f"{W}: needs yield_mpa, or a material that has one")
+    SC.check_material(E, sy, W)
+    table = None
+    if name:
+        from .materials import MATERIALS
+        table = MATERIALS[name]
+    if spec.get("yield_mpa") is None:
+        text = f"yield {sy:g} MPa from materials.py ({name}; a typical value, not a guaranteed minimum)"
+    elif table and table.get("sy"):
+        text = f"yield {sy:g} MPa set by the spec, in place of {table['sy']:g} MPa in materials.py ({name})"
+    else:
+        text = f"yield {sy:g} MPa set by the spec"
+    kinds = [k for k in ("hardening_mpa", "stress_strain", "kinematic_mpa") if spec.get(k) is not None]
+    if not kinds:
+        if spec.get("ultimate_mpa") is not None:
+            raise BadJob(f"{W}: ultimate_mpa is only read together with hardening data")
+        return Material(E, nu, sy), text + ", no hardening (perfectly plastic)", False, src
+    if "hardening_mpa" in kinds and "stress_strain" in kinds:
+        raise BadJob(f"{W}: give hardening_mpa or stress_strain, not both")
+    su = _number(spec, "ultimate_mpa", (table or {}).get("sut"), lo=sy, hi=min(4 * sy, SC.MAX_YIELD_MPA), lo_open=False)  # hardening without an ultimate strength would let any load pass
+    H = _number(spec, "hardening_mpa", 0.0, hi=E / 10, lo_open=False)
+    C = _number(spec, "kinematic_mpa", 0.0, hi=E / 10, lo_open=False)
+    rows = spec.get("stress_strain")
+    if rows is not None:
+        if not (isinstance(rows, (list, tuple)) and len(rows) >= 2 and all(isinstance(r, (list, tuple)) and len(r) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in r) for r in rows)):
+            raise BadJob(f"{W}: stress_strain must be a list of [plastic strain, true stress in MPa] pairs")
+        if abs(rows[0][1] / sy - 1) > 0.01:
+            raise BadJob(f"{W}: stress_strain starts at {rows[0][1]:g} MPa but the yield stress is {sy:g} MPa: they must agree (set yield_mpa if the curve is right)")
+        if rows[-1][0] > 1:
+            raise BadJob(f"{W}: stress_strain: plastic strain {rows[-1][0]:g} is over 1; strain is a plain ratio, not per cent")
+    try:
+        mat = Material(E, nu, sy, H, rows, C)
+    except ValueError as e:
+        raise BadJob(f"{W}: {e}")
+    at = np.unique(np.r_[mat.p, MAX_STRAIN])
+    at = at[at <= max(MAX_STRAIN, mat.p[-1])]
+    top = mat.flow(at)[0] + mat.C * at
+    bad = np.nonzero(top > su * np.exp(at + top / E) * 1.001)[0]  # engineering stress = true stress / (1 + e) can never be above the ultimate strength
+    if len(bad):
+        raise BadJob(f"{W}: the hardening data reach {top[bad[0]]:.4g} MPa true stress at plastic strain {at[bad[0]]:g}, more than an ultimate strength of {su:g} MPa allows")
+    what = {"hardening_mpa": f"linear isotropic hardening {H:g} MPa", "stress_strain": f"a stress-strain table of {len(rows or ())} points", "kinematic_mpa": f"linear kinematic hardening {C:g} MPa"}
+    return mat, text + ", " + " and ".join(what[k] for k in kinds) + f" from the spec (ultimate {su:g} MPa)", True, src
+
+
+def _row(text, plain, ok, value, limit, op, unit, assumes):
+    return {"text": text, "plain": plain, "pass": bool(ok), "value": None if value is None else float(value), "limit": float(limit), "op": op, "unit": unit,
+            "method": "3D small-strain von Mises plasticity (solid_plastic.py, quadratic tets, at least two meshes)", "assumes": assumes}
+
+
+def plastic_check(spec, base):
+    """run one plasticity spec and judge it. Returns {"name", "pass", "rows", "result"}; bad input raises BadJob.
+
+    spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material (materials.py, with its yield stress) or E_mpa + nu + yield_mpa, fixes, loads
+    (force or pressure; they are the SERVICE loads and grow together), and the requirements:
+      min_collapse_factor    the part must carry at least this many times the service load before it gives way (>= 1; judged at 1.5, labelled as a default, when absent)
+      max_plastic_strain     largest equivalent plastic strain at the service load (at most 0.05, the limit of small-strain theory)
+      max_permanent_set_mm   largest displacement left after the service load is taken off again
+      repeated: true         taking the load off must not yield the part the other way, so that putting it on and off again adds no plastic strain
+    Hardening is used only when given: hardening_mpa (d stress / d plastic strain), stress_strain [[plastic strain, true stress], ...] and/or kinematic_mpa, all with
+    an ultimate strength (from the material or ultimate_mpa); collapse is then also called at 5 % plastic strain. symmetry (needed when a flat face is held only along its
+    normal), bonded (several solids in one file are one part), max_mesh_change (default 0.05), trace_to_collapse (true: follow the load to its plateau, not just to 1.3 x the limit)."""
+    return _check(spec, base)[0]
+
+
+def _check(spec, base, log=None):
+    from phlasma.core.jobs import BadJob
+    if not isinstance(spec, dict):
+        raise BadJob(f"{W}: the spec must be an object")
+    spec = SC.without_private(spec)
+    SC.known_keys(spec, _KEYS, W)
+    for k in ("geometry", "fixes", "loads"):
+        if not spec.get(k):
+            raise BadJob(f"{W}: spec needs {k!r}")
+    _read_lists(spec)
+    symmetry, bonded, repeated, to_end = (SC.flag(spec, k, where=W) for k in ("symmetry", "bonded", "repeated", "trace_to_collapse"))
+    geo = spec["geometry"]
+    if isinstance(geo, (str, os.PathLike)):
+        geo = os.path.join(base or "", geo)
+        if not os.path.exists(geo):
+            raise BadJob(f"{W}: geometry file not found: {geo}")
+    h1 = _number(spec, "maxh_mm")
+    h2 = _number(spec, "refine", h1 / 1.5)
+    if h2 > 0.9 * h1:
+        raise BadJob(f"{W}: refine must be at most 0.9 x maxh_mm, or the mesh-convergence row means nothing")
+    given = [k for k in ("min_collapse_factor", "max_plastic_strain", "max_permanent_set_mm") if spec.get(k) is not None]
+    bar = _number(spec, "min_collapse_factor", DEFAULT_COLLAPSE, lo=1.0, lo_open=False)
+    lim_p = _number(spec, "max_plastic_strain", hi=MAX_STRAIN, lo_open=False) if "max_plastic_strain" in given else None
+    lim_u = _number(spec, "max_permanent_set_mm", lo_open=False) if "max_permanent_set_mm" in given else None
+    tol = _number(spec, "max_mesh_change", MAX_MESH_CHANGE, hi=SC.MAX_MESH_CHANGE)
+    mat, mtext, hard, src = _material(spec)
+    name = spec.get("name", "plastic")
+    cap = math.inf if to_end else CAP * bar
+    runs, M, fail, first = [], None, None, None
+    h = h1
+    try:
+        mesh = first = SC.mesh_curved(geo, h1)
+        SC.require_bonded(mesh.get("solids", 1), bonded, W)
+        while True:
+            M, r = solve_mesh(mesh, mat, spec["fixes"], spec["loads"], cap, MAX_STRAIN if hard else None, log)
+            r.setdefault("maxh_mm", h)
+            runs.append(r)
+            if len(runs) > 1:
+                j = _judge(runs, bar)
+                raw_ok = r["collapse_factor"] >= bar and r["service"] and (lim_p is None or r["service"]["max_plastic_strain"] <= lim_p) and (lim_u is None or r["service"]["permanent_set_mm"] <= lim_u)
+                j_ok = j["collapse"] >= bar and (lim_p is None or j["strain"] <= lim_p) and (lim_u is None or j["set"] <= lim_u)
+                if len(runs) >= MAX_MESHES or r["dofs"] > MAX_ADAPT_DOFS or (j["change"] <= tol and (j_ok or not raw_ok)):
+                    break
+            h = h2 if len(runs) == 1 else h / 1.3
+            mesh = _second_mesh(geo, h, h1, _hot(M, M.last), r["tets"])
+    except PlasticError as e:
+        fail = f"mesh {len(runs) + 1}: {e}"
+    except (ValueError, KeyError, TypeError, IndexError) as e:
+        raise BadJob(f"{W}: {e}")
+    except Exception as e:  # netgen raises its own exception types
+        if type(e).__module__.split(".")[0] in ("netgen", "pyngcore") or "netgen" in type(e).__name__.lower():
+            raise BadJob(f"{W}: meshing failed: {e}")
+        raise
+    res = {"label": LABEL, "E_mpa": mat.E, "nu": mat.nu, "yield_mpa": mat.sy, "material_source": src, "material_text": mtext, "min_collapse_factor": bar,
+           "min_collapse_factor_is_default": "min_collapse_factor" not in given, "runs": runs, "error": fail, "warnings": []}
+    assumes = (f"{mtext}; ductile metal at room temperature; all loads grow together from zero, once; small displacements; supports are rigid; the part starts free of stress; no cracks, no fatigue")
+    if "min_collapse_factor" not in given:
+        assumes += f"; the limit {bar:g} is this tool's default, not a standard"
+    if fail:
+        row = _row(f"The part must carry at least {bar:g} x the service load: NOT SOLVED ({fail}).", "Does it hold without giving way?", False, None, bar, ">=", "x load", assumes)
+        res["row_names"] = ["collapse"]
+        return {"name": name, "pass": False, "rows": [row], "result": res}, M
+    fine, j = runs[-1], _judge(runs, bar)
+    res["judged"] = j
+    rows, names = [], []
+
+    def add(key, *a):
+        names.append(key)
+        rows.append(_row(*a))
+    force = np.array([ld["resultant_n"] for ld in M.loads]).sum(0)
+    lam = fine["collapse_factor"]
+    how = {"plateau": f"it gives way at {lam:.4g} x on the finest mesh (the load stops rising while the displacement keeps growing)",
+           "cap": f"it still carries {lam:.4g} x on the finest mesh, where the run was stopped (a LOWER BOUND, collapse was not reached)",
+           "strain": f"it reaches {100 * MAX_STRAIN:g} % plastic strain at {lam:.4g} x on the finest mesh, which counts as collapse when hardening is used",
+           "unsolved": f"the last load in equilibrium was {lam:.4g} x on the finest mesh, then the solver stopped WITHOUT a plateau ({fine['why']})"}[fine["end"]]
+    ok = j["collapse"] >= bar
+    unsolved = not ok and any(r["end"] == "unsolved" for r in runs)
+    first_text = (f"The part must carry at least {bar:g} x the service load (total {np.linalg.norm(force):.4g} N) before it gives way: {how}; {j['collapse']:.4g} x after taking off the change "
+                  f"between the meshes. First yield at {fine['first_yield_factor']:.3g} x." + (" UNSOLVED: this is not evidence of collapse, but the part is not shown to hold." if unsolved else ""))
+    add("collapse", first_text + f" Based on {mtext}.", "Does it hold without giving way?", ok, j["collapse"], bar, ">=", "x load", assumes)
+    sv = fine["service"]
+    planes = SC.guide_planes(M.mesh, M.basis, M.fixed)
+    labels = ", ".join(q["label"] for q in planes)
+    if symmetry and not planes:
+        raise BadJob(f"{W}: symmetry is true, but no flat face is held only along its normal")
+    if planes and "symmetry" in spec:
+        rows[0]["text"] += (f" The spec states that face {labels} is a symmetry plane, so the loads are those on the modelled part only." if symmetry
+                            else f" The spec states that face {labels} is a real two-sided guide, not a symmetry plane.")
+    if not given:
+        add("requirement_given", "The spec must set min_collapse_factor, max_plastic_strain or max_permanent_set_mm: it sets none, so nothing was asked of the part.",
+            "Was a requirement given?", False, 0, 1, ">=", "requirements", "a check without a requirement cannot pass")
+    if planes and "symmetry" not in spec:
+        add("symmetry_given", f"A flat face is held only along its normal ({labels}): set `symmetry` true (the part is cut there, and loads are those on the modelled part) or false (it really is a "
+            "two-sided guide).", "Is a support that holds in one direction only real?", False, len(planes), 0, "<=", "faces", "flat faces within 10 degrees of square to x, y or z")
+    none = f"the service load is not reached: the part gives way at {lam:.3g} x"
+    if lim_p is not None:
+        v = None if sv is None else j["strain"]
+        add("plastic_strain", f"Plastic strain at the service load must be at most {100 * lim_p:.4g} %: " + (none if sv is None else f"it is {100 * v:.3g} % ({100 * sv['max_plastic_strain']:.3g} % on the finest "
+            f"mesh, plus the change between the meshes); {100 * sv['yielded_volume']:.3g} % of the volume has yielded") + ".", "Is it stretched too far anywhere?", v is not None and v <= lim_p, v, lim_p, "<=",
+            "strain", assumes + "; largest value in any element, taken out to its corners; at a sharp inside corner or the rim of a support it grows with every finer mesh")
+    if lim_u is not None:
+        v = None if sv is None else j["set"]
+        add("permanent_set", f"After the service load is taken off, no point may stay displaced by more than {lim_u:.4g} mm: " + (none if sv is None else f"the most is {v:.3g} mm ({sv['permanent_set_mm']:.3g} mm on the "
+            f"finest mesh, plus the change between the meshes), with up to {sv['residual_von_mises_mpa']:.3g} MPa locked in") + ".", "Does it spring back to its shape?", v is not None and v <= lim_u, v, lim_u, "<=", "mm",
+            assumes)
+    if repeated:
+        v = None if sv is None else j["reverse"]
+        lim = 1e-6
+        add("repeated", "Taking the service load off must not yield the part the other way (then putting it on and off again adds no plastic strain): " + (none if sv is None else
+            (f"plastic strain in unloading is {v:.3g}" if v > lim else "unloading is elastic")) + ".", "Is it safe to load it again and again, fatigue apart?", v is not None and v <= lim, v, lim, "<=", "strain",
+            assumes.replace(", once", "") + "; load between zero and the service value only; if unloading is elastic, so is every later cycle; fatigue is not checked")
+    if sv is not None:
+        if j["strain"] > MAX_STRAIN:
+            add("small_strain", f"Plastic strain at the service load must stay below {100 * MAX_STRAIN:g} % for this small-strain method to mean anything: it is {100 * j['strain']:.3g} %.",
+                "Is it deformed too much for this kind of check?", False, j["strain"], MAX_STRAIN, "<=", "strain", assumes)
+        d = sv["max_displacement_mm"] / M.scale
+        if d > MAX_DISPLACEMENT:
+            add("small_displacement", f"Displacement at the service load must stay below {100 * MAX_DISPLACEMENT:g} % of the part size for this method to mean anything: it is {100 * d:.3g} %.",
+                "Does it bend too far for this kind of check?", False, d, MAX_DISPLACEMENT, "<=", "of the part size", assumes)
+        if sv["max_von_mises_mpa"] < 0.005 * mat.sy:
+            res["warnings"].append(f"the service load gives only {sv['max_von_mises_mpa']:.2g} MPa: check that forces are in N and pressures in MPa")
+    fac = M.bfacets
+    held = np.zeros(M.basis.N // 3, int)
+    for d in M.fixed:
+        held[d // 3] += 1
+    full = (held[M.mesh.facets[:3, fac]] == 3).all(axis=0)
+    share = M.area(fac[full]) / M.area(fac) if full.any() else 0.0
+    res["held_share_of_surface"] = share
+    if share > MAX_HELD:
+        add("support_size", f"At most {100 * MAX_HELD:g} % of the surface may be held: the fixes hold {100 * share:.3g} %, so the support is tested, not the part.", "Is the part held in a realistic way?",
+            False, share, MAX_HELD, "<=", "of the surface", "surface held in x, y and z")
+    _buckling_row(add, spec, first, mat, j, runs, bar, symmetry, res, assumes)
+    add("mesh_convergence", f"Refining the mesh from {runs[-2]['tets']} to {fine['tets']} elements must change the load curve by at most {100 * tol:g} %: {100 * j['change']:.2g} %."
+        + SC.loosened(100 * tol, 100 * MAX_MESH_CHANGE, "mesh-change"), "Is the mesh fine enough to trust the number?", j["change"] <= tol, 100 * j["change"], 100 * tol, "<=", "%",
+        "collapse factors when both meshes reach collapse, otherwise the load at equal displacement; the finest mesh is judged")
+    worst = max(r["equilibrium_error"] for r in runs)
+    add("equilibrium", f"Loads, internal forces and reactions must balance to {10 * TOL:g}: {worst:.1e}.", "Did the solver converge?", worst <= 10 * TOL, worst, 10 * TOL, "<=", "relative",
+        "at the last load of each run; stress never above the yield surface")
+    res["row_names"] = names
+    return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}, M
+
+
+def _judge(runs, bar):
+    """values of the last mesh moved to the unsafe side by the change from the mesh before it"""
+    a, b = runs[-2:]
+    change = _curve_change(a, b)
+    out = {"change": change, "collapse": b["collapse_factor"] * max(0.0, 1 - change), "strain": math.inf, "set": math.inf, "reverse": math.inf}
+    if b["service"]:
+        for k, key in (("strain", "max_plastic_strain"), ("set", "permanent_set_mm"), ("reverse", "reverse_plastic_strain")):
+            v = b["service"][key]
+            out[k] = v + (abs(v - a["service"][key]) if a["service"] else v)
+    return out
+
+
+def _buckling_row(add, spec, mesh, mat, j, runs, bar, symmetry, res, assumes):
+    """plastic collapse in an unchanged shape says nothing about a slim part in compression, which buckles first: linear buckling on the first mesh, combined with the collapse
+    load by the AISC 360 column curve (solid_buckling.column_curve)"""
+    from . import solid_buckling as SB
+    note = ("linear buckling of the perfect shape on the first mesh (solid_buckling.py) combined with the collapse load by the AISC 360 column curve; a screen, not a buckling check: thin curved shells need "
+            "solid_buckling with a knock-down. ")
+    plain = "Could it buckle before it is overloaded?"
+    try:
+        _, r = SB.run(mesh=mesh, fixes=spec["fixes"], loads=spec["loads"], E=mat.E, nu=mat.nu, modes=1, sy=mat.sy, symmetry=symmetry, reverse=False)
+    except (SB.BucklingError, ValueError) as e:
+        add("buckling", f"Load factor allowing for buckling must be at least {bar:g}: NOT SOLVED ({e}).", plain, False, None, bar, ">=", "x load", note)
+        return
+    lam = r["factors"][0] if r["factors"] else None
+    res["buckling_factor"] = lam
+    squash = j["collapse"]
+    if lam is not None and SB.column_curve(squash, lam) < bar <= squash and runs[-1]["end"] == "cap":  # the run was stopped early: the true collapse load may be higher and the curve with it
+        _, more = solve_mesh(mesh, mat, spec["fixes"], spec["loads"], 2.3 * lam)
+        squash = max(squash, more["collapse_factor"] * max(0.0, 1 - j["change"]))
+    v = squash if lam is None else SB.column_curve(squash, lam)
+    res["judged"]["with_buckling"] = v
+    add("buckling", f"Load factor allowing for buckling must be at least {bar:g}: " + (f"no buckling under this load, so it stays {v:.3g}." if lam is None else f"elastic buckling at {lam:.3g} x and collapse at {squash:.3g} x "
+        f"(or more) give {v:.3g}."), plain, v >= bar, v, bar, ">=", "x load", note + assumes)
+
+
+def solid_plastic(job, out, log, **opts):
+    """Elastic-plastic strength of a STEP/STL part (von Mises, quadratic tets, two meshes): collapse load factor, plastic strain at the service load, permanent set after unloading; simulation only.
+
+    job: the plastic_check spec. Writes solid_plastic.json and the finest mesh's fields at the service load and after unloading as solid_plastic.npz."""
+    spec = {**job, **opts}
+    res, M = _check(spec, job.get("_dir") or "", log)
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "solid_plastic.json")
+    with open(path, "w") as f:
+        json.dump({**res, "label": LABEL, "study": "plastic"}, f, indent=1, default=float)
+    outputs = {"summary": path}
+    if M is not None and getattr(M, "service", None) is not None and not res["result"]["error"]:
+        nv = M.mesh.nvertices
+        outputs["results_npz"] = os.path.join(out, "solid_plastic.npz")
+        s1, s0 = M.service, M.unloaded if M.service.p.any() else None
+        np.savez_compressed(outputs["results_npz"], points=M.mesh.p[:, :nv].T, tets=M.mesh.t[:4].T, displacement=s1.u.reshape(-1, 3)[:nv], plastic_strain=s1.p.max(1), von_mises=von_mises(s1.stress).max(1),
+                            permanent_displacement=np.zeros((nv, 3)) if s0 is None else s0.u.reshape(-1, 3)[:nv], residual_von_mises=np.zeros(len(s1.p)) if s0 is None else von_mises(s0.stress).max(1))
+    j = res["result"].get("judged", {})
+    sv = (res["result"]["runs"][-1]["service"] if res["result"]["runs"] else None) or {}
+    log("solid_plastic_solved", ok=res["pass"], collapse=j.get("collapse"))
+    checks = {n: {"pass": r["pass"], "value": r["value"], "limit": r["limit"], "min" if r["op"] == ">=" else "max": r["limit"], "text": r["text"]} for n, r in zip(res["result"]["row_names"], res["rows"])}
+    return {"outputs": outputs, "checks": checks,
+            "metrics": {"collapse_factor": j.get("collapse"), "max_plastic_strain": sv.get("max_plastic_strain"), "permanent_set_mm": sv.get("permanent_set_mm"), "label": LABEL}}
