@@ -13,7 +13,9 @@ Fair walls. A pixel's error is the 3D distance from its stock point to the targe
 pixel centres, whose walls are one pixel wide), not the height difference. `band` is the lateral tolerance on surfaces steeper than 60 deg.
 
 Limits: no undercuts (reported as such), no tool deflection or runout, straight coordinated rapids (some controllers dog-leg), drill points flat, loose
-offcuts stay in place, tip positions in the work frame (no tool length or offset registers), stock outside the grid is not there."""
+offcuts stay in place, tip positions in the work frame (no tool length or offset registers), stock outside the grid is not there.
+
+Approach and machine-zero moves (flags set by posts.read_back): judged where the work frame gives their height, else counted in a note."""
 from __future__ import annotations
 
 import math
@@ -424,6 +426,36 @@ def _arc_sweep(m):
     return d, 2 * math.pi if full else sw
 
 
+def _approach(i, m, q, high, errors, event, prev, top, limits):
+    """A move whose start is not fully known in work coordinates, or a retract to machine zero. Judged as far as the known part goes: coming in sideways from
+    anywhere is allowed only above everything (`high`), straight down or up is replayed (row q). Returns 1 if nothing could be said about its height."""
+    s, e, (kx, ky, kz) = m["start"], m["end"], m.get("known", (True, True, True))
+    if prev is not None and m.get("tool") != prev and s[2] < top - 1e-9:
+        event(i, "toolchange", top - s[2], s)
+    side = math.dist(s[:2], e[:2]) > 1e-9 or not (kx and ky)
+    if m.get("machine") and kx and ky and kz:
+        return 0                                                    # straight up from a known place: replayed
+    if m.get("machine") or (m.get("high") and not kz and e[2] == s[2]):
+        q[1] = -1
+        return 1
+    if not kz and e[2] == s[2]:
+        errors.append(f"line {m.get('line')}: travel in XY before the height is known")
+        q[1] = -1
+    elif side:
+        q[1] = -1
+        if e[2] < high - 1e-9:
+            errors.append(f"line {m.get('line')}: arrives at Z{e[2]:g} from an unknown place, below Z{high:g}, the highest stock or fixture")
+    else:
+        q[4] = max(q[4], high + 1.0)                                # straight down from the top
+    if limits is not None:
+        over = [limits[0] - e[0], limits[1] - e[1], limits[2] - e[2], e[0] - limits[3], e[1] - limits[4], e[2] - limits[5]]
+        known = (kx or e[0] != s[0], ky or e[1] != s[1], True) * 2     # an axis that has no known place yet is not held against its limit
+        over = [v if k else -1.0 for v, k in zip(over, known)]
+        if max(over) > 1e-6:
+            event(i, "limits", max(over), e)
+    return 0
+
+
 def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=None, table_z=None, fixtures=(), non_center_cutting=(), plunge_deg=45.0,
               contact_tol=0.005, clearance=0.0, sweep_tol=5e-4, arc_tol=0.01):
     """Replay. moves: output of cam.parse_gcode (or its move list); tools: {id: Tool3}; stock: HeightField, or box (x0, y0, z0, x1, y1, z1) with px.
@@ -441,6 +473,7 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
             if t is not None and (abs(t.d - h["d"]) > 1e-3 or kind.get(t.kind, t.kind) != kind.get(h["kind"], h["kind"])):
                 errors.append(f"T{tid}: program header says D={h['d']} {h['kind']}, tool table says D={t.d} {t.kind}")
         moves = moves["moves"]
+    moves = [q for m in moves for q in (*m.get("before", ()), m, *m.get("after", ()))]      # approach and machine-zero moves, see posts.read.program_moves
     if not isinstance(stock, HeightField):
         if px is None:
             raise ValueError("a box stock needs px")
@@ -478,7 +511,8 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
         events.append(dict({"check": kind, "move": i, "line": m.get("line"), "type": m["type"], "tool": m.get("tool"), "tag": m.get("tag"),
                             "pos": [round(float(v), 4) for v in pos], "depth_mm": round(float(pen), 4)}, **kw))
 
-    row = {t: k for k, t in enumerate(ids)}
+    row, high, unseen = {t: k for k, t in enumerate(ids)}, max([top] + [float(b[5]) for b in fixtures]), 0
+    odd = set()
     for i, m in enumerate(moves):
         s, e, tid = m["start"], m["end"], m.get("tool")
         if m["type"] not in ("rapid", "line", "arc"):
@@ -489,6 +523,10 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
         if i == 0 and m["type"] == "rapid" and tuple(s) == (0.0, 0.0, 0.0) and tuple(e[:2]) == (0.0, 0.0) and e[2] > 0:
             notes.append("first move is a retract from an unknown position: not judged")
             q[1] = -1
+            continue
+        if m.get("approach") or m.get("machine"):
+            unseen += _approach(i, m, q, high, errors, event, prev, top, limits)
+            prev = tid if tid is not None else prev
             continue
         if k < 0 and (tid is not None or m["type"] != "rapid" or min(s[2], e[2]) < top):
             errors.append(f"line {m.get('line')}: tool {tid} is not in the tool table")
@@ -519,6 +557,9 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
                 secs[i] = 60.0 * length / f
             if "rpm" in m and not m["rpm"]:
                 errors.append(f"line {m.get('line')}: cutting move with the spindle speed unset")
+            elif m.get("rpm") and k >= 0 and tools[tid].vc_m_min > 0 and abs(m["rpm"] / tools[tid].rpm - 1) > 0.01 and (tid, m["rpm"]) not in odd:
+                odd.add((tid, m["rpm"]))
+                errors.append(f"line {m.get('line')}: T{tid} cuts at S{m['rpm']:g}, its tool table entry gives S{tools[tid].rpm:.0f}")
         if limits is not None:
             over = [limits[0] - xy[0], limits[1] - xy[1], limits[2] - zlo, xy[2] - limits[3], xy[3] - limits[4], max(s[2], e[2]) - limits[5]]
             if max(over) > 1e-6:
@@ -529,6 +570,9 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
         errors.append("no cutting moves")
     elif moves[-1]["end"][2] < top - 1e-9:
         errors.append(f"program ends at Z {moves[-1]['end'][2]}, below the stock top {top}: no final retract")
+    if unseen:
+        notes.append(f"{unseen} travel moves at machine zero or tool change height are not judged: that height is unknown here. It must clear Z{high:g}, the highest "
+                     "stock or fixture, with the longest tool in the spindle")
     h, last = np.array(stock.z, float), np.full(stock.z.shape, -1, np.int64)
     ev, res = np.zeros((n, len(KINDS), 4)), np.zeros((n, 2))
     T = np.full_like(h, -np.inf) if tg is None else tg.T

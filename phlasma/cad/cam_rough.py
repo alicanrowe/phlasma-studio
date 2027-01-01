@@ -38,6 +38,7 @@ from .cam import engagement_deg, ae_for_engagement, fit_arcs
 NOTE = K.NOTE
 BIG = 1.0e6
 AIR = -1.0e6
+RING = 0.15
 EPS = 3e-3                                                          # mm: thinner than this is not material
 NA = 61                                                             # engagement samples on the front half: 3 deg apart, crossings interpolated
 _A = np.linspace(-0.5 * math.pi, 0.5 * math.pi, NA)
@@ -286,7 +287,7 @@ def _ring_free(x, y, S0, Ds, Ns, rr, rho, g):
     for m in range(rho.shape[0]):
         R = rho[m] - 0.02
         while R > 0:
-            n = int(2 * math.pi * R / (0.4 * g[2])) + 4
+            n = int(2 * math.pi * R / ((0.1 if R > rho[m] - 0.1 else 0.4) * g[2])) + 4      # the rim closer: slivers left there are the thinnest
             for k in range(n):
                 px, py = x + R * math.cos(2 * math.pi * k / n), y + R * math.sin(2 * math.pi * k / n)
                 s = _bil(S0[m], px, py, g)
@@ -519,7 +520,14 @@ class _Rough:
     def _free(self, q, z):
         """the cutter can stand at q, z without material under it (ridges up to cusp allowed: see go)"""
         return not self._ridge(q, z + self.o["cusp"], 1e-6, 0.5 * self.px if self.tool.corner_r else 0.0) and \
+            not self._crumb(q, z + self.o["cusp"]) and \
             _ring_free(q[0], q[1], self.B0, self.Ds, self.Ns, self.rr, self.rho, self.g)
+
+    def _crumb(self, q, z):
+        """stock over z on a pixel well inside the cutter at q that was never cut whole: a sliver may stand between the pixel centres"""
+        rho = np.hypot(self.X - q[0], self.Y - q[1])
+        m = rho <= self.tool.r - 0.75 * self.px
+        return bool((self.Hc[m] > z + self.tool.profile(rho[m]) + 1e-6).any())
 
     def _ridge(self, q, z, tol, side):
         """stock higher than tol into the cutter at q, z, with the cutter grown sideways by `side`"""
@@ -753,7 +761,7 @@ class _Rough:
         t, px = self.tool, self.px
         cusp, self.z = self.o["cusp"], z
         top = max(cusp, min(t.corner_r, ap))
-        hc = [cusp] if t.corner_r == 0 else list(np.linspace(cusp, top, 2 + int((top - cusp) / 0.6)))
+        hc = [cusp] if t.corner_r == 0 else list(np.linspace(cusp, top, 2 + int((top - cusp) / RING)))
         self.rho = np.array([_rad_at(t, h) for h in hc])
         H0 = group["H"]
         self.B0 = np.ascontiguousarray(np.stack([_sdf(H0 > z + h + 0.01, px) for h in hc]))        # the stock this group started from
@@ -779,7 +787,8 @@ class _Rough:
         for zl, R, _ in t.body():
             m = self.H > z + zl + 1e-6
             if m.any():
-                body = np.maximum(body, (R + self.o["body_clear"] if R > t.r + 1e-9 else R - px) + _sdf(m, px))
+                # a shank as wide as the cutter rubs on a wall taller than the flutes: it needs the same clearance as a holder; a relieved one may pass the wall
+                body = np.maximum(body, (R + self.o["body_clear"] if R > t.r - px else min(R + self.o["body_clear"], t.r - px)) + _sdf(m, px))
         regs = self._cut_back(tip, np.maximum(over, body))
         if kind == "level":
             group["regs"] = regs

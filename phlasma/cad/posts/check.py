@@ -3,6 +3,7 @@ frame), then the text is read back and every arc is held against the control's s
 not "safe to run": clamps, tool lengths, travel limits and the control's own settings are not seen."""
 from __future__ import annotations
 
+import math
 import re
 
 from .facts import CONTROLLERS, arc_limit, resolve
@@ -10,7 +11,8 @@ from .read import read_back
 from .write import DISCLAIMER
 
 CODES = {"charset", "lower_case", "line_length", "unknown_g", "unknown_m", "missing_decimal", "missing_tool_offset", "offset_mismatch", "frame", "line_number",
-         "two_m_codes", "no_disclaimer", "arc_radius", "units", "read", "comment", "program_end"}
+         "two_m_codes", "no_disclaimer", "arc_radius", "units", "read", "comment", "program_end",
+         "work_offset", "spindle_reverse", "not_the_plan"}
 
 
 def _word_re(a):
@@ -107,16 +109,117 @@ def validate(text, controller):
             add(n, "missing_tool_offset", f"Z move after T{tool} without " + ("D1" if fam == "siemens" else "G43 H"))
             offset = -1                                               # once per tool
     _frame(lines, fam, cid, c, ended, add)
+    _offsets(lines, fam, add)
     back = read_back(text, cid)
     for e in back["errors"]:
         m = re.match(r"line (\d+): (.*)", e)
         add(int(m[1]) if m else len(lines), "read", m[2] if m else e)
+    for e in back["events"]:
+        if e["event"] == "spindle" and e["ccw"]:
+            add(e["line"], "spindle_reverse", "M4: every cutter here turns clockwise")
     for m in back["moves"]:
         if m["type"] == "arc":
             lim, mis = arc_limit(cid, m["r_start"]), abs(m["r_start"] - m["r_end"])
             if mis > lim + 1e-9:
                 add(m["line"], "arc_radius", f"start radius {m['r_start']:.4f}, end radius {m['r_end']:.4f}: difference {mis:.4f} mm, limit {lim:.4f}")
     return sorted(out, key=lambda p: p["line"])
+
+
+def _offsets(lines, fam, add):
+    """one work offset in the whole file, the one its header names: the judge works in that frame and cannot see a shift to another"""
+    if fam not in ("rs274", "fanuc", "siemens"):
+        return
+    m = re.search(r"WCS\s+(G5[\d.]+)", "\n".join(lines[:25]).upper())
+    want = m[1].rstrip(".") if m else None
+    for n, raw in enumerate(lines, 1):
+        code = re.sub(r"\([^)]*\)?", "", raw).partition(";")[0].upper() if fam != "siemens" else raw.partition(";")[0].upper()
+        for v in re.findall(r"(?<![A-Z])G\s*(5[4-9](?:\.\d)?|5\d\d)(?![\d])", code):
+            v, want = f"G{v}", want or f"G{v}"
+            if v.removesuffix(".0") != want:
+                add(n, "work_offset", f"{v} in a program for {want}")
+
+
+def same_program(prog, files, controller, tol=2e-3, max_problems=20):
+    """Is the posted text the planned program? files {name: text} in running order are read back and followed along prog.moves: kind, end point, centre, direction,
+    feed, spindle speed and tool of every move. -> problems as validate() gives them, with "file" ([] = the same). This sees what a replay of the text alone cannot:
+    a wrong feed or speed, and damage that happens to leave a good-looking surface. It does not judge the plan."""
+    cid = resolve(controller)
+    got, out = [], []
+    for name, text in files.items():
+        got += [(name, m) for m in read_back(text, cid)["moves"] if not m.get("approach") and not m.get("machine")]
+    k, add = 0, lambda q, s: out.append({"file": q[0], "line": q[1]["line"], "code": "not_the_plan", "msg": s})
+    last = got[-1] if got else (next(iter(files), ""), {"line": 0})
+    clear, sz = CONTROLLERS[cid]["cfg"]["peck_clear"], prog.safe_z
+    for p in _plain(prog, clear, sz):
+        if len(out) >= max_problems:
+            return out
+        small = math.dist(p["start"], p["end"]) <= tol and p["type"] != "arc"
+        n = 0
+        while True:                                                       # a full turn is written as two arcs, a flat one as a line, a tiny one not at all
+            q = got[k] if k < len(got) else None
+            if q is None or (small and math.dist(q[1]["end"], p["end"]) > tol):
+                break
+            m, done = q[1], math.dist(q[1]["end"], p["end"]) <= tol
+            if m["type"] != p["type"] and not (p["type"] == "arc" and m["type"] == "line" and done):
+                break
+            if m["tool"] != p["tool"] or m["rpm"] != p["rpm"]:
+                add(q, f"T{m['tool']} S{m['rpm']:g}, planned T{p['tool']} S{p['rpm']:g}")
+            if m["type"] != "rapid" and abs(m["feed"] - p["feed"]) > 0.051:
+                add(q, f"feed {m['feed']:g}, planned {p['feed']:g}")
+            if m["type"] == "arc":
+                # a centre is only as good as the arc is long: compare the point half way round
+                if m["cw"] != p["cw"] or abs(math.dist(m["end"][:2], p["center"]) - math.dist(p["start"][:2], p["center"])) > 2 * tol:
+                    add(q, "another arc than planned")
+                elif abs(_sweep(m["start"], m["end"], m["center"], m["cw"]) - _sweep(m["start"], m["end"], p["center"], m["cw"])) > 0.5:
+                    add(q, "arc sweep differs from the plan")
+                elif math.dist(_half(m, m["center"]), _half(m, p["center"])) > 2 * tol:
+                    add(q, "arc centre differs from the plan")
+            k, n = k + 1, n + 1
+            if done or n == 2:
+                break
+        if small or (n and math.dist(got[k - 1][1]["end"], p["end"]) <= tol):
+            continue
+        e = ", ".join(f"{v:.3f}" for v in p["end"])
+        add(q or last, f"planned {p['type']} to ({e}) is " + ("missing: the text ends" if q is None else "not what the text does here"))
+        return out                                                        # from here on everything would differ
+    if k < len(got):
+        add(got[k], f"{len(got) - k} moves more than planned")
+    return out
+
+
+def _sweep(s, e, c, cw):
+    w = (math.atan2(e[1] - c[1], e[0] - c[0]) - math.atan2(s[1] - c[1], s[0] - c[0])) * (-1 if cw else 1) % (2 * math.pi)
+    return 2 * math.pi if w < 1e-9 or math.dist(s[:2], e[:2]) < 1e-9 else w
+
+
+def _half(m, c):
+    w = 0.5 * _sweep(m["start"], m["end"], c, m["cw"]) * (-1 if m["cw"] else 1)
+    a, r = math.atan2(m["start"][1] - c[1], m["start"][0] - c[0]) + w, math.dist(m["start"][:2], c)
+    return c[0] + r * math.cos(a), c[1] + r * math.sin(a)
+
+
+def _plain(prog, clear, safe_z):
+    """prog.moves with tool and speed on every move and the cycles written out: over, down to R, pecks with full retracts to R, back up"""
+    tool, rpm, pos = None, None, None
+    for m in prog.moves:
+        if m["type"] == "tool":
+            tool, rpm = m["tool"], m["rpm"]
+        elif m["type"] != "cycle":
+            pos = m["end"]
+            yield dict(m, tool=tool, rpm=rpm)
+        else:
+            z0 = pos[2] if pos else safe_z
+            pos = pos or (*m["points"][0], z0)
+            for x, y in m["points"]:
+                seq, d = [("rapid", z0), ("rapid", m["r"])], m["r"]
+                while d > m["z"] + 1e-9:
+                    n = max(m["z"], d - m["q"]) if m["q"] else m["z"]
+                    seq += ([("rapid", min(m["r"], d + clear))] if d < m["r"] - 1e-9 else []) + [("line", n), ("rapid", m["r"])]
+                    d = n
+                for kind, z in seq + [("rapid", z0)]:
+                    if math.dist(pos, (x, y, z)) > 1e-9:
+                        yield {"type": kind, "start": pos, "end": (x, y, z), "feed": m["feed"], "tool": tool, "rpm": rpm}
+                    pos = (x, y, z)
 
 
 def _klartext_line(up, n, add):
