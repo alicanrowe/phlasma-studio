@@ -196,3 +196,22 @@ def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
     u = (np.degrees(np.arctan2(P @ [-np.sin(mid), np.cos(mid)], P @ [np.cos(mid), np.sin(mid)])))
     across = (P @ [-np.sin(mid), np.cos(mid)])[(np.abs(u) <= k * half) & (R > m * (N / 2 - 1))]
     assert np.ptp(across) == pytest.approx(W, abs=0.01)
+
+
+def test_folders_in_the_export_are_numbered_without_a_gap():
+    from phlasma.app import handover as H
+    assert list(H.folders(g for g in ["more", "buy", "send", "proof", "send"]).values()) == ["1 Send to a shop", "2 Buy", "3 Keep with it", "More formats"]
+
+
+def test_plate_stock_has_room_to_cut_and_its_cutting_file_shows_the_holes(tmp_path):
+    bd, ezdxf = pytest.importorskip("build123d"), pytest.importorskip("ezdxf")
+    from phlasma.cad import deliver as DL
+    s = bd.Box(100, 60, 10) - bd.Pos(20, 10, 0) * bd.Cylinder(2.5, 10) - bd.Pos(20, 10, 4) * bd.Cylinder(5, 2) - bd.Pos(-30, 0, 0) * bd.Rot(90, 0, 0) * bd.Cylinder(2, 60)
+    got = DL.stock(s, "6061_T6", 10)
+    assert got["say"] == "10 mm thick, 120 x 80 mm" and "our choice" in got["spare"]
+    path = DL.cut_file(str(tmp_path / "cut" / "p.dxf"), [([(-50, -30), (50, -30), (50, 30), (-50, 30)], "CUT_OUTER")])
+    assert DL.hole_marks(path, s) == 2
+    m = ezdxf.readfile(path).modelspace()
+    c = m.query('CIRCLE[layer=="DRILL"]')
+    assert len(c) == 1 and c[0].dxf.radius == pytest.approx(2.5) and tuple(c[0].dxf.center)[:2] == pytest.approx((20, 10)) and len(m.query('LINE[layer=="CENTRE"]')) == 3
+    assert len(m.query('*[layer=="CUT_OUTER"]')) == 1

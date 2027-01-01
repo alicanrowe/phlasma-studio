@@ -119,8 +119,8 @@ def holes(shape, min_d=0.5):
     return out
 
 
-def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None, threads=None, rings=None, picture=None):
-    """One sheet for one shape: out_svg, the same page as a PDF beside it, and out_dxf when asked. -> {size_mm, scale, holes, views, sizes, driving, clear, pdf, gdt?}
+def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None, threads=None, rings=None, picture=None):
+    """One sheet for one shape (A4 when it fits there at full size, else A3; `size` says which): out_svg, the same page as a PDF beside it, and out_dxf when asked. -> {size_mm, scale, holes, views, sizes, driving, clear, pdf, gdt?}
 
     gdt: {"datums": {"A": "-z", ...}, "holes": [{d_min, d_max, size_tol, modifier, position, datums, tapped: "M6"}], "faces": [{face, flatness} | {face, parallelism, datum}]}
     driving: the generator's own sizes, drawn first: [{label, value, from, to, side?, text?, dia?}], points in the part's frame; side is left, right, top or bottom

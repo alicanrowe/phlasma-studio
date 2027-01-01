@@ -172,7 +172,7 @@ def say(name, text, cited, assumes):
 
 
 COVERS = {  # what the proof of each kind of part leaves out: plain, and true of every run of it
-    "clamp": ["Wear of the screw, and a clamp that is dropped or hit, aren't checked."], "stage": ["How long the guides and screws last, and how much play is in the lead screws, aren't checked."],
+    "clamp": ["Cracks are checked for 20,000 tightenings at the force you asked for. Using it longer, always as hard as a hand can, with deep scratches inside the corners or out in salt water isn't.", "Wear of the screw, and a clamp that is dropped or hit, aren't checked."], "stage": ["How long the guides and screws last, and how much play is in the lead screws, aren't checked."],
     "spring": ["How it lasts when it is squeezed again and again isn't checked, unless there is a line above that says so."], "shaft_bearing": ["Shocks, dirt and poor greasing shorten a bearing's life, and none of them is counted."],
     "screw_jack": ["Friction where the screw pushes on its bearing isn't counted, so the motor has a little less to spare than shown.", "A load that shakes can still turn a screw that holds still by itself."],
     "spur_gear": ["Wear from dirt or too little oil, and teeth that tire and crack at the root over millions of turns, aren't checked."], "pressure_vessel": ["This isn't a pressure vessel code calculation, and it doesn't replace one. Test it with water, never with air, and keep people away from it.", "Leaks, and filling it again and again, aren't checked."],

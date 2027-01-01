@@ -387,8 +387,10 @@ class Handler(BaseHTTPRequestHandler):
         buf, used = io.BytesIO(), {"job.json"}
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
-            for f in words.files(v):
-                src, name = inside(root, *f["path"].split("/")), handover.FOLDER[f["group"]] + "/" + f["save_as"]
+            got = words.files(v)
+            where = handover.folders(f["group"] for f in got)
+            for f in got:
+                src, name = inside(root, *f["path"].split("/")), where[f["group"]] + "/" + f["save_as"]
                 while name in used:
                     name = f"{name.rpartition('/')[0]}/_{name.rpartition('/')[2]}".lstrip("/")
                 if src:

@@ -1117,3 +1117,22 @@ def test_a_generator_whose_drawing_fails_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(DR, "sheet", broken)
     r = CL.clamp(req, str(tmp_path / "b"), lambda *a, **k: None)
     assert not r["checks"]["drawings_written"]["pass"] and "no projection" in r["checks"]["drawings_written"]["errors"]["frame"]
+
+
+def test_clamp_frame_repeated_use_follows_the_published_6061_curve():
+    """G. T. Yahr, ORNL, "Fatigue design curves for 6061-T6 aluminum", table 1, zero mean stress (https://digital.library.unt.edu/ark:/67531/metadc1385799/)"""
+    from phlasma.cad import clamp as C, design as DS, lifecycle as LC
+    for n, mpa in ((1e4, 120.66), (2e4, 99.46), (5e4, 80.64), (1e5, 71.15), (1e6, 55.50), (1e8, 48.99)):
+        assert C.frame_repeats("6061_T6", n)[0] == pytest.approx(mpa, rel=0.01)
+    req = {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}
+    design, man, *_ = C.build_jobs(req, C.screw_for(req))
+    a, t, F, T = 27.5, 16.0, 2000.0, 60.0
+    mech, _ = DS.build_design(design, {"a": a, "t": t})
+    row = next(r for r in LC.eval_formulas(man["stages"]["formulas"], mech._design_names) if r["name"].startswith("frame, 0 to"))
+    peak = F / (a * t) + C.K_CORNER * 6 * F * (T + a / 2) / (t * a * a)
+    assert peak == pytest.approx(123.8, abs=0.3)
+    assert row["value"] == pytest.approx(99.46 * (1 - (peak / 2 / 290) ** 2) / (peak / 2), rel=0.01) and row["limit"] == 1.0 and row["pass"]
+    worn = C.build_jobs({**req, "tighten_cycles": 1e7}, C.screw_for(req))[1]
+    assert not next(r for r in LC.eval_formulas(worn["stages"]["formulas"], mech._design_names) if r["name"].startswith("frame, 0 to"))["pass"]          # used ten million times, this frame would crack
+    s, su, n, p, _ = C.frame_repeats("1018_cold_drawn", 1e6, 20.0)
+    assert (su, n, p) == (440.0, 1.5, 1) and 100 < s < 220 * 0.82          # 0.5 Sut, less the machined surface and the size

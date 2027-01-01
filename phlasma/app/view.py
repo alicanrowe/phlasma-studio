@@ -182,6 +182,7 @@ def _failure(run, failed, status):
 
 SAID = {  # the checks added since working.py was written, as a maker would say how they are worked out: (pattern in the check's name, sentence)
     r"^Inside corners": "At each rounded corner the frame is worked out as a curved beam, which is stressed harder on its inside than a straight one. The figure is the stress at which the metal stays bent, over the stress there.",
+    r"^Frame survives repeated use": "Each tightening swings the stress at the inside corners from nothing to full. Cracks start there long before the metal bends, so that swing is compared with what the metal is published to take for that many times.",
     r"^Full opening with the pad on": "The gap in the frame, less the pad and the little room the screw needs at the top.",
     r"guide blocks resist": "The load's weight and its push, times how far they sit from the guides, against what the maker rates the blocks for.",
     r"^Doesn't ring": "How fast the spring would shake by itself, worked out from its wire, turns and weight, over how fast it is worked.",

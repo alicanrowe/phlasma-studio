@@ -189,3 +189,32 @@ def test_thread_comes_from_the_words_of_the_part(tmp_path, monkeypatch):
     monkeypatch.setattr(DR, "sheet", lambda *a, **k: seen.update(k) or {"clear": True, "scale": "1:2"})
     DL.part(str(tmp_path), "base", Box(20, 20, 5), "Base plate", [], "16 holes 3.4 mm. Tap 30 holes M3 for the Y rails.", None, None, lambda *a, **k: None)
     assert seen["tapped"] == {2.5: "M3", 2.459: "M3"}
+
+
+def test_a_plate_full_of_holes_has_a_letter_on_every_hole_and_a_table(tmp_path):
+    svg = tmp_path / "p.svg"
+    r = DR.sheet(rail_plate(), "Base plate", str(svg), tapped={2.5: "M3"})
+    _, texts, lines = read(svg)
+    shown = [t for t, _ in texts]
+    assert r["clear"] and sum(shown.count(c) for c in "AB") == 34 + 2          # 34 holes, and the two heads in the table
+    assert "15, then 14 \u00d7 20 = 280" in shown and "38, 342" in shown and "115, 195" in shown and "140, 240" in shown          # from the corner marked 0
+    for t, q in texts:
+        assert not any(touches(a, b, q) for _, p in lines for a, b in zip(p, p[1:])), t
+
+
+def test_paper_follows_the_part_and_the_type_is_in_the_file(tmp_path):
+    svg = tmp_path / "s.svg"
+    assert DR.sheet(Cylinder(4, 139.5), "Screw", str(svg))["paper"] == "A4" and DR.sheet(rail_plate(), "Base", str(tmp_path / "b.svg"))["paper"] == "A3"
+    pdf = (tmp_path / "s.pdf").read_bytes()
+    assert pdf.count(b"/FontFile2") == 2 and b"DMSans" in pdf and svg.read_text().count("@font-face") == 2
+
+
+def test_a_positioned_hole_has_its_exact_sizes_in_boxes(tmp_path):
+    make, kw, _ = CASES["clamp frame"]
+    exact = [{"label": "from B", "value": 83.5, "from": [0, 127, 6.25], "to": [83.5, 127, 6.25], "side": "top", "basic": True}, {"label": "from A", "value": 6.25, "from": [83.5, 127, 0], "to": [83.5, 127, 6.25], "side": "left", "basic": True}]
+    r = DR.sheet(make(), "c", str(tmp_path / "s.svg"), **{**kw, "driving": exact})
+    _, texts, lines = read(tmp_path / "s.svg")
+    assert r["clear"]
+    for want in ("83.5", "6.25"):
+        q = next(q for t, q in texts if t == want)
+        assert any(c == "f" and len(p) == 5 and min(x for x, _ in p) < q[0] and max(x for x, _ in p) > q[2] and min(y for _, y in p) < q[1] and max(y for _, y in p) > q[3] and max(x for x, _ in p) - min(x for x, _ in p) < 12 for c, p in lines), want

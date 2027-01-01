@@ -27,9 +27,10 @@ ol,ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--rule);pad
 .shot{margin:2rem 0}.shot img{display:block;width:100%;height:auto}.lines{display:none;margin:2rem 0}.lines.only{display:block}.lines svg{display:block;width:100%;max-height:26rem}
 .work li{break-inside:auto}.work h3{margin-bottom:.4rem;break-after:avoid}.formula{break-after:avoid}.small{font-size:.86rem;line-height:1.5;color:var(--mid)}.small p{margin:0 0 .5rem;overflow-wrap:anywhere}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1.25rem;margin:0;font-size:.86rem;color:var(--mid)}dt,dd{margin:0;overflow-wrap:anywhere}dd{min-width:0}
+.rec{margin-top:3.5rem;border-top:1px solid var(--rule);padding-top:1rem}.rec summary{cursor:pointer;color:var(--mid);min-height:1.5rem}.rec[open] summary{color:var(--ink);margin-bottom:1rem}.rec .seal{margin-top:1.5rem}
 .seal{margin-top:3.5rem;border-top:1px solid var(--rule);padding-top:1rem}.seal span{overflow-wrap:anywhere}
 @media(max-width:34rem){.top{flex-direction:column;gap:.1rem}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
-@media print{:root{--bg:#fff;--ink:#000;--mid:#444;--rule:#bbb;--fail:#b3300c}@page{margin:16mm}.shot.both{display:none}.shot img{max-width:60%}.lines{display:block;margin:1rem 0}.lines svg{max-height:70mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
+@media print{:root{--bg:#fff;--ink:#000;--mid:#444;--rule:#bbb;--fail:#b3300c}@page{margin:16mm}.rec::details-content{content-visibility:visible;display:block;block-size:auto}.shot.both{display:none}.shot img{max-width:60%}.lines{display:block;margin:1rem 0}.lines svg{max-height:70mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
 
 
 def _e(x):
@@ -224,7 +225,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
         wrong = [f for f in findings if not f["ok"]]
         checked += (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong)
                    + (f"<p>In order: {_e('; '.join(f['text'] for f in findings if f['ok']))}.</p>" if len(wrong) < len(findings) else ""))
-    proof = f"""<h2>Evidence record</h2><p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
+    proof = f"""<p class="mid">What someone needs to check this page or run it again.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
 <div class="small" style="margin-top:1.5rem">{checked}</div>
 """ if s.get("digest") else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
@@ -239,7 +240,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
 {'<h2>Still open</h2><ul>' + ''.join(f'<li><h3>{_e(c["name"])}</h3><p class="mid">{_e((reqs[c["id"]].get("result") or {}).get("why") or c.get("question") or "Calculation alone cannot settle this.")}</p>{"".join(f"<p class=mid>{_e(x)}</p>" for x in _given(reqs[c["id"]]))}</li>' for c in open_) + '</ul>' if open_ else ''}
 <h2>The working and its sources</h2><ol class="work">{working}</ol>
 <h2>How far to trust it</h2><ul>{''.join(f'<li>{x}</li>' for x in trust)}</ul>
-{proof}<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this page was made from the run itself, which has no sealed record')}</span></p></div>
+{'<details class="rec"><summary>Evidence record</summary>' if proof else ''}{proof}<div class="seal small">{f'<p>Previous revision: {_e(s["prev_digest"])}</p>' if s.get('prev_digest') else ''}{f'<p>Signed with key {_e(s.get("public_key"))}</p>' if s.get('signature') else ''}<p>Seal <span>{_e(s.get('digest') or 'none: this page was made from the run itself, which has no sealed record')}</span></p></div>{'</details>' if proof else ''}
 </main></body></html>"""
 
 

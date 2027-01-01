@@ -30,6 +30,7 @@ ROWS = {
               (r"hand torque makes", "Hand torque makes the force", "Can a hand put this much force on the screw?", None), (r"screw holds the pull and the twist", "Screw survives a hard twist", "Does the screw hold the pull and the twist together when a hand gives all it has?", None), (r"screw does not bow", "Screw stays straight", "Does the screw stay straight when it is wound right down and a hand gives all it has?", None),
               (r"thread stripping", "Frame threads don't strip", "Do the threads in the frame hold when a hand gives all it has?", None), (r"wall beside the screw hole", "Enough metal beside the screw hole", "Is there enough plate on each side of the screw hole?", None),
               (r"arm wide enough", "Frame wide enough to cut", "Is the frame at least as wide as the plate is thick?", None), (r"screw reaches", "Screw reaches the full opening", "Is the screw long enough?", None),
+              (r"frame, 0 to rated force", "Frame survives repeated use", "Does the frame last when it is tightened again and again, without cracking at the inside corners?", None),
               (r"clamp screw, 0 to rated force", "Screw survives repeated use", "Does the screw last when it is tightened again and again?", ["force_n", "hand_torque_nm", "opening_mm"]),
               (r"handle bar length", "Handle is short enough", "Does the handle fit the length allowed?", ["hand_torque_nm"]), (r"handle bar bending", "Handle doesn't bend", "Is the handle strong enough?", ["hand_torque_nm", "force_n"])],
     "stage": [(r"x_axis: the motor", "X motor is strong enough", "Is the X motor strong enough at the speed it has to run?", ["payload_kg", "accel_mm_s2", "max_speed_mm_s", "process_force_n", "x_travel_mm", "required_margin"]),
@@ -202,7 +203,7 @@ RULE = {"Enough metal beside the screw hole", "Frame wide enough to cut", "Screw
 def reasons(verb, job, s):
     """{check name: one line to stand beside its verdict}: what its number leaves out, or takes in, that a maker should know there and then"""
     if verb == "clamp":
-        return {"Screw survives repeated use": "Counts the pull on the screw, not its twist.", "Screw stays straight": "With the jaws almost closed, when most of the screw stands free."}
+        return {"Frame survives repeated use": f"For {float(job.get('tighten_cycles', 20000)):,.0f} tightenings to the force you asked for, on smooth edges.", "Screw survives repeated use": "Counts the pull on the screw, not its twist.", "Screw stays straight": "With the jaws almost closed, when most of the screw stands free."}
     if verb == "spur_gear" and s.get("contact_load_factor"):
         return {"Tooth faces don't pit": "For 10 million turns or more, kept oiled and clean."}
     return {}

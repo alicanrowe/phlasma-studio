@@ -33,7 +33,7 @@ include = ["phlasma*"]
 
 [tool.setuptools.package-data]
 "phlasma.assure" = ["license_policy.json", "demo/*"]
-"phlasma.cad" = ["*.json"]
+"phlasma.cad" = ["*.json", "fonts/*"]
 "phlasma.elec" = ["*.json"]
 "phlasma.router" = ["static/*"]
 "phlasma.robot" = ["library/*.json"]
