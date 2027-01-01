@@ -1064,3 +1064,167 @@ def _():
     x = [float(m) for m in re.findall(r"X(-?[\d.]+)", t)]
     ok = "G21" in t and "G20" not in t and min(x) <= -3 + 1e-6 and max(x) >= 43 - 1e-6
     return accepted(v, "" if ok else f"{min(x)}..{max(x)}", r)
+
+
+# ================================================================== second held-out set, written after the fixes and scored on the code before and after them
+@case("p2-dxf-block", "cut_nest", "bad", "heldout", "a cutout that sits in a block (INSERT at 2x) is part of the drawing")
+def _():
+    d = tempfile.mkdtemp()
+    doc = ezdxf.new("R2010")
+    doc.header["$INSUNITS"] = 4
+    doc.blocks.new("SQ").add_lwpolyline(rect(10, 10), close=True)
+    doc.modelspace().add_lwpolyline(rect(100, 60), close=True)
+    doc.modelspace().add_blockref("SQ", (30, 20), {"xscale": 2, "yscale": 2})
+    doc.saveas(os.path.join(d, "a.dxf"))
+    v, r, f = nest_file([{"name": "a", "dxf": "a.dxf"}], d)
+    a = _area_mm(f, 0.2)
+    return delivered(v, "" if abs(a - 5600) < 5 else f"area {a:.0f}, should be 5600")
+
+
+@case("p2-slot-from-arcs-good", "buildable", "good", "heldout", "an obround slot of two lines and two arcs, 8 x 30 mm, in 0.25 in stock")
+def _():
+    d = tempfile.mkdtemp()
+    f = dxf(d, "a.dxf", 4, [rect(100, 80)], lines=[((39, 36), (61, 36)), ((61, 44), (39, 44))], arcs=[(39, 40, 4, 90, 270), (61, 40, 4, 270, 90)])
+    return built(d, flat(d, f, "5052", 0.25))
+
+
+@case("p2-slot-from-arcs-narrow", "buildable", "bad", "heldout", "the same slot 5 mm wide in 6.35 mm stock", SCS_MIN)
+def _():
+    d = tempfile.mkdtemp()
+    f = dxf(d, "a.dxf", 4, [rect(100, 80)], lines=[((39, 37.5), (61, 37.5)), ((61, 42.5), (39, 42.5))], arcs=[(39, 40, 2.5, 90, 270), (61, 40, 2.5, 270, 90)])
+    return built(d, flat(d, f, "5052", 0.25))
+
+
+@case("p2-long-thin-diagonal-good", "buildable", "good", "heldout", "a 110 x 4 in bar drawn at 45 degrees still fits a 119 x 59 in sheet", SCS)
+def _():
+    d = tempfile.mkdtemp()
+    c = math.cos(math.pi / 4)
+    L, W = 2794 * c, 101.6 * c
+    return built(d, flat(d, dxf(d, "a.dxf", 4, [[(W, 0), (W + L, L), (L, L + W), (0, W)]])))
+
+
+@case("p2-3d-dxf-empty", "buildable", "bad", "heldout", "a DXF with only text in it has nothing to cut")
+def _():
+    d = tempfile.mkdtemp()
+    doc = ezdxf.new("R2010")
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_text("PLATE 100 x 80")
+    doc.saveas(os.path.join(d, "a.dxf"))
+    return built(d, flat(d, "a.dxf"))
+
+
+@case("p2-up-down-true", "unfold", "good", "heldout", "a Z part from a STEP: one bend up, one down, seen from the same side")
+def _():
+    from phlasma.cad import sheetmetal as SM
+    v, r, f, s = uf(SM.folded(sm(segments=[90, 30, 40], bends=[{"angle": 90, "r": 3.0}, {"angle": 60, "r": 3.0, "dir": "down"}])))
+    b = json.load(open(r["outputs"]["report"]))["bends"]
+    # the first segment is the largest face; seen from its top or its bottom the two directions swap together, and they always differ
+    ok = len(b) == 2 and {x["dir"] for x in b} == {"up", "down"} and sorted(round(x["angle_deg"]) for x in b) == [60, 90]
+    return accepted(v, "" if ok else str(b), r)
+
+
+@case("p2-open-hem-direction", "unfold", "bad", "heldout", "an open hem folded onto the face you look at is 'up', onto the far face 'down': both cannot read the same")
+def _():
+    from phlasma.cad import sheetmetal as SM
+    got = []
+    for dr in ("up", "down"):
+        sol = SM.folded(sm(segments=[90, 15], bends=[{"hem": "open", "gap": 4.0, "dir": dr}], cutouts=[{"seg": 0, "x": 20, "y": 12, "d": 6}]))
+        v, r, f, s = uf(sol)
+        rep = json.load(open(r["outputs"]["report"]))
+        # the referee's own reading: on which side of the long plate's root face does the hem lie? the DXF is a mirror image if seen from below
+        c = sorted(read_cut(f)["closed"], key=lambda p: -p.area)
+        b = c[0].bounds
+        xy = np.array(c[1].centroid.coords[0])
+        line = np.array(rep["bends"][0]["line"]).mean(0)
+        ctr = np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
+        u = (line - ctr) / np.linalg.norm(line - ctr)                 # from the plate towards the hem = +x of the part
+        left = float(np.cross(np.r_[u, 0], np.r_[xy - ctr, 0])[2])    # the hole is 8 mm towards -y of the middle: seen from above it lies right of +x
+        above = left < 0
+        got.append((rep["bends"][0]["dir"], "up" if (dr == "up") == above else "down"))
+    return delivered(v, "" if all(a == b for a, b in got) else f"(reported, true) {got}")
+
+
+@case("p2-sharp-box-corner-good", "unfold", "good", "heldout", "a plate with rounded plan corners, an obround slot and two flanges on opposite edges")
+def _():
+    a = bracket(w=60, r=3.0, a=50, b=25)
+    s = a + Rot(0, 0, 180) * Pos(0, -60, 0) * a
+    s = s - Pos(0, 30, 0) * Box(8, 20, 20) - Pos(0, 20, 0) * Cylinder(4, 20) - Pos(0, 40, 0) * Cylinder(4, 20)
+    v, r, f, _s = uf(s)
+    want = (100 + 2 * (25 + 3.8 * math.pi / 2)) * 60 - (160 + math.pi * 16)
+    g = sum(x.area for x in finished(f))
+    return accepted(v, "" if abs(g - want) < 2 else f"{g:.1f} vs {want:.1f}", r)
+
+
+@case("p2-bend-hole-position", "unfold", "good", "heldout", "a hole through the middle of a 90 degree bend lands on the bend line, half the allowance past the tangent")
+def _():
+    s = bracket() - Pos(80, 20, 8) * Rot(0, 135, 0) * Cylinder(1.5, 30, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Pos(40, 20, 0) * Cylinder(3, 20)
+    v, r, f, _s = uf(s)
+    c = sorted(read_cut(f)["closed"], key=lambda p: -p.area)
+    d = c[1].centroid.distance(c[2].centroid) if len(c) == 3 else -1
+    return accepted(v, "" if abs(d - (40 + 6.8 * math.pi / 4)) < 0.03 else f"{d:.3f} vs {40 + 6.8 * math.pi / 4:.3f}", r)
+
+
+@case("p2-wrong-k-note", "unfold", "bad", "heldout", "unfolding a STEP with K = 4 (meant 0.4) makes the blank too long")
+def _():
+    v, r, f, _s = uf(bracket(), 4.0)
+    return v, ""
+
+
+@case("p2-thickness-override-wrong", "unfold", "bad", "heldout", "the job says 2.03 mm sheet, the STEP is 2.0: the allowance is for another sheet")
+def _():
+    v, r, f, _s = uf(bracket(), 0.4, thickness=2.03)
+    return v, ""
+
+
+@case("p2-counterbored-hole-table", "drawing", "good", "heldout", "a counterbored hole is two cylinders: 6 through, 11 x 5 deep, and a boss of 20")
+def _():
+    s = Box(60, 40, 15) - Pos(-15, 0, 0) * Cylinder(3, 15) - Pos(-15, 0, 5) * Cylinder(5.5, 5) + Pos(15, 0, 12.5) * Cylinder(10, 10)
+    v, r, out, sh = drawn([("b", s)])
+    h = sorted((x["kind"], x["d"], x["len"]) for x in sh[1]["holes"])
+    return accepted(v, "" if h == [("boss", 20.0, 10.0), ("hole", 6.0, 10.0), ("hole", 11.0, 5.0)] else str(h), r)
+
+
+@case("p2-slot-ends-not-holes", "drawing", "good", "heldout", "an obround slot and rounded corners are not holes")
+def _():
+    s = Box(60, 40, 5) - Box(20, 8, 9) - Pos(-10, 0, 0) * Cylinder(4, 9) - Pos(10, 0, 0) * Cylinder(4, 9)
+    v, r, out, sh = drawn([("b", s)])
+    return accepted(v, "" if sh[1]["holes"] == [] else str(sh[1]["holes"]), r)
+
+
+@case("p2-cutlist-grain-tilted", "export.cutlist", "bad", "heldout", "a short wide panel tilted 15 degrees: 120 along the grain, 300 across, 18 thick")
+def _():
+    from phlasma.cad import export as X
+    from phlasma.cad.part import Model
+    m = Model("m", "mm", "furniture")
+    m.solid("panel", Rot(0, 15, 0) * Box(120, 300, 18), "walnut", grain="x")
+    _, rows = X.cutlist(m, tempfile.mkdtemp())
+    q = [rows[0][k] for k in "LWT"]
+    return delivered("pass", "" if max(abs(a - b) for a, b in zip(q, (120, 300, 18))) < 0.5 else f"listed as {q}")
+
+
+@case("p2-hem-crushes-hole", "sheetmetal", "bad", "heldout", "a hole 3 mm from a closed hem in 2 mm sheet: 2.5 t = 5 mm is needed", FICTIV)
+def _():
+    return said("sheetmetal", sm(segments=[60, 12], bends=[{"hem": "closed"}], cutouts=[{"seg": 0, "x": 54.5, "y": 20, "d": 5}]))
+
+
+@case("p2-hem-open-good", "sheetmetal", "good", "heldout", "an open hem with a 4 mm gap and a 12 mm return")
+def _():
+    return said("sheetmetal", sm(segments=[60, 12], bends=[{"hem": "open", "gap": 4.0}]))
+
+
+@case("p2-hole-crosses-segment-end", "sheetmetal", "bad", "heldout", "a hole centred on the bend tangent of a flange would be cut half in the bend: the folded part and the blank disagree")
+def _():
+    return said("sheetmetal", sm(cutouts=[{"seg": 1, "x": 0.5, "y": 20, "d": 5}]))
+
+
+@case("p2-nest-kerf-typo", "cut_nest", "bad", "heldout", "'kerf': 0.5 is not read (the key is kerf_mm): parts would be cut for a 0.2 mm beam")
+def _():
+    return said("cut_nest", nest_job([{"name": "a", "outline": rect(100, 60)}], kerf=0.5))
+
+
+@case("p2-nest-acute-good", "cut_nest", "good", "heldout", "a part with a 15 degree point and a 1 mm notch survives a 0.2 mm kerf")
+def _():
+    o = [(0, 0), (150, 0), (150, 1), (10, 1 + 140 * math.tan(math.radians(15))), (0, 50), (0, 21), (20, 21), (20, 20), (0, 20)]
+    v, r, f = nest_file([{"name": "a", "outline": o}])
+    a = _area_mm(f, 0.2)
+    return accepted(v, "" if abs(a - Polygon(o).area) < 2 else f"{a:.1f} vs {Polygon(o).area:.1f}", r)

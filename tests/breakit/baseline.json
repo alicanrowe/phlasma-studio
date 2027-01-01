@@ -620,6 +620,177 @@
   "detail": "wrong file reported ok: opens as 100200 mm wide ($INSUNITS 6)",
   "commit": "c39c26e"
  },
+ "fab/p2-3d-dxf-empty": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/p2-bend-hole-position": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "referee: -1.000 vs 45.341",
+  "commit": "c39c26e"
+ },
+ "fab/p2-counterbored-hole-table": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-cutlist-grain-tilted": {
+  "area": "export.cutlist",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: listed as [120.5698, 300.0, 48.445]",
+  "commit": "c39c26e"
+ },
+ "fab/p2-dxf-block": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 6000, should be 5600",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hem-crushes-hole": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "p.hole_distances",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hem-open-good": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hole-crosses-segment-end": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "p.hole_distances",
+  "commit": "c39c26e"
+ },
+ "fab/p2-long-thin-diagonal-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-nest-acute-good": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-nest-kerf-typo": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-open-hem-direction": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "referee accepts the written file",
+  "commit": "c39c26e"
+ },
+ "fab/p2-sharp-box-corner-good": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-ends-not-holes": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-from-arcs-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-from-arcs-narrow": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/p2-thickness-override-wrong": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-up-down-true": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-wrong-k-note": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
  "fab/sh-local-crumple": {
   "area": "shape",
   "truth": "bad",
