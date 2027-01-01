@@ -41,7 +41,7 @@ RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a n
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
 FINAL_S = 90             # after this long in final judging no further design goes up (the first always does); a failure cut short so says so
 SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
-CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
+CALL_TIMEOUT_S = {"coarse": 120, "final": 240}
 
 
 class Refused(Exception):
