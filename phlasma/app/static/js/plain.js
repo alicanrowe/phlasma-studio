@@ -47,7 +47,7 @@ const WHY = [
   [/wall beside the screw|metal beside the screw/i, 'There has to be enough metal left on each side of the hole for the screw.'],
   [/arm wide enough to cut|frame wide enough/i, 'A strip narrower than the plate is thick can’t be cut cleanly.'],
   [/screw reaches the full/i, 'The screw must be long enough to close the whole opening.'],
-  [/clamp screw, 0 to rated|screw survives repeated/i, 'Tightening and loosening it again and again must not crack it.'],
+  [/clamp screw, 0 to rated|(?:screw|frame) survives repeated/i, 'Tightening and loosening it again and again must not crack it.'],
   // stage
   [/^x axis: the motor|^x motor is strong/i, 'The motor has to start, move and stop the load at the speed you asked for.'],
   [/^y axis: the motor|^y motor is strong/i, 'The motor has to start, move and stop the load at the speed you asked for.'],
