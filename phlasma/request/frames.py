@@ -235,6 +235,14 @@ class Frame:
     def edge_at(self, f, host):
         """a single hole `12 mm from the left edge` on a plate host = (X, Y) -> [x, y, None]"""
         e, off = f.get("edge"), [0, 0]
+        if f.get("off"):
+            v, w = f["off"]
+            way = {"up": (1, 1), "above": (1, 1), "down": (1, -1), "below": (1, -1), "left": (0, -1), "right": (0, 1)}.get(w)
+            if way is None:
+                self.p.ask("hole.position", f"In which direction is the hole {g(v)} mm from the centre (left, right, up or down)?")
+                return [0, 0, None]
+            off[way[0]] = way[1] * v
+            return [*off, None]
         if not e:
             return [0, 0, None]
         ax = {"left": (0, -1), "right": (0, 1), "top": (1, 1), "upper": (1, 1), "back": (1, 1), "bottom": (1, -1), "lower": (1, -1), "front": (1, -1)}.get(e[1])
@@ -307,6 +315,8 @@ class Frame:
         if len(dirs) > 1:
             p.unsupported.append(f"a load with two directions ({' and '.join(dirs)})")
         w = basis.get(dirs[0])
+        if w and dirs[0] in ("side", "horizontal"):
+            p.assume(f"loads.{n}.sideways", "along " + "xyz"[[abs(c) for c in w].index(1)], f"{dirs[0]}ways".replace("horizontalways", "horizontal") + " can mean two directions on this part")
         if w is None:
             p.unsupported.append(f"load direction {dirs[0]!r} on this part")
             w = (0, 0, -1)
@@ -353,12 +363,17 @@ def mount_of(fr, default):
     if any(x["side"] == "wall" for x in m):          # "the side of a machine ... on the machine side"
         up = {x["word"] for x in m if x["side"] == "wall"}
         m = [x for x in m if x["side"] == "wall" or x["word"] not in up]
+    if fr.p.frame == "hook":          # a hook under a beam, not standing on it
+        m = [{**x, "side": "ceiling"} if x["side"] == "floor" and x["word"] in ("beam", "joist", "girder", "rafter", "frame", "rail") else x for x in m]
     sides = {x["side"] for x in m}
     if len(sides) > 1:
         fr.p.unsupported.append("fixed to two different surfaces (" + ", ".join(sorted(x["word"] for x in m)) + ")")
     side = m[0]["side"] if m else default
     if not m:
         fr.p.assume("mount", side, f"what it is fixed to is not stated: a {side}")
+    odd = next((x["word"] for x in m if x["word"] in ("machine", "extrusion", "post", "column", "beam", "frame", "rail", "profile", "cabinet", "box", "down", "joist", "girder", "rafter")), None)
+    if odd and not any(x["side"] == side and x["word"] in ("wall", "ceiling", "floor", "table", "bench", "desk") for x in m):
+        fr.p.assume("mount", side, f"fixed to the {odd}: read as a {side}" if odd != "down" else "bolted down: read as a floor")
     normal = {"wall": "-x", "floor": "-z", "ceiling": "+z"}[side]
     out = {"wall": (1, 0, 0), "floor": (0, 0, 1), "ceiling": (0, 0, -1)}[side]
     return normal, out, side
@@ -409,7 +424,7 @@ def plate(fr, round_=False):
     if p.frame == "plate" and X and T and T > min(X, Y):          # 6 x 100 x 60: the thinnest number is the thickness
         v = sorted([X, Y, T])
         T, (X, Y) = v[0], [x for x in (X, Y, T) if x != v[0]][:2] if [X, Y, T].count(v[0]) == 1 else (v[2], v[1])
-    od = fr.dim("od", "diameter") or (fr.dim("radius") if round_ else None)
+    od = fr.dim("od", "diameter") or (fr.dim("radius", "width") if round_ else None)          # a round plate 120 mm across
     if od:
         D = od["v"] * (2 if od.a == "radius" else 1)
         if od.a == "radius":
@@ -472,10 +487,10 @@ def plate(fr, round_=False):
         face(fr, nema, "+z" if main else "-z", [0, 0, None] if main else [0, 0, 0], "mate" if main else "fixed")
     for i, b in enumerate(bores):
         b["iid"] = iid = "bore" if i == 0 else f"bore{i + 1}"
-        at = fr.edge_at(b, host) if b.get("edge") else [0, 0, None]
-        if i and not b.get("edge"):
+        at = fr.edge_at(b, host) if b.get("edge") or b.get("off") else [0, 0, None]
+        if i and not b.get("edge") and not b.get("off"):
             p.ask(f"interfaces.{iid}.at", f"Where is the {g(b['d'])} mm hole?")
-        if not b.get("edge") and not b.get("center") and not round_:
+        if not b.get("edge") and not b.get("center") and not b.get("off") and not round_:
             p.assume(f"interfaces.{iid}.at", "centred", "position not stated: in the middle")
         fr.bore(b, iid, "mate", "+z", at, fit="clearance")
     b = fr.take("bearing")
@@ -551,10 +566,15 @@ def slots(fr):
             p.ask("window", "Where do the windows go?")
             break
         t = fr.size.get("z", {}).get("eq") if p.frame in ("plate", "disc", "flange", "motor") else None
-        if t is None:
+        if t is None and not w.get("depth"):
             p.ask("plate_thickness", "How thick is the plate with the rectangular opening?")
             break
-        fr.add(id="window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=t)
+        deep = w.get("depth")
+        fr.add(id="pocket" if deep else "window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=deep or t)
+        if deep:
+            if not w.get("center"):
+                p.assume("interfaces.pocket.at", "centred", "position not stated: in the middle")
+            continue
         p.assume("interfaces.window.depth_mm", t, "a rectangular opening is a pocket as deep as the plate is thick")
         if not w.get("center"):
             p.assume("interfaces.window.at", "centred", "position not stated: in the middle")
@@ -621,7 +641,9 @@ def spacer(fr):
         for a in "xy":
             fr.set_size(a, od["v"], od.op)
         fr.stated("outer_diameter", od)
-    L = fr.dim("length", "height", "thickness", "width")
+    L = fr.dim("length", "height", "thickness", "width") or next((x for x in p.find("dist") if x["ref"] in ("wall", "surface", "panel", "plate", "board")), None)          # holds something 20 mm off the wall
+    if L and L["t"] == "dist":
+        L.used, L["op"] = True, "eq"
     if L:
         fr.set_size("z", L["v"], L.op)
     wall = fr.dim("thickness", of=("wall",))
@@ -835,7 +857,12 @@ def bracket(fr):
     bores = [b for b in p.find("bore")]
     if p.find("nema"):
         return motor(fr)
-    if bores and not re.search("shelf", word):
+    for b in [b for b in bores if b.clears and not b.own]:          # room beside a pipe is not a hole for it
+        b.used = True
+        bores.remove(b)
+        p.assume("context.clears_mm", b["d"], f"the {b['what']} that the part must stay clear of")
+        p.ask("keepout", f"Where does the {g(b['d'])} mm {b['what']} run: how far from the fixed face and from the screws, or does it go through a hole in the part?")
+    if (bores or p.find("bearing")) and not re.search("shelf", word):
         return holder(fr)
     normal, out, side = mount_of(fr, "wall")
     R, H, W, T = legs(fr)

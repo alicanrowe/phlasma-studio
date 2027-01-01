@@ -82,7 +82,8 @@ def number(s):
 
 def _words_to_numbers(t):
     """Number words to digits in a text of the same length is not possible, so spans are kept with a map: returns (text, map from new index to old index)."""
-    subs = [(r"\b(?:one and a half|one-and-a-half)(?= inch)", "1.5"), (r"\b(?:an? |one )?inch and a half\b", "1.5 inch"), (r"\b(?:three[- ]quarters?)(?: of an)?(?=[- ]inch\b)", "3/4"), (r"\bhalf(?:[- ]an?)?(?=[- ]inch\b|[- ]in\b)", "1/2"),
+    subs = [(r"\b(" + "|".join(_WORDNUM) + r")(?= \d+/\d)", lambda m: f"{_WORDNUM[m[1].lower()]}\u200b"),          # "one 1/4 inch hole": a spelled number is a count, never 1 1/4
+            (r"\b(?:one and a half|one-and-a-half)(?= inch)", "1.5"), (r"\b(?:an? |one )?inch and a half\b", "1.5 inch"), (r"\b(?:three[- ]quarters?)(?: of an)?(?=[- ]inch\b)", "3/4"), (r"\bhalf(?:[- ]an?)?(?=[- ]inch\b|[- ]in\b)", "1/2"),
             (r"\b(?:a )?quarter(?:[- ]of an)?(?=[- ]inch\b|[- ]in\b)", "1/4"), (r"\b(?:an?|one)(?= (?:inch|millimet|newton|kilo\b|kilogram|pound))", "1"), (r"\b(?:a )?pair of\b|\ba couple(?: of)?\b", "2"), (r"\bhalf a dozen\b", "6"), (r"\ba dozen\b", "12"),
             (r"\b(?:an?|one) hundred\b", "100"), (r"\b(" + "|".join(_WORDNUM) + r") hundred\b", lambda m: str(100 * _WORDNUM[m[1].lower()])),
             (r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](one|two|three|four|five|six|seven|eight|nine)\b", lambda m: str(_WORDNUM[m[1].lower()] + _WORDNUM[m[2].lower()])),
@@ -177,6 +178,8 @@ def tokenize(text):
                 u, b = "lbf", b + re.match(r"[\s-](?:of )?force\b", t[b:], re.I).end()
             if u and u.lower() in ("°", "deg", "degree", "degrees") and re.match(r"\s?[cf]\b", t[b:], re.I):
                 u, b = "°c", b + re.match(r"\s?[cf]\b", t[b:], re.I).end()
+            if u is None and "/" in s and re.match(r" (?:dia\w* |clearance |round |through |tapped )*(?:holes?|bores?)\b", t[b:], re.I):          # "two 3/8 holes": a fraction is inches
+                u = "in"
             if u is None:
                 put("C", val, a, a + len(s))
                 b = a + len(s)

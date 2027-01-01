@@ -51,7 +51,7 @@ def plan(spec):
     ks = {S.parse_normal(i)[0] for i in ask.ifaces}
     if len(ks) == 1:
         for i in ask.ifaces:
-            if i["kind"] in ("slot", "cavity", "window"):
+            if i["kind"] in ("slot", "cavity"):
                 raise No(f"{i['id']} is a {i['kind']}; a link joins round bores and pins only")
             if i["kind"] == "bolt_pattern" and not 1 <= int(i.get("count") or 1) <= 3:
                 raise No(f"{i['id']} has {i['count']} holes; a link's eyes have one hole each")
@@ -220,6 +220,10 @@ def make(spec):
         feats.sort(key=lambda f: f["id"].startswith("eye"))
         for f in feats:
             f["allow_overlap"] = True
+        if arm == "hull":
+            for m in range(len(arms)):          # the crotch between two arms, rounded so that a cutter reaches it; left out where the arms do not meet at an edge
+                for o in range(m):
+                    feats.append({"id": f"crotch_{o}{m}", "type": "fillet", "r": f"max({S.TOOL_R!r}, t / 11.5)", "edges": {"between": [f"arm_{o}", f"arm_{m}"]}, "optional": True})
         if P["cham"]:
             feats.append({"id": "edge_break", "type": "chamfer", "r": P["cham"], "edges": "all"})
         if "pw" in p.p:

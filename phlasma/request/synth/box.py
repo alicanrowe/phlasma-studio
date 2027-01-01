@@ -46,7 +46,7 @@ def plan(spec):
     h_st = ask.dim(*HEIGHT)
     if h_st and "eq" in sz[2] and abs(h_st - sz[2]["eq"]) > 1e-3:
         raise No(f"the height is stated as {h_st:g} mm and as {sz[2]['eq']:g} mm")
-    thru = lambda i: i["kind"] in ("bore", "slot", "window")          # goes through the floor, whichever way its normal points
+    thru = lambda i: i["kind"] in ("bore", "slot")          # goes through the floor, whichever way its normal points
     bottoms = [i for i in ask.ifaces if S.parse_normal(i) == (k, -s) or S.parse_normal(i)[0] == k and thru(i)]
     rims = [i for i in ask.ifaces if S.parse_normal(i) == (k, s) and i not in cav and i not in bottoms]
     w_bot = next((at(i)[k] for i in bottoms if at(i)[k] is not None and S.parse_normal(i)[1] == -s), None)
@@ -178,14 +178,6 @@ def match(spec):
     return S.reason(make, spec)
 
 
-def _corner_r(ask, i):
-    if ask.process == "fdm":
-        return 0.0
-    r = min(S.TOOL_R, 0.2 * min(i["w_mm"], i["h_mm"]))
-    ask.assume(f"{i['id']}.corner_r", r, "inside corners of a milled opening")
-    return r
-
-
 def _place(i, P, axes_c):
     """in-plane centre of an interface; a missing coordinate takes the one in axes_c ({axis: expr})"""
     a, ask, out = S.Stack._at(i), P["ask"], {}
@@ -203,7 +195,7 @@ def make(spec):
     val = lambda x: _mid(x, p)
     body, posts, cuts, faces, obst = [], [], [], {}, []
     radius, cham = S.outline_rounding(ask)
-    ri = 0.0 if ask.process == "fdm" else min(S.TOOL_R, 0.2 * min(min(b["w"], b["l"]) for b in P["boxes"]))
+    ri = S.milled_r([x for b in P["boxes"] for x in (b["w"], b["l"])], P["depth"], ask.process)
     if radius and 2 * radius > min(val(P["U"]), val(P["V"])):
         raise No(f"a corner radius of {radius:g} mm does not fit the box")
     ro = radius or 0.0
@@ -217,7 +209,7 @@ def make(spec):
     for b in P["boxes"]:
         c = [S.add(b["uv"][j], P["shift"][j]) for j in (0, 1)]
         b["c"] = c
-        cuts.append(F.rrect(b["i"]["id"], *c, b["w"], b["l"], ri, "floor", P["depth"], "cut"))
+        b["seats"] = {}
         faces[b["i"]["id"]] = {**b["i"], "at": F.xyz(*c, F.w(H))}
     inside = lambda u, v, r: any(abs(u - val(b["c"][0])) <= b["w"] / 2 - r + S.EPS and abs(v - val(b["c"][1])) <= b["l"] / 2 - r + S.EPS for b in P["boxes"])
     hu, hv, c0u, c0v = val(P["U"]) / 2, val(P["V"]) / 2, val(cu), val(cv)
@@ -320,6 +312,11 @@ def make(spec):
                         if inside(nu, nv, -Rp) and not outside(nu, nv, -Rp):
                             ask.assume(f"{iid}.posts", 2 * Rp, "screw posts stand in the corners of the cavity and take that much of its clear space")
                         obst.append((iid, nu, nv, Rp))
+                        for b in P["boxes"]:             # a post in a corner of the pocket is left standing by the pocket's own outline, so a cutter can reach all of it
+                            du, dv = S.sub(pu, b["c"][0]), S.sub(pv, b["c"][1])
+                            a_b = (int(val(du) > 0), int(val(dv) > 0))
+                            if b["w"] / 2 - abs(val(du)) < Rp + 2 * ri and b["l"] / 2 - abs(val(dv)) < Rp + 2 * ri and ri and a_b not in b["seats"]:
+                                b["seats"][a_b] = (pu, pv, S.reach(Rp, ri))
                         qf = H
                     q_face = qf
             if "in" in where and "out" in where and q_side == "floor":
@@ -337,12 +334,6 @@ def make(spec):
             h = (l - w) / 2
             circ = [[S.add(u, -h), v, w], [S.add(u, h), v, w]] if al == "u" else [[u, S.add(v, -h), w], [u, S.add(v, h), w]]
             holes.append(F.hull(iid, circ, 0.0, "floor", "cut"))
-            obst.append((iid, val(u), val(v), max(half)))
-        elif kind == "window":
-            half = (i["w_mm"] / 2, i["h_mm"] / 2)
-            if not (inside(val(u) - half[0], val(v) - half[1], 0) and inside(val(u) + half[0], val(v) + half[1], 0)):
-                raise No(f"{iid}: the window runs under a wall")
-            holes.append(F.rrect(iid, u, v, i["w_mm"], i["h_mm"], _corner_r(ask, i), 0.0, "floor", "cut"))
             obst.append((iid, val(u), val(v), max(half)))
         elif kind == "pad":
             if q_side != "floor":
@@ -390,6 +381,9 @@ def make(spec):
         ask.assume("mounting_flange", "a flange at floor level", "the mounting holes lie outside the walls")
     for i in P["sides"]:
         _side(i, P, p, val, holes, posts, faces, obst)
+    for b in P["boxes"]:
+        (x, y), w, l = b["c"], b["w"] / 2, b["l"] / 2
+        cuts.append(F.hull(b["i"]["id"], S.cell((S.sub(x, w), S.sub(y, l)), (S.add(x, w), S.add(y, l)), ri, b["seats"]), "floor", P["depth"], "cut"))
     if posts_h and not wants["h"]:
         raise No("a standoff height is stated, but there are no standoff holes inside the cavity without a height of their own")
     if post_d and not wants["d"]:
@@ -486,9 +480,6 @@ def _side(i, P, p, val, holes, posts, faces, obst):
         clear(0, 0, l / 2 if al == "u" else w / 2, w / 2 if al == "u" else l / 2, "the slot")
         circ = [[S.add(u, -h), v, w], [S.add(u, h), v, w]] if al == "u" else [[u, S.add(v, -h), w], [u, S.add(v, h), w]]
         holes.append(G.hull(iid, circ, 0.0, name, "cut"))
-    elif i["kind"] == "window":
-        clear(0, 0, i["w_mm"] / 2, i["h_mm"] / 2, "the window")
-        holes.append(G.rrect(iid, u, v, i["w_mm"], i["h_mm"], _corner_r(ask, i), 0.0, name, "cut"))
     elif i["kind"] == "pad":
         room = {other: (P["IN"][1 - j], ("wall_v", "wall_u")[j]), F.k: (P["depth"], "floor")}
         for key, ax in (("w_mm", G.u), ("h_mm", G.v)):
