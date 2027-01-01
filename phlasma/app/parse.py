@@ -165,12 +165,16 @@ def _noun(t):
     return min(hits)[1] if hits else None
 
 
-def _refuse(why):
-    return {"verb": None, "module": None, "job": {}, "assumed": [], "missing": [], "unread": [], "refused": why}
+def _refuse(why, near=None):
+    """`can`: everything that can be made, each with a request that works, nearest first"""
+    from .words import can
+    return {"verb": None, "module": None, "job": {}, "assumed": [], "missing": [], "unread": [], "refused": why, "can": can(near)}
 
 
-def _can():
-    return "I can make: " + ", ".join(c["title"][:1].lower() + c["title"][1:] if c["title"][1:2].islower() else c["title"] for c in CATALOG.values()) + "."
+def _asked_for(t):
+    """the thing named in a request nobody here can make ("a shelf bracket"), or ""; only said back when it is one or two plain words after an article"""
+    m = re.match(r"\s*(?:(?:can|could) you |please |i (?:need|want|would like) |make (?:me )?|design (?:me )?|build (?:me )?|give me )*(an?) ((?:[a-z][a-z-]+ ){1,3}?)(?=(?:for|that|which|with|to|of|in|on|from|at|and|about|holding|\d)\b|[,.;:\d]|\s*$)", t)
+    return f"{m[1]} {m[2].strip()}" if m else ""
 
 
 def _gap(t, a, b):
@@ -285,22 +289,40 @@ def _place(t, qs):
     return None, False
 
 
+def _choose(t, verb):
+    """the materials, end types and the like that the text names -> ({key: value}, questions about ones that don't exist here)"""
+    job, missing = {}, []
+    for inp in CATALOG[verb]["inputs"]:
+        if inp["type"] != "choice":
+            continue
+        opts = {c["value"] for c in inp["choices"]}
+        pats = CHOICES.get((verb, inp["key"])) or (MATERIALS if "1018_cold_drawn" in opts else [])
+        v = next((v for rx, v in pats if v in opts and re.search(rx, t)), None)
+        other = re.search(NO_MATERIAL, t) if pats is MATERIALS else None
+        if other:
+            missing.append({"key": inp["key"], "question": _question(inp, other[1])})
+        elif v:
+            job[inp["key"]] = v
+    return job, missing
+
+
 def adapter(text):
     t = _clean(text)
     if not t.strip():
-        return _refuse("Say what you want to make and the numbers you know. " + _can())
+        return _refuse("Say what you want to make and the numbers you know.")
     verb = _noun(t)
     for rx, what in OTHERS:
         m = re.search(r"(?<![\w-])(?:" + rx + r")(?![\w-])", t)
         if m and (verb is None or _noun(t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():]) is None):
-            return _refuse(f"I can make {what}.")
+            near = {"a spur": "spur_gear", "a comp": "spring", "a C-cl": "clamp", "a roun": "pressure_vessel", "a moto": "screw_jack", "a two-": "stage"}.get(what[:6])
+            return _refuse(f"I can make {what}.", near)
     qs = _numbers(t)
     if verb == "shaft_key" and re.search(r"\bthe key (?:thing|point|idea|part|question|is)\b|\bkey (?:thing|point|idea|question|requirement)s?\b", t):
         verb = None
     if verb is None and re.search(r"\b(?:tube|pipe|cylinder|vessel|chamber|container)\b", t) and any(q["kind"] == "pressure" for q in qs):
         verb = "pressure_vessel"
     if verb is None:
-        return _refuse("I can't build that yet. " + _can())
+        return _refuse(f"I can't make {_asked_for(t) or 'that'} yet.")
     spec, notes, missing, job = CATALOG[verb], {}, [], {}
     ins = {i["key"]: i for i in spec["inputs"]}
     place, far = _place(t, qs) if verb == "shaft_bearing" else (None, False)
@@ -332,19 +354,141 @@ def adapter(text):
             notes.pop(k, None)
             continue
         job[k] = int(v) if v == int(v) else v
-    for inp in spec["inputs"]:
-        if inp["type"] != "choice":
-            continue
-        opts = {c["value"] for c in inp["choices"]}
-        pats = CHOICES.get((verb, inp["key"])) or (MATERIALS if "1018_cold_drawn" in opts else [])
-        v = next((v for rx, v in pats if v in opts and re.search(rx, t)), None)
-        other = re.search(NO_MATERIAL, t) if pats is MATERIALS else None
-        if other:
-            missing.append({"key": inp["key"], "question": _question(inp, other[1])})
-        elif v:
-            job[inp["key"]] = v
+    chosen, asks = _choose(t, verb)
+    job.update(chosen)
+    missing += asks
     ask = {m["key"] for m in missing}
     assumed = [{"key": k, "value": job[k], "why": w} for k, w in notes.items() if k in job]
     assumed += [{"key": i["key"], "value": i["default"], "why": "not in the request; a common starting value"} for i in spec["inputs"] if i["required"] and i["key"] not in job and i["key"] not in ask]
     unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
     return {"verb": verb, "module": spec["module"], "job": job, "assumed": assumed, "missing": missing, "unread": unread, "refused": None}
+
+
+# ---------------------------------------------------------------- a change to a part that is already open
+GROW = r"more|longer|wider|deeper|taller|higher|larger|bigger|faster|stronger|harder|heavier|thicker|further|greater"
+SHRINK = r"less|shorter|narrower|shallower|lower|smaller|slower|weaker|softer|lighter|thinner|closer|fewer"
+SAID = {  # a word of comparison -> the input it is about, when no other word says
+    "clamp": {"wider|narrower|larger|bigger|smaller|taller|higher": "opening_mm", "deeper|shallower|longer|shorter|further": "throat_mm", "stronger|weaker|harder|softer": "force_n"},
+    "stage": {"faster|slower": "max_speed_mm_s", "heavier|lighter": "payload_kg"}, "spring": {"stronger|weaker|harder|softer": "force_n", "wider|narrower": "max_od_mm"}, "shaft_bearing": {"longer|shorter|further|closer": "span_mm", "faster|slower": "rpm"},
+    "screw_jack": {"longer|shorter|higher|taller|further": "stroke_mm", "faster|slower": "speed_mm_s", "heavier|stronger|lighter": "load_n"}, "spur_gear": {"faster|slower": "pinion_rpm", "stronger|weaker": "torque_nm"},
+    "pressure_vessel": {"longer|shorter": "length_mm", "wider|narrower|larger|bigger|smaller": "inner_diameter_mm", "higher|lower": "pressure_mpa"}, "shaft_key": {"stronger|weaker": "torque_nm", "longer|shorter": "hub_length_mm"},
+    "vest": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}, "skirt": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}}
+TIMES = {"double": 2.0, "twice": 2.0, "triple": 3.0, "halve": 0.5, "half": 0.5}
+PARTS = {"clamp": {"a_mm": r"frame(?: width)?|spine|arms?", "t_mm": r"plate(?: thickness)?"}}          # sizes the generator picks, which a person may hold
+
+
+def _held(t, verb):
+    """"make the frame 30 mm wide", "plate 10 mm thick", "let go of the frame width" -> ({key: [v, v] or None}, the text without it)"""
+    out = {}
+    for k, name in PARTS.get(verb, {}).items():
+        m = re.search(rf"\b(?:let go of|release|free|stop holding|unlock)\s+(?:the\s+)?(?:{name})\b(?: width| thickness)?", t)
+        if m:
+            out[k], t = None, t[:m.start()] + " ; " + t[m.end():]
+            continue
+        m = re.search(rf"\b(?:{name})\b(?:\s+(?:is|to|be|at|of|width|thickness|held))*\s+(\d+(?:\.\d+)?\s*[a-z\"]*)(?:\s+(?:wide|thick))?|(\d+(?:\.\d+)?\s*[a-z\"]*)\s+(?:wide |thick )?(?:{name})\b", t)
+        q = m and next((q for q in _numbers(" " + (m[1] or m[2]) + " ") if q["kind"] in ("length", "bare")), None)
+        if q and q["v"] > 0:
+            v = round(q["v"] * 2) / 2
+            v = int(v) if v == int(v) else v          # held sizes move in half millimetres
+            out[k], t = [v, v], t[:m.start()] + " ; " + t[m.end():]
+    return out, t
+
+
+def _new_request(t, verb):
+    """True when the text asks for a part of its own ("a clamp that opens 90 mm"), not a change to the open one ("make the clamp open 90 mm")"""
+    from .garment_cues import NOUN
+    other = next((v for v, n in NOUN.items() if re.search(rf"\b(?:{n})\b", t)), None) or _noun(t)
+    if other and other != verb:
+        return not re.search(r"^\s*(?:make|set|change|use|try|increase|reduce|lower|raise|put)\b.*\b(?:it|this|its|the)\b", t)
+    names = NOUN.get(verb) or "|".join(re.escape(n).replace(r"\ ", r"[\s-]+") for n in CATALOG[verb]["noun"])
+    return bool(other) and bool(re.search(rf"\b(?:an?|another|new)\s+(?:[\w-]+\s+){{0,3}}?(?:{names})\b|^\s*(?:{names})\b", t))
+
+
+def edit(text, verb, job):
+    """a follow-up on an open part -> {"edit": True, "verb", "module", "set": {key: value, or null to let go of a held size}, "job": the whole new job, "changes" (words.changes),
+    "understood": a sentence, "assumed", "missing", "unread", "refused"}; None when the text asks for another part. Words of comparison count from what the
+    part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed."""
+    from . import words
+    t = _clean(text)
+    if not t.strip() or verb not in CATALOG or _new_request(t, verb):
+        return None
+    spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}
+    now = {k: job.get(k, i["default"]) for k, i in spec.items()}
+    put, missing, notes, unread = {}, [], {}, []
+    held, t = _held(t, verb)
+    put.update(held)
+
+    def key_near(at, end, kinds=None):
+        """the input named closest to a place in the text"""
+        q, best = {"at": at, "end": end}, None
+        for k in CUE_RX.get(verb, {}):
+            c = _cost(t, verb, k, q) if kinds is None or kinds & set(READS.get(spec[k]["unit"], {})) else None
+            if c is not None and (best is None or c < best[0]):
+                best = c, k
+        return best[1] if best else None
+
+    def compared(near):
+        return next((k for rx, k in SAID.get(verb, {}).items() if re.search(rf"\b(?:{rx})\b", near)), None)
+    for m in list(re.finditer(r"\b(double|twice|triple|halve|half)\b|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(" + GROW + "|" + SHRINK + r"|looser|tighter)", t)):
+        k = compared(m[0]) or key_near(m.start(), m.end()) or compared(t[m.end():m.end() + 20])
+        if k and isinstance(now.get(k), (int, float)):
+            f = TIMES[m[1]] if m[1] else 1 + float(m[2]) / 100 * (-1 if re.fullmatch(SHRINK + "|tighter", m[3]) else 1)
+            put[k] = now[k] * f
+            t = t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():]
+    if CATALOG[verb]["module"] == "garment":
+        from .garment_cues import parse as garment
+        t = re.sub(r"\b(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower)\s+by\s+(\d+(?:\.\d+)?\s*(?:mm|cm|in(?:ch(?:es)?)?)?)", r"\2 \1", t)
+        step = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch(?:es)?)?|\")?\s*(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower)", t)
+        if step:
+            k = compared(step[3])
+            put[k] = now[k] + (-1 if re.fullmatch("shorter|tighter|slimmer|narrower", step[3]) else 1) * float(step[1]) * {"m": 1.0, "i": 25.4, '"': 25.4}.get((step[2] or "cm")[0], 10.0)
+            t = t[:step.start()] + " ; " + t[step.end():]
+        g = garment(t, verb)
+        put.update(g["job"])
+        notes, unread = {a["key"]: a["why"] for a in g["assumed"] if a["key"] in g["job"]}, g["unread"]
+    else:
+        qs = _numbers(t)
+        steps = []
+        for q in list(qs):          # "20 mm deeper", "increase the throat by 20 mm"
+            after = re.match(rf"\s*({GROW}|{SHRINK})\b", t[q["end"]:])
+            by = re.search(rf"\b(increase|raise|extend|lengthen|widen|deepen|open(?:\s+it)?\s+up|reduce|lower|decrease|shorten|cut|drop)\b[^,;]*\bby\s*$", t[:q["at"]])
+            if after or by:
+                sign = -1 if (re.fullmatch(SHRINK, after[1]) if after else by[1] in ("reduce", "lower", "decrease", "shorten", "cut", "drop")) else 1
+                near = key_near(q["at"], q["end"], {q["kind"]} if q["kind"] != "bare" else None) if not after or re.fullmatch("more|less|fewer|greater|higher|lower|larger|smaller", after[1]) else None
+                k = near or (compared(after[1]) if after else None) or next((k for k, i in spec.items() if q["kind"] in READS.get(i["unit"], {})), None)
+                if k and (q["kind"] in READS.get(spec[k]["unit"], {}) or q["kind"] == "bare"):
+                    steps.append((k, sign * q["v"] * READS[spec[k]["unit"]].get(q["kind"], (1, None))[0]))
+                    qs.remove(q)
+        got = _assign(t, verb, qs)
+        kinds = {k: sum(READS.get(i["unit"]) is READS.get(spec[k]["unit"]) for i in CATALOG[verb]["inputs"] if i["type"] == "number") for k in got}
+        got = {k: q for k, q in got.items() if k not in q.get("guess", ()) or kinds[k] == 1}
+        _derive(t, verb, qs, got, notes)
+        for k, q in got.items():
+            put[k] = round(q["v"] * READS[spec[k]["unit"]].get(q["kind"], (1, None))[0], 4)
+        for k, by in steps:
+            put[k] = now[k] + by
+        unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
+        chosen, missing = _choose(t, verb)
+        put.update(chosen)
+    for k in list(put):
+        i, v = spec.get(k), put[k]
+        if i and i["type"] == "number":
+            v = round(v, 4)
+            if not i["min"] <= v <= i["max"]:
+                missing.append({"key": k, "question": _question(i, round(v, 4))})
+                del put[k]
+            else:
+                put[k] = int(v) if v == int(v) else v
+    new = {k: v for k, v in {**job, **put}.items() if v is not None}
+    unit = words.length_unit(verb, text) if CATALOG[verb]["module"] == "garment" else None
+    diff = words.changes(verb, job, new, unit)
+    same = [words.low(spec[k]["label"]) for k in put if k in spec and now[k] == put[k]]
+    said = (words.label(diff) + "." if len(diff) < 3 else words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
+    why = None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
+    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "refused": why}
+
+
+def _like(verb, now):
+    i = next(i for i in CATALOG[verb]["inputs"] if i["required"])
+    from .words import value_of
+    return f"\u201c{i['label'].split(',')[0].lower()} {value_of(i, min(i['max'], now[i['key']] + 10 * i['step']), 'cm' if CATALOG[verb]['module'] == 'garment' else None)}\u201d"

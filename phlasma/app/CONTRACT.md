@@ -7,6 +7,7 @@
 |---|---|
 | `GET /api/app` | `{app: "phlasma", version, instance, unavailable: [sentence]}`: who is answering, and what this install can't do (no CAD kernel, no stress maps) |
 | `GET /api/catalog` | `[{verb, module, title, blurb, example, slow?, inputs: [Input]}]` |
+| `POST /api/parse {text, base?: id}` | with `base` (the open run), a text that changes that part answers `{edit: true, verb, module, set, job, changes, understood, assumed, missing, unread, refused}` instead (see Words). Without it, or when the text asks for a part of its own: |
 | `POST /api/parse {text}` | `{verb, module, job, assumed: [{key, value, why}], missing: [{key, question}], unread: [text], refused: null or a reason}`. A key can be in both `job` and `assumed`: `job` holds the value, `assumed` says how it was read. `unread` are numbers in the text that no input took |
 | `POST /api/runs {verb, job, request?, stated?: [keys], why?: {key: reason}, parent?: id}` | starts a run, 201 with Info |
 | `GET /api/runs` | `[Info]`, newest first. Agent runs (MCP, CLI) appear here too, `origin: "agent"` |
@@ -65,6 +66,18 @@ Sim, one of:
 - `pattern.pieces[i]`: `outline` is the cut line, `seam` the stitch line (a dart is part of the stitch line only), `grain` the grain arrow, `size` its width and height.
 - A drape sim has `material` (the cloth) so a replay looks like the result. Its `glb` holds the final shape, its `frames` the way there.
 - `parent` matters: an edited garment whose pieces have the same cut starts from its parent's drape and is done in about half the time.
+
+### Words (words.py)
+Added when a view is read, so older runs have them too. The window prints these and works out none of them.
+- Check: `short` ("4% clear", "4× clear", "59% short", "right at its limit", "Yes"): one measure for every check. `value_text`, `limit_text` ("2.1×", "at least 2×"): always with enough figures to look different when they are. `recorded` `{value, limit, op, unit}`: the record's own number, when it is shown another way. `inputs`: a held size that the check depends on comes first (`a_mm`, `t_mm`: not an input, see `held`). `place` `{part, at}`, when known.
+- View: `closest` `{id, text}` or null. `held` `[{key, label, value, unit}]`: sizes the person holds; null for that key in a job lets go. `changed` `{from, sentence, checks: [{id, name, was, now, was_short, short, better, crossed: null or "now passes" or "now fails"}], results: [{label, was, now}]}` against the parent: only what moved. `root`, `label`, `changes` as in Info.
+- `failure`: `reason` is a sentence. When a check failed: `cause` `{key, label, value, unit, text}` or null, the held size behind it. When refused: `clash` `[{key, label, value_text, assumed}]`, most important first (the first two are the ones to point at), `chart` (id of the chart that shows it, or null), `detail` (the engine's own words). A fix has `key`, the input it moves.
+- Info: `root` (first run of the family), `label` ("Opening 80 → 100 mm", "First version"), `changes` `[{key, label, from, to, text}]`, `summary` ("opening 80 mm, throat 60 mm, clamp force 2000 N"). `about` ("about 19 s", or "") comes with the answer to `POST /api/runs` and with the view of a live run.
+- Garments: `show_unit` ("cm", "in" or "mm") on inputs and dims whose `unit` is mm: what the person typed, else cm. Values stay mm.
+- File: `part` ("Frame", "Proof"), `label` ("Cutting file", "Solid", "Drawing"), `about` (one sentence), `save_as`. Already in the order to show, grouped by `group`, then part.
+- Chart: `short` (one or two words, for a picker), `range` `{x, y}`, `limit.met` (true, false or null: red only when false), and `at` `{x, y, align, side}` on the point, the limit and every series: where its label sits clear of lines and of the other labels, for a plot of about 700 by 360 drawn to `range`.
+- Parse: when `refused`, `can` `[{verb, title, example}]`, nearest first. In an edit, `set` is the change (null lets go of a held size), `job` the whole new job to start with `parent`, `understood` a sentence, `refused` the reason when nothing in the text changes the part.
+- Verb `make` (`phlasma cad make`, out/make.json): a basic view, made by make_view.py.
 
 ## Look (binding)
 Black ground (`#000`). Real materials under neutral light, no green or other tint on parts. Fonts served from `/fonts`: Space Grotesk (display), DM Sans (text), IBM Plex Mono (figures). Text is HTML over the canvas, never drawn in the render. No debug readouts: no raw keys, ids, hashes, JSON, fps, axis gizmo clutter or log lines on screen; the sealed record's digest is behind a disclosure. Plain English, sentence case. Everything is vendored: the page works with the network unplugged.

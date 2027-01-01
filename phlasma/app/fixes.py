@@ -199,7 +199,11 @@ def _path(root):
 
 
 def read(root):
-    return _read(_path(root)) or {"state": "none", "fixes": []}
+    """fixes.json, each fix with the `key` of the input it moves"""
+    got = _read(_path(root)) or {"state": "none", "fixes": []}
+    for f in got["fixes"]:
+        f["key"] = next(iter(f["set"]), None)
+    return got
 
 
 def _full(app, root, fix):

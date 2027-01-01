@@ -104,6 +104,9 @@ def build(root, simulate=False):
     if a["verb"] in ("vest", "skirt"):
         from . import garment_view
         return garment_view.build(root, a, run)
+    if a["verb"] == "make":
+        from . import make_view
+        return make_view.build(root, a, run)
     spec = catalog.CATALOG.get(a["verb"], {})
     summary = _read(os.path.join(out, a["verb"] + ".json"), {})
     checks, record = CK.load(out, a["verb"], summary)
