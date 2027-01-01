@@ -230,20 +230,20 @@ def _stack(hinges, uv, X):
 
 
 def left_alone(job, names):
-    """(piece, piece) pairs that cloth_contact.py must not touch: those with a stated order or cover, and, when the job names its
-    contact_pairs = [[piece name, piece name], ...], every pair that is not on that list (safe beside hold_order, whose layers start closer
-    than the contact gap)."""
+    """(piece, piece) pairs that cloth_contact.py leaves alone, in two sets. ordered: pairs with a stated order or cover. skipped: when the
+    job names its contact_pairs = [[piece name, piece name], ...], every pair that is not on that list, ordered or not (safe beside
+    hold_order, whose layers start closer than the contact gap)."""
     num = {n: i for i, n in enumerate(names)}
-    held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
-    held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
-    want = job.get("contact_pairs")
+    ordered = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+    ordered |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+    want, skipped = job.get("contact_pairs"), set()
     if want:
         bad = sorted({n for q in want for n in q} - set(num))
         if bad:
             raise ValueError(f"contact_pairs: no piece named {bad}")
         on = {(num[a], num[b]) for a, b in want} | {(num[b], num[a]) for a, b in want}
-        held |= {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
-    return held
+        skipped = {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
+    return ordered, skipped
 
 
 def faced(Gv, meshes, pid, uv):
@@ -584,7 +584,8 @@ def drape(job, out, log, **opts):
         log("hold_order", pairs=cl.order.n)
     if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
         from .cloth_contact import ClothContact
-        held = left_alone(job, [M["name"] for M in G["meshes"]])
+        ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
+        held = ordered | skipped
         cl.contact = ClothContact(cl, tris, pid, held)
         log("contact_all" if not job.get("contact_pairs") else "contact_pairs", left_to_other_rules=len(held))
     if o.get("bend_seam_flat") and o.get("bend_G"):
