@@ -1,0 +1,505 @@
+"""Is this STEP the part the drawing states? A list of stated requirements, each measured on the file as re-read, never on the model that wrote it.
+
+job: {"step": "part.step", "requirements": [ ... ]}. Each requirement is {"type", "id" (optional name), ...}; lengths in mm, or in inches with the same key ending in
+_in (size_in, d_in, at_in). Positions are in the STEP's own coordinates. Every `tol_mm` is optional (default 0.05 on lengths and positions, 0.02 on diameters and radii).
+  bbox      size_mm [x, y, z] (any_order: true compares sorted), and/or min_mm / max_mm corners
+  volume    value_mm3 (tol_pct, default 0.1)
+  bodies    count
+  holes     d_mm; count and/or at [[x, y, z], ...] (a point anywhere on each axis); axis "x"|"y"|"z"|[vector]; through true|false; depth_mm (mouth to the end of the full
+            diameter, a drill point not counted); opens "+z" (the way a blind hole or counterbore faces); side "+x" (which side of the part's middle the hole sits on)
+  bosses    d_mm; count / at / axis as for holes; length_mm
+  slots     width_mm, length_mm (overall); count / at (centre) / axis; through
+  radius    r_mm; kind "concave"|"convex"; count (partial cylinders, torus fillets, spheres)
+  plane     normal "+z", offset_mm (distance from the origin along the normal)
+  distance  between [id, id] of holes / bosses / slots / plane requirements; value_mm
+  wall      at [x, y, z] inside the wall, dir [x, y, z], t_mm
+  symmetry  plane "x"|"y"|"z" (the plane normal to that axis, through the middle of the bounding box or at offset_mm)
+Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
+slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
+bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
+import json
+import math
+import os
+
+import numpy as np
+
+from phlasma.core.jobs import BadJob
+from ._occ import occ
+
+TOL, TOL_D, ANG = 0.05, 0.02, 0.1           # mm, mm, degrees
+DIRS = {s + a: np.eye(3)[i] * (1 if s != "-" else -1) for i, a in enumerate("xyz") for s in ("", "+", "-")}
+
+
+# ------------------------------------------------------------------------------------------------ measuring
+def read_step(path):
+    from build123d import import_step
+    try:
+        s = import_step(path)
+    except Exception as e:
+        raise BadJob(f"cannot read STEP {path}: {str(e)[:120]}")
+    return s
+
+
+def _v(p):
+    return np.array([p.X(), p.Y(), p.Z()], float)
+
+
+def _canon(d):
+    """a direction with its largest component positive, so parallel axes compare equal"""
+    d = d / np.linalg.norm(d)
+    return d if d[int(np.argmax(np.abs(d) > 0.7071 * np.abs(d).max()))] > 0 else -d
+
+
+class _Hole(dict):
+    """a hole row whose ends, through, depth_mm and opens are worked out when first read"""
+    def __init__(self, row, ends):
+        super().__init__(row)
+        self._ends = ends
+
+    def __missing__(self, k):
+        if k not in ("ends", "through", "depth_mm", "opens"):
+            raise KeyError(k)
+        self.update(self._ends())
+        return self[k]
+
+
+class Inside:
+    """point-in-solid on the exact B-rep"""
+    def __init__(self, shape):
+        self.cs = [occ("BRepClass3d").BRepClass3d_SolidClassifier(s.wrapped) for s in shape.solids()]
+        self.pnt, self.IN = occ("gp").gp_Pnt, occ("TopAbs").TopAbs_State.TopAbs_IN
+
+    def __call__(self, p):
+        q = self.pnt(*[float(x) for x in p])
+        for c in self.cs:
+            c.Perform(q, 1e-7)
+            if c.State() == self.IN:
+                return True
+        return False
+
+
+def _ring(d):
+    u = np.cross(d, [1.0, 0, 0] if abs(d[0]) < 0.9 else [0, 1.0, 0])
+    u /= np.linalg.norm(u)
+    return u, np.cross(d, u)
+
+
+def _end(inside, c, d, r, n=12):
+    """what lies past the end of a hole at axis point c, looking along d: 'open', 'bottom' (+ distance to it on the axis) or 'shoulder' (a smaller coaxial hole goes on)"""
+    u, w = _ring(d)
+    rim = [u * math.cos(2 * math.pi * k / n) + w * math.sin(2 * math.pi * k / n) for k in range(n)]
+    steps = [0.005 * r] + [0.05 * r * k for k in range(1, 25)]
+    for i, s in enumerate(steps):
+        if inside(c + d * s) or sum(inside(c + d * s + 0.97 * r * q) for q in rim) >= n / 2:         # material closes in on the bore: a floor, a drill point or a step
+            return next((("bottom", x) for x in steps[i:] if inside(c + d * x)), ("shoulder", None))
+        if sum(inside(c + d * s + 1.01 * r * q) for q in rim) < n / 2:                                # the wall ends before anything closes the bore
+            return "open", s
+    return "open", None
+
+
+def measure(shape):
+    """every cylinder, plane, torus and sphere of a shape as features: holes, bosses, slots, radii, planes. Returns a dict of plain lists (see `holes` rows)."""
+    A, G, R = occ("BRepAdaptor"), occ("GeomAbs").GeomAbs_SurfaceType, occ("TopAbs").TopAbs_Orientation.TopAbs_REVERSED
+    gp = occ("gp")
+    inside = Inside(shape)
+    bb = shape.bounding_box()
+    lo, hi = np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z])
+    cyl, planes, blends, cones, other = [], [], [], [], []
+    for i, f in enumerate(shape.faces()):
+        s = A.BRepAdaptor_Surface(f.wrapped)
+        t = s.GetType()
+        uv = (s.FirstUParameter(), s.LastUParameter(), s.FirstVParameter(), s.LastVParameter())
+        p, du, dv = gp.gp_Pnt(), gp.gp_Vec(), gp.gp_Vec()
+        s.D1((uv[0] + uv[1]) / 2, (uv[2] + uv[3]) / 2, p, du, dv)
+        nrm = np.cross(_v(du), _v(dv)) * (-1 if f.wrapped.Orientation() == R else 1)
+        if t == G.GeomAbs_Plane:
+            n = nrm / np.linalg.norm(nrm)
+            planes.append({"face": i, "n": n, "offset": float(n @ _v(p)), "area": f.area, "c": np.array(tuple(f.center()))})
+        elif t in (G.GeomAbs_Cylinder, G.GeomAbs_Cone):
+            q = s.Cylinder() if t == G.GeomAbs_Cylinder else s.Cone()
+            o, d0 = _v(q.Axis().Location()), _v(q.Axis().Direction())
+            d = _canon(d0)
+            rad = _v(p) - o
+            rad = rad - (rad @ d) * d
+            row = {"faces": [i], "d": d, "concave": bool(nrm @ rad < 0)}
+            o = o - (o @ d) * d                  # the axis point nearest the origin
+            if t == G.GeomAbs_Cylinder:
+                e = []
+                for v in uv[2:]:
+                    s.D0(uv[0], v, p)
+                    e.append(float(_v(p) @ d))
+                u, w = _ring(d)
+                bins = set()
+                for k in range(145):
+                    s.D0(uv[0] + (uv[1] - uv[0]) * (k + 0.5) / 145, uv[2], p)
+                    a = _v(p) - o
+                    bins.add(int((math.degrees(math.atan2(a @ w, a @ u)) % 360) / 5))
+                cyl.append({**row, "p": o, "r": float(q.Radius()), "t": (min(e), max(e)), "bins": bins})
+            else:
+                e = []
+                for v in uv[2:]:
+                    s.D0(uv[0], v, p)
+                    a = _v(p) - o
+                    e.append((float(a @ d), float(np.linalg.norm(a - (a @ d) * d))))
+                cones.append({**row, "p": o, "ends": sorted(e)})
+        elif t == G.GeomAbs_Torus:
+            q = s.Torus()
+            c = _v(q.Axis().Location())
+            s.D0((uv[0] + uv[1]) / 2, (uv[2] + uv[3]) / 2, p)
+            d = _canon(_v(q.Axis().Direction()))
+            a = _v(p) - c
+            a = a - (a @ d) * d
+            tube = c + a / max(np.linalg.norm(a), 1e-12) * q.MajorRadius()
+            blends.append({"face": i, "r": float(q.MinorRadius()), "concave": bool(nrm @ (_v(p) - tube) < 0), "kind": "torus", "c": c, "d": d, "R": float(q.MajorRadius())})
+        elif t == G.GeomAbs_Sphere:
+            q = s.Sphere()
+            blends.append({"face": i, "r": float(q.Radius()), "concave": bool(nrm @ (_v(p) - _v(q.Location())) < 0), "kind": "sphere", "c": _v(q.Location())})
+        else:
+            other.append(i)
+
+    groups = []
+    for c in sorted(cyl, key=lambda c: c["t"]):
+        for g in groups:
+            if (g["concave"] == c["concave"] and abs(g["r"] - c["r"]) < 1e-3 and np.linalg.norm(np.cross(g["d"], c["d"])) < 1e-4
+                    and np.linalg.norm(g["p"] - c["p"]) < 1e-2 and c["t"][0] <= g["t"][1] + 1e-3):
+                g["faces"] += c["faces"]
+                g["bins"] |= c["bins"]
+                g["t"] = (g["t"][0], max(g["t"][1], c["t"][1]))
+                break
+        else:
+            groups.append({**c, "bins": set(c["bins"]), "faces": list(c["faces"])})
+
+    def coax(x, g):
+        return np.linalg.norm(np.cross(x["d"], g["d"])) < 1e-3 and np.linalg.norm(x.get("p", x.get("c")) - (x.get("p", x.get("c")) @ g["d"]) * g["d"] - g["p"]) < 1e-2
+
+    def dress(g):
+        """faces that belong to a cylinder's two ends: flat bottoms and shoulders, drill points, chamfers, fillets round it"""
+        out = []
+        for e in g["t"]:
+            out += [q["face"] for q in planes if abs(abs(q["n"] @ g["d"]) - 1) < 1e-6 and abs(float(q["c"] @ g["d"]) - e) < 2e-2]
+        for c in cones:
+            if coax(c, g) and min(abs(a - b) for a in (c["ends"][0][0], c["ends"][1][0]) for b in g["t"]) < 1e-2:
+                out += c["faces"]
+        out += [b["face"] for b in blends if b["kind"] == "torus" and coax(b, g) and min(abs(float(b["c"] @ g["d"]) - e) for e in g["t"]) < b["r"] + 1e-2]
+        return out
+
+    def ends_of(g):
+        """through or blind, depth and the way it opens: point tests on the solid, run only for the holes that are asked about"""
+        t0, t1 = g["t"]
+        e0, e1 = _end(inside, g["p"] + g["d"] * t0, -g["d"], g["r"]), _end(inside, g["p"] + g["d"] * t1, g["d"], g["r"])
+        depth = t1 - t0
+        for c in cones:                      # a countersink or chamfer at the mouth counts in the depth, as it is dimensioned; a drill point does not
+            if c["concave"] and coax(c, g):
+                (a0, r0), (a1, r1) = c["ends"]
+                if (abs(a0 - t1) < 1e-2 and abs(r0 - g["r"]) < 1e-2 and r1 > r0 and e1[0] == "open") or (abs(a1 - t0) < 1e-2 and abs(r1 - g["r"]) < 1e-2 and r0 > r1 and e0[0] == "open"):
+                    depth += a1 - a0
+        for b in blends:                     # a fillet round the flat floor of a blind bore: the floor is the depth
+            if b["kind"] == "torus" and b["concave"] and coax(b, g):
+                h = float(b["c"] @ g["d"])
+                if (abs(h - t0) < 1e-2 and e0[0] == "bottom") or (abs(h - t1) < 1e-2 and e1[0] == "bottom"):
+                    depth += b["r"]
+        return dict(ends=(e0[0], e1[0]), through=e0[0] == e1[0] == "open", depth_mm=depth,
+                   opens=g["d"] if (e1[0] == "open" and e0[0] != "open") else -g["d"] if (e0[0] == "open" and e1[0] != "open") else None)
+
+    holes, bosses, partial = [], [], []
+    for g in groups:
+        full = len(g["bins"]) >= 71
+        t0, t1 = g["t"]
+        mid = g["p"] + g["d"] * (t0 + t1) / 2
+        row = {"d_mm": 2 * g["r"], "axis": g["d"], "point": mid, "length_mm": t1 - t0, "t": g["t"], "faces": g["faces"], "p": g["p"]}
+        if not full:
+            partial.append({**row, "concave": g["concave"], "sweep": 5 * len(g["bins"])})
+            continue
+        row["dress"] = dress(g)
+        if not g["concave"]:
+            bosses.append(row)
+            continue
+        row = _Hole(row, lambda g=g: ends_of(g))
+        holes.append(row)
+
+    slots, used = [], set()
+    for i, a in enumerate(partial):
+        for j in range(i + 1, len(partial)):
+            b = partial[j]
+            if i in used or j in used or not (a["concave"] and b["concave"] and abs(a["d_mm"] - b["d_mm"]) < 1e-3 and 170 <= a["sweep"] <= 190 and 170 <= b["sweep"] <= 190):
+                continue
+            gap = b["p"] - a["p"]
+            if np.linalg.norm(np.cross(a["axis"], b["axis"])) > 1e-4 or abs(a["t"][0] - b["t"][0]) > 1e-2 or abs(a["t"][1] - b["t"][1]) > 1e-2 or np.linalg.norm(gap) < 1e-3:
+                continue
+            c, r, L = (a["point"] + b["point"]) / 2, a["d_mm"] / 2, np.linalg.norm(gap)
+            side = np.cross(a["axis"], gap / L)
+            walls = [q["face"] for q in planes if abs(abs(q["n"] @ side) - 1) < 1e-6 and abs(abs((q["c"] - c) @ side) - r) < 1e-2 and abs((q["c"] - c) @ (gap / L)) < L / 2]
+            if len(walls) < 2 or inside(c):
+                continue
+            h = (a["t"][1] - a["t"][0]) / 2
+            e = [inside(c + s * a["axis"] * (h + 1e-2 * r)) for s in (-1, 1)]
+            floor = [q["face"] for q in planes if abs(abs(q["n"] @ a["axis"]) - 1) < 1e-6 and np.linalg.norm((q["c"] - c) - ((q["c"] - c) @ a["axis"]) * a["axis"]) < L / 2
+                     and abs(abs((q["c"] - c) @ a["axis"]) - h) < 1e-2]
+            slots.append({"width_mm": a["d_mm"], "length_mm": L + a["d_mm"], "axis": a["axis"], "point": c, "p": c - (c @ a["axis"]) * a["axis"], "through": not any(e), "depth_mm": 2 * h,
+                          "faces": a["faces"] + b["faces"] + walls, "dress": floor})
+            used |= {i, j}
+    radii = [{"r_mm": q["d_mm"] / 2, "kind": "concave" if q["concave"] else "convex", "faces": q["faces"], "point": q["point"]} for k, q in enumerate(partial) if k not in used]
+    radii += [{"r_mm": b["r"], "kind": "concave" if b["concave"] else "convex", "faces": [b["face"]], "point": b["c"]} for b in blends]
+    return {"bbox": (lo, hi), "volume_mm3": shape.volume, "bodies": len(shape.solids()), "valid": bool(shape.is_valid), "faces": len(shape.faces()), "holes": holes, "bosses": bosses,
+            "slots": slots, "radii": radii, "planes": planes, "cones": cones, "other_faces": other}
+
+
+# ------------------------------------------------------------------------------------------------ requirements
+KEYS = {"bbox": {"size_mm", "min_mm", "max_mm", "any_order"}, "volume": {"value_mm3", "tol_pct"}, "bodies": {"count"},
+        "holes": {"d_mm", "count", "at", "axis", "through", "depth_mm", "opens", "side"}, "bosses": {"d_mm", "count", "at", "axis", "length_mm"},
+        "slots": {"width_mm", "length_mm", "count", "at", "axis", "through", "depth_mm"}, "radius": {"r_mm", "kind", "count"}, "plane": {"normal", "offset_mm"},
+        "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "symmetry": {"plane", "offset_mm"}}
+NEED = {"volume": ["value_mm3"], "bodies": ["count"], "holes": ["d_mm"], "bosses": ["d_mm"], "slots": ["width_mm", "length_mm"], "radius": ["r_mm"], "plane": ["normal", "offset_mm"],
+        "distance": ["between", "value_mm"], "wall": ["at", "dir", "t_mm"], "symmetry": ["plane"], "bbox": []}
+
+
+def _dir(v, what):
+    if isinstance(v, str):
+        if v not in DIRS:
+            raise BadJob(f"{what}: direction must be x, y, z with an optional sign, or a vector; got {v!r}")
+        return DIRS[v]
+    d = np.array(v, float)
+    if d.shape != (3,) or not np.linalg.norm(d) > 0:
+        raise BadJob(f"{what}: direction must have three numbers, not all zero")
+    return d / np.linalg.norm(d)
+
+
+def _inch(q):
+    """keys ending _in are inches: size_in -> size_mm, at_in -> at"""
+    out = {}
+    for k, v in q.items():
+        if k.endswith("_in") and k != "_in":
+            m = k[:-3] if k[:-3] in ("at",) else k[:-3] + "_mm"
+            if m in q:
+                raise BadJob(f"requirement {q.get('id') or q.get('type')}: {k} and {m} both given")
+            out[m] = (np.array(v, float) * 25.4).tolist()
+        else:
+            out[k] = v
+    return out
+
+
+def _say(f):
+    """one measured feature in words, for a report"""
+    w = [f"dia {f['d_mm']:.3f}" if "d_mm" in f else f"slot {f['width_mm']:.3f} x {f['length_mm']:.3f}", "axis " + str([round(float(x), 4) + 0.0 for x in f["axis"]]),
+         "at " + str([round(float(x), 3) + 0.0 for x in f["point"]])]
+    if isinstance(f, _Hole) or "depth_mm" in f:
+        w.append("through" if f["through"] else f"depth {f['depth_mm']:.3f}")
+    return " ".join(w)
+
+
+def _count_at(q, pool, tol, want_pts):
+    """(features matched, problem or None) for count / at"""
+    if want_pts is None:
+        n = q.get("count")
+        return pool, None if n is None and pool or n == len(pool) else f"found {len(pool)}, stated {n if n is not None else 'at least 1'}"
+    left, got, miss = list(pool), [], []
+    for p in want_pts:
+        d = [np.linalg.norm((p - f["p"]) - ((p - f["p"]) @ f["axis"]) * f["axis"]) for f in left]
+        k = int(np.argmin(d)) if d else -1
+        if k >= 0 and d[k] <= tol:
+            got.append(left.pop(k))
+        else:
+            miss.append(f"none at {[round(float(x), 3) for x in p]} (nearest axis {min(d):.3f} mm away)" if d else f"none at {[round(float(x), 3) for x in p]}")
+    return got, "; ".join(miss) or None
+
+
+def _bad_ends(q, f, tol):
+    """what is wrong with one matched hole / slot / boss, in words"""
+    out = []
+    if "through" in q and bool(q["through"]) != f["through"]:
+        out.append("blind" if q["through"] else "through")
+    for k in ("depth_mm", "length_mm"):
+        if k in q and "width_mm" not in q and abs(f[k] - q[k]) > tol:
+            out.append(f"{k[:-3]} {f[k]:.3f}")
+    if "width_mm" in q and "depth_mm" in q and abs(f["depth_mm"] - q["depth_mm"]) > tol:
+        out.append(f"depth {f['depth_mm']:.3f}")
+    if "opens" in q:
+        o = f["opens"] if isinstance(f, _Hole) else None
+        if o is None or o @ _dir(q["opens"], "opens") < math.cos(math.radians(ANG)):
+            out.append("opens " + ("both ways or neither" if o is None else str([round(float(x), 3) + 0.0 for x in o])))
+    return out
+
+
+def _intervals(shape, at, d):
+    """parameters where the line at + s d crosses the surface"""
+    it = occ("IntCurvesFace").IntCurvesFace_ShapeIntersector()
+    it.Load(shape.wrapped, 1e-7)
+    gp = occ("gp")
+    it.Perform(gp.gp_Lin(gp.gp_Pnt(*[float(x) for x in at]), gp.gp_Dir(*[float(x) for x in d])), -1e5, 1e5)
+    return sorted(it.WParameter(k) for k in range(1, it.NbPnt() + 1))
+
+
+def _one(q, shape, m, found):
+    """(met?, want, got, features) for one requirement of a known type with known keys"""
+    t, tol = q["type"], float(q.get("tol_mm", TOL))
+    lo, hi = m["bbox"]
+    if t == "bbox":
+        got = hi - lo
+        ok = bool(set(q) & {"size_mm", "min_mm", "max_mm"})
+        if "size_mm" in q:
+            a, b = np.array(q["size_mm"], float), got
+            if q.get("any_order"):
+                a, b = np.sort(a), np.sort(b)
+            ok &= bool(np.all(np.abs(a - b) <= tol))
+        ok &= "min_mm" not in q or bool(np.all(np.abs(lo - q["min_mm"]) <= tol))
+        ok &= "max_mm" not in q or bool(np.all(np.abs(hi - q["max_mm"]) <= tol))
+        return ok, {k: q[k] for k in ("size_mm", "min_mm", "max_mm") if k in q}, {"size_mm": got.round(4).tolist(), "min_mm": lo.round(4).tolist(), "max_mm": hi.round(4).tolist()}, []
+    if t == "volume":
+        v, w = m["volume_mm3"], float(q["value_mm3"])
+        return abs(v - w) <= float(q.get("tol_pct", 0.1)) / 100 * abs(w), w, round(v, 4), []
+    if t == "bodies":
+        return m["bodies"] == q["count"], q["count"], m["bodies"], []
+    if t in ("holes", "bosses", "slots"):
+        td = float(q.get("tol_mm", TOL_D))
+        pool = [f for f in m[t] if (abs(f["d_mm"] - q["d_mm"]) <= td if t != "slots" else abs(f["width_mm"] - q["width_mm"]) <= td and abs(f["length_mm"] - q["length_mm"]) <= tol)]
+        if "axis" in q:
+            a = _dir(q["axis"], "axis")
+            pool = [f for f in pool if np.linalg.norm(np.cross(a, f["axis"])) <= math.sin(math.radians(ANG))]
+        if "side" in q:
+            s = _dir(q["side"], "side")
+            pool = [f for f in pool if (f["point"] - (lo + hi) / 2) @ s > tol]
+        pts = q.get("at")
+        if pts is not None:
+            pts = [np.array(p, float) for p in pts]
+            if "count" in q and q["count"] != len(pts):
+                raise BadJob(f"requirement {q['id']}: count {q['count']} but {len(pts)} positions")
+        got, why = _count_at(q, pool, tol, pts)
+        wrong = [f"{_say(f)}: {', '.join(b)}" for f in got for b in [_bad_ends(q, f, tol)] if b]
+        out = {"found": [_say(f) for f in got]}
+        if why:
+            out["missing"] = why
+        if wrong:
+            out["wrong"] = wrong
+        if pts is None:
+            out["note"] = "position not stated, so not checked"
+        return not why and not wrong, {k: v for k, v in q.items() if k not in ("type", "id")}, out, got
+    if t == "radius":
+        got = [f for f in m["radii"] if abs(f["r_mm"] - q["r_mm"]) <= float(q.get("tol_mm", TOL_D)) and q.get("kind", f["kind"]) == f["kind"]]
+        return len(got) == q["count"] if "count" in q else bool(got), {k: q[k] for k in ("r_mm", "kind", "count") if k in q}, len(got), got
+    if t == "plane":
+        n = _dir(q["normal"], "normal")
+        got = [f for f in m["planes"] if f["n"] @ n > math.cos(math.radians(ANG)) and abs(f["offset"] - q["offset_mm"]) <= tol]
+        return bool(got), q["offset_mm"], sorted({round(f["offset"], 4) for f in m["planes"] if f["n"] @ n > math.cos(math.radians(ANG))}), [{"faces": [f["face"]], "plane": f} for f in got]
+    if t == "distance":
+        names = q["between"]
+        if len(names) != 2 or any(n not in found for n in names):
+            raise BadJob(f"requirement {q['id']}: between needs two ids of other requirements, got {names}")
+        a, b = found[names[0]], found[names[1]]
+        if not a or not b or any("axis" not in f and "plane" not in f for f in a + b):
+            return False, q["value_mm"], f"{names[0] if not a else names[1]} was not found, so the distance was not measured", []
+        ds = []
+        for x in a:
+            for y in b:
+                if "plane" in x and "plane" in y:
+                    ds.append(abs((y["plane"]["c"] - x["plane"]["c"]) @ x["plane"]["n"]))
+                elif "plane" in x or "plane" in y:
+                    pl, ax = (x["plane"], y) if "plane" in x else (y["plane"], x)
+                    ds.append(abs(ax["point"] @ pl["n"] - pl["offset"]))
+                else:
+                    w, c = y["point"] - x["point"], np.cross(x["axis"], y["axis"])
+                    ds.append(abs(w @ c) / np.linalg.norm(c) if np.linalg.norm(c) > 1e-3 else np.linalg.norm(w - (w @ x["axis"]) * x["axis"]))
+        return all(abs(d - q["value_mm"]) <= tol for d in ds), q["value_mm"], sorted({round(float(d), 4) for d in ds}), []
+    if t == "wall":
+        at, d = np.array(q["at"], float), _dir(q["dir"], "dir")
+        w = _intervals(shape, at, d)
+        if not Inside(shape)(at):
+            return False, q["t_mm"], f"no material at {q['at']}", []
+        th = min([x for x in w if x > 0]) - max([x for x in w if x < 0])
+        return abs(th - q["t_mm"]) <= tol, q["t_mm"], round(th, 4), []
+    if t == "symmetry":
+        from build123d import Plane, mirror
+        n = _dir(q["plane"], "plane")
+        c = n * float(q["offset_mm"]) if "offset_mm" in q else (lo + hi) / 2
+        both = mirror(shape, about=Plane(origin=tuple(c), z_dir=tuple(n))) & shape
+        off = 1.0 - (both.volume if both is not None and not isinstance(both, list) else sum(s.volume for s in both or [])) / m["volume_mm3"]
+        return abs(off) <= 1e-5, "0 of the volume outside its mirror image", f"{off:.3e} of the volume outside its mirror image", []
+    raise AssertionError(t)
+
+
+def _same(f, g):
+    """one feature before and after an edit"""
+    w = "d_mm" if "d_mm" in f else "length_mm"
+    return abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(np.cross(f["axis"], g["axis"])) < 1e-4 and np.linalg.norm(f["point"] - g["point"]) < 1e-2 and abs(f["t"][0] - g["t"][0]) < 1e-2 if "t" in f \
+        else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
+
+
+def check(shape, requirements, known=None):
+    """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
+    known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
+    if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
+        raise BadJob("requirements must be a list of at least one stated requirement: with none, nothing would be checked")
+    qs, ids = [], set()
+    for i, q in enumerate(requirements):
+        q = _inch(q)
+        q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage"):
+            raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
+        ids.add(q["id"])
+        qs.append(q)
+    m = measure(shape)
+    checks, found, claimed = {}, {}, set()
+    checks["valid_solid"] = {"pass": m["valid"] and m["bodies"] >= 1 and m["volume_mm3"] > 0, "valid": m["valid"], "bodies": m["bodies"]}
+    for q in sorted(qs, key=lambda q: q.get("type") == "distance"):       # distances last: they use what the others found
+        t = q.get("type")
+        if t not in KEYS:
+            checks[q["id"]] = {"pass": False, "status": "not_checked", "why": f"no measurement for a requirement of type {t!r}; known: {sorted(KEYS)}"}
+            continue
+        odd = sorted(set(q) - KEYS[t] - {"type", "id", "tol_mm", "note"})
+        gone = [k for k in NEED[t] if k not in q]
+        if odd or gone or (t == "bbox" and not set(q) & {"size_mm", "min_mm", "max_mm"}):
+            checks[q["id"]] = {"pass": False, "status": "not_checked", "why": f"{t}: unknown keys {odd}, missing keys {gone}; known: {sorted(KEYS[t])}"}
+            continue
+        try:
+            ok, want, got, feats = _one(q, shape, m, found)
+        except (TypeError, ValueError) as e:
+            raise BadJob(f"requirement {q['id']}: {e}")
+        found[q["id"]] = feats
+        claimed |= {n for f in feats for n in f["faces"] + f.get("dress", [])}
+        checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got}
+    extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
+             if not set(f["faces"]) & claimed and not any(_same(f, g) for g in (known or {}).get(k, []))]
+    if m["bodies"] > 1 and not any(q.get("type") == "bodies" for q in qs):
+        extra.append(f"{m['bodies']} separate bodies")
+    checks["unstated_features"] = {"pass": not extra, "found": extra[:40], "count": len(extra)}
+    kinds = {q.get("type") for q in qs}
+    if "bbox" in kinds:
+        lo, hi = m["bbox"]
+        claimed |= {p["face"] for p in m["planes"] for a in range(3) if abs(abs(p["n"][a]) - 1) < 1e-6 and abs(p["c"][a] - (hi if p["n"][a] > 0 else lo)[a]) < 1e-3}
+    loose = m["faces"] - len(claimed)
+    checks["coverage"] = {"pass": loose == 0 or "volume" in kinds or known is not None, "faces": m["faces"], "faces_no_requirement_explains": loose,
+                          "why": None if loose == 0 else "an edit: compared with the input by unchanged_elsewhere" if known is not None else "bounded only by the stated volume" if "volume" in kinds else
+                          "these faces could be anything: state the volume, or the planes, radii and slots they belong to"}
+    lo, hi = m["bbox"]
+    return {"checks": checks, "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
+                                           **{k: [_say(f) for f in m[k]] for k in ("holes", "bosses", "slots")},
+                                           "radii_mm": sorted({(round(f["r_mm"], 4), f["kind"]) for f in m["radii"]})}}
+
+
+def check_file(path, requirements, out, name="part_check.json"):
+    """re-read a written STEP, check it, write the report. Returns (checks, report path, measured)"""
+    r = check(read_step(path), requirements)
+    f = os.path.join(out, name)
+    with open(f, "w") as fh:
+        json.dump(r, fh, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x))
+    return r["checks"], f, r["measured"]
+
+
+def step_path(job, verb):
+    p = job.get("step")
+    if not p or not isinstance(p, str):
+        raise BadJob(f"{verb}: job needs 'step': a STEP file path")
+    p = p if os.path.isabs(p) else os.path.join(job.get("_dir", "."), p)
+    if not os.path.exists(p):
+        raise BadJob(f"step not found: {p}")
+    return p
+
+
+def part_check(job, out, log, **opts):
+    """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file;
+    an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name"))
+    if odd:
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements")
+    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out)
+    log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
+    return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}

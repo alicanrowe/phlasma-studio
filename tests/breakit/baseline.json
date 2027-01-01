@@ -1,0 +1,3935 @@
+{
+ "cadgen/build-cut-misses": {
+  "area": "build",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/build-two-cuts-good": {
+  "area": "build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-add-misses": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-ambiguous": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-boss-floats": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-cuts-a-neighbour": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-move-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-no-such-hole": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-remove-cbore-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-resize-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-thicken-good": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-wrong-result": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/edit-wrong-volume": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'step_edit'",
+  "commit": "c8c2606"
+ },
+ "cadgen/hole-key-ignored": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-cbore-other-end": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-cross-hole-far-side": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-in-inches-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-loose-body": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-pattern-phase": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/hub-pcd-1mm": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/misspelt-key": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-copy-misses": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/pattern-runs-off": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-blind-not-through": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-drawn-scale": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-extra-hole": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-hole-1mm-off": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-hole-missing": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-inch-as-mm": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-pocket-mirrored": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/plate-pocket-wrong-side": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/square-pocket-unstated": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/step-plate-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/symmetry-broken": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/tap-depth-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/tap-depth-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "cadgen/through-from-mid-plane": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/through-symmetric-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/unknown-requirement": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c8c2606"
+ },
+ "cadgen/wall-thin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
+  "commit": "c8c2606"
+ },
+ "fab/bd-4130-too-wide": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-arc-slot": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-billet-too-big": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-chamfered-lines-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-countersink": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/bd-duplicate-contour": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-flat-pattern-hole": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-hole-crosses-edge": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-inch-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/bd-inch-too-big": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-metres": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-open-contour": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-plate-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-same-file-twice": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-second-part-bad": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-step-mismatch": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-too-big": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-too-small": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-unknown-material": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/bd-unknown-vendor": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/cam-inch-dxf": {
+  "area": "cam",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: tool path is 8.0 mm wide for a 50.8 mm part",
+  "commit": "c39c26e"
+ },
+ "fab/cam-not-cut-through": {
+  "area": "cam",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "0.0",
+  "commit": "c39c26e"
+ },
+ "fab/cam-outline-good": {
+  "area": "cam",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/cam-pocket-corners-left": {
+  "area": "cam",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "stock left 2.8 mm2",
+  "commit": "c39c26e"
+ },
+ "fab/cutlist-angled-leg": {
+  "area": "export.cutlist",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: listed as [389.5579, 174.3958, 30.0]",
+  "commit": "c39c26e"
+ },
+ "fab/cutlist-compound-angle": {
+  "area": "export.cutlist",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: listed as [282.8087, 176.6302, 111.8175]",
+  "commit": "c39c26e"
+ },
+ "fab/cutlist-good": {
+  "area": "export.cutlist",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/cutlist-no-material": {
+  "area": "export.cutlist",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: rail is not on the list",
+  "commit": "c39c26e"
+ },
+ "fab/dr-41-parts": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: 40 part sheets for 41 parts",
+  "commit": "c39c26e"
+ },
+ "fab/dr-blind-hole-good": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/dr-dxf-scale-unstated": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: drawn at 1:5, not stated in the file",
+  "commit": "c39c26e"
+ },
+ "fab/dr-dxf-units": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: $INSUNITS 6",
+  "commit": "c39c26e"
+ },
+ "fab/dr-gdt-mixed-diameters": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: prints '2x' of one diameter",
+  "commit": "c39c26e"
+ },
+ "fab/dr-gdt-no-such-hole": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: the tolerance was dropped silently",
+  "commit": "c39c26e"
+ },
+ "fab/dr-radial-hole": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: hole table has [30.0]",
+  "commit": "c39c26e"
+ },
+ "fab/dr-split-hole": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: hole table []",
+  "commit": "c39c26e"
+ },
+ "fab/dr-tilted-rod-good": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/fg-blade-does-not-fit": {
+  "area": "flat_guide",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/fg-good": {
+  "area": "flat_guide",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/fg-plunger-wider-than-blade": {
+  "area": "flat_guide",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/jw-snap-too-big": {
+  "area": "jewelry",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "offers 1.0 mm",
+  "commit": "c39c26e"
+ },
+ "fab/lam-good": {
+  "area": "laminate",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "2.1345",
+  "commit": "c39c26e"
+ },
+ "fab/lam-no-fibre": {
+  "area": "laminate",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "0.85",
+  "commit": "c39c26e"
+ },
+ "fab/nest-arc-facets": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "lasercut: no closed outline in /tmp/tmp2ugys2ib/a.dxf",
+  "commit": "c39c26e"
+ },
+ "fab/nest-bowtie": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-dxf-bulge": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 3200 mm2, should be 4457: the round ends are gone",
+  "commit": "c39c26e"
+ },
+ "fab/nest-dxf-poly-hole": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 6000 mm2, should be 5400: the cutout is gone",
+  "commit": "c39c26e"
+ },
+ "fab/nest-dxf-spline-hole": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 6000 mm2, should be 5623: the spline cutout is gone",
+  "commit": "c39c26e"
+ },
+ "fab/nest-dxf-two-parts": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: 6000 mm2 cut of 8000: one part was dropped",
+  "commit": "c39c26e"
+ },
+ "fab/nest-exact-fit": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "false alarm all_parts_placed",
+  "commit": "c39c26e"
+ },
+ "fab/nest-fits-only-across-grain": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "all_parts_placed",
+  "commit": "c39c26e"
+ },
+ "fab/nest-flat-with-bend-lines": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: 2488 mm2 of a 4176 mm2 blank",
+  "commit": "c39c26e"
+ },
+ "fab/nest-full-sheet": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-grain-typo": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-hole-outside": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-hole-under-kerf": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-inch-dxf": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 13.4 mm2, should be 7741.9",
+  "commit": "c39c26e"
+ },
+ "fab/nest-no-parts": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-notch-under-kerf": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-open-contour": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-qty-fraction": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-quantity-typo": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-ring": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "lasercut: no closed outline in /tmp/tmpi4vq8rtm/a.dxf",
+  "commit": "c39c26e"
+ },
+ "fab/nest-sheet-grain-typo": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-slot-off-part": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-tab-floating": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: AttributeError(\"'MultiPolygon' object has no attribute 'exterior'\")",
+  "commit": "c39c26e"
+ },
+ "fab/nest-tab-slot-fit": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/nest-too-big": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "all_parts_placed",
+  "commit": "c39c26e"
+ },
+ "fab/nest-units": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: opens as 100200 mm wide ($INSUNITS 6)",
+  "commit": "c39c26e"
+ },
+ "fab/p2-3d-dxf-empty": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/p2-bend-hole-position": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "referee: -1.000 vs 45.341",
+  "commit": "c39c26e"
+ },
+ "fab/p2-counterbored-hole-table": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-cutlist-grain-tilted": {
+  "area": "export.cutlist",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: listed as [120.5698, 300.0, 48.445]",
+  "commit": "c39c26e"
+ },
+ "fab/p2-dxf-block": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: area 6000, should be 5600",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hem-crushes-hole": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "p.hole_distances",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hem-open-good": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-hole-crosses-segment-end": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "p.hole_distances",
+  "commit": "c39c26e"
+ },
+ "fab/p2-long-thin-diagonal-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-nest-acute-good": {
+  "area": "cut_nest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-nest-kerf-typo": {
+  "area": "cut_nest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-open-hem-direction": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "referee accepts the written file",
+  "commit": "c39c26e"
+ },
+ "fab/p2-sharp-box-corner-good": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-ends-not-holes": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-from-arcs-good": {
+  "area": "buildable",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-slot-from-arcs-narrow": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "ready",
+  "commit": "c39c26e"
+ },
+ "fab/p2-thickness-override-wrong": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-up-down-true": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/p2-wrong-k-note": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sh-local-crumple": {
+  "area": "shape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "R95 inf, tightest 0.38",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-cm-units": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: opens 20.0 mm wide, should be 200",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-hole-under-kerf": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: 1 of 2 holes in the file",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-inch-good": {
+  "area": "export.laser_sheets",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-margin-zero-kerf": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: path starts at -0.20 mm, off the sheet",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-metre-units": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: opens 1.20 mm wide, should be 1200",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-mixed-material": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: both materials on one sheet",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-mixed-thickness": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: both thicknesses on one sheet",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-slot-good": {
+  "area": "export.laser_sheets",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sheets-wrong-stock": {
+  "area": "export.laser_sheets",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-135-down": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-2024-T3-tight": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-5052-H32-good": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-6061-T6-good": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-6061-T6-tight": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-bend-direction-missing": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: up and down write the same file",
+  "commit": "c39c26e"
+ },
+ "fab/sm-box-good": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-cutout-on-missing-flange": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: IndexError('list index out of range')",
+  "commit": "c39c26e"
+ },
+ "fab/sm-dir-typo": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-flange-through-base": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-hem-typo": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-hole-at-large-bend": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-hole-off-narrow-flange": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-k-typo": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-negative-angle": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-overlapping-cutouts": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-published-allowance": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-self-collision": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/sm-svg-mirrored": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: hole offset [-37.2  10. ] in the DXF, [-37.2 -10. ] in the SVG: mirrored",
+  "commit": "c39c26e"
+ },
+ "fab/uf-bracket-good": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/uf-countersink": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: reported as a plain sheet, holes [5.0, 10.0]",
+  "commit": "c39c26e"
+ },
+ "fab/uf-hole-in-bend": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: 0 holes in the DXF, the part has one",
+  "commit": "c39c26e"
+ },
+ "fab/uf-hole-on-tangent": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "PHLASMA did not report ok",
+  "commit": "c39c26e"
+ },
+ "fab/uf-lost-tab": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: flat area 60000 mm2: the tab is gone",
+  "commit": "c39c26e"
+ },
+ "fab/uf-overlapping-flat": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: overlapping flanges were merged into one outline",
+  "commit": "c39c26e"
+ },
+ "fab/uf-pocket": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: reported as a plain sheet with 0 holes",
+  "commit": "c39c26e"
+ },
+ "fab/uf-split-bend-face-good": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "c39c26e"
+ },
+ "fab/uf-split-flange": {
+  "area": "unfold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "false alarm unfold",
+  "commit": "c39c26e"
+ },
+ "fab/uf-svg-mirrored": {
+  "area": "unfold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "wrong file reported ok: hole offset [-15.  -50.3] in the DXF, [-15.   50.3] in the SVG: mirrored",
+  "commit": "c39c26e"
+ },
+ "garment/cap-ease-12pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=5.25/10.78 no_penetration=0.0/0.0 stretch=3.23/34.61",
+  "commit": "f2e0447"
+ },
+ "garment/cap-ease-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=2.88/5.17 no_penetration=0.0/0.0 stretch=2.5/11.79",
+  "commit": "f2e0447"
+ },
+ "garment/cap-rotated": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.69/7.67 no_penetration=0.0/0.0 stretch=2.83/12.72",
+  "commit": "f2e0447"
+ },
+ "garment/caught-falling": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.05/0.06 no_penetration=0.0/0.0 stretch=0.13/0.23",
+  "commit": "f2e0447"
+ },
+ "garment/cm-as-mm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.05/0.06 no_penetration=0.0/0.0 stretch=0.13/0.16",
+  "commit": "f2e0447"
+ },
+ "garment/collar-fall-for-stand": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.97/3.93 no_penetration=0.0/0.0 stretch=2.82/12.19",
+  "commit": "f2e0447"
+ },
+ "garment/collar-flopped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.0/0.37 stretch=2.85/47.44",
+  "commit": "d00f0b2"
+ },
+ "garment/collar-seam-open": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=4.3/25.35 no_penetration=0.0/0.0 stretch=2.57/13.24",
+  "commit": "f2e0447"
+ },
+ "garment/density-10x": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.77/2.98 no_penetration=0.0/0.0 stretch=0.79/6.57",
+  "commit": "f2e0447"
+ },
+ "garment/ease-5pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.89/4.18 no_penetration=0.0/0.0 stretch=1.22/13.44",
+  "commit": "f2e0447"
+ },
+ "garment/extra-patch": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.26/3.25 no_penetration=0.0/0.0 stretch=1.82/37.25",
+  "commit": "f2e0447"
+ },
+ "garment/face-through-arm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=1.04/1210.64",
+  "commit": "f2e0447"
+ },
+ "garment/floating": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/hem-100-long": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.83/3.83 no_penetration=0.0/0.0 stretch=0.87/12.02",
+  "commit": "f2e0447"
+ },
+ "garment/hem-folded-up": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=16.73/101.39",
+  "commit": "f2e0447"
+ },
+ "garment/lr-labels-swapped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/m-as-mm": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.11/0.11 no_penetration=0.0/0.0 stretch=0.0/0.0",
+  "commit": "f2e0447"
+ },
+ "garment/missing-front": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.24/1.73 no_penetration=0.0/0.0 stretch=0.53/4.23",
+  "commit": "f2e0447"
+ },
+ "garment/missing-sleeve": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.05/4.34 no_penetration=0.0/0.0 stretch=2.18/9.23",
+  "commit": "f2e0447"
+ },
+ "garment/no-collar": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed seams_closed=3.23/4.41 no_penetration=0.0/0.0 stretch=2.56/9.12",
+  "commit": "f2e0447"
+ },
+ "garment/no-seams": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.0/0.0 no_penetration=0.0/0.0 stretch=16.48/97.93",
+  "commit": "f2e0447"
+ },
+ "garment/notch-offset": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.18/4.08 no_penetration=0.0/0.0 stretch=1.09/10.5",
+  "commit": "f2e0447"
+ },
+ "garment/on-the-floor": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/one-nan": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "stretch seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=nan/nan",
+  "commit": "f2e0447"
+ },
+ "garment/panel-mirrored": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=7.81/19.52 no_penetration=0.0/0.0 stretch=9.88/44.09",
+  "commit": "f2e0447"
+ },
+ "garment/restate-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/shape-crumpled": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "r95=1.3965294779604636 edges=1680",
+  "commit": "f2e0447"
+ },
+ "garment/shape-face-soup": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "r95=inf edges=0",
+  "commit": "f2e0447"
+ },
+ "garment/shape-loose-tiles": {
+  "area": "cad/shape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "r95=inf edges=1152",
+  "commit": "f2e0447"
+ },
+ "garment/shape-smooth-tube-good": {
+  "area": "cad/shape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "r95=44.78720636509625 edges=1680",
+  "commit": "f2e0447"
+ },
+ "garment/shape-sphere-good": {
+  "area": "cad/shape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "r95=71.45948364109735 edges=7680",
+  "commit": "f2e0447"
+ },
+ "garment/side-seam-forgotten": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.74/1.42 no_penetration=0.0/0.0 stretch=0.75/6.31",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-fell": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.21/0.51 no_penetration=0.0/0.0 stretch=0.54/7.84",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.47/0.67 no_penetration=0.0/0.0 stretch=0.47/2.14",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-long-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.69/2.25 no_penetration=0.0/0.0 stretch=0.67/3.11",
+  "commit": "f2e0447"
+ },
+ "garment/skirt-twisted": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=28.77/38.84 no_penetration=0.0/0.0 stretch=17.06/77.61",
+  "commit": "f2e0447"
+ },
+ "garment/sleeve-80-short": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.42/3.68 no_penetration=0.0/0.0 stretch=2.5/8.67",
+  "commit": "f2e0447"
+ },
+ "garment/sleeve-upside-down": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=19.46/35.15 no_penetration=0.181/2.98 stretch=9.91/138.91",
+  "commit": "f2e0447"
+ },
+ "garment/sleeves-swapped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,no_penetration,stretch seams_closed=98.42/251.14 no_penetration=1.005/18.66 stretch=25.82/424.09",
+  "commit": "f2e0447"
+ },
+ "garment/spike": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=1.09/260.06",
+  "commit": "f2e0447"
+ },
+ "garment/stabbed-body": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.366/113.04 stretch=2.73/280.76",
+  "commit": "f2e0447"
+ },
+ "garment/stopped-moving": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=1.48/5.24 no_penetration=0.0/0.0 stretch=1.11/9.03",
+  "commit": "f2e0447"
+ },
+ "garment/three-sizes-down": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.61/3.71 no_penetration=0.0/0.0 stretch=1.89/16.89",
+  "commit": "f2e0447"
+ },
+ "garment/three-sizes-up": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.37/1.86 no_penetration=0.0/0.0 stretch=0.63/6.0",
+  "commit": "f2e0447"
+ },
+ "garment/top-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.0/0.0 stretch=2.57/8.63",
+  "commit": "f2e0447"
+ },
+ "garment/torn-4pct": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.63/59.99 no_penetration=0.0/0.0 stretch=0.97/102.67",
+  "commit": "f2e0447"
+ },
+ "garment/two-left-sleeves": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=13.34/24.02 no_penetration=0.274/4.42 stretch=6.12/110.71",
+  "commit": "f2e0447"
+ },
+ "garment/underarm-twisted": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,stretch seams_closed=12.76/26.75 no_penetration=0.0/0.0 stretch=8.01/160.24",
+  "commit": "f2e0447"
+ },
+ "garment/vest-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.93/2.68 no_penetration=0.0/0.0 stretch=0.95/7.06",
+  "commit": "f2e0447"
+ },
+ "garment/vest-plus-good": {
+  "area": "garment/drape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "seams_closed=0.37/1.86 no_penetration=0.0/0.0 stretch=0.63/6.0",
+  "commit": "f2e0447"
+ },
+ "garment/whole-mirrored": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=0.93/3.47 no_penetration=0.0/0.0 stretch=0.93/8.25",
+  "commit": "f2e0447"
+ },
+ "garment/zero-frames": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "seams_closed,no_penetration,stretch seams_closed=258.54/290.23 no_penetration=1.479/15.93 stretch=23.08/645.35",
+  "commit": "f2e0447"
+ },
+ "geometry/allow-overlap-swallows": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/axis-zero": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/blade-clears-pin": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/blade-through-pin": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/bowtie-plate": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/build-with-checks-off": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/cnc-narrow-notch": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/cnc-narrow-slot": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/cnc-small-hole": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/coincident-copy": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['interference']",
+  "commit": "0cdca5f"
+ },
+ "geometry/duplicate-name": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError('duplicate part name pin')",
+  "commit": "0cdca5f"
+ },
+ "geometry/empty-model": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/fin-through-wire": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/fit-bell-mouth": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/fit-reversed": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['fits']",
+  "commit": "0cdca5f"
+ },
+ "geometry/fit-right": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/fit-shaft-1mm-too-big": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/fixed-joint-in-the-air": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/flat-plate-fine": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/flat-plate-tabs": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/follower-past-its-limit": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/follower-within-limit": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/furniture-floating-leg": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/furniture-table": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/geared-blade-aliased": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/glb-instances-overlap": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/glb-metres-y-up": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "[0.01 0.03 0.02] want [0.01, 0.03, 0.02]",
+  "commit": "0cdca5f"
+ },
+ "geometry/glb-nodes-apart": {
+  "area": "cad.check_mesh",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['interference']",
+  "commit": "0cdca5f"
+ },
+ "geometry/glb-nodes-overlap": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/hinged-arm": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/hole-crosses-outline": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/home-outside-limits": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/host-hides-clash": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/inverted-mesh-part-clash": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/joint-mirrors-part": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/joint-scales-part": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/journal-close": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/laser-no-sheet": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/laser-short-thin-bar": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/laser-thin-tooth": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/limits-reversed": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-hinge": {
+  "area": "cad.step_mates",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "{'parts': 3, 'mates': 2, 'revolute': 1, 'loops': 0}",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-hinge-split-bores": {
+  "area": "cad.step_mates",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "{'parts': 3, 'mates': 2, 'revolute': 1, 'loops': 0}",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-mobility-off": {
+  "area": "cad.mech_mates",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-nested-fillets": {
+  "area": "cad.step_mates",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-pin-above-hole": {
+  "area": "cad.step_mates",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['every_part_mated']",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-plane-no-contact": {
+  "area": "cad.step_mates",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mates-sweep-off": {
+  "area": "cad.mech_mates",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-cubes-on-an-edge": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['bodies']",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-glb-in-metres": {
+  "area": "cad.check_mesh",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['walls']",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-half-flipped-clash": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ManifoldError('Not manifold')",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-inch-read-as-mm": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-inverted-clash": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-no-files": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-open": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ManifoldError('Not manifold')",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-spindle-torus": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-torus": {
+  "area": "cad.check_mesh",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mesh-tube-through-itself": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mimic-circle": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: KeyError('ja')",
+  "commit": "0cdca5f"
+ },
+ "geometry/mimic-of-nothing": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: KeyError('swing')",
+  "commit": "0cdca5f"
+ },
+ "geometry/mortise-bottom-gap": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/mortise-tenon-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/nan-position": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "TimeoutError: no answer in 15 s (hang or hard crash)",
+  "commit": "0cdca5f"
+ },
+ "geometry/nan-radius": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "TimeoutError: no answer in 15 s (hang or hard crash)",
+  "commit": "0cdca5f"
+ },
+ "geometry/no-parts": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['mobility']",
+  "commit": "0cdca5f"
+ },
+ "geometry/object-floating-bolt": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/open-mesh-part-clash": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ManifoldError('Not manifold')",
+  "commit": "0cdca5f"
+ },
+ "geometry/pin-in-hole": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/plain-block": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/plate-frame-scaled": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/plate-frame-skewed": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/plate-tilted": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/pocket-floor-thin": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/rail-shoulder-gap": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/remesh-clean": {
+  "area": "cad.remesh",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/remesh-drops-a-body": {
+  "area": "cad.remesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/remesh-smoothed-away": {
+  "area": "cad.remesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/ring-size-zero": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/slash-in-name": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: FileNotFoundError(2, 'No such file or directory')",
+  "commit": "0cdca5f"
+ },
+ "geometry/stands-by-volume-not-mass": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/stands-heavy-base": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['stands']",
+  "commit": "0cdca5f"
+ },
+ "geometry/stands-on-a-ball": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['stands']",
+  "commit": "0cdca5f"
+ },
+ "geometry/stands-tips": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['stands']",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-import-open-shell": {
+  "area": "cad.nx_import",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-inch-model": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "volume 98322.4 want 98322.4, centre (4.0, -3.9119413170712073e-16, -5.920082339893977e-16)",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-leaves-out-a-part": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-not-written": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-open-shell": {
+  "area": "cad.nx_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-part-lost": {
+  "area": "cad.nx_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['constraints']",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-part-moved": {
+  "area": "cad.nx_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-part-shrunk": {
+  "area": "cad.nx_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-plate-placed": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "volume 600.0 want 600.0, centre (5.499999999999999, 10.0, 5.0)",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-repeated-part": {
+  "area": "cad.nx_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/step-written-clean": {
+  "area": "cad.nx_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/stl-inch-model": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "[25.39999962 50.79999924 76.19999695] want [25.4, 50.8, 76.2]",
+  "commit": "0cdca5f"
+ },
+ "geometry/thin-part-no-process": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/tiny-part-swallowed": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/tiny-pin-in-solid": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/two-arms-meet": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/two-lumps-one-part": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['bodies']",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-asked-on-mesh": {
+  "area": "cad.check_mesh",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-band": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-cone-tip": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-deep-drill": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-knife-edge": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-misspelt-metal": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-object-thin-tube": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-small-thin-spot": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-stainless": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/walls-thick-box": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "0cdca5f"
+ },
+ "geometry/zero-thick-plate": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError('Height must be nonzero!')",
+  "commit": "0cdca5f"
+ },
+ "verifier/bearing-axial-ignored": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bearing-negative-roller": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"'>=' not supported between instances of 'complex' and 'float'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/bearing-past-static": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/belt-ignores-gravity": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-min-preload": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-negative-shear": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-required-below-one": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/bolt-shank-stiffness-good": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/brown-out": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-data-outside-folder": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-model-outside-folder": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/cache-same-size-same-mtime": {
+  "area": "verify.cache",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-max-gap": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-min-gap": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-negative-tol": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/chain-no-limit": {
+  "area": "gdt.chain_stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/clash-open-misspelled": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/clash-open-untraced": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-over-current": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-past-chart": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-percent-efficiency": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-rounding": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/drive-weak": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/driver-negative-current": {
+  "area": "elec.checks.drivers",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/factor-below-one": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-axial-published": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-compressive-yield": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-default-untraced": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-no-loads": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError('min() iterable argument is empty')",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-unknown-finish": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: KeyError('polished')",
+  "commit": "6dedb0c"
+ },
+ "verifier/fatigue-yields-first-cycle": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/forged-this-run": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/formula-op-lt": {
+  "area": "lifecycle.eval_formulas",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/gear-factor-below-one": {
+  "area": "spur_gear",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/gear-negative-torque": {
+  "area": "spur_gear",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-bolt": {
+  "area": "lifecycle.bolted_joint",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-cache-replay": {
+  "area": "verify.cache",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-chain": {
+  "area": "gdt.chain_stack",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-drive": {
+  "area": "drives.check_drive",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-elec": {
+  "area": "elec.checks",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-fatigue-published": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-jack": {
+  "area": "screw_jack",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-joint-tol": {
+  "area": "tolerance.stack",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-key": {
+  "area": "shaft_key",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-koyo-life": {
+  "area": "lifecycle.bearing_life",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-minimal": {
+  "area": "verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-motor": {
+  "area": "judge.drive_judge",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-plate": {
+  "area": "judge.plate_judge",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-recorded": {
+  "area": "evidence",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-rod": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-seal": {
+  "area": "assure.verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-section": {
+  "area": "lifecycle.section_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-slider": {
+  "area": "verify.clash",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-spring": {
+  "area": "spring",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-statics": {
+  "area": "verify.statics",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-thermal": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/good-vessel": {
+  "area": "pressure_vessel",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/halfplane-no-planes": {
+  "area": "lifecycle.halfplane_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/jack-factor-below-one": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "screw_jack: no listed motor delivers 0.2x of the raising torque on any screw that passes the strength rows (last tried Tr24x5: 7.825 N m at 240 rpm); lower the speed or add a reducer",
+  "commit": "6dedb0c"
+ },
+ "verifier/jack-zero-speed": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/joint-tol-dead-centre": {
+  "area": "tolerance.stack",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/joint-tol-second-output": {
+  "area": "tolerance.stack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/key-nan-torque": {
+  "area": "shaft_key",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "shaft_key: no key of 6 x 6 mm up to the hub length 40 mm carries nan N m at factor 2 (shear on 1018_cold_drawn, crushing on the weakest part, key); use a longer hub, a stronger material, two keys or a",
+  "commit": "6dedb0c"
+ },
+ "verifier/koyo-life-short": {
+  "area": "lifecycle.bearing_life",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/motor-derate-above-one": {
+  "area": "judge.drive_judge",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/motor-negative-need": {
+  "area": "judge.drive_judge",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/no-supply": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: AttributeError(\"'NoneType' object has no attribute 'ref'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/plate-mm-as-inch": {
+  "area": "judge.plate_judge",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/plate-no-loads": {
+  "area": "judge.plate_judge",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-limit-inf": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-nan": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed', 'sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/recorded-op-lt": {
+  "area": "evidence",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/required-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/run-open-hides-failure": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/run-stage-no-checks": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/screw-jams": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-edited": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['record_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-input-changed": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['record_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-number-polished": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-row-added": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/seal-status-contradicts-number": {
+  "area": "assure.verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/section-arm-sign": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/section-zero-load": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-load-outside-span": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: IndexError('list index out of range')",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-past-static-rating": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/shaft-step-not-drawn": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "drawn shaft is 12.00 mm across; 18 mm was verified",
+  "commit": "6dedb0c"
+ },
+ "verifier/slider-hits": {
+  "area": "verify.clash",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/spring-cycles-ignored": {
+  "area": "spring",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "independent Gerber factor 0.62",
+  "commit": "6dedb0c"
+ },
+ "verifier/stage-empty-list": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/stage-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/statics-misspelled-joint": {
+  "area": "verify.statics",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/statics-no-rating": {
+  "area": "verify.statics",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-cooling": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-key-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/thermal-unknown-kind": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: ValueError(\"unknown thermal check kind 'meltdown'\")",
+  "commit": "6dedb0c"
+ },
+ "verifier/toplevel-misspelled": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-gpa-for-mpa": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-mm2-for-m2": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unit-pa-for-mpa": {
+  "area": "lifecycle.fatigue_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/unpowered-board": {
+  "area": "elec.checks.power",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/vessel-cap-span": {
+  "area": "pressure_vessel",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "independent yield factor of the cap 1.93",
+  "commit": "6dedb0c"
+ },
+ "verifier/vessel-negative-pressure": {
+  "area": "pressure_vessel",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['no_requirement_failed']",
+  "commit": "6dedb0c"
+ },
+ "verifier/worm-rotor-inertia": {
+  "area": "drives.check_drive",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "6dedb0c"
+ },
+ "verifier/zero-stages": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['sealed_and_accepted']",
+  "commit": "6dedb0c"
+ }
+}

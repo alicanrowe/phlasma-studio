@@ -17,6 +17,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 
 def fit_roller(table, R):
@@ -127,6 +128,10 @@ def honing_guide(job, out, log, **opts):
     for k in ("roller_radius_mm", "projection_table_mm"):
         if k not in req:
             raise BadJob(f"honing_guide: requirements need {k!r}")
+    GC.check_requirements("honing_guide", req, positive=("roller_radius_mm", "cheek_thickness_mm", "roller_width_mm", "blade_width_mm", "blade_thickness_mm", "angle_tol_deg"), zero_ok=("stone_clearance_mm",))
+    GC.check_requirements("honing_guide", {f"projection at {k} deg": v for k, v in req["projection_table_mm"].items()}, positive=[f"projection at {k} deg" for k in req["projection_table_mm"]])
+    if len(req["projection_table_mm"]) < 2:
+        raise BadJob("honing_guide: projection_table_mm needs at least two angles to place the roller")
     R = float(req["roller_radius_mm"])
     ou, ov = fit_roller({k: float(v) for k, v in req["projection_table_mm"].items()}, R)
     log("fit", ou=round(ou, 3), ov=round(ov, 3), R=R)
@@ -169,6 +174,6 @@ def honing_guide(job, out, log, **opts):
                "max_abs_error_deg": max(abs(v) for v in errs.values()), "verified": ok, "drawing": sh if "error" in sh else {"holes": len(sh.get("holes", []))}, "files": files, "verify_outputs": ver["outputs"]}
     json.dump(summary, open(os.path.join(out, "honing_guide.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "honing_guide.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
-            "checks": {"guide_verified": {"pass": ok}, "table_within_tolerance": {"pass": summary["max_abs_error_deg"] <= tol}, "cut_sketch_fully_constrained": skr["checks"]["sketch"],
+            "checks": {"drawing_written": {"pass": "error" not in sh, **({"error": sh["error"]} if "error" in sh else {})}, "guide_verified": {"pass": ok}, "table_within_tolerance": {"pass": summary["max_abs_error_deg"] <= tol}, "cut_sketch_fully_constrained": skr["checks"]["sketch"],
                        **({"matches_published_fit": {"pass": bool(agree <= 0.02)}} if agree is not None else {})},
             "metrics": {"ou": round(ou, 3), "ov": round(ov, 3), "max_abs_error_deg": summary["max_abs_error_deg"], "max_difference_to_published_deg": agree}}
