@@ -30,7 +30,7 @@ COLOUR = {"black": [0.014, 0.013, 0.013], "oxblood": [0.085, 0.011, 0.013], "nat
 HIDE_LENGTH = 1800.0
 FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (https://en.wikipedia.org/wiki/EN_13402)
 LENGTH_TOL = 10.0  # ours
-SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=1.5, settle_damp=0.98, contact_once=True, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
+SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=1.5, settle_damp=0.98, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 

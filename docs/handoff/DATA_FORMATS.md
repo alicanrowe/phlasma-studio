@@ -2,13 +2,14 @@
 
 ## run.json (every verb, every module)
 ```
-{ "status": "ok" | "check_failed" | "error" | "bad_job", "started": ISO time, "seconds": n, "opts": {...},
+{ "status": "ok" | "check_failed" | "not_fully_checked" | "error" | "bad_job", "started": ISO time, "seconds": n, "opts": {...},
   "failed_checks": [names],            # present when status is check_failed
   "checks":  { "<name>": {"pass": bool, ...numbers} },
   "metrics": { ... },  "outputs": { "<label>": "relative path" },
   "input_hash": "...", "versions": {...} }
 ```
-`status` is `check_failed` when any `checks[*].pass` is false (`phlasma/core/jobs.py`). `log.jsonl` is one JSON event per
+`status` is `check_failed` when any `checks[*].pass` is false (`phlasma/core/jobs.py`), and `not_fully_checked` (exit code 5) when nothing failed
+but the job leaves out something its verb must be told; `must_state` names it. A garment drape needs its piece list with sides, seams, measurements and collar in `spec`. `log.jsonl` is one JSON event per
 line: `{"t":..,"lvl":..,"ev":..,...}`. A verb returns `dict(outputs=, checks=, metrics=)`; a verb may carry a JSON `SCHEMA`.
 
 ## Job files

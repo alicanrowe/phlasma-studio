@@ -249,43 +249,6 @@ def k_near_shrink(near_r: wp.array(dtype=float), d: float):
 
 
 @wp.kernel
-def k_body_find(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), mesh: wp.uint64, partner: wp.array(dtype=int),
-                cp: wp.array(dtype=wp.vec3), cn: wp.array(dtype=wp.vec3)):
-    """contact_once: the nearest body point and its outward normal for this step; k_body_plane then reuses them every iteration"""
-    i = wp.tid()
-    cn[i] = wp.vec3(0.0)
-    if w[i] == 0.0 or partner[i] >= 0:
-        return
-    q = wp.mesh_query_point_sign_normal(mesh, x[i], 0.25)
-    if q.result:
-        c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-        d = x[i] - c
-        dist = wp.length(d)
-        n = wp.mesh_eval_face_normal(mesh, q.face)
-        if dist > 1.0e-5:
-            n = d / dist * q.sign
-        cp[i] = c
-        cn[i] = n
-
-
-@wp.kernel
-def k_body_plane(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), cp: wp.array(dtype=wp.vec3), cn: wp.array(dtype=wp.vec3),
-                 thick: float, mu: float, hit: wp.array(dtype=int)):
-    i = wp.tid()
-    n = cn[i]
-    if wp.dot(n, n) < 0.5:
-        return
-    p = x[i]
-    pen = thick - wp.dot(p - cp[i], n)
-    if pen > 0.0:
-        p = p + n * pen
-        mv = p - xp[i]
-        tn = mv - n * wp.dot(mv, n)
-        x[i] = p - tn * mu
-        hit[i] = 1
-
-
-@wp.kernel
 def k_self(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), grid: wp.uint64, uv: wp.array(dtype=wp.vec2),
            piece: wp.array(dtype=int), root: wp.array(dtype=int), r: float,
            dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float)):
@@ -320,6 +283,15 @@ def k_vel(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), v: wp.array(d
     if s > vmax:
         vi = vi * (vmax / s)
     v[i] = vi
+
+
+@wp.kernel
+def k_seam_rest(rest: wp.array(dtype=float), kind: wp.array(dtype=int), seam_scale: float, out: wp.array(dtype=float)):
+    """Rest lengths with the seams already scaled, so a recorded graph can keep seam_scale = 1 (see Cloth._run)."""
+    k = wp.tid()
+    out[k] = rest[k]
+    if kind[k] == 2:
+        out[k] = rest[k] * seam_scale
 
 
 @wp.kernel
@@ -366,15 +338,6 @@ class Loop:
         wp.launch(k_loop_pull, len(self.who), [cl.x, cl.w, self.who, self.at, self.ring, self.grad, self.total, self.rest + open_share * max(0.0, self.start - self.rest)], device=cl.dev)
 
 
-@wp.kernel
-def k_seam_rest(rest: wp.array(dtype=float), kind: wp.array(dtype=int), seam_scale: float, out: wp.array(dtype=float)):
-    """Rest lengths with the seams already scaled, so a recorded graph can keep seam_scale = 1 (see Cloth._run)."""
-    k = wp.tid()
-    out[k] = rest[k]
-    if kind[k] == 2:
-        out[k] = rest[k] * seam_scale
-
-
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
                  glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False, graph=None):
@@ -387,9 +350,10 @@ class Cloth:
         cross springs are inert and step's bend_alpha is ignored unless keep_cross=True (they then keep running beside the
         quadratic constraint as before).
         graph: record the iterations of step() once and replay them (Warp graph capture) instead of launching every kernel
-        from Python. Off unless asked for; also works on the CPU (used by the tests)."""
+        from Python. On by default on a GPU (fine IKIYA coat on the 4090, 1 Jan 2027: 388 s against 490 s, same check results);
+        also works on the CPU (used by the tests)."""
         self.dev = wp.get_device(device)
-        self.graph = bool(graph)  # opt-in until tests/test_cloth_graph.py has passed on a GPU
+        self.graph = self.dev.is_cuda if graph is None else bool(graph)
         self._graphs, self._graph_key, self._seam_scale = {}, None, None
         self.log = log
         n = len(X)
@@ -526,10 +490,8 @@ class Cloth:
         wp.launch(k_near_shrink, self.n, [self.near_r, moved * 1.0001 + 1e-7], device=self.dev)
 
     def step(self, dt, iters=20, seam_scale=0.0, seam_alpha=1e-9, g=-9.81, damp=0.99, stretch_alpha=1e-8,
-             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True, contact_once=False, seam_last=False):
+             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True, seam_last=False):
         """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression.
-        contact_once: find each particle's nearest body point once a step and hold it as a plane through the iterations (the mesh search is
-        four fifths of the CPU time); the default searches again in every iteration.
         seam_last: pull the seams shut once more after bending in each iteration, so stiff leather does not hold them open."""
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
@@ -556,10 +518,6 @@ class Cloth:
                 self._seam_scale = seam_scale
             rest, sc = self.Crs, 1.0
 
-        first = [1]
-        if self.graph and (self.loops or seam_last or contact_once):
-            raise ValueError("graph=true cannot record stay tape, seam_last or contact_once")
-
         def solve():
             if nat:
                 nat.constraints()
@@ -571,6 +529,8 @@ class Cloth:
                     self.qbend.project()
             if sb is not None:
                 sb.project()
+
+        def extra():  # never recorded in a graph: the seam scale changes every step
             for loop in self.loops:
                 loop.project(self, seam_scale)
             if seam_last:
@@ -589,17 +549,6 @@ class Cloth:
 
         def body(mu_it):
             free = self.partner if pair_collide else self.noparts
-            if contact_once:
-                if first:
-                    first.clear()
-                    if getattr(self, "cp", None) is None:
-                        self.cp, self.cn = (wp.zeros(n, dtype=wp.vec3, device=self.dev) for _ in range(2))
-                    wp.launch(k_body_find, n, [self.x, self.w, self.mesh.id, free, self.cp, self.cn], device=self.dev)
-                if pair_collide:
-                    wp.launch(k_body_pair, n, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit], device=self.dev)
-                    wp.launch(k_add, n, [self.x, self.db], device=self.dev)
-                wp.launch(k_body_plane, n, [self.x, self.xp, self.cp, self.cn, thick, mu_it, self.hit], device=self.dev)
-                return
             if self.body_cache:
                 near = [self.near_p, self.near_r, self.near_f, self.near_uv, self.near_pad, self.body_solid]
                 if pair_collide:
@@ -615,20 +564,31 @@ class Cloth:
         # after self collision: patches held at their exact pattern point (patch_glue.py), then the stated layer order
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
+        contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
+        if contact is not None and self_r > 0:
+            contact.begin()
+            hooks.append(contact)
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
-        frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide)
+        ops.update({f"hook{k}": h.project for k, h in enumerate(hooks)})
+        frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide, *(id(h) for h in hooks))
         seg = []
         for it in range(iters):
             seg.append("solve")
+            if self.loops or seam_last:
+                self._run(seg, ops, frozen)
+                extra()
+                seg = []
             if self_r > 0 and it % self_every == 0:
                 self._run(seg, ops, frozen)
                 if not nat:
                     self.grid.build(self.x, self_r)
                 seg = ["self"]
-            if hooks:  # never recorded: layer_contact finds its pairs again on the host every so often
-                self._run(seg, ops, frozen)
-                for h in hooks:
-                    h.project()
+            for k, h in enumerate(hooks):
+                if getattr(h, "fixed", False):  # its pairs never change, so it can be recorded
+                    seg.append(f"hook{k}")
+                    continue
+                self._run(seg, ops, frozen)  # layer_contact and cloth_contact find their pairs again on the host every so often
+                h.project()
                 seg = []
             seg.append("last" if it == iters - 1 else "body")
         self._run(seg, ops, frozen)
@@ -699,7 +659,7 @@ class Cloth:
 
     def _signed(self, x, n):
         d = wp.zeros(n, dtype=float, device=self.dev)
-        wp.launch(k_depth, n, [x, self.mesh.id, d], device=self.dev)
+        wp.launch(k_depth, n, [x, self.mesh.id, self.body_solid, d], device=self.dev)
         return d.numpy()
 
     def depth(self, P):
@@ -756,11 +716,16 @@ def _greedy_colour(C, n):
 
 
 @wp.kernel
-def k_depth(x: wp.array(dtype=wp.vec3), mesh: wp.uint64, out: wp.array(dtype=float)):
+def k_depth(x: wp.array(dtype=wp.vec3), mesh: wp.uint64, solid: int, out: wp.array(dtype=float)):
+    """Signed distance to the body, negative inside. solid: a point that reads as inside is confirmed by casting rays, as
+    in near_body. Both tests must say inside: rays alone called 9 of 85,000 coat points that rest 4 mm OUTSIDE the body inside."""
     i = wp.tid()
     q = wp.mesh_query_point_sign_normal(mesh, x[i], 0.5)
     if q.result:
-        cp = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-        out[i] = wp.length(x[i] - cp) * q.sign
+        d = wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))
+        side = q.sign
+        if solid == 1 and side < 0.0 and d > 1.0e-4:
+            side = wp.mesh_query_point(mesh, x[i], d + 1.0e-3).sign
+        out[i] = d * side
     else:
         out[i] = 1.0

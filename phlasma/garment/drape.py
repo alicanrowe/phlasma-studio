@@ -326,6 +326,12 @@ def drape(job, out, log, **opts):
     T = {}
     t = time.time()
     G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
+    if o.get("from_state") and not o.get("built"):
+        with np.load(o["from_state"]) as z:
+            here = np.vstack([M["uv"] for M in G["meshes"]])
+            if "uv" in z.files and (z["uv"].shape != here.shape or np.abs(z["uv"] - here).max() > 1e-6):
+                pattern.adopt(G, z)
+                log("mesh_from_state", why="the mesher placed inner points differently here")
     for s in G["seam_report"]:
         if abs(s["La_mm"] - s["Lb_mm"]) > max(3.0, 0.04 * max(s["La_mm"], s["Lb_mm"])):
             log("seam_length_mismatch", "warn", **s)
@@ -474,6 +480,13 @@ def drape(job, out, log, **opts):
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
         cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
+    if o.get("contact_all"):  # opt-in: no piece may pass through another one; pairs with a stated order or cover are left to those
+        from .cloth_contact import ClothContact
+        num = {M["name"]: i for i, M in enumerate(G["meshes"])}
+        held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+        held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+        cl.contact = ClothContact(cl, tris, pid, held)
+        log("contact_all", left_to_other_rules=len(held))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
@@ -536,7 +549,7 @@ def drape(job, out, log, **opts):
     watch = o.get("watch")  # opt-in observer: start(...) once, then frame(phase, i, n, positions) every watch.every steps; never touches the sim
     if watch is not None:
         watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
-    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick", "contact_once", "seam_last") if k in o}  # cloth stiffness
+    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick", "seam_last") if k in o}  # cloth stiffness
     for i, M in enumerate(G["meshes"]):  # opt-in stay tape: spec["stay"] names edges of a piece that close into a ring and may not grow
         for e in M["piece"].spec.get("stay", ()):
             k = M["piece"].spec["edges"].index(e)
@@ -613,13 +626,14 @@ def drape(job, out, log, **opts):
     n_half = min(n_settle // 2, max(1, int(0.125 / dt)))
     every = max(1, n_half // 10)
     late = deque(maxlen=2 * n_half // every + 2)
+    more = int(o.get("settle_more_s", 0.0) / dt) if watch is not None else 0  # opt-in: hang on until the watcher sees it still
     i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
     for i in range(i_settle, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
         i_settle = i + 1
-        if (n_settle - i_settle) % every == 0 and (rule or n_settle - i_settle < 2 * n_half):
+        if (n_settle - i_settle) % every == 0 and (rule or more or n_settle - i_settle < 2 * n_half):
             late.append((i_settle, cl.positions()))
         if rule and rule.due(i + 1):
             stop = rule.update(i + 1, cl.positions(), cl.metrics())
@@ -632,11 +646,12 @@ def drape(job, out, log, **opts):
             save_ck(2, i + 1)
         if why == "settled":
             break
-    i = 0
-    while watch is not None and i < int(o.get("settle_more_s", 0.0) / dt) and not watch.still():  # opt-in: hang on until the watcher sees it still
+    while why == "cap" and i_settle < n_settle + more and not watch.still():
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
-        i += 1
-        if i % watch.every == 0:
+        i_settle += 1
+        if (n_settle - i_settle) % every == 0:
+            late.append((i_settle, cl.positions()))
+        if (i_settle - n_settle) % watch.every == 0:
             watch.frame("settle", n_settle - 1, n_settle, cl.positions())
     if dev.startswith("cuda") if isinstance(dev, str) else False:
         wp.synchronize()
@@ -1133,13 +1148,13 @@ def drape(job, out, log, **opts):
             with open(o["items_dump"], "wb") as fh:
                 pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
         if o.get("items_only"):
-            return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {}, "seams": G["seam_report"]}
+            return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {}, "seams": G["seam_report"]}
         imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"],
                             target=tgt, height=hgt, device=None if dev != "cpu" else "cpu", log=log,
                             floor=o.get("frame", "garment") == "full", ground=o.get("ground", "#000000"))
         files["views"] = [os.path.basename(p) for p in imgs]
         T["render"] = time.time() - t
-    return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
+    return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
             "steps": n_sew + n_pose + i_settle}, "seams": G["seam_report"]}
 

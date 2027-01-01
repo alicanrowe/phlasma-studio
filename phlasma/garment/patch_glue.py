@@ -36,6 +36,8 @@ class PatchGlue:
     """Hosts are the pieces named by `glue_to`; where several cover a point, the one with the highest layer is used.
     X: placed start positions; they decide which side of the host is out."""
 
+    fixed = True  # the pairs never change: Cloth.step may record project() in a graph
+
     def __init__(self, cl, meshes, X, gap=0.0045, log=print):
         v, t, b, g = [], [], [], []
         lay = lambda M: int(M["piece"].spec.get("layer", 0) or 0)
@@ -55,6 +57,8 @@ class PatchGlue:
             q = np.flatnonzero(V >= 0)
             if not len(q):
                 raise ValueError(f"{M['name']}: no part of it lies over {[H['name'] for H in hosts]} in the pattern")
+            if len(q) < 0.9 * n:
+                raise ValueError(f"{M['name']}: {100 - 100 * len(q) / n:.0f} % of it hangs over the edge of {[H['name'] for H in hosts]} in the pattern")
             log("patch_glue", piece=M["name"], held=len(q), of=n)
             v += list(V[q]); t += list(T[q]); b += list(B[q]); g += list(D[q])
         self.cl, self.n = cl, len(v)
