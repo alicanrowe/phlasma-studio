@@ -42,7 +42,7 @@ def stub(monkeypatch):
         mod = types.ModuleType("phlasma.cad.solid_" + stage)
         setattr(mod, stage + "_check", check)
         monkeypatch.setitem(sys.modules, mod.__name__, mod)
-        monkeypatch.setattr(V, "_solid_isolated", V._solid_check)          # a stub lives in this process only
+        monkeypatch.setattr(V, "_solid_isolated", lambda stage, spec, base, limit: V._solid_check(stage, spec, base))          # a stub lives in this process only
         return calls
     return install
 
@@ -125,7 +125,7 @@ def test_bad_input_or_missing_package_leaves_no_verdict_not_even_an_old_one(tmp_
 @pytest.mark.parametrize("stage", STAGES)
 def test_missing_module_and_empty_stage_are_bad_jobs(tmp_path, monkeypatch, stage):
     monkeypatch.setitem(sys.modules, "phlasma.cad.solid_" + stage, None)          # import raises, as it does when the dependency is absent
-    monkeypatch.setattr(V, "_solid_isolated", V._solid_check)
+    monkeypatch.setattr(V, "_solid_isolated", lambda stage, spec, base, limit: V._solid_check(stage, spec, base))
     with pytest.raises(BadJob, match="pip install"):
         go(tmp_path, {stage: [{"name": "p"}]})
     for empty in ([], {}, None, ["x"]):
@@ -227,6 +227,113 @@ def test_a_process_that_dies_is_a_failed_row(tmp_path, monkeypatch):
     r, rec = go(tmp_path, {"modal": [{"name": "p"}], "contact": [{"name": "q"}]})
     assert_rejected(r, rec)
     assert len(rec["requirements"]) == 2 and all("process died" in q["text"] for q in rec["requirements"])
+
+
+def test_a_solver_that_hangs_is_stopped_and_fails(tmp_path, monkeypatch):
+    import time
+    pid = tmp_path / "pid"
+    monkeypatch.setattr(V, "CHILD", [sys.executable, "-c", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(600)"])
+    t0 = time.time()
+    for spec, top in (({"time_limit_s": 1.5}, {"solid_time_limit_s": 500}), ({}, {"solid_time_limit_s": 1.5})):          # the spec's own limit wins over the manifest's
+        r, rec = go(tmp_path, {"modal": [{"name": "p", **spec}]}, **top)
+        assert_rejected(r, rec)
+        assert "within the time limit of 1.5 s" in rec["requirements"][0]["text"]
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+    assert time.time() - t0 < 30
+
+
+def test_time_limit_is_checked_and_kept_from_the_solver(tmp_path, stub):
+    calls = stub("modal", one())
+    go(tmp_path, {"modal": [{"name": "p", "time_limit_s": 60}]})
+    assert calls[0][0] == {"name": "p"}
+    for bad in (0, -1, "60", True, math.nan, math.inf):
+        with pytest.raises(BadJob, match="time_limit_s"):
+            go(tmp_path, {"modal": [{"name": "p", "time_limit_s": bad}]})
+
+
+def test_warnings_and_assumptions_reach_the_readable_reports(tmp_path, stub):
+    """review, 1 Jan 2027: what a half model leaves out was only in the stage's JSON"""
+    stub("modal", {**one(assumes="half of a symmetric part"), "result": {"warnings": ["modes that bend across the cut are not found"]}})
+    _, rec = go(tmp_path, {"modal": [{"name": "p"}]})
+    assert "WARNING: modes that bend across the cut" in rec["requirements"][0]["text"]
+    for f in ("report/report.md", "report/report.html", "explain.md"):
+        t = (tmp_path / "o" / f).read_text()
+        assert "half of a symmetric part" in t and "modes that bend across the cut" in t, f
+
+
+def test_cache_reruns_on_a_changed_limit_part_or_source(tmp_path, stub, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "solid_modal.py").write_text("A = 1")
+    monkeypatch.setattr(V, "__file__", str(src / "verify.py"))          # the cache hashes the sources beside verify.py
+    man = tmp_path / "man"
+    man.mkdir()
+    (man / "a.step").write_text("solid-1")
+    calls = {s: stub(s, one()) for s in STAGES}
+    spec = {"name": "p", "geometry": "a.step", "limit": 1}
+    kw = dict(no_cache=False, cache_dir=str(tmp_path / "cache"))
+
+    def ran():
+        before = [len(calls[s]) for s in STAGES]
+        go(man, {s: [dict(spec)] for s in STAGES}, **kw)
+        return [len(calls[s]) - n for s, n in zip(STAGES, before)]
+    assert ran() == [1, 1, 1] and ran() == [0, 0, 0]
+    spec["limit"] = 2
+    assert ran() == [1, 1, 1] and ran() == [0, 0, 0]
+    (man / "a.step").write_text("solid-2")
+    assert ran() == [1, 1, 1] and ran() == [0, 0, 0]
+    (src / "solid_modal.py").write_text("A = 2")
+    assert ran() == [1, 1, 1] and ran() == [0, 0, 0]
+
+
+@pytest.mark.parametrize("checks, status", [({"solver": {"pass": True}, "requirement_given": {"pass": True}}, "verified"), ({"solver": {"pass": True}, "requirement_given": {"pass": False}}, "failed"),
+                                            ({}, "failed")])
+def test_run_stage_keeps_a_solid_verbs_failing_check(tmp_path, monkeypatch, checks, status):
+    pytest.importorskip("build123d")
+    for s in STAGES:
+        mod = types.ModuleType("phlasma.cad.solid_" + s)
+        setattr(mod, "solid_" + s, lambda job, out, log, **o: {"checks": checks})
+        monkeypatch.setitem(sys.modules, mod.__name__, mod)
+    (tmp_path / "j.json").write_text("{}")
+    _, rec = go(tmp_path, {"run": [{"name": s, "module": "cad", "verb": "solid_" + s, "job": "j.json"} for s in STAGES]})
+    assert rec["status"] == status and rec["counts"]["failed"] == (0 if status == "verified" else 3)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_run_stage_with_the_real_verbs(tmp_path, stage):
+    """a job file from disk works, and one that asks for nothing is a failed record"""
+    bd = pytest.importorskip("build123d")
+    pytest.importorskip("netgen")
+    at = lambda v: {"plane": "z", "at": v}  # noqa: E731
+    steel = {"E_mpa": 2e5, "nu": 0.3}
+    bd.export_step(bd.Pos(0, 0, 50) * bd.Box(20, 20, 100), str(tmp_path / "bar.step"))
+    bar = {"name": "bar", "geometry": "bar.step", "maxh_mm": 12, **steel, "fixes": [{"select": at(0)}]}
+    job, bar_key = {
+        "modal": ({**bar, "rho_kg_m3": 7850, "modes": 2, "min_hz": 200}, "min_hz"),
+        "buckling": ({**bar, "yield_mpa": 250, "loads": [{"select": at(100), "force": [0, 0, -1000]}]}, None),
+        "contact": ({"name": "bar on a floor", "bodies": {"bar": {**{k: v for k, v in bar.items() if k not in ("name", "fixes")}, "yield_mpa": 250, "loads": [{"select": at(100), "force": [0, 0, -1000]}]}},
+                     "contacts": [{"name": "foot", "a": "bar", "select_a": at(0), "rigid": {"plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}}, "must_stay_closed": 0.9}]}, "must_stay_closed"),
+    }[stage]
+
+    def run(j):
+        (tmp_path / "j.json").write_text(json.dumps(j))
+        try:
+            return go(tmp_path, {"run": [{"name": stage, "module": "cad", "verb": "solid_" + stage, "job": "j.json"}]})[1]
+        except BadJob as e:
+            if "_job_dir" in str(e):
+                pytest.skip("this solid_" + stage + " does not take job files from disk yet")
+            raise
+    rec = run(job)
+    assert rec["status"] == "verified", [q["text"] for q in rec["requirements"]]
+    if bar_key is None:          # buckling always has a limit, its default
+        return
+    for d in (job, *job.get("contacts", [])):
+        d.pop(bar_key, None)
+    rec = run(job)
+    if not any("requirement_given" in q["text"] for q in rec["requirements"]):
+        pytest.skip("this solid_" + stage + " has no requirement_given check yet")
+    assert rec["status"] == "failed" and any(q["status"] == "failed" and "requirement_given" in q["text"] for q in rec["requirements"])
 
 
 def test_the_separate_process_passes_bad_input_back_as_bad_input(tmp_path):

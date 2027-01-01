@@ -19,21 +19,21 @@ There is no limit on the jaw's peak pressure. The peak sits on the edge of the j
 
 ## Result of the run on 1 Jan 2027
 
-Run with the solver commits 7f043b8 (modal), 9e5d710 (buckling) and 91ce826 (contact), before they were merged; 74 s in all. **The record is `failed`: 19 rows pass, 1
+Run with the solver commits 20d9271 (modal), 2cca991 (buckling) and 1b6807d (contact) in a trial merge; 60 s in all. **The record is `failed`: 20 rows pass, 1
 fails.** The judged values are already lowered by what they moved between the two meshes.
 
 | Row | Value | Needed | |
 |---|---|---|---|
-| Plate, lowest frequency | 758 Hz | at least 450 Hz | pass |
-| Plate, distance from 1500 Hz | 5.2 % (mode 3, 1419 Hz) | at least 10 % | **fail** |
-| Plate, change on refining | 1.9 % | at most 5 % | pass |
-| Axle, elastic buckling factor | 992 | at least 3 | pass |
-| Axle, factor allowing for yield | 303 | at least 3 | pass |
-| Axle, load at which the worst spot yields | 193 | at least 3 | pass |
+| Plate, lowest frequency | 751 Hz | at least 450 Hz | pass |
+| Plate, distance from 1500 Hz | 6.3 % (mode 3, 1405 Hz) | at least 10 % | **fail** |
+| Plate, change on refining | 1.4 % | at most 5 % | pass |
+| Axle, elastic buckling factor | 1017 | at least 3 | pass |
+| Axle, factor allowing for yield | 334 | at least 3 | pass |
+| Axle, load at which the worst spot yields | 351 | at least 3 | pass |
 | Jaw, face in contact | 88 % | at least 80 % | pass |
 
 The failing row is left as it came out; the limits were not moved to make it pass. It rests on the assumed motor mass and mounting: with the motor as a point mass
-instead of a block, mode 2 comes out at 1552 Hz, still inside the band. Weighing the motor is the first thing to do before acting on it.
+instead of a block, mode 2 comes out at 1545 Hz, still inside the band. Weighing the motor is the first thing to do before acting on it.
 
 Hand check for the axle: Euler's formula for a shaft fixed at one end, pi^2 E I / (4 L^2) with E 193 GPa, d 20 mm, L 151.6 mm, gives 163 kN, or 1027 times the load (1023 on the finer mesh
 before the mesh allowance).
