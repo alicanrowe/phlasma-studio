@@ -391,7 +391,8 @@ Then `mold_gates.py` asks whether it can be put together, held and opened. Each 
 - **Joints**: at every horizontal joint the lift and the tipping moment of everything above must be carried by the bolts found there (`joint_lift`). Any two pieces touching over 20 cm2
   need a bolt, a clamp or a written reason in `joints` (`unfastened_pair`); a reason carries no force.
 - **Bolts**: counted from holes that line up in both pieces. Each needs a straight way in, a flat washer seat, room for nut and tail, and a wrench swing or a slim socket, and no two
-  fasteners may overlap (`bolt_room`). The report gives the head side per bolt and the hardware count. `bolt_rules` sets head side, extra washers and which parts are not there yet.
+  fasteners may overlap (`bolt_room`). The report gives the head side per bolt and the hardware count. `bolt_rules` sets head side, extra washers and which parts are not there yet; `len_mm` gives a pair its own bolt length, `"nut": "pocket"` checks a bare nut in a hex pocket (fits, held over 3 mm, straight way in).
+- **Seals**: `"parts": {"^SEAL": {"role": "seal"}}` makes cord, clay or tape solids stop the pour. They are left out of every other check. An open seam without one still leaks and fails.
 - **Clearance**: side faces closer than `clearance.side_mm` (0.1 by default) fail; nominal contact does not go together.
 - **Release**: shrink grip plus the friction of the closing ring on each core piece's side faces (taper counts) against `pull_features` and the named `puller`, in `demold_order`.
 - **Shrink stress** must be under the tensile strength by more than `physics.shrink_margin` (1.25); equality fails.
