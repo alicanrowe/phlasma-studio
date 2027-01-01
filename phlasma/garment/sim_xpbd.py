@@ -152,12 +152,16 @@ def k_body(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), w: wp.array(
 
 @wp.func
 def near_body(p: wp.vec3, i: int, mesh: wp.uint64, thick: float, near_p: wp.array(dtype=wp.vec3), near_r: wp.array(dtype=float),
-              near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float):
+              near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float, solid: int):
     """The push out of the body at p, as k_body finds it, without searching the body mesh when the answer is already known.
     near_r: p cannot touch the body while it stays within near_r of near_p, the place of this particle's last search (the
     distance to a surface changes by no more than the distance moved; set_body takes the body's own motion off near_r).
     near_f, near_uv: the body point found last time. The nearest point now is no farther than that one, so the search
-    starts with that radius instead of 0.25 m. Both are bounds, not approximations: the contact found is the same."""
+    starts with that radius instead of 0.25 m. Both are bounds, not approximations: the contact found is the same.
+    solid: the body is one closed surface, so a point found more than `thick` inside is checked again by casting rays. Warp's
+    normal-based sign adds up the normals of every face within 1e-3 mean edges of the nearest distance; midway between an
+    arm and the torso that mixes two opposite surfaces, and a point well OUTSIDE reads as inside and is thrown through the
+    arm (seen on the coat: 33 mm in one iteration, 1 Jan 2027)."""
     if near_r[i] > 0.0 and wp.length(p - near_p[i]) < near_r[i]:
         return wp.vec4(0.0)
     far = 0.25
@@ -173,27 +177,30 @@ def near_body(p: wp.vec3, i: int, mesh: wp.uint64, thick: float, near_p: wp.arra
     near_uv[i] = wp.vec2(q.u, q.v)
     d = p - wp.mesh_eval_position(mesh, q.face, q.u, q.v)
     dist = wp.length(d)
-    near_r[i] = wp.where(q.sign > 0.0, (dist - thick) * 0.999 - 1.0e-6, 0.0)
-    pen = thick - dist * q.sign
+    side = q.sign
+    if solid == 1 and side < 0.0 and dist > thick:
+        side = wp.mesh_query_point(mesh, p, dist + pad).sign
+    near_r[i] = wp.where(side > 0.0, (dist - thick) * 0.999 - 1.0e-6, 0.0)
+    pen = thick - dist * side
     if pen <= 0.0:
         return wp.vec4(0.0)
     n = wp.mesh_eval_face_normal(mesh, q.face)
     if dist > 1.0e-9:
-        n = d / dist * q.sign
+        n = d / dist * side
     return wp.vec4(n[0], n[1], n[2], pen)
 
 
 @wp.kernel
 def k_body_pair_near(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), partner: wp.array(dtype=int), mesh: wp.uint64, thick: float,
                      db: wp.array(dtype=wp.vec3), hit: wp.array(dtype=int), near_p: wp.array(dtype=wp.vec3), near_r: wp.array(dtype=float),
-                     near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float, start: int):
+                     near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float, solid: int, start: int):
     """k_body_pair with near_body"""
     i = wp.tid() + start
     j = partner[i]
     db[i] = wp.vec3(0.0)
     if j < 0 or w[i] == 0.0:
         return
-    c = near_body(0.5 * (x[i] + x[j]), i, mesh, thick, near_p, near_r, near_f, near_uv, pad)
+    c = near_body(0.5 * (x[i] + x[j]), i, mesh, thick, near_p, near_r, near_f, near_uv, pad, solid)
     if c[3] > 0.0:
         db[i] = wp.vec3(c[0], c[1], c[2]) * c[3]
         hit[i] = 1
@@ -202,12 +209,12 @@ def k_body_pair_near(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), partn
 @wp.kernel
 def k_body_near(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), mesh: wp.uint64, thick: float, mu: float,
                 hit: wp.array(dtype=int), partner: wp.array(dtype=int), near_p: wp.array(dtype=wp.vec3), near_r: wp.array(dtype=float),
-                near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float, start: int):
+                near_f: wp.array(dtype=int), near_uv: wp.array(dtype=wp.vec2), pad: float, solid: int, start: int):
     """k_body with near_body"""
     i = wp.tid() + start
     if w[i] == 0.0 or partner[i] >= 0:
         return
-    c = near_body(x[i], i, mesh, thick, near_p, near_r, near_f, near_uv, pad)
+    c = near_body(x[i], i, mesh, thick, near_p, near_r, near_f, near_uv, pad, solid)
     if c[3] > 0.0:
         n = wp.vec3(c[0], c[1], c[2])
         p = x[i] + n * c[3]
@@ -357,6 +364,7 @@ class Cloth:
         Ft = np.asarray(body_F).reshape(-1, 3)
         edge = np.mean([np.linalg.norm(body_V[Ft[:, k]] - body_V[Ft[:, k - 1]], axis=1).mean() for k in range(3)])
         self.near_pad = max(1e-4, 4e-3 * float(edge))  # Warp's search treats faces within 1e-3 mean edges as equally near
+        self.body_solid = int(_one_closed_surface(Ft))
         self.grid = wp.HashGrid(64, 64, 64, device=self.dev)
         self.rest_s, self.tris, self.uv_np = rest_s, tris, uv
         # one constraint list (stretch 0, bend 1, seam 2), greedy-coloured so each colour runs in parallel as true
@@ -467,7 +475,7 @@ class Cloth:
         def body(mu_it):
             free = self.partner if pair_collide else self.noparts
             if self.body_cache:
-                near = [self.near_p, self.near_r, self.near_f, self.near_uv, self.near_pad]
+                near = [self.near_p, self.near_r, self.near_f, self.near_uv, self.near_pad, self.body_solid]
                 if pair_collide:
                     self._split(k_body_pair_near, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit] + near)
                     wp.launch(k_add, n, [self.x, self.db], device=self.dev)
@@ -563,6 +571,19 @@ class Cloth:
         out["penetrating_pct"] = float((dd < -0.0005).mean() * 100)
         out["penetration_max_mm"] = float(max(0.0, -dd.min()) * 1000)
         return out
+
+
+def _one_closed_surface(F):
+    """Every edge shared by exactly two faces and all of it connected (no props or garments added to the body)."""
+    import scipy.sparse as sp
+    import scipy.sparse.csgraph  # noqa: F401
+    E = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    if not len(E) or (np.unique(E, axis=0, return_counts=True)[1] != 2).any():
+        return False
+    used = np.unique(F)
+    n = int(F.max()) + 1
+    lab = sp.csgraph.connected_components(sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)), directed=False)[1]
+    return len(np.unique(lab[used])) == 1
 
 
 def _greedy_colour(C, n):
