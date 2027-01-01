@@ -26,6 +26,7 @@ CELL = 0.4          # mm: raster used to rule out most places for a note at once
 SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
 # pitch of ISO coarse threads, mm (ISO 261)
 COARSE = {3: 0.5, 4: 0.7, 5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 20: 2.5, 24: 3.0}
+TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
 WIDTH = dict(zip((chr(i) for i in range(32, 127)), (int(x) for x in (
     "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 "
     "833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 "
@@ -601,9 +602,11 @@ def _minor(name):
 
 
 def _drill(name):
-    """the tap drill of a coarse metric thread, D - P, as "drill \u00d85"; a trapezoidal thread is bored to the same"""
+    """the tap drill of a metric thread, as "drill \u00d85"; a trapezoidal thread is bored to the same"""
     m = re.match(r"(?:M|Tr)(\d+)(?: \u00d7 ([\d.]+))?$", name)
     p = (float(m[2]) if m[2] else COARSE.get(int(m[1]))) if m else None
+    if p and name[0] == "M" and p == COARSE.get(int(m[1])) and int(m[1]) in TAP_DRILL:
+        return f"drill \u00d8{TAP_DRILL[int(m[1])]:g}"          # the size a drill is sold in, as the notes say it
     return f"{'drill' if name[0] == 'M' else 'bore'} \u00d8{size(int(m[1]) - p)}" if p else ""
 
 

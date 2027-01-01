@@ -23,12 +23,12 @@ import os
 
 from ..core.jobs import BadJob
 from . import deliver as DL, generator_contract as GC
+from .sheet import TAP_DRILL
 
 # ISO 261 coarse threads: (name, d mm, pitch mm, tensile stress area mm2, ISO 898-1 / Shigley Table 8-1)
 ISO_COARSE = [("M6", 6.0, 1.0, 20.1), ("M8", 8.0, 1.25, 36.6), ("M10", 10.0, 1.5, 58.0), ("M12", 12.0, 1.75, 84.3)]
 K_TORQUE = 0.2            # Shigley 10th ed. Table 8-15, "non-plated, black finish": K = 0.30; "zinc-plated" 0.20; "lubricated" 0.18; 0.2 is the commonly used mean value (eq. 8-27)
 SP_88 = 600.0             # MPa proof strength, ISO 898-1 class 8.8
-TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
 # plate thicknesses sold in millimetres, mm. 2 to 6, 8, 10, 15, 20, 25, 30: McMaster-Carr, metric 6061 sheets and bars; 12, 16, 40: 1st Choice Metals, 6082-T6 plate (both read 1 Jan 2027)
 PLATE = [2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 16.0, 20.0, 25.0, 30.0, 40.0]
 ROOM = 1.1                # what a size that is free to change is given over what it needs: a choice made here, not a limit. A design that only just passes still passes

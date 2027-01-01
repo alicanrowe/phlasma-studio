@@ -414,7 +414,7 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
         # base plate: weights of both carriages and the payload plus the process force on the longer span, same beam formula
         bn = "base plate sag under carriages, payload and process force"
         assert bn in fm and fm[bn]["value"] > 0
-        W = (s["masses_kg"]["xcar"] + s["masses_kg"]["ycar"] + 2.0) * 9.81 + 20.0
+        W = (sum(s["masses_kg"][k] for k in ("xcar", "ycar", "hardware_x", "hardware_y")) + 2.0) * 9.81 + 20.0          # with the brackets, motors and screws that ride on the plates
         ex = fm[bn]["expr"].split("*")[0]
         assert float(ex) == pytest.approx(W, rel=1e-3)
 
@@ -598,7 +598,8 @@ def test_stage_picks_guide_blocks_by_static_rating(tmp_path):
     for ax in ("x", "y"):
         blk = s["rail_blocks"][ax]
         row = fm[f"{ax} guide block static utilisation ({blk})"]
-        W = (s["masses_kg"]["xcar"] + (s["masses_kg"]["ycar"] if ax == "y" else 0.0) + 2.0) * 9.81 + 20.0
+        M = s["masses_kg"]
+        W = (M["xcar"] + M["hardware_x"] + (M["ycar"] + M["hardware_y"] if ax == "y" else 0.0) + 2.0) * 9.81 + 20.0
         assert row["value"] == pytest.approx(W / 4 * 2.0 / (V.RAIL_BLOCKS[blk]["C0_kN"] * 1000.0), rel=1e-3)
         assert row["pass"]
     # HIWIN catalogue G99TE24-2410 values for MGN12H
