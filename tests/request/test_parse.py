@@ -283,3 +283,8 @@ def test_dev_set_verdicts():
     got = {d["id"]: parse(d["text"])["refused"] is None for d in dev}
     assert not any(got[d["id"]] for d in dev if d["expect"] == "refuse")
     assert sum(got[d["id"]] for d in dev if d["expect"] == "part") >= 14
+
+
+@pytest.mark.parametrize("text, hole", [("Standoff tapped M5, 20 mm long, 10 mm OD", "tapped"), ("M6 spacer, tapped, 12 mm OD 10 mm long aluminium", "tapped"), ("M3 standoff, 20 mm long, 8 mm OD, threaded", "tapped"), ("M6 spacer 12 mm OD 10 mm long aluminium", "clearance")])
+def test_threaded_or_clear(text, hole):
+    assert spec(text)["interfaces"][0]["hole"] == hole
