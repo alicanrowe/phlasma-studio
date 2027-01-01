@@ -2,10 +2,9 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { num, plural, regroup, withUnit } from './format.js';
+import { num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './format.js';
 import { partName } from './plain.js';
 import { Dims } from './view3d/dims.js';
-import { RAMP_CSS } from './view3d/studio.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
 const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts', drape: 'Drape', pattern: 'Pattern' };
@@ -22,14 +21,15 @@ export class Stage {
     this.tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'What to look at' });
     this.ctl = h('div', { class: 'ctl' });
     this.say = h('div', { class: 'caption' });
-    this.back = h('button', { type: 'button', class: 'quiet', hidden: true, onclick: () => (this.v.home ? this.v.home() : this.v.orbit.reset()), text: 'Reset the view' });
+    this.back = h('button', { type: 'button', class: 'quiet', hidden: true, onclick: () => this.v.home(), text: 'Reset the view' });
+    this.cut = h('button', { type: 'button', class: 'switch', hidden: true, role: 'switch', 'aria-checked': 'false', onclick: () => this.slice() });
     this.old = h('button', { type: 'button', class: 'quiet', hidden: true, 'aria-pressed': 'false', onclick: () => this.toggleOld() });
     this.msg = h('div', { class: 'stage-msg', hidden: true });
-    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.old, this.back)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
+    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.back, this.old, this.cut)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
-      this.dims = new Dims(this.over, { onPick: (d, el) => onPick(d.raw || d, el) }); this.dims.floor = 22;
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.orbit.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
+      this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.main);
@@ -37,7 +37,7 @@ export class Stage {
   }
 
   blank() { this.labels = []; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
-  clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost?.(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
+  clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
   /** the words at the top left of a view: one heading, at most one line, the rest folded away */
   caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line)); }
@@ -53,14 +53,15 @@ export class Stage {
     if (view.pattern?.pieces?.length) list.push({ id: 'pattern', label: 'Pattern' });
     this.list = list;
     const first = view.parts?.length ? 'part' : of('drape').length ? 'drape' : list[0]?.id;
-    await this.pick(same && list.some((t) => t.id === this.tab) ? this.tab : first, null, !!same);
+    if (!same || this.sliced === undefined) this.sliced = !!view.section?.on;
+    await this.pick(same && list.some((t) => t.id === this.tab) ? this.tab : first, view.failure?.chart || null, !!same);
   }
 
   renderTabs() {
     this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => { const wait = t.sims?.every((s) => s.state === 'running'); return h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label, class: wait ? 'waiting' : null, title: wait ? 'Still being worked out' : null }); }) : []));
   }
   /** the choice between several of the same kind */
-  picker(t) { return t.sims?.length > 1 ? h('div', { class: 'picker', role: 'group', 'aria-label': t.label }, t.sims.map((s) => h('button', { type: 'button', 'aria-pressed': String(s.id === this.item), onclick: () => this.pick(t.id, s.id), text: s.title.split(/[:,]/)[0] }))) : null; }
+  picker(t) { return t.sims?.length > 1 ? h('div', { class: 'picker', role: 'group', 'aria-label': t.label }, t.sims.map((s) => h('button', { type: 'button', 'aria-pressed': String(s.id === this.item), onclick: () => this.pick(t.id, s.id), text: s.short || s.title.split(/[:,]/)[0] }))) : null; }
   /** a simulation landed after the verdict */
   arrived(sim) {
     this.view.sims = (this.view.sims || []).map((s) => (s.id === sim.id ? sim : s));
@@ -72,7 +73,8 @@ export class Stage {
     const t = this.list.find((x) => x.id === id), view = this.view;
     if (!t || this.sketching) return;
     const was = this.tab, sim = t.sims?.find((s) => s.id === (item || this.item)) || t.sims?.[0];
-    this.pause(); this.message(); this.tab = this.mode = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true;
+    this.pause(); this.message(); this.tab = this.mode = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true; this.cut.hidden = true;
+    if (id === 'pattern' && this.gl) return this.cloth(view);
     if (id === 'chart' || id === 'pattern') {
       this.fig = sim || 'pattern'; this.canvas.style.visibility = 'hidden'; this.dims?.hide(true); this.back.hidden = true; this.figure.hidden = false; this.ctl.replaceChildren(...[this.picker(t)].filter(Boolean)); this.drawFigure(); this.onFrame?.(); return;
     }
@@ -86,30 +88,31 @@ export class Stage {
     if (id === 'drape') return this.drape(sim);
     const solid = was === 'part' || was === 'motion';
     if (!solid || !keep || this.shown !== view.id) {
-      await this.v.showParts(view.parts, view.joints, this.url);
-      if (this.view !== view || this.tab !== id) return;
-      this.v.clearGhost?.(); this.shown = view.id;
+      const ok = await this.v.showParts(this.solid(view), view.joints, this.url);
+      if (ok === false || this.view !== view || this.tab !== id) return;
+      this.shown = view.id;
     }
     this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
     if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
     if (!(keep && solid) || !this.v.orbit.moved) this.frame(keep || (solid && was !== id));
     this.v.draw();
+    this.cut.hidden = !view.section; if (view.section) { this.cut.textContent = view.section.label; this.cut.setAttribute('aria-checked', String(!!this.sliced)); }
     if (!motion) {
       if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
-      this.old.hidden = !(this.v.preview && this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
+      this.old.hidden = !(this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
     }
   }
 
   // ---- sizes on the part
-  /** in the units the person used, with held sizes marked; sizes only the solver can settle are left off a part that isn't solved */
+  /** held sizes marked; sizes only the solver can settle are left off a part that isn't solved */
   local(view, dims, settled = true) {
-    const by = new Map((this.inputs || view?.inputs || []).map((i) => [i.key, i])), cm = [...by.values()].some((i) => i.show_unit === 'cm');
-    return (dims || []).filter((d) => settled || d.input || (d.pin && (this.held.has(d.pin) || this.pins[d.pin]))).map((d) => {
-      const k = d.unit === 'mm' && (by.get(d.input)?.show_unit === 'cm' || (cm && view?.module === 'garment' && !d.pin)) ? 10 : 1;
-      return { ...d, raw: d, value: d.value / k, unit: k === 10 ? 'cm' : d.unit, label: d.pin && (this.pins[d.pin] || (this.held.has(d.pin) && this.pins[d.pin] !== null)) ? `${d.label}, held` : d.label };
-    });
+    const held = (d) => !!d.pin && !!(this.pins[d.pin] || (this.held.has(d.pin) && this.pins[d.pin] !== null));
+    return (dims || []).filter((d) => settled || d.input || held(d)).map((d) => ({ ...d, held: held(d) }));
   }
+  /** the parts as they are drawn: with the front half cut away when that is asked for */
+  solid(view) { return this.sliced && view.section ? view.parts.map((p) => (p.section_glb ? { ...p, glb: p.section_glb, context: false } : p)) : view.parts; }
+  async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) this.v.draw(); }
   setDims(view, prev) {
     const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
     this.dims.set(list, before); this.dims.light(this.lit || new Set());
@@ -117,23 +120,26 @@ export class Stage {
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   frame(glide) {
+    if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
+    if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(210, w * 0.2);
     const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : (this.view || this.cmp)?.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
-    this.v.fit(pts, view, false);
+    const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how);
+    if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: 60, t: say + 24 }; this.v.fit(pts, view, false, how); if (o.dist > d) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
       const s = this.dims.spill(this.v), p = this.v.pad, up = (x) => (x > 0 ? x + 6 : 0);
       if (Math.max(s.l, s.r, s.t, s.b) <= 0) break;
-      this.v.pad = { l: p.l + up(s.l), r: p.r + up(s.r), t: p.t + up(s.t), b: p.b + up(s.b) }; this.v.fit(pts, view, false);
+      this.v.pad = { l: p.l + up(s.l), r: p.r + up(s.r), t: p.t + up(s.t), b: p.b + up(s.b) }; this.v.fit(pts, view, false, how);
     }
     if (glide) { const to = o.home; Object.assign(o, was); o.set(to, true); }
   }
   /** where a place on the part sits on the page, or null while it can't be seen */
   spot(at) {
     if (!this.gl || !at || this.canvas.style.visibility === 'hidden' || !this.v.size || !['part', 'motion'].includes(this.mode) || this.cmp || this.v.spread) return null;
-    const p = this.v.project(at), x = p.x ?? p[0], y = p.y ?? p[1], r = this.canvas.getBoundingClientRect(); if ((p[2] ?? 0) > 1 || x < 0 || y < 0 || x > r.width || y > r.height) return null;
+    const p = this.v.project(at), { x, y } = p, r = this.canvas.getBoundingClientRect(); if (!p.visible || x < 0 || y < 0 || x > r.width || y > r.height) return null;
     return [r.left + x, r.top + y];
   }
 
@@ -143,12 +149,13 @@ export class Stage {
     const rows = view.joints.filter((j) => !j.ratio_of).map((j) => {
       const u = j.kind === 'revolute' ? '°' : 'mm', say = (v) => withUnit(Math.round((jaws ? jaws + v : v) * 10) / 10 || 0, u), out = h('output', { text: say(j.value) }), name = jaws ? 'Gap in the jaws' : partName(j.name);
       const r = h('input', { type: 'range', min: j.min, max: j.max, step: (j.max - j.min) / 400, value: j.value, 'aria-label': name });
-      const set = (v) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min || 1)}%`); out.textContent = say(Number(v)); this.v.setJoint(j.id, Number(v)); };
+      const set = (v, told) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min || 1)}%`); out.textContent = say(Number(v)); if (!told) this.v.setJoint(j.id, Number(v)); };
       r.addEventListener('input', () => { this.pause(); set(Number(r.value)); }); set(j.value);
       return { j, set, el: h('div', { class: 'slide' }, h('span', { text: name }), r, out) };
     });
-    for (const q of rows) q.phase = Math.acos(1 - 2 * Math.min(1, Math.max(0, (q.j.value - q.j.min) / (q.j.max - q.j.min || 1)))); // start from where it stands, and come back to it
-    const go = this.player((t) => { const a = Math.min(Math.PI * 2, t * 1.25); rows.forEach((q, n) => q.set(q.j.min + ((1 - Math.cos(a * (n + 1) + q.phase)) / 2) * (q.j.max - q.j.min))); return a < Math.PI * 2; });
+    // one pass there and back, one slide after another, from where each of them stands
+    const go = h('button', { type: 'button', class: 'play', text: 'Play' }), by = new Map(rows.map((q) => [q.j.id, q])), rest = () => { go.textContent = 'Play'; };
+    go.onclick = () => { if (this.v.playing) return this.pause(); go.textContent = 'Pause'; this.stopPlay = rest; this.v.play(null, { passes: 1, onvalue: (id, v) => by.get(id)?.set(v, true), onend: () => { this.stopPlay = null; rest(); } }); };
     this.ctl.replaceChildren(go, h('div', { class: 'slides' }, rows.slice(0, 3).map((r) => r.el)));
     if (!calm.matches) go.click();
   }
@@ -161,16 +168,15 @@ export class Stage {
     b.onclick = () => { if (this.playing) return this.pause(); b.textContent = label[1]; last = performance.now(); this.playing = requestAnimationFrame(tick); this.stopPlay = () => { b.textContent = label[0]; }; };
     return b;
   }
-  pause() { if (this.playing) cancelAnimationFrame(this.playing); this.playing = 0; this.stopPlay?.(); this.stopPlay = null; }
+  pause() { this.v?.pause(); if (this.playing) cancelAnimationFrame(this.playing); this.playing = 0; this.stopPlay?.(); this.stopPlay = null; }
 
   // ---- stress
   async stress(sim, t) {
-    const view = this.view, part = view.parts.find((p) => p.id === sim.part), ok = await this.v.showStress(sim, this.url, part?.pose);
+    const view = this.view, part = view.parts.find((p) => p.id === sim.part), ok = await this.v.showStress(sim, this.url, part?.pose, { parts: view.parts });
     if (ok === false || this.view !== view || this.item !== sim.id || this.tab !== 'stress') return;
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
     this.shown = null; this.dims.set([]); this.dims.hide(true);
-    const P = part?.pose, at = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2] + P[r + 3]) : p), dir = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2]) : p);
-    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { ...l, el }; });
+    this.labels = this.v.loads.slice(0, 8).map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { load: l, el }; });
     this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
 
     const Y = sim.yield_mpa, pct = Y ? (100 * sim.max_mpa) / Y : null, bend = sim.max_disp_mm ? (this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : ', drawn at true size') : '';
@@ -179,35 +185,50 @@ export class Stage {
       `${withUnit(sim.max_mpa, 'MPa')} at the most${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sim.max_disp_mm ? ` It moves ${sim.max_disp_mm < 0.01 ? 'less than 0.01\u2009mm' : withUnit(sim.max_disp_mm, 'mm')}${bend}.` : ''}`,
       off != null || sharp || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Against the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: sim.note }) : null) : null);
 
-    const ends = h('div', { class: 'ramp-ends' }), dot = h('i', { class: 'ramp-at' }), ramp = h('div', { class: 'ramp', style: { '--ramp': RAMP_CSS } }, dot), sw = h('div', { class: 'picker', role: 'group', 'aria-label': 'Colour scale' });
-    const scale = (k) => { const top = k === 'yield' ? Y : sim.max_mpa; this.v.stressScale?.(k); dot.style.left = `${Math.min(100, (100 * sim.max_mpa) / top)}%`; dot.hidden = k !== 'yield' || sim.max_mpa > top; ends.replaceChildren(h('span', { text: '0' }), h('span', { text: k === 'yield' ? `${withUnit(Y, 'MPa')}, bends for good` : `${withUnit(sim.max_mpa, 'MPa')}, this part’s highest` })); for (const b of sw.children) b.setAttribute('aria-pressed', String(b.dataset.k === k)); };
-    if (Y && this.v.stressScale) sw.append(h('button', { type: 'button', data: { k: 'yield' }, onclick: () => scale('yield'), text: 'Colour up to where it bends' }), h('button', { type: 'button', data: { k: 'part' }, onclick: () => scale('part'), text: 'Up to this part’s highest' }));
-    scale(Y && this.v.stressScale ? 'yield' : 'part');
+    // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
+    const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('div', { class: 'picker', role: 'group', 'aria-label': 'Colour scale' });
+    const scale = (k) => {
+      this.v.stressScale(k); const y = this.v.yieldAt, top = this.v.scaleTop, mark = (x, text, cls = '') => h('span', { class: cls, style: { left: `${x * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
+      bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), k === 'yield' && y ? mark(y, `${withUnit(Y, 'MPa')}, stays bent`, 'mid') : mark(1, `${withUnit(top, 'MPa')}, the most here`, 'end'));
+      for (const b of sw.children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
+    };
+    if (Y) sw.append(h('button', { type: 'button', data: { k: 'yield' }, onclick: () => scale('yield'), text: 'Up to where it bends' }), h('button', { type: 'button', data: { k: 'part' }, onclick: () => scale('part'), text: 'Up to the most here' }));
+    scale(Y ? 'yield' : 'part');
     const set = (k) => this.v.load(k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
-    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, ramp, ends), sw.childNodes.length ? sw : null, go].filter(Boolean));
+    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, bar, ends), sw.childNodes.length ? sw : null, go].filter(Boolean));
     this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
   /** the stress under the pointer */
   probe(e) {
-    if (!this.read || this.mode !== 'stress' || !this.v.stressAt || e.buttons) { if (this.read) this.read.hidden = true; return; }
-    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = v == null; if (v != null) { this.read.textContent = withUnit(v, 'MPa'); this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
+    if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = withUnit(v.mpa, 'MPa'); this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
   }
 
   placeTags() {
-    const taken = [];
+    const taken = [], { w: W, h: H } = this.v, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     for (const l of this.labels || []) {
-      if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x ?? p[0]), ys = q.map((p) => p.y ?? p[1]); l.el.style.transform = `translate(${(Math.min(...xs) + Math.max(...xs) - l.el.offsetWidth) / 2}px,${Math.min(this.v.h - 30, Math.max(...ys) + 10)}px)`; continue; } // a version's name stands under it
-      const p = this.v.project(l.at); let x = p[0], y = p[1], d = [0, -1];
-      if (l.vec) { const n = Math.hypot(...l.vec) || 1, q = this.v.project(l.at.map((a, i) => a + (l.vec[i] / n) * this.v.size * 0.2)), m = Math.hypot(q[0] - x, q[1] - y) || 1; d = [(q[0] - x) / m, (q[1] - y) / m]; }
-      const w = l.el.offsetWidth, hh = l.el.offsetHeight, ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI, sgn = l.vec ? -1 : 1;
-      const far = (l.vec ? 48 : 12) + Math.abs(d[0]) * (w / 2) + Math.abs(d[1]) * (hh / 2);
-      let bx = x + sgn * d[0] * far - w / 2, by = y + sgn * d[1] * far - hh / 2;
-      bx = Math.min(this.v.w - w - 8, Math.max(8, bx)); by = Math.min(this.v.h - hh - 10, Math.max(8, by));
-      for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 6 && by + hh > t[1] - 6); k++) by += hh + 6;
-      taken.push([bx, by, bx + w, by + hh]); l.el.style.transform = `translate(${bx}px,${by}px)`;
-      if (!l.pin) { l.pin = h('span', { class: `pin ${l.kind}` }); this.tags.append(l.pin); }
-      l.pin.style.transform = `translate(${x}px,${y}px) rotate(${ang}deg)`;
+      const el = l.el, w = el.offsetWidth, hh = el.offsetHeight; let bx, by;
+      if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
+      if (l.under) { const p = this.v.project(l.under); put(el, p.x - w / 2, p.y - 2); continue; } // the name of a flat piece
+      const { x, y, side } = l.load, P = this.v.screenBox(), held = l.load.kind === 'fixed' && x > P[0] && x < P[2] && y > P[1] && y < P[3]; l.wire ||= held ? this.tags.appendChild(h('i', { class: 'wire' })) : null;
+      const away = { left: [-w - 10, -hh / 2], right: [10, -hh / 2], top: [-w / 2, -hh - 8], bottom: [-w / 2, 8] }; [bx, by] = [x + away[side][0], y + away[side][1]];
+      if (held) { const right = P[2] + w + 24 < W; bx = right ? P[2] + 16 : P[0] - w - 16; by = y - hh / 2; } // beside the metal, not on it
+      if (bx < 8 || bx + w > W - 8) { const o = away[side === 'left' ? 'right' : 'left']; if (side === 'left' || side === 'right') { bx = x + o[0]; by = y - hh - 10; } }
+      bx = Math.min(W - w - 8, Math.max(8, bx)); by = Math.min(H - hh - 8, Math.max(8, by));
+      for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 4 && by + hh > t[1] - 4); k++) by += hh + 4;
+      taken.push([bx, by, bx + w, by + hh]); put(el, bx, by);
+      if (l.wire) { l.wire.hidden = !held; l.wire.style.width = `${Math.max(0, (bx > x ? bx - 2 : bx + w + 2) - x) || Math.max(0, x - bx - w - 2)}px`; put(l.wire, bx > x ? x : bx + w + 2, y); }
     }
+  }
+
+  /** the flat pieces as they will be cut, in the real material */
+  async cloth(view) {
+    this.shown = null; this.canvas.style.visibility = ''; this.dims.set([]); this.dims.hide(true); this.v.pad = { l: 40, r: 40, t: 34, b: 30 };
+    const m = (view.sims || []).find((q) => q.kind === 'drape')?.material || view.parts.find((p) => p.material?.double_sided)?.material, out = await this.v.showPattern(view.pattern, { material: m, url: this.url });
+    if (this.view !== view || this.tab !== 'pattern') return;
+    const of = view.inputs.find((i) => i.show_unit) || {}, n = (x) => num(x / scaleOf({ unit: 'mm', show_unit: of.show_unit })); this.caption('', `${plural(out.length, 'piece')} to cut, all at the same scale.`);
+    this.labels = out.map((o) => { const el = h('div', { class: 'tag piece' }, h('b', { text: o.name }), ` ${n(o.size[0])} × ${withUnit(o.size[1] / scaleOf({ unit: 'mm', show_unit: of.show_unit }), of.show_unit || 'mm')}`); this.tags.append(el); return { under: o.at, el }; });
+    this.pieces = out; this.frame(false); this.v.draw(); this.onFrame?.();
   }
 
   // ---- cloth
@@ -238,7 +259,7 @@ export class Stage {
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;
     if (this.fig === 'pattern' && !this.view?.pattern?.pieces) return;
-    if (this.fig === 'pattern') { const cm = this.view.inputs?.some((i) => i.show_unit === 'cm'); this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, cm)); return; }
+    if (this.fig === 'pattern') { this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, this.view.inputs?.some((i) => i.show_unit === 'cm'))); return; }
     const one = this.el.classList.contains('lead'), note = this.fig.note;
     this.figure.replaceChildren(h('div', { class: 'fig-head' }, h('h2', { class: one ? 'fig-title quiet-title' : 'fig-title', text: this.fig.title }), note ? h('p', { class: 'fig-note', text: note }) : ''));
     const top = this.figure.firstChild.offsetHeight; this.figure.append(chart(this.fig, Math.min(W - 2 * parseFloat(getComputedStyle(this.figure).paddingLeft), 1200), Math.max(200, Math.min(H - top - 44, 640))));
@@ -250,27 +271,27 @@ export class Stage {
     if (!this.gl || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
-    this.sketching = true; const joints = p.joints || base.joints, ok = this.v.preview ? await this.v.preview(parts, { ghost: true, joints, url: this.url }) : await this.v.showParts(parts, joints, this.url);
+    this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
     this.shown = null; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 20)) this.frame(true); this.v.draw();
   }
   /** back to the solved part */
-  async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost?.(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
+  async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
 
   async toggleOld() {
     const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;
-    if (on) await this.over_(prev, view); else { await this.v.showParts(view.parts, view.joints, this.url); this.v.clearGhost?.(); }
+    if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
     if (this.view !== view) return; this.setDims(view, prev); this.old.textContent = on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
-  async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview ? this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }) : this.v.showParts(fullPaths(b), b.joints, url); }
+  async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 
   /** two versions, one over the other or next to each other at the same scale */
   async compare(a, b, how) {
     if (!this.gl) return; this.pause(); this.blank(); this.message(); this.cmp = b; this.mode = 'compare'; this.tab = null; this.shown = null; this.sketching = false; this.old.hidden = true; this.canvas.style.visibility = ''; this.tabs.replaceChildren();
-    this.v.clearGhost?.(); this.dims.set([]); this.dims.hide(true);
+    this.cut.hidden = true; this.v.clearGhost(); this.dims.set([]); this.dims.hide(true);
     const names = this.cmpNames || ['before', 'now'];
-    if (how === 'over') { await this.over_(a, b); this.caption('', this.v.preview ? `Solid: ${names[1]}. Outline: ${names[0]}.` : ''); } else {
+    if (how === 'over') { await this.over_(a, b); this.caption('', `Solid: ${names[1].toLowerCase()}. Outline: ${names[0].toLowerCase()}.`); } else {
       const A = fullPaths(a), B = fullPaths(b), box = (l) => l.reduce((o, p) => { for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) { const x = p.pose[4 * k] * p.bbox[i][0] + p.pose[4 * k + 1] * p.bbox[i][1] + p.pose[4 * k + 2] * p.bbox[i][2] + p.pose[4 * k + 3]; o[0][k] = Math.min(o[0][k], x); o[1][k] = Math.max(o[1][k], x); } return o; }, [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]]);
       const v0 = viewFor(b.verb, { x: 1, y: 1, z: 1 }), rx = -Math.sin(v0.az), ry = Math.cos(v0.az), ax = Math.abs(rx) > Math.abs(ry) ? 0 : 1, sg = (ax ? ry : rx) > 0 ? 1 : -1, ba = box(A), bb = box(B), gap = 0.18 * Math.max(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k])); // apart along whichever way runs across the screen
       const by = sg > 0 ? ba[1][ax] - bb[0][ax] + gap : ba[0][ax] - bb[1][ax] - gap, move = (p, d) => { const q = [...p.pose]; q[4 * ax + 3] += d; return q; };

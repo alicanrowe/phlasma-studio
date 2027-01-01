@@ -19,7 +19,7 @@ const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 export const api = {
   app: () => ask('/api/app'),
   catalog: () => ask('/api/catalog'),
-  parse: (text) => ask('/api/parse', { text }),
+  parse: (text, base) => ask('/api/parse', base ? { text, base } : { text }),
   runs: () => ask('/api/runs'),
   info: (id) => ask(run(id)),
   view: (id) => ask(`${run(id)}/view`),

@@ -5,7 +5,7 @@ const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times',
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
 export const THIN = '\u2060\u2009\u2060';
 /** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
-export const regroup = (t) => String(t ?? '').replace(/\b(\d{4,})(?=(?: to [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
+export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
 
 export function num(v) {
   if (v == null || v === '') return '';
@@ -25,10 +25,10 @@ export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
 export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
-/** lengths a person gave in centimetres are shown in centimetres; the job keeps millimetres */
-export const scaleOf = (i) => (i?.show_unit === 'cm' && i.unit === 'mm' ? 10 : 1);
-export const shownUnit = (i) => (scaleOf(i) === 10 ? 'cm' : i?.unit);
-export const shown = (i, v) => (typeof v === 'number' ? Number((v / scaleOf(i)).toPrecision(10)) : v);
+/** lengths a person gave in centimetres or inches are shown that way; the job keeps millimetres */
+export const scaleOf = (i) => (i?.unit === 'mm' ? { cm: 10, in: 25.4 }[i.show_unit] || 1 : 1);
+export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
+export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 25.4 ? Number((v / 25.4).toFixed(2)) : Number((v / scaleOf(i)).toPrecision(10)));
 
 export function seconds(t) {
   const n = Math.round(t);

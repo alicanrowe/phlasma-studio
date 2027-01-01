@@ -1,8 +1,7 @@
 // The files for a part, the versions of a part, and the wall of everything made so far.
 import { api } from './api.js';
 import { h, mark } from './dom.js';
-import { bytes, nice, num, plural, regroup, when } from './format.js';
-import { fileWords } from './plain.js';
+import { bytes, num, plural, regroup, when } from './format.js';
 import { picture } from './thumbs.js';
 
 export class Files {
@@ -13,17 +12,12 @@ export class Files {
     document.body.append(d);
   }
   open(view) {
-    const all = view.files.map((f) => ({ f, w: fileWords(f, view) })), groups = new Map();
-    const put = (k, x) => groups.set(k, [...(groups.get(k) || []), x]);
-    for (const x of all) put(x.f.group === 'proof' ? '\uffffThe proof' : x.w.who || (view.parts?.length === 1 ? nice(view.parts[0].name) : 'The whole thing'), x);
-    const order = [...groups].sort(([a], [b]) => (a[0] === '\uffff') - (b[0] === '\uffff'));
-    const row = ({ f, w }) => h('li', {}, h('a', { href: `${api.file(view.id, f.path)}?download`, download: w.who && f.name.startsWith('profile') ? `${w.who.toLowerCase().replace(/\W+/g, '-')}-cut.${w.ext.toLowerCase()}` : f.name },
-      h('span', { class: 'f-name', text: w.what }), h('span', { class: 'f-use', text: w.use }), h('span', { class: 'f-size', text: `${w.ext}, ${bytes(f.size)}` })));
-    const sort = (l) => [...l].sort((a, b) => (b.w.cut ? 1 : 0) - (a.w.cut ? 1 : 0));
+    const groups = new Map(), last = (f) => f.group === 'proof'; for (const f of [...view.files.filter((f) => !last(f)), ...view.files.filter(last)]) groups.set(f.part, [...(groups.get(f.part) || []), f]); // the server has them in the order to show
+    const row = (f) => h('li', {}, h('a', { href: `${api.file(view.id, f.path)}?download`, download: f.save_as || f.name }, h('span', { class: 'f-name', text: f.label }), h('span', { class: 'f-use', text: f.about }), h('span', { class: 'f-size', text: bytes(f.size) })));
     this.body.replaceChildren(...[
       h('a', { class: 'solid wide', href: api.zip(view.id), download: '', autofocus: true }, 'Save everything', h('span', { text: `${plural(view.files.length, 'file')} in one zip` })),
       view.status === 'failed' ? h('p', { class: 'warn' }, mark('fail'), 'This version fails a check. Look at these files, but don’t make the part from them.') : null,
-      ...order.map(([k, l]) => h('section', {}, h('h2', { text: k.replace('\uffff', '') }), h('ul', { class: 'files' }, sort(l).map(row)))),
+      ...[...groups].map(([k, l]) => h('section', {}, h('h2', { text: k }), h('ul', { class: 'files' }, l.map(row)))),
       h('p', { class: 'dim-text last' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')].filter(Boolean));
     this.d.showModal(); this.body.scrollTop = 0;
   }
@@ -34,29 +28,20 @@ export const SHAPE = { verified: 'pass', failed: 'fail', refused: 'fail', error:
 
 /** runs that came from one another count as versions of one part */
 export function family(runs) {
-  const by = new Map(runs.map((r) => [r.id, r])), root = (r) => { if (r.root) return r.root; let n = 0; while (r.parent && by.has(r.parent) && n++ < 200) r = by.get(r.parent); return r.id; };
-  const out = new Map(); for (const r of runs) { const k = root(r); out.set(k, [...(out.get(k) || []), r]); }
+  const out = new Map(); for (const r of runs) out.set(r.root, [...(out.get(r.root) || []), r]);
   for (const l of out.values()) l.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
   return out;
 }
 export const familyOf = (runs, id) => [...family(runs).values()].find((l) => l.some((r) => r.id === id)) || [];
-
-/** what sets one version apart: what changed, or for the first one, that it was first */
-export function versionName(r, l) {
-  if (r.label && r.parent) return r.label;
-  if (r === l[0]) return 'As first asked';
-  const up = l.find((x) => x.id === r.parent) || l[l.indexOf(r) - 1], N = (t) => String(t || '').match(/\d[\d,.]*\d|\d/g) || [], a = N(up?.request), b = N(r.request), words = String(r.request || '').split(/\d[\d,.]*\d|\d/);
-  const k = a.length === b.length ? b.findIndex((x, i) => x !== a[i]) : -1;
-  return k < 0 ? 'Changed' : `${nice((words[k] || '').replace(/^.*?,\s*/, '').replace(/\b(an?|and|that|the|with)\b/g, '').replace(/\s+/g, ' ').trim()) || 'Changed'} ${a[k]} → ${b[k]}${(/^\s?[a-zA-Z/°]+/.exec(words[k + 1] || '') || [''])[0]}`;
-}
+export const versionName = (r) => regroup(r.label);
 
 /** the list of versions, opened from the line that says which one this is */
 export class Versions {
   constructor({ onOpen, onCompare }) { this.onOpen = onOpen; this.onCompare = onCompare; this.el = h('div', { class: 'vers', popover: 'auto', id: 'versions', role: 'dialog', 'aria-label': 'Versions of this part' }); document.body.append(this.el); }
   open(from, l, now) {
     this.el.replaceChildren(h('ol', {}, [...l].reverse().map((r) => h('li', { class: r.id === now ? 'now' : null },
-      h('button', { type: 'button', class: 'vers-go', 'aria-current': r.id === now ? 'true' : null, onclick: () => { this.el.hidePopover(); this.onOpen(r.id); } }, mark(SHAPE[r.status] || 'dash'), h('span', { text: versionName(r, l) }), h('span', { class: 'vers-at', text: r.id === now ? 'on screen' : when(r.created).time })),
-      r.id !== now && ['verified', 'failed', 'done'].includes(r.status) ? h('button', { type: 'button', class: 'link', onclick: () => { this.el.hidePopover(); this.onCompare(r.id); }, 'aria-label': `Compare with: ${versionName(r, l)}`, text: 'Compare' }) : h('span')))));
+      h('button', { type: 'button', class: 'vers-go', 'aria-current': r.id === now ? 'true' : null, onclick: () => { this.el.hidePopover(); this.onOpen(r.id); } }, mark(SHAPE[r.status] || 'dash'), h('span', { text: versionName(r) }), h('span', { class: 'vers-at', text: r.id === now ? 'on screen' : when(r.created).time })),
+      r.id !== now && ['verified', 'failed', 'done'].includes(r.status) ? h('button', { type: 'button', class: 'link', onclick: () => { this.el.hidePopover(); this.onCompare(r.id); }, 'aria-label': `Compare with: ${versionName(r)}`, text: 'Compare' }) : h('span')))));
     this.el.showPopover({ source: from }); const r = from.getBoundingClientRect();
     Object.assign(this.el.style, { left: `${Math.max(12, Math.min(innerWidth - this.el.offsetWidth - 12, r.left))}px`, top: `${Math.min(innerHeight - this.el.offsetHeight - 12, r.bottom + 8)}px` });
   }
@@ -84,7 +69,7 @@ export class Wall {
     const pic = h('span', { class: 'pic', data: { run: show?.id || '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'No such part exists' : WORD[top.status] })); if (show) this.see.observe(pic);
     const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: regroup(top.request || top.title) }),
       h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), WORD[top.status] || top.status, h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
-    if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: `${num(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', { text: versionName(r, l) })))))); li.append(d); }
+    if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: `${num(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', { text: versionName(r) })))))); li.append(d); }
     return li;
   }
 }

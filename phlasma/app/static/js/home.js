@@ -44,8 +44,8 @@ export class Home {
   }
   async use(text, now) { this.ta.value = text; this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   cant(text, p) {
-    const names = this.cat || [], n = names.length;
-    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: (p.refused || '').replace(/\s*I can make:.*$/, '').replace(/'/g, '’') || 'I can’t make that yet.' }), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
+    const names = p.can || [], n = names.length;
+    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
   }
   open() { this.size(); this.ta.focus({ preventScroll: true }); }
 
