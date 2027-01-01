@@ -638,6 +638,11 @@ class Skin:
         P, N = self._ct(p, uv)
         return P + p.grid.linear(p.D, uv) + N * self._thick(p, uv)[:, None], N
 
+    def under(self, piece_index, uv):
+        """the same for the inner face, out of the leather on that side: what shows of a lapel cut in one with its front"""
+        P, N = self.surf(piece_index, uv)
+        return P - N * self._thick(self.parts[piece_index], np.atleast_2d(np.asarray(uv, float)))[:, None], -N
+
     def edge_uv(self, piece_index, line=None, inset=0.003, step=None):
         """Polyline `inset` m inside pattern edge `line` (its direction kept, corners kept; None: the whole outline, closed).
         It stops `inset` short of neighbouring free edges, so rows meet in the corners, but runs right up to a sewn one."""

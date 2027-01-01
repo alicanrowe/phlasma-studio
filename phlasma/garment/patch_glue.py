@@ -36,6 +36,8 @@ class PatchGlue:
     """Hosts are the pieces named by `glue_to`; where several cover a point, the one with the highest layer is used.
     X: placed start positions; they decide which side of the host is out."""
 
+    fixed = False  # the pairs never change, so Cloth.step could record project() in a graph; off until a job with exact patches has matched an unrecorded run on a GPU
+
     def __init__(self, cl, meshes, X, gap=0.0045, log=print):
         v, t, b, g = [], [], [], []
         lay = lambda M: int(M["piece"].spec.get("layer", 0) or 0)

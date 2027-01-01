@@ -215,3 +215,11 @@ def test_details_hung_too_high_lose_marks_worn_or_flat(ref):
     a, b = S.score(ref, worn(ref)), S.score(ref, up)
     assert b["parts"]["zip_main_lower"]["height"] == pytest.approx(30, abs=3)
     assert b["groups"]["zips"] < a["groups"]["zips"] - 0.5 and b["groups"]["d_panel"] < 6
+
+
+def test_a_squeezed_chest_panel_is_marked_down(ref):
+    P = np.array(ref["parts"]["d_panel"]["pts"])
+    x0 = P[:, 0].min()
+    thin = mapped(worn(ref), lambda x, y: (x0 + (x - x0) * 0.8, y), keys=("d_panel",))
+    a, b = S.score(ref, worn(ref)), S.score(ref, thin)
+    assert b["groups"]["d_panel"] < S.PASS_GROUP <= a["groups"]["d_panel"]

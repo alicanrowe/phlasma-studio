@@ -203,6 +203,76 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
     return np.array(out, int).reshape(-1, 2)
 
 
+def _in_poly(P, Q):
+    """Which points (n, 2) lie inside the closed polygon Q (m, 2): even-odd rule."""
+    a, b = Q, np.roll(Q, -1, 0)
+    up = (a[:, 1] > P[:, 1:2]) != (b[:, 1] > P[:, 1:2])
+    x = a[:, 0] + (P[:, 1:2] - a[:, 1]) * (b[:, 0] - a[:, 0]) / np.where(b[:, 1] == a[:, 1], 1.0, b[:, 1] - a[:, 1])
+    return (up & (P[:, :1] < x)).sum(1) % 2 == 1
+
+
+def skip_seams(names, skip, a, b):
+    """Which seams (piece numbers a[i], b[i]) bend_seam_flat_skip leaves out. An entry is the start of a piece name (every seam of that piece:
+    a collar on its stand is no flat seam) or two of them (the seams between those pieces: a sleeve meets the body at an angle, but its own
+    long seams are flat)."""
+    out = np.zeros(len(a), bool)
+    for q in skip or ():
+        u, v = (q, "") if isinstance(q, str) else q
+        A, B = (np.array([n.startswith(w) for n in names]) for w in (u, v))
+        out |= (A[a] & B[b]) | (A[b] & B[a])
+    return out
+
+
+def _stack(hinges, uv, X):
+    """arguments of SeamBending for several sets of hinges at once: a garment has one SeamBending"""
+    H, G, turn, flat = (np.concatenate(z) for z in zip(*hinges))
+    return H, uv, X, G, turn, flat
+
+
+def left_alone(job, names):
+    """(piece, piece) pairs that cloth_contact.py treats on their own, in two sets. ordered: pairs with a stated order, kept closer than the
+    full gap. skipped: pairs it leaves alone, which are covered pairs (a collar swinging down changes sides on purpose) and, when the job names
+    its contact_pairs = [[piece name, piece name], ...], every pair that is not on that list, ordered or not (safe beside hold_order, whose
+    layers start closer than the contact gap)."""
+    num = {n: i for i, n in enumerate(names)}
+    ordered = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+    skipped = {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+    want = job.get("contact_pairs")
+    if want:
+        bad = sorted({n for q in want for n in q} - set(num))
+        if bad:
+            raise ValueError(f"contact_pairs: no piece named {bad}")
+        on = {(num[a], num[b]) for a, b in want} | {(num[b], num[a]) for a, b in want}
+        skipped |= {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
+    return ordered, skipped
+
+
+def faced(Gv, meshes, pid, uv):
+    """spec faced = {"G": N*m, "poly": [[x, y], ...] pattern mm}: a part of a piece that is two layers, such as a faced lapel cut in one with
+    its front, bends with its own flexural rigidity G (only with sim bend_G). Gv per vertex, changed in place."""
+    for i, M in enumerate(meshes):
+        fa = M["piece"].spec.get("faced")
+        if fa:
+            own = np.nonzero(pid == i)[0]
+            inside = _in_poly(uv[own] * 1000.0, np.asarray(fa["poly"], float))
+            if not inside.any():
+                raise ValueError(f"{M['name']}: the faced area holds no mesh point")
+            Gv[own[inside]] = float(fa["G"])
+
+
+def tie_pairs(G, ties, log=print):
+    """job["point_ties"] = [{"a": piece name, "b": piece name, "pts": [[xa, ya, xb, yb], ...] in pattern mm}]: fastenings that are not
+    edge seams (a closed zip, snaps). Each point pair is snapped to the nearest mesh vertex of its piece. (k, 2) vertex ids."""
+    from scipy.spatial import cKDTree
+    M = {m["name"]: m for m in G["meshes"]}
+    out = []
+    for t in ties or []:
+        a, b, P = M[t["a"]], M[t["b"]], np.asarray(t["pts"], float).reshape(-1, 4) / 1000.0
+        out.append(np.unique(np.c_[a["offset"] + cKDTree(a["uv"]).query(P[:, :2])[1], b["offset"] + cKDTree(b["uv"]).query(P[:, 2:])[1]], axis=0))
+        log("point_ties", a=t["a"], b=t["b"], pairs=len(out[-1]))
+    return np.vstack(out).astype(int) if out else np.zeros((0, 2), int)
+
+
 def _part_texture(gm, key):
     """(uv, png path) for a textured CAD part, so the render shows its real grain/etch; None when untextured"""
     import tempfile
@@ -326,15 +396,28 @@ def drape(job, out, log, **opts):
     T = {}
     t = time.time()
     G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
+    if o.get("from_state") and not o.get("built"):
+        with np.load(o["from_state"]) as z:
+            here = np.vstack([M["uv"] for M in G["meshes"]])
+            if "uv" in z.files and (z["uv"].shape != here.shape or np.abs(z["uv"] - here).max() > 1e-6):
+                pattern.adopt(G, z)
+                log("mesh_from_state", why="the mesher placed inner points differently here")
     for s in G["seam_report"]:
         if abs(s["La_mm"] - s["Lb_mm"]) > max(3.0, 0.04 * max(s["La_mm"], s["Lb_mm"])):
             log("seam_length_mismatch", "warn", **s)
     T["mesh"] = time.time() - t
     t = time.time()
     mq.STANCE_DEG = float(o.get("stance_deg", job.get("stance_deg", 0.0)) or 0.0)
+    if job.get("pose_arms"):  # the body's arms are put where the start shapes have their sleeves, before anything else, and stay there
+        if not o.get("body") or o.get("pose_body") or o.get("arm_pose"):
+            raise ValueError("pose_arms needs a mesh `body`, and replaces pose_body and arm_pose")
+        from .arm_pose import posed_file
+        o["body"] = posed_file(o["body"], job["pose_arms"], out)
     if o.get("body"):  # a mesh body (npz, e.g. the CC0 MakeHuman body) instead of the parametric mannequin; pose_from = its own arm angle
         o["pose_from"] = mq.use_body(o["body"])
         log("body", path=o["body"], arm_angle=round(o["pose_from"], 1))
+        if job.get("pose_arms"):  # no sweep, whatever pose_to and pose_s say
+            o["pose_to"], o["pose_s"] = o["pose_from"], 0.0
     else:
         mq.use_body(None)
     mq.set_arm_pose(o.get("arm_pose"), o["pose_to"])  # "down": arms hang at the sides (mesh bodies)
@@ -428,6 +511,15 @@ def drape(job, out, log, **opts):
     tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
     pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
     glue = glue_pairs(G, X, pid, log)
+    glue_kw = {}
+    tp = tie_pairs(G, job.get("point_ties"), log)
+    started = np.array([bool(M["piece"].spec.get("start") and not M["piece"].spec.get("glue_at")) for M in G["meshes"]])[pid]
+    if len(tp) or (len(glue) and started.any()):  # ties, and glue between pieces with a start shape, hold their starting
+        # distance; other glue keeps the one-layer gap (pulling a vertex to 4.5 mm from one 7 mm off beside it stretches both)
+        glue = np.vstack([glue, tp]).astype(int)
+        gap0 = np.linalg.norm(X[glue[:, 0]] - X[glue[:, 1]], axis=1)
+        gap0[:len(glue) - len(tp)][~started[glue[:len(glue) - len(tp)]].all(1)] = 0.0045
+        glue_kw = dict(glue_gap=gap0)
     if o.get("from_state"):  # re-render a finished drape (new colourway/lighting) without re-simulating
         X = np.load(o["from_state"])["X"]
     stiff = np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid])
@@ -447,15 +539,19 @@ def drape(job, out, log, **opts):
         if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
             lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
             Gv[lp] = float(o["bend_G_lapel"])
+        faced(Gv, G["meshes"], pid, uv)
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
+    elif any(M["piece"].spec.get("faced") for M in G["meshes"]):
+        log("faced_ignored", level="warn", why="a faced area needs bend_G: without it the cloth has no real bending")
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
-               density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, graph=o.get("graph"), **bend_kw)
+               density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, graph=o.get("graph"), **glue_kw, **bend_kw)
     if any(M["piece"].spec.get("glue_exact") for M in G["meshes"]):
         from .patch_glue import PatchGlue
         cl.patch = PatchGlue(cl, G["meshes"], X if not o.get("from_state") else np.vstack(Xs), log=log)
         glue = np.vstack([glue, cl.patch.pairs]).astype(int)  # the renderer lays every glued piece flat on its host
+    hinges = []  # (stencils, stiffness, turn in degrees, rests flat) of every seam and fold that carries bending
     if o.get("bend_seam") and o.get("bend_G"):
         # Stiff junction between a stand collar (a piece with stiff > 1) and the neckline: quadratic bending across the seam
         # with a REST ANGLE taken from the placed pattern (ASSUMED), turned by bend_seam_dtheta degrees. Plain seam ties are
@@ -465,8 +561,17 @@ def drape(job, out, log, **opts):
         H6 = seam_hinges(tris, pid, G["pairs"], flange, X)
         Gs = float(o.get("bend_seam_G") or o.get("bend_G_collar") or o["bend_G"])
         if len(H6):
-            cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
+            hinges.append((H6, np.full(len(H6), Gs * CLOTH_Q_SCALE), np.full(len(H6), float(o.get("bend_seam_dtheta", 0.0))), np.zeros(len(H6), bool)))
+            cl.sbend = SeamBending(cl, H6, uv, X, *hinges[0][1:3])
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
+    crease = np.array([float(G["meshes"][i]["piece"].spec.get("crease_deg") or np.inf) for i in pid])
+    if o.get("bend_G") and np.isfinite(crease).any():  # spec crease_deg: folds sharper than this in the start shape stay folded at rest
+        from .fabric_calib import CLOTH_Q_SCALE, SeamBending, crease_hinges
+        Hc = crease_hinges(cl, tris, X, crease)
+        if len(Hc):
+            hinges.append((Hc, Gv[Hc[:, :4]].min(1) * CLOTH_Q_SCALE, np.zeros(len(Hc)), np.zeros(len(Hc), bool)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))
+        log("crease", hinges=int(len(Hc)))
     if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
         from .layer_order import LayerOrder
         cl.order = LayerOrder(cl, G["meshes"], job["order"], X, both=bool(o.get("order_both")))
@@ -474,15 +579,28 @@ def drape(job, out, log, **opts):
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
         cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
+    if job.get("hold_order"):  # every sheet stays on the side of the others it starts on (pieces with a start shape)
+        from .start_order import StartOrder
+        cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
+        log("hold_order", pairs=cl.order.n)
+    if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
+        from .cloth_contact import ClothContact
+        ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
+        held = ordered - skipped  # kept a little closer than their own rule keeps them
+        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
+        log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
         H6 = [seam_hinges(tris, pid, G["pairs"], np.arange(len(G["meshes"])) == i) for i in range(len(G["meshes"]))]
         H6 = np.vstack([h[pid[h[:, 4]] > i] for i, h in enumerate(H6) if len(h)])  # each seam once
+        H6 = H6[~skip_seams([M["name"] for M in G["meshes"]], o.get("bend_seam_flat_skip"), pid[H6[:, 0]], pid[H6[:, 4]])]
         if len(H6):
-            cl.sbend = SeamBending(cl, H6, uv, X, float(o["bend_seam_flat"]) * CLOTH_Q_SCALE)
-            cl.sbend.phi0.assign(np.full(len(H6), np.pi, np.float32))
+            held = {tuple(sorted(e)) for h in hinges for e in np.vstack([h[0][:, [0, 1]], h[0][:, [4, 5]]]).tolist()}  # the collar seam above keeps its own angle
+            H6 = H6[[tuple(sorted(e)) not in held for e in H6[:, :2].tolist()]]
+            hinges.append((H6, np.full(len(H6), float(o["bend_seam_flat"]) * CLOTH_Q_SCALE), np.zeros(len(H6)), np.ones(len(H6), bool)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))  # with the collar seam and the kept folds, which it used to replace
         log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
@@ -533,6 +651,7 @@ def drape(job, out, log, **opts):
         n_sew = n_pose = n_settle = 0
         cl.set_body(_posed(o["pose_to"]))
     step = 0
+    self_r = float(o.get("self_r", 0.004))  # cloth-cloth reach [m]; layers that start closer than this are pushed apart
     watch = o.get("watch")  # opt-in observer: start(...) once, then frame(phase, i, n, positions) every watch.every steps; never touches the sim
     if watch is not None:
         watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
@@ -589,7 +708,7 @@ def drape(job, out, log, **opts):
         if grow and i % 8 == 0 and i <= 0.7 * n_sew:
             cl.set_body(grow(0.05 + 0.95 * min(1.0, i / (0.6 * n_sew))))
         cl.step(dt, o["iters"], seam_scale=f, g=-9.81 * min(1.0, max(0.0, (i - gf * n_sew) / ((1 - gf) * n_sew))), damp=0.95,
-                self_r=0.0 if i < n_sew // 3 else 0.004, **mk)
+                self_r=0.0 if i < n_sew // 3 else self_r, **mk)
         step += 1
         if i % 60 == 0:
             log("sew", step=i, of=n_sew)
@@ -597,11 +716,18 @@ def drape(job, out, log, **opts):
             watch.frame("sew", i, n_sew, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(0, i + 1)
+    # bend_release ("pose" or "settle", with bend_G): from that phase on the cross springs are dropped and bending is the flexural rigidity alone. They are
+    # close to rigid struts, which keeps flat pieces from folding through each other while they are sewn but makes an edge stretch where leather would bend.
+    release = o.get("bend_release")
+    if release not in (None, "pose", "settle"):
+        raise ValueError(f"bend_release is pose or settle, not {release!r}")
+    if release == "pose" or (release and ph0 == 2):
+        cl.keep_cross = False
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
         if arms_up or not warm:
             cl.set_body(_posed(a))
-        cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
+        cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, self_r=self_r, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
         if watch is not None and i % watch.every == 0:
@@ -617,8 +743,10 @@ def drape(job, out, log, **opts):
     i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
+    if release:
+        cl.keep_cross = False
     for i in range(i_settle, n_settle):  # 3. settle
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle = i + 1
         if (n_settle - i_settle) % every == 0 and (rule or more or n_settle - i_settle < 2 * n_half):
             late.append((i_settle, cl.positions()))

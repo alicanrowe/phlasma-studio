@@ -100,6 +100,8 @@ class LayerOrder:
     both: also keep each vertex of the higher piece above the lower one (job sim key `order_both`). Off by default: on a fine coat
     run it bent the zips of the covered front up to 27 mm out of line, against 3 to 7 mm in the runs without it (1 Jan 2027)."""
 
+    fixed = True  # the pairs never change: Cloth.step may record project() in a graph
+
     def __init__(self, cl, meshes, orders, X, gap=0.002, both=False):
         ix = {M["name"]: M for M in meshes}
         root = cl.root.numpy()

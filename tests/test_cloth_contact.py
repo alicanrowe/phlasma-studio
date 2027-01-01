@@ -1,0 +1,104 @@
+"""cloth_contact: a piece pushed at another one stays on the side it came from; without it the same push goes through."""
+import numpy as np
+import pytest
+
+wp = pytest.importorskip("warp")
+trimesh = pytest.importorskip("trimesh")
+from phlasma.garment import sim_xpbd as sx  # noqa: E402
+from phlasma.garment.cloth_contact import ClothContact  # noqa: E402
+
+
+def _sheet(n, h, z, turn=0.0):
+    uv = np.array([(i * h, j * h) for j in range(n + 1) for i in range(n + 1)], float) - n * h / 2
+    c, s = np.cos(turn), np.sin(turn)
+    T = np.array([t for j in range(n) for i in range(n) for a in [j * (n + 1) + i] for t in ((a, a + 1, a + n + 2), (a, a + n + 2, a + n + 1))])
+    return uv, np.c_[uv @ np.array([[c, s], [-s, c]]), np.full(len(uv), z)], T
+
+
+def _fall(contact, steps=150, z=0.03):
+    """A small sheet falls on a wide one held at its rim, turned so that no vertex meets a vertex."""
+    ua, A, Ta = _sheet(20, 0.012, 0.0)
+    ub, B, Tb = _sheet(8, 0.012, z, turn=0.4)
+    m = len(A)
+    far = trimesh.creation.icosphere(subdivisions=1, radius=0.01)
+    cl = sx.Cloth(np.vstack([A, B]), np.vstack([ua, ub]), np.vstack([Ta, Tb + m]), np.repeat([0, 1], [m, len(B)]), np.zeros((0, 2), int),
+                  np.asarray(far.vertices) + [0, 0, 5.0], np.asarray(far.faces), device="cpu", log=lambda *a, **k: None)
+    cl.pin(np.flatnonzero(np.abs(A[:, :2]).max(1) > 0.119))
+    if contact:
+        cl.contact = ClothContact(cl, np.vstack([Ta, Tb + m]), np.repeat([0, 1], [m, len(B)]))
+    for _ in range(steps):
+        cl.step(1 / 480, 8, self_r=1e-5)  # vertex spacing off, so only the new contact can stop it
+    return cl, m
+
+
+@pytest.mark.parametrize("z", [0.03, -0.03])
+def test_stays_on_its_side(z):
+    if z < 0:  # from below: the wide sheet sags onto a small one, so turn gravity's job round by starting the small sheet under it, moving up
+        cl, m = _fall(True, 1, z)
+        cl.v.assign(np.r_[np.zeros((m, 3)), np.tile([0, 0, 2.5], (cl.n - m, 1))].astype(np.float32))
+        for _ in range(12):
+            cl.step(1 / 480, 8, self_r=1e-5)
+        X = cl.positions()
+        assert cl.contact.searches > 1
+        assert X[m:, 2].max() > -0.02  # it did reach the sheet
+        assert (_height(X, m) < 0).all()
+        return
+    X = _fall(True)[0].positions()
+    m = 441
+    assert (_height(X, m) > 0.0015).all()  # held near the 3 mm gap
+    free = _fall(False)[0].positions()
+    assert (_height(free, m) < 0).any()  # the same fall without contact goes through
+
+
+def _height(X, m):
+    """Height of the small sheet's vertices over the wide one (its vertices sit on a 12 mm grid)."""
+    from scipy.interpolate import LinearNDInterpolator
+    h = X[m:, 2] - LinearNDInterpolator(X[:m, :2], X[:m, 2])(X[m:, :2])
+    return h[~np.isnan(h)]
+
+
+def test_skipped_pairs_are_left_alone():
+    cl, m = _fall(True, 1, 0.005)
+    assert cl.contact.n > 0
+    off = ClothContact(cl, cl.contact.T, cl.contact.pid, skip=[(0, 1)])
+    off.begin()
+    assert off.n == 0
+
+
+def test_a_vertex_already_through_is_brought_back():
+    cl, m = _fall(True, 1, 0.005)
+    x = cl.x.numpy().copy()
+    i = m + 40  # the middle of the small sheet
+    x[i, 2] = x[:m, 2].min() - 0.002
+    cl.x.assign(x), cl.xp.assign(x), cl.v.zero_()
+    cl.contact = ClothContact(cl, cl.contact.T, cl.contact.pid)
+    for _ in range(20):
+        cl.step(1 / 480, 8, self_r=1e-5)
+    assert (_height(cl.positions(), m) > 0).all()
+
+
+def test_recorded_steps_do_not_change_contact():
+    if tuple(int(v) for v in wp.__version__.split(".")[:2]) < (1, 20):
+        pytest.skip("CPU graph replay as used here was checked on Warp 1.20 only")
+    X = {}
+    for g in (True, False):
+        cl, m = _fall(True, 1)
+        cl.graph, cl.native = g, False
+        for _ in range(70):
+            cl.step(1 / 480, 8, self_r=0.004)
+        X[g] = cl.positions()
+        assert any(v is not None for v in cl._graphs.values()) == g  # really replayed
+        assert cl.contact.n > 0
+    np.testing.assert_allclose(X[True], X[False], atol=2e-6, rtol=0)
+
+
+def test_contact_pairs_leave_every_other_pair_alone():
+    from phlasma.garment.drape import left_alone
+    names = ["a", "b", "c"]
+    assert left_alone({}, names) == (set(), set())
+    others = {(0, 2), (2, 0), (1, 2), (2, 1)}
+    assert left_alone({"contact_pairs": [["a", "b"]]}, names) == (set(), others)
+    assert left_alone({"contact_pairs": [["a", "b"]], "order": [["b", "c"]]}, names) == ({(1, 2), (2, 1)}, others)  # ordered, not listed: skipped
+    assert left_alone({"order": [["a", "b"]], "cover": [{"over": ["c"], "under": ["a"]}]}, names) == ({(0, 1), (1, 0)}, {(2, 0)})
+    with pytest.raises(ValueError, match="no piece named"):
+        left_alone({"contact_pairs": [["a", "x"]]}, names)
