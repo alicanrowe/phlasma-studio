@@ -119,7 +119,7 @@ def vest(m):
         dx, dy = A[0] - corner[0], pitch[1] - A[1]
         hollow = corner + 0.5 * dx * dy / (dx + dy)  # half way from the square corner to the chord, on the 45 degree line
         t = np.array([-dx, dy]) / np.hypot(dx, dy)
-        low = chain(bez(A, A - [dx * 0.30, 0], hollow - t * 0.28 * np.hypot(dx, dy), hollow), bez(hollow, hollow + t * 0.30 * np.hypot(dx, dy) * 0.8, pitch - [0, dy * 0.45], pitch))
+        low = chain(bez(A, A - [dx * 0.30, 0], hollow - t * 0.19 * np.hypot(dx, dy), hollow), bez(hollow, hollow + t * 0.30 * np.hypot(dx, dy) * 0.8, pitch - [0, dy * 0.45], pitch))
         n = np.array([u[1], -u[0]])  # square to the shoulder seam, pointing down
         return chain(low, bez(pitch, pitch + [0, (S[1] - pitch[1]) * 0.5], S + n * (S[1] - pitch[1]) * 0.35, S))
     inset = 0.15 * L
