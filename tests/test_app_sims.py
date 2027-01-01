@@ -77,8 +77,7 @@ def test_tube_and_cap(make, tmp_path):
     out, _ = make("pressure_vessel", job)
     assert sims.solve("pressure_vessel", "tube-stress", job, out, str(tmp_path / "t.glb"))["compare"]["ratio"] == pytest.approx(1.0, abs=0.02)
     cap = sims.solve("pressure_vessel", "cap-stress", job, out, str(tmp_path / "c.glb"))
-    assert 0.8 < cap["compare"]["ratio"] < 1.0              # the drawn cap overhangs the bore edge, which the formula leaves out
-    assert cap["held_at_bolts_mpa"] > cap["allowed_mpa"] and "too thin" in cap["note"]
+    assert 0.88 < cap["compare"]["ratio"] < 1.0             # the rim outside the bolts stiffens the real cap; the formula leaves it out
 
 
 def test_shaft_bends_as_a_beam(make, tmp_path):

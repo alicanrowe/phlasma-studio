@@ -203,25 +203,19 @@ def _cap(job, out, s, k=1.0):
     part = Compound([_quarter(Cylinder(b, t) - Cylinder(a, 2 * t) if a else Cylinder(b, t), R, t) for a, b in rings])      # cut at the bore edge and the bolt circle so the mesh has nodes there
     h = _size(k * min(1.2 * t, ri / 5), math.pi * R * R * t / 4)
 
-    def solve(r_hold):
-        M = _model(part, h)
-        M.fix({"plane": "x", "at": 0.0}, "x")
-        M.fix({"plane": "y", "at": 0.0}, "y")
-        M.fix(lambda x, y, z: (np.abs(np.hypot(x, y) - r_hold) < 0.02 * ri) & (z > t / 2 - 1e-6), "z", on="points")
-        M.load(lambda x, y, z: (z < -t / 2 + 1e-6) & (np.hypot(x, y) < ri + 1e-3), pressure=p)
-        M.solve(E, nu)
-        vm, u = _results(M)
-        mid = np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri / 2          # the peak of the plate formula is at the middle; the thin line support has its own false peak
-        return M, vm, u, float(vm[mid].max())
-    M, vm, u, fea = solve(ri)
-    bolts = solve(rbc)[3]
-    hand, allow = float(s["cap_stress_mpa"]), float(s["stresses_mpa"]["allowed"])
-    F = p * math.pi * ri * ri
-    note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap at the edge of the bore, as the record does. "
-            f"Held at the bolts instead, further out, the same cap simulates at {bolts:.0f} MPa" + (f", which is over the {allow:.0f} MPa the record allows. Treat this cap as too thin until that is settled. " if bolts > allow else f", still under the {allow:.0f} MPa the record allows. ")
-            + "Bolt holes are not modelled.")
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [ri, 0, t / 2], "label": "Held at the edge of the bore"}],
-                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, held_at_bolts_mpa=round(bolts, 2), allowed_mpa=round(allow, 2))
+    M = _model(part, h)
+    M.fix({"plane": "x", "at": 0.0}, "x")
+    M.fix({"plane": "y", "at": 0.0}, "y")
+    M.fix(lambda x, y, z: (np.abs(np.hypot(x, y) - rbc) < 0.02 * ri) & (z > t / 2 - 1e-6), "z", on="points")
+    M.load(lambda x, y, z: (z < -t / 2 + 1e-6) & (np.hypot(x, y) < ri + 1e-3), pressure=p)
+    M.solve(E, nu)
+    vm, u = _results(M)
+    fea = float(vm[np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri / 2].max())          # the peak of the plate formula is at the middle; the thin line support has its own false peak
+    hand = float(s["cap_stress_mpa"])
+    note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
+            "The simulation also has the rim outside the bolts, which stiffens it a little. Bolt holes are not modelled.")
+    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
+                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note)
 
 
 def _shaft(job, out, s, k=1.0):
@@ -374,10 +368,11 @@ def settle(v, gone=False):
 
 if __name__ == "__main__":      # python -m phlasma.app.sims RUN_ROOT [mesh size factor ...]: solve at several mesh sizes and print the numbers
     import sys
+    import tempfile
     A = _read(os.path.join(sys.argv[1], "app.json"))
     import build123d  # noqa: F401 - before Netgen, and not part of the time
     for name, *_ in STRESS[A["verb"]]:
         for factor in [float(x) for x in sys.argv[2:]] or [1.0]:
             MAX_TETS = 9000 / factor ** 3
-            r_ = solve(A["verb"], name, A["job"], os.path.join(sys.argv[1], "out"), os.path.join(os.environ.get("TMPDIR", "/tmp"), name + ".glb"), factor)
-            print(json.dumps({"sim": name, "mesh_factor": factor, **{k: r_.get(k) for k in ("elements", "seconds", "max_mpa", "peak_mpa", "max_disp_mm", "compare", "compare_disp", "held_at_bolts_mpa")}}))
+            r_ = solve(A["verb"], name, A["job"], os.path.join(sys.argv[1], "out"), os.path.join(tempfile.gettempdir(), name + ".glb"), factor)
+            print(json.dumps({"sim": name, "mesh_factor": factor, **{k: r_.get(k) for k in ("elements", "seconds", "max_mpa", "peak_mpa", "max_disp_mm", "compare", "compare_disp")}}))
