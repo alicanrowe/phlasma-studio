@@ -32,7 +32,7 @@ export const api = {
   jobFile: (id) => `${run(id)}/job.json`,
   events(id, on) {
     const es = new EventSource(`${run(id)}/events`);
-    let over = false; // after `done` only late simulations follow; then the server hangs up
+    let over = false, quiet; // after `done` only late simulations follow; then the server hangs up
     for (const name of ['state', 'progress', 'frame', 'done', 'sim', 'end']) {
       es.addEventListener(name, (e) => {
         let data;
@@ -42,7 +42,8 @@ export const api = {
         on[name]?.(data);
       });
     }
-    es.onerror = () => { if (over) { es.close(); return; } if (es.readyState === EventSource.CLOSED) on.lost?.(); };
-    return () => es.close();
+    es.onopen = () => { clearTimeout(quiet); quiet = 0; on.back?.(); };
+    es.onerror = () => { if (over) { es.close(); return; } quiet ||= setTimeout(() => on.gone?.(), 4000); if (es.readyState === EventSource.CLOSED) on.lost?.(); };
+    return () => { clearTimeout(quiet); es.close(); };
   },
 };

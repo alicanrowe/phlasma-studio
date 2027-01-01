@@ -109,7 +109,7 @@ export class Sentence {
     addEventListener('pointerup', () => {
       if (!drag) return;
       const was = drag; drag = null; document.documentElement.classList.remove('dragging');
-      if (was.on) { if (this.auto) this.commit(); } else if (document.activeElement === el) el.select();
+      if (was.on) { if (this.auto) { this.commit(); this.close(); } } else if (document.activeElement === el) el.select();
     });
   }
 
@@ -151,7 +151,7 @@ export class Sentence {
     if (i.type !== 'choice') {
       this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: i.step, 'aria-label': `${i.label} slider` });
       this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), i.step || 1)); });
-      this.slide.addEventListener('change', () => { if (this.auto) this.commit(); });
+      this.slide.addEventListener('change', () => { if (this.auto) { this.commit(); this.close(); } });
       kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: `${num(i.min)}` }), h('span', { text: `${num(i.max)} ${unitText(i)}` })), h('p', { class: 'peek-how', text: 'Type a number, drag it sideways, or press the up and down arrows.' }));
     }
     kids.push(this.err);

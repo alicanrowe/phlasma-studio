@@ -17,11 +17,11 @@ export class Files {
   open(view) {
     const G = [['make', 'To make it'], ['drawing', 'To read or print'], ['proof', 'To prove it']];
     const row = (f) => { const w = fileWords(f); return h('li', {}, h('a', { href: `${api.file(view.id, f.path)}?download`, download: f.name }, h('span', { class: 'f-name' }, w.who, w.what ? h('em', { text: ` ${w.what.charAt(0).toLowerCase()}${w.what.slice(1)}` }) : null), h('span', { class: 'f-use', text: w.use }), h('span', { class: 'f-size', text: `${w.ext}, ${bytes(f.size)}` }))); };
-    this.body.replaceChildren(
+    this.body.replaceChildren(...[
       h('a', { class: 'solid wide', href: api.zip(view.id), download: '', autofocus: true }, 'Download everything', h('span', { text: `${plural(view.files.length, 'file')} in one zip` })),
       view.status === 'failed' ? h('p', { class: 'warn' }, mark('fail'), 'This version fails a check. The files are for looking at, not for making.') : null,
       ...G.map(([k, title]) => { const fs = view.files.filter((f) => f.group === k); return fs.length ? h('section', {}, h('h2', { text: title }), h('ul', { class: 'files' }, fs.map(row))) : null; }).filter(Boolean),
-      h('p', { class: 'dim-text' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'download the inputs' }), '.'));
+      h('p', { class: 'dim-text' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'download the inputs' }), '.')].filter(Boolean));
     this.d.showModal(); this.body.scrollTop = 0;
   }
 }

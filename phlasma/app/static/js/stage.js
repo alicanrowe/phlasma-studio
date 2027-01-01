@@ -29,7 +29,7 @@ export class Stage {
   }
 
   clear() { this.pause(); this.view = null; this.tab = null; this.fig = null; this.tags.replaceChildren(); this.tabs.replaceChildren(); this.ctl.replaceChildren(); this.figure.hidden = true; this.back.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
-  message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); }
+  message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
 
   async show(view, prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length;
@@ -147,7 +147,7 @@ export class Stage {
     r.addEventListener('input', () => { this.pause(); set(r.value / 100); });
     const go = this.player((t) => { set(Math.min(1, 1 - (1 - Math.min(1, t / 1.6)) ** 3)); return t < 1.6; }, ['Load it again', 'Stop']);
     this.ctl.replaceChildren(h('div', { class: 'stack' }, h('div', { class: 'legend' }, h('div', { class: 'ramp', style: { background: RAMP_CSS } }), h('div', { class: 'ramp-ends' }, h('span', { text: 'No stress' }), h('span', { text: `${num(sim.max_mpa)} MPa` })),
-      h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `The highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') }), beside(sim)),
+      h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `${sim.peak_mpa > sim.max_mpa * 1.02 ? 'Away from its sharp inside corners, the' : 'The'} highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') }), beside(sim)),
     h('div', { class: 'slide' }, h('span', { text: 'Load' }), r, out), go));
     if (calm.matches) set(1); else { set(0); go.click(); }
   }

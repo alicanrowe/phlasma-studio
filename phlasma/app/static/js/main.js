@@ -84,7 +84,7 @@ const heldIn = (job, v) => Object.entries(job).filter(([k, x]) => Array.isArray(
 function blank(v) {
   const f = v.failure, bad = v.status === 'error';
   const T = { refused: reason(f?.reason) || 'No part can be made from these numbers.', error: 'This didn’t finish.', cancelled: 'You stopped this one.', done: 'This run has no part to show.' };
-  stage.message(h('p', { class: `msg-main ${v.status}`, text: T[v.status] || 'The part couldn’t be drawn.' }),
+  stage.message(h('p', { class: `msg-main ${v.status}${stage.fig ? ' brief' : ''}`, text: T[v.status] || 'The part couldn’t be drawn.' }),
     v.status === 'refused' ? h('p', { class: 'msg-why', text: lit_(v) ? 'The values that clash are marked in the sentence. Change either one, or pick a fix on the right.' : 'Change a value in the sentence to try again.' }) : null,
     bad ? h('p', { class: 'msg-why', text: 'Something inside Phlasma broke while designing this. Changing a value or trying again often gets past it.' }) : null,
     !T[v.status] ? h('p', { class: 'msg-why', text: 'Its checks and files are still here.' }) : null,
@@ -141,7 +141,7 @@ function follow(info, inputs, body) {
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
     progress: mine((d) => { const l = get().live, name = stageWords(d.stage), last = l.steps.at(-1), now = performance.now(); if (d.current || d.best) trial(d, inputs); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
-    done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800),
+    done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800), gone: mine(() => patch({ gone: true })), back: mine(() => get().live.gone && patch({ gone: false })),
   });
 }
 
@@ -236,11 +236,12 @@ function running(l, base) {
     if (beside) { panel.replaceChildren(box); stage.message(); } else { panel.replaceChildren(); stage.message(box); } about.replaceChildren(); foot.replaceChildren();
     clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = clockWords(t); const late_ = t > Math.max(60, (c?.usual || 45) * 1.4); if (late_ !== runBox.late) { runBox.late = late_; set({}); } const q = c?.pct != null ? c.pct / (c.pct > 1 ? 100 : 1) : l.usual ? 0.94 * (1 - Math.exp((-1.9 * t) / l.usual)) : 1 - Math.exp(-t / 30); bar.firstChild.style.transform = `scaleX(${Math.min(1, q)})`; }; beat(); tick = setInterval(beat, 250);
   }
+  side.classList.toggle('gone', !!l.gone);
   const wait = l.status === 'queued', cur = l.steps.at(-1);
-  runBox.head.textContent = wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Designing it and checking it';
+  runBox.head.textContent = l.gone ? 'Phlasma isn’t answering' : wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Designing it and checking it';
   runBox.steps.replaceChildren(...l.steps.slice(0, -1).slice(-5).map((x) => h('li', {}, mark('pass'), x.name, h('span', { text: seconds(Math.max(1, (x.end - x.at) / 1000)) }))));
   const d = l.detail ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : '';
-  runBox.usual.textContent = `${d}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `Ones like this usually take about ${seconds(l.usual)}.` : 'Most take less than a minute.'}`;
+  runBox.usual.textContent = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${d}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `Ones like this usually take about ${seconds(l.usual)}.` : 'Most take less than a minute.'}`;
 }
 
 function finished(s) {
@@ -249,7 +250,7 @@ function finished(s) {
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, openN = (v.checks || []).filter((c) => c.status === 'open').length;
   const head = { verified: openN ? `${n - openN} of ${n} checks pass, ${openN} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks fail${bad === 1 ? 's' : ''}` : 'A check failed', refused: 'It can’t be built as asked', error: 'Something broke', cancelled: 'Stopped', done: 'Finished' }[v.status];
   const kids = [h('h2', { class: `verdict ${v.status}` }, ['failed', 'refused', 'error'].includes(v.status) ? mark('fail') : v.status === 'verified' ? mark('pass') : null, head)];
-  const sub = v.status === 'verified' ? summary(v)  : v.status === 'refused' ? 'Nothing was made, so there is nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
+  const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there is nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
   if (sub) kids.push(h('p', { class: 'sub', text: sub }));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   if (['failed', 'refused'].includes(v.status)) kids.push(fixList(v, fixes));
@@ -273,7 +274,9 @@ function fixList(v, f) {
   if (!f) { box.append(h('p', { class: 'dim-text', text: 'Change a value in the sentence and it will be worked out again.' })); return box; }
   const searching = f.state !== 'done';
   box.append(h('h3', { text: f.fixes?.length ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : searching ? 'Looking for a change that fixes it' : 'No single change was found that fixes it' }));
-  if (f.fixes?.length) box.append(h('ul', {}, f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => applyFix(x) }, h('span', { class: 'fix-say', text: x.text || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), h('span', { class: 'fix-how', text: x.result === 'verified' ? 'Tried: every check passes' : 'Tried: it can be built. Checks still to run' }), h('span', { class: 'fix-go', text: 'Apply' }))))));
+  const tried = (x) => (x.result === 'verified' ? 'Every check passes' : 'It can be built, checks still to run'), mixed = new Set((f.fixes || []).map(tried)).size > 1;
+  if (f.fixes?.length && !mixed) box.append(h('p', { class: 'dim-text', text: f.fixes[0].result === 'verified' ? 'Tried already: every check passes.' : 'Tried already: it can be built. The checks run when you apply it.' }));
+  if (f.fixes?.length) { const li = f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => applyFix(x) }, h('span', { class: 'fix-say', text: x.text?.replace(/\bPHLASMA\b/g, 'Phlasma') || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), mixed ? h('span', { class: 'fix-how', text: tried(x) }) : null, h('span', { class: 'fix-go', text: 'Apply' })))); box.append(h('ul', {}, li.slice(0, 3))); if (li.length > 3) box.append(h('details', { class: 'working' }, h('summary', { text: li.length === 4 ? 'One other way' : `${li.length - 3} other ways` }), h('ul', {}, li.slice(3)))); }
   if (searching) box.append(h('p', { class: 'dim-text looking', text: 'Trying one change at a time…' })); else if (!f.fixes?.length) box.append(h('p', { class: 'dim-text', text: 'Try changing two values at once, or ask for less.' }));
   return box;
 }
