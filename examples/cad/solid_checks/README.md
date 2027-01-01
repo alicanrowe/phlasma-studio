@@ -15,10 +15,7 @@ Needs `pip install -e .[cad,fea,sign]`.
 | buckling | `drum_axle.step`, 20 mm shaft | Does it carry at least 3 times its load end-on? | 158.475 N, the weight of the 16.16 kg pitching assembly (`stinger_r14.verify.json`, `loads`; `BALANCE.md`) | The whole weight along the axle with the far end free, which is harsher than the machine at any angle; 304 annealed; the factor 3 |
 | contact | `moving_jaw_0.step`, 303 stainless (`CNC_RFQ.md`) | Does at least 80 % of the jaw's face stay on the blade edge when its two screws push? | Push screws act on the floors of the two blind pockets (`reports/chisel_band.md`) | 200 N per screw (no clamp force is written down anywhere); 304 in place of 303; the blade as a rigid flat plane touching the whole face; no friction; the 80 % |
 
-Two settings that are not obvious:
-
-- **No limit on the jaw's peak pressure.** The peak sits on the edge of the jaw's chamfer and went up 10 to 19 % with every 1.5x refinement, so it is not a number to judge.
-- **`max_penetration_mm` is 1e-5.** The default is 5 % of how far the gap closes, which is nanometres for faces that already touch. 1e-5 mm is 1/2000 of the 0.02 mm flatness in `CNC_RFQ.md`.
+There is no limit on the jaw's peak pressure. The peak sits on the edge of the jaw's chamfer and went up 10 to 19 % with every 1.5x refinement, so it is not a number to judge.
 
 ## Result of the run on 1 Jan 2027
 

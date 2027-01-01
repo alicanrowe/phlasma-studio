@@ -59,7 +59,6 @@
       ]
      }
     },
-    "max_penetration_mm": 1e-5,
     "contacts": [
      {
       "name": "jaw face on blade edge",
