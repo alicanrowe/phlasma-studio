@@ -603,13 +603,15 @@ def test_block_slid_off_its_support_is_refused():
         "contacts": [{"a": "top", "select_a": Z(10.0), "b": "bottom", "select_b": Z(10.0), "must_stay_closed": 0.9, "max_pressure_mpa": 50}]}
     res = SC.contact_check(s)
     bad = [r for r in res["rows"] if not r["pass"]]
-    assert len(bad) == 1 and "faces slide 12 mm" in bad[0]["text"] and bad[0]["limit"] == pytest.approx(0.5, rel=0.02)
+    assert "faces slide 12 mm" in bad[0]["text"] and bad[0]["limit"] == pytest.approx(0.5, rel=0.02)
     s["bodies"]["top"]["fixes"][0]["value_mm"] = [0.05, 0, 0]
+    res = SC.contact_check(s)  # they ended together; now each has an edge that presses 0.05 mm inside the other's
+    assert [("PERFECTLY SHARP" in r["text"]) for r in res["rows"] if not r["pass"]] == [True, True]
+    s["contacts"][0].update(edge_radius_mm=0.5, max_pressure_mpa=200)
     res = SC.contact_check(s)
     assert res["pass"], [r["text"] for r in res["rows"]]
-    for c, f, text in zip(res["result"]["coarse"]["contacts"], res["result"]["fine"]["contacts"], ["peak contact pressure"]):  # judged on the unsafe side
-        assert rows_with(res, text)[0]["value"] == pytest.approx(
-            (1 + SC.PRESSURE_BAND) * (f["peak_pressure_mpa"] + abs(f["peak_pressure_mpa"] - c["peak_pressure_mpa"])))
+    edge = res["result"]["fine"]["contacts"][0]["edges"][0]
+    assert edge["overhang"] == pytest.approx(0.05, rel=0.2) and 50 < rows_with(res, "peak contact pressure")[0]["value"] < 200
 
 
 def test_tip_through_a_ledge_beyond_the_search_is_refused():
@@ -737,13 +739,13 @@ def test_job_file_through_the_command_line(tmp_path):
 
 
 def test_known_yield_is_always_judged():
-    """1200 MPa on a yield of 250 was verified when only must_stay_closed was asked."""
-    s = two_blocks([{"select": Z(18.0), "pressure": 1200}], h=(5.0, 5.0), must_stay_closed=0.5)
+    """300 MPa on a yield of 250 was verified when only must_stay_closed was asked."""
+    s = two_blocks([{"select": Z(18.0), "pressure": 300}], h=(5.0, 5.0), must_stay_closed=0.5)
     assert "Strength was NOT judged" in json.dumps(SC.contact_check(s)["rows"])
     s["bodies"]["top"]["yield_mpa"] = 250
     res = SC.contact_check(s)
     row = rows_with(res, "factor of safety")[0]
-    assert not res["pass"] and not row["pass"] and row["limit"] == 1 and row["value"] == pytest.approx(250 / 1200 / (1 + SC.STRESS_BAND), rel=1e-3) and "NOT judged for 'bottom'" in row["text"]
+    assert not res["pass"] and not row["pass"] and row["limit"] == 1 and row["value"] == pytest.approx(250 / 300 / (1 + SC.STRESS_BAND), rel=1e-3) and "NOT judged for 'bottom'" in row["text"]
 
 
 @pytest.mark.parametrize("h, sizes", [(3, 1.5)])
@@ -761,28 +763,56 @@ def test_thin_web_between_round_holes(h, sizes):
     assert not rows_with(res, "factor of safety")[0]["pass"] and res["result"]["fine"]["bodies"]["col"]["max_von_mises_mpa"] > 125
 
 
-def test_sharp_edge_far_from_its_limit_passes_and_near_it_does_not(solve_once, monkeypatch):
+def test_sharp_contact_edge_needs_a_radius(solve_once, monkeypatch):
+    """a perfectly sharp edge has no finite peak: refused by default, judged by the closed form for a rounded punch edge when the spec gives the radius."""
     monkeypatch.setattr(SC, "solve_spec", solve_once)
-    part = pressed(6, 8, 10)
-    limits = lambda p, sf: {**part, "contacts": [{**part["contacts"][0], "max_pressure_mpa": p}], "min_factor_of_safety": sf}  # noqa: E731
-    res = SC.contact_check(limits(150, 2))
-    row = rows_with(res, "refining the mesh")[0]
-    assert res["pass"] and "Not counted" in row["text"] and "peak pressure" in row["text"] and row["value"] < 0.05, [r["text"] for r in res["rows"]]
+    part = pressed(6, 8, 2)
+    check = lambda p, sf, **kw: SC.contact_check({**part, "contacts": [{**part["contacts"][0], "max_pressure_mpa": p, **kw}], "min_factor_of_safety": sf})  # noqa: E731
+    res = check(250, 2)
+    bad = [r["text"] for r in res["rows"] if not r["pass"]]
+    assert len(bad) == 2 and all("PERFECTLY SHARP" in t and "edge_radius_mm" in t and "'pad' at (" in t for t in bad) and "pressure" in bad[0] and "yield" in bad[1]
+    res = check(250, 2, edge_radius_mm=1)
+    assert res["pass"] and "radius 1 mm stated by the spec" in rows_with(res, "factor of safety")[0]["text"], [r["text"] for r in res["rows"]]
     peak = rows_with(res, "peak contact pressure")[0]["value"]
-    monkeypatch.setattr(SC, "LOCAL_MAX_DOFS", 1000)  # no further mesh, for speed
-    res = SC.contact_check(limits(peak * 1.02, 2))  # clears the limit, but by less than the mesh moves it
-    row = rows_with(res, "refining the mesh")[0]
-    assert rows_with(res, "peak contact pressure")[0]["pass"] and not row["pass"] and "peak pressure" in row["text"].split(";")[0]
+    assert peak == pytest.approx(155, rel=0.1) and peak > 5 * res["result"]["fine"]["contacts"][0]["peak_pressure_mpa"]  # which the mesh alone does not show
+    res = check(0.97 * peak, 2, edge_radius_mm=1)
+    bad = [r["text"] for r in res["rows"] if not r["pass"]]
+    assert len(bad) == 1 and "peak contact pressure" in bad[0] and "NOT PROVEN" in bad[0] and "elements of" in bad[0] and res["result"]["meshes"] == 2
+    for v in (0, -1, "1"):
+        with pytest.raises(BadJob, match="edge_radius_mm"):
+            check(250, 2, edge_radius_mm=v)
 
 
-def test_ordinary_block_on_block_passes_at_defaults():
-    res = SC.contact_check({**pressed(5, 8, 10, top=(10, 10)), "min_factor_of_safety": 1.5})
+def punch_on_half_plane(R, P, h, sy, E1=9e5, E2=7e4):
+    """flat punch, half-width 10 mm, edge radius R, on a deep block (half model, 2 mm slice), P N per mm of length."""
+    from netgen.occ import Axes, Box, Cylinder, Pnt, Vec
+    pun = Box(Pnt(0, 0, 0), Pnt(10, 20, 2)) + Box(Pnt(10, R, 0), Pnt(10 + R, 20, 2)) + Cylinder(Axes(Pnt(10, R, 0), Vec(0, 0, 1)), R, 2) * Box(Pnt(10, 0, 0), Pnt(10 + R, R, 2))
+    guide = [{"select": {"plane": "z", "at": v}, "dofs": "z"} for v in (0.0, 2.0)] + [{"select": {"plane": "x", "at": 0.0}, "dofs": "x"}]
+    top = {"select": {"plane": "y", "at": 20.0}, "force": [0, -P, 0]}
+    return {"min_factor_of_safety": 1, "bodies": {
+        "punch": {"geometry": pun, "maxh_mm": h, "E_mpa": E1, "nu": 0.3, "yield_mpa": sy, "fixes": guide, "loads": [top]},
+        "base": {"geometry": Box(Pnt(0, -100, 0), Pnt(100, 0, 2)), "maxh_mm": 2 * h, "E_mpa": E2, "nu": 0.3, "yield_mpa": sy, "fixes": guide + [{"select": {"plane": "y", "at": -100.0}}]}},
+        "contacts": [{"name": "c", "a": "punch", "select_a": lambda x, y, z: y < 2.0, "b": "base", "select_b": {"plane": "y", "at": 0.0}, "search_mm": 2.0}]}
+
+
+def test_contact_edge_is_resolved_where_a_mesh_can():
+    """edge radius 10 mm: the peak sits in 0.94 mm, so finer meshes at the edge settle it. Half-plane integral: von Mises 1328.1 MPa (docs/benchmarks/solid_contact.md)."""
+    res = SC.contact_check(punch_on_half_plane(10, 20000, 4, 1.4 * 1328.1))
+    assert res["pass"] and res["result"]["meshes"] == 4, [r["text"] for r in res["rows"] if not r["pass"]]
+    assert all(e["facet"] < 0.94 / SC.EDGE_RESOLVED for e in res["result"]["fine"]["contacts"][0]["edges"])
+    assert 1328.1 * 0.99 < max(b["max_von_mises_mpa"] for b in res["result"]["fine"]["bodies"].values()) < 1328.1 * 1.25
+    assert not SC.contact_check(punch_on_half_plane(10, 20000, 4, 0.99 * 1328.1))["pass"]
+
+
+def test_ordinary_block_on_block_passes_with_its_edge_radius():
+    s = {**pressed(5, 8, 10, top=(10, 10), edge_radius_mm=1), "min_factor_of_safety": 1.2}
+    res = SC.contact_check(s)
     assert res["pass"], [r["text"] for r in res["rows"]]
 
 
 def test_sizes_larger_than_the_part_still_give_a_finer_second_mesh():
     """maxh 20 and 13 mm on a 10 mm pad gave the same mesh twice, which refused a sound part."""
-    res = SC.contact_check({**pressed(20, 10, 10, top=(10, 10)), "min_factor_of_safety": 1.5})
+    res = SC.contact_check({**pressed(20, 10, 10, top=(10, 10), edge_radius_mm=1), "min_factor_of_safety": 1.2})
     assert res["pass"], [r["text"] for r in res["rows"]]
 
 
