@@ -11,7 +11,9 @@ Published targets, all read on 1 Jan 2027 on the pages named (the NAFEMS books t
    44.092, 106.66, ...: https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf25.html (Abaqus Benchmarks Guide 4.4.10, row NAFEMS)
 4. Completely free square block a/c = 2 and the same block simply supported, nu 0.3: Y. Narita, 3D Ritz solution, Materials Science
    Research International 2-2 (1996) 105, Table 2, https://eprints.lib.hokudai.ac.jp/dspace/bitstream/2115/92327/3/MSRI2-2_105-110.pdf
-Closed form, derived here: Timoshenko cantilever (Cowper shear coefficient as in test_solid_fea.py) with and without a tip mass."""
+5. FV52 set A is also printed by Autodesk, where the 17 Dec 2026 tests read it:
+   https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-1ECFF5CF-9936-4E2F-BFEA-FED0D51E8140.htm
+Closed form, derived here: Euler-Bernoulli bars; Timoshenko cantilever (Cowper shear coefficient as in test_solid_fea.py) with and without a tip mass."""
 import json
 import math
 import os
@@ -227,6 +229,81 @@ def test_tip_mass_on_face_and_offset_body():
     assert "LOBPCG" in s3["solver"]["kind"] and np.abs(err(M3.f_hz, M2.f_hz)).max() < 1e-6
 
 
+# ---------------------------------------------------------------- cases and bars of the 17 Dec 2026 solid_fea_eigen tests, unchanged
+LB, HB, RHOB = 200.0, 10.0, 7850.0  # bar 200 x 10 x 10 mm, E 200 GPa, nu 0.3
+BAR_MAT = {"E": 200e3, "nu": 0.3, "rho": RHOB}
+
+
+def beta_roots(free_free, n):
+    def g(x):
+        return math.cos(x) * math.cosh(x) + (-1 if free_free else 1)
+    xs = np.linspace(0.5, 4 * n + 4, 4000)
+    return [brentq(g, a, b) for a, b in zip(xs[:-1], xs[1:]) if g(a) * g(b) < 0][:n]
+
+
+def eb_hz(bl):
+    return bl ** 2 / (2 * math.pi * LB ** 2) * math.sqrt(200e3 * HB ** 2 / 12 / (RHOB * 1e-12))
+
+
+def eb_mode1_mass_fraction():
+    b = beta_roots(False, 1)[0]
+    s = (math.cosh(b) + math.cos(b)) / (math.sinh(b) + math.sin(b))
+    x = np.linspace(0, b, 20001)
+    w = np.cosh(x) - np.cos(x) - s * (np.sinh(x) - np.sin(x))
+    return np.trapezoid(w, x) ** 2 / (np.trapezoid(w * w, x) * b)
+
+
+def square_bar():
+    return bd.Box(LB, HB, HB, align=MIN3)
+
+
+def test_cantilever_vs_euler_bernoulli():
+    ref = [eb_hz(b) for b in beta_roots(False, 2)]
+    runs = {h: SM.run_modal(square_bar(), h, fixes=BAR["fixes"], modes=4, **BAR_MAT) for h in (10.0, 5.0)}
+    M, s = runs[5.0]
+    for n in range(2):  # square section: each bending mode is a y / z pair
+        for j in (2 * n, 2 * n + 1):
+            assert abs(M.f_hz[j] / ref[n] - 1) < 0.02, (n, M.f_hz[j], ref[n])
+    fr = s["modes"][0]["effective_mass_fraction"]
+    assert abs(max(fr[1], fr[2]) / eb_mode1_mass_fraction() - 1) < 0.02, fr
+    e = [abs(runs[h][0].f_hz[0] / ref[0] - 1) for h in (10.0, 5.0)]
+    assert e[1] < e[0] < 0.02, e
+
+
+def test_free_bar_vs_euler_bernoulli():
+    M, s = SM.run_modal(square_bar(), 10.0, modes=2, **BAR_MAT)
+    f, first = M.f_hz, eb_hz(beta_roots(True, 1)[0])
+    assert len(f) == 8 and s["rigid_body_modes"] == 6
+    assert np.all(np.abs(f[:6]) < 1e-4 * first), f
+    assert abs(f[6] / first - 1) < 0.02 and abs(f[7] / first - 1) < 0.02, (f[6:], first)
+
+
+def test_nafems_fv52_at_1250_mm():
+    f = fv52(1250.0)[0].f_hz
+    assert np.all(np.abs(f[:3]) < 1e-3 * f[3]), f[:3]
+    e = err(f[3:], FV52_ANSYS)
+    assert abs(e[4]) < 0.005 and np.all(np.abs(e) < 0.04), e
+
+
+def test_fv52_amg_matches_direct_on_the_coarse_plate(plates):
+    M, s = fv52(2000.0, solver="lobpcg")  # where the old module's LOBPCG trial went wrong
+    assert "pyamg" in s["solver"]["kind"] and "fell_back_because" not in s["solver"], s["solver"]
+    assert np.allclose(M.f_hz[3:], plates[2000.0][0].f_hz[3:], rtol=1e-7)
+
+
+def test_old_job_file_still_works(tmp_path):
+    bd.export_step(square_bar(), str(tmp_path / "bar.step"))
+    job = {"geometry": "bar.step", "_dir": str(tmp_path), "maxh_mm": 10.0, "material": "1018_cold_drawn", "fixes": BAR["fixes"],
+           "n_modes": 2, "min_first_hz": 100.0}
+    res = SM.solid_modal(job, str(tmp_path / "modal"), quiet)
+    s = json.load(open(res["outputs"]["summary"]))
+    assert s["label"] == "simulation only, nothing built" and s["result"]["rigid_body_modes"] == 0 and res["checks"]["first_frequency"]["pass"]
+    assert os.path.exists(res["outputs"]["modes_npz"]) and len(res["metrics"]["frequencies_hz"]) == 2 and "ignored_spec_keys" not in s["result"]
+    assert not SM.solid_modal({**job, "min_first_hz": 1e4}, str(tmp_path / "m2"), quiet)["checks"]["first_frequency"]["pass"]
+    with pytest.raises(BadJob):
+        SM.modal_check({**job, "min_hz": 50.0}, str(tmp_path))
+
+
 # ---------------------------------------------------------------- rigid-body count
 def test_rigid_modes_are_counted_not_assumed():
     def count(fixes, shape=None):
@@ -323,4 +400,4 @@ def test_verb_writes_results(plate_dir, tmp_path):
     assert d["pass"] is False and d["label"] == "simulation only, nothing built" and os.path.basename(r["outputs"]["summary"]) == "solid_modal.json"
     z = np.load(r["outputs"]["modes_npz"])
     assert z["shapes"].shape == (3, len(z["points"]), 3) and np.linalg.norm(z["shapes"], axis=2).max() == pytest.approx(1.0)
-    assert r["metrics"]["first_hz"] == pytest.approx(d["result"]["elastic_hz"][0])
+    assert r["metrics"]["first_elastic_hz"] == pytest.approx(d["result"]["elastic_hz"][0])
