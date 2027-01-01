@@ -581,7 +581,7 @@ def diagnose(tops, fails):
     if not bad:
         return {"reason": "a design met every row in the search but was not confirmed by the final judge", "blocking": None}
     top = bad[0]
-    return {"reason": f"{_say(top)} (best design tried: {t.cand['id']}, {b['mass_g']:.4g} g)", "blocking": top, "candidate": t.cand["id"], "params": b["params"], "mass_g": b["mass_g"],
+    return {"reason": f"{_say(top)} (best design tried: {t.cand['id']}, {b['mass_g']:.4g} g)" + (f". The same design also misses: {'; '.join(_say(r) for r in bad[1:4])}" if len(bad) > 1 else ""), "blocking": top, "candidate": t.cand["id"], "params": b["params"], "mass_g": b["mass_g"],
             "others": [_say(r) for r in bad[1:]], "needs_all": len(bad) > 1}
 
 
