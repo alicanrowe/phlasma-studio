@@ -83,6 +83,24 @@ def k_dist_gs(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), e: wp.array(
 
 
 @wp.kernel
+def k_seam(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), e: wp.array(dtype=wp.vec2i), rest: wp.array(dtype=float), scale: float,
+           start: int):
+    k = wp.tid() + start
+    i = e[k][0]
+    j = e[k][1]
+    ws = w[i] + w[j]
+    d = x[i] - x[j]
+    L = wp.length(d)
+    if ws == 0.0 or L < 1.0e-9:
+        return
+    c = L - rest[k] * scale
+    if c > 0.0:
+        d = d * (c / (L * ws))
+        x[i] = x[i] - d * w[i]
+        x[j] = x[j] + d * w[j]
+
+
+@wp.kernel
 def k_apply(x: wp.array(dtype=wp.vec3), dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float), relax: float):
     i = wp.tid()
     c = cnt[i]
@@ -276,6 +294,50 @@ def k_seam_rest(rest: wp.array(dtype=float), kind: wp.array(dtype=int), seam_sca
         out[k] = rest[k] * seam_scale
 
 
+@wp.kernel
+def k_loop_sum(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), ring: wp.array(dtype=int), m: int, grad: wp.array(dtype=wp.vec3),
+               total: wp.array(dtype=float)):
+    k = wp.tid()
+    p = x[ring[k]]
+    a = p - x[ring[(k + m - 1) % m]]
+    b = p - x[ring[(k + 1) % m]]
+    g = wp.normalize(a) + wp.normalize(b)
+    grad[k] = g
+    wp.atomic_add(total, 0, wp.length(b))
+    wp.atomic_add(total, 1, w[ring[k]] * wp.dot(g, g))
+
+
+@wp.kernel
+def k_loop_pull(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), who: wp.array(dtype=int), at: wp.array(dtype=int), ring: wp.array(dtype=int),
+                grad: wp.array(dtype=wp.vec3), total: wp.array(dtype=float), rest: float):
+    k = wp.tid()
+    over = total[0] - rest
+    if over > 0.0 and total[1] > 1.0e-9 and w[who[k]] > 0.0:
+        x[who[k]] = x[who[k]] - grad[at[k]] * (over * w[ring[at[k]]] / total[1])
+
+
+class Loop:
+    """One constraint on the length of a closed ring of particles. Edge by edge, a ring that is evenly too long hardly shrinks (neighbouring edges
+    cancel each other), so a waistband with a skirt hanging from it creeps longer; the gradient of the WHOLE length points inwards everywhere.
+    Particles sewn to the ring move with it."""
+
+    def __init__(self, cl, ring, rest):
+        root = cl.root.numpy()
+        who = np.nonzero(np.isin(root, root[ring]))[0]
+        first = {int(r): i for i, r in reversed(list(enumerate(root[ring])))}
+        W = lambda a: wp.array(np.asarray(a, np.int32), dtype=int, device=cl.dev)
+        self.m, self.rest, self.start = len(ring), rest, float(np.linalg.norm(cl.x0[ring] - np.roll(cl.x0[ring], -1, 0), axis=1).sum())
+        self.ring, self.who, self.at = W(ring), W(who), W([first[int(root[i])] for i in who])
+        self.grad = wp.zeros(self.m, dtype=wp.vec3, device=cl.dev)
+        self.total = wp.zeros(2, dtype=float, device=cl.dev)
+
+    def project(self, cl, open_share):
+        """open_share: 1 at the start of sewing (the ring may keep its starting length) to 0 when the seams are shut"""
+        self.total.zero_()
+        wp.launch(k_loop_sum, self.m, [cl.x, cl.w, self.ring, self.m, self.grad, self.total], device=cl.dev)
+        wp.launch(k_loop_pull, len(self.who), [cl.x, cl.w, self.who, self.at, self.ring, self.grad, self.total, self.rest + open_share * max(0.0, self.start - self.rest)], device=cl.dev)
+
+
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
                  glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False, graph=None):
@@ -329,6 +391,7 @@ class Cloth:
         seam0 = np.linalg.norm(X[pairs[:, 0]] - X[pairs[:, 1]], axis=1) if len(pairs) else np.zeros(0)
         self.n, self.nE, self.nB, self.nS = n, len(Eu), len(B), len(pairs)
         W = lambda a, dt: wp.array(a, dtype=dt, device=self.dev)
+        self.x0 = np.asarray(X, float).copy()
         self.x = W(X.astype(np.float32), wp.vec3)
         self.xp = W(X.astype(np.float32), wp.vec3)
         self.v = wp.zeros(n, dtype=wp.vec3, device=self.dev)
@@ -392,6 +455,7 @@ class Cloth:
         self.Cs = W(scale, float)
         self.Crs = wp.clone(self.Cr)  # Cr with the seams scaled, read by recorded graphs only
         self.lam = wp.zeros(len(C), dtype=float, device=self.dev)
+        self.loops = []
         self.bending, self.qbend, self.keep_cross = bending, None, keep_cross
         if bending == "quadratic":
             from .fabric_calib import QuadraticBending, hinges
@@ -425,8 +489,9 @@ class Cloth:
         wp.launch(k_near_shrink, self.n, [self.near_r, moved * 1.0001 + 1e-7], device=self.dev)
 
     def step(self, dt, iters=20, seam_scale=0.0, seam_alpha=1e-9, g=-9.81, damp=0.99, stretch_alpha=1e-8,
-             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True):
-        """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression."""
+             bend_alpha=5e-5, compress_alpha=2e-6, self_r=0.004, thick=0.004, mu=0.4, self_every=4, pair_collide=True, seam_last=False):
+        """compliances (m/N style XPBD alphas, divided by dt^2 inside). Leather: stiff stretch, soft compression.
+        seam_last: pull the seams shut once more after bending in each iteration, so stiff leather does not hold them open."""
         n = self.n
         wp.launch(k_predict, n, [self.x, self.v, self.w, self.xp, wp.vec3(0, 0, g), dt, damp], device=self.dev)
         a_s = stretch_alpha / dt ** 2
@@ -464,6 +529,15 @@ class Cloth:
             if sb is not None:
                 sb.project()
 
+        def extra():  # never recorded in a graph: the seam scale changes every step
+            for loop in self.loops:
+                loop.project(self, seam_scale)
+            if seam_last:
+                if getattr(self, "slast", None) is None:
+                    self._seams_last()
+                for start, cnt in self.slast[2]:
+                    wp.launch(k_seam, cnt, [self.x, self.w, self.slast[0], self.slast[1], seam_scale, start], device=self.dev)
+
         def self_collide():
             if nat:
                 nat.self_collide(self_r)
@@ -498,6 +572,10 @@ class Cloth:
         seg = []
         for it in range(iters):
             seg.append("solve")
+            if self.loops or seam_last:
+                self._run(seg, ops, frozen)
+                extra()
+                seg = []
             if self_r > 0 and it % self_every == 0:
                 self._run(seg, ops, frozen)
                 if not nat:
@@ -557,6 +635,20 @@ class Cloth:
             self._graphs[key] = None
         for p in seg:
             ops[p]()
+
+    def _seams_last(self):
+        P = np.asarray(self.pairs, np.int64).reshape(-1, 2)
+        P = P[P[:, 0] != P[:, 1]]
+        r0 = np.linalg.norm(self.x0[P[:, 0]] - self.x0[P[:, 1]], axis=1)
+        col = _greedy_colour(P, self.n)
+        o = np.argsort(col, kind="stable")
+        P, r0, col = P[o], r0[o], col[o]
+        R = [(int(np.nonzero(col == c)[0][0]), int((col == c).sum())) for c in range(col.max() + 1)] if len(P) else []
+        self.slast = (wp.array(P.astype(np.int32), dtype=wp.vec2i, device=self.dev), wp.array(r0.astype(np.float32), dtype=float, device=self.dev), R)
+
+    def stay(self, ring, rest):
+        """stay tape round a closed ring of particles (in order): the ring's whole length may not exceed `rest` [m]"""
+        self.loops.append(Loop(self, np.asarray(ring, int), float(rest)))
 
     def positions(self):
         return self.x.numpy().astype(np.float64)

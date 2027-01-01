@@ -62,6 +62,10 @@ def test_a_patch_that_is_not_on_its_host_is_refused():
     meshes[1]["uv"] = meshes[1]["uv"] + 5.0
     with pytest.raises(ValueError, match="no part of it lies over"):
         PatchGlue(cl, meshes, X)
+    cl, meshes, X, n = setup()
+    meshes[1]["uv"] = meshes[1]["uv"] + [0.06, 0.0]
+    with pytest.raises(ValueError, match="hangs over the edge"):
+        PatchGlue(cl, meshes, X)
     cl, meshes, X, n = setup(glue_to=["sleeve"])
     with pytest.raises(ValueError, match="glue_to"):
         PatchGlue(cl, meshes, X)

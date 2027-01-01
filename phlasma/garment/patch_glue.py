@@ -55,6 +55,8 @@ class PatchGlue:
             q = np.flatnonzero(V >= 0)
             if not len(q):
                 raise ValueError(f"{M['name']}: no part of it lies over {[H['name'] for H in hosts]} in the pattern")
+            if len(q) < 0.9 * n:
+                raise ValueError(f"{M['name']}: {100 - 100 * len(q) / n:.0f} % of it hangs over the edge of {[H['name'] for H in hosts]} in the pattern")
             log("patch_glue", piece=M["name"], held=len(q), of=n)
             v += list(V[q]); t += list(T[q]); b += list(B[q]); g += list(D[q])
         self.cl, self.n = cl, len(v)

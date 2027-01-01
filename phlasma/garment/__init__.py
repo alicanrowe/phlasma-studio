@@ -1,4 +1,5 @@
-"""Garment module: 2D patterns sewn and draped on a mannequin or a hand form. Verbs: drape, glove."""
+"""Garment module: 2D patterns sewn and draped on a mannequin or a hand form. Verbs: drape, glove, and from
+body measurements alone: vest, skirt (block.py)."""
 
 
 def _drape(job, out, log, **o):
@@ -11,4 +12,14 @@ def _glove(job, out, log, **o):
     return glove(job, out, log, **o)
 
 
-VERBS = {"drape": _drape, "glove": _glove}
+def _vest(job, out, log, **o):
+    from .block import vest
+    return vest(job, out, log, **o)
+
+
+def _skirt(job, out, log, **o):
+    from .block import skirt
+    return skirt(job, out, log, **o)
+
+
+VERBS = {"drape": _drape, "glove": _glove, "vest": _vest, "skirt": _skirt}

@@ -365,7 +365,7 @@ def main(argv=None):
         with open(os.path.join(keep, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
 
-    env = dict(os.environ, PYTHONPATH=a.phlasma)
+    env = dict(os.environ, PYTHONPATH=a.phlasma, PYTHONUNBUFFERED="1")  # unbuffered: a drape that dies hard keeps its last words in drape.log
     try:
         summary.update(probe(a, env))
         say("running", len(runs), "drapes, up to", parallel, "at a time;", json.dumps({k: summary[k] for k in ("phlasma_commit", "warp", "graph_capture")}))
