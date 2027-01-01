@@ -94,6 +94,14 @@ EXAMPLES = [
       "interfaces": [{"id": "held", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "hole": "plain", "d_mm": "d", "count": 1, "quote": "One end is bolted down"},
                      {"id": "pushed", "role": "load", "kind": "bore", "normal": "+z", "at": ["L", 0, "t"], "d_mm": "d", "quote": "the other gets pushed"}],
       "loads": [{"on": "pushed", "force_n": [0, 200, 0], "quote": "pushed edgeways with 200 N"}], "limits": {"min_safety_factor": 2}, "assumed": [{"key": "material", "value": "A36", "why": "mild steel without a grade"}]}),
+    ("Flat PETG arm, 120 mm long and 20 mm wide, clamped over its first 25 mm, with a small tray load of 600 g resting on the last 30 mm",
+     {"schema": S.SCHEMA, "name": "flat-arm", "material": "PETG", "process": "fdm",
+      "dims": {"L": _Q(120, "120 mm long"), "w": _Q(20, "20 mm wide"), "c": _Q(25, "first 25 mm"), "e": _Q(30, "last 30 mm"), "t": {"free": [3, 15], "why": "thickness not given; the load decides"}},
+      "solid": [{"id": "arm", "type": "box", "min": [0, 0, 0], "size": ["L", "w", "t"], "quote": "Flat PETG arm, 120 mm long and 20 mm wide"}],
+      "interfaces": [{"id": "clamp", "role": "fixed", "kind": "region", "normal": "-z", "min": [-0.1, -0.1, -0.1], "max": ["c", "w + 0.1", "t + 0.1"], "restraint": "clamped", "quote": "clamped over its first 25 mm"},
+                     {"id": "tray", "role": "load", "kind": "region", "normal": "+z", "min": ["L - e", -0.1, "t - 0.1"], "max": ["L + 0.1", "w + 0.1", "t + 0.1"], "quote": "resting on the last 30 mm"}],
+      "loads": [{"on": "tray", "force_n": [0, 0, -5.88399], "quote": "load of 600 g"}],
+      "assumed": [{"key": "process", "value": "fdm", "why": "PETG parts are normally printed"}]}),
     ("telescopic drawer runner pair, ball bearing, 400 mm, soft close",
      {"schema": S.SCHEMA, "name": "drawer-runner", "interfaces": [], "loads": [], "unsupported": ["telescopic ball bearing runner: several parts that move on each other, 400 mm"]}),
 ]
@@ -105,6 +113,7 @@ _CSK_ROW = ", ".join(f"{k} {v['csk']:g}" for k, v in SCREWS.items() if v["csk"] 
 _NEMA_ROW = "; ".join(f"NEMA {k}: pilot {v['pilot']:g}, holes on a {v['square']:g} square, {v['screw']} screws" for k, v in NEMA.items())
 _BEAR_ROW = ", ".join(f"{k} {a}x{b}x{c}" for k, (a, b, c) in BEARINGS.items())
 
+# number screws: 0.060 in + 0.013 in per number, as in cad/threads.py; "about 8 % larger" is MY CHOICE, near the normal fit of the metric row (the inch table of ASME B18.2.8 could not be read)
 RULES = f"""You read one plain request for ONE rigid mechanical part and write down what it says as JSON. A program then builds the part, measures it and checks its strength. It never guesses, and it checks your JSON against the words, so nothing may be dropped or made up. Answer with one JSON object only.
 
 UNITS AND AXES
@@ -235,7 +244,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   size           an overall size of the whole part. Use mm_min or mm_max for "at least", "no more than". which is "any" when the words do not say
   thickness      of a plate, sheet or wall
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
-  spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm)
+  spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
   slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width
   pocket         an open recess or the inside of a box
