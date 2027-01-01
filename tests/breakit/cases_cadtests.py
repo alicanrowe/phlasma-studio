@@ -2,7 +2,9 @@
 
 Good cases are parts PHLASMA must make: the job states the volume worked out by hand below (closed form in the comment of each case), measured on the written STEP. Bad cases are jobs that describe
 no such part (an arc that turns the wrong way, an edge that is gone, a draft that closes the outline, a loft that twists) or finished parts that miss a stated dimension by far more than 1 %,
-but by less than part_check's default tolerances in mm."""
+but by less than part_check's default tolerances in mm.
+Corrected after the freeze: five good jobs (tiny-hole, oblique-hole, revolve-arc, chamfer-hole-rim, tiny-row) did not state their own hole, which part_check rightly refuses. They were refused before
+that point at the freeze (no such feature), so their frozen verdicts are the same either way."""
 import math
 
 import build123d as bd
@@ -106,21 +108,21 @@ CASES = [
     Case("cadtests/draft-closes", "feature_tree", "bad", "60 degree sides on a 30 wide block 10 high meet at 8.66 mm: there is no such block", tree([BOX[0], {**BOX[1], "draft_deg": 60}], frustum(40, 30, 10, 60)), D, BY),
     Case("cadtests/tiny-hole-good", "feature_tree", "good", "a dia .05 hole in a .8 x .2 x .004 plate removes 7.9e-6 mm3: small, not nothing",
          tree([rect("s", 0, 0, .8, .2), {"id": "base", "type": "extrude", "sketch": "s", "outer": OUT, "depth": .004}, sk("h", {"m": (.4, .1)}, circles={"c": ["m", .025]}),
-               {"id": "bore", "type": "hole", "sketch": "h", "circle": "c", "through": True}], (.16 - PI * .025 ** 2) * .004), D, BY),
+               {"id": "bore", "type": "hole", "sketch": "h", "circle": "c", "through": True}], (.16 - PI * .025 ** 2) * .004, extra=[{"type": "holes", "d_mm": .05, "count": 1, "through": True}]), D, BY),
     Case("cadtests/tiny-right-good", "part_check", "good", "a .75 x .2 x .004 plate with its dia .125 hole, exactly as stated, no tolerance given", lambda: stated(tiny(), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .004}]), D, BY),
     Case("cadtests/tiny-hole-12pct", "part_check", "bad", "the hole is .140, stated .125 (12 % over), no tolerance given", lambda: stated(tiny(hole=.14), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .07 ** 2) * .004}]), D, BY),
     Case("cadtests/tiny-10x-thick", "part_check", "bad", "the plate is .04 thick, stated .004", lambda: stated(tiny(t=.04), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .04}]), D, BY),
     # ------------------------------------------------------------------ held out
     Case("cadtests/oblique-hole-good", "feature_tree", "good", "a dia 6 hole at 30 degrees through a 10 thick block: pi 3^2 x 10 / cos 30 removed",
          tree(BOX + [sk("h", {"m": (0, 0)}, circles={"c": ["m", 3]}, plane={"origin": [20, 15, 5], "normal": [math.sin(T30), 0, math.cos(T30)], "x": [0, 1, 0]}),
-                     {"id": "bore", "type": "hole", "sketch": "h", "circle": "c", "through": True, "symmetric": True}], 12000 - PI * 9 * 10 / math.cos(T30), [40, 30, 10]), H, BY),
+                     {"id": "bore", "type": "hole", "sketch": "h", "circle": "c", "through": True, "symmetric": True}], 12000 - PI * 9 * 10 / math.cos(T30), [40, 30, 10], [{"type": "holes", "d_mm": 6, "count": 1}]), H, BY),
     Case("cadtests/loft-good", "feature_tree", "good", "a 20 square to a 10 square over 30: 30/3 (400 + 100 + 200) = 7000", tree(loft("abcd"), 7000, [20, 20, 30]), H, BY),
     Case("cadtests/loft-twisted", "feature_tree", "bad", "the upper square is listed from the opposite corner, so every side crosses over: not the 7000 mm3 frustum", tree(loft("cdab"), 7000), H, BY),
     Case("cadtests/revolve-arc-good", "feature_tree", "good", "a half disc R3 at 10 from the axis, spun round: 2 pi (10 + 4 x 3 / (3 pi)) x pi 3^2 / 2 (Pappus)",
-         tree(halfround(), 2 * PI * (10 + 4 / PI) * PI * 4.5, [26, 26, 6]), H, BY),
+         tree(halfround(), 2 * PI * (10 + 4 / PI) * PI * 4.5, [26, 26, 6], [{"type": "holes", "d_mm": 20, "count": 1}]), H, BY),
     Case("cadtests/revolve-crosses-axis", "feature_tree", "bad", "the same half disc 1 mm on the other side of the axis: the solid runs through itself", tree(halfround(x=-1.0), 2 * PI * (-1 + 4 / PI) * PI * 4.5), H, BY),
     Case("cadtests/chamfer-hole-rim-good", "feature_tree", "good", "a 1 x 45 chamfer on the top rim of a dia 8 hole takes another pi 1^2 (4 + 1/3)",
-         tree(HOLED + [{"id": "k", "type": "chamfer", "edges": [{"of": "base", "cap": "end", "hole": "bore", "circles": ["c"]}], "d": 1}], 12000 - PI * 160 - PI * (4 + 1 / 3), [40, 30, 10]), H, BY),
+         tree(HOLED + [{"id": "k", "type": "chamfer", "edges": [{"of": "base", "cap": "end", "hole": "bore", "circles": ["c"]}], "d": 1}], 12000 - PI * 160 - PI * (4 + 1 / 3), [40, 30, 10], [{"type": "holes", "d_mm": 8, "count": 1}]), H, BY),
     Case("cadtests/chamfer-no-such-line", "feature_tree", "bad", "the chamfer names a line the sketch does not have", tree(BOX + [{"id": "k", "type": "chamfer", "edges": [{"of": "base", "cap": "end", "lines": ["xy"]}], "d": 1}], 12000 - .5 * 40), H, BY),
     Case("cadtests/arc-crosses-outline", "feature_tree", "bad", "a 20 x 4 strip whose top is an arc that dips 10 below it, through the bottom edge: the outline crosses itself",
          tree([sk("s", {"a": (0, 0), "b": (20, 0), "c": (20, 4), "d": (0, 4), "m": (10, 4)}, ["ab", "bc", "da"], {"w": ["m", "d", "c"]}, more=[{"type": "horizontal", "a": "c", "b": "m"}]),
@@ -128,7 +130,7 @@ CASES = [
     Case("cadtests/draft-pocket-good", "feature_tree", "good", "a 20 x 10 pocket, 6 deep, 3 degree sides",
          tree(BOX + [rect("p", 10, 10, 30, 20, plane={"origin": [0, 30, 10], "normal": [0, 0, -1], "x": [1, 0, 0]}), {"id": "pocket", "type": "extrude", "sketch": "p", "outer": OUT, "depth": 6, "mode": "cut", "draft_deg": 3}],
               12000 - frustum(20, 10, 6, 3), [40, 30, 10]), H, BY),
-    Case("cadtests/tiny-row-good", "feature_tree", "good", "four dia .02 holes in a row on a .8 x .1 x .01 strip", tree(STRIP, (.08 - 4 * PI * 1e-4) * .01, [.8, .1, .01]), H, BY),
+    Case("cadtests/tiny-row-good", "feature_tree", "good", "four dia .02 holes in a row on a .8 x .1 x .01 strip", tree(STRIP, (.08 - 4 * PI * 1e-4) * .01, [.8, .1, .01], [{"type": "holes", "d_mm": .02, "count": 4, "through": True}]), H, BY),
     Case("cadtests/tiny-hole-off", "part_check", "bad", "the hole is .04 from where it is stated on a plate .75 long, no tolerance given", lambda: stated(tiny(at=(.24, 0)), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .004}]), H, BY),
     Case("cadtests/tiny-boss-half", "part_check", "bad", "a post .03 tall, stated .06, no tolerance given and no volume or size stated to catch it", lambda: stated(tiny(boss=.034), [
         {"id": "size", "type": "bbox", "size_mm": [.75, .2, .034]}, TINY[1], {"id": "post", "type": "bosses", "d_mm": .08, "length_mm": .06}, {"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .004 + PI * .0016 * .03}]), H, BY),
