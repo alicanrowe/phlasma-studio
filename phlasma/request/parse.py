@@ -876,6 +876,9 @@ def parse(text):
         p.assume("approximate", "exact", "`about` and `roughly` numbers are used as they are written")
     spec.update(assumed=p.assumed, missing=p.missing, unsupported=seen, derived=p.derived)
     try:
+        for f in spec["interfaces"]:
+            if f.get("role") == "fixed" and f.get("kind") in ("bolt_pattern", "pad"):
+                f["backed"] = S.backed(text)
         spec = S.validate(spec)
         g = S.ground(spec, text)
         if g["unused_numbers"]:
