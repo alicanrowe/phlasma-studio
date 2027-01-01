@@ -235,10 +235,9 @@ def test_the_library_calls_no_model():
         assert not re.search(r"^\s*(?:from|import) .*(?:router|urllib|http|subprocess|socket|requests)", src, re.M)
 
 
-@pytest.mark.skipif(not os.path.exists("/home/user/devset/dev.json"), reason="development requests are not in the repo")
 def test_dev_set_verdicts():
     """refuse items are refused; the floor for the parts is what was reached when this was written, so a loss shows"""
-    dev = json.load(open("/home/user/devset/dev.json"))
+    dev = json.load(open(os.path.join(ROOT, "tests", "request", "data", "dev.json"), encoding="utf-8"))
     got = {d["id"]: parse(d["text"])["refused"] is None for d in dev}
     assert not any(got[d["id"]] for d in dev if d["expect"] == "refuse")
     assert sum(got[d["id"]] for d in dev if d["expect"] == "part") >= 14

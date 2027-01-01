@@ -239,9 +239,8 @@ def test_the_facts_examples_hold():
 
 def test_the_examples_are_not_development_requests():
     for f in ("dev.json", "dev2.json"):
-        if os.path.exists(f"/home/user/devset/{f}"):
-            texts = {r["text"] for r in json.load(open(f"/home/user/devset/{f}"))}
-            assert not texts & {t for t, _ in [*L.EXAMPLES, *L.FACT_EXAMPLES]}
+        texts = {r["text"] for r in json.load(open(os.path.join(ROOT, "tests", "request", "data", f), encoding="utf-8"))}
+        assert not texts & {t for t, _ in [*L.EXAMPLES, *L.FACT_EXAMPLES]}
 
 
 @pytest.mark.parametrize("answer", ["", "no", "[1]", "{", '{"schema": NaN}', None, 3, "{" * 5000, "x" * 300_000, {"dims": 3}, {"dims": {"a": None}}, {"solid": [None]}, {"solid": [{"type": ["box"]}]}, {"interfaces": [{"kind": {}}]}, {"interfaces": {"a": 1}}, {"loads": [3]}, {"size_mm": []},

@@ -178,11 +178,9 @@ def test_runs_the_command_and_reports_honest_rates(tmp_path, capsys):
     assert d["summary"]["verified_but_wrong"]["count"] == 1 and d["summary"]["right_overall"]["count"] == 1 and "false_accept" in capsys.readouterr().out
 
 
-def test_dev_set_facts_are_all_known():
-    dev = Path("/home/user/devset/dev.json")
-    if not dev.exists():
-        pytest.skip("no development set here")
-    es = json.loads(dev.read_text())
+@pytest.mark.parametrize("name", ["dev.json", "dev2.json"])
+def test_dev_set_facts_are_all_known(name):
+    es = json.loads((Path(__file__).parent / "data" / name).read_text(encoding="utf-8"))
     assert len({e["id"] for e in es}) == len(es) and all(e["expect"] in ("part", "refuse", "impossible") and e["why"] for e in es)
     known = set(S.__doc__.split("Facts")[1].replace("/", " ").split())
     assert all(f["k"] in known for e in es for f in e["facts"])

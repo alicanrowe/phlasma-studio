@@ -344,3 +344,70 @@ def test_positions_given_as_expressions_reach_the_judge_as_numbers():
     spec = {"dims": {"t": {"free": [4, 20], "why": "x"}, "p": {"value": 30, "why": "x"}}, "interfaces": [{"id": "a", "kind": "pad", "normal": "+z", "at": ["p/2", 0, "t"], "w_mm": "p", "quote": "p"}]}
     got = R.in_numbers(spec, {"t": 7})["interfaces"][0]
     assert got["at"] == [15, 0, 7] and got["w_mm"] == 30 and got["quote"] == "p"
+
+
+# ---------------------------------------------------------------- round 3
+
+def test_the_mesh_of_a_gear_is_closed(tmp_path):
+    from phlasma.cad import features as FT
+    from phlasma.request import files as FL
+    s = FT.build({"params": {}, "features": [{"id": "g", "type": "gear", "at": [0, 0, 0], "axis": "+z", "module": 2, "teeth": 24, "face": 12},
+                                             {"id": "b", "type": "hole_at", "at": [0, 0, 12], "axis": "-z", "d": 10, "through": True}]})["solid"]
+    m = FL.mesh_files(s, str(tmp_path / "g.stl"), str(tmp_path / "g.glb"), "A36")
+    assert m.is_watertight and abs(m.volume / s.volume - 1) < FL.STL_TOL
+
+
+@pytest.mark.parametrize("text, key, open_", [
+    ("a 10 mm steel bar", "A36", True), ("Steel, powder coated after", "A36", True), ("aluminium link", "6061_T6", True), ("Steel or brass.", "A36", True), ("mild steel tab", "A36", True),
+    ("S355 or similar steel", "S355", False), ("1045 steel bar", "A36", False), ("EN8 steel", "A36", False), ("steel grade 50", "A36", False), ("spring steel", "A36", False), ("6061 aluminium", "6061_T6", False),
+    ("galvanised steel", "galvanised_CS", False), ("aluminium 6082", "6061_T6", False), ("stainless", "304_annealed", False), ("something strong", "A36", False)])
+def test_the_grade_is_ours_only_when_the_request_names_none(text, key, open_):
+    assert bool(R.open_grades({"text": text, "material": key, "loads": [{}]})) is open_
+    assert R.open_grades({"text": text, "material": key, "loads": []}) == []
+
+
+def judge_by_grade(spec, cand, params, level="coarse"):
+    from phlasma.request.matdb import MATERIALS
+    f = MATERIALS[spec["material"]]["sy"] / 150.0
+    rows = [{"name": "strength (main)", "value": f, "limit": 2.0, "op": ">=", "unit": "x", "ok": f >= 2, "margin": f / 2, "required": 1.0, "source": "assumed", "method": "", "plain": "", "assumes": None},
+            {"name": "edge", "value": 1.1, "limit": 1.2, "op": ">=", "unit": "x d", "ok": True, "margin": 1.0, "required": 1.0, "source": "rule", "method": "", "plain": "", "assumes": None, "warning": "edge: 1.1 against 1.2"}]
+    return {"rows": rows, "mass_g": 10 * params["t"] * params["w"], "solid": object()}
+
+
+def test_the_first_common_grade_that_passes_is_used_and_said(tmp_path, nofiles):
+    d = go(tmp_path / "a", j=judge_by_grade, s=spec(text="a steel plate", material="A36"))
+    assert d["status"] == "verified" and d["spec"]["material"] == "S355" and [g["material"] for g in d["grades"]] == ["A36", "S355"]
+    a = next(a for a in d["assumed"] if a["key"] == "material")
+    assert a["value"] == "S355" and "names no grade" in a["why"] and "345" in a["why"]
+    assert d["warnings"] == ["edge: 1.1 against 1.2"] and "**Warnings.**" in (tmp_path / "a" / "report.md").read_text() and "yes, warning" in (tmp_path / "a" / "report.md").read_text()
+    n = go(tmp_path / "b", j=judge_by_grade, s=spec(text="an A36 steel plate", material="A36"), relax=False)
+    assert n["status"] == "failed" and not n.get("grades") and n["spec"]["material"] == "A36"
+
+
+def test_unmeasured_facts_stand_in_the_report():
+    from phlasma.request.report import report
+    t = report({"status": "verified", "label": "x", "winner": "w", "mass_g": 1, "files": {}, "unmeasured": [{"quote": "rim roughly 10 mm wide", "why": "no kind of fact says this"}]})
+    assert "**Not checked.**" in t and '"rim roughly 10 mm wide": no kind of fact says this' in t
+
+
+def test_a_fact_out_of_reach_ends_the_search():
+    """the length is 20 + t + w at the least 52, whatever the ends; the fact wants 40. One it can reach goes on"""
+    def rows(v, want):
+        e = abs(v - want)
+        return [{"name": "fact 1 size", "value": e, "limit": 0.1, "op": "<=", "unit": "mm", "ok": e <= 0.1, "margin": min(1.0, 0.1 / max(e, 1e-9)), "source": "fact"}]
+    for want, reach in ((40, False), (52, True)):
+        size = lambda p: 20 + p["t"] + p["w"]
+        j = R.Judge(lambda s, c, p, level="coarse": {"rows": rows(size(p), want), "mass_g": 1.0}, lambda *a, **k: None, isolate=False, facts=None, quick=lambda f, s, c, p: rows(size(p), want))
+        t = R.Topology(cand(), spec(), j, None)
+        t.screen()
+        j.facts = {"facts": [1]}
+        t.best()["rows"][0]["source"] = "fact"
+        assert (t.out_of_reach() == []) is reach
+
+
+def test_the_facts_reader_learns_nothing_of_the_other_reading():
+    row = {"name": "fact 1 size: overall length", "value": 13.0, "limit": 0.1, "op": "<=", "unit": "mm", "ok": False, "source": "fact", "method": "measured 470.2 for 457.2 mm", "quote": "18 inches", "fact_plain": "size: mm 457.2"}
+    doc = {"reason": "x", "rows": [row], "spec": {"dims": {"secret_dim": {"free": [1, 9]}}, "material": "C45"}, "diagnosis": {"candidate": "described"}, "candidates": []}
+    s, f = R.feedback(doc)
+    assert any("470.2" in x for x in s)
+    assert len(f) == 1 and "18 inches" in f[0] and not any(w in f[0] for w in ("470", "13", "secret_dim", "C45", "described", "size_mm"))
