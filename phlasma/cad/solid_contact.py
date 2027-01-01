@@ -28,9 +28,10 @@ normal to the exact surface. Refine locally with `refine_at`.
 least one must touch); `auto_contact` holds the settings every pair gets, e.g. {"friction": 0.1, "max_pressure_mpa": 200}. Name the pair yourself
 for `must_stay_closed`: with "auto" the facing area is whatever lies within the search distance.
 
-`geometry` is a file path or a primitive: {"box": [[x0,y0,z0],[x1,y1,z1]]}, {"cylinder": {"base", "axis", "radius", "height"}}, {"sphere":
-{"center", "radius"}}, {"slab": {"rect": [[x0,y0],[x1,y1]] or "circle": [cx,cy,r] [+ "clip": [[x0,y0],[x1,y1]]], "thickness": t}} (one element
-layer from z = 0 to t, for plane strain with z fixed on both faces). `refine_at` also takes {"line": [[..],[..]], "maxh_mm": h}.
+`geometry` is a file path or a primitive: {"box": [[x0,y0,z0],[x1,y1,z1]]}, {"cylinder": {"base", "axis", "radius", "height" [+ "hole_radius":
+a ring or washer]}}, {"sphere": {"center", "radius"}}, {"fuse": [boxes, cylinders, spheres that touch: one part]}, {"slab": {"rect": [[x0,y0],
+[x1,y1]] or "circle": [cx,cy,r] [+ "clip": [[x0,y0],[x1,y1]]], "thickness": t}} (one element layer from z = 0 to t, for plane strain with z
+fixed on both faces). `refine_at` also takes {"line": [[..],[..]], "maxh_mm": h}.
 
 The vocabulary of the 17 Dec 2026 version is accepted: `parts` (list with names) for `bodies`, a part's `refine` list ({"point"|"line", "h"}) for
 `refine_at`, contacts {"slave": {"part", "select"}, "master": {...}}, `penetration_tol_mm` for `max_penetration_mm`. Mixing old and new is an error.
@@ -121,35 +122,6 @@ MAX_BODY_DOFS = 200000   # MY CHOICE: SuperLU fill is about 1.3 GB at 66 k dofs 
 
 
 # ---------------------------------------------------------------- meshing with local refinement
-def _primitive(g):
-    from netgen.occ import Axes, Box, Cylinder, Pnt, Sphere, Vec
-    pnt = lambda p: Pnt(*map(float, p))  # noqa: E731
-    if "box" in g:
-        return Box(pnt(g["box"][0]), pnt(g["box"][1]))
-    if "cylinder" in g:
-        c = g["cylinder"]
-        return Cylinder(Axes(pnt(c["base"]), Vec(*map(float, c.get("axis", (0, 0, 1))))), float(c["radius"]), float(c["height"]))
-    if "sphere" in g:
-        return Sphere(pnt(g["sphere"]["center"]), float(g["sphere"]["radius"]))
-    raise ValueError(f"geometry needs a file path or one of box, cylinder, sphere, slab: {g!r}")
-
-
-def _slab_face(g):
-    from netgen.occ import WorkPlane
-
-    def rect(r):
-        (x0, y0), (x1, y1) = r
-        return WorkPlane().MoveTo(float(x0), float(y0)).Rectangle(float(x1 - x0), float(y1 - y0)).Face()
-    if "thickness" not in g or not float(g["thickness"]) > 0:
-        raise ValueError("a slab needs thickness > 0")
-    if "rect" in g:
-        return rect(g["rect"])
-    if "circle" in g:
-        face = WorkPlane().Circle(*map(float, g["circle"])).Face()
-        return face * rect(g["clip"]) if g.get("clip") else face
-    raise ValueError(f"a slab needs rect or circle: {g!r}")
-
-
 def extrude(p2, tri, thickness):
     """one layer of tets, z = 0 to thickness, from a 2D triangle mesh; prisms are split by node number so neighbours share diagonals."""
     n = len(p2)
@@ -178,21 +150,6 @@ def _refine_points(refine_at):
             raise ValueError(f"refine_at needs near or line: {r!r}")
 
 
-def _mid_nodes(ngm, tets):
-    """{(i, j): point} of the mid-edge nodes that Netgen puts off the chord, on a curved CAD face (as solid_common.mesh_curved, for a mesh made here)."""
-    ngm.SecondOrder()
-    P = np.asarray(ngm.Coordinates(), float)
-    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
-    mid = {}
-    for k, (a, b) in enumerate(CM._NG_EDGES):
-        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
-        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
-        for e in np.nonzero(off)[0]:
-            i, j = sorted((int(tets[e, a]), int(tets[e, b])))
-            mid[i, j] = pm[e]
-    return mid
-
-
 def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
     """tets from a CAD file, a shape or a primitive, with local element size: refine_at = [{"near": [x,y,z], "radius": r, "maxh_mm": h} |
     {"line": [[..],[..]], "maxh_mm": h}], hot = [((x, y, z), h)]. CAD meshes carry `mid`, mid-edge nodes on the true curved faces. scale < 1
@@ -210,47 +167,13 @@ def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
 
 
 def _mesh_once(src, maxh, refine_at, grading, scale, hot):
-    prim = isinstance(src, dict)
-    if hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: through a STEP file, as solid_fea does
-        import tempfile
-        from build123d import export_step
-        with tempfile.TemporaryDirectory() as d:
-            export_step(src, os.path.join(d, "shape.step"))
-            return _mesh_once(os.path.join(d, "shape.step"), maxh, refine_at, grading, scale, hot)
-    try:
-        import build123d  # noqa: F401  load build123d's OpenCASCADE before Netgen's (see solid_fea.mesh_geometry)
-    except ImportError:
-        pass
-    from netgen.meshing import MeshingParameters
-    from netgen.occ import OCCGeometry
-    slab, stl = prim and "slab" in src, False
-    if slab:
-        geo = OCCGeometry(_slab_face(src["slab"]), dim=2)
-    elif prim:
-        geo = OCCGeometry(_primitive(src))
-    elif isinstance(src, (str, os.PathLike)):
-        ext = os.path.splitext(str(src))[1].lower()
-        if ext == ".stl":
-            from netgen.stl import STLGeometry
-            geo, stl = STLGeometry(str(src)), True
-        elif ext in (".step", ".stp", ".brep", ".iges", ".igs"):
-            geo = SF._glued(OCCGeometry(str(src)))
-        else:
-            raise ValueError(f"unknown geometry file type {ext!r}")
-    else:
-        geo = SF._glued(OCCGeometry(src))
-    mp = MeshingParameters(maxh=float(maxh), grading=float(grading), curvaturesafety=CURVATURE_SAFETY / scale)
-    for q, h in [*_refine_points(refine_at), *hot]:
-        mp.RestrictH(float(q[0]), float(q[1]), float(q[2]), float(h))
-    ngm = geo.GenerateMesh(mp=mp)
-    if slab:
-        return extrude(np.asarray(ngm.Coordinates(), float)[:, :2], np.asarray(ngm.Elements2D().NumPy()["nodes"], np.int64)[:, :3] - 1,
-                       src["slab"]["thickness"])
-    p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
-    if len(t) == 0:
-        raise ValueError("the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": {} if stl else _mid_nodes(ngm, t),
-            "cad_volume": None if stl else float(sum(q.mass for q in geo.shape.solids))}
+    slab = src["slab"] if isinstance(src, dict) and "slab" in src else None
+    if slab is not None and not float(slab.get("thickness", 0)) > 0:
+        raise ValueError("a slab needs thickness > 0")
+    m = SF.mesh_apart(src, maxh, grading, CURVATURE_SAFETY / scale, [(*q, h) for q, h in [*_refine_points(refine_at), *hot]], mid=True)
+    if slab is not None:
+        return extrude(m["plane_points"], m["plane_tris"], slab["thickness"])
+    return {"mid": {}, "cad_volume": None, **m}  # an STL has neither
 
 
 # ---------------------------------------------------------------- linear solver: geometric nested dissection + SuperLU
@@ -1383,7 +1306,6 @@ PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surfac
              "max_pressure_mpa", "must_stay_closed"}
 AUTO_KEYS = {"clearance_mm", "friction", "may_stay_open", "max_pressure_mpa"}
 SHAPES = {"plane": {"point", "normal"}, "sphere": {"center", "radius"}, "cylinder": {"point", "axis", "radius"}}
-PRIMITIVES = {"cylinder": {"base", "axis", "radius", "height"}, "sphere": {"center", "radius"}, "slab": {"rect", "circle", "clip", "thickness"}}
 
 
 def _num(d, key, where, lo=None, hi=None, above=None):
@@ -1460,6 +1382,20 @@ def _strict_shape(d, where, extra=(), shapes=("plane", "sphere", "cylinder")):
                 raise ValueError(f"{where} {k}: {q} has no length")
 
 
+def _strict_primitive(g, where, kinds):
+    k = _one_of(g, kinds, where)
+    CM.known_keys(g, {k}, where)
+    if k == "box":
+        _vec(g[k], where + " box", (2, 3))
+    elif k == "fuse":
+        if not isinstance(g[k], (list, tuple)) or not g[k]:
+            raise ValueError(f"{where} fuse: expected a list of primitives")
+        for i, q in enumerate(g[k]):
+            _strict_primitive(q, f"{where} fuse {i + 1}", ("box", "cylinder", "sphere"))
+    else:
+        CM.known_keys(g[k], set.union(*SF.PRIMITIVES[k]), f"{where} {k}")
+
+
 def _strict(spec):
     """refuse anything the check would otherwise ignore or misread, at every level."""
     CM.known_keys(spec, SPEC_KEYS, "solid_contact")
@@ -1484,12 +1420,7 @@ def _strict(spec):
         _num(b, "nu", w)
         g = b.get("geometry")
         if isinstance(g, dict):
-            k = _one_of(g, ("box", "cylinder", "sphere", "slab"), w + " geometry")
-            CM.known_keys(g, {k}, w + " geometry")
-            if k == "box":
-                _vec(g[k], w + " geometry box", (2, 3))
-            else:
-                CM.known_keys(g[k], PRIMITIVES[k], f"{w} geometry {k}")
+            _strict_primitive(g, w + " geometry", ("box", "cylinder", "sphere", "slab", "fuse"))
         for i, r in enumerate(b.get("refine_at") or ()):
             v = f"{w} refine_at {i + 1}"
             CM.known_keys(r, {"near", "radius", "line", "maxh_mm"}, v)
