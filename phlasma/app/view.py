@@ -87,20 +87,22 @@ def assemble(verb, job, summary, out):
     return parts, [], {}
 
 
-LABEL = {".step": "STEP solid", ".dxf": "DXF outline", ".svg": "Drawing", ".stl": "STL mesh", ".glb": "GLB model", ".nc": "Toolpath", ".html": "Report"}
+LABEL = {".step": "STEP solid", ".dxf": "DXF outline", ".svg": "Drawing", ".stl": "STL mesh", ".glb": "GLB model", ".nc": "Toolpath", ".html": "Report", ".pdf": "Drawing"}
 
 
 def _files(root, out):
+    from . import words
+    words.shopping(out)
     res = []
     for d, _, fs in os.walk(out):
         for f in sorted(fs):
             p, ext = os.path.join(d, f), os.path.splitext(f)[1]
             rel = os.path.relpath(p, root).replace(os.sep, "/")
-            if ext in LABEL or f == "sealed_record.json":
+            if ext in LABEL or f in ("sealed_record.json", "buy.csv"):
                 if ext == ".svg" and "/cut/" in rel:
                     continue
-                res.append({"name": f, "label": "Sealed record" if f == "sealed_record.json" else LABEL[ext], "path": rel, "size": os.path.getsize(p),
-                            "group": "make" if ext in (".step", ".dxf", ".stl", ".glb", ".nc") else "drawing" if ext == ".svg" else "proof"})
+                res.append({"name": f, "label": "Sealed record" if f == "sealed_record.json" else "Shopping list" if f == "buy.csv" else LABEL[ext], "path": rel, "size": os.path.getsize(p),
+                            "group": "make" if ext in (".step", ".dxf", ".stl", ".glb", ".nc", ".csv") else "drawing" if ext in (".svg", ".pdf") else "proof"})
     return res
 
 
