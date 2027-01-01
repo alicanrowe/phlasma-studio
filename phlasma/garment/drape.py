@@ -539,6 +539,11 @@ def drape(job, out, log, **opts):
         if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
             lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
             Gv[lp] = float(o["bend_G_lapel"])
+        if o.get("bend_G_double"):  # opt-in: welts and zip facings are two sheets
+            from .double_layer import doubled
+            two = doubled(G["meshes"], job.get("lines"), pid, uv)
+            Gv[two] = np.maximum(Gv[two], float(o["bend_G_double"]))
+            log("bend_double", vertices=int(two.sum()), G=float(o["bend_G_double"]))
         faced(Gv, G["meshes"], pid, uv)
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
