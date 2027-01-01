@@ -326,6 +326,11 @@ def drape(job, out, log, **opts):
     T = {}
     t = time.time()
     G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
+    if o.get("from_state") and not o.get("built"):
+        with np.load(o["from_state"]) as z:
+            if "uv" in z.files and len(z["uv"]) != sum(len(M["uv"]) for M in G["meshes"]):
+                pattern.adopt(G, z)
+                log("mesh_from_state", why="the mesher placed inner points differently here")
     for s in G["seam_report"]:
         if abs(s["La_mm"] - s["Lb_mm"]) > max(3.0, 0.04 * max(s["La_mm"], s["Lb_mm"])):
             log("seam_length_mismatch", "warn", **s)
@@ -1142,13 +1147,13 @@ def drape(job, out, log, **opts):
             with open(o["items_dump"], "wb") as fh:
                 pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
         if o.get("items_only"):
-            return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {}, "seams": G["seam_report"]}
+            return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {}, "seams": G["seam_report"]}
         imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"],
                             target=tgt, height=hgt, device=None if dev != "cpu" else "cpu", log=log,
                             floor=o.get("frame", "garment") == "full", ground=o.get("ground", "#000000"))
         files["views"] = [os.path.basename(p) for p in imgs]
         T["render"] = time.time() - t
-    return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
+    return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
             "steps": n_sew + n_pose + i_settle}, "seams": G["seam_report"]}
 

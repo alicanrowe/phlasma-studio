@@ -165,6 +165,8 @@ def verdict(r):
         return "pass", d
     if r["status"] == "check_failed":
         return "fail", ",".join(r["failed_checks"]) + " " + d
+    if r["status"] == "not_fully_checked":
+        return "fail", "not fully checked: " + ",".join(r["must_state"]) + " " + d
     if r["status"] == "bad_job" or r["error"].startswith(("ValueError", "RuntimeError")):
         return "refused", r["error"]
     raise RuntimeError(r["error"])
