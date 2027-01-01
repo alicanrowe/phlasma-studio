@@ -86,6 +86,59 @@ def test_strain_is_the_stretch_put_in():
     assert pct == pytest.approx(5.0) and tri == pytest.approx(5.0) and A.sum() == pytest.approx(0.01)
 
 
+def _sheet(n=12, h=0.012, bump=0.0):
+    """two sheets of cloth sewn along x = 0, rolled round a cylinder of 12 cm radius -> (skin, points, the cylinder's own place for a pattern point)"""
+    from phlasma.garment import block_skin as K
+    from phlasma.garment import pattern
+    a = {"name": "a", "points": [[0, 0, 0], [n * 12, 0, 0], [n * 12, 150, 0], [0, 150, 0]]}
+    b = {"name": "b", "points": [[-n * 12, 0, 0], [0, 0, 0], [0, 150, 0], [-n * 12, 150, 0]]}
+    G = pattern.build({"patterns": [a, b], "seams": [{"a": 0, "la": 3, "a0": 1.0, "a1": 0.0, "b": 1, "lb": 1, "b0": 0.0, "b1": 1.0, "kind": "plain"}]}, h=h, log=lambda *a, **k: None)
+    sk, R = K.Skin(G["meshes"], G["pairs"], [], 0.0008, h), 0.12
+
+    def put(uv):
+        return np.c_[R * np.sin(uv[:, 0] / R), R * np.cos(uv[:, 0] / R), uv[:, 1]]
+    X = put(np.vstack([M["uv"] for M in G["meshes"]]))
+    out = X * [1, 1, 0] / R
+    X = X + out * np.random.default_rng(1).uniform(-bump, bump, (len(X), 1))
+    sk.orient(X, 0.0)
+    return sk, X, put
+
+
+def test_the_drawn_cloth_keeps_its_shape_and_loses_the_mesh_ripple():
+    sk, X, put = _sheet()
+    P, N = sk.drawn(X)
+    true = put(sk.uv)
+    assert np.linalg.norm(P - true, axis=1).max() < 0.0002                        # a cylinder stays one, edges and seam included
+    assert ((N * true * [1, 1, 0]).sum(1) / 0.12).min() > np.cos(np.radians(1.5))
+    sk, X, put = _sheet(bump=0.0004)
+    off = lambda n: np.degrees(np.arccos(np.clip((n * put(sk.uv) * [1, 1, 0]).sum(1) / 0.12, -1, 1)))  # noqa: E731
+    assert np.median(off(sk.drawn(X)[1])) < 0.45 * np.median(off(sk.surface(X)[1]))
+
+
+def test_the_stretch_map_is_an_average_not_a_speckle():
+    from phlasma.garment import block_finish as Z
+    sk, X, _ = _sheet()
+    _, tri, A = Z.strain(sk, sk.meshes, X)
+    assert Z.even_out(sk, sk.meshes, np.full(len(tri), 1.7), A) == pytest.approx(1.7)
+    rough = 2.0 + np.random.default_rng(2).normal(0, 1.0, len(tri))
+    flat = Z.even_out(sk, sk.meshes, rough, A)
+    assert flat.std() < 0.35 and flat.mean() == pytest.approx(2.0, abs=0.15)
+    a, b = sk.pairs.T
+    assert np.abs(flat[a] - flat[b]).max() < 1e-9                                  # no step across a seam
+
+
+def test_the_form_is_a_choice_and_keeps_every_size():
+    for verb, job in (("vest", {"chest_mm": 1000, "waist_mm": 860, "hip_mm": 1040}), ("skirt", {"waist_mm": 800, "hip_mm": 1040})):
+        size = {}
+        for shape in ("straight", "curved"):
+            m, body, pieces, seams, facts = _pieces(verb, {**job, "form": shape})
+            size[shape] = [body.girths[k] for k in ("waist", "hip")] + [body.girths["chest"]] * (verb == "vest")
+        assert size["straight"] == pytest.approx(size["curved"], abs=1.5)
+    assert block.measure_vest({})[2]["who"] == "man" and block.measure_skirt({})[2]["who"] == "woman"
+    with pytest.raises(BadJob, match="one of"):
+        block.measure_vest({"form": "round"})
+
+
 def test_fronts_mirror_and_brian_numbers():
     _, _, pieces, _, f = _pieces("vest", {"chest_mm": 1000})
     a, b = pieces[1].outline(), pieces[2].outline()

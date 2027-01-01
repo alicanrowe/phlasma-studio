@@ -70,7 +70,9 @@ Sim, one of:
 - `material` may also have `double_sided: true`, and `normal_map` (url) with `tile_mm`: the GLB's UVs are the flat pattern in mm, so set the texture's repeat to `1 / tile_mm`, wrapping both ways.
 - A dim may have `kind: "girth"`: `path` is the line the tape takes on the draped cloth (world mm) and `value` the body's measurement. `a` and `b` are its outermost points, for a plain label. Other dims may carry a `path` too, the same length followed along the cloth.
 - `pattern.pieces[i]`: `outline` is the cut line, `seam` the stitch line (a dart is part of the stitch line only), `grain` the grain arrow, `size` its width and height. `count` is how many to cut, `notches` ticks across the allowance `[[x, y], [x, y]]`.
-- A drape sim's `strain` (or null): `{url, unit: "%", min, max, p95}`; `url` is one little-endian float32 per point of the sim's `glb`, the stretch of the cloth against its flat pattern.
+- A drape sim's `strain` (or null): `{url, unit: "%", min, max, p95}`; `url` is one little-endian float32 per point of the sim's `glb`, the stretch of the cloth against its flat pattern. The map is an average over about 3 cm round each point (`smoothed_mm`, said in `what`); `max_one` is the highest before averaging, and the stretch check uses the unaveraged cloth.
+- The drawn cloth (`glb`, `frames`, parts) is the simulated one without the ripple of its mesh; measurements are taken before that.
+- Input `form` ("straight" or "curved"): the shape of the tailor's form. A chest or waist size doesn't say which, so it is `assumed` unless the request names it.
 - A drape sim has `material` (the cloth) so a replay looks like the result. Its `glb` holds the final shape, its `frames` the way there.
 - `parent` matters: an edited garment whose pieces have the same cut starts from its parent's drape and is done in about half the time.
 

@@ -144,7 +144,7 @@ def test_a_follow_up_is_not_guessed_and_a_new_part_is_a_new_part():
     for text in ("a spring that pushes 40 N at 15 mm", "another clamp that opens 50 mm", "a leather vest, 100 cm chest"):
         assert parse.edit(text, "clamp", CLAMP) is None
     vest = {"chest_mm": 1000, "length_mm": 620, "material": "leather"}
-    assert parse.edit("5 cm longer", "vest", vest)["set"] == {"length_mm": 670} and parse.edit("looser by 2 cm", "vest", vest)["set"] == {"ease_mm": 130} and parse.edit("navy, round neck", "vest", vest)["set"] == {"colour": "navy", "neckline": "round"}
+    assert parse.edit("5 cm longer", "vest", vest)["set"] == {"length_mm": 670} and parse.edit("looser by 2 cm", "vest", vest)["set"] == {"ease_mm": 100} and parse.edit("navy, round neck", "vest", vest)["set"] == {"colour": "navy", "neckline": "round"}
 
 
 def test_a_refused_request_says_what_can_be_made():

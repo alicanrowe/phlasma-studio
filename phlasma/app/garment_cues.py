@@ -11,8 +11,10 @@ WORD = {"chest_mm": r"chest|bust", "waist_mm": r"waist(?!band|coat)", "hip_mm": 
         "flare_mm": r"(?:extra |more )?flare", "allowance_mm": r"seam allowance|allowance", "width_mm": r"hide|fabric|cloth|bolt"}
 COLOUR = {"black": "black", "oxblood|burgundy|dark red": "oxblood", "natural|tan|camel": "natural", "brown|chocolate": "brown", "navy|dark blue": "navy", "stone|beige|sand": "stone"}
 NEAREST = {"red|wine|maroon": ("oxblood", "oxblood, a dark red, is the nearest colour here"), "blue|indigo": ("navy", "navy is the nearest blue here")}
+FORM = {r"curved (?:form|body|figure|shape|dummy)|wom[ae]n(?:['\u2019]?s)?|lad(?:y|ies)(?:['\u2019]?s?)?|female|bust": "curved", r"straight (?:form|body|figure|shape|dummy)|m[ae]n(?:['\u2019]?s)?|male": "straight"}
+FORM_WHY = "a {} doesn't say which body it is for; change it if the other form is closer"
 LENGTHS = {"mini": 400, "knee[- ]length": 560, "midi": 720}
-KNOWN = r"\b(?:" + "|".join([*NOUN.values(), *WORD.values(), *COLOUR, *(k for k in NEAREST), *LENGTHS, "leather|suede|hide|twill|cotton|denim|canvas|wool|linen|fabric|cloth", r"(?:round|crew|v)[- ]?neck\w*", "round", "white|cream|gr[ae]y|silver|green|olive|khaki|yellow|gold|orange|pink|purple"]) + r")\b"          # every word read below
+KNOWN = r"\b(?:" + "|".join([*NOUN.values(), *WORD.values(), *COLOUR, *FORM, *(k for k in NEAREST), *LENGTHS, "leather|suede|hide|twill|cotton|denim|canvas|wool|linen|fabric|cloth", r"(?:round|crew|v)[- ]?neck\w*", "round", "white|cream|gr[ae]y|silver|green|olive|khaki|yellow|gold|orange|pink|purple"]) + r")\b"          # every word read below
 NUM = r"(\d+(?:[.,]\d+)?)\s*(mm|cm|centimet(?:er|re)s?|millimet(?:er|re)s?|in(?:ch(?:es)?)?\b|\")?"
 
 
@@ -72,15 +74,22 @@ def parse(text, verb=None):
         job["neckline"] = "round"
     elif verb == "vest" and re.search(r"\bv[- ]?neck\w*", t):
         job["neckline"] = "v"
+    form = next((v for rx, v in FORM.items() if re.search(rf"\b(?:{rx})\b", t)), None)
+    if form:
+        job["form"] = form
+    form = form or keys["form"]["default"]
     for rx, v in LENGTHS.items():
         if verb == "skirt" and "length_mm" not in job and re.search(rf"\b(?:{rx})\b", t):
             job["length_mm"], why["length_mm"] = v, "what that word usually means on a 168 cm figure"
     assumed = [{"key": k, "value": job[k], "why": w} for k, w in why.items()]
     if verb == "vest" and "waist_mm" not in job:
-        assumed.append({"key": "waist_mm", "value": job.get("chest_mm", 1000) - 120, "why": "chest less 12 cm, the regular drop in EN 13402-3"})
+        drop = 160 if form == "curved" else 120
+        assumed.append({"key": "waist_mm", "value": job.get("chest_mm", 1000) - drop, "why": f"chest less {drop // 10} cm, the {'step' if form == 'curved' else 'regular drop'} in EN 13402-3"})
     if verb == "skirt" and "hip_mm" not in job:
         from ..garment.form import hip_for
-        assumed.append({"key": "hip_mm", "value": round(hip_for(job.get("waist_mm", 760), "woman")), "why": "the hip EN 13402-3 pairs with this waist"})
+        assumed.append({"key": "hip_mm", "value": round(hip_for(job.get("waist_mm", 760), "woman" if form == "curved" else "man")), "why": "the hip EN 13402-3 pairs with this waist" if form == "curved" else "waist and 12 cm, as on a straight figure"})
+    if "form" not in job and not given:
+        assumed.append({"key": "form", "value": form, "why": FORM_WHY.format("chest size" if verb == "vest" else "waist size")})
     assumed += [{"key": k, "value": i["default"], "why": "not in the request; a common starting value"} for k, i in keys.items() if i["required"] and k not in job]
     unread, missing = [n[0].strip() for j, n in enumerate(nums) if j not in used], []
     if not given:          # a size nobody can be: said, and never used
