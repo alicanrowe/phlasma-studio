@@ -144,6 +144,39 @@ def test_prism_from_four_setups():
 
 # ---------------------------------------------------------------- what a later setup finds
 
+@pytest.mark.parametrize("film,ok", [(0.0, True), (4e-4, True), (-4e-4, True), (1.1e-3, False), (0.01, False), (0.06, False)])
+@pytest.mark.parametrize("up", [(0, 0, 1), (0, 0, -1), (1, 0, 0)])
+def test_film_on_the_face_of_the_block(film, ok, up):
+    """plate flush with the block's face away from the tool, cut round down to `film` above that face. Under FILM = 0.001 mm the cut is through (G-code is written to
+    0.0001); anything thicker is a sheet of stock that reaches 2 sqrt 2 mm from the part's corners, whatever its thickness"""
+    assert S.FILM == 1e-3
+    s = S.orient(up)
+    mesh = trimesh.creation.box((10, 10, 5))
+    mesh.apply_transform(np.vstack([np.column_stack([s.R.T, [0, 0, 0]]), [0, 0, 0, 1]]))
+    c = s.to_part(np.array([[-7, -7, -2.5], [7, 7, 2.5]], float))
+    block = (*c.min(0), *c.max(0))
+    f = _field(s, block, 0.1, lambda X, Y: np.where(np.maximum(abs(X), abs(Y)) < 5, 2.5, -2.5 + film))
+    r = _judge(mesh, block, [(s, f)])
+    assert r["pass"] == ok and not r["gouge"]["islands"], r["leftover"]
+    if not ok:
+        assert r["leftover"]["depth_mm"] == pytest.approx(2 * math.sqrt(2), abs=0.15)
+    both = [(s, _field(s, block, 0.1, lambda X, Y: np.where(np.maximum(abs(X), abs(Y)) < 5, 2.5, 0.0))),                 # the same film between two setups
+            (S.orient(-np.array(up)), _field(S.orient(-np.array(up)), block, 0.1, lambda X, Y: np.where(np.maximum(abs(X), abs(Y)) < 5, 2.5, film)))]
+    assert _judge(mesh, block, both)["pass"] == ok
+
+
+def test_what_is_empty_from_below():
+    """first setup from +z to z = -1 on the right half; seen from -z the right half is empty under z' = 1, the rest holds stock; a cut from the side counts for nothing"""
+    B, a, b, c = (-4, -4, -3, 4, 4, 3), S.orient((0, 0, 1)), S.orient((0, 0, -1)), S.orient((1, 0, 0))
+    half = (a, _field(a, B, 0.1, lambda X, Y: np.where(X > 0, -1.0, INF)))
+    side = (c, _field(c, B, 0.1, lambda X, Y: 0 * X))
+    u = S.stock_under(b, [half, side], B, 0.1)
+    hf = S.stock_top(b, [half], B, 0.1)
+    x = b.to_part(np.column_stack([hf.xc, 0 * hf.xc, 0 * hf.xc]))[:, 0]
+    assert np.allclose(u[:, x > 0.06], 1.0) and np.isneginf(u[:, x < -0.01]).all()
+    assert (hf.z == 3).all() and np.isneginf(S.stock_under(b, [side], B, 0.1)).all()
+
+
 def test_stock_seen_by_a_later_setup():
     B = (-10.0, -8.0, -4.0, 10.0, 8.0, 4.0)
     c = math.radians(30)
@@ -302,6 +335,20 @@ def test_region_keeps_the_rest_of_the_block(tmp_path):
     assert S.region({"box": [-4, -3, 4, 3]}, part, M.pose_of(job["setups"][0], part)).area == 48.0
     with pytest.raises(BadJob, match="off the part"):
         M.cam3d({**job, "setups": [{**job["setups"][0], "region": {"facets": [[0, 0, 5]]}}]}, str(tmp_path / "q"), LOG)
+
+
+def test_added_rough_after_a_rough_with_a_region(tmp_path):
+    """the finishing ball is too short for the stock beside it, so a rough op with it is added; the op it is modelled on has a region, which is no option of rough()"""
+    a, b = trimesh.creation.box((20, 16, 12)), trimesh.creation.box((12, 10, 10))
+    b.apply_translation([0, 0, 2])
+    trimesh.boolean.difference([a, b], engine="manifold").export(tmp_path / "p.stl")
+    short = {**_tool(2, "flat", 2.0, 3.0), "holder": [[9.5, 40.0, 10.0]]}
+    job = {"_dir": str(tmp_path), "mesh": "p.stl", "controller": "linuxcnc", "stock": {"margin_mm": 0.0, "top_mm": 0.0}, "sim": {"px_mm": 0.15}, "tools": [_tool(1, "flat", 4.0, 14.0), short],
+           "setups": [{"up": [0, 0, 1], "floor_mm": -9.0, "ops": [{"op": "rough", "tool": 1, "stepdown": 2.0, "leave": 0.15, "region": {"box": [-6, -5, 0, 5]}},
+                                                                  {"op": "finish", "tool": 2, "scallop": 0.02}]}]}
+    r = M.cam3d(job, str(tmp_path / "o"), LOG)
+    ops = json.load(open(r["outputs"]["report"]))["setups"][0]["ops"]
+    assert [o["op"] for o in ops][:2] == ["rough", "rough"] and "out of reach" in ops[1]["added"], ops
 
 
 # ---------------------------------------------------------------- bore

@@ -28,7 +28,8 @@ FILM = 2e-3                                                          # mm: a col
 def load_step(path, tol, ang=0.1):
     """STEP solid -> trimesh within tol mm of the true surface, ang: largest turn between facets (rad). The mesher keeps its tolerance along the rims of a
     cylinder but joins them with diagonals over two steps, which lie four times as deep. So the result is measured (centre and edge middles of the 150 longest
-    facets, to the STEP surface) and meshed again finer until it holds; the number is in metadata["step_measured_mm"]."""
+    facets, to the STEP surface) and meshed again finer until it holds; the number is in metadata["step_measured_mm"]. On a wide cylinder the mesher stops at the
+    angle and takes no notice of a smaller chord tolerance: when a finer one changes nothing, the angle is halved."""
     import trimesh
     try:
         from build123d import import_step
@@ -37,7 +38,8 @@ def load_step(path, tol, ang=0.1):
     s = import_step(path)
     if not s.solids():
         raise BadJob(f"cam3d: {os.path.basename(path)} holds no solid")
-    for part in (4, 8, 16, 32):
+    was = math.inf
+    for part in (4, 8, 16, 32, 32, 32, 32):
         v, t = import_step(path).tessellate(tol / part, ang)         # a fresh shape: a mesh once made is kept by the shape
         m = trimesh.Trimesh(np.array([(p.X, p.Y, p.Z) for p in v]), np.array(t), process=True)
         m.update_faces(m.nondegenerate_faces(height=None))          # the apex of a cone comes with a facet of no area
@@ -50,6 +52,7 @@ def load_step(path, tol, ang=0.1):
         if off <= tol:
             m.metadata["step_measured_mm"] = off
             return m
+        ang, was = ang / 2 if off > 0.9 * was else ang, off
     raise BadJob(f"cam3d: the facets of {os.path.basename(path)} stay {off:.4f} mm off its surface, over step_tol_mm {tol}")
 
 

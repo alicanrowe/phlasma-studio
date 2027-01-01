@@ -60,6 +60,19 @@ def test_step_facets_keep_the_stated_tolerance(tmp_path):
     assert Q._off_surface(c[k], b3.import_step(p).faces()) > 0.05
 
 
+def test_wide_cylinder_is_meshed_finer_by_angle(tmp_path):
+    """radius 81.5: the mesher stays at r (1 - cos(0.025)) = 0.025 mm whatever chord tolerance it is given; only a smaller angle helps"""
+    p = _save(tmp_path / "w.step", b3.Cylinder(81.5, 8))
+    for tol in (0.02, 0.005):
+        m = Q.load_step(p, tol)
+        mid = m.triangles_center[np.abs(m.face_normals[:, 2]) < 0.01]
+        e = m.triangles[np.abs(m.face_normals[:, 2]) < 0.01][:, [0, 1, 2, 0], :2]
+        sag = 81.5 - min(np.hypot(*(0.5 * (e[:, 1:] + e[:, :-1])).reshape(-1, 2).T).min(), np.hypot(mid[:, 0], mid[:, 1]).min())
+        assert m.is_watertight and sag <= tol and m.metadata["step_measured_mm"] == pytest.approx(sag, abs=2e-4)
+    with pytest.raises(M.BadJob, match="over step_tol_mm"):
+        Q.load_step(p, 3e-5)
+
+
 def test_holes_are_found_and_bosses_slots_and_cross_holes_are_not(tmp_path):
     s = b3.Box(50, 30, 8) - _hole(2, -5, 5, -15) - _hole(3.5, 1, 5, -15) - _hole(2.5, -1, 5, 0) - _hole(3, -5, -2, 15) + _hole(4, 3, 7, 15)
     s = s - b3.Pos(0, 11, 0) * b3.extrude(b3.SlotOverall(12, 4), 10, both=True) - b3.Pos(-22, 0, 0) * b3.Rot(90, 0, 0) * b3.Cylinder(1, 40)

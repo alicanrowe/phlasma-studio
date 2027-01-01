@@ -25,7 +25,7 @@ from . import cam3d_parts as Q, cam_sim3d as J
 from .cam3d_core import NOTE, HeightField
 
 FAR = 1e9
-FILM = 1e-3                                                          # mm: two cuts that meet within this leave nothing between them (the posts write 1e-4)
+FILM = 1e-3                                                          # mm: two cuts that meet within this, or a cut and a face of the block, leave nothing between them (the posts write 1e-4)
 
 
 # ---------------------------------------------------------------- poses
@@ -215,6 +215,28 @@ def stock_top(setup, done, block, px):
     out = np.empty(len(O))
     _tops(np.ascontiguousarray(O), np.ascontiguousarray(d), T0, T1, *_pack(done), out)
     return hf.like(np.where(np.isfinite(out), high - np.where(np.isfinite(out), out, 0.0), low).reshape(X.shape))
+
+
+def stock_under(setup, done, block, px):
+    """height (ny, nx) in `setup`, on the grid of stock_top, under which a column is surely empty: what earlier setups from exactly the other side took, a pixel too little
+    rather than too much; -inf where none did. Setups from other directions are left out (their hollows count as solid)"""
+    x0, y0, nx, ny, _, high = frame(setup, block, px)
+    hf = HeightField(x0, y0, px, np.full((ny, nx), -np.inf))
+    X, Y = np.meshgrid(hf.xc, hf.yc)
+    O = setup.to_part(np.column_stack([X.ravel(), Y.ravel(), np.full(X.size, high)]))
+    out = np.full(len(O), -np.inf)
+    for s, h in done:
+        if s.up @ setup.up < -1 + 1e-12:
+            G, Z = _pack([(s, h)])
+            a = s.to_setup(O)
+            _under(G[0], Z, np.ascontiguousarray(a), high, out)
+    return out.reshape(X.shape)
+
+
+@nb.njit(cache=True)
+def _under(g, Z, A, high, out):
+    for q in range(len(A)):
+        out[q] = max(out[q], high - (_lohi(g, Z, A[q, 0], A[q, 1])[1] - A[q, 2]))
 
 
 def swept(moves, tools, points, setup, block, px):
@@ -494,6 +516,9 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
 
     def add(p, skip=-1):
         p = p[stock_has(p, block, done, skip=skip)]
+        if skip >= 0:                                               # less than FILM of the block left under the cut: cut through
+            q = p - FILM * done[skip][0].up
+            p = p[((q >= b[0]) & (q <= b[1])).all(1)]
         into, d = solid.inside(p), solid.dist(p)
         for w, m in ((below, into), (above, ~into)):
             if skip >= 0 and m.any() and d[m].max() > w[0]:

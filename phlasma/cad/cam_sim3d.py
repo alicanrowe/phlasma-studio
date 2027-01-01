@@ -176,8 +176,8 @@ def _note(ev, k, pen, x, y, z):
 
 
 @nb.njit(cache=True)
-def _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev):
-    """lower the stock to the swept cutter; returns the removed height sum and the deepest axial engagement; notes rapid and flute-length events"""
+def _carve(h, und, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev):
+    """lower the stock to the swept cutter; returns the removed height sum and the deepest axial engagement; notes rapid and flute-length events. und: see _step"""
     ny, nx = h.shape
     bx0, by0, bx1, by1 = _box(p)
     i0, i1 = _span(bx0 - R, bx1 + R, x0, px, nx)
@@ -202,7 +202,11 @@ def _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
                 if rapid:
                     _note(ev, 0, hh - z, x, y, z)
                 elif hh - tip > flute + tol:
-                    _note(ev, 4, hh - tip - flute, x, y, tip)
+                    w = hh - tip
+                    if und.size:
+                        w = min(w, hh - und[j, i])
+                    if w > flute + tol:
+                        _note(ev, 4, w - flute, x, y, tip)
     return tot, ap
 
 
@@ -258,14 +262,16 @@ def _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev):
 
 
 @nb.njit(cache=True)
-def _step(h, last, T, bmax, x0, y0, px, p, tl, bod, nbod, floor, tol, idx, rapid, ev, res):
+def _step(h, und, last, T, bmax, x0, y0, px, p, tl, bod, nbod, floor, tol, idx, rapid, ev, res):
+    """und: height under which a column is empty, or an array without pixels. Only a move straight down may count on it: there the flutes have passed through a thin skin
+    before the neck gets to it, and no more than the skin is ever in them. A move sideways or down a ramp brings the neck against the skin: the full depth counts"""
     R, rf, rc, flute, core, tanp = tl[0], tl[1], tl[2], tl[3], tl[4], tl[5]
     vertical = p[0] == 0.0 and p[10] < VERT
     if core > 0 and p[0] == 0.0 and not rapid and p[7] < p[4] and (vertical or -p[11] >= tanp):
         _core(h, x0, y0, px, p, core, rf, rc, floor, tol, ev)
     if not vertical:                                                # the shank arrives with the flutes, the holder ahead of them: test the uncut stock
         _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev)
-    v, ap = _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
+    v, ap = _carve(h, und if vertical else und[:0], last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
     if vertical:                                                    # straight down: the flutes open the hole before the shank enters it
         _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev)
     res[0] += v
@@ -278,7 +284,7 @@ def _chords(sw, r, tol):
 
 
 @nb.njit(cache=True)
-def _run(M, tl, bod, nbod, h, last, T, x0, y0, px, floor, tol, sweep_tol, ev, res):
+def _run(M, tl, bod, nbod, h, und, last, T, x0, y0, px, floor, tol, sweep_tol, ev, res):
     """M rows: type (0 rapid, 1 line, 2 arc), tool row (-1 = skip), start xyz, end xyz, cx, cy, dir (+1 ccw), sweep, r_start, r_end"""
     ny, nx = h.shape
     bmax = np.full((ny // _BLK + 1, nx // _BLK + 1), np.inf)
@@ -287,7 +293,7 @@ def _run(M, tl, bod, nbod, h, last, T, x0, y0, px, floor, tol, sweep_tol, ev, re
         q, k = M[n], int(M[n, 1])
         if k < 0:
             continue
-        a = (h, last, T, bmax, x0, y0, px, p, tl[k], bod[k], nbod[k], floor, tol, n, q[0] == 0.0, ev[n], res[n])
+        a = (h, und, last, T, bmax, x0, y0, px, p, tl[k], bod[k], nbod[k], floor, tol, n, q[0] == 0.0, ev[n], res[n])
         if q[0] < 2:
             c = 1
             if q[7] < q[4] and math.hypot(q[5] - q[2], q[6] - q[3]) >= VERT:
@@ -459,13 +465,15 @@ def _approach(i, m, q, high, errors, event, prev, top, limits):
 
 
 def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=None, table_z=None, fixtures=(), non_center_cutting=(), plunge_deg=45.0,
-              contact_tol=0.005, clearance=0.0, sweep_tol=5e-4, arc_tol=0.01):
+              contact_tol=0.005, clearance=0.0, sweep_tol=5e-4, arc_tol=0.01, under=None):
     """Replay. moves: output of cam.parse_gcode (or its move list); tools: {id: Tool3}; stock: HeightField, or box (x0, y0, z0, x1, y1, z1) with px.
     bottom: underside of a HeightField stock (cuts below it are air); leave it out and everything below counts. target: mesh / triangles / HeightField the
     shank and holder must also miss. limits: (xmin, ymin, zmin, xmax, ymax, zmax) for the tip. fixtures: boxes, tested with the cutter as a full cylinder.
     non_center_cutting: tool ids (or Tool attribute center_cutting=False; attribute core_r, default 0.3 r, this module's own choice) that must not
     fall steeper than plunge_deg onto material under their centre. contact_tol: overlap (radial and axial) below this is not contact.
-    clearance: extra radius on shank and holder. A shank as wide as the cutter counts as rubbing when material above the flutes is within one pixel."""
+    clearance: extra radius on shank and holder. A shank as wide as the cutter counts as rubbing when material above the flutes is within one pixel.
+    under: array like stock.z, the height under which a column holds no stock at all (an earlier setup came from below). It counts in the flute check of moves
+    straight down only, which otherwise takes the stock for solid down to the tip."""
     errors, notes = [], []
     if isinstance(moves, dict):
         errors += [str(e) for e in moves.get("errors", [])]
@@ -584,7 +592,7 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
     h, last = np.array(stock.z, float), np.full(stock.z.shape, -1, np.int64)
     ev, res = np.zeros((n, len(KINDS), 4)), np.zeros((n, 2))
     T = np.full_like(h, -np.inf) if tg is None else tg.T
-    _run(M, tl, bod, nb_, h, last, T, stock.x0, stock.y0, px, floor, contact_tol, sweep_tol, ev, res)
+    _run(M, tl, bod, nb_, h, np.zeros((0, 0)) if under is None else np.ascontiguousarray(under, dtype=float), last, T, stock.x0, stock.y0, px, floor, contact_tol, sweep_tol, ev, res)
     for i, k in np.argwhere(ev[:, :, 0] > 0):
         event(int(i), KINDS[k], ev[i, k, 0], ev[i, k, 1:])
     if len(fixtures):

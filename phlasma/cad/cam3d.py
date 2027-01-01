@@ -414,7 +414,7 @@ def plan(job, stock=None, pose=None):
                 if blocked > 0 and clean and left is not None:       # stock too high for this cutter's reach: take it down in steps first, as another rough op would
                     base = [o for o in job["ops"][:k] if o["op"] == "rough"][-1]
                     sd = min(float(base.get("stepdown", t.flute_len)), 0.5 * t.r if t.kind == "ball" else t.r, 0.8 * t.flute_len)
-                    kr = {**_opts(rough, base, {"prog", "target", "stock_top", "tool"}), "stepdown": sd, "stock": left, "z_floor": floor}
+                    kr = {**_opts(rough, {q: v for q, v in base.items() if q != "region"}, {"prog", "target", "stock_top", "tool"}), "stepdown": sd, "stock": left, "z_floor": floor}
                     for q in ("stepover", "stepup", "feed", "plunge"):
                         kr.pop(q, None)
                     r = rough(prog, hf, top, t, **kr)
@@ -450,7 +450,7 @@ def replay(files, controller, pl, job):
         table.update(rb["tools"])
     stock = pl.get("stock") or pl["box"]
     target = Q.target_of(pl["target"], pl.get("stock") or J.box_stock(pl["box"], pl["px"]), pl["box"][2])
-    sim = J.simulate3({"moves": moves, "errors": errors, "tools": table}, pl["tools"], stock, px=pl["px"], bottom=pl["box"][2], target=target, limits=job.get("limits"),
+    sim = J.simulate3({"moves": moves, "errors": errors, "tools": table}, pl["tools"], stock, px=pl["px"], bottom=pl["box"][2], target=target, limits=job.get("limits"), under=pl.get("under"),
                       fixtures=job.get("fixtures", ()), **({"table_z": job["table_z"]} if "table_z" in job else {}))
     return Q.true_points(sim, moves, pl["tools"], pl.get("points", {}), stock, pl["px"], pl["box"][2]), rules, moves
 
@@ -531,6 +531,7 @@ def two_sides(job, cid, out, log):
             z_part = float(plans[0]["mesh"].bounds[0][2])
             turned, under = Q.turned_stock(sims[0], z_part, j["stock"]["top_mm"], flip)
         pl = plan(j, turned if k else None)
+        pl["under"] = under if k else None
         log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
         sim, r, mv = replay(_post(pl, cid, j, out, outs, f"setup{k + 1}_"), cid, pl, j)
         for a, b in ((plans, pl), (sims, sim), (rules, r), (moves, mv)):
@@ -600,6 +601,7 @@ def many_setups(job, cid, out, log):
             raise BadJob(f"cam3d: {e}") from None
         j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
         pl = plan(j, stock, pose)
+        pl["under"] = S3.stock_under(pose, done, block, px) if done else None
         log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
         x, y, z = pose.origin
         opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
