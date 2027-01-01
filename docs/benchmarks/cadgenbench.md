@@ -48,13 +48,13 @@ Three gaps account for most of it: **arcs in extruded outlines** (4 of 8), **fil
 | id | Volume change (mm3) | By hand (mm3) | Probes met | Gate | PHLASMA | Reading |
 |---|---|---|---|---|---|---|
 | 208 | -539.67 | -539.63 | 2 / 2 | valid | ok | request says -X; the only end with both edges chamfered is at -Z in the file |
-| 209 | 31014.36 | 31014.32 | 2 / 2 | valid | ok | the plate is thickened; the bent flange keeps its thickness |
+| 209 | 31014.28 | 31014.32 | 2 / 2 | valid | ok | the plate is thickened; the bent flange keeps its thickness |
 | 218 | -514.80 | -514.80 | 1 / 1 | valid | ok | request says +Z; the only boss with a foot fillet faces -Z |
-| 224 | 585.6 | none | 2 / 2 | valid | ok | |
-| 231 | 4380.6 | none | 2 / 2 | valid | ok | 10 mm in all, 5 per side |
-| 243 | 95.2 | none | 2 / 2 | valid | ok | |
+| 224 | 585.64 | none | 2 / 2 | valid | ok | |
+| 231 | 4380.23 | none | 2 / 2 | valid | ok | 10 mm in all, 5 per side |
+| 243 | 95.21 | none | 2 / 2 | valid | ok | |
 | 248 | 64677 | none | 3 / 3 | valid | ok | |
-| 250 | 4049.2 | none | 3 / 3 | **invalid** | check_failed | "next nearest mounting hole" read as the dia 13 hole 39 mm away |
+| 250 | 4049.19 | none | 3 / 3 | **invalid** | check_failed | "next nearest mounting hole" read as the dia 13 hole 39 mm away |
 
 208 and 218 name a direction that does not match the file's axes. If the reference follows the words instead, they are wrong.
 
