@@ -19,7 +19,7 @@ from ..request.units import G0, SCREWS
 
 METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6": "7075-T6 aluminium", "304_annealed": "304 stainless", "316_annealed": "316 stainless", "1018_cold_drawn": "1018 steel, cold drawn", "A36": "A36 steel",
          "A1008_CS": "cold-rolled sheet steel", "4140_annealed": "4140 steel, annealed", "brass_C360": "C360 brass", "Ti_6Al_4V": "Ti-6Al-4V titanium", "S235": "S235 steel", "S355": "S355 steel", "C45": "C45 steel", "galvanised_CS": "galvanised sheet steel",
-         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate"}
+         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin"}
 PROCESS = {"cnc": "machined", "laser": "laser cut", "sheet": "bent from sheet", "fdm": "3D printed"}
 DIRS = {"down": "downward", "up": "upward", "out": "straight out", "in": "straight in", "side": "sideways"}
 SIZES = [f"M{d:g}" for d in SCREWS if 2 <= d <= 24]

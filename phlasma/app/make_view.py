@@ -757,7 +757,7 @@ def sketch(root, job, sub):
     spec["material"] = spec.get("material") or (m.get("spec") or {}).get("material") or "6061_T6"
     d = m.get("diagnosis") or {}
     c = _candidate({"spec": spec}, m.get("winner") or d.get("candidate"))
-    had = m.get("params") or d.get("params")
+    had = m["params"] if m.get("params") is not None else d.get("params")
     if not c or had is None:
         return {"unsupported": True, "why": "This shape can\u2019t be drawn before it is worked out."}
     params = {}

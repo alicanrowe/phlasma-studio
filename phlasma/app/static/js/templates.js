@@ -74,7 +74,8 @@ export function unitText(input) {
 }
 
 export function choiceLabel(input, v) {
-  return low((input.choices || []).find((c) => c.value === v)?.label ?? String(v ?? 'not said'));
+  const t = (input.choices || []).find((c) => c.value === v)?.label ?? String(v ?? 'not said');
+  return input.key === 'material' ? t : low(t); // a material's name keeps its capital
 }
 
 /** the sentence as plain text, kept as the request of an edited run */
