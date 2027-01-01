@@ -159,11 +159,11 @@ Edges:
   fillet, chamfer   r, edges: "vertical" (parallel to z), "all", {{"parallel": "x", "of": id}}, or {{"between": [id, id]}} (where two elements meet). "optional": true for cosmetic ones. Put fillets BEFORE the holes unless the holes are meant
 "skip_if": expression: the element is left out when it is 0 or less. "allow_overlap": true on an add that may lie inside what is there.
 The first element adds. Every add must touch the body and add something; every cut must remove something, and should overshoot by 1 mm at open faces (start at -1, length t + 2). The result is ONE body. Words like rib, lip, notch, keyway are boxes or prisms; a keyway in a bore is a box cut from the centre.
-It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
+It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), except a turned shoulder that something seats against, such as under the flange of a bushing: leave that sharp, walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
 Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
-  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v); bcd_mm; points [[u,v],...]; countersunk, counterbored
+  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
   bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis. Optional fit "H7"|"clearance"|"press"|"plain", min_length_mm
   boss           d_mm, length_mm: a round peg.   pad: a flat face, w_mm h_mm or d_mm, or none of them
   slot           w_mm, l_mm, along "u"|"v".   cavity: open pocket, w_mm l_mm or d_mm, and depth_mm
@@ -174,7 +174,7 @@ loads: {{"on": interface id, "force_n": [x,y,z] | "moment_nmm": [x,y,z] | "press
 limits: max_deflection_mm, min_safety_factor, max_mass_g, min_wall_mm. Only if stated.
 size_mm {{"x": {{"eq"|"max"|"min": 100}}, ...}} and stated_dims [{{"what": "plate_thickness", "value": 6, "op": "eq"|"min"|"max"}}] are for WAY 2; a described solid has its sizes in dims.
 
-NOTHING DROPPED: every number and every shape word of the request must be in the quote of something that uses it. What the part does not need (what it is for, a product name with a number, the size of the thing it fits when the hole is given, a finish) goes in notes: {{"quote": "...", "why": "..."}}. A force, torque or mass may not go in notes.
+NOTHING DROPPED: every number and every shape word of the request must be in the quote of something that uses it, or be a value in limits (those need no quote and no note). What the part does not need (what it is for, a product name with a number, the size of the thing it fits when the hole is given, a finish) goes in notes: {{"quote": "...", "why": "..."}}. A force, a torque or a mass, also the part's own weight limit, goes in loads or limits, never in notes.
 NOTHING INVENTED: a number of your own has a why.
 
 WHEN TO REFUSE, AND WHEN NOT
@@ -234,23 +234,24 @@ def _fact_lines():
 
 FACT_RULES = f"""You read one plain request for ONE mechanical part and list the facts that must be true of the finished part, as JSON. Someone else designs the part. Your list is used to check it with measuring tools, so write only what the request says, never how you would build it. There are no coordinates. Answer with one JSON object only.
 
-{{"schema": "{F.SCHEMA}", "facts": [...], "contradictions": [], "vague": [], "not_one_part": null, "notes": []}}
+{{"schema": "{F.SCHEMA}", "facts": [...], "contradictions": [], "vague": [], "not_one_part": null, "unmeasured": [], "notes": []}}
 
 UNITS: mm, N, kg for a carried mass, N mm, g for the part's own mass, degrees. Convert inches (1 in = 25.4 mm) without rounding.
 
-Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Skip a key that is not stated. Kinds and keys:
+Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Leave out every key the request does not state, also a count ("M3 holes at 30 x 30" has none), as long as one key is left that can be measured. Kinds and keys:
 {_fact_lines()}
 
-  size           an overall size of the whole part. Use mm_min or mm_max for "at least", "no more than". which is "any" when the words do not say
-  thickness      of a plate, sheet or wall
+  size           an overall size of the whole part, from end to end. Use mm_min or mm_max for "at least", "no more than". How far a part sticks out or reaches to where something hangs or sits is mm_min: the part may go on a little past it. which is "any" when the words do not say
+  thickness      of a plate, sheet, wall or prong, and the width of a ring or rim: metal between two parallel or coaxial faces
+  edge           the height of a narrow end face: the thin end of a wedge or ramp, a lip, a blunt tip. "thin edge 5 mm" is edge with mm 5, never a distance
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
   spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
-  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width. A gap between prongs counts as a slot: three prongs, two slots
-  pocket         an open recess or the inside of a box
+  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width, l_mm the length. screw "M6" instead of w_mm when only the bolt is named ("slots for M6 bolts"). A gap between prongs counts as a slot: three prongs, two slots
+  pocket         an open recess or the inside of a box. depth_mm alone is enough when the words give no more
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
-  distance       from and to are like "hole d=8", "bore d=12", "edge", "face"
+  distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice: "block centres 70 mm apart" is from "pattern M3", to "pattern M3"). No other words
   load           mass_kg for something carried, force_n, or torque_nmm. direction: down, along (along the part's length), across, pull (away from its fixing), any. arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made
@@ -261,6 +262,7 @@ RULES
 - "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". Where a kind has no range keys, give the number.
 - An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 12.5 mm cuvette", "for a 36 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("38.5 mm hole", "12 mm bore") gets exactly that size.
 - Holes named only by a screw size get screw, not d_mm.
+- unmeasured: a requirement on the shape that none of these kinds and keys can say: {{"quote": "...", "why": "..."}}. Put it here and make no fact of it; never bend a kind to something it does not mean. It is shown to the person as not checked. A load, a mass and a limit always go in a fact.
 - notes: words copied from the request that hold a number no fact uses (what the part is for, a speed, a model number, a keyway depth).
 - contradictions: only when two statements cannot both be true of any part (a bore larger than the outside, holes closer than their own size, a feature outside the stated outline), or a material cannot exist in the stated conditions. Say which two in one sentence. A weak or heavy design is NOT a contradiction; the check finds that out.
 - vague: only when no part could be checked: no shape, no size and no job, or it refers to something you cannot see ("same as last time"). An open thickness, radius, position or grade is normal and is NOT vague.
@@ -446,6 +448,9 @@ def accept(answer, text, facts=None):
         res["refused"] = "the reading was not accepted: " + "; ".join([*res["feedback"], *(f"facts: {f}" for f in res["feedback_facts"])])
         return res
     spec["assumed"].append({"key": "context.reader", "value": "language model", "why": "this spec was read from the sentence by an outside model, then checked against it"})
+    lost = (res["facts"] or {}).get("unmeasured")
+    if lost:
+        spec["assumed"].append({"key": "context.unmeasured", "value": "; ".join(f"{u['quote']!r} ({u['why']})" for u in lost), "why": "the second reading found this in the request and no measurement holds the part to it: look at it yourself"})
     if res["doubts"]:
         spec["assumed"].append({"key": "context.doubts", "value": res["doubts"], "why": "seen while checking the reading; none of them proves it wrong"})
     res.update(job={"text": text, "spec": spec, **({"facts": res["facts"]} if res["facts"] else {})}, assumed=spec["assumed"])

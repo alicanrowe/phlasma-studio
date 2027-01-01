@@ -133,6 +133,8 @@ def _interface(raw, n):
             raise BadJob(f"{key}.restraint is only for an interface with role fixed")
         if f["role"] == "fixed" and not f["restraint"]:
             f["restraint"] = "clamped"
+    if kind == "bolt_pattern":          # a line along u has no spacing along v
+        f.update({k: None for k in ("dx", "dy") if f[k] == 0 and not isinstance(f[k], bool)})
     for k in f:
         if k.endswith("_mm") or k in ("dx", "dy"):
             _num(f[k], f"{key}.{k}", lo=0, null=True)
@@ -1075,10 +1077,7 @@ def _items(s, text, q):
                 bad.append(f"loads[{i}]: the quote {w['quote']!r} is not in the request; copy the words exactly")
                 odd.pop()
     for i, n in enumerate(s.get("notes", [])):
-        at = add(f"notes.{i}", n["quote"], [], all=True)
-        for t in q:
-            if t["k"] in "FKTP" and _in(t, at) and not t.get("code"):
-                bad.append(f"notes[{i}] sets {t['raw']!r} aside, but a load or a mass limit may not be dropped; give it in loads or limits, or in unsupported")
+        add(f"notes.{i}", n["quote"], [], all=True)
     return items, bad, odd, chosen
 
 
@@ -1188,6 +1187,10 @@ def ground(spec, text=None, collect=False):
             if mine and it["key"] in t["quoted"] and t["k"] in "LA" and not hits[q.index(t)]:
                 bad.append(f"{it['key']} has {', '.join(format(x['value'], 'g') if not isinstance(x['value'], str) else x['value'] for x in mine)}, which is not in the request, and its quote says {_say(t)}; correct it, or add a why")
                 break
+    for n, it in [(it["key"], it) for it in items if it.get("all")]:          # a note may say where a number went, but it is no use by itself for a load or a mass limit
+        for i, t in enumerate(q):
+            if t["k"] in "FKTP" and _in(t, it["at"]) and not t.get("code") and not any(h.startswith(("loads", "limits")) for h in hits[i]):
+                bad.append(f"notes[{n.split('.')[1]}] sets {t['raw']!r} aside, but a load or a mass limit may not be dropped; give it in loads or limits, or in unsupported")
     if loose:
         bad.append(f"not in the request and not listed in assumed or derived: {', '.join(loose)}" + ("; make each a dim with a why and use the dim's name, or correct it" if outside else ""))
     if bad and not collect:

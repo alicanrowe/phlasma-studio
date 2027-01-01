@@ -170,7 +170,7 @@ def test_a_process_the_words_name():
 
 # ---------------------------------------------------------------- facts
 @pytest.mark.parametrize("fact, word", [
-    ({"fact": "holes", "count": 3, "d_mm": 6.5, "quote": "two 6.5 mm holes"}, "count is 3"), ({"fact": "size", "mm": 2, "quote": "2 inch long"}, "50.8 mm"), ({"fact": "holes", "count": 2, "quote": "two 6.5 mm holes"}, "needs d_mm or"),
+    ({"fact": "holes", "count": 2, "d_mm": 7, "quote": "two 6.5 mm holes"}, "d_mm is 7"), ({"fact": "size", "mm": 2, "quote": "2 inch long"}, "50.8 mm"), ({"fact": "slot", "count": 2, "quote": "two 6.5 mm holes"}, "needs w_mm or"),
     ({"fact": "weight", "quote": "x"}, "must be one of size"), ({"fact": "size", "mm": 50.8}, "quote"), ({"fact": "size", "mm": 77, "quote": "two inches"}, "not in the request"), ({"fact": "size", "mm": 50.8, "wich": "any", "quote": "2 inch long"}, "wich")])
 def test_a_wrong_fact_gets_one_plain_sentence(fact, word):
     with pytest.raises(S.BadSpec) as e:
@@ -286,3 +286,46 @@ def test_wrong_numbers_are_still_caught():
                 for f in (1.1, 1 / 25.4, 7.3):
                     r = ac(lambda s: s["dims"][n].update(value=d["value"] * f), text, spec)
                     assert any(n in x for x in r["feedback"]), (text, n, f)
+
+
+# ---------------------------------------------------------------- what fresh readers wrote
+def test_a_fact_may_leave_out_what_the_text_leaves_out():
+    t = "Plate with M3 holes at 30 x 30, slots for M6 bolts, a 35 mm deep pocket, thin edge 5 mm, block centres 70 mm apart, tapped M4 into each leg, three prongs with 3.2 mm gaps, 5 mm from the logo, 8 kg"
+    f = F.validate({"facts": [{"fact": "holes", "screw": "M3", "quote": "M3 holes"}, {"fact": "slot", "screw": "M6", "quote": "slots for M6 bolts"}, {"fact": "pocket", "depth_mm": 35, "quote": "35 mm deep pocket"},
+                              {"fact": "edge", "mm": 5, "quote": "thin edge 5 mm"}, {"fact": "distance", "mm": 70, "from": "centre of one hole pattern", "to": "pattern M3", "quote": "block centres 70 mm apart"},
+                              {"fact": "holes", "count": 2, "thread": "M4", "quote": "tapped M4 into each leg"}, {"fact": "slot", "count": 2, "w_mm": 3.2, "quote": "three prongs with 3.2 mm gaps"},
+                              {"fact": "distance", "mm": 5, "from": "logo", "to": "edge", "quote": "5 mm from the logo"}]}, t)
+    from phlasma.request import factcheck
+    said = [u["quote"] for u in f["unmeasured"]]
+    assert "5 mm from the logo" in said and len(f["facts"]) + len(said) == 8          # nothing is lost: measured, or listed as not measured
+    assert all(F.form(g) is None or F.form(g) in getattr(factcheck, "FORMS", ()) for g in f["facts"]) and F.validate(f, t) == f
+    assert {3, None} >= {g["count"] for g in f["facts"] if g["fact"] == "holes"} - {2}
+    with pytest.raises(BadJob, match="give it as a load"):
+        F.validate({"facts": f["facts"], "unmeasured": [{"quote": "8 kg", "why": "x"}]}, t)
+    with pytest.raises(BadJob, match="needs"):
+        F.validate({"facts": [{"fact": "slot", "count": 2, "quote": "slots for M6 bolts"}]}, t)
+
+
+def test_a_count_that_differs_from_the_quote_is_a_doubt():
+    """"each leg" and gaps between prongs give counts the words do not; the judge counts the solid"""
+    r = ac(facts={"facts": [{"fact": "holes", "count": 3, "d_mm": 6.5, "quote": "two 6.5 mm holes"}]})
+    assert r["refused"] is None and any("count is 3" in d for d in r["doubts"])
+
+
+def test_what_is_not_measured_is_shown():
+    r = ac(facts={**FACTS, "unmeasured": [{"quote": "rounded edges", "why": "no size is given"}]})
+    assert r["refused"] is None and any(a["key"] == "context.unmeasured" and "rounded edges" in a["value"] for a in r["job"]["spec"]["assumed"])
+
+
+def test_a_note_may_say_where_a_limit_went():
+    t = T + ", under 900 g"
+    note = {"quote": "under 900 g", "why": "is limits.max_mass_g"}
+    assert ac(lambda s: s.update(notes=[note], limits={"max_mass_g": 900}), text=t)["feedback"] == []
+    assert any("may not be dropped" in x for x in ac(lambda s: s.update(notes=[note]), text=t)["feedback"])
+
+
+def test_a_line_of_holes_with_a_zero_across():
+    v = S.validate({"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M3", "count": 2, "layout": "line", "dx": 10, "dy": 0}]})
+    assert v["interfaces"][0]["dx"] == 10 and v["interfaces"][0]["dy"] is None
+    with pytest.raises(BadJob, match="exactly one of dx, dy"):
+        S.validate({"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M3", "count": 2, "layout": "line", "dx": 0, "dy": 0}]})
