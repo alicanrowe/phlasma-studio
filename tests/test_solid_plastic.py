@@ -251,6 +251,14 @@ def test_tube_residual_stress_after_unloading():
     assert (M.to_load(s1, 0.0).p - s1.p).max() > 1e-5  # ... and not above it
 
 
+def test_iterative_route_gives_the_same_answer(monkeypatch):
+    M = tube(100, 200, 20, 60, 210e3, 240)
+    want = M.trace(cap=185)["curve"]
+    monkeypatch.setattr(SP, "DIRECT_MAX_SEPARATOR", 0)
+    M = tube(100, 200, 20, 60, 210e3, 240)
+    assert "pyamg" in M.lin.kind and np.allclose(M.trace(cap=185)["curve"], want, rtol=1e-4)
+
+
 def test_sphere_front():
     assert abs(sphere(1.5) / 7.047 - 1) < 0.02
 
@@ -373,6 +381,11 @@ def test_support_or_load_that_hides_the_part(parts):
     assert not r["pass"] and not rows_of(r)["load_reaches_part"]["pass"]
     with pytest.raises(BadJob, match="held in its direction"):
         SP.plastic_check(spec(loads=[pull(60, 12500), pull(0, 100)]), parts)
+
+
+def test_rubber_is_outside_the_method(parts):
+    r = SP.plastic_check(spec(E_mpa=5.0, yield_mpa=10, loads=[pull(60, 30)]), parts)
+    assert not r["pass"] and not rows_of(r)["small_strain"]["pass"]
 
 
 def test_no_requirement_fails(parts):

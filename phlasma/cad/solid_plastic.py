@@ -4,9 +4,10 @@ Material: von Mises (J2) yield, associated flow. Isotropic hardening is none (pe
 against plastic strain (flat after its last point); linear kinematic hardening (Prager) can be added. The stress update is the backward-Euler
 radial return with its consistent tangent, in closed form for every kind of hardening here.
 
-Element: 10-node tetrahedron, 4 integration points, mid-edge nodes on the CAD surface (solid_common.py). Plastic flow keeps its volume, and a P2 tet
-that has to keep it at every integration point gets too stiff near collapse, so the volume change is taken as its element mean (B-bar; the
-constant-dilatation idea of Nagtegaal, Parks and Rice 1974). `volumetric="full"` turns that off, for comparison only.
+Element: 10-node tetrahedron, mid-edge nodes on the CAD surface (solid_common.py), 15 integration points, and a continuous linear pressure at the corner nodes
+(Taylor-Hood P2/P1, `volumetric="linear"`). Plastic flow keeps its volume, and a plain P2 tet that has to do so at every point is too stiff near collapse: 12 % too
+strong on a coarse deep-notched bar, 3.5 % with the linear pressure. Two other forms are kept for comparison only: "full" (plain P2) and "mean" (element-mean
+volume change, B-bar), which lets thin plates bend almost for free (20 % too weak). Four integration points, the usual choice, put a thin plate 5 % too high.
 
 Solution: every step is a convex minimisation, solved by Newton with a line search and step halving. The load path is followed under WORK CONTROL:
 the work of the load pattern, f . u, is prescribed and the load factor comes out of the solve, so a limit load shows as a plateau and not as
@@ -58,6 +59,7 @@ MAX_MESHES, MAX_ADAPT_DOFS = 4, 90000
 MIN_MORE_TETS, HOT_RATIO = 1.5, 0.85
 MAX_HELD = 0.5              # MY CHOICE: a spec that holds more than half of the surface, or puts more than half of a load on a support, has tested the support, not the part
 TINY_STRAIN = 1e-9
+MAX_TETS = 80000            # MY CHOICE: about 2 GB for the strain matrices
 
 
 # ---------------------------------------------------------------- material
@@ -355,6 +357,8 @@ class PlasticModel(SF.Model):
         from skfem import Basis, ElementTetP2
         if volumetric not in VOLUMETRIC:
             raise ValueError("solid_plastic: volumetric must be linear, mean or full")
+        if self.mesh.nelements > MAX_TETS:
+            raise PlasticError(f"{self.mesh.nelements} elements are more than this solver takes ({MAX_TETS}): use a larger maxh_mm, or symmetry")
         self.mat, self.straightened, self.curved = material, 0, bool(mesh.get("mid"))
         if self.curved:
             self.mesh, self.straightened = SC.curve_mesh(self.mesh, mesh["mid"])
@@ -997,9 +1001,10 @@ def _check(spec, base, log=None):
             (f"plastic strain in unloading is {v:.3g}" if v > lim else "unloading is elastic")) + ".", "Is it safe to load it again and again, fatigue apart?", v is not None and v <= lim, v, lim, "<=", "strain",
             assumes.replace(", once", "") + "; load between zero and the service value only; if unloading is elastic, so is every later cycle; fatigue is not checked")
     if sv is not None:
-        if j["strain"] > MAX_STRAIN:
-            add("small_strain", f"Plastic strain at the service load must stay below {100 * MAX_STRAIN:g} % for this small-strain method to mean anything: it is {100 * j['strain']:.3g} %.",
-                "Is it deformed too much for this kind of check?", False, j["strain"], MAX_STRAIN, "<=", "strain", assumes)
+        total = j["strain"] + sv["max_von_mises_mpa"] / mat.E
+        if total > MAX_STRAIN:
+            add("small_strain", f"Strain at the service load must stay below {100 * MAX_STRAIN:g} % for this small-strain method to mean anything: it is {100 * total:.3g} %.",
+                "Is it deformed too much for this kind of check?", False, total, MAX_STRAIN, "<=", "strain", assumes)
         d = sv["max_displacement_mm"] / M.scale
         if d > MAX_DISPLACEMENT:
             add("small_displacement", f"Displacement at the service load must stay below {100 * MAX_DISPLACEMENT:g} % of the part size for this method to mean anything: it is {100 * d:.3g} %.",
