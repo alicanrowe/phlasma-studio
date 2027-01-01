@@ -561,6 +561,11 @@ class Stack:
 
     def _clashes(self):
         """two openings that break into each other are a contradiction, unless they share a centre (stepped holes)"""
+        cav = [(it, [it["d"] / 2] * 2 if "d" in it else [it["w"] / 2, it["l"] / 2]) for it in self.items if it["kind"] == "cavity"]
+        for a, ha in cav:
+            for b, hb in cav:
+                if a is not b and a["same"] == b["same"] and (a["depth"] or 1e9) <= (b["depth"] or 1e9) and all(abs(a["uv"][j] - b["uv"][j]) + ha[j] <= hb[j] + EPS for j in (0, 1)):
+                    raise No(f"the pocket {a['id']} lies wholly inside {b['id']}, which is deeper")
         R = [r for r in self.regions if r["hole"]]
 
         def half(r):
@@ -664,6 +669,19 @@ class Stack:
         if ask.process in FLAT:
             hi = min(hi, MAX_LASER_T)
         return lo, hi
+
+    def bore_need(self, it):
+        """thickness a bore's stated length asks for: a pocket over it takes its depth away from the bore"""
+        L = it["i"].get("min_length_mm") if it["kind"] == "bore" else None
+        if not L:
+            return 0.0
+        over = 0.0
+        for c in self.items:
+            if c["kind"] == "cavity" and c["depth"]:
+                h = [c["d"] / 2] * 2 if "d" in c else [c["w"] / 2, c["l"] / 2]
+                if all(abs(c["uv"][j] - it["uv"][j]) < h[j] for j in (0, 1)):
+                    over += c["depth"]
+        return float(L) + over
 
     def check_pinned(self, t):
         """a stated thickness that the screw heads or blind holes do not fit in"""
