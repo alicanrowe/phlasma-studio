@@ -215,6 +215,22 @@ def check(data, task, py, out):
     print(open(log).read()[-6000:])
 
 
+def grade(data, task, py, out, harness=""):
+    """the command of the task's own tests/test.sh, without its container; then feasible and reward from the harness's guardrail.py, called as its score.py calls it"""
+    t, d = os.path.abspath(os.path.join(data, "tasks", task, "tests")), os.path.join(out, task)
+    v = os.path.join(d, "verifier")
+    shutil.rmtree(v, ignore_errors=True)
+    os.makedirs(v)
+    with open(os.path.join(v, "verify.stdout.txt"), "w") as so, open(os.path.join(v, "verify.stderr.txt"), "w") as se:
+        subprocess.run([py, "-m", "cadbench.cli", "verify-physics", "--submission", os.path.join(d, "submission.py"), "--requirements", os.path.join(t, "requirements.json"), "--reference", os.path.join(t, "reference.json"),
+                        "--out", os.path.join(v, "reward.json"), "--report-dir", v, "--timeout-s", "900", "--memory-mb", "8192"], cwd=v, stdout=so, stderr=se, env={**os.environ, "PYTHONPATH": t})
+    code = ("import json, sys; from cadagentbench.guardrail import task_guardrail_score as g; r = json.load(open(sys.argv[1])); "
+            "print(json.dumps({**g(r, sys.argv[3], requirements=json.load(open(sys.argv[2]))), 'mass_g': r.get('mass_g'), 'safety_factor_min_visible': r.get('safety_factor_min_visible'), 'safety_factor_min_held_out': r.get('safety_factor_min_held_out')}, default=str))")
+    r = subprocess.run([py, "-c", code, os.path.join(v, "reward.json"), os.path.join(t, "requirements.json"), "revision" if task.startswith("lightweight-") else "design"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": harness})
+    open(os.path.join(v, "score.json"), "w").write(r.stdout)
+    print(task, (r.stdout or r.stderr)[-3000:], flush=True)
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--data", required=True)
@@ -222,6 +238,7 @@ def main():
     a.add_argument("--out", required=True)
     a.add_argument("--only", nargs="*", default=[])
     a.add_argument("--stage", nargs="*", default=["make", "check"])
+    a.add_argument("--harness", default="", help="clone of github.com/cadagentbench/cadagentbench, for the grade stage")
     o = a.parse_args()
     for t in SAMPLE:
         if o.only and not any(w in t for w in o.only):
@@ -230,7 +247,8 @@ def main():
             print(t, "no answer")
             continue
         for st in o.stage:
-            r = {"make": make, "check": check}[st](o.data, t, o.grader_python, os.path.abspath(o.out))
+            args = (o.data, t, o.grader_python, os.path.abspath(o.out))
+            r = grade(*args, o.harness) if st == "grade" else {"make": make, "check": check}[st](*args)
             if st == "make" and r not in ("ok", "check_failed"):
                 break
 
