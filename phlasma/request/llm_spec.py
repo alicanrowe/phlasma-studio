@@ -254,7 +254,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
   distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice and a spacing fact describes it: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"), "hole edge" (metal left between two holes is from "hole edge" to "hole edge"). No other words. The width of a rim or ring is from "face" to "face", with the word rim in the quote
-  load           mass_kg for something carried, force_n, or torque_nmm. direction: down, along (along the part's length), across, pull (away from its fixing), any. arm_mm if stated
+  load           mass_kg for something carried, force_n, or torque_nmm. direction: down, up, horizontal (sideways, level with the ground), along (along the part's length), across (square to the part's length or flat face), pull (away from its fixing), any (also when the words are about something else, like a hole's axis). arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made
 

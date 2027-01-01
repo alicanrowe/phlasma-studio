@@ -1114,6 +1114,15 @@ def _strings(f):
     return out
 
 
+def _component(s, path, q):
+    """is this number of a load one component of a slanted load whose whole size is in the request? Then its sine or cosine needs no source of its own"""
+    m = re.match(r"loads\.(\d+)\.(force_n|moment_nmm)\b", path)
+    if not m:
+        return False
+    v = s["loads"][int(m[1])].get(m[2])
+    return bool(v) and sum(x != 0 for x in v) > 1 and any(isinstance(t["v"], (int, float)) and _from_text(t, _KIND_OF.get(m[2], "L"), math.hypot(*v)) for t in q)
+
+
 def _in(t, at):
     return any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)
 
@@ -1172,7 +1181,7 @@ def ground(spec, text=None, collect=False):
                         or t["k"] == "S" and _close(n, float(t["v"][1:]))]
                 mine = [i for i in mine if q[i]["k"] != "K" or "force_n" in path or "mass" in path or "moment" in path]
                 if not mine and not any(abs(abs(n) - c) <= 2e-3 * c + 1e-9 for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)) \
-                        and not (outside and any(_close(n, c) for c in known)):
+                        and not (outside and any(_close(n, c) for c in known)) and not (abs(n) <= 1 and _component(s, path, q)):
                     (bad if not outside or top in ("loads", "limits") else odd).append(f"derived: {d['key']} uses {n:g}, which is not in the request")
                 for i in mine:
                     hits[i].add(path)

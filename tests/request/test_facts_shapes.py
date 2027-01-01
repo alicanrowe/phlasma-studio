@@ -1,0 +1,86 @@
+"""shapes and words the fact checks once refused although the part was right, each beside the wrong part it must still refuse"""
+import pytest
+
+pytest.importorskip("build123d")
+from build123d import Box, Cylinder, Pos, Rot  # noqa: E402
+
+from phlasma.request import facts as F, judge as J, llm_spec as L  # noqa: E402
+from phlasma.request.factcheck import _Checker as C  # noqa: E402
+
+TURN = Pos(7, -40, 3) * Rot(31, 47, 12)
+
+
+def keyhole(d=12, w=5, slot=True):
+    p = Box(80, 30, 2) - Pos(-10, 0, 0) * Cylinder(d / 2, 9)
+    return p - Pos(0, 0, 0) * Box(20, w, 9) - Pos(10, 0, 0) * Cylinder(w / 2, 9) if slot else p - Pos(20, 0, 0) * Box(20, w, 9)
+
+
+def shaft(n=2, w=3.0, all_round=True):
+    p = Cylinder(15, 60)
+    for z in (-20, 0, 20)[:n]:
+        p -= Pos(0, 0, z) * ((Cylinder(20, w) - Cylinder(12, w)) if all_round else Pos(14, 0, 0) * Cylinder(3, w))
+    return p
+
+
+def sleeve(w=1.5):
+    return Cylinder(15, 30) - Cylinder(8, 40) - Pos(0, 0, 9) * Cylinder(9.5, w)
+
+
+def double_d(d=20, flats=13.0, off=60):
+    return Box(160, 40, 6) - (Cylinder(d / 2, 20) & Box(40, flats, 20)) - Pos(off, 0, 0) * Cylinder(4.5, 20)
+
+
+def rows(p, *fs):
+    r = J.fact_rows(p.solid(), {"schema": "phlasma.facts/1", "facts": list(fs)})
+    return [x["name"] for x in r if not x["ok"]]
+
+
+@pytest.mark.parametrize("turn", [False, True])
+@pytest.mark.parametrize("right,wrong,fact", [
+    (keyhole(), keyhole(d=10), dict(fact="holes", count=1, d_mm=12, through=True)),
+    (keyhole(slot=False), keyhole(d=5), dict(fact="holes", count=1, d_mm=12, through=True)),
+    (shaft(), shaft(n=3), dict(fact="slot", count=2, w_mm=3)),
+    (shaft(), shaft(w=4), dict(fact="slot", count=2, w_mm=3)),
+    (sleeve(), sleeve(w=2.5), dict(fact="slot", count=1, w_mm=1.5)),
+    (double_d(), double_d(d=24), dict(fact="bore", d_mm=20)),
+    (double_d(), double_d(off=50), {"fact": "distance", "mm": 60, "from": "hole d=9", "to": "bore"}),
+])
+def test_shape(right, wrong, fact, turn):
+    T = TURN if turn else Pos(0, 0, 0)
+    assert not rows(T * right, fact)
+    assert rows(T * wrong, fact)
+
+
+def test_the_round_end_of_a_slot_is_not_a_hole():
+    p = Box(80, 30, 2) - Box(20, 6, 9) - Pos(10, 0, 0) * Cylinder(3, 9) - Pos(-10, 0, 0) * Cylinder(3, 9)
+    assert rows(p, dict(fact="holes", count=1, d_mm=6))
+
+
+def test_a_blind_keyhole_does_not_go_through():
+    p = Box(80, 30, 6) - Pos(-10, 0, 2) * Cylinder(6, 4) - Pos(0, 0, 2) * Box(20, 5, 4)
+    assert rows(p, dict(fact="holes", count=1, d_mm=12, through=True)) and not rows(p, dict(fact="holes", count=1, d_mm=12, through=False))
+
+
+def test_load_directions():
+    import numpy as np
+    way = lambda f, r, n, w: C._way({"F": np.array(f, float), "r": np.array(r, float), "n": np.array(n, float)}, w)
+    assert way([0, 0, 5], [50, 0, 0], [0, 0, -1], "up") and not way([0, 0, -5], [50, 0, 0], [0, 0, -1], "up")
+    assert way([3, 3, 0], [0, 0, 40], [0, 0, -1], "horizontal") and not way([0, 0, 5], [0, 0, 40], [0, 0, -1], "horizontal") and not way([3, 0, 3], [0, 0, 40], [0, 0, -1], "horizontal")
+    assert way([0, 0, -5], [0, 0, 0], [0, 0, -1], "across")          # bolted down all round the load
+    assert way([0, 0, -5], [0, 0, 40], [0, 0, -1], "across") is False          # along a post: still wrong
+    assert set(F.DIRECTIONS) == {"down", "up", "horizontal", "along", "across", "pull", "any"}
+
+
+@pytest.mark.parametrize("text,sheet", [("a shelf arm whose tip may bend 2 mm at most", False), ("it must not bend", False), ("bracket with a 90 degree bend", True), ("one bend, 2 mm steel", True), ("bent from 2 mm steel", True)])
+def test_bend_as_a_process(text, sheet):
+    import re
+    assert any(re.search(p, text) for p, k in F.PROCESS if k == "sheet") == sheet
+
+
+def test_components_of_a_slanted_load_need_no_source():
+    from phlasma.request import schema as S
+    q = S.readings("a plate that takes 4 kN at the corner")
+    s = {"loads": [{"force_n": [4000 * 0.866025, 2000, 0]}, {"force_n": [4000 * 0.9, 2000, 0]}, {"force_n": [3464.1, 0, 0]}]}
+    assert S._component(s, "loads.0.force_n", q)
+    assert not S._component(s, "loads.1.force_n", q)          # its size is 4118 N, which nobody asked for
+    assert not S._component(s, "loads.2.force_n", q) and not S._component(s, "limits.max_mass_g", q)
