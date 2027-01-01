@@ -383,6 +383,10 @@ def drape(job, out, log, **opts):
         if len(H6):
             cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
+    if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
+        from .layer_order import LayerOrder
+        cl.order = LayerOrder(cl, G["meshes"], job["order"], X)
+        log("order", pairs=cl.order.n)
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
@@ -458,6 +462,9 @@ def drape(job, out, log, **opts):
         "stretch": {"pass": checks_m["stretch_p95"] < 0.03, "p95_pct": round(checks_m["stretch_p95"] * 100, 2),
                     "max_pct": round(checks_m["stretch_max"] * 100, 2)},
     }
+    if getattr(cl, "order", None) is not None:
+        ws = cl.order.wrong_side() * 100
+        checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
