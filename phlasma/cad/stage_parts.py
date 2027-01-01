@@ -269,16 +269,22 @@ def _aim(m, at, dir_):
 
 def screw_mesh(q, shank_only=False):
     from ..app import hardware as H
-    d, L = q["d"], q["L"]
+    return H.move(_screw(q["d"], q["L"], q["dir"], q["washer"], q["nut"], shank_only), *q["at"])
+
+
+@functools.lru_cache(maxsize=64)
+def _screw(d, L, dir_, washer, nut, shank_only):
+    """one screw with its head's seat at the origin: equal screws are made once"""
+    from ..app import hardware as H
     rod = H.rod(d / 2, -L, 0.0, 0.1 * d, 20)
     if shank_only:
-        return _aim(rod, q["at"], q["dir"])
+        return _aim(rod, (0, 0, 0), dir_)
     got = [H.move(rod, 0, 0, -0.001), H.socket_screw(float(d))]
-    if q["washer"]:
+    if washer:
         got.append(H.pipe(CLEAR[d] / 2, 1.125 * d + 0.0, -WASHER[d], -0.002, 0.0, 28))
-    if q["nut"]:
+    if nut:
         got.append(H.move(H.nut(d), 0, 0, -T - 5.0 - H.hexes(d)[2]))
-    return _aim(H.join(*got), q["at"], q["dir"])
+    return _aim(H.join(*got), (0, 0, 0), dir_)
 
 
 def meshes(a, g, lead):

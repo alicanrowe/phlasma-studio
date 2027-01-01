@@ -182,9 +182,9 @@ def _dress_stage(parts, joints, n, s, get):
     lay = layout({"x_travel_mm": n["tx"], "y_travel_mm": n["ty"]}, s["rail_blocks"], {a: s["chosen"][a]["motor"] for a in "xy"}, n["bt"])
     n.update(rise_x=lay["x"]["gap"], rise_y=lay["y"]["gap"], screw_x=lay["x"]["axis"], screw_y=lay["y"]["axis"])
     for k, (w, d) in (("base", ("bw", "bd")), ("ycar", ("yw", "yd")), ("xcar", ("xw", "xd"))):
-        P[k].update(finish="plate", grain=[1, 0, 0] if n[w] >= n[d] else [0, 1, 0])
+        P[k].update(finish="plate", mesh=(0.05, 0.3), grain=[1, 0, 0] if n[w] >= n[d] else [0, 1, 0])
     bars, held = SP.bars(lay)
-    parts += [part("base_bars", "Base bars", bars, "6061_T6", step=get.has("base_bar"), finish="ground", grain=[0, 1, 0]), hardware("bar_screws", "Base screws", held, "8.8_steel", finish="blackoxide")]
+    parts += [part("base_bars", "Base bars", bars, "6061_T6", step=get.has("base_bar"), copies=2, finish="ground", grain=[0, 1, 0]), hardware("bar_screws", "Base screws", held, "8.8_steel", finish="blackoxide")]
     for a in "yx":
         g, lead = lay[a], float(s["chosen"][a]["lead_mm"])
         rot, z0 = SP.pose(a, lay)
@@ -192,7 +192,7 @@ def _dress_stage(parts, joints, n, s, get):
         for k, (name, mesh, material, finish, rides_on) in SP.meshes(a, g, lead).items():
             id_, grain = f"{a}_{k}", {"grain": [1, 0, 0]} if finish == "ground" else {}
             if k in ("spacer", "support_packer", "nut_bracket"):          # made here: there is a file for it
-                parts.append(part(id_, name, mesh, material, pose, get.has(id_), finish=finish, **grain))
+                parts.append(part(id_, name, mesh, material, pose, get.has(id_), copies={"spacer": 4, "support_packer": 2}.get(k), finish=finish, **grain))
             elif k == "screw":                                            # drawn along Z and laid along the stage
                 u0, u1 = g["screw"]
                 parts.append(hardware(id_, name, H.thread(8.0, 2.0, u1 - u0, "trap", max(1, round(lead / 2)), n=20), material, [float(v) for v in _turn(at_pose(pose, x=u0, z=g["axis"]), Z_TO_X)], finish=finish, thread={"d": 8.0, "pitch": 2.0, "length": u1 - u0}))
