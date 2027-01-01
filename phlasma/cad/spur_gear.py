@@ -7,14 +7,17 @@ the smallest module in a preferred series, then the fewest pinion teeth (17 or m
 Surface strength from hardness: give hardness_hb (Brinell, 180 to 400, the softer gear) and steel_grade (1 default, or 2) for a through-hardened steel pair and Sc = 2.22 HB + 200 MPa (grade 1) or 2.41 HB + 237 MPa (grade 2), the AGMA contact fatigue strength at 1e7 cycles and 99 % reliability (Shigley fig. 14-5, equations as printed in a lecture set; a recalled US-unit form 322 HB + 29100 psi agrees); no life or reliability factor is applied, so use it for 1e7 cycles or more only.
 Optional contact (pitting) check: give allowable_contact_mpa (the surface strength Sc of the weaker gear, from hardness; this tool does not estimate it) and optionally elastic_modulus_gpa and poissons_ratio (both gears, default steel 207 GPa and 0.292,
 Shigley table A-5). The Hertz stress at the pitch point is sigma_c = Cp sqrt(Kv Wt / (F cos(phi)) (1/r1 + 1/r2)), r = d sin(phi) / 2 (Shigley eq. 14-11 to 14-14, Cp from eq. 14-13); it needs (Sc / sigma_c)^2 >= design_factor, a load-based factor as in Shigley example 14-3.
-Limits: no fatigue life or reliability factors in either check, no AGMA geometry factors, contact ratio minimum 1.2 is my choice, no dynamic factor beyond Barth, no load sharing or overload factor, tooth outlines are standard involute polygons (gear_profile.py, DXF and STEP of each gear) with no root fillet and no tip relief, so the root stress concentration is not represented, no lubrication or temperature.
+Shafts: pinion_bore_mm and gear_bore_mm (optional) are the bores; left out, each is the next stock size that carries its torque in a 1018 shaft at 0.577 Sy x 0.75 (a quarter off for the key seat,
+the ASME transmission-shaft rule) over design_factor, torsion only. Each bore has a DIN 6885-1 key seat, and a boss when the key needs more length than the face. Where a bore would leave less
+than 1.2 tooth depths of metal under the teeth (the backup ratio below which AGMA's rim factor adds stress, Shigley ch. 14), a gear with no bore given is made in one piece with its shaft.
+Limits: bending of the shafts is not checked (it needs the bearings' places), no fatigue life or reliability factors in either check, no AGMA geometry factors, contact ratio minimum 1.2 is my choice, no dynamic factor beyond Barth, no load sharing or overload factor, tooth outlines are standard involute polygons (gear_profile.py, DXF and STEP of each gear) with no root fillet and no tip relief, so the root stress concentration is not represented, no lubrication or temperature.
 Sources disagree: Hamrock, Jacobson and Schmid's Table 14.4 lists lower Y for 13 to 17 teeth than Shigley (for example 17 teeth 0.264 against 0.303); Shigley's table is used and its values for 12, 18 and 20 teeth agree with other texts."""
 import json
 import math
 import os
 
 from ..core.jobs import BadJob
-from . import gear_profile as GP, generator_contract as GC
+from . import deliver as DL, gear_profile as GP, generator_contract as GC
 
 # Shigley Table 14-2: number of teeth -> Y, 20 degree full depth, read from a lecture set reproducing the table (13 Dec 2026); the last entry is the rack
 Y_TABLE = [(12, 0.245), (13, 0.261), (14, 0.277), (15, 0.290), (16, 0.296), (17, 0.303), (18, 0.309), (19, 0.314), (20, 0.322), (21, 0.328), (22, 0.331), (24, 0.337), (26, 0.346),
@@ -83,26 +86,128 @@ def mesh_check(m, N1, N2, steps=40):
     return {"max_overlap_fraction": worst / (g1.area / N1), "thickness_ratio": arc / (math.pi * m / 2.0), "contact_ratio": GP.contact_ratio(m, N1, N2)}
 
 
-def write_gear_files(out, m, N, face, tag):
-    pts = GP.tooth_outline(m, N)
-    files = {}
+STOCK = [8, 10, 12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 28, 30, 32, 35, 38, 40, 42, 45, 48, 50, 55, 58]
+KEY_T2 = {2: 1.0, 3: 1.4, 4: 1.8, 5: 2.3, 6: 2.8, 8: 3.3, 10: 3.3, 12: 3.3, 14: 3.8, 16: 4.3}      # key width -> depth of the seat in the hub, mm, DIN 6885-1
+RIM = 1.2                         # metal under the teeth over the tooth depth 2.25 m: at this backup ratio and above AGMA's rim factor is 1 (Shigley ch. 14)
+SHAFT = "1018_cold_drawn"
+
+
+def wheel(tag, m, N, F, T, sy, nd, bore=None):
+    """how one gear sits on its shaft -> {"kind": "bore" or "shaft", "shaft_mm", "stress", "allow", "rim", and for a bore "key", "hub_d", "hub_l"}. T in N m on this shaft, sy of the gear."""
+    from . import materials as MAT, shaft_key as SK
+    sh = MAT.MATERIALS[SHAFT]["sy"]
+    allow = 0.577 * sh * 0.75 / nd
+    need = (16000.0 * T / (math.pi * allow)) ** (1 / 3)
+    root = m * (N / 2 - 1.25)
+    want = f"{tag}_bore_mm"
+    d = float(bore) if bore else next((x for x in STOCK if x >= need), None)
+    if d is None:
+        raise BadJob(f"spur_gear: the {tag}'s shaft would have to be {need:.0f} mm for {T:.0f} N m, over the {STOCK[-1]} mm this key table covers")
+    if bore and d < need - 1e-9:
+        raise BadJob(f"spur_gear: {want} = {d:g} is too thin for {T:g} N m; the shaft needs at least {math.ceil(need * 10) / 10:g} mm")
+    if bore and not 6 < d <= 58:
+        raise BadJob(f"spur_gear: {want} = {d:g} must be over 6 and up to 58 (the key sizes listed)")
+    w = {"teeth": N, "shaft_mm": d, "stress": 16000.0 * T / (math.pi * d ** 3), "allow": allow, "root_r": root}
+    b, h = SK.key_for(d)
+    w["rim"] = (root - d / 2 - KEY_T2[b]) / (2.25 * m)
+    if w["rim"] < RIM:
+        if bore:
+            raise BadJob(f"spur_gear: {want} = {d:g} leaves too little metal under the {tag}'s teeth; leave it out and the {tag} is made in one piece with its shaft")
+        if d > 2 * root:
+            raise BadJob(f"spur_gear: the {tag} needs a {d:g} mm shaft, wider than its own {2 * root:.1f} mm root; lower the torque or the ratio, or ask for stronger steel")
+        return {**w, "kind": "shaft", "stub": 2.5 * d}
+    L = next((x for x in SK.LENGTHS if x >= 4000.0 * T * 2.0 / (d * h * min(sy, sh))), None)      # crushing on half the key's height, factor 2 as shaft_key takes it
+    if L is None:
+        raise BadJob(f"spur_gear: no single key up to {SK.LENGTHS[-1]} mm carries {T:g} N m on the {tag}'s {d:g} mm shaft; give a bigger {want}")
+    deep = KEY_T2[b]
+    hub = max(0.0, L + 2.0 - F)
+    return {**w, "kind": "bore", "key": {"b": b, "h": h, "L": L, "t2": deep, "crush": 4000.0 * T / (d * h * L), "allow": min(sy, sh) / 2.0}, "hub_l": hub, "hub_d": min(round(1.6 * d + 2 * deep), 2 * root - 0.5 * m) if hub else 0.0}
+
+
+def bore_outline(w, n=72):
+    """the bore with its key seat, counter-clockwise from the seat's corner, the seat towards +Y"""
+    r, k = w["shaft_mm"] / 2, w["key"]
+    a = math.asin(k["b"] / 2 / r)
+    a0, a1 = math.pi / 2 + a, 2.5 * math.pi - a
+    arc = [(r * math.cos(a0 + (a1 - a0) * i / n), r * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
+    return [*arc, (k["b"] / 2, r + k["t2"]), (-k["b"] / 2, r + k["t2"])]
+
+
+def wheel_solid(w, m, F, teeth=True):
+    """the gear from z = 0 to F, a boss above it; `teeth=False`: the plain blank at the outside diameter, as a gear drawing shows it"""
+    from build123d import Align, Box, Cylinder, Polyline, Pos, extrude, make_face
+    low = (Align.CENTER, Align.CENTER, Align.MIN)
+    s = extrude(make_face(Polyline(*GP.tooth_outline(m, w["teeth"]), close=True)), amount=F) if teeth else Cylinder(m * (w["teeth"] / 2 + 1), F, align=low)
+    d = w["shaft_mm"]
+    if w["kind"] == "shaft":
+        return s + Pos(0, 0, -w["stub"]) * Cylinder(d / 2, F + 2 * w["stub"], align=low)
+    if w["hub_l"]:
+        s = s + Cylinder(w["hub_d"] / 2, F + w["hub_l"], align=low)
+    k, top = w["key"], F + w["hub_l"] + 1
+    return s - Pos(0, 0, -1) * Cylinder(d / 2, top + 1, align=low) - Pos(0, (d / 2 + k["t2"]) / 2, -1) * Box(k["b"], d / 2 + k["t2"], top + 1, align=low)
+
+
+def write_gear_files(out, m, w, face, tag, mat=None, log=None):
+    pts, N, S = GP.tooth_outline(m, w["teeth"]), w["teeth"], DL.size
+    d, ra = w["shaft_mm"], m * (w["teeth"] / 2 + 1)
+    data = f"{N} teeth, module {m:g}, 20 degree full depth, pitch diameter {m * N:g} mm. Drawn without its teeth; the outline file has them."
+    dims = [S("Outside", 2 * ra, (-ra, 0, face), (ra, 0, face), "diameter"), S("Face", face, (ra, 0, 0), (ra, 0, face), "right")]
+    if w["kind"] == "shaft":
+        z = w["stub"]
+        dims += [S("Shaft", d, (-d / 2, 0, face + z), (d / 2, 0, face + z), "diameter"), S("Shaft each side", z, (d / 2, 0, face), (d / 2, 0, face + z), "right"), S("Overall", face + 2 * z, (-d / 2, 0, -z), (-d / 2, 0, face + z), "left")]
+    else:
+        k, top = w["key"], face + w["hub_l"]
+        data += f" Key seat {k['b']:g} wide, {d + k['t2']:g} mm across bore and seat (DIN 6885-1)."
+        dims += [S("Bore", d, (-d / 2, 0, top), (d / 2, 0, top), "diameter"), S("Key seat", k["b"], (-k["b"] / 2, d / 2 + k["t2"], top), (k["b"] / 2, d / 2 + k["t2"], top), "top"), S("Bore and key seat", d + k["t2"], (0, -d / 2, top), (0, d / 2 + k["t2"], top), "left")]
+        if w["hub_l"]:
+            dims += [S("Boss", w["hub_d"], (-w["hub_d"] / 2, 0, top), (w["hub_d"] / 2, 0, top), "diameter"), S("Overall", top, (-ra, 0, 0), (-ra, 0, top), "left")]
+    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat)
     try:
         import ezdxf
         doc = ezdxf.new("R2010")
         doc.modelspace().add_lwpolyline(pts, close=True)
-        path = os.path.join(out, f"{tag}.dxf")
+        if w["kind"] == "bore":
+            doc.modelspace().add_lwpolyline(bore_outline(w), close=True)
+        path = os.path.join(out, "cut", tag, "profile.dxf")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         doc.saveas(path)
         files[f"{tag}_dxf"] = path
     except ImportError:
         files[f"{tag}_dxf_error"] = "ezdxf not installed"
-    try:
-        from build123d import Polyline, make_face, extrude, export_step
-        face_ = make_face(Polyline(*pts, close=True))
-        export_step(extrude(face_, amount=face), os.path.join(out, f"{tag}.step"))
-        files[f"{tag}_step"] = os.path.join(out, f"{tag}.step")
-    except ImportError:
-        files[f"{tag}_step_error"] = "build123d not installed"
     return files
+
+
+def wheels(req, m, N1, N2, F, T):
+    """both gears on their shafts, for a pinion torque T"""
+    from . import materials as MAT
+    sy = float(req["yield_mpa"]) if "yield_mpa" in req else MAT.MATERIALS[req.get("material", "1018_cold_drawn")]["sy"]
+    nd = float(req.get("design_factor", 3.0))
+    return {"pinion": wheel("pinion", m, N1, F, T, sy, nd, req.get("pinion_bore_mm")), "gear": wheel("gear", m, N2, F, T * N2 / N1, sy, nd, req.get("gear_bore_mm"))}
+
+
+def _rows(W):
+    rows = []
+    for tag, w in W.items():
+        rows.append({"name": f"{tag} shaft in torsion against the shear allowed", "expr": f"{w['allow']} / {w['stress']}", "limit": 1.0, "op": ">=", "unit": "x",
+                     "source": f"tau = 16 T / (pi d^3) = {w['stress']:.1f} MPa, d {w['shaft_mm']:g} mm, against 0.577 Sy x 0.75 over the design factor = {w['allow']:.1f} MPa ({SHAFT}); bending not included"})
+        if w["kind"] == "bore":
+            k = w["key"]
+            rows += [{"name": f"{tag} key crushing against yield over the factor", "expr": f"{k['allow']} / {k['crush']}", "limit": 1.0, "op": ">=", "unit": "x",
+                      "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over 2; shear of a key this square is always the lesser"},
+                     {"name": f"{tag} metal under the teeth over the tooth depth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"}]
+    return rows
+
+
+def _lists(req, W, p, mat):
+    buy, todo = [], []
+    for tag, w in W.items():
+        if w["kind"] == "bore":
+            k = w["key"]
+            buy += [DL.item(f"Key steel for the {tag}", 1, f"DIN 6885, {k['b']:g} x {k['h']:g} x {k['L']:g} mm"), DL.item(f"Shaft for the {tag}", 1, f"{w['shaft_mm']:g} mm ground bar, 1018 or stronger", "Length to suit your bearings.")]
+            todo.append(f"Cut the matching key seat in the {tag}'s {w['shaft_mm']:g} mm shaft, and keep the {tag} from sliding along it.")
+        else:
+            todo.append(f"The {tag} is one piece with its {w['shaft_mm']:g} mm shaft, because a bore would leave too little metal under the teeth. Turn the shaft's ends to suit your bearings.")
+    return buy, [*todo, f"Set the two shafts {(p['d1'] + p['d2']) / 2:g} mm apart, plus the backlash you want: the teeth are drawn with none.", "Check the shafts for bending once you know where the bearings go."]
 
 
 def spur_gear(job, out, log, **opts):
@@ -111,7 +216,7 @@ def spur_gear(job, out, log, **opts):
     os.makedirs(out, exist_ok=True)
     if "pinion_rpm" not in req or "ratio" not in req or not ("torque_nm" in req or "power_kw" in req):
         raise BadJob("spur_gear: requirements need pinion_rpm, ratio and torque_nm (or power_kw)")
-    GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio"), zero_ok=("ratio_tolerance",), factors=("design_factor",))
+    GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio", "pinion_bore_mm", "gear_bore_mm"), zero_ok=("ratio_tolerance",), factors=("design_factor",))
     n1, ratio = float(req["pinion_rpm"]), float(req["ratio"])
     T = float(req["torque_nm"]) if "torque_nm" in req else float(req["power_kw"]) * 1000.0 / (2 * math.pi * n1 / 60.0)
     prof = req.get("profile", "milled")
@@ -162,6 +267,7 @@ def spur_gear(job, out, log, **opts):
     p = pick
     log("picked", sizes_tried=tried, module_mm=p["m"], teeth=[p["Np"], p["Ng"]], face_mm=p["F"])
     p_cp = math.pi * p["m"]
+    W = wheels(req, p["m"], p["Np"], p["Ng"], p["F"], T)
     mesh = mesh_check(p["m"], p["Np"], p["Ng"])
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
@@ -180,14 +286,18 @@ def spur_gear(job, out, log, **opts):
                {"name": "pinion at least 17 teeth (no undercut at 20 degrees)", "expr": f"{p['Np']} / 17", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: 17 teeth is the 20 degree full-depth undercut limit"},
                {"name": "face width at least 3 circular pitches", "expr": f"{p['F']} / {3 * p_cp}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
                {"name": "face width at most 5 circular pitches", "expr": f"{5 * p_cp} / {p['F']}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
-               {"name": "tooth ratio within tolerance of the requirement", "expr": f"{tol} / {max(abs(p['Ng'] / p['Np'] - ratio) / ratio, 1e-9)}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"{p['Ng']}/{p['Np']} = {p['Ng'] / p['Np']:.4f} against {ratio:g}"}]}}
+               {"name": "tooth ratio within tolerance of the requirement", "expr": f"{tol} / {max(abs(p['Ng'] / p['Np'] - ratio) / ratio, 1e-9)}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"{p['Ng']}/{p['Np']} = {p['Ng'] / p['Np']:.4f} against {ratio:g}"},
+               *_rows(W)]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     summary = {"requirements": req, "module_mm": p["m"], "pinion_teeth": p["Np"], "gear_teeth": p["Ng"], "face_width_mm": p["F"], "face_in_circular_pitches": p["F"] / (math.pi * p["m"]),
                "pitch_diameters_mm": [p["d1"], p["d2"]], "centre_distance_mm": (p["d1"] + p["d2"]) / 2, "pitch_line_speed_ms": p["V"], "tangential_load_n": p["Wt"],
-               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"],
+               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"], "wheels": W,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
-    files = {**write_gear_files(out, p["m"], p["Np"], p["F"], "pinion"), **write_gear_files(out, p["m"], p["Ng"], p["F"], "gear")}
+    files = {}
+    for tag, w in W.items():
+        files.update(write_gear_files(out, p["m"], w, p["F"], tag, mat, log))
+    files.update(DL.lists(out, *_lists(req, W, p, mat)))
     return {"outputs": {"summary": os.path.join(out, "spur_gear.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"module_mm": p["m"], "teeth": [p["Np"], p["Ng"]], "face_mm": p["F"], "verified": summary["verified"]}}

@@ -5,15 +5,16 @@ Steps: (1) the smallest single-start trapezoidal screw in SCREWS (ISO 2904 geome
 combined axial stress 4 F / (pi d3^2) and torsion 16 T / (pi d3^3) by distortion energy against yield over the factor, and Euler column buckling P_cr = pi^2 E I / (K L)^2 on the root diameter with
 L = stroke, over the factor (Shigley ch. 4 and 8); (2) the raising torque from the power-screw equation at the worse end of the published nut friction range (friction.py), self-locking at the
 better end (a screw that does not lock needs a brake); (3) the smallest motor in the vendor chart table whose pull-out torque at the speed's rpm, at 70 % of rated current, is at least `margin` times that torque;
-(4) a verify manifest with the formulas, sealed with explain.md; (5) STEP of the screw as a rod and the nut as a block.
-Limits: nut thread bearing pressure and wear are NOT checked (no sourced allowable here), no thrust collar friction, no critical speed or end bearing design, rod-end fixity is the chosen K, no
+(4) a verify manifest with the formulas, sealed with explain.md; (5) STEP files and drawings of the screw (a plain rod, the thread cut on it) and a round bronze nut with a flange, a shopping list
+and what is left to do.
+Limits: nut thread bearing pressure and wear are NOT checked (no sourced allowable here; the pressure is reported), no thrust collar friction, no critical speed or end bearing design, rod-end fixity is the chosen K, no
 acceleration load, nothing built or tested."""
 import json
 import math
 import os
 
 from ..core.jobs import BadJob
-from . import generator_contract as GC
+from . import deliver as DL, generator_contract as GC
 
 # (nominal diameter mm, pitch mm = lead for a single start) trapezoidal threads, ISO 2904 geometry; the formulas are from the standard as quoted, not fetched from it
 SCREWS = [(10, 2), (12, 3), (14, 4), (16, 4), (20, 4), (24, 5)]
@@ -23,6 +24,56 @@ K_END = {"pinned": 1.0, "fixed_free": 2.0, "fixed_pinned": 0.7}
 def geometry(d, P):
     ac = 0.25 if P <= 5 else 0.5
     return {"d": d, "P": P, "d2": d - 0.5 * P, "d3": d - P - 2 * ac}
+
+
+# thread diameter -> body, flange, bolt circle, hole, length, flange thickness of the nut. 16 and up: Neff's EFM flanged bronze nuts (TGT catalogue table, six holes). 10: the body, flange,
+# hole and length of Accu's Tr10x2 flanged bronze nut, its bolt circle put halfway by me. 12 and 14 take the 16 mm nut's outside: my choice, no maker's table read.
+NUTS = {10: (25.0, 42.0, 34.0, 5.0, 25.0, 10.0), 12: (28.0, 48.0, 38.0, 6.0, 44.0, 12.0), 14: (28.0, 48.0, 38.0, 6.0, 44.0, 12.0), 16: (28.0, 48.0, 38.0, 6.0, 44.0, 12.0),
+        20: (32.0, 55.0, 45.0, 7.0, 44.0, 12.0), 24: (32.0, 55.0, 45.0, 7.0, 44.0, 12.0)}
+END = 10.0                # mm of screw left past the nut at each end of its travel
+
+
+def nut_size(d):
+    return dict(zip(("body", "flange", "circle", "hole", "length", "flange_t"), NUTS[int(d)]))
+
+
+def rod_length(d, stroke):
+    return stroke + nut_size(d)["length"] + 2 * END
+
+
+def nut_solid(d, P):
+    """centred on its length, the flange at the top; bored to the thread's core diameter D1 = d - P (ISO 2904), ready to tap"""
+    from build123d import Axis, Cylinder, Pos, chamfer
+    k = nut_size(d)
+    s = Cylinder(k["body"] / 2, k["length"]) + Pos(0, 0, (k["length"] - k["flange_t"]) / 2) * Cylinder(k["flange"] / 2, k["flange_t"])
+    round_ = s.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE").sort_by(Axis.Z)
+    s = chamfer([e for e in round_ if abs(e.radius - k["body"] / 2) > 1e-6 or e.center().Z < 0], 0.5)
+    s = s - Cylinder((d - P) / 2, k["length"] + 2)
+    return s - [Pos(k["circle"] / 2 * math.cos(i * math.pi / 3), k["circle"] / 2 * math.sin(i * math.pi / 3), k["length"] / 2) * Cylinder(k["hole"] / 2, 3 * k["flange_t"]) for i in range(6)]
+
+
+def _deliver(s, req, mat, out, log):
+    from build123d import Cylinder, chamfer
+    d, P, k, S = s["geometry"]["d"], s["geometry"]["P"], nut_size(s["geometry"]["d"]), DL.size
+    L, h = s["screw_length_mm"], k["length"] / 2
+    rod = Cylinder(d / 2, L)
+    rod = chamfer(rod.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE"), P / 2)
+    files = {}
+    for nm, solid, title, m, info, dims in (
+            ("screw", rod, "Jack screw", mat, f"Trapezoidal thread {s['screw']} over the full length.", [S("Length", L, (d / 2, 0, -L / 2), (d / 2, 0, L / 2), "right"), S("Thread", d, (-d / 2, 0, L / 2), (d / 2, 0, L / 2), "diameter")]),
+            ("nut", nut_solid(d, P), "Jack nut", req.get("nut", "bronze"), f"Bore {d - P:g} mm, then tap {s['screw']}. Six holes {k['hole']:g} mm through the flange.",
+             [S("Body", k["body"], (-k["body"] / 2, 0, -h), (k["body"] / 2, 0, -h), "diameter"), S("Flange", k["flange"], (-k["flange"] / 2, 0, h), (k["flange"] / 2, 0, h), "diameter"), S("Bolt circle", k["circle"], (-k["circle"] / 2, 0, h), (k["circle"] / 2, 0, h), "diameter"),
+              S("Bore", d - P, (-(d - P) / 2, 0, -h), ((d - P) / 2, 0, -h), "diameter"), S("Length", 2 * h, (k["flange"] / 2, 0, -h), (k["flange"] / 2, 0, h), "right"), S("Flange thickness", k["flange_t"], (-k["flange"] / 2, 0, h - k["flange_t"]), (-k["flange"] / 2, 0, h), "left")])):
+        f, _ = DL.part(out, nm, solid, title, dims, info=info, log=log, material=m)
+        files.update(f)
+    screw_d = int(k["hole"]) - 1 if k["hole"] < 7 else 6
+    files.update(DL.lists(out, [
+        DL.item(f"Trapezoidal screw {s['screw']}", 1, f"{L:g} mm long, right hand", "Ready-rolled bar is cheaper than cutting the thread."), DL.item(f"Flanged nut {s['screw']}", 1, f"{req.get('nut', 'bronze')}, {k['flange']:g} mm flange", "Or make it from the file."),
+        DL.item(f"Stepper motor {s['motor']}", 1, "with a driver and a supply"), DL.item("Shaft coupling", 1, f"motor shaft to {d:g} mm"), DL.item("Thrust bearing", 1, f"{d:g} mm bore, for {float(req['load_n']):g} N or more", "Takes the load at the foot of the screw."),
+        DL.item(f"Screw M{screw_d}", 6, "class 8.8", "Through the nut's flange.")],
+        ["Put a thrust bearing under the screw: the motor's own bearings are not checked for the load.", "Keep the nut from turning: bolt its flange to the part it lifts and guide that part.",
+         f"Oil the screw. Its thread carries {s['nut_pressure_mpa']:.1f} MPa in the nut at {s['rubbing_speed_m_min']:.1f} m/min; wear is not checked, so ask the nut's maker."]))
+    return files
 
 
 def screw_jack(job, out, log, **opts):
@@ -90,17 +141,11 @@ def screw_jack(job, out, log, **opts):
                 "source": f"pi mu' d2 >= lead with mu {mu_lo:g}, 30 degree thread (friction.py); a vibrating load can still back-drive a screw that locks statically"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
     ver = VF.verify(man, os.path.join(out, "verify"), log)
-    files = {}
-    try:
-        from build123d import Cylinder, Box, export_step
-        export_step(Cylinder(chosen["d"] / 2, L + 40), os.path.join(out, "screw.step"))
-        export_step(Box(2.5 * chosen["d"], 2.5 * chosen["d"], 1.5 * chosen["d"]) - Cylinder(chosen["d"] / 2, 1.5 * chosen["d"] + 2), os.path.join(out, "nut.step"))
-        files = {"screw_step": os.path.join(out, "screw.step"), "nut_step": os.path.join(out, "nut.step")}
-    except Exception as e:
-        log("step_failed", error=str(e)[:120])
     summary = {"requirements": req, "screw": f"Tr{chosen['d']}x{P}", "geometry": {k: chosen[k] for k in ("d", "P", "d2", "d3")}, "raising_torque_nm": chosen["T_nm"],
-               "buckling_load_n": chosen["Pcr_n"], "von_mises_mpa": chosen["vm"], "motor": motor[0], "motor_torque_nm": motor[1], "rpm": rpm, "self_locks": bool(locks),
+               "buckling_load_n": chosen["Pcr_n"], "von_mises_mpa": chosen["vm"], "motor": motor[0], "motor_torque_nm": motor[1], "rpm": rpm, "nut": nut_size(chosen["d"]), "screw_length_mm": rod_length(chosen["d"], L), "nut_pressure_mpa": F * P / (math.pi * chosen["d2"] * (P / 2) * nut_size(chosen["d"])["length"]),
+               "rubbing_speed_m_min": math.pi * chosen["d2"] * rpm / 1000.0, "self_locks": bool(locks),
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "screw_jack.json"), "w"), indent=1, default=float)
+    files = _deliver(summary, req, mat, out, log)
     return {"outputs": {"summary": os.path.join(out, "screw_jack.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"screw": summary["screw"], "motor": motor[0], "verified": summary["verified"]}}

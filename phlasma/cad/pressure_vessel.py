@@ -5,15 +5,66 @@ Steps: (1) wall from the Lame thick-wall equations for a closed cylinder (inner-
 the smallest wall in 0.5 mm steps whose von Mises stress at the bore is within yield / yield_factor; (2) cap thickness from the simply supported flat circular plate under uniform pressure,
 loaded inside the bore and held at the bolt circle outside the tube (cap_stress), smallest in 1 mm steps;
 (3) bolts: the end force p pi ri^2 shared by n bolts, preload from torque, VDI 2230 simplified rows (the existing bolted stage); (4) a verify manifest with the formulas and bolted stages, sealed with explain.md;
-(5) STEP files of tube and cap.
-Limits: the flange ring the bolts need is not drawn or sized (tube.step is a plain tube); static pressure only (no fatigue from pressure cycling, no thermal stress), no gasket or seal design, no stress concentration at the cap-to-flange corner or bolt holes, no buckling under external pressure, no code (ASME, PED)
+(5) STEP files and drawings of the tube (one piece with its flanges, an O-ring groove in each face, bolt holes) and the cap (bolt holes), a shopping list and what is left to do.
+Flange: starts at 8 mm and grows in 1 mm steps until a strip of it, as long as the tube's outside is round, holds its share of the end force as a cantilever from the tube to the bolt circle.
+Seal: the largest O-ring cord that fits between the bore and the bolt holes, in the groove Parker's O-Ring Handbook (ORD 5700, Design Chart 4-3, face seals, liquids) gives for it. The pressure
+is taken to act out to the groove's outer edge, not only over the bore, for the cap and for the bolts.
+Limits: static pressure only (no fatigue from pressure cycling, no thermal stress), the force to squeeze the O-ring and prying at the bolts not taken, the bend the flange puts into the thin wall not checked, no
+stress concentration at the flange root or bolt holes, no buckling under external pressure, no code (ASME, PED)
 compliance or hydrostatic test: this is a screen from textbook equations, nothing is built or tested, and it must not be used to rate a real pressure vessel."""
 import json
 import math
 import os
 
 from ..core.jobs import BadJob
-from . import generator_contract as GC
+from . import deliver as DL, generator_contract as GC
+
+
+# O-ring cord -> gland depth, groove width and groove corner radius, mm: the middle of each range in Parker O-Ring Handbook ORD 5700, Design Chart 4-3 (face seal glands, liquids), read 1 Jan 2027
+GLANDS = {3.53: (2.64, 4.62, 0.4), 2.62: (1.96, 3.53, 0.25), 1.78: (1.32, 2.64, 0.25)}
+LAND = 1.0                  # mm of flat face left on each side of the groove, a layout choice
+
+
+def gland(ri, bolt_edge):
+    """the largest cord whose groove fits between the bore and the bolt holes -> its sizes, or None"""
+    for cord, (depth, width, rad) in GLANDS.items():
+        if ri + LAND + width + LAND <= bolt_edge + 1e-9:
+            a = ri + LAND
+            return {"cord_mm": cord, "depth_mm": depth, "width_mm": width, "corner_mm": rad, "inner_radius_mm": a, "outer_radius_mm": a + width, "ring_inside_mm": round(2 * (a + width - cord), 1)}
+    return None
+
+
+def flange_stress(F, ro, rbc, tf):
+    """bending of the flange where it meets the tube: F spread round the tube's outside (2 pi ro), arm out to the bolt circle, sigma = 6 M / (b tf^2). The ring's own stiffness is left out."""
+    return 6.0 * F * (rbc - ro) / (2 * math.pi * ro * tf * tf)
+
+
+def nut_room(d, pitch):
+    """length under a flange for a washer, a nut and two threads past it, and as much again to get the nut on"""
+    return 2 * (1.0 * d + 2 * pitch) + 0.2 * d
+
+
+def solids(s, job):
+    """{"tube", "cap"} at the sizes of a summary, each centred on its own axis"""
+    from build123d import Axis, Cylinder, Pos, chamfer, fillet
+    ro, t, tc, tf, rb, rc, L = (float(x) for x in (s["outer_radius_mm"], s["wall_mm"], s["cap_thickness_mm"], s["flange_thickness_mm"], s["bolt_circle_radius_mm"], s["cap_radius_mm"], job["length_mm"]))
+    g, n, hole = s["seal"], int(s["bolts"]), float(s["bolt_hole_mm"])
+    import math as M
+
+    def ends(solid, r, z):
+        return solid.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE" and abs(e.radius - r) < 1e-6 and any(abs(e.center().Z - q) < 1e-6 for q in z))
+    tube = Cylinder(ro, L)
+    for z in (1, -1):
+        tube = tube + Pos(0, 0, z * (L - tf) / 2) * Cylinder(rc, tf)
+    root = s["flange_root_mm"]
+    tube = fillet(ends(tube, ro, (L / 2 - tf, tf - L / 2)), root)
+    tube = chamfer(ends(tube, rc, (L / 2, L / 2 - tf, tf - L / 2, -L / 2)), 0.5) - Cylinder(ro - t, L + 2)
+    for z in (1, -1):
+        tube = tube - Pos(0, 0, z * (L / 2 - g["depth_mm"] / 2)) * (Cylinder(g["outer_radius_mm"], g["depth_mm"]) - Cylinder(g["inner_radius_mm"], g["depth_mm"]))
+    cap = Cylinder(rc, tc)
+    cap = chamfer(ends(cap, rc, (tc / 2, -tc / 2)), min(0.5, tc / 4))
+    drill = [Pos(rb * M.cos(2 * M.pi * i / n), rb * M.sin(2 * M.pi * i / n), 0) * Cylinder(hole / 2, L + 2) for i in range(n)]
+    return {"tube": tube - drill, "cap": cap - drill}
 
 
 def lame(p, ri, ro):
@@ -57,11 +108,19 @@ def pressure_vessel(job, out, log, **opts):
     # cap spans the bolt circle: bolt circle radius = ro + 1.5 d_bolt (bolts in a flange ring outside the tube), cap treated as simply supported at that radius
     d_b = float(req.get("bolt_d_mm", 6.0))
     pitch = float(req.get("bolt_pitch_mm", 1.0))
-    rbc = ro + 1.5 * d_b
+    hole = DL.clearance(int(d_b) if d_b == int(d_b) else d_b)
+    rbc = max(ro + 1.5 * d_b, ri + 2 * LAND + GLANDS[1.78][1] + hole / 2)          # room for the smallest O-ring inside the bolts
+    seal = gland(ri, rbc - hole / 2)
+    rs = seal["outer_radius_mm"]                  # pressure can reach this far out between the cap and the flange
     tc = 1.0
-    while cap_stress(p, ri, rbc, tc, nu) > allow:       # loaded over the bore, held at the bolts: taking the bore as the span left a 2.0 factor at 1.3
+    while cap_stress(p, rs, rbc, tc, nu) > allow:       # loaded out to the seal, held at the bolts: taking the bore as the span left a 2.0 factor at 1.3
         tc += 1.0
-    F_end = p * math.pi * ri * ri
+    F_end = p * math.pi * rs * rs
+    tf, root = 8.0, 2.0
+    while flange_stress(F_end, ro, rbc, tf) > allow:
+        tf += 1.0
+    if L - 2 * tf < 2 * nut_room(d_b, pitch):
+        raise BadJob(f"pressure_vessel: length_mm = {L:g} leaves no room for the nuts between the two {tf:g} mm flanges; it must be at least {math.ceil(2 * tf + 2 * nut_room(d_b, pitch)):g}")
     sp = float(req.get("bolt_proof_mpa", MAT.MATERIALS["8.8_steel"]["sp"]))
     sy_b = MAT.MATERIALS["8.8_steel"]["sy"]
     n = int(req.get("n_bolts", 0)) or None
@@ -69,7 +128,7 @@ def pressure_vessel(job, out, log, **opts):
     for nb in ([n] if n else range(4, 33, 2)):
         if 2 * math.pi * rbc / nb < 3 * d_b:          # the record's own layout row: bolts closer than 3 diameters do not fit
             break
-        spec = {"name": f"cap bolt M{d_b:g} x {nb}", "d_mm": d_b, "pitch_mm": pitch, "grade_sp_mpa": sp, "grade_sy_mpa": sy_b, "grip_mm": tc + 8.0, "torque_nm": float(req.get("bolt_torque_nm", 6.0)),
+        spec = {"name": f"cap bolt M{d_b:g} x {nb}", "d_mm": d_b, "pitch_mm": pitch, "grade_sp_mpa": sp, "grade_sy_mpa": sy_b, "grip_mm": tc + tf, "torque_nm": float(req.get("bolt_torque_nm", 6.0)),
                 "axial_n": F_end / nb, "shear_n": 0.0, "E_plate_gpa": m["E"]}
         from . import lifecycle as LC
         r = LC.bolted_joint(spec)
@@ -86,27 +145,44 @@ def pressure_vessel(job, out, log, **opts):
                "formulas": [
                    {"name": "tube von Mises stress at the bore against yield over the factor", "expr": f"{allow} / {vm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"Lame thick-wall closed cylinder (Shigley ch. 3), p {p:g} MPa, ri {ri:g}, ro {ro:g} mm: hoop {st:.2f}, axial {sa:.2f}, radial {sr:.2f} MPa; Sy {m['sy']} MPa ({mat}, materials.py) over the chosen factor {nf:g}"},
-                   {"name": "flat cap bending stress against yield over the factor", "expr": f"{allow} / {cap_stress(p, ri, rbc, tc, nu)}", "limit": 1.0, "op": ">=", "unit": "x",
-                    "source": f"circular plate simply supported at the bolt circle {rbc:g} mm, pressure inside the bore radius {ri:g} mm: M = c^2 p / 4 [(1 + nu) ln(a / c) + 1 - (1 - nu) c^2 / (4 a^2)], sigma = 6 M / t^2, nu {nu:g}, t {tc:g} mm; no fixity credit, no hole or corner concentration"},
+                   {"name": "flat cap bending stress against yield over the factor", "expr": f"{allow} / {cap_stress(p, rs, rbc, tc, nu)}", "limit": 1.0, "op": ">=", "unit": "x",
+                    "source": f"circular plate simply supported at the bolt circle {rbc:g} mm, pressure out to the seal at radius {rs:g} mm: M = c^2 p / 4 [(1 + nu) ln(a / c) + 1 - (1 - nu) c^2 / (4 a^2)], sigma = 6 M / t^2, nu {nu:g}, t {tc:g} mm; no fixity credit, no hole or corner concentration"},
+                   {"name": "flange bending at the tube against yield over the factor", "expr": f"{allow} / {flange_stress(F_end, ro, rbc, tf)}", "limit": 1.0, "op": ">=", "unit": "x",
+                    "source": f"cantilever strip from the tube's outside ({ro:g} mm) to the bolt circle ({rbc:g} mm), as wide as the tube is round: M = F (rbc - ro), sigma = 6 M / (2 pi ro tf^2), F {F_end:.0f} N, tf {tf:g} mm (Shigley ch. 3, sigma = M c / I); the ring's own stiffness is left out, prying at the bolts and the bend put into the thin wall are not checked"},
                    {"name": "bolt count fits on the bolt circle", "expr": f"{2 * math.pi * rbc} / {spec['name'].split('x')[-1].strip()}", "limit": 3 * d_b, "op": ">=", "unit": "mm",
-                    "source": f"bolt circle radius {rbc:g} mm (ro + 1.5 d); centre spacing against 3 bolt diameters, a stated layout rule"}]}}
+                    "source": f"bolt circle radius {rbc:g} mm (at least ro + 1.5 d); centre spacing against 3 bolt diameters, a stated layout rule"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
     ver = VF.verify(man, os.path.join(out, "verify"), log)
-    files = {}
-    try:
-        from build123d import Cylinder, export_step
-        tube = Cylinder(ro, L) - Cylinder(ri, L + 2)
-        cap = Cylinder(rbc + 1.5 * d_b, tc)
-        for nm, solid in (("tube", tube), ("cap", cap)):
-            export_step(solid, os.path.join(out, f"{nm}.step"))
-            files[f"{nm}_step"] = os.path.join(out, f"{nm}.step")
-    except Exception as e:
-        log("step_failed", error=str(e)[:120])
     nb_used = int(spec["name"].split("x")[-1])
     summary = {"requirements": req, "wall_mm": t, "outer_radius_mm": ro, "stresses_mpa": {"hoop": st, "axial": sa, "radial": sr, "von_mises": vm, "allowed": allow},
-               "cap_thickness_mm": tc, "cap_stress_mpa": cap_stress(p, ri, rbc, tc, nu), "end_force_n": F_end, "bolts": nb_used, "bolt_circle_radius_mm": rbc,
+               "cap_thickness_mm": tc, "cap_stress_mpa": cap_stress(p, rs, rbc, tc, nu), "end_force_n": F_end, "bolts": nb_used, "bolt_circle_radius_mm": rbc,
+               "flange_thickness_mm": tf, "flange_root_mm": root, "flange_stress_mpa": flange_stress(F_end, ro, rbc, tf), "cap_radius_mm": rbc + 1.5 * d_b, "bolt_hole_mm": hole, "seal": seal,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"],
                "scope": "screen from textbook equations; not a code-compliant design and not tested"}
     json.dump(summary, open(os.path.join(out, "pressure_vessel.json"), "w"), indent=1, default=float)
+    files = _deliver(summary, req, mat, d_b, pitch, out, log)
     return {"outputs": {"summary": os.path.join(out, "pressure_vessel.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"wall_mm": t, "cap_mm": tc, "bolts": nb_used, "verified": summary["verified"]}}
+
+
+def _deliver(s, req, mat, d, pitch, out, log):
+    S, L = DL.size, float(req["length_mm"])
+    ro, ri, tc, tf, rb, rc, n, g, hole = s["outer_radius_mm"], s["outer_radius_mm"] - s["wall_mm"], s["cap_thickness_mm"], s["flange_thickness_mm"], s["bolt_circle_radius_mm"], s["cap_radius_mm"], s["bolts"], s["seal"], s["bolt_hole_mm"]
+    z = L / 2
+    dims = {"tube": [S("Length", L, (rc, 0, -z), (rc, 0, z), "right"), S("Bore", 2 * ri, (-ri, 0, z), (ri, 0, z), "diameter"), S("Tube outside", 2 * ro, (-ro, 0, 0), (ro, 0, 0), "diameter"), S("Flange", tf, (-rc, 0, z - tf), (-rc, 0, z), "left"),
+                     S("Flange outside", 2 * rc, (-rc, 0, z), (rc, 0, z), "diameter"), S("Bolt circle", 2 * rb, (-rb, 0, z), (rb, 0, z), "diameter"), S("Groove inside", 2 * g["inner_radius_mm"], (-g["inner_radius_mm"], 0, z), (g["inner_radius_mm"], 0, z), "diameter"),
+                     S("Groove width", g["width_mm"], (g["inner_radius_mm"], 0, z), (g["outer_radius_mm"], 0, z), "top"), S("Groove depth", g["depth_mm"], (g["outer_radius_mm"], 0, z - g["depth_mm"]), (g["outer_radius_mm"], 0, z), "right")],
+            "cap": [S("Thickness", tc, (rc, 0, -tc / 2), (rc, 0, tc / 2), "right"), S("Outside", 2 * rc, (-rc, 0, tc / 2), (rc, 0, tc / 2), "diameter"), S("Bolt circle", 2 * rb, (-rb, 0, tc / 2), (rb, 0, tc / 2), "diameter")]}
+    files, made = {}, solids(s, req)
+    for nm, title, info in (("tube", "Pressure tube", f"{n} holes {hole:g} mm through each flange. O-ring groove in both end faces, {g['width_mm']:g} wide, {g['depth_mm']:g} deep, corners R{g['corner_mm']:g}, smooth to Ra 0.8."),
+                            ("cap", "End cap", f"{n} holes {hole:g} mm. Make two. The inside face seals: keep it flat and smooth.")):
+        f, rep = DL.part(out, nm, made[nm], title, dims[nm], info=info, log=log, material=mat, **({"thickness": tc} if nm == "cap" else {}))
+        files.update(f)
+    long = tc + tf + 2 * 0.3 * d + 0.9 * d + 2 * pitch
+    files.update(DL.lists(out, [
+        DL.item(f"Hex bolt M{d:g}, class 8.8", 2 * n, f"M{d:g} x {pitch:g}, {5 * math.ceil(long / 5):g} mm long", f"{n} per cap. Tighten to {float(req.get('bolt_torque_nm', 6.0)):g} N m."),
+        DL.item(f"Hex nut M{d:g}, class 8", 2 * n, f"M{d:g} x {pitch:g}"), DL.item(f"Washer M{d:g}", 4 * n, "ISO 7089", "One under each head and each nut."),
+        DL.item("O-ring", 2, f"{g['cord_mm']:g} mm cord, about {g['ring_inside_mm']:g} mm inside", "Pick the nearest standard size that is no bigger, in a rubber that suits what is inside.")],
+        ["Make the tube and its flanges from one piece, or weld the flanges on. A weld needs its own check.", "Tighten the bolts a little at a time, across from each other.",
+         "Nothing here makes this a rated pressure vessel. Test it with water, never air, before you trust it."]))
+    return files
