@@ -112,7 +112,15 @@ CASES = [
     Case("cadtests/tiny-right-good", "part_check", "good", "a .75 x .2 x .004 plate with its dia .125 hole, exactly as stated, no tolerance given", lambda: stated(tiny(), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .004}]), D, BY),
     Case("cadtests/tiny-hole-12pct", "part_check", "bad", "the hole is .140, stated .125 (12 % over), no tolerance given", lambda: stated(tiny(hole=.14), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .07 ** 2) * .004}]), D, BY),
     Case("cadtests/tiny-10x-thick", "part_check", "bad", "the plate is .04 thick, stated .004", lambda: stated(tiny(t=.04), TINY + [{"type": "volume", "value_mm3": (.15 - PI * .0625 ** 2) * .04}]), D, BY),
+    # found when PHLASMA refused its own part for 00520638 (second sample): an outline listed clockwise was extruded the other way
+    Case("cadtests/clockwise-outline-good", "feature_tree", "good", "a block whose corners are listed clockwise still stands on its sketch: z from 0 to 10",
+         tree([{**BOX[0], "lines": {"da": ["a", "d"], "cd": ["d", "c"], "bc": ["c", "b"], "ab": ["b", "a"]}}, {**BOX[1], "outer": ["da", "cd", "bc", "ab"]}], 12000, [40, 30, 10],
+              [{"id": "stands on the sketch", "type": "bbox", "min_mm": [0, 0, 0], "max_mm": [40, 30, 10]}]), D, BY),
     # ------------------------------------------------------------------ held out
+    Case("cadtests/clockwise-pocket-good", "feature_tree", "good", "a 20 x 10 pocket from z = 4 up to the top at 10, its outline listed clockwise, takes 1200 mm3 and leaves a 4 mm floor",
+         tree(BOX + [{**rect("p", 10, 10, 30, 20, offset=4), "lines": {"da": ["a", "d"], "cd": ["d", "c"], "bc": ["c", "b"], "ab": ["b", "a"]}},
+                     {"id": "pocket", "type": "extrude", "sketch": "p", "outer": ["da", "cd", "bc", "ab"], "depth": 10, "mode": "cut"}], 12000 - 1200, [40, 30, 10],
+              [{"id": "floor", "type": "plane", "normal": "+z", "offset_mm": 4}]), H, BY),
     Case("cadtests/oblique-hole-good", "feature_tree", "good", "a dia 6 hole at 30 degrees through a 10 thick block: pi 3^2 x 10 / cos 30 removed",
          tree(BOX + [sk("h", {"m": (0, 0)}, circles={"c": ["m", 3]}, plane={"origin": [20, 15, 5], "normal": [math.sin(T30), 0, math.cos(T30)], "x": [0, 1, 0]}),
                      {"id": "bore", "type": "hole", "sketch": "h", "circle": "c", "through": True, "symmetric": True}], 12000 - PI * 9 * 10 / math.cos(T30), [40, 30, 10], [{"type": "holes", "d_mm": 6, "count": 1}]), H, BY),
