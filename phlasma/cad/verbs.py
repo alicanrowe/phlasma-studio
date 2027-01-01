@@ -33,8 +33,19 @@ def _checks(m, log):
     return res
 
 
+def _stated(job, step, out, outputs, checks):
+    """job["requirements"] (the drawing's dimensions, see part_check.py) measured on the STEP as written; each one lands in checks"""
+    if "requirements" not in job:
+        return
+    from .part_check import check_file
+    if not step:
+        raise BadJob("requirements are measured on the STEP, and this job writes none")
+    rows, outputs["part_check"], _ = check_file(step, job["requirements"], out)
+    checks.update({(k if k not in checks else f"part_check.{k}"): v for k, v in rows.items()})
+
+
 def build(job, out, log, **opts):
-    """build a model, run every check, write the exports and a preview"""
+    """build a model, run every check, write the exports and a preview. "requirements": stated dimensions measured on the written STEP (see part_check)"""
     m = _load(job, opts, log)
     exports = job.get("export", DEFAULT_EXPORTS)
     res = _checks(m, log) if job.get("check", True) else {}
@@ -61,6 +72,7 @@ def build(job, out, log, **opts):
         outs["cnc"] = files
     if "cutlist" in exports and m.kind == "furniture":
         outs["cutlist"], rows = X.cutlist(m, os.path.join(out, "build"))
+    _stated(job, outs.get("step"), out, outs, res)
     info = X.parts_json(m, os.path.join(out, "parts.json"), {"checks": res, "nest": nest_rep})
     outs["parts"] = os.path.join(out, "parts.json")
     if "preview" in exports:
@@ -758,17 +770,23 @@ def part_from_sketch(job, out, log, **opts):
     step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
     export_step(solid, step)
     export_stl(solid, stl)
-    return {"outputs": {"step": step, "stl": stl}, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
+    outputs = {"step": step, "stl": stl}
+    _stated(job, step, out, outputs, checks)
+    return {"outputs": outputs, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
 
 
 def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
     parameters, every reference by name. Checks: every sketch fully constrained, every add adds material and every cut removes some,
     closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
-    rebuilt per row and every row must succeed. Writes STEP, STL and history.json."""
+    rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
+    part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
     from . import features as FT
     if "features" not in job:
         raise BadJob("feature_tree: job needs a 'features' list")
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("name", "params", "features", "table", "requirements", "units", "note", "description"))
+    if odd or job.get("units", "mm") != "mm":
+        raise BadJob(f"feature_tree: unknown keys {odd}" if odd else f"feature_tree: lengths are mm, and units {job['units']!r} would be ignored: convert the job")
     res = FT.build(job, opts.get("params"))
     hist_path = os.path.join(out, "history.json")
     with open(hist_path, "w") as f:
@@ -783,6 +801,7 @@ def feature_tree(job, out, log, **opts):
         export_step(res["solid"], step)
         export_stl(res["solid"], stl)
         outputs.update(step=step, stl=stl)
+        _stated(job, step, out, outputs, checks)
         bb = res["solid"].bounding_box().size
         metrics = {"volume_mm3": round(res["solid"].volume, 3), "bbox_mm": [round(bb.X, 3), round(bb.Y, 3), round(bb.Z, 3)]}
     if job.get("table"):
@@ -985,6 +1004,7 @@ _mold_fea = _lazy('mold_fea', 'mold_fea', 'phlasma cad mold_fea: voxel FEA of ea
 _pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
+from .part_check import part_check as _part_check  # noqa: E402
 
 VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack, "spur_gear": _spur_gear,
-    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "solid_fea": _solid_fea, "topopt": _topopt, "optimize2": _optimize2, "cam": _cam, "pour_flow": _pour_flow, "pour_fill": _pour_fill, "mold_fea": _mold_fea, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "solid_fea": _solid_fea, "part_check": _part_check, "topopt": _topopt, "optimize2": _optimize2, "cam": _cam, "pour_flow": _pour_flow, "pour_fill": _pour_fill, "mold_fea": _mold_fea, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
