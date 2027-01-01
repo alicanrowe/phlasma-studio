@@ -35,8 +35,19 @@ def _checks(m, log):
     return res
 
 
+def _stated(job, step, out, outputs, checks):
+    """job["requirements"] (the drawing's dimensions, see part_check.py) measured on the STEP as written; each one lands in checks"""
+    if "requirements" not in job:
+        return
+    from .part_check import check_file
+    if not step:
+        raise BadJob("requirements are measured on the STEP, and this job writes none")
+    rows, outputs["part_check"], _ = check_file(step, job["requirements"], out)
+    checks.update({(k if k not in checks else f"part_check.{k}"): v for k, v in rows.items()})
+
+
 def build(job, out, log, **opts):
-    """build a model, run every check, write the exports and a preview"""
+    """build a model, run every check, write the exports and a preview. "requirements": stated dimensions measured on the written STEP (see part_check)"""
     m = _load(job, opts, log)
     exports = job.get("export", DEFAULT_EXPORTS)
     res = _checks(m, log) if job.get("check", True) else {}
@@ -68,6 +79,7 @@ def build(job, out, log, **opts):
         outs["cnc"] = files
     if "cutlist" in exports and m.kind == "furniture":
         outs["cutlist"], rows = X.cutlist(m, os.path.join(out, "build"))
+    _stated(job, outs.get("step"), out, outs, res)
     info = X.parts_json(m, os.path.join(out, "parts.json"), {"checks": res, "nest": nest_rep})
     outs["parts"] = os.path.join(out, "parts.json")
     if "preview" in exports:
@@ -816,17 +828,23 @@ def part_from_sketch(job, out, log, **opts):
     step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
     export_step(solid, step)
     export_stl(solid, stl)
-    return {"outputs": {"step": step, "stl": stl}, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
+    outputs = {"step": step, "stl": stl}
+    _stated(job, step, out, outputs, checks)
+    return {"outputs": outputs, "checks": checks, "metrics": {"volume_mm3": round(vol, 3), "bbox_mm": [round(v, 3) for v in (solid.bounding_box().size.X, solid.bounding_box().size.Y, solid.bounding_box().size.Z)]}}
 
 
 def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
     parameters, every reference by name. Checks: every sketch fully constrained, every add adds material and every cut removes some,
     closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
-    rebuilt per row and every row must succeed. Writes STEP, STL and history.json."""
+    rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
+    part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
     from . import features as FT
     if "features" not in job:
         raise BadJob("feature_tree: job needs a 'features' list")
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("name", "params", "features", "table", "requirements", "units", "note", "description"))
+    if odd or job.get("units", "mm") != "mm":
+        raise BadJob(f"feature_tree: unknown keys {odd}" if odd else f"feature_tree: lengths are mm, and units {job['units']!r} would be ignored: convert the job")
     res = FT.build(job, opts.get("params"))
     hist_path = os.path.join(out, "history.json")
     with open(hist_path, "w") as f:
@@ -841,6 +859,7 @@ def feature_tree(job, out, log, **opts):
         export_step(res["solid"], step)
         export_stl(res["solid"], stl)
         outputs.update(step=step, stl=stl)
+        _stated(job, step, out, outputs, checks)
         bb = res["solid"].bounding_box().size
         metrics = {"volume_mm3": round(res["solid"].volume, 3), "bbox_mm": [round(bb.X, 3), round(bb.Y, 3), round(bb.Z, 3)]}
     if job.get("table"):
@@ -1049,6 +1068,9 @@ _solid_contact = _lazy("solid_contact", "solid_contact", "frictionless contact b
 _solid_modal = _lazy("solid_fea_eigen", "solid_modal", "natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only)")
 _solid_buckling = _lazy("solid_fea_eigen", "solid_buckling", "linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only)")
 
+from .part_check import part_check as _part_check  # noqa: E402
+from .step_edit import step_edit as _step_edit  # noqa: E402
+
 # One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
 VERBS = {
     "assembly_mates": assembly_mates,
@@ -1080,6 +1102,7 @@ VERBS = {
     "optimize": _optimize,
     "optimize2": _optimize2,
     "optimize_free": _free_search,
+    "part_check": _part_check,
     "part_from_sketch": part_from_sketch,
     "pour_fill": _pour_fill,
     "pour_flow": _pour_flow,
@@ -1101,6 +1124,7 @@ VERBS = {
     "spring": _spring,
     "spur_gear": _spur_gear,
     "stage": _stage,
+    "step_edit": _step_edit,
     "step_mates": _infer_verb,
     "topopt": _topopt,
     "vehicle": vehicle,
