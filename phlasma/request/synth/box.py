@@ -244,6 +244,9 @@ def make(spec):
                 nu, nv = val(pu), val(pv)
                 zone = "in" if inside(nu, nv, d / 2) else "out" if outside(nu, nv, d / 2) else "wall"
                 where.append(zone)
+                top = {**p.p, **S.at_range(p, 1.0)}
+                if any(P["shift"]) and (zone != "in" or not any(all(abs(S.evaluate(x, top) - S.evaluate(b["c"][m], top)) <= b[wl] / 2 - d / 2 for m, x, wl in ((0, pu, "w"), (1, pv, "l"))) for b in P["boxes"])):
+                    raise No(f"{iid} at ({nu:g}, {nv:g}) is not safely inside a cavity whose place depends on the wall thickness")
                 hid = f"{iid}_{n}"
                 if q_side == "floor":
                     if zone == "in":
@@ -253,6 +256,16 @@ def make(spec):
                         obst.append((iid, nu, nv, max(D, S.SCREWS[scr]["washer"] if scr and not tapped else d) / 2))
                     elif zone == "out":
                         stays(nu, nv, R, iid)
+                        seat = max(D, S.SCREWS[scr]["washer"] if scr and not tapped else d) / 2
+                        room = [abs(x - c) - seat - P["IN"][j] / 2 for j, (x, c) in enumerate(((nu, c0u), (nv, c0v)))]     # wall that keeps clear of the screw head
+                        j = 0 if room[0] >= room[1] else 1
+                        wn = ("wall_u", "wall_v")[j]
+                        if room[j] < (p.free[wn][0] if wn in p.free else p.p[wn]) - S.EPS:
+                            raise No(f"{iid}: the screw head at ({nu:g}, {nv:g}) is too close to the wall; move the hole {(p.free[wn][0] if wn in p.free else p.p[wn]) - room[j]:.3g} mm further out")
+                        if wn in p.free and p.free[wn][1] > room[j]:
+                            p.range(wn, p.free.pop(wn)[0], room[j])
+                        if S.parse_normal(i)[1] == P["s"]:
+                            q_face = "ear"
                         ears.append((pu, pv, R))
                         holes.append(F.hole(hid, pu, pv, d, "ear", -1, "ear", head))
                     else:

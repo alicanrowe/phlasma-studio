@@ -76,7 +76,7 @@ def plan(spec):
         st.check_pinned(st.t_pin)
         if ask.process in S.FLAT and st.t_pin > S.MAX_LASER_T:
             raise No(f"{st.t_pin:g} mm is thicker than the {S.MAX_LASER_T:g} mm sheet a laser shop cuts")
-    hubs = {it["id"]: float(it["i"]["min_length_mm"]) for it in st.items if it["kind"] == "bore" and it["i"].get("min_length_mm")}
+    hubs = {it["id"]: st.bore_need(it) for it in st.items if st.bore_need(it)}
     if hubs and st.t_pin is None and st.total is None and not ask.loads:
         ask.assume("hubs", sorted(hubs), "a raised hub gives each bore its length, the plate itself stays thin")
     flat_only = ask.process in S.FLAT
