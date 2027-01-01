@@ -421,12 +421,12 @@ function fixList(v, f) {
   const box = h('section', { class: 'fixes', 'aria-label': 'Ways to fix it' }); const name = (k) => v.inputs.find((i) => i.key === k);
   if (!f) { box.append(h('p', { class: 'dim-text', text: 'Change a value in the sentence and it will be worked out again.' })); return box; }
   const searching = f.state !== 'done', sure = (f.fixes || []).every((x) => x.result === 'verified');
-  box.append(h('h3', { text: f.fixes?.length && f.title ? f.title : f.fixes?.length ? (sure ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : f.fixes.length === 1 ? 'This should fix it' : 'Any one of these should fix it') : searching ? 'Looking for a change that fixes it' : 'No single change was found that fixes it' }));
+  box.append(h('h3', { text: f.fixes?.length && f.title ? f.title : f.fixes?.length ? (sure ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : f.fixes.length === 1 ? 'This should fix it' : 'Any one of these should fix it') : searching ? 'Looking for a change that fixes it' : /no search/.test(f.note || '') ? 'Change a value and try again' : 'No single change was found that fixes it' }));
   const tried = (x) => (x.says ? regroup(x.says) : x.result === 'verified' ? 'Every check passes' : 'It can be built. Its checks run when you apply it.'), mixed = new Set((f.fixes || []).map(tried)).size > 1;
   if (f.fixes?.length && !mixed) box.append(h('p', { class: 'dim-text', text: f.fixes[0].result === 'verified' ? 'Each was tried, and every check passes.' : 'It can be built this way. Its checks run when you apply it.' }));
   if (f.fixes?.length) { const li = f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => run(x.set) }, h('span', { class: 'fix-say', text: (x.text && regroup(x.text).replace(/\bPHLASMA\b/g, 'Phlasma')) || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), mixed ? h('span', { class: 'fix-how', text: tried(x) }) : null, h('span', { class: 'fix-go', text: 'Apply' })))); box.append(h('ul', {}, li.slice(0, 3))); if (li.length > 3) box.append(h('details', { class: 'working' }, h('summary', { text: li.length === 4 ? 'One other way' : `${li.length - 3} other ways` }), h('ul', {}, li.slice(3)))); }
-  if (searching) box.append(h('p', { class: 'dim-text looking', text: 'Trying one change at a time…' })); else if (!f.fixes?.length) box.append(h('p', { class: 'dim-text', text: 'Try changing two values at once, or ask for less.' }));
-  if (f.note) box.append(h('p', { class: 'dim-text', text: regroup(f.note) }));
+  if (searching) box.append(h('p', { class: 'dim-text looking', text: 'Trying one change at a time…' })); else if (!f.fixes?.length) box.append(h('p', { class: 'dim-text', text: /no search/.test(f.note || '') ? 'The ones marked in the sentence move this check.' : 'Try changing two values at once, or ask for less.' }));
+  if (f.note && !/no search/.test(f.note)) box.append(h('p', { class: 'dim-text', text: regroup(f.note) }));
   return box;
 }
 

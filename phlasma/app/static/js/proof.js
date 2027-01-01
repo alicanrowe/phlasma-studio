@@ -4,7 +4,7 @@ import { calm, h, mark, maths } from './dom.js';
 import { count, low, regroup, times } from './format.js';
 import { answer, checkWords, ratio, working } from './plain.js';
 
-const LINE = 0.4; // where the limit sits across the bars
+const MOST = 7, LINE = 0.4; // where the limit sits across the bars
 /** even up to the limit; past it the bar slows down, and ten times is the edge */
 const at = (r) => (r == null ? 0 : r <= 1 ? Math.max(0, r) * LINE : Math.min(1, LINE + (1 - LINE) * Math.log10(r)));
 
@@ -23,15 +23,18 @@ export class Proof {
   render(view, prev, sel, { tell, held = [], sizes = [] } = {}) {
     const fresh = this.id !== view.id; this.id = view.id; this.sel = sel; this.view = view; this.tell = tell; this.held = held; this.sizes = sizes;
     const before = new Map((prev?.verb === view.verb ? prev.checks || [] : []).map((c) => [c.name, c])), kids = [];
-    const rows = ranked(view), pass = (x) => x.c.status === 'pass', bars = rows.filter((x) => !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10))), rest = rows.filter((x) => !bars.includes(x));
+    const rows = ranked(view), pass = (x) => x.c.status === 'pass', near = rows.filter((x) => !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10))), rest = rows.filter((x) => !near.includes(x));
+    // a long list shows the ones closest to their limit, and says how near the others come
+    const bars = near.length > MOST + 1 ? near.filter((x, n) => n < MOST || !pass(x)) : near, far = near.filter((x) => !bars.includes(x));
     const bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c)), ok = rest.filter((x) => pass(x) && !match(x.c));
     if (bad.length) kids.push(h('ol', { class: 'plainrows' }, bad.map((x) => this.row(x, before.get(x.c.name)))));
     if (bars.length) kids.push(h('div', { class: 'scale', 'aria-hidden': 'true', style: { '--x': `${LINE * 100}%` } }, h('span', { text: 'what’s needed' })), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, bars.map((x) => this.row(x, before.get(x.c.name)))));
     if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name)))));
-    if (ok.length) {
-      const some = bars.length + asked.length + bad.length, n = count(ok.length), spare = ok.some((x) => !x.c.yes_no);
-      const d = h('details', { class: 'more', open: this.more || ok.some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
-        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'more ' : ''}${ok.length === 1 ? 'passes' : 'pass'}${spare ? ' with plenty to spare' : ''}` })), h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null))));
+    const kept = far.length + ok.length;
+    if (kept) {
+      const some = bars.length + asked.length + bad.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) ? ' with plenty to spare' : '';
+      const d = h('details', { class: 'more', open: this.more || [...far, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
+        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'more ' : ''}${kept === 1 ? 'passes' : 'pass'}${far.length && ok.length ? '' : spare}` })), far.length ? h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);

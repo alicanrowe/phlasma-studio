@@ -101,7 +101,8 @@ export class Stage {
     if (id === 'drape') return this.drape(sim);
     const solid = was === 'part' || was === 'motion';
     if (!solid || !keep || this.shown !== view.id) {
-      const ok = await this.v.showParts(this.solid(view), view.joints, this.url);
+      const slow = setTimeout(() => { if (this.view === view && this.tab === id) this.message(h('p', { class: 'msg-why', text: 'Opening the part' }), h('div', { class: 'run-bar', 'aria-hidden': 'true' })); }, 700), ok = await this.v.showParts(this.solid(view), view.joints, this.url); clearTimeout(slow);
+      if (this.view === view && this.tab === id) this.message();
       if (ok === false || this.view !== view || this.tab !== id) return;
       this.shown = view.id;
     }
