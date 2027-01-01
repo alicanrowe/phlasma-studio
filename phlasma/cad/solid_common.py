@@ -65,13 +65,22 @@ def require_bonded(solids, bonded, where):
 _NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
 
 
-def mesh_curved(src, maxh, grading=0.3, curvature=1.0):
-    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose mid-node lies off the chord (curved CAD faces)."""
+def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
+    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose mid-node lies off the chord (curved CAD faces).
+    `local` = [((x, y, z), h)]: element size at most h around that point."""
     try:
         import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
     except ImportError:
         pass
     from netgen.occ import OCCGeometry
+    def generate(geo, **kw):
+        if not len(local):
+            return geo.GenerateMesh(maxh=float(maxh), grading=float(grading), **kw)
+        from netgen.meshing import MeshingParameters
+        mp = MeshingParameters(maxh=float(maxh), grading=float(grading), **kw)
+        for q, h in local:
+            mp.RestrictH(float(q[0]), float(q[1]), float(q[2]), float(h))
+        return geo.GenerateMesh(mp=mp)
     tmp = None
     if hasattr(src, "wrapped") and hasattr(src, "volume"):
         from build123d import export_step
@@ -81,10 +90,16 @@ def mesh_curved(src, maxh, grading=0.3, curvature=1.0):
         src = tmp
     try:
         if os.path.splitext(str(src))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
+            if len(local) and str(src).lower().endswith(".stl"):
+                from netgen.stl import STLGeometry
+                p, t, f, fid = SF._netgen_mesh_to_arrays(generate(STLGeometry(str(src))))
+                if len(t) == 0:
+                    raise ValueError("solid_common: the mesher produced no tetrahedra (is the geometry a closed solid?)")
+                return {"points": p, "tets": t, "faces": f, "face_ids": fid}
             return SF.mesh_geometry(src, maxh, grading)  # STL: facets are the geometry; anything else raises there
         geo = OCCGeometry(str(src))
         solids = len(geo.shape.solids)
-        ngm = SF._glued(geo).GenerateMesh(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
+        ngm = generate(SF._glued(geo), curvaturesafety=float(curvature))
     finally:
         if tmp is not None:
             os.unlink(tmp)

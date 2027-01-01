@@ -1,10 +1,10 @@
 # solid_modal accuracy report (simulation only, nothing built)
 
-`phlasma.cad.solid_modal`: Netgen tet mesh -> 10-node tetrahedra, consistent mass (order-4 integration) -> K phi = w^2 M phi by
+`phlasma.cad.solid_modal`: Netgen tet mesh -> 10-node tetrahedra with mid-edge nodes on the CAD surface, consistent mass (integrated exactly: order 4 straight, 7 curved) -> K phi = w^2 M phi by
 shift-invert Lanczos with a Sturm count, or LOBPCG + pyamg on large models. It replaces the 17 Dec 2026 `solid_fea_eigen` (section 7). Measured 1 Jan 2027, Python 3.13, one thread, on a 4-core
-machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (38 tests, 46 s) re-runs the cases, except the rows marked
+machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (61 tests, 46 s) re-runs the cases, except the rows marked
 "not in the test". All sources below were read on 1 Jan 2027. The NAFEMS books themselves were not read; targets are as quoted by the vendors.
-Material in every case: E 200 GPa, nu 0.3, 8000 kg/m3. No tolerance was tuned to a result; errors are (ours / published - 1).
+Material in every case: E 200 GPa, nu 0.3, 8000 kg/m3. These tables give the raw finite element values, not the lowered ones a check judges (section 8). No tolerance was tuned to a result; errors are (ours / published - 1).
 
 ## 1. NAFEMS FV32, cantilevered tapered membrane (modes 1 to 6)
 
@@ -67,11 +67,11 @@ against the published 369.91, 838.03, 1451.2, 2111.7, 2795.8. Published mode 4 i
 
 | maxh (mm) | mode 1 (369.91) | error | mode 2 (838.03) | error |
 |---|---|---|---|---|
-| 1400 | 377.75 | +2.12 % | 847.02 | +1.07 % |
-| 700 | 373.04 | +0.85 % | 838.31 | +0.03 % |
-| 500 (not in the test) | 371.22 | +0.35 % | 838.29 | +0.03 % |
+| 1400 | 371.73 | +0.49 % | 846.38 | +1.00 % |
+| 700 | 370.10 | +0.05 % | 838.31 | +0.03 % |
+| 500 (not in the test) | 370.00 | +0.02 % | 838.18 | +0.02 % |
 
-The remaining mode 1 error is the faceted bore (straight-sided tets, 1.8 m radius meshed at 0.5 m). Radial modes 3 to 5 were not run in 3D.
+With straight-sided tets (before the curved elements of section 8) mode 1 was +2.12, +0.85 and +0.35 % on the same meshes: the faceted bore. Radial modes 3 to 5 were not run in 3D.
 
 ## 4. Free and simply supported square block, published 3D Ritz solution (Narita 1996)
 
@@ -145,12 +145,35 @@ Its bar cases are kept with their original limits (200 x 10 x 10 mm, 7850 kg/m3,
 Mode 2 and the free bar sit below Euler-Bernoulli because that formula leaves out shear and rotary inertia; section 5 uses Timoshenko instead.
 Effective mass of mode 1 at maxh 5: 0.6116 against 0.6131 from the Euler-Bernoulli mode shape.
 
+## 8. What a check does against a falsely high frequency
+
+Found by review on 1 Jan 2027: an 80 x 20 x 8 mm steel plate with two R8 holes that leave a 0.4 mm web, root clamped, passed at 167.8 Hz. A straight
+tet beside a hole fills part of it and thickens the web, and the second mesh left the web as coarse as the first, so the two agreed.
+Reference: 62.5 Hz with a 0.2 mm local mesh at the web (91 389 unknowns; 63.5 Hz at 0.4 mm); 60.2 Hz for a beam-theory hinge. Now:
+
+- elements are curved, and Netgen's curvature rule is tightened with the mesh;
+- the second mesh is refined where the first one's modes store their energy, and must be at least 15 % finer there and have 1.5 x the elements;
+- while the change is above the limit, up to three more meshes follow (none after one of 60 000 unknowns);
+- the judged value is the finest one moved down by its last change.
+
+| maxh -> refine (mm) | meshes' frequency settles to | judged | verdict on the mesh row |
+|---|---|---|---|
+| 12 -> 8 | 65.1 Hz (7 125 unknowns) | 58.6 Hz | fails, 9.1 % |
+| 8 -> 5 (in the test) | 65.1 Hz (8 733 unknowns) | 61.9 Hz | passes, 4.7 % |
+| 5 -> 3.3 | 64.6 Hz (26 979 unknowns) | 63.2 Hz | passes, 2.2 % |
+
+In the last row the judged value is still 1.1 % above the reference: the correction is an estimate, not a bound.
+
 ## Known limits
 
 - No preload or stress stiffening, no damping, no contact; supports are perfectly stiff. Bolted joints lower real frequencies.
 - Above 45 000 dofs "no mode missed" is strong evidence (residuals plus a deflated search), not proof; the check row says which it was.
 - Point and edge supports have no mesh limit in 3D (section 2). The 5 % convergence row does not catch that slow drift; fix faces instead.
-- Frequencies converge from above; the finer mesh is judged as it stands, without extrapolation. Leave margin near a limit.
-- Straight-sided tets: curved faces are faceted at maxh (section 3). One isotropic material per part.
+- Frequencies converge from above; the judged value is corrected by the last mesh change, which can leave 1 % or so (section 8). Leave margin near a limit.
+- An STL stays as faceted as it is, and a curved element that would fold is left straight (`straightened_elements` counts them). One isotropic material per part.
+- A `box` or `near` selector picks whole boundary triangles, so the held area, and the frequency with it, can shift by a percent or two between meshes.
+- A symmetry cut finds only symmetric modes. The check asks for `"symmetry": true` and warns; it does not run the antisymmetric case itself.
+- Several solids in one file are welded where they touch; the spec must say `"bonded": true`.
+- Nearly incompressible material (nu 0.4999 and above) fails the residual row: rejected, not misjudged.
 - An attached body (`at`) follows the average motion of its face and adds no stiffness: real motors stiffen the face, so this errs low,
   which is safe for `min_hz` but can shift a mode past an `avoid` band.
