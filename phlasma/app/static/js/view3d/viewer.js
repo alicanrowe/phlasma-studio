@@ -7,7 +7,7 @@ import { bevels, creases } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
-import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, rampCSS, mask, outline, stressSurface, studioLight, surface, veil } from './studio.js';
+import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, rampCSS, mask, outline, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
 /** the metal or cloth itself, not the light on its edges */
 const solid = (x) => x.isMesh && !x.userData.edge;
@@ -55,8 +55,18 @@ export class Viewer {
     this.raf = requestAnimationFrame(() => { this.raf = 0; this.paint(); });
   }
 
+  /** how much work a moving picture gets. A still one always gets everything. */
+  pace() {
+    const now = performance.now(), dt = now - (this.last_ || 0), on = dt < 400; this.last_ = now; clearTimeout(this.rest);
+    if (on) { this.took = (this.took || 16) * 0.8 + dt * 0.2; this.run = (this.run || 0) + 1; } else this.run = 0;
+    if (this.run > 8 && this.took > 24 && (this.tier || 0) < 3) { this.tier = (this.tier || 0) + 1; this.took = 16; this.run = 0; } // too slow: first fewer shadow samples, then fewer pixels
+    const t = this.run ? this.tier || 0 : 0, full = Math.min(3, Math.max(2, devicePixelRatio || 1)), q = [full, full, Math.min(full, 1.5), 1][t]; TAPS.value = t ? 8 : 20;
+    if (this.r.getPixelRatio() !== q) { this.r.setPixelRatio(q); this.r.setSize(this.w, this.h, false); }
+    if (t) this.rest = setTimeout(() => { this.last_ = 0; this.draw(); }, 260);
+  }
+
   paint() {
-    if (!this.w || this.lost) return;
+    if (!this.w || this.lost) return; if (!this.still) this.pace();
     const o = this.orbit, rot = o.az - AZ;
     o.apply(); if (this.spin()) this.draw();
     if (this.size) { this.cam.near = Math.max(o.dist * 0.02, o.dist - this.size * 1.6); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
@@ -65,8 +75,8 @@ export class Viewer {
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
       l.position.copy(this.mid).addScaledVector(d, this.size * 3); l.target.position.copy(this.mid); l.target.updateMatrixWorld();
       Object.assign(c, { left: -q, right: q, top: q, bottom: -q, near: this.size, far: this.size * 5 }); l.shadow.normalBias = this.size * 0.008; c.updateProjectionMatrix();
-      this.r.shadowMap.needsUpdate = true;
     }
+    if (this.size) { const key = rot.toFixed(4) + this.size; if (this.dirtyShadow || key !== this.shadeKey) { this.shadeKey = key; this.r.shadowMap.needsUpdate = true; } }
     for (const l of this.rims) { l.visible = !!this.dressed; l.position.set(...l.userData.dir).applyAxisAngle(new Vector3(0, 0, 1), rot); } this.scene.environmentIntensity = this.dressed ? 1.15 : 1;
     if (this.dirtyShadow && this.size) { this.dirtyShadow = false; this.floor.bake(this.scene, [this.floor.group, this.extra, ...this.lines()]); }
     this.r.render(this.scene, this.cam); this.hang();
@@ -78,16 +88,16 @@ export class Viewer {
   async toBlob({ w = 960, h = 600, type = 'image/webp', quality = 0.86, pad = 0.07 } = {}) {
     if (!this.size || !this.w || this.lost) return null;
     const o = this.orbit, r = this.r, was = { w: this.w, h: this.h, pad: this.pad, under: this.under, ratio: r.getPixelRatio(), mark: this.mark, o: { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone(), home: o.home, moved: o.moved, fly: o.fly } }, vis = this.extra.visible, out = document.createElement('canvas'); out.width = w; out.height = h;
-    const set = (W, H, q) => { this.w = W; this.h = H; r.setPixelRatio(q); r.setSize(W, H, false); this.cam.aspect = W / H; this.cam.updateProjectionMatrix(); }, tell = this.onFrame, subs = this.subs, moved = this.wasMoved; this.onFrame = null; this.subs = new Set(); this.wasMoved = false;
+    const set = (W, H, q) => { this.w = W; this.h = H; r.setPixelRatio(q); r.setSize(W, H, false); this.cam.aspect = W / H; this.cam.updateProjectionMatrix(); }, tell = this.onFrame, subs = this.subs, moved = this.wasMoved; this.onFrame = null; this.subs = new Set(); this.wasMoved = false; this.still = true; TAPS.value = 20; this.shadeKey = null;
     try { this.under = null; this.pad = { l: w * pad, r: w * pad, t: h * pad, b: h * pad }; set(w, h, 2); this.fit([], { az: o.az, elev: o.elev, up: this.up }, false); this.paint(); const c = out.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(this.canvas, 0, 0, w, h); }
-    finally { this.onFrame = tell; this.subs = subs; this.pad = was.pad; this.under = was.under; this.mark = was.mark; set(was.w, was.h, was.ratio); Object.assign(o, was.o); o.target = was.o.target; this.extra.visible = vis; this.wasMoved = moved; this.grain(); this.paint(); }
+    finally { this.onFrame = tell; this.subs = subs; this.pad = was.pad; this.under = was.under; this.mark = was.mark; set(was.w, was.h, was.ratio); Object.assign(o, was.o); o.target = was.o.target; this.extra.visible = vis; this.wasMoved = moved; this.grain(); this.shadeKey = null; this.paint(); this.still = false; }
     return new Promise((ok) => out.toBlob(ok, type, quality));
   }
 
   lines() { const out = []; this.root.traverse((x) => { if (x.isLineSegments || x.userData.noShadow) out.push(x); }); return out; }
 
   clear() {
-    this.dressed = false;
+    this.dressed = false; this.flat = false; this.strain = null;
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
     this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
   }
@@ -124,7 +134,7 @@ export class Viewer {
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
       const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(cut(p) ? { ...p, cut: boxOf(geos[i]).min.y } : p, cut(p) && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
       const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : {});
-      g.userData.round = !form && !cloth && (!!p.section_glb && (!!cut(p) || p.glb === p.section_glb) || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
+      g.userData.round = ['motor', 'cast_aluminium'].includes(p.material?.id) || !form && !cloth && (!!p.section_glb && (!!cut(p) || p.glb === p.section_glb) || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
       else if (see) { g.userData.context = true; this.faint(g, 0.07, 0.42); }
       if (k >= 0) { g.children.forEach((x) => { if (solid(x)) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
@@ -279,7 +289,7 @@ export class Viewer {
       if (l.kind === 'torque' && d.lengthSq()) { const R = this.size * 0.075, ring = new TorusGeometry(R, r, 8, 48, Math.PI * 1.5), m = put(ring, at); m.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), d); const e = new Vector3(0, -R, 0).applyQuaternion(m.quaternion).add(at), t = new Vector3(1, 0, 0).applyQuaternion(m.quaternion); put(new ConeGeometry(R * 0.2, R * 0.5, 20), e.clone().addScaledVector(t, R * 0.2), t); hang = new Vector3(-R, 0, 0).applyQuaternion(m.quaternion).add(at); }
       else if (l.kind === 'pressure' && d.lengthSq()) { // a row of short arrows pushing on the face
         const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.042, n = 4, len = L * 0.5, tails = []; for (let k = -n; k <= n; k++) tails.push(arrow(at.clone().addScaledVector(side, k * gap), d, len, 0.7));
-        put(new CylinderGeometry(r * 0.7, r * 0.7, 2 * n * gap, 12), tails[n].clone(), side); hang = tails[n];
+        put(new CylinderGeometry(r * 0.7, r * 0.7, 2 * n * gap, 12), tails[n].clone(), side); hang = tails[n].clone().addScaledVector(d, -this.size * 0.035); // clear of the line that joins them
       } else if (d.lengthSq()) hang = arrow(at, d, L);
       this.loads.push({ ...mine, text: l.label, kind: 'load', from: hang.toArray(), at: hang.toArray(), dir: d.lengthSq() ? d.toArray() : null });
     }
@@ -307,6 +317,15 @@ export class Viewer {
     this.move(); this.measure();
     return true;
   }
+  /** colour the cloth by how far it is stretched. strain: the record the run wrote. Returns the scale to label: top (in %) sits at the warm end, over says some cloth is past it, css paints it. */
+  async showStrain(strain, url) {
+    const own = this.cloth, groups = [...this.parts].filter(([id]) => /^cloth\d+$/.test(id)).map(([, g]) => g.children.find(solid)); if (!own || !groups.length) return null;
+    if (!strain) { for (const m of groups) if (m.userData.hide) { if (m.material !== m.userData.hide) m.material.dispose(); m.material = m.userData.hide; } this.strain = null; this.draw(); return null; }
+    const buf = await fetch(url(strain.url)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null), n = own.reduce((a, g) => a + g.getAttribute('position').count, 0); if (this.cloth !== own || !buf || buf.byteLength !== n * 4) return null;
+    const f = new Float32Array(buf), p95 = strain.p95 ?? strain.max, top = [1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100].find((x) => x >= p95 * 1.2) || 100; let at = 0;
+    groups.forEach((m, i) => { const c = own[i].getAttribute('position').count; m.geometry.setAttribute('_strain', new BufferAttribute(f.slice(at, at + c), 1)); at += c; m.userData.hide ||= m.material; if (m.material !== m.userData.hide) m.material.dispose(); m.material = strainSurface(top); });
+    this.draw(); return (this.strain = { min: 0, top, max: strain.max, over: strain.max > top, unit: '%', css: RAMP_CSS, left: 'Not stretched', right: `${top}%${strain.max > top ? ' or more' : ''}`, what: 'How far the cloth is stretched' });
+  }
   clothFrame(buf) {
     const f = new Float32Array(buf); let at = 0;
     for (const g of this.cloth || []) {
@@ -320,7 +339,7 @@ export class Viewer {
 
   /** the flat pieces laid out in the real material, seen from above, as they will be cut. Returns where to write each name. */
   async showPattern(pattern, { material, url } = {}) {
-    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null); this.dressed = true; this.floor.group.visible = false; // laid out on nothing: no shadow to catch
+    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null); this.dressed = true; this.flat = true; this.floor.group.visible = false; // laid out on nothing: no shadow to catch
     const pcs = (pattern?.pieces || []).filter((p) => p.outline?.length > 2).map((p) => { const xs = p.outline.map((q) => q[0]), ys = p.outline.map((q) => q[1]); return { p, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; });
     if (!pcs.length) return [];
     // shelves, tallest first, filling a sheet about as wide as the picture
@@ -334,10 +353,11 @@ export class Viewer {
       const line = (P, closed, op, lift = thick + 0.3) => { const a = []; for (let k = 0; k + (closed ? 0 : 1) < P.length; k++) { const u = P[k], w = P[(k + 1) % P.length]; a.push(u[0], u[1], lift, w[0], w[1], lift); } const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); };
       line(pts, true, 0.75);
       if (q.p.seam?.length > 2) { const g = new BufferGeometry(), a = stitches(q.p.seam, 5).flatMap(([x, y]) => [x, y, thick + 0.35]); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
+      if (q.p.notches?.length) { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(q.p.notches.flatMap(([a, b]) => [a[0], a[1], thick + 0.45, b[0], b[1], thick + 0.45])), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 5; l.userData.own = true; l.userData.noShadow = true; grp.add(l); } // the little cuts that say which edges meet
       if (q.p.grain?.length === 2) { const [a, b] = q.p.grain, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(14, L * 0.06); const V = [a, b, b, [b[0] - u[0] * t + u[1] * t * 0.4, b[1] - u[1] * t - u[0] * t * 0.4], b, [b[0] - u[0] * t - u[1] * t * 0.4, b[1] - u[1] * t + u[0] * t * 0.4]].flatMap(([x, y]) => [x, y, thick + 0.4]); const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(V), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
-      out.push({ name: q.p.name, size: q.p.size || [q.w, q.h], at: [q.X + q.w / 2, H - q.Y - q.h - gap * 0.45, 0], box: [q.X, H - q.Y - q.h, q.X + q.w, H - q.Y] });
+      out.push({ name: q.p.count > 1 ? `${q.p.name}, cut ${q.p.count}` : q.p.name, count: q.p.count || 1, size: q.p.size || [q.w, q.h], at: [q.X + q.w / 2, H - q.Y - q.h - gap * 0.45, 0], box: [q.X, H - q.Y - q.h, q.X + q.w, H - q.Y] });
     });
-    this.move(); this.measure(); this.fit(out.map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, false); this.draw();
+    this.move(); this.measure(); this.fit(out.map((o) => o.at), { az: AZ, elev: 1.5 }, false); this.draw();
     return out;
   }
 
@@ -401,7 +421,7 @@ export class Viewer {
 
   /** frame everything, leaving room at the edges for the dimensions */
   fit(points, view, glide, { travel = false, panel = null } = {}) {
-    if (!this.size) return;
+    if (!this.size) return; if (this.flat) view = { ...view, az: AZ, elev: Math.PI / 2 - 4e-4 }; // a pattern is looked at straight down
     if (this.setUp(view.up || null)) this.measure();
     if (panel) this.pad = { l: panel.left ?? 64, r: panel.right ?? 64, t: panel.top ?? 30, b: panel.bottom ?? 84 };
     this.framed = true;
