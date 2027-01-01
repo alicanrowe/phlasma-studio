@@ -139,12 +139,12 @@ export class Stage {
     if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
-    this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
+    this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
-    if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(210, w * 0.2);
+    if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
     const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : (this.view || this.cmp)?.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
     const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how);
-    if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: 60, t: say + 24 }; this.v.fit(pts, view, false, how); if (o.dist > d) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
+    if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); if (o.dist > d) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
       const s = this.dims.spill(this.v), p = this.v.pad, up = (x) => (x > 0 ? x + 6 : 0);
       if (Math.max(s.l, s.r, s.t, s.b) <= 0) break;
@@ -230,7 +230,7 @@ export class Stage {
 
   placeTags() {
     if (this.notches && this.tab === 'pattern') this.notches.path.setAttribute('d', this.notches.at.map((q) => `M${q.map((a) => { const p = this.v.project(a); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join('L')}`).join(''));
-    const taken = [], { w: W, h: H } = this.v, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
+    const taken = [], area = this.v.area, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     for (const l of this.labels || []) {
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight; let bx, by;
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
@@ -238,8 +238,8 @@ export class Stage {
       const { x, y, side } = l.load, P = this.v.screenBox(), held = l.load.kind === 'fixed' && x > P[0] && x < P[2] && y > P[1] && y < P[3]; l.wire ||= held ? this.tags.appendChild(h('i', { class: 'wire' })) : null;
       const away = { left: [-w - 10, -hh / 2], right: [10, -hh / 2], top: [-w / 2, -hh - 8], bottom: [-w / 2, 8] }; [bx, by] = [x + away[side][0], y + away[side][1]];
       if (held) { const right = P[2] + w + 24 < W; bx = right ? P[2] + 16 : P[0] - w - 16; by = y - hh / 2; } // beside the metal, not on it
-      if (bx < 8 || bx + w > W - 8) { const o = away[side === 'left' ? 'right' : 'left']; if (side === 'left' || side === 'right') { bx = x + o[0]; by = y - hh - 10; } }
-      bx = Math.min(W - w - 8, Math.max(8, bx)); by = Math.min(H - hh - 8, Math.max(8, by));
+      if (bx < L + 8 || bx + w > W - 8) { const o = away[side === 'left' ? 'right' : 'left']; if (side === 'left' || side === 'right') { bx = x + o[0]; by = y - hh - 10; } }
+      bx = Math.min(W - w - 8, Math.max(L + 8, bx)); by = Math.min(H - hh - 8, Math.max(8, by));
       for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 4 && by + hh > t[1] - 4); k++) by += hh + 4;
       taken.push([bx, by, bx + w, by + hh]); put(el, bx, by);
       if (l.wire) { l.wire.hidden = !held; l.wire.style.width = `${Math.max(0, (bx > x ? bx - 2 : bx + w + 2) - x) || Math.max(0, x - bx - w - 2)}px`; put(l.wire, bx > x ? x : bx + w + 2, y); }

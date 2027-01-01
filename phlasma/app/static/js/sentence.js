@@ -85,7 +85,7 @@ export class Sentence {
     const v = d ?? i.value, bad = this.wrong[k], editing = (document.activeElement === b.input && b.typing) || bad;
     const text = i.type === 'choice' ? choiceLabel(i, v) : exact(shown(i, v)), none = offWord(i, v);
     if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
-    b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = none && document.activeElement !== b.input ? none : unitText(i);
+    b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = bad && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
