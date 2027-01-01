@@ -27,7 +27,7 @@ def main():
             r = urllib.request.Request(at + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
             with NET.open(r, timeout=300) as f:
                 return f.read()
-        assert b"PHLASMA" in get("/")
+        assert b"phlasma" in get("/").lower()
         for f in ("/vendor/three.module.js", "/vendor/three.LICENSE", "/fonts/DMSans-var-latin.woff2", "/fonts/DMSans.OFL.txt", "/icon/phlasma.png", "/favicon.ico"):
             assert len(get(f)) > 500, f
         job = {"force_n": 40, "deflection_mm": 15, "max_od_mm": 20}

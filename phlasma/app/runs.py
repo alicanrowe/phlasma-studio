@@ -126,7 +126,7 @@ HELD = {"clamp": ("a_mm", "t_mm")}          # sizes the generator searches in a 
 @functools.lru_cache(1)
 def engine():
     """which version of the code works the parts out: the same request only means the same answer while this is the same"""
-    top, h = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), hashlib.sha1()
+    top, h = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), hashlib.sha1(usedforsecurity=False)
     for d, subs, fs in os.walk(top):
         subs[:] = sorted(s for s in subs if s not in ("static", "__pycache__"))
         for f in sorted(fs):

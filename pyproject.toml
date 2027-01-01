@@ -20,8 +20,8 @@ live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
 dev = ["pytest", "pytest-xdist", "hypothesis"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
-# everything the window needs to make, mesh and stress a part. Netgen has no wheel for Linux on ARM: there the window opens without stress maps
-app = ["build123d<0.15", "manifold3d", "meshio", "netgen-mesher; sys_platform != 'linux' or platform_machine == 'x86_64'"]
+# everything the window needs to make, mesh, stress and drape. Netgen has no wheel for Linux on ARM: there the window opens without stress maps
+app = ["build123d<0.15", "manifold3d", "meshio", "warp-lang>=1.10", "scikit-image", "netgen-mesher; sys_platform != 'linux' or platform_machine == 'x86_64'"]
 optimize = ["optuna", "cmaes"]
 fea = ["netgen-mesher", "meshio"]  # netgen-mesher LGPL-2.1 (optional runtime import, never vendored); meshio MIT
 
