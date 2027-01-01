@@ -39,7 +39,8 @@ def make(root, verb, job, run):
 
 
 def _clamp(job, out, near):
-    from ..cad import clamp as C, design as DS, optimize as OP, verify as VF
+    from ..cad import clamp as C, design as DS, verify as VF
+    from ..cad.materials import MATERIALS
     found = _read(os.path.join(out, "search", "optimize_free.json"))
     screw = C.pick_screw(float(job["force_n"]), float(job["hand_torque_nm"]), fatigue_force_n=float(job["force_n"]))
     design, man, study, _, _ = C.build_jobs(job, screw)
@@ -51,8 +52,8 @@ def _clamp(job, out, near):
     ver = VF.verify({**man, "_dir": near}, os.path.join(near, "verify"), lambda *a, **k: None)
     if ver["checks"]["no_requirement_failed"]["pass"]:          # refused, and yet nothing fails: nothing honest to show
         return False
-    mech, _ = DS.build_design(design, size)
-    _write(os.path.join(near, "clamp.json"), json.loads(json.dumps({"requirements": job, "screw": screw, "rounded": size, "frame_mass_kg": round(OP.part_mass_kg(mech, None), 4), "verified": False}, default=float)))
+    frame = DS.build_design(design, size)[1]["frame"]["solid"]
+    _write(os.path.join(near, "clamp.json"), json.loads(json.dumps({"requirements": job, "screw": screw, "rounded": size, "trim": C.trim(screw["d"], float(job["hand_torque_nm"])), "frame_mass_kg": round(frame.volume * 1e-9 * MATERIALS[design["parts"]["frame"]["material"]]["rho"], 4), "verified": False}, default=float)))
     return True
 
 
