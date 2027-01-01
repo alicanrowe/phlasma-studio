@@ -136,7 +136,7 @@ def test_grain_multi_sheet_time_and_refusals(tmp_path):
 
 def test_wrong_grain_is_caught(tmp_path, monkeypatch):
     real = M.nest
-    monkeypatch.setattr(M, "nest", lambda ps, sheet, k, g: real([{**p, "grain": "across"} for p in ps], sheet, k, g))
+    monkeypatch.setattr(M, "nest", lambda ps, sheet, k, g, **kw: real([{**p, "grain": "across"} for p in ps], sheet, k, g, **kw))
     r = M.laser_p3(JOB, str(tmp_path), quiet)
     assert r["checks"]["grain_respected"]["parts"] == ["a", "b"] and not r["checks"]["grain_respected"]["pass"]
 
