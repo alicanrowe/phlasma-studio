@@ -22,12 +22,12 @@ R_CHART = 175.0        # mm per radian, only for meshing
 A_TOP = 220.0
 # half width a(z): photo outline where the body shows, interpolated where the sleeves hide it
 _Z = [-20, 28, 160, 300, 420, 520, 600, 700, 830, 930]
-_A = [252, 246, 229, 213, 205, 207, 213, 218, 221, 221]
-_BF = [126, 125, 121, 117, 117, 123, 128, 130, 130, 130]
+_A = [250, 247, 232, 221, 215, 214, 215, 218, 221, 221]
+_BF = [126, 125, 121, 117, 117, 122, 127, 130, 130, 130]
 _BB = [122, 121, 115, 107, 104, 110, 117, 121, 121, 121]
 a_of, bf_of, bb_of = Pchip(_Z, _A), Pchip(_Z, _BF), Pchip(_Z, _BB)
 # shoulder ridge height over |x|
-_ridge = Pchip([0, 80, 150, 212, 240], [905, 873, 845, 816, 802])
+_ridge = Pchip([-80, -40, 0, 40, 80, 150, 212, 240], [873, 889, 895, 889, 873, 845, 816, 802])   # mirrored past 0: no crease at centre
 
 
 def _zr(th):
@@ -145,16 +145,14 @@ ARM_F = [(212, 816), (197, 772), (186, 715), (184, 660), (192, 622), (206, 602)]
 ARM_B = [(212, 816), (202, 770), (196, 715), (197, 660), (203, 622), (210, 602)]      # shoulder -> underarm, back view
 YOKE = [(199.5, 751), (140, 748), (85, 740), (40, 727), (0, 718)]                      # armhole -> centre back V
 BACKDART = [(182, 750), (160, 620), (145, 510), (131, 418)]                            # yoke -> waist seam
-PRINCESS = [(199, 640), (187, 590), (178, 531), (173, 440), (172, 418), (172, 340), (180, 240), (191, 117), (197, 28)]
-SIDE_F = [(200, 610), (192, 540), (190, 420), (200, 300), (216, 160), (229, 60), (233, 27)]   # front/side seam, front view
+PRINCESS = [(199, 640), (187, 590), (178, 531), (173, 440), (172, 418), (172, 340), (180, 240), (191, 117), (197, 22)]
+SIDE_F = [(200, 610), (192, 540), (190, 420), (200, 300), (216, 160), (229, 60), (233, 22)]   # front/side seam, front view
 WAIST = [(172, 418), (90, 414), (0, 410)]
-HEM_B = [(246, 28), (197, 22), (120, 14), (0, 8)]
-HEM_SF = [(246, 28), (233, 24)]
 NECK_B = [(80, 873), (62, 866), (35, 862), (0, 861)]
 CF = dict(   # front edge, front photo pixels: L = wearer's left (on top), R = wearer's right (under)
-    L=dict(hem=[(600, 956), (550, 973), (450, 973), (400, 967), (376, 956), (363, 935)], edge=[(363, 935), (357, 880), (352, 700), (351, 447)],
+    L=dict(hem=[(600, 962), (550, 978), (450, 979), (400, 973), (376, 961), (363, 937)], edge=[(363, 937), (357, 880), (352, 700), (351, 447)],
            roll=[(351, 447), (411, 293)], neck=[(411, 293), (428, 250), (446, 215), (457.5, 192)]),
-    R=dict(hem=[(172, 951), (200, 965), (250, 978), (330, 980), (352, 968), (365, 945)], edge=[(365, 945), (372, 800), (380, 600), (392, 447)],
+    R=dict(hem=[(172, 954), (200, 969), (250, 982), (330, 984), (352, 972), (365, 948)], edge=[(365, 948), (372, 800), (380, 600), (392, 447)],
            roll=[(392, 447), (344, 293)], neck=[(344, 293), (330, 250), (322, 215), (314.5, 192)]))
 
 
@@ -205,7 +203,7 @@ OVERLAP_LIFT = 4.5     # the wearer's left front lies this far proud of the righ
 def lift_left(V):
     """ramp the left front outwards past centre so it lies over the right front; 0 at the side, full from x = -45"""
     w = np.clip((V[:, 0] + 130) / 85, 0, 1); w = w * w * (3 - 2 * w)
-    w *= np.clip((873 - V[:, 2]) / 80, 0, 1)
+    w *= np.clip((862 - V[:, 2]) / 80, 0, 1)
     V = V.copy()
     V[:, 1] += OVERLAP_LIFT * w
     return V
@@ -238,7 +236,7 @@ def torso(h=12.0):
         d["neck_f"] = Curve.through(_slide(fr(e["neck"]), d["roll"].C[-1], sh.C[0]), h)
         d["princess_u"] = Curve.through(_slide(v(PRINCESS[:5], s, "b"), q("princess")), h)
         d["princess_l"] = Curve.through(_slide(v(PRINCESS[4:], s, "b"), d["princess_u"].C[-1]), h)
-        hs = np.vstack([chart([197 * s, 222 * s], [26, 27], "b"), [[s * np.pi / 2, 28 - Z_ARCH]], chart([240 * s], [27.5], "f"), d["side"].C[-1:]])
+        hs = np.vstack([chart([197 * s, 222 * s], [22, 23], "b"), [[s * np.pi / 2, 24 - Z_ARCH]], chart([240 * s], [23], "f"), d["side"].C[-1:]])
         hs[0] = d["princess_l"].C[-1]
         hs[:, 0] = hs[0, 0] + (hs[:, 0] - hs[0, 0] + np.pi) % (2 * np.pi) - np.pi
         d["hem_s"] = Curve.through(smooth_chart(hs), h)
@@ -247,7 +245,7 @@ def torso(h=12.0):
         d["dart"] = Curve.through(_slide(v(BACKDART, s, "b"), d["yoke_o"].C[-1]), h)
         d["waist_o"] = Curve.through(_slide(v([(172, 418), (131, 416.5)], s, "b"), d["princess_u"].C[-1], d["dart"].C[-1]), h)
         d["waist_i"] = Curve.through(_slide(v([(131, 416.5), (60, 412), (0, 410)], s, "b"), d["waist_o"].C[-1]), h)
-        d["hem_b"] = Curve.through(_slide(v([(197, 28), (120, 14), (0, 8)], s, "b"), d["princess_l"].C[-1]), h)
+        d["hem_b"] = Curve.through(_slide(v([(197, 22), (120, 12), (0, 5)], s, "b"), d["princess_l"].C[-1]), h)
         d["neck_b"] = Curve.through(_slide(v(NECK_B, s, "b"), d["sh_b"].C[0]), h)
         lift = lift_left if t == "L" else None
         c.add(panel(f"front_{t}", [("shoulder", d["sh_f"]), ("armhole", d["af"]), ("side", d["side"]), ("hem", d["hem_f"]),
@@ -287,9 +285,9 @@ def torso(h=12.0):
 
 # ---- sleeves ---------------------------------------------------------------------------------------------------------
 # front-view outline of the hanging sleeve (photo, left/right averaged): z, outer x, inner x; then depth half width and centre y
-_SL = np.array([[560, 269, 198, 70, 2], [531, 274, 196, 68, 2], [419, 287, 202, 62, 6], [307, 295, 208, 55, 20], [182, 305, 211, 47, 42]], float)[::-1]
+_SL = np.array([[620, 259, 193, 71, 6], [560, 268, 192, 70, 13], [531, 272, 193, 68, 15], [419, 284, 199, 62, 22], [307, 294, 206, 55, 31], [180, 304, 208, 47, 46]], float)[::-1]
 _sl = [Pchip(_SL[:, 0], _SL[:, k]) for k in (1, 2, 3, 4)]
-Z_BICEP, Z_CUFF, Z_ELBOW = 560.0, 182.0, 430.0
+Z_BICEP, Z_CUFF, Z_ELBOW = 560.0, 180.0, 550.0
 
 
 def sleeve_section(z, phi, s):
@@ -318,9 +316,10 @@ def sleeves(c, arms, h=12.0):
         B = clear_torso(sleeve_section(Z_BICEP, ph, s), s)
         ch = np.linalg.norm(B - P0, axis=1)[:, None]
         top = np.clip((P0[:, 2:3] - 602) / (816 - 602), 0, 1)
-        T0 = np.c_[s * (0.25 + 0.75 * top[:, 0]), 0.0 * top[:, 0], -(1.0 - 0.45 * top[:, 0])]
+        T0 = np.c_[s * (0.25 + 0.1 * top[:, 0]), 0.0 * top[:, 0], -np.ones(n)]
         T0 = T0 / np.linalg.norm(T0, axis=1)[:, None] * ch * 1.0
-        T1 = np.c_[np.zeros(n) + s * 0.05, np.zeros(n), -np.ones(n)] * ch
+        T1 = B - clear_torso(sleeve_section(Z_BICEP + 1.0, ph, s), s)         # the lower sleeve's own slope: no kink at the join
+        T1 = T1 / np.linalg.norm(T1, axis=1)[:, None] * ch
         m = 20
         rings = []
         for u in np.linspace(0, 1, m + 1):
