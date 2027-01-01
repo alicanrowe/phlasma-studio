@@ -293,6 +293,9 @@ def grain_map(path, kind="leather", n=1024, seed=3):
     Image.fromarray(np.uint8(N * 127.5 + 127.5)).save(path, quality=90)
 
 
+STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s). Ours
+
+
 class Live:
     """drape's `watch`: writes the topology, then the cloth's outer surface every `every` steps, and says so in the run log"""
 
@@ -300,6 +303,9 @@ class Live:
         self.root, self.log, self.skin, self.body_glb, self.every, self.rel = root, log, skin, body_glb, every, rel
         self.frames, self.moves, self.last = [], [], None
         os.makedirs(root, exist_ok=True)
+
+    def still(self):
+        return not self.moves or self.moves[-1] < STILL
 
     def start(self, X, total, **_):
         self.skin.orient(X)
@@ -317,5 +323,6 @@ class Live:
         if self.last is not None:
             self.moves.append(float(np.linalg.norm(X - self.last, axis=1).max()) * 1000.0)
         self.last = X
+        self.of = max(self.of, len(self.frames))  # settling may run on until the cloth hangs still
         self.log("frame", sim="drape", i=len(self.frames) - 1, of=self.of, url=self.frames[-1])
         self.log("progress", stage="Sewing the pieces together" if phase == "sew" else "Letting it hang", pct=round(100.0 * min(1.0, len(self.frames) / self.of)), detail="")

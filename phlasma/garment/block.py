@@ -30,9 +30,7 @@ COLOUR = {"black": [0.014, 0.013, 0.013], "oxblood": [0.085, 0.011, 0.013], "nat
 HIDE_LENGTH = 1800.0
 FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (https://en.wikipedia.org/wiki/EN_13402)
 LENGTH_TOL = 10.0  # ours
-STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s). Ours
-SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, contact_once=True, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
-SKIRT_SIM = dict(settle_iters=16, settle_s=0.8)  # the whole skirt hangs from the waistband: with fewer passes the solver lets the band stretch (4 % at 8 passes, 1 % at 16)
+SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=1.5, settle_damp=0.98, contact_once=True, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -258,7 +256,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     col = _pick(job, "colour", COLOUR, "black" if mat == "leather" else "navy")
     sa, width = _read(job, "allowance_mm", 10), _read(job, "width_mm", 1500)
     M = MATERIAL[mat]
-    o = {**SIM, **(SKIRT_SIM if verb == "skirt" else {}), **(job.get("sim") or {}), **opts}
+    o = {**SIM, **(job.get("sim") or {}), **opts}
     dev = o.get("device") or ("cuda" if wp.is_cuda_available() else "cpu")
     if "h" not in opts and "h" not in (job.get("sim") or {}) and str(dev).startswith("cuda"):
         o["h"] = 0.008  # a graphics card has room for the finer cloth
@@ -281,7 +279,8 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     with open(os.path.join(out, "pattern.json"), "w") as fh:
         json.dump(sew, fh)
     placed, used = _layout(pieces, sa, width, mat == "twill")
-    title = f"{verb}, {' / '.join(f'{k} {m[k] / 10:g}' for k in (('chest', 'waist', 'length') if verb == 'vest' else ('waist', 'hip', 'length')))} cm, seam allowance {sa:g} mm"
+    sizes = " / ".join(f"{k} {m[k] / 10:g}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
+    title = f"{verb}, {sizes} cm, seam allowance {sa:g} mm"
     write_dxf(os.path.join(out, "pattern.dxf"), placed, sa, title)
     write_svg(os.path.join(out, "pattern.svg"), placed, sa, title, width, used)
 
@@ -384,7 +383,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         got = girth["hip"] - body.girths["hip"]
         checks["hip_ease"] = chk("Room round the hips", "Is there at least the room asked for at the hips?", got, m["ease"] - FIT_TOL, ">=", "mm", got >= m["ease"] - FIT_TOL, f"length of the cloth round the hips on the drape, less the body's girth: {got:.0f} mm of room, {m['ease']:.0f} mm asked for", "half of the 4 cm step between sizes in EN 13402-3", ["hip_mm", "ease_mm"], measured=round(got, 1), asked=m["ease"])
     checks["length"] = chk("Length as asked", "Is it as long as asked once it hangs?", abs(length - m["length"]), LENGTH_TOL, "<=", "mm", abs(length - m["length"]) <= LENGTH_TOL, f"along the cloth at centre {'back, neckline' if verb == 'vest' else 'front, waistband'} to hem: {length:.0f} mm", "", ["length_mm"], measured=round(length, 1))
-    checks["at_rest"] = chk("Hanging still", "Has the cloth stopped moving?", w.moves[-1] if w.moves else 0.0, STILL, "<", "mm", not w.moves or w.moves[-1] < STILL, "furthest any point moved in the last fortieth of a second")
+    checks["at_rest"] = chk("Hanging still", "Has the cloth stopped moving?", w.moves[-1] if w.moves else 0.0, K.STILL, "<", "mm", w.still(), "furthest any point moved in the last fortieth of a second")
     checks["fits_width"] = chk("Pieces fit the " + ("hide" if mat == "leather" else "cloth"), f"Can every piece be cut from the {'hide' if mat == 'leather' else 'cloth'}?", wide[1], width, "<=", "mm", wide[1] <= width and (mat != "leather" or max(n[2] for n in need) <= HIDE_LENGTH),
                                f"narrowest width the {wide[0]} needs with its seam allowance" + (", turned freely" if mat == "leather" else ", on the grain"), "usable hide 1500 x 1800 mm, half hide 800 x 1800 mm: Garrett Leather, Average Dimensions of a Typical Cowhide" if mat == "leather" else "", ["width_mm", "length_mm"])
     log("checks", **{k: {"pass": v["pass"], "value": v["value"], "limit": v["limit"]} for k, v in checks.items()})

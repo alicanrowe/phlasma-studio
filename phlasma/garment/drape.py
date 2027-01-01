@@ -407,6 +407,12 @@ def drape(job, out, log, **opts):
     if watch is not None:
         watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick", "contact_once", "seam_last") if k in o}  # cloth stiffness
+    for i, M in enumerate(G["meshes"]):  # opt-in stay tape: spec["stay"] names edges of a piece that close into a ring and may not grow
+        for e in M["piece"].spec.get("stay", ()):
+            k = M["piece"].spec["edges"].index(e)
+            on = [j for j, (kk, _) in enumerate(M["seq"]) if kk == k]
+            on.append((on[-1] + 1) % len(M["seq"]))
+            cl.stay(np.nonzero(pid == i)[0][0] + np.array(on[:-1]), np.linalg.norm(np.diff(M["uv"][on], axis=0), axis=1).sum())
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     # Optional checkpoint file (`checkpoint=path`, `checkpoint_every=N` steps): a long drape survives a restart. The file holds
@@ -460,11 +466,17 @@ def drape(job, out, log, **opts):
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
     for i in range(i0 if ph0 == 2 else 0, n_settle):  # 3. settle
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
+        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
         if watch is not None and (i % watch.every == 0 or i == n_settle - 1):
             watch.frame("settle", i, n_settle, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
+    i = 0
+    while watch is not None and i < int(o.get("settle_more_s", 0.0) / dt) and not watch.still():  # opt-in: hang on until the watcher sees it still
+        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        i += 1
+        if i % watch.every == 0:
+            watch.frame("settle", n_settle - 1, n_settle, cl.positions())
     if dev.startswith("cuda") if isinstance(dev, str) else False:
         wp.synchronize()
     T["simulate"] = time.time() - t

@@ -242,6 +242,50 @@ def k_vel(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), v: wp.array(d
     v[i] = vi
 
 
+@wp.kernel
+def k_loop_sum(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), ring: wp.array(dtype=int), m: int, grad: wp.array(dtype=wp.vec3),
+               total: wp.array(dtype=float)):
+    k = wp.tid()
+    p = x[ring[k]]
+    a = p - x[ring[(k + m - 1) % m]]
+    b = p - x[ring[(k + 1) % m]]
+    g = wp.normalize(a) + wp.normalize(b)
+    grad[k] = g
+    wp.atomic_add(total, 0, wp.length(b))
+    wp.atomic_add(total, 1, w[ring[k]] * wp.dot(g, g))
+
+
+@wp.kernel
+def k_loop_pull(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), who: wp.array(dtype=int), at: wp.array(dtype=int), ring: wp.array(dtype=int),
+                grad: wp.array(dtype=wp.vec3), total: wp.array(dtype=float), rest: float):
+    k = wp.tid()
+    over = total[0] - rest
+    if over > 0.0 and total[1] > 1.0e-9 and w[who[k]] > 0.0:
+        x[who[k]] = x[who[k]] - grad[at[k]] * (over * w[ring[at[k]]] / total[1])
+
+
+class Loop:
+    """One constraint on the length of a closed ring of particles. Edge by edge, a ring that is evenly too long hardly shrinks (neighbouring edges
+    cancel each other), so a waistband with a skirt hanging from it creeps longer; the gradient of the WHOLE length points inwards everywhere.
+    Particles sewn to the ring move with it."""
+
+    def __init__(self, cl, ring, rest):
+        root = cl.root.numpy()
+        who = np.nonzero(np.isin(root, root[ring]))[0]
+        first = {int(r): i for i, r in reversed(list(enumerate(root[ring])))}
+        W = lambda a: wp.array(np.asarray(a, np.int32), dtype=int, device=cl.dev)
+        self.m, self.rest, self.start = len(ring), rest, float(np.linalg.norm(cl.x0[ring] - np.roll(cl.x0[ring], -1, 0), axis=1).sum())
+        self.ring, self.who, self.at = W(ring), W(who), W([first[int(root[i])] for i in who])
+        self.grad = wp.zeros(self.m, dtype=wp.vec3, device=cl.dev)
+        self.total = wp.zeros(2, dtype=float, device=cl.dev)
+
+    def project(self, cl, open_share):
+        """open_share: 1 at the start of sewing (the ring may keep its starting length) to 0 when the seams are shut"""
+        self.total.zero_()
+        wp.launch(k_loop_sum, self.m, [cl.x, cl.w, self.ring, self.m, self.grad, self.total], device=cl.dev)
+        wp.launch(k_loop_pull, len(self.who), [cl.x, cl.w, self.who, self.at, self.ring, self.grad, self.total, self.rest + open_share * max(0.0, self.start - self.rest)], device=cl.dev)
+
+
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
                  glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False):
@@ -344,6 +388,7 @@ class Cloth:
         self.Cr = W(rest, float)
         self.Cs = W(scale, float)
         self.lam = wp.zeros(len(C), dtype=float, device=self.dev)
+        self.loops = []
         self.bending, self.qbend, self.keep_cross = bending, None, keep_cross
         if bending == "quadratic":
             from .fabric_calib import QuadraticBending, hinges
@@ -397,10 +442,12 @@ class Cloth:
                 self.qbend.project()
             if sb is not None:
                 sb.project()
+            for loop in self.loops:
+                loop.project(self, seam_scale)
             if seam_last:
                 if getattr(self, "slast", None) is None:
                     self._seams_last()
-                for start, cnt in self.slast[3]:
+                for start, cnt in self.slast[2]:
                     wp.launch(k_seam, cnt, [self.x, self.w, self.slast[0], self.slast[1], seam_scale, start], device=self.dev)
             if self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
@@ -429,7 +476,11 @@ class Cloth:
         o = np.argsort(col, kind="stable")
         P, r0, col = P[o], r0[o], col[o]
         R = [(int(np.nonzero(col == c)[0][0]), int((col == c).sum())) for c in range(col.max() + 1)] if len(P) else []
-        self.slast = (wp.array(P.astype(np.int32), dtype=wp.vec2i, device=self.dev), wp.array(r0.astype(np.float32), dtype=float, device=self.dev), None, R)
+        self.slast = (wp.array(P.astype(np.int32), dtype=wp.vec2i, device=self.dev), wp.array(r0.astype(np.float32), dtype=float, device=self.dev), R)
+
+    def stay(self, ring, rest):
+        """stay tape round a closed ring of particles (in order): the ring's whole length may not exceed `rest` [m]"""
+        self.loops.append(Loop(self, np.asarray(ring, int), float(rest)))
 
     def positions(self):
         return self.x.numpy().astype(np.float64)
