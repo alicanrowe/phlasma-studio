@@ -1,7 +1,7 @@
 """Verb `cut_pieces`: a flat sewing job (net pieces and seams, as `garment drape` takes it) to real cut pieces. Simulation only, nothing is cut.
 
 What it adds: seam allowances by seam type, V notches that match on both sides of every seam, seam and piece numbers scored where the seam hides
-them, a grain arrow, leather facings behind the front and the hem, second layers of collars and flaps, and a check against a laser bed.
+them, a grain arrow, leather facings behind the front and the hem, second layers of collars and flaps, turn of cloth, stitch holes and a lining (cut_extras.py), and a check against a laser bed.
 Leather is cut right side up, so a scored line outside an allowance would show on the coat: names, grain and sewing lines are drawn on GUIDE
 layers that are not for the laser. Facings and second layers are mirrored, because their right side looks the other way.
 
@@ -10,6 +10,10 @@ Options (job["cut"], all optional):
   grain         [[piece glob, [x, y]]], tried before GRAIN
   second_layer  [piece glob]                            facing_w, hem_facing_w  mm (0 = none)
   bed           {"w_mm", "h_mm", "margin_mm", "max_tilt_deg"}
+  hardware      [piece glob], bought parts (zips): listed, not cut
+  stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, [edges not sewn down]]]}
+  turn_of_cloth false = leave the turned layers as large as the ones below
+  lining        {"pleat": {piece: [edge, edge]}, "pleat_mm", "raise_mm", "hem_ease_mm"} or true; left out = no lining. The pleat runs from the end of one edge to the end of the other
   move_seam     [{"from": [pieces], "edge": name, "max_mm": {next edge: mm, other next edge: mm}, "why": text}]: a seam that may be moved into `from`, by no
                 more than needed and alike on all of them, when one is too long for the bed. Say why nobody will see it; a new seam is never added to a piece that shows.
 Judge: `read_back` reads the written DXF with its own code and measures allowances and notches there."""
@@ -23,17 +27,20 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring
 
+from . import cut_extras as extras
 from .parts.core import Garment, Part, Seam, arclen, at, length, sub
 
 NOTE = "SIMULATION ONLY. DO NOT CUT. Sew one up in cheap material first."
-# 10 mm: "decreasing seam allowances to 3/8 inch (1 cm)", University of Nebraska extension EC77-498, Working with Leather (1977); 1 cm on all seams and
-# 3 cm on the hem and sleeve hem: Lekala 4973 leather jacket instructions. The others are ASSUMED: an enclosed edge is trimmed to about 7 mm anyway.
-ALLOWANCE = {"plain": 10.0, "armhole": 10.0, "collar": 7.0, "enclosed": 7.0, "faced hem": 10.0, "turned cuff": 30.0, "turned vent": 20.0, "facing inside": 10.0, "raw": 0.0}
+# 10 mm on every seam: "All seams 1 cm", and 3 cm on the hem and sleeve hem, Lekala 4973 leather jacket instructions (undated, read 1 Jan 2027); 3/8 in (9.5 mm) at the centre front
+# of a faux-leather jacket, Finished Seams (4 Feb 2025); "decreasing seam allowances to 3/8 inch (1 cm)", University of Nebraska EC77-498, Working with Leather (1977).
+# No current source found for the edge inside a collar or front: it gets the same 10 mm, to be trimmed after sewing. The turned vent is ASSUMED.
+ALLOWANCE = {"plain": 10.0, "armhole": 10.0, "collar": 10.0, "enclosed": 10.0, "faced hem": 10.0, "turned cuff": 30.0, "turned vent": 20.0, "facing inside": 10.0, "raw": 0.0}
 # how an edge with no seam is finished, by name; a piece sewn on top (kind "trim") has raw edges, as cut by the laser
 FINISH = [("*", "*hem*", "faced hem"), ("*", "bottom*", "turned cuff"), ("*", "vent*", "turned vent"), ("*", "edge*", "enclosed"), ("*", "lapel*", "enclosed"),
           ("*", "outer*", "enclosed"), ("*", "end_*", "enclosed"), ("*", "inner*", "facing inside")]
 # grain: from neck to hem ("major pieces along" the backbone: EC77-498 above), except strips, which go along their length where leather stretches least (ASSUMED)
 GRAIN = [("collar*", (1., 0.)), ("*_hem_facing", (1., 0.))]
+HARDWARE = ["zip*"]                               # bought parts the job draws as pieces: not cut from leather
 SECOND = ["collar*", "flap*", "epaulette*"]
 # xTool P3: "The maximum processing area is 915 mm x 458 mm" (P3 FAQ, 21 Dec 2026, https://support.xtool.com/article/2553). The margin, the tilt and the room for the kerf are project choices.
 BED = {"w_mm": 915.0, "h_mm": 458.0, "margin_mm": 2.0, "kerf_mm": 0.5, "max_tilt_deg": 5.0}
@@ -96,7 +103,7 @@ def to_job(g, job):
 # ---- seam type ------------------------------------------------------------------------------------------------------------
 def seam_type(kind):
     k = kind.split()[0]
-    return k if k in ("armhole", "collar") else "enclosed" if k == "facing" else "facing inside" if k == "join" else "plain"
+    return k if k in ("armhole", "collar") else "enclosed" if k == "facing" else "facing inside" if k in ("join", "lining") else "plain"
 
 
 def finish(g, opts=None):
@@ -112,7 +119,7 @@ def finish(g, opts=None):
     for n, p in g.parts.items():
         out[n] = {}
         for e in p.edges:
-            t = next((t for a, b, t in (opts or {}).get("finish", []) if fnmatch.fnmatch(n, a) and fnmatch.fnmatch(e, b)), None) or p.spec.get("finish", {}).get(e) or sewn.get((n, e))
+            t = p.spec.get("finish", {}).get(e) or sewn.get((n, e))
             t = t or ("raw" if p.spec.get("kind") == "trim" else None) or next((t for a, b, t in rules if fnmatch.fnmatch(n, a) and fnmatch.fnmatch(e, b)), None)
             out[n][e] = t
             lost += [] if t else [f"{n}.{e}"]
@@ -163,7 +170,11 @@ def _derived(part, area, name, of):
 
 def _strip(part, edges, width):
     from shapely.ops import unary_union
-    return unary_union([LineString(part.edges[e]).buffer(width, cap_style="flat", join_style="mitre") for e in edges]).buffer(0)
+
+    def longer(E):                                           # past both ends, so that no sliver is left where the next edge leans outwards
+        a, b = E[0] - E[1], E[-1] - E[-2]
+        return np.vstack([E[0] + width * a / np.linalg.norm(a), E, E[-1] + width * b / np.linalg.norm(b)])
+    return unary_union([LineString(longer(part.edges[e])).buffer(width, cap_style="flat", join_style="mitre") for e in edges]).buffer(0)
 
 
 def facings(g, types, opts, fits):
@@ -191,6 +202,7 @@ def facings(g, types, opts, fits):
             a = a.difference(front.buffer(0.01)) if front is not None else a
             new.append(_derived(p, a, n + "_hem_facing", "hem facing"))
     for q in new:
+        extras.split_corners(q)
         g.add(q)
         p = g.parts[q.spec["of"]]
         for e, E in q.edges.items():
@@ -244,20 +256,29 @@ def _range(p, e, q):
     return [(k, *(locate(p.edges[e], E[i])[0] for i in (0, -1))) for k, E in q.edges.items() if k == e or (k.rsplit("_", 1)[0] == e and k not in p.edges)]
 
 
-def _join_facings(g, new):
-    """Facings of neighbouring pieces are joined where the pieces themselves are (side seams of the hem facing), and halves of one facing at their cut."""
+def _join_facings(g, new, mixed=False):
+    """Facings of neighbouring pieces are joined where the pieces themselves are (side seams of the hem facing), and halves of one facing at their cut.
+    mixed: only where a lining piece meets a facing or an upper collar."""
     by = {}
     for q in new:
         by.setdefault(q.spec["of"], []).append(q)
     for n, l in by.items():
         h = [q for q in l if "join" in q.edges]
-        if len(h) == 2:
+        if len(h) == 2 and not mixed:
             a, b = h
             far = np.linalg.norm(a.edges["join"][0] - b.edges["join"][0]) > np.linalg.norm(a.edges["join"][0] - b.edges["join"][-1])
             g.sew(Seam(a.name, "join", b.name, "join", 0., 1., *((1., 0.) if far else (0., 1.)), kind="join of a facing"))
-    for s in [s for s in g.seams if s.a in by and s.b in by and seam_type(s.kind) == "plain"]:
+        for q in l if not mixed else []:                     # the end of the hem facing, where it meets the front facing
+            for r in l if q.spec["what"] == "hem facing" else []:
+                for e, E in q.edges.items():
+                    for k, F in r.edges.items() if e.startswith("inner") and r.spec["what"] == "front facing" else []:
+                        if k.startswith("inner") and max(locate(F, at(E, x))[1] for x in (.02, .5, .98)) < .1 and length(E) > 10:
+                            g.sew(Seam(q.name, e, r.name, k, 0., 1., locate(F, E[0])[0], locate(F, E[-1])[0], kind="join of a facing"))
+    for s in [s for s in g.seams if s.a in by and s.b in by and s.kind.split()[0] not in ("facing", "join", "lining")]:
         for qa in by[s.a]:
             for qb in by[s.b]:
+                if mixed and (qa.spec["kind"] == "lining") == (qb.spec["kind"] == "lining"):
+                    continue
                 for ka, x0, x1 in _range(g.parts[s.a], s.ea, qa):
                     for kb, y0, y1 in _range(g.parts[s.b], s.eb, qb):
                         t = lambda x, f0, f1: (x - f0) / (f1 - f0)  # noqa: E731  position along the seam
@@ -265,7 +286,7 @@ def _join_facings(g, new):
                         lo, hi = max(min(u), min(v), 0), min(max(u), max(v), 1)
                         if (hi - lo) * abs(s.a1 - s.a0) * g.parts[s.a].length(s.ea) > 10:
                             f = lambda w, r: (w - r[0]) / (r[1] - r[0])  # noqa: E731
-                            g.sew(Seam(qa.name, ka, qb.name, kb, f(lo, u), f(hi, u), f(lo, v), f(hi, v), kind="plain"))
+                            g.sew(Seam(qa.name, ka, qb.name, kb, f(lo, u), f(hi, u), f(lo, v), f(hi, v), kind=s.kind))
 
 
 def move_seam(g, frm, edge, d, d_end=None):
@@ -540,8 +561,18 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
                 break
     types = grow(g)
     net = to_job(g, job)
+    hardware = [dict(name=n, length_mm=round(max(length(np.asarray(p.polygon().minimum_rotated_rectangle.exterior.coords)[i:i + 2]) for i in (0, 1))))
+                for n, p in g.parts.items() if any(fnmatch.fnmatch(n, h) for h in opts.get("hardware", HARDWARE))]
+    for h in hardware:
+        del g.parts[h["name"]]
+    shell = types
     made = facings(g, types, opts, fits)
-    types = grow(g)
+    types, lined = grow(g), None
+    if opts.get("lining"):
+        new, lined = extras.lining(g, shell, made, job, opts, (inherit, _strip, _join_facings))
+        made += new
+        types = grow(g)
+    turned = _turn(g, made, types, job, thick, opts)
     for q in made:                                           # their right side looks the other way
         m = q.mirrored(q.name)
         q.edges = m.edges
@@ -553,27 +584,47 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
     if bad:
         raise ValueError("cut outline falls apart: " + ", ".join(bad))
     cut, seams = notch(g, cut)
+    H, stitches, put = extras.holes(g, cut, job, opts)
     pcs = []
     for i, (n, p) in enumerate(g.parts.items(), 1):
-        score, lost = [], []
+        score, lost, cloth = [], [], p.spec["kind"] == "lining"
+        ring = [LineString(x + .5 * np.array([[1, 0], [.5, .87], [-.5, .87], [-1, 0], [-.5, -.87], [.5, -.87], [1, 0]])) for x in H[n]]
         net_p = p.polygon()
         for no, s in enumerate(g.seams, 1):
             for a, e, f0, f1 in ((s.a, s.ea, s.a0, s.a1), (s.b, s.eb, s.b0, s.b1)):
                 if a == n and p.sa(e) > 0 and abs(f1 - f0) * p.length(e) >= 25:
-                    q = number(p, e, f0 + .52 * (f1 - f0), str(no), cut[n], net_p, near=score)
+                    q = number(p, e, f0 + .52 * (f1 - f0), str(no), cut[n], net_p, near=score + ring)
                     score += q or []
                     lost += [] if q else [no]
-        ids = next((q for e in sorted(p.edges, key=lambda e: -p.length(e)) for f in (.12, .88) if (q := number(p, e, f, str(i), cut[n], net_p, True, score))), None)
+        ids = next((q for e in sorted(p.edges, key=lambda e: -p.length(e)) for f in (.12, .88) if (q := number(p, e, f, str(i), cut[n], net_p, True, score + ring))), None)
         f = bed_fit(cut[n], bed, p.grain)
-        pcs.append(dict(no=i, name=n, what=p.spec.get("what", p.spec["kind"]), outline=np.asarray(cut[n].exterior.coords)[:-1], sew=np.asarray(net_p.exterior.coords)[:-1], score=score + (ids or []),
+        if cloth:                                            # cut from cloth, not on the leather laser: nothing is burnt into it
+            score, ids, lost = [], None, []
+        pcs.append(dict(no=i, material="lining" if cloth else "leather", holes=H[n], placed=put[n], name=n, what=p.spec.get("what", p.spec["kind"]), outline=np.asarray(cut[n].exterior.coords)[:-1], sew=np.asarray(net_p.exterior.coords)[:-1], score=score + (ids or []),
                         number_scored=bool(ids), seam_numbers_without_room=lost, allowance={e: (types[n][e], p.sa(e)) for e in p.edges}, grain=list(p.grain), bed=f, clip=clips(p), area_mm2=round(cut[n].area)))
-    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts)
+    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts, hardware=hardware, stitches=stitches, lining=lined, turn_of_cloth=turned)
     res["checks"] = checks(res)
     if out:
         write(res, out, log)
-        res["checks"]["files_read_back"] = read_back(os.path.join(out, "cut_pieces.dxf"), res)
+        res["checks"]["files_read_back"] = read_back(out, res)
         _report(res, out)
     return res
+
+
+def _turn(g, made, types, job, thick, opts):
+    """The layer that shows when a collar or lapel is turned down (facing, second layer) is made larger for the leather's thickness"""
+    roll, done = extras.rolls(job), []
+    for q in made:
+        n = q.spec["of"]
+        e = next((e for e in extras.ROLL_BEYOND if e in q.edges and e in g.parts[n].edges), None)
+        if q.spec["kind"] == "lining" or n not in roll or not e or not thick or opts.get("turn_of_cloth") is False:
+            continue
+        far = extras.beyond(q.polygon(), roll[n], q.edges[e])
+        before = extras.reach(roll[n], g.parts[n].edges[e])
+        extras.turn_of_cloth(q, roll[n], far, {k for k, t in types[q.name].items() if t == "enclosed"}, thick)
+        after = extras.reach(roll[n], q.edges[e])
+        done.append(dict(piece=q.name, over=n, thickness_mm=thick, asked_mm=round((math.pi + 1) * thick, 2), measured_mm=round(after - before, 2) if before and after else None))
+    return done
 
 
 def clips(part):
@@ -599,10 +650,11 @@ def wrong_hand(g):
 
 def checks(r):
     g = r["garment"]
-    off = [f"{s['no']} {s['a']} {s['len_a']:.1f} | {s['b']} {s['len_b']:.1f}" for s in r["seams"] if abs(s["len_a"] - s["len_b"]) > max(1.5, .03 * s["len_a"])]
+    more = {t["piece"]: t["asked_mm"] for t in r["turn_of_cloth"]}     # a turned layer is longer across its fold on purpose: eased in when sewn
+    off = [f"{s['no']} {s['a']} {s['len_a']:.1f} | {s['b']} {s['len_b']:.1f}" for s in r["seams"] if not -max(1.5, .03 * s["len_a"]) <= s["len_b"] - s["len_a"] <= max(1.5, .03 * s["len_a"]) + (more.get(s["b"].split(".")[0], 0) if s["kind"] == "facing" else 0)]
     miss = [f"{s['no']} {s['a']} | {s['b']}" for s in r["seams"] if s.get("missing")]
     uneven = [f"{s.a}.{s.ea} {g.parts[s.a].sa(s.ea):g} | {s.b}.{s.eb} {g.parts[s.b].sa(s.eb):g}" for s in g.seams if abs(g.parts[s.a].sa(s.ea) - g.parts[s.b].sa(s.eb)) > 1e-6]
-    long_ = [f"{p['name']} {p['bed']['length_mm']} x {p['bed']['width_mm']}" for p in r["pieces"] if not p["bed"]["fits"]]
+    long_ = [f"{p['name']} {p['bed']['length_mm']} x {p['bed']['width_mm']}" for p in r["pieces"] if not p["bed"]["fits"] and p.get("material") != "lining"]
     bent = []
     for n, p in g.parts.items():
         for e, E in p.edges.items():
@@ -611,25 +663,47 @@ def checks(r):
                 sag = np.abs((E - E[0]) @ np.array([-c[1], c[0]])).max() / np.linalg.norm(c)
                 bent += [f"{n}.{e} bows {sag:.1f} mm"] if sag > .04 * np.linalg.norm(c) else []
     C = lambda bad, **k: {"pass": not bad, "problems": bad, **k}  # noqa: E731
-    return {"no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
+    need = 2 * r["turn_of_cloth"][0]["thickness_mm"] if r["turn_of_cloth"] else 2.6
+    tear, o = [], {**extras.STITCH, **r["options"].get("stitch", {})}
+    for p in r["pieces"]:
+        if len(p["holes"]):
+            X = LineString(np.vstack([p["outline"], p["outline"][:1]]))
+            d = min(X.distance(Point(x)) for x in p["holes"])
+            tear += [f"{p['name']}: a hole {d:.2f} mm from the cut edge"] if d < min(need, o["edge_mm"]) - .05 else []
+    empty = [f"{s.get('a', s.get('applied'))}: {s['holes']} of {s['holes'] + s['skipped']} holes" for s in r["stitches"] if s["holes"] < .8 * (s["holes"] + s["skipped"]) - 1]
+    thin = [f"{t['piece']}: {t['measured_mm']} mm of {t['asked_mm']}" for t in r["turn_of_cloth"] if t["measured_mm"] is None or abs(t["measured_mm"] - t["asked_mm"]) > .6]
+    return {"holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
             without=[f"{s['no']}: {s['none']}" for s in r["seams"] if s.get("none")]), "fits_the_bed": C(long_), "turned_edges_are_straight": C(bent),
-            "every_piece_numbered": C([p["name"] for p in r["pieces"] if not p["number_scored"] and max(a for _, a in p["allowance"].values()) > 0])}
+            "every_piece_numbered": C([p["name"] for p in r["pieces"] if not p["number_scored"] and p.get("material") != "lining" and max(a for _, a in p["allowance"].values()) > 0])}
 
 
-LAYERS = [("CUT", 1), ("SCORE", 6), ("GUIDE_SEW", 8), ("GUIDE_GRAIN", 3), ("GUIDE_CLIP", 30), ("GUIDE_TEXT", 7)]
+LAYERS = [("CUT", 1), ("SCORE", 6), ("GUIDE_SEW", 8), ("GUIDE_GRAIN", 3), ("GUIDE_CLIP", 30), ("GUIDE_TEXT", 7), ("GUIDE_PLACE", 4)]
 
 
-def write(r, out, log=print, gap=30.0, row=2400.0):
+def _sets(r):
+    """file name -> its pieces: leather and lining never share a file"""
+    a = {"cut_pieces.dxf": [p for p in r["pieces"] if p["material"] == "leather"], "lining_pieces.dxf": [p for p in r["pieces"] if p["material"] == "lining"]}
+    return {k: v for k, v in a.items() if v}
+
+
+def write(r, out, log=print):
+    for name, pieces in _sets(r).items():
+        _write(pieces, os.path.join(out, name), r)
+    log(f"cut_pieces: {len(r['pieces'])} pieces, {len(r['seams'])} seams, {sum(len(p['holes']) for p in r['pieces'])} holes")
+
+
+def _write(pieces, path, r, gap=30.0, row=2400.0):
     """One DXF, mm, true scale: CUT and SCORE are for the laser, GUIDE_* are not. Pieces in rows, grain up the page."""
     import ezdxf
-    os.makedirs(out, exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
     for n, c in LAYERS:
         doc.layers.add(n, color=c)
     m, x, y, h = doc.modelspace(), 0., 0., 0.
     m.add_text(NOTE, dxfattribs=dict(layer="GUIDE_TEXT", height=25)).set_placement((0, 40))
-    for p in r["pieces"]:
+    hole = {**extras.STITCH, **r["options"].get("stitch", {})}["hole_mm"] / 2
+    for p in pieces:
         lo, hi = p["outline"].min(0), p["outline"].max(0)
         w = hi - lo
         if x and x + w[0] > row:
@@ -640,6 +714,11 @@ def write(r, out, log=print, gap=30.0, row=2400.0):
         m.add_lwpolyline(T(p["sew"]), close=True, dxfattribs=dict(layer="GUIDE_SEW"))
         for s in p["score"]:
             m.add_lwpolyline(T(s), dxfattribs=dict(layer="SCORE"))
+        for z in T(p["holes"]) if len(p["holes"]) else []:
+            m.add_circle(z, hole, dxfattribs=dict(layer="CUT"))
+        for _, runs in p["placed"]:
+            for q in runs:
+                m.add_lwpolyline(T(q), dxfattribs=dict(layer="GUIDE_PLACE"))
         for q in p["clip"]:
             a, u = np.asarray(q["at"]), np.asarray(q["towards"])
             m.add_lwpolyline(T([a + u, a + 8 * u]), dxfattribs=dict(layer="GUIDE_CLIP"))
@@ -650,23 +729,29 @@ def write(r, out, log=print, gap=30.0, row=2400.0):
             m.add_lwpolyline(T(q), dxfattribs=dict(layer="GUIDE_GRAIN"))
         m.add_text(f"{p['no']} {p['name']}", dxfattribs=dict(layer="GUIDE_TEXT", height=min(8, max(3, w[0] / 14)))).set_placement(T([c + [2, 0]])[0])
         x, h = x + w[0] + gap, max(h, w[1])
-    doc.saveas(os.path.join(out, "cut_pieces.dxf"))
-    log(f"cut_pieces: {len(r['pieces'])} pieces, {len(r['seams'])} seams")
+    doc.saveas(path)
 
 
-def read_back(path, r, tol=.05):
-    """Measure the written file: every sewing line lies inside its cut line by the allowance asked for, and the notches of a seam sit at the same
+def read_back(out, r, tol=.05):
+    """Measure the written files in folder `out`: every sewing line lies inside its cut line by the allowance asked for, and the notches of a seam sit at the same
     distance from its start on both pieces. Notches are found in the cut line itself, as its points nearest the sewing line."""
     import ezdxf
-    doc = ezdxf.readfile(path)
-    get = lambda l: [np.array([(a, b) for a, b, *_ in e.get_points()]) for e in doc.modelspace().query(f'LWPOLYLINE[layer=="{l}"]')]  # noqa: E731
-    C, S = get("CUT"), get("GUIDE_SEW")
-    bad, n = [], 0
+    C, S, ps, bad, n, O = [], [], [], [], 0, {}
+    for name, l in _sets(r).items():
+        m = ezdxf.readfile(os.path.join(out, name)).modelspace()
+        get = lambda k: [np.array([(a, b) for a, b, *_ in e.get_points()]) for e in m.query(f'LWPOLYLINE[layer=="{k}"]')]  # noqa: E731
+        C, S, ps = C + get("CUT"), S + get("GUIDE_SEW"), ps + l
+        O[name] = np.array([tuple(e.dxf.center)[:2] for e in m.query('CIRCLE[layer=="CUT"]')]).reshape(-1, 2)
     if not len(C) == len(S) == len(r["pieces"]):
         return {"pass": False, "problems": [f"{len(C)} cut lines for {len(r['pieces'])} pieces"]}
-    g, tips = r["garment"], {}
-    for p, c, s in zip(r["pieces"], C, S):
+    g, tips, mine = r["garment"], {}, {}
+    for p, c, s in zip(ps, C, S):
         P, Q = Polygon(c), Polygon(s)
+        o = O["lining_pieces.dxf" if p["material"] == "lining" else "cut_pieces.dxf"]
+        k = (o > c.min(0)).all(1) & (o < c.max(0)).all(1) if len(o) else np.zeros(0, bool)
+        mine[p["name"]] = o[k] - p["sheet_offset"]
+        if k.sum() != len(p["holes"]) or any(not P.contains(Point(x)) for x in o[k]):
+            bad.append(f"{p['name']}: {k.sum()} holes in the file, {len(p['holes'])} planned")
         if not P.is_valid or not P.buffer(.01).contains(Q):
             bad.append(f"{p['name']}: the sewing line leaves the cut line")
         off = np.asarray(p["sheet_offset"])
@@ -701,13 +786,43 @@ def read_back(path, r, tol=.05):
             n += 1
             if max(d) > .6:
                 bad.append(f"seam {q['no']} {q['a']} | {q['b']}: the notch at {x} mm is {d[0]:.2f} and {d[1]:.2f} mm off in the file")
-    return {"pass": not bad, "problems": bad, "notch_pairs_measured": n}
+    holed = {t["seam"]: t for t in r["stitches"] if "seam" in t}
+    for i, s in enumerate(g.seams, 1):                       # the holes that lie on each side's sewing line sit at the same fractions of the seam
+        if i not in holed:
+            continue
+        f = []
+        for a, e, f0, f1 in ((s.a, s.ea, s.a0, s.a1), (s.b, s.eb, s.b0, s.b1)):
+            l = LineString(g.parts[a].edges[e])
+            x = [(l.project(Point(h), normalized=True) - f0) / (f1 - f0) for h in mine[a] if l.distance(Point(h)) < .03]
+            f.append(sorted(x))
+        L = holed[i]["length_mm"]
+        near = [min((abs(x - y) for y in f[1]), default=9) * L for x in f[0] if 0 < x < 1]
+        if sum(d < .3 for d in near) < holed[i]["holes"]:
+            bad.append(f"seam {i} {s.a} | {s.b}: {sum(d < .3 for d in near)} of {holed[i]['holes']} holes meet")
+    return {"pass": not bad, "problems": bad, "notch_pairs_measured": n, "holes_measured": int(sum(len(x) for x in mine.values()))}
+
+
+def _marks(r):
+    """Every notch and hole by seam, in the coordinates of the DXF, for a check by someone else: pair k on side a is sewn to pair k on side b"""
+    g, off = r["garment"], {p["name"]: (np.asarray(p["sheet_offset"]), p["material"]) for p in r["pieces"]}
+    held, out = {t["seam"]: t["at"] for t in r["stitches"] if "seam" in t}, []
+    for i, (s, q) in enumerate(zip(g.seams, r["seams"]), 1):
+        side = {}
+        for k, n, e, f0, f1 in (("a", s.a, s.ea, s.a0, s.a1), ("b", s.b, s.eb, s.b0, s.b1)):
+            o = off[n][0]
+            side[k] = dict(piece=n, edge=e, material=off[n][1], notches=[(at(g.parts[n].edges[e], f0 + x / q["len_a"] * (f1 - f0)) + o).round(3).tolist() for m in q["marks"] for x in m["at"]],
+                           holes=[(np.asarray(h[k == "b"]) + o).round(3).tolist() for h in held.get(i, [])])
+        out.append(dict(seam=i, kind=s.kind, **side))
+    return {"note": r["note"] + " Notch positions are on the sewing line; each V is cut in the outline square to it.", "seams": out}
 
 
 def _report(r, out):
-    clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset")} for p in r["pieces"]], "seams": r["seams"]}
+    clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset", "holes", "placed")} for p in r["pieces"]], "seams": r["seams"],
+             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
     with open(os.path.join(out, "cut_pieces.json"), "w") as f:
         json.dump(clean, f, indent=1, default=float)
+    with open(os.path.join(out, "marks.json"), "w") as f:
+        json.dump(_marks(r), f)
     with open(os.path.join(out, "net_job.json"), "w") as f:
         json.dump(r["job"], f)
 
@@ -716,11 +831,14 @@ def laser_job(r, material="leather", thick=1.3):
     """The same pieces as a job for `cad laser_p3` (nesting, kerf, cut order). Marked test_only, so that verb never releases it for cutting."""
     b = {**BED, **r["options"].get("bed", {})}
     parts = []
+    d = {**extras.STITCH, **r["options"].get("stitch", {})}["hole_mm"]
     for p in r["pieces"]:
+        if p["material"] != "leather":
+            continue
         t = math.radians(p["bed"]["tilt_deg"])               # bed_fit turns the bed's long side by this from the grain: turn the piece back
         R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
         f = lambda P: np.round(np.asarray(P) @ R, 4).tolist()  # noqa: E731
-        parts.append({"name": p["name"], "outline": f(p["outline"]), "score": [{"path": f(s), "closed": False} for s in p["score"]], "grain": "along" if (abs(p["grain"][0]) > .5) == (p["bed"]["grain_along"] == "length") else "across"})
+        parts.append({"name": p["name"], "outline": f(p["outline"]), "holes": [{"circle": [*x, d / 2]} for x in (f(p["holes"]) if len(p["holes"]) else [])], "score": [{"path": f(s), "closed": False} for s in p["score"]], "grain": "along" if (abs(p["grain"][0]) > .5) == (p["bed"]["grain_along"] == "length") else "across"})
     return {"material": material, "thickness_mm": thick, "test_only": True, "sheet": {"w_mm": b["w_mm"], "h_mm": b["h_mm"], "grain": "x", "margin_mm": b["margin_mm"]}, "parts": parts}
 
 

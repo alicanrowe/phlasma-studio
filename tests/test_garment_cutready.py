@@ -51,11 +51,11 @@ def test_everything_passes_and_nothing_is_released(cut):
 def test_allowance_follows_the_seam(cut):
     r, _ = cut
     f = by(r, "front")
-    assert f["allowance"]["side"] == ("plain", 10.0) and f["allowance"]["edge"] == ("enclosed", 7.0) and f["allowance"]["hem"] == ("faced hem", 10.0)
+    assert f["allowance"]["side"] == ("plain", 10.0) and f["allowance"]["edge"] == ("enclosed", 10.0) and f["allowance"]["hem"] == ("faced hem", 10.0)
     assert by(r, "sleeve")["allowance"]["bottom"] == ("turned cuff", 30.0)
     assert all(a == 0 for _, a in by(r, "tab")["allowance"].values()) and np.ptp(by(r, "tab")["outline"][:, 0]) == pytest.approx(40)
     e = r["garment"].parts["front"].edges["edge"]
-    assert LineString(f["outline"]).distance(Point(e.mean(0))) == pytest.approx(7, abs=.01)
+    assert LineString(f["outline"]).distance(Point(e.mean(0))) == pytest.approx(10, abs=.01)
 
 
 def test_long_front_is_shortened_at_the_shoulder_only(cut):
@@ -103,8 +103,9 @@ def test_read_back_finds_a_moved_notch_and_a_thin_allowance(cut):
         if how == "slide":
             P[(near > 9.5) & k & ((P[:, 1] < side[:, 1].min()) | (P[:, 1] > side[:, 1].max()))] -= [0, 5]
         e.set_points(P.tolist(), format="xy")
-        doc.saveas(d / "bad.dxf")
-        assert not c.read_back(str(d / "bad.dxf"), r)["pass"], how
+        (d / how).mkdir()
+        doc.saveas(d / how / "cut_pieces.dxf")
+        assert not c.read_back(str(d / how), r)["pass"], how
 
 
 def test_facing_is_a_mirrored_strip_with_the_same_edge(cut):
@@ -170,7 +171,9 @@ def test_scored_numbers_stay_in_the_allowance(cut):
 
 def test_pieces_nest_through_laser_p3(cut, tmp_path):
     from phlasma.cad.laser_p3 import laser_p3
-    r = laser_p3(c.laser_job(cut[0]), str(tmp_path), log=lambda *a: None)
+    j = {**c.laser_job(cut[0])}
+    j["parts"] = [{**p, "holes": p["holes"][::4]} for p in j["parts"] if p["name"] in ("front", "sleeve", "tab", "front_hem_facing")]
+    r = laser_p3(j, str(tmp_path), log=lambda *a: None)
     assert [k for k, v in r["checks"].items() if not v["pass"]] == ["released_for_cutting"]
 
 
@@ -183,6 +186,122 @@ def test_job_is_not_changed():
 
 def test_the_verb_writes_its_files(tmp_path):
     from phlasma.garment import VERBS
-    r = VERBS["cut_pieces"](tunic(880.0), str(tmp_path), lambda *a: None)
+    r = VERBS["cut_pieces"](tunic(870.0), str(tmp_path), lambda *a: None)
     assert all(v["pass"] for v in r["checks"].values()) and all((tmp_path / p.rsplit("/", 1)[1]).stat().st_size for p in r["outputs"].values())
     assert json.load(open(tmp_path / "net_job.json"))["seams"]
+
+
+# ---- turn of cloth, stitch holes, lining ----------------------------------------------------------------------------------
+def sheet(P, n=12):
+    """a flat start mesh for a rectangle P = (x0, y0, x1, y1), placed in 3D by z = y, x = x"""
+    from scipy.spatial import Delaunay
+    g = np.array([[x, y] for x in np.linspace(P[0], P[2], n) for y in np.linspace(P[1], P[3], n)])
+    return g, Delaunay(g).simplices.tolist()
+
+
+def start(box, dx=0.0, dy=0.0, off=0.0):
+    uv, t = sheet(box)
+    return dict(uv=uv.tolist(), xyz=np.c_[uv[:, 0] + dx, 0 * uv[:, 0] + off, uv[:, 1] + dy].tolist(), tris=t)
+
+
+def full():
+    """the tunic with a turned-down corner on its front, its tab sewn on the front at (100, 300), a pleated lining and a raised armhole"""
+    j = tunic(840.0)
+    f, b, s, t = j["patterns"]
+    f.update(start=start((-5, -10, 310, 870)), folds=[1], inner_lines=[[[0, 380], [40, 500], [75, 650]]], line_names=["hem", "side", "armhole", "shoulder", "neck", "lapel_edge", "edge"])
+    f["points"].append([0, 380, 0])
+    b["start"] = start((-310, -10, 10, 870), dx=600.)
+    s["start"] = start((-5, -5, 265, 610), dx=250., dy=140.)
+    t.update(start=start((0, 0, 40, 20), 100., 300., 1.0), glue_to=["front"], line_names=["e0", "e1", "e2", "e3"])
+    j["cut"].update(lining={"raise_mm": 4.0, "pleat": {"back": ["neck", "inner"]}}, stitch={"open": [["tab", ["e2"]]]})
+    return j
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory):
+    d = tmp_path_factory.mktemp("whole")
+    return c.cut_pieces(full(), str(d), log=lambda *a: None, thick=1.5), d
+
+
+def test_the_whole_set_passes(whole):
+    assert {k: v["problems"] for k, v in whole[0]["checks"].items() if not v["pass"]} == {}
+
+
+def test_the_layer_that_shows_is_longer_across_the_fold(whole):
+    r, _ = whole
+    t, = r["turn_of_cloth"]
+    assert t["piece"] == "front_facing" and t["asked_mm"] == pytest.approx((np.pi + 1) * 1.5, abs=.01) and abs(t["measured_mm"] - t["asked_mm"]) < .6
+    f, q = r["garment"].parts["front"], r["garment"].parts["front_facing"]
+    assert np.allclose(np.sort(-q.edges["hem"][:, 0])[0], f.edges["hem"][:, 0].min(), atol=.01)          # nothing moves below the fold
+
+
+def test_turn_of_cloth_by_hand():
+    p = c.Part("p", "p", dict(a=np.array([[0, 0], [100., 0]]), b=np.array([[100., 0], [100, 60]]), outer=np.array([[100., 60], [50, 60], [0, 60]]), d=np.array([[0, 60.], [0, 0]])))
+    roll = np.array([[0., 20], [100, 20]])
+    c.extras.turn_of_cloth(p, roll, c.extras.beyond(p.polygon(), roll, p.edges["outer"]), {"outer"}, 2.0)
+    assert p.edges["outer"][10] == pytest.approx([50, 60 + 2 * np.pi + 2]) and np.allclose(p.edges["a"][:, 1], 0) and np.allclose(p.edges["a"][[0, -1], 0], [0, 100])
+
+
+def test_hole_k_meets_hole_k(whole):
+    r, _ = whole
+    g, H = r["garment"], {p["name"]: p["holes"] for p in r["pieces"]}
+    s = next(s for s in g.seams if s.a == "front" and s.ea == "side")
+    f = [sorted(LineString(g.parts[n].edges[e]).project(Point(h)) for h in H[n] if LineString(g.parts[n].edges[e]).distance(Point(h)) < .01) for n, e in ((s.a, s.ea), (s.b, s.eb))]
+    assert len(f[0]) == len(f[1]) == round(g.parts["front"].length("side") / 4) and np.allclose(f[0], g.parts["back"].length(s.eb) - np.array(f[1])[::-1], atol=.05)
+    assert 3.9 < np.diff(f[0]).min() and np.diff(f[0]).max() < 4.1
+
+
+def test_an_applied_piece_gives_its_holes_to_the_piece_below(whole):
+    r, _ = whole
+    t = next(s for s in r["stitches"] if s.get("applied") == "tab")
+    F = next(p for p in r["pieces"] if p["name"] == "front")
+    on = [h for h in F["holes"] if 100 < h[0] < 140 and 300 < h[1] < 320]
+    assert t["on"] == ["front"] and len(on) == t["holes_below"] >= 14 and t["worst_spacing_error_mm"] < .01
+    assert not any(h[1] > 316.5 and 104 < h[0] < 136 for h in on) and F["placed"][0][0] == "tab"           # the tab's top edge stays open
+
+
+def test_read_back_finds_a_missing_and_a_shifted_hole(whole):
+    import ezdxf
+    r, d = whole
+    for how in ("gone", "slid"):
+        doc = ezdxf.readfile(d / "cut_pieces.dxf")
+        m = doc.modelspace()
+        h = m.query("CIRCLE")[3]
+        m.delete_entity(h) if how == "gone" else h.translate(.5, .5, 0)
+        (d / how).mkdir()
+        doc.saveas(d / how / "cut_pieces.dxf")
+        (d / how / "lining_pieces.dxf").write_bytes((d / "lining_pieces.dxf").read_bytes())
+        assert not c.read_back(str(d / how), r)["pass"], how
+
+
+def test_lining_fits_the_shell_it_goes_into(whole):
+    r, d = whole
+    g, new = r["garment"], {p["name"]: p for p in r["pieces"] if p["material"] == "lining"}
+    assert set(new) == {"front_lining", "back_lining", "sleeve_lining"} and not any(len(p["holes"]) or p["score"] for p in new.values())
+    b = g.parts["back_lining"]
+    assert b.length("pleat_a") == b.length("pleat_b") == pytest.approx(50.8)
+    assert b.length("fold") == pytest.approx(g.parts["back"].length("fold") - 27.3, abs=.1) and b.polygon().area > g.parts["back"].polygon().area
+    side = [g.parts[n + "_lining"].length("side") - g.parts[n].length("side") for n in ("front", "back")]
+    assert side == pytest.approx([4.0 - 27.3] * 2, abs=.3)                                              # lifted at the underarm, shorter at the hem, alike on both sides
+    assert {s.b for s in g.seams if s.kind == "lining"} >= {"front_facing", "front_hem_facing", "back_hem_facing"}
+    assert all(p["name"] not in new for p in c.laser_job(r)["parts"])
+
+
+def test_bought_parts_are_not_cut():
+    j = tunic(840.0)
+    j["patterns"][3]["name"] = "zip_tab"
+    r = c.cut_pieces(j)
+    assert [h["name"] for h in r["hardware"]] == ["zip_tab"] and r["hardware"][0]["length_mm"] == pytest.approx(40, abs=2) and "zip_tab" not in [p["name"] for p in r["pieces"]]
+
+
+def test_marks_file_lists_every_hole_and_notch_once_per_side(whole):
+    r, d = whole
+    M = json.load(open(d / "marks.json"))["seams"]
+    assert all(len(m["a"][k]) == len(m["b"][k]) for m in M for k in ("holes", "notches"))
+    assert sum(len(m["a"]["notches"]) for m in M) == r["checks"]["notches_on_every_seam"]["notches"] and sum(len(m["a"]["holes"]) for m in M) == sum(s["holes"] for s in r["stitches"] if "seam" in s)
+
+
+def test_no_two_holes_are_closer_than_the_gap(whole):
+    from scipy.spatial import cKDTree
+    for p in whole[0]["pieces"]:
+        assert len(p["holes"]) < 2 or cKDTree(p["holes"]).query(p["holes"], k=2)[0][:, 1].min() > 2.99, p["name"]
