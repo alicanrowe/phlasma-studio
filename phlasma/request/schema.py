@@ -361,8 +361,11 @@ def ground(spec, text=None):
         raise BadJob(f"not in the request and not listed in assumed or derived: {', '.join(loose)}")
     spoken = " ".join(s["unsupported"] + [m["question"] for m in s["missing"]]).lower()          # a refusal that quotes the number has not dropped it
     notes = [a for a in s["assumed"] if str(a["key"]).split(".")[0] in ("quantity", "context", "names")]
+    kinds = [f["kind"] for f in s["interfaces"]]
     free = []
     for i, t in enumerate(q):
+        if t["k"] == "C" and (t["v"] == 1 or any(kinds.count(k) == t["v"] for k in kinds)):          # "one hole"; "5 slots" given as five interfaces
+            continue
         if hits[i] or t["raw"].lower() in spoken:
             continue
         if any(_holds(a["value"], t["v"]) or t["raw"].lower() in str(a["value"]).lower() for a in notes) or t["k"] in "NB" and any(t["raw"].lower() in str(a["why"]).lower() for a in s["assumed"]):

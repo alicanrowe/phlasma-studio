@@ -6,8 +6,10 @@
 NEMA = {14: {"square": 26.0, "pilot": 22.0, "screw": "M3"}, 17: {"square": 31.0, "pilot": 22.0, "screw": "M3"}, 23: {"square": 47.14, "pilot": 38.1, "screw": "M5"}}
 NEMA_SOURCE = "NEMA ICS 16 values tabulated at pic.hallikainen.org/techref/io/stepper/nemasizes.htm, screw from BOSL2 nema_steppers.scad"
 
-# 608: bore 8, outside 22, width 7 mm (ISO 15 dimension series 10; the usual skate bearing). 62xx and 60xx from phlasma.cad.shaft_bearing.BEARINGS when it lists them.
-BEARING_608 = {"bore": 8.0, "od": 22.0, "w": 7.0}
+# deep groove ball bearings: bore, outside diameter, width mm, as listed at igus.co.uk/ball-bearings/wiki/ball-bearing-dimension-table (DIN 625); 60xx from the NSK table in cad/shaft_bearing.py
+BEARINGS = {"608": (8, 22, 7), "6200": (10, 30, 9), "6201": (12, 32, 10), "6202": (15, 35, 11), "6203": (17, 40, 12), "6204": (20, 47, 14), "6205": (25, 52, 15), "6206": (30, 62, 16),
+            "6000": (10, 26, 8), "6001": (12, 28, 8), "6002": (15, 32, 9), "6003": (17, 35, 10), "6004": (20, 42, 12)}
+BEARING_SOURCE = "igus bearing table, DIN 625"
 
 # where a part may be fixed, by the direction the fixed face looks
 WALL = set("wall post column door fence pegboard stud upright bulkhead pillar tree fridge mast brick drywall masonry studwork".split())
@@ -40,4 +42,4 @@ apart away spacing spaced space clear clearance fixed-size sitting rest resting"
 OBJECTS = set("""backpack bag coat jacket hat helmet shelf shelve plant pot planter lamp light camera speaker monitor tv television screen laptop tablet phone router bike bicycle tool toolbox drill hammer guitar sign picture mirror curtain bucket battery pump valve fan
 motor gearbox actuator servo solenoid cell sensor switch relay psu supply power pcb board arduino raspberry pi electronics electronic circuit tank engine winch pulley hoist swing kayak ladder reel extinguisher basket cabinet drawer
 telescope projector scaffold instrument gauge display key towel paper roll cup mug headphone clock vise vice gas water air electrical network wifi antenna garden fence gate door window bed chair table desk leg seat machine robot drone rover car truck boat rv camper van trailer
-workbench bench saw cnc lathe mill printer conveyor belt apron stove sink faucet shower toilet kitchen bathroom office duct chain load-cell mirror hardware store customer wall rod pipe tube shaft linear guide dog child kid plumbing pipework piping ducting enclosure box case cabinet housing wheel caster""".split())
+workbench bench saw cnc lathe mill printer conveyor belt apron stove sink faucet shower toilet kitchen bathroom office duct chain load-cell mirror hardware store customer wall rod pipe tube shaft linear guide dog child kid plumbing pipework piping ducting enclosure box case cabinet housing wheel caster beam girder joist rail frame post""".split())

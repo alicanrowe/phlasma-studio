@@ -11,7 +11,7 @@ import re
 
 from ..core.jobs import BadJob
 from . import schema as S
-from .lexicon import BEARING_608, CEIL, FILL, FLOOR, NEMA, NEMA_SOURCE, OBJECTS, ROUND, WALL
+from .lexicon import CEIL, FILL, FLOOR, OBJECTS, ROUND, WALL
 from .units import G0, SCREWS, tokenize
 
 LEN, N_ = r"[LC]\d+", r"C\d+"
@@ -21,7 +21,7 @@ NOUN = r"(?:hole|bolt|screw|fastener|thread|stud|anchor|drilling|cap-screw)"
 PARTS = [          # first match in this order wins; (pattern over lemmas, frame, shape words it carries)
     (r"(?:c|g)-clamp|(?:c|g) clamp", "verb:clamp"), (r"(?:compression |coil |helical |return )*spring", "verb:spring"), (r"(?:screw jack|screw-jack|jack screw|jackscrew|lead screw jack)", "verb:screw_jack"),
     (r"(?:spur )?gear (?:pair|set)|spur gear|gear", "verb:spur_gear"), (r"(?:pressure vessel|pressure-vessel|pressure tube|pressure chamber|pressure housing|pressure tank)", "verb:pressure_vessel"),
-    (r"(?:xy|x-y|two-axis|2 axis|xy-stage) (?:stage|table|gantry)|stage", "verb:stage"), (r"honing (?:guide|jig)|sharpening (?:guide|jig)", "verb:honing_guide"), (r"(?:shaft |parallel |drive )key(?! holder| hook)|key joint|keyed joint", "verb:shaft_key"),
+    (r"(?:xy|x-y|two-axis|2 axis|xy-stage) (?:stage|table|gantry)|stage", "verb:stage"), (r"honing (?:guide|jig)|sharpening (?:guide|jig)", "verb:honing_guide"), (r"(?:shaft |parallel |drive )key(?! holder| hook)|key joint|keyed joint|key(?= for)", "verb:shaft_key"),
     (r"pillow[- ]block(?: bearing)?|bearing (?:block|housing|support|mount|pedestal|holder)|shaft (?:support|block)|plummer block|support block", "pillow"),
     (r"(?:motor|stepper|nema)(?: motor)? (?:mount )?(?:mount|bracket|plate|holder)|motor-mount", "motor"),
     (r"(?:mount )?clevis(?: mount| bracket| block)?|yoke", "clevis"),
@@ -33,7 +33,7 @@ PARTS = [          # first match in this order wins; (pattern over lemmas, frame
     (r"(?:coat |wall |ceiling |utility |bag |tool |bike |plant )*hook|hook", "hook"), (r"(?:wall |locating |tool |coat |mount )*peg|spigot|stub", "peg"),
     (r"(?:crank |lever |bell |control )*(?:lever|crank)(?: arm)?|rocker(?: arm)?", "lever"), (r"(?:connecting |tie |drag |flat )?link(?: arm| bar| plate)?|connecting rod|conrod|tie[- ]bar|tie[- ]rod|dogbone|dog-bone|linkage", "link"),
     (r"(?:electronics |project |junction |open |open-top )*(?:enclosure|box|case|tray|housing|tub)", "enclosure"), (r"(?:end |tube |pipe |dust )*(?:cap|plug|bung)", "cap"),
-    (r"(?:corner |shelf |angle |wall |right-angle |l |l-shape |gusset |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
+    (r"(?:corner |shelf |angle |wall |right-angle |l |l-shape |gusset |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
     (r"stepped shaft|shaft", "shaft"), (r"(?:solid )?(?:block|blank|bar|slab)|cube", "block"),
 ]
 # understood, but one rigid part from the contract's interfaces cannot express it; named so the refusal is plain
@@ -185,8 +185,8 @@ def grammar(p):
     for m in re.finditer(rf"@material\d+(?= (?:{'|'.join(sorted(OBJECTS | ROUND | WALL | CEIL | FLOOR | {'screw', 'bolt', 'nut'}, key=len, reverse=True))})(?= |$))", p.s()):          # glass vials, wood screws, a steel post: what the other thing is made of
         p.fact_of(m[0]).used = True
     # ---- hole spacing
-    CEN = r"(?:between (?:the )?(?:hole |bolt |screw )?center|center to center|center-to-center|on center|c-c|c/c|ctc|hole center|center distance|center)"
-    FR = r"(?! (?:from|in from|off|inside|x|by)(?= ))"
+    CEN = r"(?:between (?:the )?(?:hole |bolt |screw )?center|center to center|center-to-center|on center|c-c|c/c|ctc|hole center|center distance|center(?! (?:bore|hole|@|drill)))"
+    FR = r"(?! (?:from|in from|off|inside|above|below|out|x|by)(?= ))"
     R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle)(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
     R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:pattern|spacing|pitch|center|grid)(?: (?:of|is|:|at|=|are))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
@@ -195,20 +195,20 @@ def grammar(p):
     R(rf"(?:(?:set|space|spaced|placed|at|with|a|an|on|are|is|and|,|hole|bolt|screw|the|them|center|to|sit) )*?(?P<v>{LEN}) (?:(?:hole |bolt |screw |vertical |horizontal )?(?:apart|spacing|pitch|{CEN})(?: apart)?)(?: (?P<o>vertically|horizontally|vertical|horizontal|side by side|one above the other))?",
       lambda m: Fact("pat", k="pair", d=ln(m["v"]), o=("v" if re.search(r"vertical|above", m[0]) else "h" if re.search(r"horizontal|side by side", m[0]) else None)))
     R(rf"(?:(?:hole|bolt|screw|center|the|a) )*(?:spacing|space|pitch|center distance|center-to-center|center to center|spaced|center|between center|distance between (?:the )?(?:hole |bolt |pin )?center|distance)(?: (?:of|is|at|:|=|by|distance|every|between))* (?P<v>{LEN}){FR}(?: (?:apart|between (?:the )?(?:hole|center)|center to center))?", lambda m: Fact("pat", k="pair", d=ln(m["v"]), o=None))
-    R(rf"(?P<v>{LEN}) between (?:the )?(?:C\d+ )?(?:hole|bore|pin|eye|bolt|screw|them)(?: hole)?|(?:hole|bore|pin|eye)? ?(?P<w>{LEN}) (?:center)", lambda m: Fact("pat", k="pair", d=ln(m["v"] or m["w"]), o=None))
+    R(rf"(?P<v>{LEN}) between (?:the )?(?:C\d+ )?(?:hole|bore|pin|eye|bolt|screw|them)(?: hole)?|(?:hole|bore|pin|eye)? ?(?P<w>{LEN}) (?:center(?! (?:bore|hole|drill)))", lambda m: Fact("pat", k="pair", d=ln(m["v"] or m["w"]), o=None))
     # ---- thing held, before holes so "hole for a 20 mm shaft" is a bore
     ROUNDS = "|".join(sorted(ROUND, key=len, reverse=True))
     HOLDV = r"(?:hold|holding|carry|support|grip|clamp|take|fit|fitting|accept|clear|clearing|pass|receive|house|slide over|slide on|slide onto|go over|goe over|go around|goe around|slip over|slip on|slip onto|pass through|run on|run through|hang|secure|mount|for|over|around|on|onto|locate)"
     BOREV = r"(?:(?:(?:through |clearance |center |central |round |press[- ]fit |blind |smooth |plain )*(?:hole|bore|eye|pocket|seat|socket)) (?:for|to|that|of|sized|in it|will|on)(?: (?:fit|suit|take|accept|pass|hold|for|clear|a|the|receive|let))*)"
     R(rf"(?:(?:{BOREV}|to|that|which|can|will|it|{HOLDV}) )*(?:{HOLDV}|{BOREV})(?: (?:an?|the|my|our|some|one|single|horizontal|vertical|C\d+|standard|steel|round|@material\d+))* (?P<d>{LEN})(?: (?P<x>od|diameter|outside diameter|outer diameter|round|steel|@material\d+|wood|wooden|linear|threaded|smooth|drive|closet|curtain|pivot|scaffold|water|gas|hardened|ground|clevis|pvc|copper|horizontal|vertical))* (?P<w>{ROUNDS})(?: (?P<fit>H\d+))?",
       lambda m: _bore(p, m))
-    R(rf"(?P<h>an? )?(?P<d>{LEN}) (?P<x>(?:(?:od|diameter|round|steel|@material\d+|wooden|drive|clevis|pivot|smooth|scaffold|hardened|linear|horizontal|vertical) )*)(?P<w>{ROUNDS})(?= |$)(?! (?:cap|plug|diameter))(?: (?P<fit>H\d+))?", lambda m: _bore(p, m))
+    R(rf"(?P<h>an? )?(?P<d>{LEN}) (?P<x>(?:(?:od|diameter|round|steel|@material\d+|wooden|drive|clevis|pivot|smooth|scaffold|hardened|linear|horizontal|vertical) )*)(?P<w>{ROUNDS})(?: hole| bore)?(?= |$)(?! (?:cap|plug|diameter))(?: (?P<fit>H\d+))?", lambda m: _bore(p, m))
     R(rf"(?:an? |the |for |my )*(?P<w>{ROUNDS}) (?:that |which )?(?:is |of |has |with |diameter |od |a |, |\( |outer |outside |: )*(?P<d>{LEN})(?: (?:in )?(?:diameter|od|round))(?: \))?", lambda m: _bore(p, m))
     R(r"(?:(?:seat|pocket|bore|hole|for|to|hold|fit|an?|the|C\d+|one|press-fit|take|accept|standard) )*(?P<b>B\d+) (?:ball |deep groove )*bearing", lambda m: Fact("bearing", code=p.tok[int(m["b"][1:])]["v"]))
     # ---- hole groups
     SZ = r"(?P<{0}>[SU]\d+|L\d+)"
     R(rf"(?:(?P<n>C\d+|a|an|single)(?: (?:x|off))? )?(?P<a1>(?:{ADJ} )*)(?P<no>{NOUN})(?P<mid>(?: (?:\(|for|to|suit|take|fit|accept|with|,|of|size|sized|at|is|are|:|diameter|that|all|clear|clearing)){{0,4}}) (?:(?:a|an|the|C\d+|{ADJ}) )*{SZ.format('s1')}(?P<a2>(?: (?:{ADJ}|{NOUN}|clearance|in diameter))*)(?: \))?(?! (?:x|by|from|thick|long|wide|deep|tall|high|off))(?P<thru> (?:through|thru)(?: all)?)?", lambda m: False if re.search(rf"(?:[SU]\d+|L\d+)(?: -)?(?: {ADJ})* $", m.string[:m.start()]) or "," in m["mid"] and m["s1"][0] == "L" and re.search(rf"^ (?:thick|diameter|od)", m.string[m.end():]) else _holes(p, m))
-    R(rf"(?:(?P<each>each|every) (?:with |has )?)?(?:(?P<n>C\d+|a|an|single)(?: (?:x|off|no|nos))? )?(?P<a1>(?:{ADJ} )*){SZ.format('s1')}(?: -)?(?P<a2>(?: {ADJ})*) (?P<no>{NOUN}|clearance|tapped|countersunk)(?: (?:hole|bolt|screw))*(?P<tail>(?: (?:\(|for|to|suit|take|fit|accept|with|,|of)){{1,3}} (?:(?:a|an|the|C\d+|{ADJ}) )*{SZ.format('s2')}(?: (?:{ADJ}|{NOUN}|clearance))*(?: \))?)?(?P<thru> (?:(?:drilled |all the way |going )?(?:through|thru)(?: (?:all|it|the (?:plate|part|block)))?))?", lambda m: _holes(p, m))
+    R(rf"(?:(?P<each>each|every) (?:with |has )?)?(?:(?P<n>C\d+|a|an|single)(?: (?:x|off|no|nos))? )?(?P<a1>(?:{ADJ} )*){SZ.format('s1')}(?: -)?(?P<a2>(?: {ADJ})*) (?P<no>{NOUN}|clearance|tapped|countersunk)(?: (?:hole|bolt|screw))*(?P<tail>(?: (?:\(|for|to|suit|take|fit|accept|with|,|of)){{1,3}} (?:(?:a|an|the|C\d+|{ADJ}) )*(?P<s2>[SU]\d+)(?: (?:{ADJ}|{NOUN}|clearance))*(?: \))?| \( (?P<s3>L\d+)(?: (?:{ADJ}|{NOUN}|clearance))* \)| (?:for|to fit|to take|to suit) (?:(?:a|an|the|{ADJ}) )*(?P<s4>L\d+) (?:{ADJ} )*(?:bolt|screw|stud))?(?P<thru> (?:(?:drilled |all the way |going )?(?:through|thru)(?: (?:all|it|the (?:plate|part|block)))?))?", lambda m: _holes(p, m))
     R(rf"(?:(?P<n>C\d+)(?: (?:x|off))? )(?P<a1>(?:{ADJ} )*)(?P<s1>[SU]\d+)(?P<a2>(?: {ADJ})*)|(?P<s2>S\d+)(?= (?:\.|,|;|\)|on|@pat\d+|at|into|to)|$)", lambda m: _holes(p, m))
     R(rf"(?:(?P<n>C\d+)(?: (?:x|off))? |(?P<one>an?|single|another) |(?P<un>the |its |with |by )?)(?P<a1>(?:{ADJ} |@material\d+ )*)(?P<no>{NOUN})(?! (?:circle|pattern))(?P<a2>(?: (?:clearance|through|countersunk|tapped))*)", lambda m: _holes(p, m) if m["n"] or m["one"] else False)
     R(r"(?P<a>@holes\d+) (?:\( |, |with |using |and )?(?P<b>@holes\d+)(?: \))?", lambda m: _merge(p, m))
@@ -216,6 +216,7 @@ def grammar(p):
     R(rf"(?:(?:and|with|has|a|an|the|single|one|through|center|central|inner|precision|reamed|clearance|round|smooth|C\d+) )*?(?P<d>{LEN})(?P<x>(?: (?:diameter|round|through|center|central|pivot|reamed|inner|inside|clearance|pin|press-fit))*) (?P<w>bore|eye|id|i\.d|inside diameter|inner diameter|hole)(?: (?P<fit>H\d+))?(?P<thru>(?: (?:all the way through|all the way|straight through|through|thru|drilled through|down the (?:center|middle)|through the (?:center|middle)|right through|through the rest))*)", lambda m: _bore(p, m, word="hole"))
     R(rf"(?:(?:and|with|has|a|an|the|single|one|through|center|central|inner|pivot) )*(?P<w>bore|id|i\.d|inside diameter|inner diameter|center hole|eye)(?: (?:diameter|of|is|=|:|to|at))* (?P<d>{LEN})(?: (?P<fit>H\d+))?(?P<thru>(?: (?:through|thru))?)(?! (?:thick|long|wide|deep))", lambda m: _bore(p, m, word="hole"))
     R(r"(?P<b>@bore\d+)(?: ,)?(?: (?:reamed|with|to|a|an|in|at|fit|for))* (?P<h>H\d+)(?: fit| tolerance| bore| reamed)*", lambda m: _fit(p, m))
+    R(r"(?:, |\( )?(?P<h>H\d+)(?: fit| tolerance)?(?: \))?", lambda m: _fit_near(p, m))
     R(r"(?P<b>@bore\d+) (?:(?:with|as|a|an|in|\(|,|is) )*(?P<k>press[- ]fit|sliding fit|slip fit|slide fit|running fit|clearance fit|loose fit|close fit|interference fit|clearance|snug fit)(?: \))?", lambda m: p.fact_of(m["b"]).update(fit="press" if re.match("press|interf", m["k"]) else "clearance") or p.fact_of(m["b"]))
     # ---- slots, cutouts, edges
     R(rf"(?:(?P<n>C\d+) )?(?:a |an |vent |through |mount |long |elongated |adjustment |cable )*(?:(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) )(?:vent |mount |long |elongated |adjustment )*slot", lambda m: Fact("slot", n=int(val(m["n"])) if m["n"] else 1, w=min(ln(m["a"]), ln(m["b"])), l=max(ln(m["a"]), ln(m["b"]))))
@@ -234,6 +235,7 @@ def grammar(p):
     R(rf"(?:(?P<sq>square) )?(?P<pre>(?:(?:internal|inner|inside|outer|outside|external|interior|overall) (?:dimension |size |space )?(?:of |is |: )?)?)(?P<a>{LEN})(?P<aw>{DIMW}) (?:x|by) (?P<b>{LEN})(?P<bw>{DIMW})(?: (?:x|by) (?P<c>{LEN})(?P<cw>{DIMW}))?(?: (?:x|by) (?P<d>{LEN})(?P<dw>{DIMW}))?(?P<post>(?: (?:internal(?:ly)?|inner|inside|interior|outside|external(?:ly)?|outer|overall|in size|footprint))*)", lambda m: _box(p, m))
     R(rf"(?P<a>{LEN})(?: -)? square|square(?: ,)? (?P<b>{LEN})(?: (?:on a side|side|a side|per side))?|(?P<c>{LEN}) (?:on a side|per side)", lambda m: Fact("box", op="eq", v=[ln(m["a"] or m["b"] or m["c"])] * 2, square=True))
     _dims(p)
+    _distances(p)
     _mounts(p)
     _loads(p)
     _places(p)
@@ -266,6 +268,7 @@ def _dims(p):
     R(rf"(?:each |both |the )*(?P<of>ear|cheek|leg|arm|base|plate|web|flange|lip|floor|bottom|back)(?: (?:is|are|be|must|should|:|to|of))* {OP}(?P<v>{LEN})(?: -)? (?P<at>{A})(?! (?:@|plate|base|arm|ear|leg))", lambda m: fact(m, m["at"]))
     R(rf"{OP}(?P<v>{LEN})(?: -)? (?:wall thickness|(?:thick )?(?:side |outer )?wall)(?= |$)(?! (?:bracket|mount|plate|hook|peg))|(?:wall thickness|wall(?: (?:are|is|should be|must be|to be|all|,))*)(?: (?:of|is|:|at|=|should be|must be))* (?P<op2><=|>=)? ?(?P<w>{LEN})(?: thick)?(?! (?:out|from|off|away|below))",
       lambda m: Fact("dim", a="thickness", of="wall", op={"<=": "max", ">=": "min", None: "eq"}[m["op"] or m["op2"]], v=ln(m["v"] or m["w"])))
+    R(rf"(?:each |both |the )*(?P<of>leg|arm)(?: (?:is|are|of|:|length))* (?P<v>L\d+)(?: each| long)*(?! (?:x|by|thick|wide|from|off|apart))", lambda m: fact(m, "length"))
     R(rf"(?:a |an |the )*{OP}(?P<v>{LEN})(?: -)? (?P<at>thick|wide|long|tall|high|deep)(?: and)?(?: @material\d+)? (?P<of>base|arm|leg|plate|ear|web|sheet|lip|lug|cheek|flange(?= |$)(?! \w+ diameter))(?= |$)(?! (?:bracket|arm|lever))", lambda m: fact(m, m["at"]))
     R(rf"(?:a |an |the |with |and )*{OP}(?P<v>{LEN})(?: -)? gap(?: between (?:the |its )?(?:C\d+ )?(?:ear|lug|cheek|arm|side|leg|plate|fork))?|(?:gap|opening|space|slot)(?: between (?:the |its )?(?:C\d+ )?(?:ear|lug|cheek|arm|side|leg|plate|fork))?(?: (?:of|is|:|=|between|must be))* (?P<w>{LEN})(?: wide)?|(?:ear|lug|cheek|fork|side)(?: (?:are|is|space|set))* (?P<x>{LEN}) (?:apart)", lambda m: Fact("dim", a="gap", of=None, op="eq", v=ln(m["v"] or m["w"] or m["x"])))
     R(rf"(?:with |and |has |have |is |a |an |the |its |overall |total )*(?P<at>{A})(?: (?:of|is|=|:|to|at|must be|should be|be|about))* {OP}(?P<v>{LEN})(?! (?:x|by|{A})(?= |$))", lambda m: fact(m, m["at"]))
@@ -303,7 +306,7 @@ def _holes(p, m):
     n = _count(p, m)
     if n is False or n is not None and n < 1:
         return False
-    size, second = g.get("s1") or g.get("s2"), g.get("s2") if g.get("s1") else None
+    size, second = g.get("s1") or g.get("s2"), (g.get("s2") or g.get("s3") or g.get("s4")) if g.get("s1") else None
     words = m[0]
     f = Fact("holes", n=n, one=bool(g.get("one")), tap=bool(re.search(r"\b(?:tapped|thread|threaded)\b", words)), csk=bool(re.search("csk|countersu|countersi|flat-head", words)), cbore=bool(re.search("counterbore|cbore", words)),
              wood=bool(re.search(r"\b(?:wood|lag|drywall)\b", words)), corner=bool(re.search(r"\bcorner\b", words)), even=bool(re.search("even|equal", words)), screw=None, d=None, usc=None, bolt=bool(re.search(r"\b(?:bolt|screw|clearance|clear|stud)\b", words)))
@@ -354,6 +357,15 @@ def _bore(p, m, word=None):
                 own=bool(word) or bool(re.search(r"\b(?:hole|bore|eye)\b", txt)))
 
 
+def _fit_near(p, m):
+    """"a 50 mm bore in the centre, H7": the fit of the last bore before it"""
+    b = re.findall(r"@bore(\d+)", m.string[:m.start()]) or re.findall(r"@bore(\d+)", m.string[m.end():])[:1]
+    if not b or p.val(m["h"]) != "H7" or p.facts[int(b[-1])].get("fit"):
+        return False
+    p.facts[int(b[-1])]["fit"] = "H7"
+    return p.facts[int(b[-1])]
+
+
 def _fit(p, m):
     f, h = p.fact_of(m["b"]), p.val(m["h"])
     if h != "H7":
@@ -363,7 +375,7 @@ def _fit(p, m):
 
 
 DIRS = [(r"(?:straight |vertically |pointing |hanging |pressing |push |pushing |pulling |pull )*(?:downward|downwards|down)", "down"), (r"(?:straight |vertically |pulling |pushing |lifting )*(?:upward|upwards|up)(?= |$)(?! to)", "up"),
-        (r"(?:sideway|sidewise|laterally|lateral|from the side|side to side|side-to-side|to the side|side load)", "side"),
+        (r"(?:sideway|sidewise|laterally|lateral|from the side|side to side|side-to-side|to one side|side load)", "side"),
         (r"(?:straight |directly |outward )*(?:away from|off|out of|out from|outward from) (?:the |its )?(?:wall|base|ceiling|table|floor|plate|mount)|outward|straight out|pull-out|pullout", "away"),
         (r"(?:straight |pushing |pressing |directly )*(?:into|toward|against|onto) (?:the |its )?(?:wall|base|table|floor)|inward", "into"),
         (r"(?:in |under )?(?:pure )?(?:tension|tensile)|(?:pulling )?along (?:its |the )?length|lengthwise|end to end", "tension"), (r"(?:in |under )?compression|compressive", "compression"),
@@ -376,7 +388,7 @@ def _loads(p):
     R = p.rule
     pre = r"(?:(?:it|that|which|must|should|needs?|to|has|have|can|will|able|be|and|safely|comfortably|easily|the|end|of|a|an|for|with|static|steady|constant|load|loaded|vertical|horizontal|force|weight|weighing|rated|design|working|radial|axial|downward|lateral|tip|by|under|someone|sees?|see|seeing|get|gets|hold|holding|carry|support|take|taking|bear|withstand|resist|hang|hanging|handle|apply|applied|pull|push|pulled|pushed|lift|up|" \
           r"total|peak|max|maximum|about|up to|<=|>=|other|each|tensile|compressive|torque|moment|twist|twisting|sideways|sideway|side|transmit|react|at|,|is|worth|approx|weigh|expect|expected|thrust|shear|pull-out) )*"
-    post = r"(?: (?:load|force|weight|of|static|steady|vertical|horizontal|radial|axial|downward|lateral|tension|tensile|compression|compressive|torque|moment|thrust|pull|push|shear|total|worth|in|each|per|apiece|acting|applied|pulling|pushing|pressing|hanging|sitting|resting|max|maximum|twist|side|sideway|upward|from|straight))*"
+    post = r"(?: (?:load|force|weight|of|static|steady|vertical|horizontal|radial|axial|downward|lateral|tension|tensile|compression|compressive|torque|moment|thrust|pull|push|shear|total|worth|in(?= (?:tension|compression|shear))|each|per|apiece|acting|applied|pulling|pushing|pressing|hanging|sitting|resting|max|maximum|twist|side|sideway|upward|from|straight))*"
     done = set()
     for _ in range(12):
         s = p.s()
@@ -403,7 +415,8 @@ def _loads(p):
                 d = abs(m.start() - pos)
                 if best is None or d < best[0]:
                     best = (d, f)
-        return best and best[1]
+        loads = [f for f in p.facts if f["t"] == "load"]
+        return best[1] if best else loads[0] if len(loads) == 1 else None          # a later sentence may say more about the only load
 
     def give(m, **k):
         f = near(m.start())
@@ -418,14 +431,19 @@ def _loads(p):
             else:
                 return False
         return f
-    FROM = r"(?:(?:out |away |measured |up |down )*(?:from|off|out from|past|beyond|in front of)|out of|above|below)"
-    R(rf"(?:(?:at|acting|act|applied|hanging|hang|placed|centered|sitting|about|and|,|is|a distance of|located|with|the|its|center of gravity|center of mass|cg|load|of|weight|point) )*(?P<v>{LEN})(?: (?:out|away|horizontally))* {FROM} (?P<r>(?:the |its )?(?:wall|mount|base|plate|pivot|fix(?:ed)? end|bolt|screw|face|hole|ceiling|table|mount face|back|post|backplate|wall face|shaft|support|hinge|center|floor|mount(?:ing)? surface))(?: face| center| hole| plate)?", lambda m: give(m, reach=p.ln(m["v"]), rfrom=m["r"]))
+    if p.frame not in ("holder", "pillow", "clevis"):
+        R(r"(?P<d>@dist\d+)", lambda m: p.fact_of(m["d"]).update(used_by="load") or _mark(p.fact_of(m["d"])) if give(m, reach=p.fact_of(m["d"])["v"]) else False)
     R(rf"(?:acting |act |with |at |on |and )*(?:an? )?(?P<v>{LEN})(?: long)? (?:out|lever arm|moment arm|offset|overhang|reach)(?= |$)|(?:at|with|on|over) (?:an? )?(?:reach|distance|offset|overhang|lever arm|arm)(?: of)? (?P<w>{LEN})", lambda m: give(m, reach=p.ln(m["v"] or m["w"]), rfrom="wall"))
     R(r"(?:(?:on|at|from|off|near|to|hung|hanging|placed|sitting|acting|applied|right|down|over) )*(?:the |its |one )?(?:very |far |free |outer |small |other |front |unsupported )*(?P<w>end|tip)(?: of (?:the |its )?(?:arm|lever|bracket|hook|peg|handle|link|it))?(?: hole| bore)?(?= |$)(?! (?:cap|plate|plug))", lambda m: give(m, tip=True))
     R(r"(?:(?:on|at|in|through|to|over|spread over|right in|distributed over|across|sitting on|onto|by) )+(?:the |its )?(?P<w>center|middle|pin|bore|shaft|pipe|rod|top|arm|shelf|plate|face|hook|peg|hole|bolt|top face|ear|tube|camera|whole top|other leg|second leg|horizontal leg|free leg|bar|small bore|other hole|small hole|second hole|other bore|eye|other eye)(?: (?:of it|face|plate|leg))?", lambda m: give(m, on=m["w"]))
     R(r"(?:spread |distributed |evenly |uniformly )+(?:over|across|along)?(?: the| its)?(?: (?:top|whole|shelf|arm|plate|length|surface|face))*", lambda m: give(m, spread=True))
     for rx, d in DIRS:
         R(rx, lambda m, d=d: give(m, dirs=d) if near(m.start()) is not None and (d not in ("down", "horizontal") or not re.search("vertical|horizontal", m[0]) or not re.match(r" (?:@holes|spac|slot|leg|face|plate|pipe|arm)", m.string[m.end():])) else False)
+
+
+def _mark(f):
+    f.used = True
+    return f
 
 
 def _places(p):
@@ -463,7 +481,7 @@ def _places(p):
     R(rf"(?:(?:on|in|at|with|using|space) )+(?:an? |the )?(?P<d>@box\d+)(?= |$)", lambda m: _box_as_pattern(p, m, target(m, "holes")))
     EDGE = r"(?:the |each |every |all |its |any )*(?P<e>left|right|top|bottom|long|short|near|nearest|front|back|upper|lower|side)?(?: side)? ?(?:edge|side|end)(?: of (?:the |it)(?:plate|part)?)?"
     R(rf"(?:(?:with|their|its|the|center|set|inset|placed|located|,|at|sit|about|and|hole|in|each|hole-center) )*(?P<v>{LEN})(?: (?:in|center))? (?:from|off|inside|in from) {EDGE}", lambda m: give(m, "edge", (ln(m["v"]), m["e"]), "holes|bore"))
-    R(r"(?:(?:one|a|single|hole|,|placed|located|set|near|close to) )*(?:in|at|near|on|to|by) (?:the |each |every |all |its )*(?:C\d+ )?corner(?: of (?:the |it)(?:plate|part)?)?|one (?:per|each) corner|(?:one )?near each corner", lambda m: give(m, "corners", True, "holes"))
+    R(r"(?:(?:one|a|single|hole|,|placed|located|set|near|close to) )*(?:in|at|near|on|to|by) (?:the |each |every |all |its )*(?:C\d+ )?corner(?: of (?:the |it)(?:plate|part)?)?|one (?:per|each) corner|(?:one )?near each corner", lambda m: give(m, "corners", "each" if re.search("each|every|all|per", m[0]) else "the", "holes"))
     R(r"(?:(?:right|dead|exactly|placed|located|centered|set) )*(?:in|at|through|down|on) (?:the |its )?(?:very |exact )?(?:center|middle|centre)(?: of (?:the |it|them|that)(?:plate|part|base|pattern|disc|square)?)?|centered(?: on (?:the |it)(?:plate|part|disc|pattern|base)?| in the (?:plate|part)| on each other)?|both pattern centered on each other|concentric(?: with (?:the |it)\w*)?|center(?= @)|both (?:pattern |group )?concentric", lambda m: give(m, "center", True))
     R(r"(?:one )?(?:at|on|near|in) (?:each|both|either|the two|opposite) (?:end|side)(?: of (?:the |it)\w*)?|one (?:each|per|on each) (?:end|side)|one each side", lambda m: give(m, "ends", True, "holes|bore|bearing"))
     R(r"(?:(?:in|on|through|at|for) )?(?:each|both|either|per|the two) (?:leg|flange|arm|face|plate|side)(?: of (?:the |it)\w*)?", lambda m: give(m, "legs", "both", "holes"))
@@ -494,6 +512,12 @@ def _hole_depth(p, m, t):
         return False
     t["depth"], f.used = f["v"], True
     return t
+
+
+def _distances(p):
+    """`40 mm off the wall`: the distance of whatever it follows from the fixed face"""
+    FROM = r"(?:(?:out |away |measured |up |down )*(?:from|off|out from|past|beyond|in front of)|out of|above|below)"
+    p.rule(rf"(?:(?:at|acting|act|placed|centered|sitting|about|is|a distance of|located|its|the|center|axis|centerline|center of gravity|center of mass|cg|of|point) )*(?P<v>{LEN})(?: (?:out|away|horizontally|straight))* {FROM} (?P<r>(?:the |its )?(?:wall|mount|base|plate|pivot|fix(?:ed)? end|bolt|screw|face|ceiling|table|mount face|back|post|backplate|wall face|support|floor|bench|bottom|mount(?:ing)? surface|mount hole)s?)(?: face| center| plate)?(?= |$)", lambda m: Fact("dist", v=p.ln(m["v"]), ref=m["r"].split()[-1]))
 
 
 def _mounts(p):
@@ -539,6 +563,11 @@ def _parts(p):
     p.facts.append(f)
     p.head = f
     p.atoms[idx[0]:idx[-1] + 1] = [[f"@part{len(p.facts) - 1}", f.at]]
+    p.rule(r"(?P<p>@part\d+) (?:(?:l|angle|l-shape|mount|flat) )*(?:bracket|plate|mount|block|piece|holder)(?= |$)", lambda m: p.head)
+    p.rule(r"(?:nothing fancy|nothing special|keep it simple|no frill)", lambda m: None)
+    p.rule(r"(?:(?:with|has|have|in|at|,) )*(?:an? |the )?(?:(?P<a>A\d+)(?: degree)?|right angle|right-angle)(?: (?:bend|angle|corner|bracket))*", lambda m: None if p.frame == "bracket" and (not m["a"] or p.val(m["a"]) == 90) and not re.search("[FK]\\d+(?: at)? $", m.string[:m.start()]) else False)
+    if p.frame == "spacer":
+        p.rule(r"(?P<s>S\d+) (?P<p>@part\d+)(?P<t>(?: , (?:tapped|internally tapped))?)|(?P<p2>@part\d+) (?P<s2>S\d+)", lambda m: Fact("holes", n=1, tap="standoff" in f["word"] or "stand-off" in f["word"], csk=False, cbore=False, screw=p.val(m["s"] or m["s2"]), sized="name"), keep=("p", "p2"))
 
 
 def _negatives(p):
@@ -570,10 +599,14 @@ VERBS = {          # verb -> the numbers it takes, with the words that name each
     "honing_guide": [_slot("blade_width_mm", "L", "wide|width|blade|chisel", ask="How wide is the blade (mm)?"), _slot("blade_thickness_mm", "L", "thick|thickness", default=(6.0, "blade thickness not stated: 6 mm, as in examples/cad/honing_guide")), _slot("setup_angle_deg", "A", "angle|degree|bevel", default=(30.0, "angle not stated: 30 degrees, as in examples/cad/honing_guide")),
                      _slot("roller_radius_mm", "L", "roller|radius|wheel", need=False)],
 }
-VERB_WORDS = set("""compression coil helical spring jack screw lead gear pair set spur pinion wheel teeth tooth vessel chamber tube housing stage table xy x-y axis two-axis motorised motorized stepper driven honing guide sharpening jig chisel plane blade shaft key keyed joint hub between two bearing
+VERB_WORDS = set("""open compression coil helical spring jack screw lead gear pair set spur pinion wheel teeth tooth vessel chamber tube housing stage table xy x-y axis two-axis motorised motorized stepper driven honing guide sharpening jig chisel plane blade shaft key keyed joint hub between two bearing
 c-clamp g-clamp clamp jaw frame flat end closed ground music wire drive drives mm mpa pressure internal pressurised gauge transmit transmits transmitting deliver radial rotate rotating spin spinning turn turning torque stroke travel speed lift lifting raise raising ratio reduction life hour
 payload deflection compress compressed working point opening throat hand tighten force bevel angle roller wide long deep diameter id od inside outside inner outer bore length width thickness thick span apart resolution acceleration center middle mid-span x y axial hold bolted cap caps lid rod over slide safety factor
 at least most more less than last lasting belt reduce resist squeeze input output power rpm pulley tall high pinned parallel >= <= fitting fits single no max minimum maximum trapezoidal cutting process wall diameter supported supports ends""".split())
+
+
+def _known(w):
+    return any(x in VERB_WORDS or x in FILL or x in OBJECTS for x in (w, w.removesuffix("ing"), w.removesuffix("s"), w.removesuffix("ed"), w.removesuffix("ing") + "e"))
 
 
 def _verb_job(p, verb):
@@ -581,11 +614,12 @@ def _verb_job(p, verb):
     from ..cad.generator_contract import GRIDS
     toks, slots, job = p.tok, VERBS[verb], {}
     nums = [i for i, t in enumerate(toks) if t["k"] in "LCFKTPARVQWOYXEZIJ"]
+    said = {i for i in nums if toks[i]["k"] == "C" and i + 1 < len(toks) and toks[i + 1]["v"] in ("bearing", "end", "axis", "cap", "gear", "lid", "ball", "support")}          # `two bearings`: part of the name
     cand = []
     for i in nums:
         t = toks[i]
         for s in slots:
-            if t["k"] not in s["kinds"] and not (t["k"] == "C" and "L" in s["kinds"]):
+            if t["k"] not in s["kinds"] and not (t["k"] == "C" and "L" in s["kinds"]) or i in said:
                 continue
             rx, best = re.compile(rf"(?:{s['cues']})s?"), None
             for j in range(max(0, i - 6), min(len(toks), i + 5)):
@@ -595,7 +629,7 @@ def _verb_job(p, verb):
                 best = d if best is None else min(best, d)
             only = sum(1 for o in slots if set(o["kinds"]) & {t["k"]}) == 1
             if best is not None or only:
-                cand.append((best if best is not None else 9.0, slots.index(s), i, s))
+                cand.append((min(best, 9.0) if best is not None and only else best if best is not None else 9.0, slots.index(s), i, s))
     used = set()
     for d, _, i, s in sorted(cand, key=lambda c: c[:3]):
         if s["key"] in job or i in used or d > 9.0:
@@ -646,8 +680,8 @@ def _verb_job(p, verb):
             if k != "name" and k not in {s["key"] for s in slots} and k != "material":
                 p.assume(k, v, "the generator's usual setting")
     job["name"] = verb.replace("_", "-")
-    left = [p.raw({i}) for i, t in enumerate(toks) if (i in nums and i not in used) or t["k"] in "SUNBH"]
-    left += sorted({p.raw({i}) for i, t in enumerate(toks) if t["k"] == "w" and not all(w in VERB_WORDS or w in FILL or w in OBJECTS for w in [t["v"]])})
+    left = [p.raw({i}) for i, t in enumerate(toks) if (i in nums and i not in used and i not in said) or t["k"] in "SUNBH"]
+    left += sorted({p.raw({i}) for i, t in enumerate(toks) if t["k"] == "w" and not _known(t["v"])})
     if left:
         p.unsupported.append(f"{', '.join(left)} (the {verb} generator takes no such input)")
     if verb == "spring" and re.search(r"\b(?:extension|tension|torsion|leaf|gas|constant[- ]force)\b", p.text, re.I):
@@ -657,7 +691,7 @@ def _verb_job(p, verb):
 
 # ================================================================ parse
 OWN = {"clevis": ("base", "ear", "lug", "cheek"), "channel": ("base", "side", "leg", "flange"), "bracket": ("leg", "arm", "flange", "plate", "back", "side", "right", "angle", "anywhere"), "lever": ("pivot", "end", "arm", "handle"), "link": ("end", "eye", "arm"), "holder": ("base", "back", "plate"),
-       "enclosure": ("wall", "lid", "floor", "side", "bottom", "top", "open"), "hook": ("arm", "back", "plate"), "pillow": ("base",), "peg": ("plate", "back"), "motor": ("base", "face", "plate", "leg"), "spacer": ("through",), "plate": ("through", "face"), "flange": ("face",)}          # a frame's own members, named without a number
+       "enclosure": ("wall", "lid", "floor", "side", "bottom", "top", "open"), "hook": ("arm", "back", "plate"), "pillow": ("base",), "peg": ("plate", "back"), "motor": ("base", "face", "plate", "leg"), "spacer": ("through", "center", "middle", "tapped", "block"), "plate": ("through", "face"), "flange": ("face",)}          # a frame's own members, named without a number
 
 
 def _leftovers(p):
@@ -692,7 +726,7 @@ def _leftovers(p):
     return out, things
 
 
-_STRONG = re.compile(r"\b(?:strong|sturdy|heavy|heavy-duty|heavy duty|robust|stiff|rigid|beefy|tough)\b", re.I)
+_STRONG = re.compile(r"\b(?:strong|sturdy|heavy-duty|heavy duty|heavy|robust|stiff|rigid|beefy|tough)\b", re.I)
 
 
 def _name(p):
@@ -718,7 +752,7 @@ def parse(text):
         return res
     from .frames import FRAMES, Frame
     for f in p.find("holes"):          # one plain round hole with a stated diameter is a bore, not a screw pattern
-        if f["n"] in (None, 1) and f["d"] and not any(f.get(k) for k in ("screw", "usc", "nominal", "pat", "corners", "ends", "tap", "csk", "cbore", "legs")) and (f["n"] == 1 or f.get("center")):
+        if f["n"] in (None, 1) and f["d"] and not any(f.get(k) for k in ("screw", "usc", "nominal", "pat", "corners", "ends", "tap", "csk", "cbore", "legs")) and (f["n"] == 1 or f.get("center") or p.frame == "spacer"):
             f.used = True
             b = Fact("bore", d=f["d"], what="hole", own=True, **{k: f.get(k) for k in ("edge", "center", "depth", "end")})
             b.at = f.at
@@ -761,7 +795,7 @@ def parse(text):
     if things:
         p.assume("context.things", sorted(set(things)), "named in the request, not modelled")
     for f in p.facts:
-        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "standoff", "nema", "bearing", "feature", "mount", "step"):
+        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "dist", "nema", "bearing", "feature", "mount", "step"):
             left.append(p.raw(f.at))
         elif f["t"] == "load" and f.get("reach") and not f.get("placed"):
             left.append(f"load distance {f['reach']:g} mm")

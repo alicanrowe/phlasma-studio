@@ -89,6 +89,7 @@ def _words_to_numbers(t):
             (r"\bone(?= (?:m?\d|hole|bolt|screw|single|clearance|tapped|threaded|counter|through|slot))", "1"), (r"\b(" + "|".join(w for w in _WORDNUM if w != "one") + r")\b", lambda m: str(_WORDNUM[m[1].lower()])),
             ("[" + "".join(_VULGAR) + "]", lambda m: " " + _VULGAR[m[0]])]
     out, idx = t, list(range(len(t) + 1))
+    subs.append((r"(?<=\d)(?= \d+/\d+ ?(?:in|inch|\")? ?(?:[a-z]+ ){0,2}(?:bolts|screws|holes|studs)\b)", "\u200b"))          # "2 3/8 inch bolts" is two bolts, not 2 3/8 inch: a zero-width mark keeps the two numbers apart
     for pat, rep in subs:
         new, ni, last = [], [], 0
         for m in re.finditer(pat, out, re.I):
@@ -103,9 +104,10 @@ def _words_to_numbers(t):
 def lemma(w):
     w = w.lower().replace("’", "'")
     irregular = {"feet": "foot", "axes": "axis", "radii": "radius", "lies": "lie", "centre": "center", "centres": "center", "centers": "center", "centred": "centered", "metre": "meter", "aluminium": "aluminum", "chamfered": "chamfer",
-                 "filleted": "fillet", "rounded": "round", "grey": "gray", "threaded": "tapped", "diam": "diameter", "dia": "diameter", "mounted": "mount", "mounting": "mount", "mounts": "mount", "bolted": "bolt", "bolting": "bolt", "screwed": "screw",
+                 "filleted": "fillet", "rounded": "round", "grey": "gray", "threaded": "tapped", "gusseted": "gusset", "ribbed": "rib", "l-shaped": "l-shape", "u-shaped": "u-shape", "diam": "diameter", "dia": "diameter", "mounted": "mount", "mounting": "mount", "mounts": "mount", "bolted": "bolt", "bolting": "bolt", "screwed": "screw",
                  "screwing": "screw", "bushes": "bushing", "bush": "bushing", "bushings": "bushing", "wallmount": "wall-mount", "carries": "carry", "carrying": "carry", "holding": "hold", "supporting": "support", "supports": "support", "hanging": "hang", "hung": "hang",
                  "attached": "attach", "fixed": "fix", "fastened": "fasten", "spaced": "space", "spacing": "spacing", "ribs": "rib", "taking": "take", "bearing": "bearing", "pipes": "pipe", "thickness": "thickness", "clearance": "clearance"}
+    w = w.removesuffix("'s") if w not in ("it's", "that's", "let's", "where's", "here's", "what's") else w
     if w in irregular:
         return irregular[w]
     if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is", "'s")):
@@ -124,7 +126,7 @@ def tokenize(text):
     def put(k, v, a, b, u=None):
         toks.append({"k": k, "v": v, "raw": t[a:b].strip(), "a": a, "b": b, "u": u})
     while i < len(t):
-        if t[i] in " \t\r":
+        if t[i] in " \t\r\u200b":
             i += 1
             continue
         mm = _METAL_NAMES.match(t, i) if (i == 0 or not (t[i - 1].isalnum() or t[i - 1] in ".#/")) else None

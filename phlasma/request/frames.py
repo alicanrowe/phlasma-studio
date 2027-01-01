@@ -4,7 +4,7 @@ Axes: Z up. A wall is at x < 0 and its interface looks along -x; a floor or tabl
 import math
 import re
 
-from .lexicon import BEARING_608, CEIL, NEMA, NEMA_SOURCE, WALL
+from .lexicon import BEARING_SOURCE, BEARINGS, NEMA, NEMA_SOURCE
 from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -131,6 +131,11 @@ class Frame:
             else:
                 p.ask(key + ".count", "How many holes?")
                 n = 1
+        elif f.get("corners") == "each" and n == 1:
+            n = 4
+            p.assume(key + ".count", 4, "one in each corner")
+        elif f.get("corners") == "the" and n == 1:
+            p.unsupported.append("one hole in one corner (say from which edges)")
         elif f.get("ends") and n == 1:
             n = 2
             p.assume(key + ".count", 2, "one at each end")
@@ -309,6 +314,10 @@ def mount_of(fr, default):
     m = fr.p.find("mount")
     for x in m:
         x.used = True
+    if not m:          # "80 mm above the table" also says what it stands on
+        for x in fr.p.facts:
+            if x["t"] == "dist" and x["ref"] in ("wall", "table", "bench", "floor", "ceiling", "desk"):
+                m = [{"side": {"wall": "wall", "ceiling": "ceiling"}.get(x["ref"], "floor"), "word": x["ref"]}]
     sides = {x["side"] for x in m}
     if len(sides) > 1:
         fr.p.unsupported.append("fixed to two different surfaces (" + ", ".join(sorted(x["word"] for x in m)) + ")")
@@ -397,7 +406,7 @@ def plate(fr, round_=False):
     for i, h in enumerate(sorted(groups, key=lambda h: h is not main)):
         iid = "mount" if h is main else f"holes{i + 1}"
         h["iid"] = iid
-        single = (h.get("n") or (1 if not h.get("pat") and not h.get("corners") and not rnd and h.get("center") else None)) == 1 and not h.get("ends")
+        single = (h.get("n") or (1 if not h.get("pat") and not h.get("corners") and not rnd and h.get("center") else None)) == 1 and not h.get("ends") and not h.get("corners")
         at = [0, 0, 0] if h is main else [0, 0, None]
         if single and h.get("edge"):
             if h is main:
@@ -514,7 +523,11 @@ def spacer(fr):
     sz = [b for b in p.find("box", op="eq")]
     for b in sz:          # "20 x 10 x 5 spacer": OD x ID x length
         v = b["v"]
-        if len(v) == 3 and not od and not idd:
+        if len(v) == 3 and not od and (hs or idd or v[1] >= v[0] or "block" in p.head["word"]):
+            b.used = True
+            for a, x in zip("xyz", v):
+                fr.set_size(a, x)
+        elif len(v) == 3 and not od:
             b.used = True
             s = sorted(v[:2], reverse=True)
             fr.stated("outer_d", s[0])
@@ -591,8 +604,16 @@ def link(fr, lever=False):
             p.assume("context.length_meaning", f["v"], "the stated length is taken between the two hole centres, MY CHOICE")
     ends = []          # [("bore", fact) or ("holes", fact)]
     for b in bores:
-        ends += [("bore", b)] * (2 if b.get("ends") or len(bores) == 1 and not hs else 1)
+        twice = b.get("ends") or len(bores) == 1 and not hs and not lever
+        if twice and not b.get("ends"):
+            p.assume("interfaces.end", "same as the first", "one hole size is stated: used at both ends")
+        ends += [("bore", b)] * (2 if twice else 1)
     for h in hs:
+        if h.get("d") and not any(h.get(k) for k in ("screw", "usc", "nominal", "tap", "csk", "cbore")):          # plain round eyes are bores
+            b = type(p.head)("bore", d=h["d"], what="hole", own=True, end=h.get("end"))
+            h.used = True
+            ends += [("bore", b)] * (2 if h.get("n") == 2 or h.get("ends") or h.get("n") is None and len(hs) == 1 and not bores else 1)
+            continue
         ends += [("holes", h)] * (2 if h.get("n") == 2 or h.get("ends") or h.get("n") is None and len(hs) == 1 and not bores else 1)
     if len(ends) == 1 and lever and not p.find("load"):
         ends = ends + []
@@ -668,7 +689,11 @@ def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
     rs = {f["reach"] for f in ld if f.get("reach")}
     if len(rs) > 1:
         p.unsupported.append("loads at different distances")
-    if rs:
+    if any(f.get("spread") for f in ld) and reach_dim and not rs:
+        reach = reach_dim / 2
+        p.derive(key, reach, f"{g(reach_dim)}/2", "a load spread along the arm acts at its middle")
+        p.assume("context.spread", "resultant", "the spread load is applied as its sum at the middle of the arm")
+    elif rs:
         reach = rs.pop()
     elif reach_dim:
         reach = reach_dim
@@ -790,7 +815,7 @@ def bracket(fr):
                 p.assume(a["key"].replace("mount", "leg"), a["value"], a["why"])
         del leg
     if ld:
-        reach = arm_load(fr, normal, out, side, R, name=tgt or "load")
+        reach = arm_load(fr, normal, out, side, None if tgt else R, name=tgt or "load")
         if reach is None and tgt is None:
             p.ask("load.reach", "How far from the fixed face does the load act?")
             reach = 1.0
@@ -825,12 +850,14 @@ def holder(fr):
         p.ask("bore", "What diameter does it hold?")
         return
     normal, out, side = mount_of(fr, "wall" if p.frame != "pillow" else "floor")
+    if re.search(r"clamp|clip", p.head["word"]):
+        p.unsupported.append(f"{p.head['word']} (a part that tightens or springs onto the tube; a plain hole is what this can make)")
     off = None
     f = fr.take("dim", a="center_height") or next((f for f in p.find("dim") if f.a == "height" and side == "floor" and re.search("center|axis|centerline", f.get("word") or "")), None)
     if f:
         f.used = True
         off = f["v"]
-    so = fr.take("standoff")
+    so = fr.take("dist")
     if so:
         off = so["v"]
     reach = {x["reach"] for x in p.find("load") if x.get("reach")}
@@ -901,22 +928,13 @@ def holder(fr):
 def seat(fr, bearing, axis, at, role):
     """a bearing number -> a seat of its outside diameter"""
     p, code = fr.p, bearing["code"]
-    d = None
-    if code == "608":
-        d = {"od": BEARING_608["od"], "w": BEARING_608["w"], "why": "608: 8 x 22 x 7 mm, ISO 15"}
-    else:
-        from ..cad.shaft_bearing import BEARINGS
-        rows = BEARINGS.items() if isinstance(BEARINGS, dict) else [(r.get("name") or r.get("no"), r) for r in BEARINGS if isinstance(r, dict)]
-        for name, r in rows:
-            if str(name).split()[-1] == code and isinstance(r, dict):
-                D = r.get("D") or r.get("od") or r.get("od_mm") or r.get("D_mm")
-                if D:
-                    d = {"od": float(D), "w": r.get("B") or r.get("w"), "why": f"{code} from the NSK table in cad/shaft_bearing.py"}
+    d = BEARINGS.get(code)
     if not d:
         p.ask("bearing", f"What are the outside diameter and width of bearing {code}?")
         return
-    fr.add(id="held", role=role, kind="bore", normal=axis, at=at, d_mm=d["od"], fit="H7")
-    p.assume("interfaces.held.d_mm", d["od"], f"bearing seat, {d['why']}")
+    fr.add(id="held", role=role, kind="bore", normal=axis, at=at, d_mm=d[1], fit="H7")
+    p.assume("interfaces.held.d_mm", float(d[1]), f"seat for a {code} bearing, {d[0]} x {d[1]} x {d[2]} mm ({BEARING_SOURCE})")
+    p.assume("context.bearing", code, f"bearing {code}")
     p.assume("interfaces.held.fit", "H7", "bearing seat H7, MY CHOICE")
 
 
@@ -951,7 +969,7 @@ def clevis(fr):
         if len(base["v"]) == 3:
             fr.stated("base_thickness", base["v"][2])
     fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], host=host, default="M6")
-    off = fr.take("standoff") or fr.dim("center_height", "height")
+    off = fr.take("dist") or fr.dim("center_height", "height")
     reach = [x["reach"] for x in p.find("load") if x.get("reach")]
     o = off["v"] if off else reach[0] if reach else None
     k = {"wall": 0, "floor": 2, "ceiling": 2}[side]
@@ -1147,7 +1165,9 @@ def enclosure(fr):
         fr.bolts(main, "mount", "fixed", "-z", [0, 0, 0], host=(l, w))
     fr.add(id="inside", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=l, l_mm=w, depth_mm=d)
     for i, h in enumerate(lid):
-        h["screw"] = h.get("screw")
+        if h.get("screw") and not h["tap"]:
+            h["tap"] = True
+            p.assume(f"interfaces.lid{i or ''}.hole", "tapped", "lid screws go into the box")
         fr.bolts(h, f"lid{i or ''}", "mate", "+z", [0, 0, None], host=(l, w))
     fr.outer()
 
@@ -1157,7 +1177,7 @@ def cap(fr):
     p = fr.p
     b = fr.take("bore")
     d = b["d"] if b else None
-    od, dp = fr.dim("od", "diameter"), fr.dim("depth", "length", "height")
+    od, dp = fr.dim("od", "diameter"), fr.dim("depth", "length", "height") or (b and b.get("depth") and {"v": b["depth"]})
     if d is None and od:
         d, od = od["v"], None
     if re.search("plug|bung", p.head["word"]):
@@ -1198,7 +1218,7 @@ def motor(fr):
     main = fixed_group(fr) or type(p.head)("holes", n=4, tap=False, csk=False, cbore=False)
     R, H, W, T = legs(fr)
     fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], default="M5")
-    up = fr.dim("center_height", "height") or fr.take("standoff")
+    up = fr.dim("center_height", "height") or fr.take("dist")
     at = [None, 0, None]
     fn = "+x"
     if side == "wall":
