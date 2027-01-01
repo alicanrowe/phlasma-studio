@@ -2,99 +2,126 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { num, plural } from './format.js';
+import { num, plural, regroup, withUnit } from './format.js';
 import { partName } from './plain.js';
 import { Dims } from './view3d/dims.js';
 import { RAMP_CSS } from './view3d/studio.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
+const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts', drape: 'Drape', pattern: 'Pattern' };
+const fullPaths = (view) => (view.parts || []).map((p) => ({ ...p, glb: api.file(view.id, p.glb), material: p.material?.normal_map ? { ...p.material, normal_map: api.file(view.id, p.material.normal_map) } : p.material }));
+
 export class Stage {
-  constructor({ onPick }) {
+  /** onPick(dim, label): a size on the part was clicked. onFrame: the picture moved */
+  constructor({ onPick, onFrame }) {
+    this.onFrame = onFrame;
     this.canvas = h('canvas', { tabindex: 0, role: 'img', 'aria-label': 'The part' });
     this.over = h('div', { class: 'over' });
     this.tags = h('div', { class: 'tags' });
     this.figure = h('div', { class: 'figure', hidden: true });
     this.tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'What to look at' });
     this.ctl = h('div', { class: 'ctl' });
-    this.back = h('button', { type: 'button', class: 'quiet back', hidden: true, onclick: () => this.v.orbit.reset(), text: 'Reset the view' });
+    this.say = h('div', { class: 'caption' });
+    this.back = h('button', { type: 'button', class: 'quiet', hidden: true, onclick: () => (this.v.home ? this.v.home() : this.v.orbit.reset()), text: 'Reset the view' });
+    this.old = h('button', { type: 'button', class: 'quiet', hidden: true, 'aria-pressed': 'false', onclick: () => this.toggleOld() });
     this.msg = h('div', { class: 'stage-msg', hidden: true });
-    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'canvas-box' }, this.canvas, this.over, this.tags), this.figure, this.msg, this.back, h('div', { class: 'stage-foot' }, this.tabs, this.ctl));
-    this.gl = webglWorks();
+    this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.old, this.back)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
+    this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
-      this.dims = new Dims(this.over, { onPick });
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.orbit.moved || this.mode === 'chart' || this.mode === 'trial'; }, onFit: () => this.mode !== 'trial' && this.view && this.frame(false) });
+      this.dims = new Dims(this.over, { onPick: (d, el) => onPick(d.raw || d, el) }); this.dims.floor = 22;
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v); this.placeTags(); this.back.hidden = !this.v.orbit.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
+      this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
-    new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.el);
+    new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.main);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
   }
 
-  clear() { this.pause(); this.view = null; this.tab = null; this.fig = null; this.tags.replaceChildren(); this.tabs.replaceChildren(); this.ctl.replaceChildren(); this.figure.hidden = true; this.back.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
+  blank() { this.labels = []; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
+  clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost?.(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
+  /** the words at the top left of a view: one heading, at most one line, the rest folded away */
+  caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line)); }
+  url = (p) => api.file(this.view.id, p);
 
   async show(view, prev) {
-    const same = this.view?.verb === view.verb && this.view?.parts?.length;
-    this.pause(); this.view = view; this.prev = prev; this.message();
+    const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
+    this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
-    const sims = view.sims || [], tabs = [];
-    if (view.parts?.length) tabs.push({ id: 'part', label: view.module === 'garment' ? 'The garment' : view.parts.length > 1 ? 'The parts' : 'The part' });
-    for (const s of sims) tabs.push({ id: s.id, label: s.title, sim: s, wait: s.state === 'running' });
-    if (view.joints?.length && !sims.some((s) => s.kind === 'motion')) tabs.push({ id: 'motion', label: 'Motion' });
-    if (view.pattern?.pieces?.length) tabs.push({ id: 'pattern', label: 'Flat pattern' });
-    this.list = tabs;
-    const first = view.parts?.length ? null : sims.find((s) => s.kind === 'drape');
-    await this.pick(same && tabs.some((t) => t.id === this.tab) ? this.tab : first ? first.id : tabs[0]?.id, !!same);
+    const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
+    if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
+    for (const k of ['stress', 'motion', 'drape', 'chart']) { const l = of(k); if (l.length) list.push({ id: k, label: NAMES[k], sims: l }); else if (k === 'motion' && view.joints?.length) list.push({ id: k, label: NAMES[k] }); }
+    if (view.pattern?.pieces?.length) list.push({ id: 'pattern', label: 'Pattern' });
+    this.list = list;
+    const first = view.parts?.length ? 'part' : of('drape').length ? 'drape' : list[0]?.id;
+    await this.pick(same && list.some((t) => t.id === this.tab) ? this.tab : first, null, !!same);
   }
 
   renderTabs() {
-    this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label.split(':')[0], class: t.wait ? 'waiting' : null, title: t.wait ? 'Still being worked out' : null })) : []));
+    this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => { const wait = t.sims?.every((s) => s.state === 'running'); return h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label, class: wait ? 'waiting' : null, title: wait ? 'Still being worked out' : null }); }) : []));
   }
+  /** the choice between several of the same kind */
+  picker(t) { return t.sims?.length > 1 ? h('div', { class: 'picker', role: 'group', 'aria-label': t.label }, t.sims.map((s) => h('button', { type: 'button', 'aria-pressed': String(s.id === this.item), onclick: () => this.pick(t.id, s.id), text: s.title.split(/[:,]/)[0] }))) : null; }
   /** a simulation landed after the verdict */
   arrived(sim) {
-    const t = this.list?.find((x) => x.id === sim.id); if (!t) return;
-    t.sim = sim; t.wait = false; this.view.sims = this.view.sims.map((s) => (s.id === sim.id ? sim : s)); this.renderTabs(); if (this.tab === sim.id) { this.message(); this.pick(sim.id); }
+    this.view.sims = (this.view.sims || []).map((s) => (s.id === sim.id ? sim : s));
+    const t = this.list?.find((x) => x.sims?.some((s) => s.id === sim.id)); if (!t) return;
+    t.sims = t.sims.map((s) => (s.id === sim.id ? sim : s)); this.renderTabs(); if (this.tab === t.id && this.item === sim.id) { this.message(); this.pick(t.id, sim.id); }
   }
-  url = (p) => api.file(this.view.id, p);
 
-  async pick(id, keep = false) {
+  async pick(id, item = null, keep = false) {
     const t = this.list.find((x) => x.id === id), view = this.view;
-    if (!t) return;
-    const was = this.tab; this.pause(); this.message(); this.tab = id; this.renderTabs(); this.ctl.replaceChildren(); this.tags.replaceChildren(); this.labels = []; this.fig = null; this.figure.hidden = true;
-    const kind = t.sim?.kind || id; this.mode = kind;
-    if (kind === 'chart' || kind === 'pattern') {
-      this.fig = t.sim || 'pattern'; this.canvas.style.visibility = 'hidden'; this.dims?.hide(true); this.back.hidden = true; this.figure.hidden = false; this.drawFigure(); return;
+    if (!t || this.sketching) return;
+    const was = this.tab, sim = t.sims?.find((s) => s.id === (item || this.item)) || t.sims?.[0];
+    this.pause(); this.message(); this.tab = this.mode = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true;
+    if (id === 'chart' || id === 'pattern') {
+      this.fig = sim || 'pattern'; this.canvas.style.visibility = 'hidden'; this.dims?.hide(true); this.back.hidden = true; this.figure.hidden = false; this.ctl.replaceChildren(...[this.picker(t)].filter(Boolean)); this.drawFigure(); this.onFrame?.(); return;
     }
     if (!this.gl) { this.message(h('p', { class: 'msg-main', text: 'This browser can’t show 3D.' }), h('p', { text: 'The checks, charts and files are all still here. Turning on graphics acceleration in the browser’s settings usually brings the picture back.' })); return; }
-    this.message();
-    if (t.sim?.state === 'running' || t.sim?.state === 'failed') {
-      this.canvas.style.visibility = 'hidden'; this.dims.hide(true); this.shown = null; const on = t.sim.state === 'running';
-      this.message(h('p', { class: 'msg-main', text: on ? 'Working out where the stress goes.' : 'This simulation didn’t finish.' }), h('p', { class: 'msg-why', text: on ? 'The checks are already done. This picture is a second, slower look at the same part, and it will appear here when it’s ready.' : t.sim.note || 'The checks don’t depend on it.' }), on ? h('div', { class: 'run-bar', 'aria-hidden': 'true' }) : null); return;
+    if (sim?.state === 'running' || sim?.state === 'failed') {
+      this.canvas.style.visibility = 'hidden'; this.dims.hide(true); this.shown = null; const on = sim.state === 'running'; this.ctl.replaceChildren(...[this.picker(t)].filter(Boolean));
+      this.message(h('p', { class: 'msg-main', text: on ? 'Working out where the stress goes' : 'This simulation didn’t finish' }), h('p', { class: 'msg-why', text: on ? 'The checks are already done. This is a second, slower look at the same part, and it appears here when it’s ready.' : sim.note || 'The checks don’t depend on it.' }), on ? h('div', { class: 'run-bar', 'aria-hidden': 'true' }) : null); this.onFrame?.(); return;
     }
     this.canvas.style.visibility = '';
-    if (kind === 'stress') return this.stress(t.sim);
-    if (kind === 'drape') return this.drape(t.sim);
+    if (id === 'stress') return this.stress(sim, t);
+    if (id === 'drape') return this.drape(sim);
     const solid = was === 'part' || was === 'motion';
     if (!solid || !keep || this.shown !== view.id) {
-      const ok = await this.v.showParts(view.parts, view.joints, this.url);
-      if (ok === false && this.v.seq) { if (this.view !== view) return; }
-      if (this.view !== view) return;
-      this.shown = view.id;
+      await this.v.showParts(view.parts, view.joints, this.url);
+      if (this.view !== view || this.tab !== id) return;
+      this.v.clearGhost?.(); this.shown = view.id;
     }
-    const dims = this.v.spread ? sideDims(view, this.v) : view.dims, before = new Map((this.prev?.verb === view.verb && !this.v.spread ? this.prev.dims || [] : []).map((d) => [d.id, d.value]));
-    this.dims.set(dims, before); this.dims.light(this.lit || new Set());
-    this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
-    const motion = kind === 'motion'; this.dims.hide(motion);
+    this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
+    const motion = id === 'motion'; this.dims.hide(motion);
+    if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
     if (!(keep && solid) || !this.v.orbit.moved) this.frame(keep || (solid && was !== id));
     this.v.draw();
-    if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
-    if (!motion) this.caption(view);
+    if (!motion) {
+      if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
+      this.old.hidden = !(this.v.preview && this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
+    }
   }
+
+  // ---- sizes on the part
+  /** in the units the person used, with held sizes marked; sizes only the solver can settle are left off a part that isn't solved */
+  local(view, dims, settled = true) {
+    const by = new Map((this.inputs || view?.inputs || []).map((i) => [i.key, i])), cm = [...by.values()].some((i) => i.show_unit === 'cm');
+    return (dims || []).filter((d) => settled || d.input || (d.pin && (this.held.has(d.pin) || this.pins[d.pin]))).map((d) => {
+      const k = d.unit === 'mm' && (by.get(d.input)?.show_unit === 'cm' || (cm && view?.module === 'garment' && !d.pin)) ? 10 : 1;
+      return { ...d, raw: d, value: d.value / k, unit: k === 10 ? 'cm' : d.unit, label: d.pin && (this.pins[d.pin] || (this.held.has(d.pin) && this.pins[d.pin] !== null)) ? `${d.label}, held` : d.label };
+    });
+  }
+  setDims(view, prev) {
+    const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
+    this.dims.set(list, before); this.dims.light(this.lit || new Set());
+  }
+  hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   frame(glide) {
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
-    const w = this.el.clientWidth;
-    this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : this.mode === 'stress' ? { l: 90, r: Math.min(360, w * 0.3), t: 40, b: 84 } : { l: 64, r: 64, t: 22, b: Math.max(84, this.tabs.offsetHeight + 46) };
-    this.dims && (this.dims.floor = this.tabs.parentNode.offsetHeight + (w < 700 ? 20 : 34));
-    const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : this.view.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
+    const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
+    this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
+    if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
+    const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : (this.view || this.cmp)?.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
     this.v.fit(pts, view, false);
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
       const s = this.dims.spill(this.v), p = this.v.pad, up = (x) => (x > 0 ? x + 6 : 0);
@@ -103,24 +130,26 @@ export class Stage {
     }
     if (glide) { const to = o.home; Object.assign(o, was); o.set(to, true); }
   }
-
-  caption(view) {
-    const t = this.v.spread ? 'Shown side by side, not assembled.' : '';
-    this.ctl.replaceChildren(t ? h('p', { class: 'cap', text: t }) : '');
+  /** where a place on the part sits on the page, or null while it can't be seen */
+  spot(at) {
+    if (!this.gl || !at || this.canvas.style.visibility === 'hidden' || !this.v.size || !['part', 'motion'].includes(this.mode) || this.cmp || this.v.spread) return null;
+    const p = this.v.project(at), x = p.x ?? p[0], y = p.y ?? p[1], r = this.canvas.getBoundingClientRect(); if ((p[2] ?? 0) > 1 || x < 0 || y < 0 || x > r.width || y > r.height) return null;
+    return [r.left + x, r.top + y];
   }
 
   // ---- motion: the travel the checks were run over
   motion(view) {
+    const jaws = view.verb === 'clamp' && view.inputs?.find((i) => i.key === 'opening_mm')?.value;
     const rows = view.joints.filter((j) => !j.ratio_of).map((j) => {
-      const u = j.kind === 'revolute' ? '°' : ' mm', out = h('output', { text: `${num(j.value)}${u}` });
-      const r = h('input', { type: 'range', min: j.min, max: j.max, step: (j.max - j.min) / 400, value: j.value, 'aria-label': partName(j.name) });
-      const set = (v) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min)}%`); out.textContent = `${num(Math.round(v * 10) / 10)}${u}`; this.v.setJoint(j.id, Number(v)); };
+      const u = j.kind === 'revolute' ? '°' : 'mm', say = (v) => withUnit(Math.round((jaws ? jaws + v : v) * 10) / 10 || 0, u), out = h('output', { text: say(j.value) }), name = jaws ? 'Gap in the jaws' : partName(j.name);
+      const r = h('input', { type: 'range', min: j.min, max: j.max, step: (j.max - j.min) / 400, value: j.value, 'aria-label': name });
+      const set = (v) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min || 1)}%`); out.textContent = say(Number(v)); this.v.setJoint(j.id, Number(v)); };
       r.addEventListener('input', () => { this.pause(); set(Number(r.value)); }); set(j.value);
-      return { j, set, el: h('div', { class: 'slide' }, h('span', { text: partName(j.name) }), r, out) };
+      return { j, set, el: h('div', { class: 'slide' }, h('span', { text: name }), r, out) };
     });
-    for (const q of rows) q.phase = Math.acos(1 - 2 * Math.min(1, Math.max(0, (q.j.value - q.j.min) / (q.j.max - q.j.min || 1)))); // start from where it stands
-    const go = this.player((t) => { rows.forEach((q, n) => q.set(q.j.min + ((1 - Math.cos(t * (1.1 + n * 0.45) + q.phase)) / 2) * (q.j.max - q.j.min))); });
-    this.ctl.replaceChildren(go, h('div', { class: 'slides' }, rows.slice(0, 4).map((r) => r.el)));
+    for (const q of rows) q.phase = Math.acos(1 - 2 * Math.min(1, Math.max(0, (q.j.value - q.j.min) / (q.j.max - q.j.min || 1)))); // start from where it stands, and come back to it
+    const go = this.player((t) => { const a = Math.min(Math.PI * 2, t * 1.25); rows.forEach((q, n) => q.set(q.j.min + ((1 - Math.cos(a * (n + 1) + q.phase)) / 2) * (q.j.max - q.j.min))); return a < Math.PI * 2; });
+    this.ctl.replaceChildren(go, h('div', { class: 'slides' }, rows.slice(0, 3).map((r) => r.el)));
     if (!calm.matches) go.click();
   }
 
@@ -135,33 +164,45 @@ export class Stage {
   pause() { if (this.playing) cancelAnimationFrame(this.playing); this.playing = 0; this.stopPlay?.(); this.stopPlay = null; }
 
   // ---- stress
-  async stress(sim) {
+  async stress(sim, t) {
     const view = this.view, part = view.parts.find((p) => p.id === sim.part), ok = await this.v.showStress(sim, this.url, part?.pose);
-    if (ok === false || this.view !== view || this.tab !== sim.id) return;
+    if (ok === false || this.view !== view || this.item !== sim.id || this.tab !== 'stress') return;
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
-    this.shown = null; this.dims.set([]); this.dims.hide(true); this.frame(false);
+    this.shown = null; this.dims.set([]); this.dims.hide(true);
     const P = part?.pose, at = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2] + P[r + 3]) : p), dir = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2]) : p);
-    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, l.text); this.tags.append(el); return { ...l, el }; });
-    const pct = sim.yield_mpa ? Math.round((100 * sim.max_mpa) / sim.yield_mpa) : null;
-    const out = h('output', {}), r = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'How much of the load is on' });
-    const set = (k) => { r.value = k * 100; r.style.setProperty('--at', `${k * 100}%`); out.textContent = `${Math.round(k * 100)}%`; this.v.load(k); };
-    r.addEventListener('input', () => { this.pause(); set(r.value / 100); });
-    const go = this.player((t) => { set(Math.min(1, 1 - (1 - Math.min(1, t / 1.6)) ** 3)); return t < 1.6; }, ['Load it again', 'Stop']);
-    this.ctl.replaceChildren(h('div', { class: 'stack' }, h('div', { class: 'legend' }, h('div', { class: 'ramp', style: { background: RAMP_CSS } }), h('div', { class: 'ramp-ends' }, h('span', { text: 'No stress' }), h('span', { text: `${num(sim.max_mpa)} MPa` })),
-      h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `${sim.peak_mpa > sim.max_mpa * 1.02 ? 'Away from its sharp inside corners, the' : 'The'} highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') }), beside(sim)),
-    h('div', { class: 'slide' }, h('span', { text: 'Load' }), r, out), go));
-    if (calm.matches) set(1); else { set(0); go.click(); }
+    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { ...l, el }; });
+    this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
+
+    const Y = sim.yield_mpa, pct = Y ? (100 * sim.max_mpa) / Y : null, bend = sim.max_disp_mm ? (this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : ', drawn at true size') : '';
+    const c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = sim.peak_mpa > sim.max_mpa * 1.02;
+    this.caption(pct == null ? `Highest stress ${withUnit(sim.max_mpa, 'MPa')}` : pct > 100 ? `${num(Math.round(pct))}% of what this metal can take, so it stays bent` : `${pct < 1 ? 'Under 1' : num(Math.round(pct))}% of what would bend it for good`,
+      `${withUnit(sim.max_mpa, 'MPa')} at the most${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sim.max_disp_mm ? ` It moves ${sim.max_disp_mm < 0.01 ? 'less than 0.01\u2009mm' : withUnit(sim.max_disp_mm, 'mm')}${bend}.` : ''}`,
+      off != null || sharp || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Against the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: sim.note }) : null) : null);
+
+    const ends = h('div', { class: 'ramp-ends' }), dot = h('i', { class: 'ramp-at' }), ramp = h('div', { class: 'ramp', style: { '--ramp': RAMP_CSS } }, dot), sw = h('div', { class: 'picker', role: 'group', 'aria-label': 'Colour scale' });
+    const scale = (k) => { const top = k === 'yield' ? Y : sim.max_mpa; this.v.stressScale?.(k); dot.style.left = `${Math.min(100, (100 * sim.max_mpa) / top)}%`; dot.hidden = k !== 'yield' || sim.max_mpa > top; ends.replaceChildren(h('span', { text: '0' }), h('span', { text: k === 'yield' ? `${withUnit(Y, 'MPa')}, bends for good` : `${withUnit(sim.max_mpa, 'MPa')}, this part’s highest` })); for (const b of sw.children) b.setAttribute('aria-pressed', String(b.dataset.k === k)); };
+    if (Y && this.v.stressScale) sw.append(h('button', { type: 'button', data: { k: 'yield' }, onclick: () => scale('yield'), text: 'Colour up to where it bends' }), h('button', { type: 'button', data: { k: 'part' }, onclick: () => scale('part'), text: 'Up to this part’s highest' }));
+    scale(Y && this.v.stressScale ? 'yield' : 'part');
+    const set = (k) => this.v.load(k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
+    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, ramp, ends), sw.childNodes.length ? sw : null, go].filter(Boolean));
+    this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
+  }
+  /** the stress under the pointer */
+  probe(e) {
+    if (!this.read || this.mode !== 'stress' || !this.v.stressAt || e.buttons) { if (this.read) this.read.hidden = true; return; }
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = v == null; if (v != null) { this.read.textContent = withUnit(v, 'MPa'); this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
   }
 
   placeTags() {
     const taken = [];
     for (const l of this.labels || []) {
+      if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x ?? p[0]), ys = q.map((p) => p.y ?? p[1]); l.el.style.transform = `translate(${(Math.min(...xs) + Math.max(...xs) - l.el.offsetWidth) / 2}px,${Math.min(this.v.h - 30, Math.max(...ys) + 10)}px)`; continue; } // a version's name stands under it
       const p = this.v.project(l.at); let x = p[0], y = p[1], d = [0, -1];
       if (l.vec) { const n = Math.hypot(...l.vec) || 1, q = this.v.project(l.at.map((a, i) => a + (l.vec[i] / n) * this.v.size * 0.2)), m = Math.hypot(q[0] - x, q[1] - y) || 1; d = [(q[0] - x) / m, (q[1] - y) / m]; }
       const w = l.el.offsetWidth, hh = l.el.offsetHeight, ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI, sgn = l.vec ? -1 : 1;
       const far = (l.vec ? 48 : 12) + Math.abs(d[0]) * (w / 2) + Math.abs(d[1]) * (hh / 2);
       let bx = x + sgn * d[0] * far - w / 2, by = y + sgn * d[1] * far - hh / 2;
-      bx = Math.min(this.v.w - w - 8, Math.max(8, bx)); by = Math.min(this.v.h - hh - 90, Math.max(8, by));
+      bx = Math.min(this.v.w - w - 8, Math.max(8, bx)); by = Math.min(this.v.h - hh - 10, Math.max(8, by));
       for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 6 && by + hh > t[1] - 6); k++) by += hh + 6;
       taken.push([bx, by, bx + w, by + hh]); l.el.style.transform = `translate(${bx}px,${by}px)`;
       if (!l.pin) { l.pin = h('span', { class: `pin ${l.kind}` }); this.tags.append(l.pin); }
@@ -172,22 +213,22 @@ export class Stage {
   // ---- cloth
   async drape(sim) {
     const view = this.view, ok = await this.v.showDrape(sim, this.url);
-    if (ok === false || this.view !== view || this.tab !== sim.id) return;
+    if (ok === false || this.view !== view || this.item !== sim.id) return;
     this.shown = null; this.dims.set([]); this.dims.hide(true); if (!ok) return; this.frame(false);
     const n = sim.frames?.length || 0; if (!n) return;
     const dt = sim.dt || 1 / 24, cache = [], get = (i) => (cache[i] ||= fetch(this.url(sim.frames[i])).then((r) => r.arrayBuffer()));
     const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }); let want = n - 1;
-    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === sim.id) this.v.clothFrame(b); };
+    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) this.v.clothFrame(b); };
     r.addEventListener('input', () => { this.pause(); set(Number(r.value)); });
     const go = this.player((t) => { const i = Math.min(n - 1, Math.max(0, Math.floor(t / Math.max(dt, 2.4 / n)))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
-    this.ctl.replaceChildren(go, h('div', { class: 'slides' }, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r))); r.style.setProperty('--at', '100%');
+    this.ctl.replaceChildren(go, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r)); r.style.setProperty('--at', '100%');
     if (!calm.matches) go.click();
   }
   /** the cloth falling while it is being worked out: each frame is the solver's own */
   async liveStart(d, url) {
-    if (!this.gl) return; this.pause(); this.mode = 'drape'; this.tab = 'live'; this.list = []; this.tabs.replaceChildren(); this.ctl.replaceChildren(); this.tags.replaceChildren(); this.fig = null; this.figure.hidden = true; this.back.hidden = true; this.canvas.style.visibility = '';
+    if (!this.gl) return; this.pause(); this.mode = 'drape'; this.tab = 'live'; this.list = []; this.tabs.replaceChildren(); this.blank(); this.back.hidden = true; this.canvas.style.visibility = '';
     this.shown = null; this.dims.set([]); this.dims.hide(true);
-    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 30, b: 60 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.v.draw(); }
+    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 24, b: 30 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.v.draw(); }
   }
   async liveFrame(d, url) {
     this.liveAt = d.i; const b = await fetch(url(d.url)).then((r) => r.arrayBuffer()).catch(() => null);
@@ -196,39 +237,66 @@ export class Stage {
 
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;
-    if (this.fig === 'pattern') { this.figure.replaceChildren(pattern(this.view.pattern, W, H)); this.ctl.replaceChildren(h('p', { class: 'cap', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` })); } else this.figure.replaceChildren(h('h2', { class: 'fig-title', text: this.fig.title }), this.fig.note ? h('p', { class: 'fig-note', text: this.fig.note }) : '', chart(this.fig, Math.min(W - 80, 1100), Math.min(H - (this.fig.note ? 210 : 170), 620)));
+    if (this.fig === 'pattern' && !this.view?.pattern?.pieces) return;
+    if (this.fig === 'pattern') { const cm = this.view.inputs?.some((i) => i.show_unit === 'cm'); this.figure.replaceChildren(h('p', { class: 'fig-note top', text: `${plural(this.view.pattern.pieces.length, 'piece')} to cut, all at the same scale.` }), pattern(this.view.pattern, W, H, cm)); return; }
+    const one = this.el.classList.contains('lead'), note = this.fig.note;
+    this.figure.replaceChildren(h('div', { class: 'fig-head' }, h('h2', { class: one ? 'fig-title quiet-title' : 'fig-title', text: this.fig.title }), note ? h('p', { class: 'fig-note', text: note }) : ''));
+    const top = this.figure.firstChild.offsetHeight; this.figure.append(chart(this.fig, Math.min(W - 2 * parseFloat(getComputedStyle(this.figure).paddingLeft), 1200), Math.max(200, Math.min(H - top - 44, 640))));
   }
 
-  /** a quick rebuild while a number is moving: shape only, no checks */
+  // ---- shapes that haven't been checked
+  /** a quick rebuild while a number is moving: shape only, over an outline of the one on screen before */
   async preview(p) {
-    if (!this.gl || this.tab !== 'part' || !this.view) return;
+    if (!this.gl || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
-    const ok = await this.v.showParts(parts, p.joints || base.joints, this.url);
-    if (ok && this.view === base) { this.shown = null; this.dims.set(p.dims || [], new Map((base.dims || []).map((d) => [d.id, d.value]))); this.dims.hide(false); const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 70)) this.frame(true); this.v.draw(); }
+    if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
+    this.sketching = true; const joints = p.joints || base.joints, ok = this.v.preview ? await this.v.preview(parts, { ghost: true, joints, url: this.url }) : await this.v.showParts(parts, joints, this.url);
+    if (!ok || this.view !== base || !this.sketching) return;
+    this.shown = null; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 20)) this.frame(true); this.v.draw();
   }
+  /** back to the solved part */
+  async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost?.(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
+
+  async toggleOld() {
+    const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;
+    if (on) await this.over_(prev, view); else { await this.v.showParts(view.parts, view.joints, this.url); this.v.clearGhost?.(); }
+    if (this.view !== view) return; this.setDims(view, prev); this.old.textContent = on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
+  }
+  async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview ? this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }) : this.v.showParts(fullPaths(b), b.joints, url); }
+
+  /** two versions, one over the other or next to each other at the same scale */
+  async compare(a, b, how) {
+    if (!this.gl) return; this.pause(); this.blank(); this.message(); this.cmp = b; this.mode = 'compare'; this.tab = null; this.shown = null; this.sketching = false; this.old.hidden = true; this.canvas.style.visibility = ''; this.tabs.replaceChildren();
+    this.v.clearGhost?.(); this.dims.set([]); this.dims.hide(true);
+    const names = this.cmpNames || ['before', 'now'];
+    if (how === 'over') { await this.over_(a, b); this.caption('', this.v.preview ? `Solid: ${names[1]}. Outline: ${names[0]}.` : ''); } else {
+      const A = fullPaths(a), B = fullPaths(b), box = (l) => l.reduce((o, p) => { for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) { const x = p.pose[4 * k] * p.bbox[i][0] + p.pose[4 * k + 1] * p.bbox[i][1] + p.pose[4 * k + 2] * p.bbox[i][2] + p.pose[4 * k + 3]; o[0][k] = Math.min(o[0][k], x); o[1][k] = Math.max(o[1][k], x); } return o; }, [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]]);
+      const v0 = viewFor(b.verb, { x: 1, y: 1, z: 1 }), rx = -Math.sin(v0.az), ry = Math.cos(v0.az), ax = Math.abs(rx) > Math.abs(ry) ? 0 : 1, sg = (ax ? ry : rx) > 0 ? 1 : -1, ba = box(A), bb = box(B), gap = 0.18 * Math.max(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k])); // apart along whichever way runs across the screen
+      const by = sg > 0 ? ba[1][ax] - bb[0][ax] + gap : ba[0][ax] - bb[1][ax] - gap, move = (p, d) => { const q = [...p.pose]; q[4 * ax + 3] += d; return q; };
+      await this.v.showParts([...A.map((p) => ({ ...p, id: `a-${p.id}` })), ...B.map((p) => ({ ...p, id: `b-${p.id}`, pose: move(p, by) }))], [], (x) => x);
+      const far = (q, d) => [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [0, 1, 2].map((k) => q[(n >> k) & 1][k] + (k === ax ? d : 0)));
+      this.labels = [[far(ba, 0), names[0]], [far(bb, by), names[1]]].map(([pts, text]) => { const el = h('div', { class: 'tag name', text }); this.tags.append(el); return { pts, at: pts[0], el, kind: 'name' }; });
+    }
+    if (this.cmp === b) { this.frame(false); this.v.draw(); }
+  }
+
   /** the shape a new request will have, drawn while its checks are still running */
   async early(p, base, still) {
     if (!this.gl) return;
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
-    this.canvas.style.visibility = ''; this.mode = 'early'; this.shown = null; this.dims.set([]); this.dims.hide(true);
-    this.mode = 'part'; const v = this.view; this.view = { verb: base.verb }; this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
-    this.ctl.replaceChildren(h('p', { class: 'cap', text: 'A first shape, built on the last one like it. The final sizes are still being worked out.' }));
+    this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
+    this.dims.set(this.local(this.view, p.dims, false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
+    this.caption('', 'A first shape. Only the sizes you asked for are settled.');
   }
   /** the frame the search is trying, drawn from the sizes it reports */
-  trial(sizes, label) {
+  trial(sizes) {
     if (!this.gl) return;
     this.canvas.style.visibility = ''; this.mode = 'trial'; this.dims.hide(true);
-    if (this.v.showFrame(sizes)) { this.v.pad = { l: 80, r: 80, t: 40, b: 90 }; this.v.resize(); this.v.fit([], viewFor('clamp', this.v.ext), false); }
-    this.ctl.replaceChildren(h('p', { class: 'cap', text: label }));
+    if (this.v.showFrame(sizes)) { this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor('clamp', this.v.ext), false); }
   }
-  light(keys) { this.lit = keys; if (this.gl) { this.dims.light(keys); } }
-}
-
-/** the simulation set beside the record's own hand calculation */
-function beside(sim) {
-  const c = sim.compare; if (!c || c.simulated == null || c.formula == null) return null;
-  return h('p', { title: c.label || null, text: `The formula used in the checks gives ${num(c.formula)} ${c.unit}. This simulation gives ${num(c.simulated)}.` });
+  light(keys) { this.lit = keys; if (this.gl) this.dims.light(keys); }
 }
 
 /** sizes of each part on its own, for parts shown side by side */

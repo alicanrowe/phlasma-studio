@@ -1,15 +1,16 @@
 // The sentence is the control: every quantity in it can be typed over, dragged or stepped with the arrow keys.
+// Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { h, say } from './dom.js';
-import { exact, num } from './format.js';
+import { exact, num, scaleOf, shown, shownUnit, typed, withUnit } from './format.js';
 import { compose, choiceLabel, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 let uid = 0;
 
 export class Sentence {
-  /** onDraft(key, value) while a number is moving, onCommit({key: value}) when it settles */
-  constructor({ onDraft, onCommit, onRelease, small = false, auto = true }) {
-    Object.assign(this, { onDraft, onCommit, onRelease, auto, small, boxes: new Map(), drafts: {} });
+  /** onDraft(key, value) while a number is moving, onCommit() when the person asks for it to be solved */
+  constructor({ onDraft, onCommit, onRelease, onHeld, small = false, auto = true }) {
+    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, auto, small, boxes: new Map(), drafts: {} });
     this.main = h(small ? 'p' : 'h1', { class: 'say-main' });
     this.tail = h('p', { class: 'say-tail' });
     this.note = h('p', { class: 'say-note' });
@@ -19,17 +20,17 @@ export class Sentence {
     addEventListener('resize', () => this.peekAt && this.position());
   }
 
-  /** model: {verb, title, inputs, held: [{key, label, value, unit}], was: {key: value}, lit: Set} */
+  /** model: {verb, title, inputs, held: [{key, label, value, unit, draft?}], was: {key: value}, lit: Set, blame, busy} */
   render(model) {
     const sig = JSON.stringify([model.verb, model.inputs.map((i) => i.key), (model.held || []).map((x) => x.key)]);
     this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, i]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
-    const assumed = model.inputs.filter((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts));
-    const held = model.held || [], one = assumed.length === 1;
+    const assumed = model.inputs.some((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts)), held = model.held || [];
+    const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
-      ...(assumed.length ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), `${one ? 'The dashed value wasn’t' : 'Dashed values weren’t'} in the request, so ${one ? 'it’s' : 'they’re'} assumed. Any value can be changed.`)] : []),
-      ...held.map((x) => h('span', { class: 'held' }, `You’re holding the ${x.label.toLowerCase()} at ${num(x.value)} ${x.unit}. `, h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'Let it go' }))));
+      ...(held.length ? [h('span', { class: 'held' }, 'You’re holding ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the held ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'let go' }), ')']), '.')] : []),
+      ...(assumed ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), 'assumed, not asked for')] : []));
   }
 
   build() {
@@ -50,7 +51,7 @@ export class Sentence {
     const b = { old: h('s', { class: 'was' }) };
     if (i.type === 'choice') {
       b.input = h('select', { id: `q${++uid}`, name: i.key }, (i.choices || []).map((o) => h('option', { value: o.value, text: choiceLabel(i, o.value) })));
-      b.input.addEventListener('change', () => { this.draft(i.key, b.input.value); this.commit(); });
+      b.input.addEventListener('change', () => this.draft(i.key, b.input.value));
     } else {
       b.input = h('input', { id: `q${++uid}`, name: i.key, type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', role: 'spinbutton', enterkeyhint: 'done', 'aria-invalid': 'false' });
       this.wire(i.key, b);
@@ -70,39 +71,37 @@ export class Sentence {
   paint(k, b) {
     const i = this.by.get(k), was = this.model.was?.[k], d = this.drafts[k];
     const v = d ?? i.value, editing = document.activeElement === b.input && b.typing;
-    const text = i.type === 'choice' ? choiceLabel(i, v) : exact(v), none = offWord(i, v);
+    const text = i.type === 'choice' ? choiceLabel(i, v) : exact(shown(i, v)), none = offWord(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
-    if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', i.min); b.input.setAttribute('aria-valuemax', i.max); }
+    if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
     b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
-    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : exact(was)) : '';
+    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : exact(shown(i, was))) : '';
   }
 
   wire(k, b) {
     const el = b.input, i = () => this.by.get(k);
-    let drag = null, idle;
+    let drag = null;
     const step = (n) => {
       const d = i(), v = this.drafts[k] ?? d.value ?? d.default, st = d.step || 1;
       b.typing = false; this.open(k); this.draft(k, Math.min(d.max, Math.max(d.min, snap(v + n * st, st))));
-      clearTimeout(idle); if (this.auto) idle = setTimeout(() => { if (document.activeElement === el) this.commit(); }, 1100);
     };
     el.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); step((e.key.endsWith('Up') ? 1 : -1) * (e.shiftKey || e.key.startsWith('Page') ? 10 : 1)); }
-      else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(idle); if (this.read(k, b)) { this.commit(); this.close(); el.select(); } }
-      else if (e.key === 'Escape') { clearTimeout(idle); b.typing = false; this.bad(k, b, ''); delete this.drafts[k]; this.paint(k, b); this.onDraft?.(k, i().value); this.close(); el.blur(); }
-      else clearTimeout(idle);
+      else if (e.key === 'Enter') { e.preventDefault(); if (this.read(k, b)) this.commit(); }
+      else if (e.key === 'Escape') { e.stopPropagation(); this.drop(k); this.close(); el.blur(); }
     });
-    el.addEventListener('input', () => { clearTimeout(idle); this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; this.bad(k, b, ''); });
-    el.addEventListener('blur', () => { clearTimeout(idle); if (b.typing && !this.read(k, b, true)) return; if (this.auto) setTimeout(() => { if (!this.help.contains(document.activeElement)) this.commit(); }, 0); });
+    el.addEventListener('input', () => { this.open(k); b.typing = true; b.fit.dataset.v = el.value || '0'; const v = typed(el.value) * scaleOf(i()); this.bad(k, b, isFinite(v) && v > i().max ? this.range(i()) : ''); if (isFinite(v) && v >= i().min && v <= i().max) this.draft(k, v); });
+    el.addEventListener('blur', () => { if (b.typing) this.read(k, b, true); });
     // drag the number sideways to change it; a plain click types over it
     b.input.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.pointerType !== 'touch') drag = { x: e.clientX, v: this.drafts[k] ?? i().value ?? i().default, on: false }; });
     addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x, d = i();
-      if (!drag.on) { if (Math.abs(dx) < 5) return; drag.on = true; clearTimeout(idle); document.documentElement.classList.add('dragging'); b.typing = false; }
+      if (!drag.on) { if (Math.abs(dx) < 5) return; drag.on = true; document.documentElement.classList.add('dragging'); b.typing = false; }
       e.preventDefault(); getSelection()?.removeAllRanges();
       const st = d.step || 1, span = (d.max - d.min) / 900, per = e.shiftKey ? st / 6 : Math.max(st / 4, span * 0.5);
       this.draft(k, Math.min(d.max, Math.max(d.min, snap(drag.v + dx * per, st))));
@@ -110,34 +109,36 @@ export class Sentence {
     addEventListener('pointerup', () => {
       if (!drag) return;
       const was = drag; drag = null; document.documentElement.classList.remove('dragging');
-      if (was.on) { this.dragged = performance.now(); if (this.auto) { this.commit(); this.close(); el.blur(); } } else if (document.activeElement === el) el.select();
+      if (was.on) this.dragged = performance.now(); else if (document.activeElement === el) el.select();
     });
   }
 
+  range(d) { return `It has to be between ${num(shown(d, d.min))} and ${withUnit(shown(d, d.max), shownUnit(d))}.`; }
+  /** false when what was typed can't be used; leaving the field then puts the old number back */
   read(k, b, leaving) {
     if (!b.typing) return true;
-    const d = this.by.get(k), t = b.input.value.trim().replace(',', '.'), v = Number(t);
-    if (!t || !isFinite(v)) { this.bad(k, b, `Type a number${unitText(d) ? ` of ${unitText(d)}` : ''}, like ${num(d.default)}.`); if (leaving) { b.typing = false; delete this.drafts[k]; this.bad(k, b, ''); this.paint(k, b); return false; } return false; }
-    if (v < 0 || (v === 0 && d.min > 0)) { this.bad(k, b, 'This has to be more than zero.'); if (leaving) { b.typing = false; this.bad(k, b, ''); this.paint(k, b); } return false; }
-    b.typing = false; this.draft(k, v); return true;
+    const d = this.by.get(k), v = typed(b.input.value) * scaleOf(d), msg = !isFinite(v) ? `Type a number${unitText(d) ? ` of ${unitText(d)}` : ''}, like ${num(shown(d, d.default))}.` : v < d.min || v > d.max ? this.range(d) : '';
+    if (msg && !leaving) { this.bad(k, b, msg); return false; }
+    b.typing = false; this.bad(k, b, '');
+    if (msg) { this.drop(k); return false; }
+    this.draft(k, v); return true;
   }
   bad(k, b, msg) {
     b.input.setAttribute('aria-invalid', msg ? 'true' : 'false'); b.el.classList.toggle('bad', !!msg);
     if (this.peekAt === k && this.err) { this.err.textContent = msg; if (msg) say(msg); }
   }
   draft(k, v) {
-    const d = this.by.get(k);
+    const d = this.by.get(k); if (!d) return;
     if (v === d.value && !(k in this.drafts)) return;
     if (v === d.value) delete this.drafts[k]; else this.drafts[k] = v;
-    this.paint(k, this.boxes.get(k)); this.syncPeek(); this.onDraft?.(k, v);
+    const b = this.boxes.get(k); if (b) this.paint(k, b); this.syncPeek(); this.onDraft?.(k, v);
   }
-  commit() {
-    const ch = { ...this.drafts };
-    if (!Object.keys(ch).length) return;
-    const key = JSON.stringify(ch); if (this.auto && this.sent === key) return; // already on its way
-    this.sent = key; this.onCommit(ch);
-  }
-  settle() { this.drafts = {}; this.sent = ''; }
+  /** put one number back */
+  drop(k) { const b = this.boxes.get(k), had = k in this.drafts; if (b) { b.typing = false; this.bad(k, b, ''); } delete this.drafts[k]; if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
+  /** put them all back */
+  discard() { const had = Object.keys(this.drafts); this.drafts = {}; for (const [k, b] of this.boxes) { b.typing = false; this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
+  commit() { this.close(); if (this.auto && this.el.contains(document.activeElement)) document.activeElement.blur(); this.onCommit?.(); }
+  settle() { this.drafts = {}; for (const b of this.boxes.values()) b.typing = false; this.close(); }
 
   focus(k) { const b = this.boxes.get(k); if (b) { b.input.focus({ preventScroll: false }); b.input.select?.(); } }
 
@@ -151,22 +152,22 @@ export class Sentence {
     const kids = [h('p', { class: 'peek-name', text: i.label }), h('p', { class: 'peek-why', text: why })];
     this.slide = null;
     if (i.type !== 'choice') {
-      this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: i.step, 'aria-label': `${i.label} slider` });
+      this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, 'aria-label': `${i.label} slider` });
       this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), i.step || 1)); });
-      this.slide.addEventListener('change', () => { if (this.auto) { this.commit(); this.close(); } });
-      kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: `${num(i.min)}` }), h('span', { text: `${num(i.max)} ${unitText(i)}` })), h('p', { class: 'peek-how', text: 'Type a number, drag it sideways, or press the up and down arrows.' }));
+      kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), shownUnit(i)) })));
     }
-    kids.push(this.err);
+    kids.push(this.err); this.solve = null;
+    if (this.auto) { this.solve = h('button', { type: 'button', class: 'solid', onpointerdown: (e) => e.preventDefault(), onclick: () => { if (this.read(k, b)) this.commit(); }, text: 'Solve' }); kids.push(h('div', { class: 'peek-go' }, this.solve, h('span', { text: 'or press Enter. Esc puts it back.' }))); }
     this.help.replaceChildren(...kids);
     b.el.parentElement.after(this.help); this.help.showPopover?.(); this.syncPeek(); this.position();
   }
-  syncPeek() { if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
+  syncPeek() { if (this.solve) this.solve.disabled = !Object.keys(this.drafts).length && !this.model.staged; if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
   position() {
     const r = this.boxes.get(this.peekAt)?.el.getBoundingClientRect();
     if (!r) return;
-    const w = this.help.offsetWidth, x = Math.max(12, Math.min(innerWidth - w - 12, r.left - 2));
-    const below = r.bottom + 12 + this.help.offsetHeight < innerHeight;
-    Object.assign(this.help.style, { left: `${x}px`, top: `${below ? r.bottom + 12 : Math.max(8, r.top - this.help.offsetHeight - 10)}px` });
+    const w = this.help.offsetWidth, edge = this.auto && innerWidth > 900 ? this.el.getBoundingClientRect().right - w - 28 : r.left - 2, x = Math.max(12, Math.min(innerWidth - w - 12, edge)); // on the work page it keeps to the edge, clear of the part
+    const foot = this.auto ? Math.max(r.bottom, this.el.getBoundingClientRect().bottom - 4) : r.bottom, below = foot + 12 + this.help.offsetHeight < innerHeight; // under the whole sentence, never over it
+    Object.assign(this.help.style, { left: `${x}px`, top: `${below ? foot + 12 : Math.max(8, r.top - this.help.offsetHeight - 10)}px` });
   }
   maybeClose() { setTimeout(() => { const a = document.activeElement; if (!this.help.contains(a) && a !== this.boxes.get(this.peekAt)?.input) this.close(); }, 0); }
   close() { if (!this.peekAt) return; this.peekAt = null; this.help.hidePopover?.(); this.help.remove(); }

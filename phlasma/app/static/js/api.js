@@ -17,6 +17,7 @@ async function ask(path, body) {
 
 const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 export const api = {
+  app: () => ask('/api/app'),
   catalog: () => ask('/api/catalog'),
   parse: (text) => ask('/api/parse', { text }),
   runs: () => ask('/api/runs'),

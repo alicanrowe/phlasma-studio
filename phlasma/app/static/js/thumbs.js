@@ -1,0 +1,33 @@
+// Small photographs of finished parts for the wall, taken once on this computer and kept in the browser's cache.
+import { api } from './api.js';
+import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
+
+const W = 480, H = 360, STORE = 'phlasma-pictures-2', mem = new Map(), want = new Map(), line = [];
+let cam, box, busy = false, rest, off = false;
+const key = (id) => `/picture/${id}`;
+
+async function kept(id) { try { const r = await (await caches.open(STORE)).match(key(id)); return r ? URL.createObjectURL(await r.blob()) : null; } catch { return null; } }
+async function keep(id, blob) { try { await (await caches.open(STORE)).put(key(id), new Response(blob)); } catch { /* only kept until the page closes */ } }
+
+async function take(id) {
+  const v = await api.view(id); if (!v.parts?.length) return null;
+  if (!cam) { box = document.createElement('div'); box.className = 'darkroom'; const c = document.createElement('canvas'); box.append(c); document.body.append(box); cam = new Viewer(c); }
+  const ok = await cam.showParts(v.parts, v.joints, (p) => api.file(id, p)); if (!ok) return null;
+  for (let k = 0; k < 20 && !cam.w; k++) { cam.resize(); await new Promise((r) => setTimeout(r, 20)); }
+  if (v.parts.some((p) => p.material?.normal_map)) await new Promise((r) => setTimeout(r, 350)); // the leather's grain loads by itself
+  cam.pad = { l: 34, r: 34, t: 26, b: 30 }; cam.fit([], viewFor(v.verb, cam.ext), false); cam.paint();
+  return new Promise((r) => cam.canvas.toBlob(r, 'image/webp', 0.86)); // straight after paint, while the drawing is still there
+}
+
+async function pump() {
+  if (busy || !line.length) return; busy = true; clearTimeout(rest);
+  const id = line.shift();
+  try { let u = await kept(id); if (!u) { await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 900 }) : setTimeout(r, 60))); const b = await take(id); if (b) { keep(id, b); u = URL.createObjectURL(b); } } mem.set(id, u); want.get(id)?.forEach((f) => f(u)); } catch { if (!cam) off = true; want.get(id)?.forEach((f) => f(null)); }
+  want.delete(id); busy = false;
+  if (line.length) pump(); else rest = setTimeout(() => { if (cam) { cam.clear(); cam.r.dispose(); cam.r.forceContextLoss?.(); box.remove(); cam = null; } }, 5000);
+}
+/** calls back with a picture's address, or null when there is none to take */
+export function picture(id, done) {
+  if (mem.has(id)) return done(mem.get(id)); if (off || !webglWorks()) return done(null);
+  if (want.has(id)) { want.get(id).push(done); return; } want.set(id, [done]); line.push(id); pump();
+}

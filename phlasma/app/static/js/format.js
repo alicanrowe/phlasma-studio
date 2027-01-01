@@ -1,20 +1,34 @@
 // Numbers, units and times as a person would write them.
-const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times', 'x margin': 'times', C: '°C', kg: 'kg', ': 1': 'to 1', pass: '' };
+const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times', 'x margin': 'times', deg: '°', C: '°C', kg: 'kg', ': 1': 'to 1', pass: '' };
+
+/** commas from a thousand up, in the sentence, on the part and in the proof alike */
+const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
+export const THIN = '\u2060\u2009\u2060';
+/** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
+export const regroup = (t) => String(t ?? '').replace(/\b(\d{4,})(?=(?: to [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
 
 export function num(v) {
   if (v == null || v === '') return '';
   if (typeof v !== 'number') return String(v);
   const a = Math.abs(v);
-  if (a >= 10000) return Math.round(v).toLocaleString('en-US');
-  if (a >= 100) return String(Math.round(v));
+  if (a >= 1000) return group(Math.round(v));
+  if (a >= 100) return String(Number(v.toFixed(1)));
   if (a === 0) return '0';
   return String(Number(v.toPrecision(3)));
 }
 
 /** exactly what was entered, without rounding away what the person typed */
-export const exact = (v) => (typeof v === 'number' ? String(Number(v.toPrecision(10))) : String(v ?? ''));
+export const exact = (v) => (typeof v === 'number' ? group(Number(v.toPrecision(10))) : String(v ?? ''));
+/** what a person typed, as a number: "2,000" is two thousand, "2,5" is two and a half */
+export const typed = (t) => { const x = String(t).trim().replace(/\s+/g, ''); return x === '' ? NaN : Number(/^-?\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, '') : x.replace(',', '.')); };
 export const unit = (u) => UNIT[u] ?? u ?? '';
-export const withUnit = (v, u) => [num(v), unit(u)].filter(Boolean).join(' ');
+const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
+export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
+
+/** lengths a person gave in centimetres are shown in centimetres; the job keeps millimetres */
+export const scaleOf = (i) => (i?.show_unit === 'cm' && i.unit === 'mm' ? 10 : 1);
+export const shownUnit = (i) => (scaleOf(i) === 10 ? 'cm' : i?.unit);
+export const shown = (i, v) => (typeof v === 'number' ? Number((v / scaleOf(i)).toPrecision(10)) : v);
 
 export function seconds(t) {
   const n = Math.round(t);
