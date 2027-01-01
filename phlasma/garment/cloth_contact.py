@@ -11,7 +11,9 @@ Pairs are found by a box search in the cloth's own triangle tree. They are found
 for a pair that is not on the list to touch, so none is missed between searches. Not covered: a piece through itself, and two
 edges that cross with no vertex near (the run's pieces_crossing check still counts those). Pairs of pieces with a stated
 order get the gap `near`, smaller than that rule's own; covered pairs (a collar swinging down) change sides on purpose and are left out.
-The first row of vertices beside a seam is left out as well: it folds with the seam.
+The first row of vertices beside a seam is left out while the seam closes, when the side it is on says nothing. Once the garment is sewn
+(closed()) it is taken in, `near` from the other sheet, on the side it has then; left out for good, it let an under-sleeve through at the underarm, and 0 of 3 fine GPU runs passed pieces_crossing
+(10 to 12 crossing edges; a single CPU run had passed). With the row taken in, no fine run has been judged yet.
 
 Runs on a GPU do not repeat exactly. A fine coat run six times there with the first version of this contact and the same settings (1 Jan
 2027): four runs agreed to 0.02 mm on average (at most 3 mm), one differed from them by 1.7 mm on average (99th percentile 10 mm, at most
@@ -108,7 +110,7 @@ class ClothContact:
         S = np.eye(P, dtype=np.int32)
         for a, b in skip:
             S[a, b] = S[b, a] = 1
-        self.gaps = np.full((P, P), self.gap, np.float32)
+        self.gaps, self.near_gap = np.full((P, P), self.gap, np.float32), float(near)
         for a, b in held:
             self.gaps[a, b] = self.gaps[b, a] = near
         d = cl.dev
@@ -126,7 +128,14 @@ class ClothContact:
         self.room = 0
         self.keys, self.sgn = np.zeros(0, np.int64), np.zeros(0)  # sorted vertex * P + piece, and the side each was first seen on
         self.at = self.last = None
+        self.sewn = False  # closed() sets it
+        self.final = 0  # passes after the step's last body contact
         self.always = False  # True: also in the steps that run without cloth-cloth spacing (self_r = 0, the first third of sewing)
+
+    def closed(self):
+        """The seams are shut: from the next step on the first row beside them is in contact too."""
+        if not self.sewn:
+            self.sewn, self.at = True, None
 
     def begin(self):
         """Once per time step, before the iterations. Two bodies that close on each other each move at most m, so a pair farther apart
@@ -155,8 +164,9 @@ class ClothContact:
         v, f = self.pv.numpy()[:self.n], self.pt.numpy()[:self.n]
         o = np.lexsort((f, v))  # the order of a parallel search is arbitrary
         v, t = v[o], self.T[f[o]]
-        k = np.isin(v[:, None].astype(np.int64) * self.cl.n + self.root[t], self.beside).any(1)
-        v, t = v[~k], t[~k]
+        row = np.isin(v[:, None].astype(np.int64) * self.cl.n + self.root[t], self.beside).any(1)
+        if not self.sewn:
+            v, t, row = v[~row], t[~row], row[~row]
         self.n = len(v)
         A = X[t[:, 0]]
         N = np.cross(X[t[:, 1]] - A, X[t[:, 2]] - A)
@@ -170,13 +180,14 @@ class ClothContact:
             k = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
             new = self.keys[k] != keys
             now = np.where(new, now, self.sgn[k])  # ... unless it is already known
-        now = self.vote(keys, now, new)
+        now = self.vote(keys, now, new & ~np.isin(keys, key[row]))  # beside a seam the neighbours may well be on the other side
         self.keys, self.sgn = keys, now
         s = now[np.searchsorted(keys, key)]
         if self.n:
             self.v, self.t = wp.array(v, dtype=int, device=d), wp.array(t, dtype=wp.vec3i, device=d)
             self.s = wp.array(s.astype(np.float32), dtype=float, device=d)
-            self.g = wp.array(self.gaps[self.pid[v], self.pid[t[:, 0]]], dtype=float, device=d)
+            g = self.gaps[self.pid[v], self.pid[t[:, 0]]]
+            self.g = wp.array(np.where(row, np.minimum(g, self.near_gap), g), dtype=float, device=d)
 
     def vote(self, keys, side, new):
         """A vertex seen for the first time takes the side most of its mesh neighbours are on, so one that is already poking through (pieces

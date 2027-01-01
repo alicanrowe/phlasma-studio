@@ -1,0 +1,6 @@
+{"material": "vegetable-tanned leather", "thickness_mm": 1.9, "gap_mm": 4.0, "lead_in_mm": 1.5,
+ "sheet": {"w_mm": 450, "h_mm": 120, "grain": null, "margin_mm": 6.0},
+ "parts": [{"name": "strap", "outline": {"path": [[0, 0], [390, 0, 1], [390, 25], [0, 25, 1]]},
+   "holes": [{"circle": [0, 12.5, 2.5]}, {"slot": [20, 12.5, 40, 12.5, 4]}, {"circle": [300, 12.5, 2.5]}, {"circle": [325, 12.5, 2.5]}, {"circle": [350, 12.5, 2.5]}, {"circle": [375, 12.5, 2.5]}],
+   "score": [[[55, 3], [285, 3]], [[55, 22], [285, 22]]]},
+  {"name": "keeper", "outline": {"rrect": [0, 0, 70, 14, 3]}, "holes": [{"circle": [7, 7, 1.5]}, {"circle": [63, 7, 1.5]}]}]}

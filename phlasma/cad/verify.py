@@ -28,7 +28,7 @@ import sys
 import tempfile
 import time
 
-from ..core.jobs import BadJob
+from ..core.jobs import BadJob, not_checked
 
 
 def _dump(path, obj):
@@ -46,7 +46,7 @@ KEYS = {
     "drives": _T("name joint profile loads self_weight parts lumped at n nodes motor rotor_inertia_gcm2 transmission bearings margin maintenance"),
     "tolerance": _T("name links limit min_gap max_gap at tol n points limits"),
     "electrical": _T("job"),
-    "section": _T("name part axis at load_n arm_mm bend_about axial material required_n"),
+    "section": _T("name part axis at load_n arm_mm bend_about axial material required_n column_k"),
     "halfplane": _T("name part planes plane_axes"),
     "bearing": _T("name kind C_n C0_n Fr_n Fa_n X Y X0 Y0 rpm required_h reliability_pct"),
     "bolted": _T("name d_mm pitch_mm grade_sp_mpa grade_sy_mpa E_bolt_gpa E_plate_gpa grip_mm washer_d_mm torque_nm K tightening_scatter axial_n shear_n mu_slip interfaces embedding_um required"),
@@ -662,7 +662,7 @@ def verify(job, out, log, **opts):
         _dump(os.path.join(work, "section.json"), sres)
         files.append("section.json")
         for r, sp in zip(sres, stages["section"]):
-            _row(rows, f"Section '{r['name']}': stress {r['stress_mpa']:.1f} MPa, safety factor {r['safety_factor']:.3g} on yield (at least {r['required']})", f"Is the {r['name']} strong enough under its load?", r["pass"],
+            _row(rows, f"Section '{r['name']}': stress {r['stress_mpa']:.1f} MPa, safety factor {r['safety_factor']:.3g} on {'yield and buckling' if 'Euler' in r['what'] else 'yield'} (at least {r['required']})", f"Is the {r['name']} strong enough under its load?", r["pass"],
                  "work/section.json (this run)", r["what"] + f"; material data: {r['material_source']}", "the load and its line of action are the manifest's; stress is nominal (no stress concentration at the corner)" + _assumed("section", sp),
                  value=float(r["safety_factor"]), limit=float(r["required"]), op=">=", unit="x safety factor")
         clk("section", t0)
@@ -821,6 +821,10 @@ def verify(job, out, log, **opts):
         r = fn(j, sub, log)
         if not r.get("checks"):
             raise BadJob(f"verify: run '{label}': {spec['module']} {spec['verb']} returned no checks, so it proves nothing here")
+        if (spec["module"], spec["verb"]) == ("cad", "solid_fea") and "factor_of_safety" not in r["checks"]:       # equilibrium says that the solver worked, not that the part holds
+            raise BadJob(f"verify: run '{label}': solid_fea was asked for no safety factor, so nothing here says whether the part holds: give min_factor_of_safety and a material with a yield")
+        for x in not_checked(r):                          # run_verb would print these in run.json; the record has to carry them too
+            not_covered.append(f"Not checked by '{label}' ({x['check']}): {x['why']}")
         _dump(os.path.join(work, name + ".checks.json"), r.get("checks", {}))
         files.append(name + ".checks.json")
         openby = _open(spec, r["checks"], label, not_covered)

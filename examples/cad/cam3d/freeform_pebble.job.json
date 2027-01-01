@@ -1,0 +1,6 @@
+{"demo": "pebble", "controller": "fluidnc", "stock": {"margin_mm": 0.0, "top_mm": 1.0},
+ "tools": [{"id": 1, "d": 6.0, "flutes": 3, "kind": "flat", "vc_m_min": 200.0, "fz_mm": 0.04, "max_rpm": 18000, "flute_len": 20.0, "holder": [[30.0, 60.0, 40.0]]},
+           {"id": 2, "d": 6.0, "flutes": 2, "kind": "ball", "vc_m_min": 200.0, "fz_mm": 0.04, "max_rpm": 18000, "flute_len": 20.0, "holder": [[30.0, 60.0, 40.0]]}],
+ "ops": [{"op": "rough", "tool": 1, "stepdown": 3.0, "stepup": 1.0, "leave": 0.3}, {"op": "finish", "tool": 2, "scallop": 0.005, "tol": 0.005}],
+ "sim": {"px_mm": 0.1, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05},
+ "assumed_inputs": "surface speeds, chip loads and holder sizes are assumed, not recommendations; nothing holds the part in this model"}

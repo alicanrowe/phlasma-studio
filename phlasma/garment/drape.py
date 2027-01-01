@@ -589,6 +589,7 @@ def drape(job, out, log, **opts):
         held = ordered - skipped  # kept a little closer than their own rule keeps them
         cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
         # Flat pieces wrapped round the body may have to pass each other while the seams pull in; pieces that start from their 3D shape are already in order
+        cl.contact.final = int(o.get("contact_final", 0))
         cl.contact.always = all(M["piece"].spec.get("start") for M in G["meshes"])
         log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
@@ -726,6 +727,8 @@ def drape(job, out, log, **opts):
         raise ValueError(f"bend_release is pose or settle, not {release!r}")
     if release == "pose" or (release and ph0 == 2):
         cl.keep_cross = False
+    if getattr(cl, "contact", None) is not None:
+        cl.contact.closed()
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
         if arms_up or not warm:

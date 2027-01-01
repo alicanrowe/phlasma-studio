@@ -24,7 +24,7 @@ export class Proof {
   render(view, prev, sel, { tell, held = [], sizes = [] } = {}) {
     const fresh = this.id !== view.id; this.id = view.id; this.sel = sel; this.view = view; this.tell = tell; this.held = held; this.sizes = sizes;
     const before = new Map((prev?.verb === view.verb ? prev.checks || [] : []).map((c) => [c.name, c])), kids = [];
-    const rows = ranked(view), pass = (x) => x.c.status === 'pass', near = rows.filter((x) => !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10))), rest = rows.filter((x) => !near.includes(x));
+    const rows = ranked(view), pass = (x) => x.c.status === 'pass', measured = rows.filter((x) => !x.c.rule && !x.c.yes_no && !match(x.c)).length, own = (x) => x.c.rule && pass(x) && measured > 3, near = rows.filter((x) => !own(x) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10))), rest = rows.filter((x) => !near.includes(x));
     // a long list shows the ones closest to their limit, and says how near the others come
     const bars = near.length > MOST + 1 ? near.filter((x, n) => n < MOST || !pass(x)) : near, far = near.filter((x) => !bars.includes(x));
     const bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c)), ok = rest.filter((x) => pass(x) && !match(x.c));
@@ -33,17 +33,17 @@ export class Proof {
     if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name)))));
     const kept = far.length + ok.length;
     if (kept) {
-      const some = bars.length + asked.length + bad.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) ? ' with plenty to spare' : '';
+      const some = bars.length + asked.length + bad.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
       const d = h('details', { class: 'more', open: this.more || [...far, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
-        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'more ' : ''}${kept === 1 ? 'passes' : 'pass'}${far.length && ok.length ? '' : spare}` })), far.length ? h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null))));
+        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'more ' : ''}${kept === 1 ? 'passes' : 'pass'}${far.length && ok.length ? '' : spare}` })), far.length ? h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);
     if (fresh && !calm.matches) { this.el.classList.remove('in'); requestAnimationFrame(() => requestAnimationFrame(() => this.el.classList.add('in'))); } else this.el.classList.add('in');
   }
 
-  row({ c, r, w }, old) {
-    const open = this.sel === c.id, fail = c.status === 'fail', bar = !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
+  row({ c, r, w }, old, plain = false) {
+    const open = this.sel === c.id, fail = c.status === 'fail', bar = !plain && !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
     const was = old && figure(old) !== fig ? figure(old) : '';
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
