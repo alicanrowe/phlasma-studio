@@ -181,7 +181,7 @@ def _u(p, spec):
             if gap:
                 x = S(cc, s * gap[0] / 2, K(s, te))
                 if at:
-                    p.keep_clear(f"the stated gap of {gap[0]:g} mm: {G[0].id} sits elsewhere", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": f"abs({S(x, -at.pop())}) + -0.001"})
+                    p.never(f"the stated gap of {gap[0]:g} mm: {G[0].id} sits elsewhere", f"abs({S(x, -at.pop())}) + -0.001")
                 for f in G:
                     f.set(c, x, "the outside of its wall, set by the gap and the wall's thickness")
             elif not at:
@@ -234,7 +234,7 @@ def _u(p, spec):
         need = a[c], b[c]
         a[c], b[c] = ears[0][1][0], ears[1][1][1]
         for e, x in enumerate((a[c], b[c])):
-            p.keep_clear("the bend: the base faces reach past the walls", p._spill(c, e, x, S(need[e], ec if e == 0 else N(ec))))
+            p.never("the bend: the base faces reach past the walls", p._spill(c, e, x, S(need[e], ec if e == 0 else N(ec))))
         p.free.pop(ec, None)
         p.params[ec] = 0.0
         for q in p.adds:
@@ -261,7 +261,9 @@ def _u(p, spec):
             for q in f.pts if f.head else ():
                 y = S(f.coord(c), q[f.uv.index(c)])
                 room.append(S(iv[0], N(y), -f.head / 2) if p.now(y) < p.now(iv[0]) else S(y, N(iv[1]), -f.head / 2))
-    rr = r if fix or r not in p.free or not room else p.let("r_in", MAX(0, MIN(r, *room)))
+    rr = r if fix or sheet or not room else p.let("r_in", MAX(0, MIN(r, *room)))
+    if fix and room:
+        p.never("a screw head: the stated fillet needs more room", S(r, N(MIN(*room))))
     for n, (id, iv, *_) in enumerate(ears):
         if sheet:
             c0, c1 = list(a), list(b)
@@ -377,7 +379,7 @@ def _z(p, spec, gussets):
         if room >= p.tmin + 1.0:
             x = p.var(f"web_at_{n + 1}", 0.0, 1.0)
             start = S(near, K(q, f"{x} * max(0, {S(room, N(tw))})"))
-            p.keep_clear("the screws on either side of it: the plates are too close for this wall", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(tw, -room, -1e-3)})
+            p.never("the screws on either side of it: the plates are too close for this wall", S(tw, -room, -1e-3))
         elif hat:
             raise No("there is no room for a wall between the raised face and its feet")
         else:          # one above the other: the wall goes past both, a C
@@ -412,7 +414,9 @@ def _z(p, spec, gussets):
             for q in f.pts if f.head else ():
                 y = S(f.coord(m), q[f.uv.index(m)])
                 room += [S(lo, N(y), -f.head / 2) if p.now(y) < p.now(lo) else S(y, N(hi_), -f.head / 2) for _, lo, hi_, *_x in webs]
-    if not fix and r in p.free:
+    if fix and not sheet:
+        p.never("a screw head or the other plate: the stated fillet needs more room", S(r, N(MIN(*room))))
+    elif not sheet:
         rr = p.let("r_in", MAX(0, MIN(r, *room)))
     for x in webs if sheet else ():
         for plate, iv, L, out in ((f"foot_{x[0]}", A_, A, pa), ("top", B_, B, pb)):

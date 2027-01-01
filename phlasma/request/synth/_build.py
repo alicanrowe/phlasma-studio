@@ -143,7 +143,8 @@ class Part:
     def __init__(self, spec, family):
         self.spec, self.family = spec, family
         self.params, self.free, self.walls, self.assumed, self.ifs = {}, {}, [], [], {}
-        self.adds, self.cuts, self.blends, self.space, self.ghosts = [], [], [], [], []
+        self.adds, self.cuts, self.blends, self.space, self.ghosts, self.limits = [], [], [], [], [], []
+        self.round = None
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
@@ -226,6 +227,10 @@ class Part:
         """space no material may enter; `but` names the solids it does not apply to"""
         self.space.append({"name": name, "prism": prism, "but": set(but)})
 
+    def never(self, name, expr):
+        """the sizes may not make expr positive (beyond 0.001 mm); `name` says what goes wrong"""
+        self.limits.append((name, expr))
+
     def fillet(self, a, b, r, optional=True):
         # made right after the solids so far: a rib added later lands on the fillet, and there are fewer edges to search
         self.blends.append({"after": len(self.adds), "type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
@@ -254,6 +259,9 @@ class Part:
     def check(self, over=None):
         """-> None, or what is wrong at these parameters"""
         P = self.values(over)
+        for name, x in self.limits:
+            if ev(x, P) > 1e-3:
+                return f"it runs into {name}"
         A = {}
         for p in self.adds:
             s = solid2d(p, P)
@@ -263,6 +271,14 @@ class Part:
                 return f"{p['id']} has no thickness left"
             A[p["id"]] = s
         G = {g["id"]: solid2d(g, P) for g in self.ghosts}
+        R = ev(self.round[1], P) if self.round else 0.0
+        if R > 0.01:          # a fillet of this radius round the foot of these struts must stay clear of every screw's seat
+            for k in self.round[0]:
+                if k in A:
+                    x, g, lo, hi = A[k]
+                    for o in self.space:
+                        if o.get("seat") and overlap((x, g.buffer(R, 8), lo - R, hi + R), solid2d(o["seat"], P)):
+                            return f"the fillet round {k} runs into {o['name']}"
         for o in self.space:
             s = solid2d(o["prism"], P)
             for k, a in [*A.items(), *(G.items() if "screw head" in o["name"] else ())]:
@@ -368,7 +384,7 @@ class Part:
                         continue
                     if "eq" in c:
                         bound = (own_lo, own_hi)[e]
-                        self.keep_clear(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
+                        self.never(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
                         x = x if p["id"] in ids else cell(e)
                     else:
                         x = (MIN, MAX)[e](cell(e), x)
@@ -377,11 +393,10 @@ class Part:
                     else:
                         p["pts"][e][i] = x
 
-    def _spill(self, k, e, edge, need):
-        """a probe that only has volume when `need` lies beyond `edge`: then the stated size cuts into what the face must carry"""
-        u, v = UV[k]
-        over = S(edge, N(need)) if e else S(need, N(edge))          # > 0 when there is room
-        return {"kind": "box", "ax": k, "pts": [[-FAR, -FAR], [FAR, FAR]], "w": [-FAR, FAR], "skip": S(N(over), -1e-3)}
+    @staticmethod
+    def _spill(k, e, edge, need):
+        """how far `need` lies beyond `edge`: then the stated size cuts into what the face must carry"""
+        return S(need, N(edge)) if e else S(edge, N(need))
 
     def _reach(self, p, k):
         """a prism's extent along axis k as expressions"""
@@ -616,6 +631,7 @@ class Face:
                     L = head_len or DRIVER(self.d)
                     p.keep_clear(f"the {'screw head and driver' if self.kind == 'bolt_pattern' else 'shaft'} at {self.id}",
                                  {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.head]], "w": self.out(S(N(t), N(L)), N(t))})
+                    p.space[-1]["seat"] = {**p.space[-1]["prism"], "w": self.out(S(N(t), -0.3), S(N(t), -0.02))}
         elif self.kind == "slot":
             c = [[S(self.c[0], q[0]), S(self.c[1], q[1]), self.d] for q in self.pts]
             w = self.out(S(N(t), -1.0), 1.0)
@@ -686,7 +702,7 @@ def hole_to_bend(p, f, a, face, t, r):
     for q in f.pts if f.d and f.kind in ("bolt_pattern", "bore", "slot") else ():
         y = S(f.coord(a), q[f.uv.index(a)])
         d = S(y, N(face)) if p.now(y) > p.now(face) else S(face, N(y))
-        p.keep_clear(f"the bend beside the holes of {f.id}", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(K(3.5, t), K(2, r), f.d / 2, N(d), -1e-3)})
+        p.never(f"the bend beside the holes of {f.id}", S(K(3.5, t), K(2, r), f.d / 2, N(d), -1e-3))
 
 
 # ---------------------------------------------------------------- loads -> how thick is thick
@@ -784,7 +800,7 @@ def stated_feature(p, kind, name, ids, keep_if_null=False):
         elif kind != "fillet" and not keep_if_null:
             continue
         p.used_feats.add(n)
-    return got
+    return got or name in p.params and name not in p.free
 
 
 def through(p, f):

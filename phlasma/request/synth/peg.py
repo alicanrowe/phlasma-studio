@@ -94,7 +94,7 @@ def _post(p, spec, ribs):
     fix = stated_feature(p, "fillet", r, [x.id for x in base + load])
     c = f.at()
     if off:
-        p.keep_clear("the plate: the stand-off is too short", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(t, 1.0 - off)})
+        p.never("the plate: the stand-off is too short", S(t, 1.0 - off))
         back = S(pa, K(up / 2, t))
         flat = f.kind != "boss"
         te = p.var("t_end", max(p.tmin, f.tneed), max(0.35 * off, p.tmin, 1.2 * f.tneed), {"end_thickness", "pad_thickness"}, ids, wall=True) if flat else None
@@ -103,14 +103,14 @@ def _post(p, spec, ribs):
         if flat:
             e = p.var("e_end", 0.0, 6.0)
             lo, hi = zip(*[(S(f.coord(a), f.span(a)[0], N(e)), S(f.coord(a), f.span(a)[1], e)) for a in f.uv])
-            p.plate("end", f, te, lo, hi)
-            p.keep_clear("the plate: the stand-off is too short for the end plate", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(t, te, 1.0 - off)})
+            p.plate("end_plate", f, te, lo, hi)
+            p.never("the plate: the stand-off is too short for the end plate", S(t, te, 1.0 - off))
         p.fillet("plate", "post", r, optional=not fix)
         p.skirt("the fillet at the root of the post", front, up, k, [S(x, K(-0.5, d0)) for x in f.c], [S(x, K(0.5, d0)) for x in f.c], r)
         if ribs:
             tr = p.var("t_rib", p.tmin, max(3 * p.tmin, 0.5 * shoulder), {"rib_thickness", "gusset_thickness"}, ids, wall=True)
             stated_feature(p, "rib", tr, [x.id for x in base + load], keep_if_null=True)
-            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 1.0)
+            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 0.95)
             pl = p.adds[0]
             for j, a in enumerate(f.uv):
                 o = f.uv[1 - j]
@@ -198,7 +198,7 @@ def _arm(p, spec):
         tl = p.var("t_lip", max(2 * p.tmin, 3.0), max(10.0, 4 * p.tmin), {"lip_thickness"}, ids, wall=True)
         if mouth:          # the clear way between plate and tip
             v = S(pa, K(out, S(t, mouth[0])))
-            p.keep_clear(f"the stated opening of {mouth[0]:g} mm: the load sits further out", p._spill(a, 1 if out > 0 else 0, v, end))
+            p.never(f"the stated opening of {mouth[0]:g} mm: the load sits further out", p._spill(a, 1 if out > 0 else 0, v, end))
             end = v
             p.free.pop(e, None)
             p.params[e] = 0.0
@@ -206,7 +206,7 @@ def _arm(p, spec):
     if arm:
         v = S(pa, K(out, arm[0]))
         if arm[1] == "eq" and not hook:
-            p.keep_clear(f"its stated length of {arm[0]:g} mm: what sits on the arm needs more", p._spill(a, 1 if out > 0 else 0, v, end))
+            p.never(f"its stated length of {arm[0]:g} mm: what sits on the arm needs more", p._spill(a, 1 if out > 0 else 0, v, end))
             end = v
         elif arm[1] == "eq":
             raise No(f"the arm is stated {arm[0]:g} mm long but the load sits elsewhere on the hook")
