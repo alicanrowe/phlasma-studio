@@ -17,7 +17,7 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
   pad                   Load: linear traction over the stated outline with exactly the asked resultant at the pad's centre. Fixed: the outline is held almost rigidly (a glued or welded face).
-  slot                  Sideways force on the wall that faces it; force along the normal on a ring half a slot width wide around it. Fixed: that ring is held.
+  slot, window          Sideways force on the wall that faces it; force along the normal on a ring half a slot width wide around it. Fixed: that ring is held.
   cavity                Force along the normal on the floor; sideways on the wall that faces it; pressure on floor and walls.
   `mate` and `free` interfaces carry nothing.
 Not modelled: contact, friction slip, preload stress, self weight (reported in detail when it exceeds 5 % of the load), buckling, fatigue, impact, creep.
@@ -45,9 +45,10 @@ from .measure import Measured, basis, normal
 LABEL = "simulation only, nothing built"
 TOL = 0.05                # mm: how far a measured size or position may be from a stated one. MY CHOICE: half of the +-0.1 mm a general machine shop holds, so a nominal model always passes and a wrong one never does
 SKIP_BELOW = 0.8          # geometry margin under which the FEA is skipped. MY CHOICE
-# (target tets, Netgen curvature safety, element size at a washer's rim over its radius, elements per radius on holes and inside fillets that no washer covers). MY CHOICE: coarse for speed.
+# (target tets, Netgen curvature safety, element size at a washer's rim over its radius, elements per radius on holes and inside fillets that no washer covers, and
+# the most element faces to spend on those, Netgen grading: how fast elements may grow). MY CHOICE: coarse for speed.
 # The last one matters most: with Netgen's own sizing at curvature 1 the peak beside a 12 mm hole read 36 % low
-MESH = {"coarse": ((1300, 1.0, None, 2.5),), "final": ((3000, 1.5, 0.35, 3.5), (7000, 2.3, 0.22, 5.0))}
+MESH = {"coarse": ((1300, 0.7, None, 2.5, 220, 0.7),), "final": ((3000, 1.5, 0.35, 3.5, 600, 0.35), (7000, 2.3, 0.22, 5.0, 1500, 0.35))}
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
@@ -284,7 +285,17 @@ def _cavity(M, w, iid):
     return rows, r
 
 
-_KIND = {"bolt_pattern": _bolts, "bore": _bore, "boss": _boss, "pad": _pad, "slot": _slot, "cavity": _cavity}
+def _window(M, w, iid):
+    """a rectangular through opening, w_mm along u and h_mm along v (schema.py)"""
+    r = M.slot_at(w["n"], w["at"], "v")                      # "v": its w runs along u, its l along v
+    rows = [row(f"{iid}: window {nm} error", abs(r[k] - w[key]) if r else w[key], TOL, "<=", "mm", "stated", f"measured {r[k]:.3f} mm" if r else "no opening there", "", f"Is the window the right {nm}?")
+            for k, key, nm in (("w", "w_mm", "width"), ("l", "h_mm", "height")) if w.get(key)]
+    rows.append(row(f"{iid}: window goes through", 1 if r and r["through"] else 0, 1, ">=", "", "stated", "a ray through its middle leaves the part", "", "Is the window open right through?"))
+    rows.append(row(f"{iid}: window position error", r["off_mm"] if r else w["w_mm"], TOL, "<=", "mm", "stated", "centre of the opening against the asked centre", "", "Is the window where it should be?"))
+    return rows, r
+
+
+_KIND = {"bolt_pattern": _bolts, "bore": _bore, "boss": _boss, "pad": _pad, "slot": _slot, "window": _window, "cavity": _cavity}
 
 
 # ---------------------------------------------------------------- sizes, stated dims, features, keep-outs
@@ -534,8 +545,8 @@ class _Parts:
         void = self.M.gap_at(n, float(w["at"] @ n) - 0.05, w["at"])["void"]
         if void is None:
             raise ValueError(f"{iid}: an opening without closed sides cannot carry a load here")
-        if k == "slot":
-            zone = void.buffer(w["w_mm"] / 2)
+        if k in ("slot", "window"):
+            zone = void.buffer((w["w_mm"] if k == "slot" else min(w["w_mm"], w["h_mm"])) / 2)
             return f.flat(n, float(w["at"] @ n), lambda x: contains_xy(zone, x @ u, x @ v), tol=TOL)
         return f.flat(n, float(w["at"] @ n) - got["depth"], lambda x: contains_xy(void.buffer(0.01), x @ u, x @ v), tol=TOL)
 
@@ -625,14 +636,16 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
                     Rw = washer_d(w, hl["d"]) / 2
                     c = hl["at"] + w["n"] * (w["at"] @ w["n"] - hl["at"] @ w["n"])
                     near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v), target[2] * Rw) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
-    for c in M.cyls:
-        if c["kind"] == "hole" and not any(np.linalg.norm(np.cross(c["at"] - x["at"], x["axis"])) < 0.02 and abs(c["axis"] @ x["axis"]) > 0.999 for x in under):
-            e = max(c["d"] / 2 / target[3], h / 6)
-            if e < h:
-                half, t = math.radians(c["arc_deg"] / 2), np.cross(c["axis"], c["mid"])
-                near += [(c["at"] + c["axis"] * z + c["d"] / 2 * (math.cos(a) * c["mid"] + math.sin(a) * t), e)
-                         for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(2 * half * c["d"] / 2 / (1.5 * e)))]
-    f = F.Fem(F.mesh_part(src, h, target[1], near=near))
+    curved = [c for c in M.cyls if c["kind"] == "hole" and not any(np.linalg.norm(np.cross(c["at"] - x["at"], x["axis"])) < 0.02 and abs(c["axis"] @ x["axis"]) > 0.999 for x in under)]
+    fine = [max(c["d"] / 2 / target[3], h / 6) for c in curved]
+    spend = sum(math.radians(c["arc_deg"]) * c["d"] / 2 * c["length"] / e ** 2 for c, e in zip(curved, fine))
+    for c, e in zip(curved, fine):
+        e *= max(1.0, math.sqrt(spend / target[4]))
+        if e < h:
+            half, t = math.radians(c["arc_deg"] / 2), np.cross(c["axis"], c["mid"])
+            near += [(c["at"] + c["axis"] * z + c["d"] / 2 * (math.cos(a) * c["mid"] + math.sin(a) * t), e)
+                     for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
+    f = F.Fem(F.mesh_part(src, h, target[1], target[5], near))
     t1 = time.time()
     R = _Parts(f, M, W, found)
     for iid in fixed:
@@ -832,7 +845,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         rows += r
     rows += _sizes(M, spec)
     gate = [r for r in rows]
-    rows += _stated(M, spec, W) + _features(M, spec, cand, sum(len(f) for i, f in found.items() if isinstance(f, list)) + sum(W[i]["kind"] in ("slot", "cavity") for i in W)) + _keepouts(M, spec)
+    rows += _stated(M, spec, W) + _features(M, spec, cand, sum(len(f) for i, f in found.items() if isinstance(f, list)) + sum(W[i]["kind"] in ("slot", "window", "cavity") for i in W)) + _keepouts(M, spec)
     M._mw = M.min_wall()
     used, make = _make_rows(M, mat, spec, cand)
     rows += make
