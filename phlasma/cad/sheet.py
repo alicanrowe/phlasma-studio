@@ -650,6 +650,8 @@ def _hole_note(group, places, spec, tapped):
     sep = " " if h["through"] else ", "
     if tapped:
         drill = _drill(tapped)
+        if not h["through"] and drill:          # the depth drawn is the drill's: a tap never cuts a full thread to the bottom, and the part's note says how much it needs
+            return f"{n}{_thread(tapped)} tapped{both}\n{drill}, {how}"
         return f"{n}{_thread(tapped)} tapped, {how}{both}" + (f"\n{drill}" if drill else "")
     lo, hi = (spec or {}).get("size_tol", [0.0, 0.0])
     tol = f" +{size(hi)}/{'-' + size(-lo) if lo < 0 else '0'}" if lo or hi else ""
