@@ -1100,6 +1100,9 @@ def make(job, out, log, **opts):
     judge = None
     try:
         stages = {**(default_stages() if not opts.get("stages") or len(opts["stages"]) < 6 else {}), **(opts.get("stages") or {})}
+        odd = sorted(k for k in job if k not in ("name", "text", "spec", "facts", "try", "cache_dir", "no_cache") and not k.startswith("_"))
+        if odd:                                                   # a limit beside the request that nothing reads came back "verified"
+            raise Refused(f"nothing here reads {', '.join(map(repr, odd))}, so it would not be met or checked; put it in the text of the request")
         doc["tries"] = int(job.get("try") or 1)
         if doc["tries"] > MAX_TRIES:
             raise Refused(f"try {doc['tries']} of at most {MAX_TRIES}")

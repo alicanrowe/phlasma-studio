@@ -27,8 +27,9 @@ def test_every_generator_refuses_a_requirement_it_does_not_read(verb, tmp_path):
     if isinstance(base, str):
         base = json.load(open(os.path.join(GC.ROOT, base)))
     req = {**base, **{k: v[0] for k, v in grid.items()}, "max_weight_kg": 1}
+    mod = "phlasma.request.run" if verb == "make" else f"phlasma.cad.{verb}"
     with pytest.raises(BadJob, match="max_weight_kg"):
-        getattr(importlib.import_module(f"phlasma.cad.{verb}"), verb)(req, str(tmp_path), quiet)
+        getattr(importlib.import_module(mod), verb)(req, str(tmp_path), quiet)
 
 
 def test_inside_corners_a_mill_can_and_cannot_cut():
