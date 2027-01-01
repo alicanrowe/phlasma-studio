@@ -286,7 +286,7 @@ def _fields(spec):
                 f = s["loads"][n]["force_n"]
                 r = v * (G0 if kg else 1) / math.hypot(*f)
                 s["loads"][n]["force_n"] = [round(x * r, 6) for x in f]
-            i = _num(f"load{n}", "Load" + more, "kg" if kg else "N", round(N / G0, 6) if kg else N, 0.1 if kg else 1, _hi(N / G0, 5) if kg else _hi(N, 100), 0.5 if kg and N < 200 else 1 if kg or N < 500 else 10, "" if kg else "10 newtons is about the weight of 1 kg.")
+            i = _num(f"load{n}", "Load" + more, "kg" if kg else "N", (round(N / G0, 2) if abs(N / G0 - round(N / G0, 2)) < 1e-4 else round(N / G0, 6)) if kg else N, 0.1 if kg else 1, _hi(N / G0, 5) if kg else _hi(N, 100), 0.5 if kg and N < 200 else 1 if kg or N < 500 else 10, "" if kg else "10 newtons is about the weight of 1 kg.")
             add(i, put_force, f"loads.{n}.force_n", f"loads.{n}")
             if word:
                 def put_dir(s, v, n=n):
