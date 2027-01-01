@@ -39,6 +39,7 @@ RETRY_BUDGET = 14        # coarse judge calls after a design failed the final ju
 MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
+FINAL_S = 90             # after this long in final judging no further design goes up (the first always does); a failure cut short so says so
 SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
 CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
 
@@ -619,7 +620,7 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
 
 def finalists(tops, judge, log, tries=FINAL_TRIES):
     """the lightest design that passes the final judge -> (topology, record, final result) or (None, None, [failures])"""
-    heap, n, fails = [], 0, []
+    heap, n, fails, t0 = [], 0, [], time.time()
 
     def push(t):
         f = t.feasible()
@@ -628,6 +629,9 @@ def finalists(tops, judge, log, tries=FINAL_TRIES):
     for t in tops:
         push(t)
     while heap and n < tries:
+        if n and time.time() - t0 > FINAL_S:
+            judge.stopped = True
+            break
         _, _, _, t, rec = heapq.heappop(heap)
         n += 1
         t.finals += 1
@@ -1006,6 +1010,8 @@ def make(job, out, log, **opts):
             doc["judge_calls"] = judge.calls
             if judge.stopped:
                 doc["stopped_by_clock"] = True
+                if doc["status"] == "failed":
+                    doc["reason"] += ". The time limit cut the search short, so a longer one may still find a design"
             judge.close()
     if doc["status"] == "failed" and not doc.get("internal_error"):
         doc["feedback"], doc["feedback_facts"] = feedback(doc)
