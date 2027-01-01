@@ -423,7 +423,7 @@ def _feature(f, n, vals, earlier):
                 if not isinstance(v, bool):
                     raise BadJob(f"{key}.{k} must be true or false, got {v!r}")
             elif how == "id":
-                if v not in earlier:
+                if str(v) not in earlier:
                     raise BadJob(f"{key}.of names {v!r}, which is not an earlier element of solid")
                 if earlier[v] in ("fillet", "chamfer"):
                     raise BadJob(f"{key}.of names the {earlier[v]} {v!r}; only solids, holes and patterns can be repeated")
@@ -476,7 +476,7 @@ def _edges(v, key, earlier):
     else:
         raise BadJob(f"{key}.edges must be \"vertical\", \"all\", {{\"parallel\": \"x\", \"of\": id}} or {{\"between\": [id, id]}}, got {v!r}")
     for i in names:
-        if i not in earlier:
+        if str(i) not in earlier:
             raise BadJob(f"{key}.edges names {i!r}, which is not an earlier element of solid")
 
 
@@ -631,23 +631,23 @@ def validate(spec, problems=None):
                 lists[part].append(_plug(f, path, dims, vals, got))
             except BadJob as e:
                 c.problems.append(str(e))
-                bad_ids.add(f.get("id"))
+                bad_ids.add(str(f.get("id")) if isinstance(f, dict) else "")
     s["interfaces"] = []
     for i, f in enumerate(lists["interfaces"]):
         n = len(c.problems)
         with c:
             s["interfaces"].append(_interface(f, i))
         if len(c.problems) > n and isinstance(f, dict):
-            bad_ids.add(f.get("id"))
+            bad_ids.add(str(f.get("id")))
     ids = [f["id"] for f in s["interfaces"]]
     for i in dict.fromkeys(i for i in ids if ids.count(i) > 1):
         c.problems.append(f"interfaces: the id {i!r} is used twice")
     first = next((f for f in s["interfaces"] if f["role"] == "fixed"), None)
-    if first and not solid and first["at"] != [0, 0, 0]:          # a described solid has its own coordinates
+    if first and not solid and not spec.get("solid") and first["at"] != [0, 0, 0]:          # a described solid has its own coordinates
         c.problems.append(f"interfaces: the first fixed interface ({first['id']}) must sit at [0, 0, 0], got {first['at']}")
 
     def known(i, key):
-        if i not in ids and i not in bad_ids:
+        if i not in ids and str(i) not in bad_ids:
             raise BadJob(f"{key} names the interface {i!r}, which is not in interfaces ({', '.join(ids) or 'none'})")
         return i
     s["loads"] = []
