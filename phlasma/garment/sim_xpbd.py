@@ -187,9 +187,18 @@ def k_vel(x: wp.array(dtype=wp.vec3), xp: wp.array(dtype=wp.vec3), v: wp.array(d
     v[i] = vi
 
 
+@wp.kernel
+def k_seam_rest(rest: wp.array(dtype=float), kind: wp.array(dtype=int), seam_scale: float, out: wp.array(dtype=float)):
+    """Rest lengths with the seams already scaled, so a recorded graph can keep seam_scale = 1 (see Cloth._run)."""
+    k = wp.tid()
+    out[k] = rest[k]
+    if kind[k] == 2:
+        out[k] = rest[k] * seam_scale
+
+
 class Cloth:
     def __init__(self, X, uv, tris, piece_id, pairs, body_V, body_F, density=0.9, device=None, log=print, glue=None,
-                 glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False):
+                 glue_gap=0.0045, stiff=None, bending="cross", G=None, keep_cross=False, graph=None):
         """X (n,3) start positions [m]; uv (n,2) rest pattern coords [m]; tris (m,3); pairs (k,2) seam vertex pairs.
         density kg/m^2 (1.3 mm steerhide ~ 0.9).
         bending: "cross" (default, unchanged: cross-spring distance constraints with step(bend_alpha=...); quartic in
@@ -197,8 +206,12 @@ class Cloth:
         linear hinge bending of Bergou et al. 2006 (fabric_calib.QuadraticBending) with flexural rigidity G [N*m] (scalar
         or per vertex), multiplied per hinge by the smallest `stiff` factor of its four vertices. With "quadratic" the
         cross springs are inert and step's bend_alpha is ignored unless keep_cross=True (they then keep running beside the
-        quadratic constraint as before)."""
+        quadratic constraint as before).
+        graph: record the iterations of step() once and replay them (Warp graph capture) instead of launching every kernel
+        from Python. None = on CUDA only; False = never; True also records on the CPU (used by the tests)."""
         self.dev = wp.get_device(device)
+        self.graph = self.dev.is_cuda if graph is None else bool(graph)
+        self._graphs, self._graph_key, self._seam_scale = {}, None, None
         self.log = log
         n = len(X)
         # masses from triangle areas
@@ -287,6 +300,7 @@ class Cloth:
         self.Ck = W(kind, int)
         self.Cr = W(rest, float)
         self.Cs = W(scale, float)
+        self.Crs = wp.clone(self.Cr)  # Cr with the seams scaled, read by recorded graphs only
         self.lam = wp.zeros(len(C), dtype=float, device=self.dev)
         self.bending, self.qbend, self.keep_cross = bending, None, keep_cross
         if bending == "quadratic":
@@ -330,25 +344,75 @@ class Cloth:
         sb = getattr(self, "sbend", None)
         if sb is not None:
             sb.reset(dt)
-        for it in range(iters):
+        rest, sc = self.Cr, seam_scale
+        if self.graph:  # scalars are frozen into a graph: the one that changes every step goes through an array instead
+            if seam_scale != self._seam_scale:
+                wp.launch(k_seam_rest, len(self.Cr), [self.Cr, self.Ck, seam_scale, self.Crs], device=self.dev)
+                self._seam_scale = seam_scale
+            rest, sc = self.Crs, 1.0
+
+        def solve():
             for start, cnt in self.colour_ranges:
-                wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b, a_m,
-                                           a_c, seam_scale, self.Cs], device=self.dev)
+                wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, rest, self.Ck, self.lam, start, a_s, a_b, a_m,
+                                           a_c, sc, self.Cs], device=self.dev)
             if self.qbend is not None:
                 self.qbend.project()
             if sb is not None:
                 sb.project()
-            if self_r > 0 and it % self_every == 0:
-                self.grid.build(self.x, self_r)
-                wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
-                                      self.cnt], device=self.dev)
-                wp.launch(k_apply, n, [self.x, self.dx, self.cnt, 1.0], device=self.dev)
+
+        def self_collide():
+            wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
+                                  self.cnt], device=self.dev)
+            wp.launch(k_apply, n, [self.x, self.dx, self.cnt, 1.0], device=self.dev)
+
+        def body(mu_it):
             if pair_collide:
                 wp.launch(k_body_pair, n, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit], device=self.dev)
                 wp.launch(k_add, n, [self.x, self.db], device=self.dev)
-            wp.launch(k_body, n, [self.x, self.xp, self.w, self.mesh.id, thick, mu if it == iters - 1 else 0.0,
+            wp.launch(k_body, n, [self.x, self.xp, self.w, self.mesh.id, thick, mu_it,
                                   self.hit, self.partner if pair_collide else self.noparts], device=self.dev)
+
+        ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
+        frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide)
+        seg = []
+        for it in range(iters):
+            seg.append("solve")
+            if self_r > 0 and it % self_every == 0:
+                self._run(seg, ops, frozen)
+                self.grid.build(self.x, self_r)
+                seg = ["self"]
+            seg.append("last" if it == iters - 1 else "body")
+        self._run(seg, ops, frozen)
         wp.launch(k_vel, n, [self.x, self.xp, self.v, dt, 3.0], device=self.dev)
+
+    def _run(self, seg, ops, frozen):
+        """Issue the kernel launches named in `seg`, or replay them as one graph.
+
+        What a graph freezes: every scalar argument (`frozen`) and every array address. So the graphs are keyed by the
+        scalars and dropped when an array is replaced (pin()) or a seam bending is added. Values written into the same
+        arrays (body vertices and mesh.refit, seam rest lengths, bending compliance) are read afresh at each replay.
+        HashGrid.build stays outside on purpose: Warp copies the grid descriptor from one static host variable shared by
+        all grids, and a recorded copy would read whatever grid was built last. Gravity, damping and dt's predict/velocity
+        launches are outside too. A segment is issued normally the first time (this also loads its kernels) and recorded
+        the second time, so one-off settings cost no recording."""
+        if not seg:
+            return
+        if self.graph:
+            arrays = (self.x.ptr, self.xp.ptr, self.w.ptr, id(self.qbend), id(getattr(self, "sbend", None)))
+            if arrays != self._graph_key or len(self._graphs) > 32:
+                self._graphs, self._graph_key = {}, arrays
+            key = (tuple(seg), frozen)
+            if key in self._graphs:
+                if self._graphs[key] is None:
+                    with wp.ScopedCapture(device=self.dev) as cap:
+                        for p in seg:
+                            ops[p]()
+                    self._graphs[key] = cap.graph
+                wp.capture_launch(self._graphs[key])
+                return
+            self._graphs[key] = None
+        for p in seg:
+            ops[p]()
 
     def positions(self):
         return self.x.numpy().astype(np.float64)
