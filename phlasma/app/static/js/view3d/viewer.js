@@ -14,8 +14,8 @@ const solid = (x) => x.isMesh && !x.userData.edge;
 const AZ = -Math.PI / 2; // the lights are drawn for a camera standing at -Y
 
 export class Viewer {
-  constructor(canvas, { onFrame, onFit } = {}) {
-    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.subs = new Set(); this.loads = []; this.scale = 'part';
+  constructor(canvas, { onFrame, onFit, onRest } = {}) {
+    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.onRest = onRest; this.subs = new Set(); this.loads = []; this.scale = 'part';
     const r = this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = SRGBColorSpace;
     r.shadowMap.enabled = true; r.shadowMap.type = PCFShadowMap; r.shadowMap.autoUpdate = false;
@@ -25,7 +25,7 @@ export class Viewer {
     this.floor = new Floor(r); this.scene.add(this.floor.group);
     this.root = new Group(); this.root.matrixAutoUpdate = false; this.scene.add(this.root); this.extra = new Group(); this.extra.matrixAutoUpdate = false; this.scene.add(this.extra); // arrows and the old outline: drawn, never measured
     this.parts = new Map(); this.joints = []; this.values = {}; this.pad = { l: 60, r: 60, t: 40, b: 90 };
-    this.orbit = new Orbit(canvas, this.cam, () => this.draw());
+    this.orbit = new Orbit(canvas, this.cam, { change: () => this.draw(), frame: (az, elev) => this.frameAt(az, elev), rest: () => this.onRest?.() });
     this.seq = 0; this.wasMoved = false;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
@@ -44,8 +44,13 @@ export class Viewer {
   /** pixels of the picture that lie under the page's own words. The part is framed in what is left, and the picture fades out under the type. */
   cover(c = {}) {
     const k = { left: 0, top: 0, right: 0, bottom: 0, ...c }, was = this.under; if (was && ['left', 'top', 'right', 'bottom'].every((q) => was[q] === k[q])) return; this.under = k;
-    const fade = (to, px) => (px > 8 ? `linear-gradient(${to},rgba(0,0,0,.12) 0,rgba(0,0,0,.12) ${Math.max(0, px - 90)}px,#000 ${px + 40}px)` : null), M = [fade('90deg', k.left), fade('270deg', k.right), fade('180deg', k.top), fade('0deg', k.bottom)].filter(Boolean).join(','), st = this.canvas.style;
-    st.maskImage = M || ''; st.maskComposite = M ? 'intersect' : ''; if (this.framed && !this.orbit.moved) this.onFit?.(); this.draw();
+    this.veiled = null; this.fade(); if (this.framed && !this.orbit.moved) this.onFit?.(); this.draw();
+  }
+  /** nothing is ever drawn under the page's words: black there, and the closer you look the softer the edge where it stops */
+  fade() {
+    const k = this.under; if (!k) return; const near = Math.round(Math.min(1, Math.max(0, (1 - this.orbit.zoom_) / 0.25)) * 8) / 8; if (near === this.veiled) return; this.veiled = near;
+    const edge = (to, px, soft) => (px > 8 ? `linear-gradient(${to},#0000 ${px - 2}px,#000 ${px + soft + near * 70}px)` : null), M = [edge('90deg', k.left, 24), edge('270deg', k.right, 24), edge('180deg', k.top, 14), edge('0deg', k.bottom, 14)].filter(Boolean).join(','), st = this.canvas.style;
+    st.maskImage = M || ''; st.maskComposite = M ? 'intersect' : '';
   }
   /** the part of the picture with nothing over it */
   get area() { const c = this.under || { left: 0, top: 0, right: 0, bottom: 0 }; return { x0: c.left, y0: c.top, x1: this.w - c.right, y1: this.h - c.bottom }; }
@@ -68,9 +73,9 @@ export class Viewer {
   paint() {
     if (!this.w || this.lost) return; if (!this.still) this.pace();
     const o = this.orbit, rot = o.az - AZ;
-    o.apply(); if (this.spin()) this.draw();
+    o.apply(); this.fade(); if (this.spin()) this.draw();
     if (this.size) { this.cam.near = Math.max(o.dist * 0.02, o.dist - this.size * 1.6); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
-    this.scene.environmentRotation.set(0, 0, rot); EDGE_ROT.value = rot; EDGE_PX.value = (2 * Math.tan((this.cam.fov * Math.PI) / 360)) / this.h; this.floor.mat.uniforms.view.value.set(this.canvas.width, this.canvas.height);
+    this.scene.environmentRotation.set(0, 0, rot); EDGE_ROT.value = rot; EDGE_PX.value = (2 * Math.tan((this.cam.fov * Math.PI) / 360)) / this.h; this.floor.look(this.canvas.width, this.canvas.height, this.r.getPixelRatio(), this.area);
     if (this.size) for (const l of this.lamps) { // the lamps follow the camera round, like a turntable
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
       l.position.copy(this.mid).addScaledVector(d, this.size * 3); l.target.position.copy(this.mid); l.target.updateMatrixWorld();
@@ -87,10 +92,10 @@ export class Viewer {
   /** what is shown, as a picture of its own size. Drawn and put back inside one turn of the page, so nothing flickers. */
   async toBlob({ w = 960, h = 600, type = 'image/webp', quality = 0.86, pad = 0.07 } = {}) {
     if (!this.size || !this.w || this.lost) return null;
-    const o = this.orbit, r = this.r, was = { w: this.w, h: this.h, pad: this.pad, under: this.under, ratio: r.getPixelRatio(), mark: this.mark, o: { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone(), home: o.home, moved: o.moved, fly: o.fly } }, vis = this.extra.visible, out = document.createElement('canvas'); out.width = w; out.height = h;
+    const o = this.orbit, r = this.r, was = { w: this.w, h: this.h, pad: this.pad, under: this.under, ratio: r.getPixelRatio(), mark: this.mark, wants: this.wants, cloud: this.cloud, base: this.base, o: { az: o.az, elev: o.elev, zoom_: o.zoom_, slid: [...o.slid], home: o.home, moved: o.moved, fly: o.fly, ebb: o.ebb, stir: o.stir } }, vis = this.extra.visible, out = document.createElement('canvas'); out.width = w; out.height = h;
     const set = (W, H, q) => { this.w = W; this.h = H; r.setPixelRatio(q); r.setSize(W, H, false); this.cam.aspect = W / H; this.cam.updateProjectionMatrix(); }, tell = this.onFrame, subs = this.subs, moved = this.wasMoved; this.onFrame = null; this.subs = new Set(); this.wasMoved = false; this.still = true; TAPS.value = 20; this.shadeKey = null;
     try { this.under = null; this.pad = { l: w * pad, r: w * pad, t: h * pad, b: h * pad }; set(w, h, 2); this.fit([], { az: o.az, elev: o.elev, up: this.up }, false); this.paint(); const c = out.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(this.canvas, 0, 0, w, h); }
-    finally { this.onFrame = tell; this.subs = subs; this.pad = was.pad; this.under = was.under; this.mark = was.mark; set(was.w, was.h, was.ratio); Object.assign(o, was.o); o.target = was.o.target; this.extra.visible = vis; this.wasMoved = moved; this.grain(); this.shadeKey = null; this.paint(); this.still = false; }
+    finally { this.onFrame = tell; this.subs = subs; this.pad = was.pad; this.under = was.under; this.mark = was.mark; set(was.w, was.h, was.ratio); Object.assign(this, { wants: was.wants, cloud: was.cloud, base: was.base, seen: null }); Object.assign(o, was.o); this.extra.visible = vis; this.wasMoved = moved; this.grain(); this.shadeKey = null; this.paint(); this.still = false; }
     return new Promise((ok) => out.toBlob(ok, type, quality));
   }
 
@@ -126,7 +131,7 @@ export class Viewer {
     const bends = await Promise.all((joints || []).map((j) => (j.blend ? loadGLB(url(j.blend.glb)).catch(() => null) : null)));
     if (n !== this.seq) return false;
     if (ghost) this.keepGhost(new Map(parts.map((p, i) => [p.id, geos[i] && { geos: geos[i], B: new Matrix4().set(...p.pose) }]))); else this.clearGhost();
-    const held = { ...this.values }, same = this.last?.parts === parts; this.clear(); this.last = { parts, joints, url, section }; this.spread = spread(parts, joints); this.kit = { at: url(''), parts: parts.filter((p) => TRIM.includes(p.material?.id)), url };
+    const from = this.framed && this.cloud && this.orbit.home ? this.orbit.pose : null, held = { ...this.values }, same = this.last?.parts === parts; this.clear(); this.last = { parts, joints, url, section }; this.spread = spread(parts, joints); this.kit = { at: url(''), parts: parts.filter((p) => TRIM.includes(p.material?.id)), url };
     parts.forEach((p, i) => {
       if (!geos[i]) return;
       const pose = [...p.pose];
@@ -141,7 +146,7 @@ export class Viewer {
     this.stand(); this.joints = joints || [];
     for (const j of this.joints) this.values[j.id] = same && j.id in held ? held[j.id] : j.value;
     this.turns = new Map();
-    this.solid = true; this.move(); this.measure(); this.draw();
+    this.solid = true; this.move(); this.measure(); if (from) { this.framed = true; this.gather(); this.rebase(); this.orbit.easeFrom(from); } this.draw();
     return geos.some(Boolean);
   }
   /** turn a part into a faint solid shape: its nearest skin only, no wire */
@@ -151,7 +156,7 @@ export class Viewer {
   }
   /** open or close the parts that can be cut open, without moving the camera or the joints */
   get section() { return !!this.last?.section; }
-  async setSection(on) { const l = this.last; if (!l || !!on === l.section) return false; const ok = await this.showParts(l.parts, l.joints, l.url, { section: !!on }); this.framed = true; this.draw(); return ok; }
+  async setSection(on) { const l = this.last; if (!l || !!on === l.section) return false; return this.showParts(l.parts, l.joints, l.url, { section: !!on }); }
   /** the new shape while a number is being changed, over an outline of the last finished one. The camera stays. */
   preview(parts, { joints, url, ghost = true } = {}) { return this.showParts(parts, joints || this.joints, url, { ghost }); }
   /** the last finished shape (not the last guess) as one clean outline, and only of the parts that are different now */
@@ -172,7 +177,7 @@ export class Viewer {
   /** look at some parts with the rest out of the way; null brings everything back */
   hideOthers(ids) { const keep = ids && new Set(ids); for (const [id, g] of this.parts) g.visible = !keep || keep.has(id); this.dirtyShadow = true; this.draw(); }
 
-  home(glide = true) { if (glide) this.orbit.reset(); else if (this.orbit.home) this.orbit.set({ ...this.orbit.home, target: this.orbit.home.target }, false); }
+  home(glide = true) { if (this.orbit.home) this.orbit.set(this.orbit.home, glide); }
   get moved() { return this.orbit.moved; }
   on(what, f) { if (what === 'frame') { this.subs.add(f); return () => this.subs.delete(f); } this.canvas.addEventListener(what, f); return () => this.canvas.removeEventListener(what, f); }
 
@@ -419,34 +424,51 @@ export class Viewer {
   /** which way is up for this kind of thing: a clamp is drawn lying down in its own file and stands when it is used */
   setUp(up) { if (this.up === up) return false; this.up = up; this.root.matrix.identity(); if (up === 'y') this.root.matrix.makeRotationX(Math.PI / 2); this.root.matrixWorldNeedsUpdate = true; return true; }
 
-  /** frame everything, leaving room at the edges for the dimensions */
-  fit(points, view, glide, { travel = false, panel = null } = {}) {
+  /** frame everything, leaving room at the edges for the dimensions. keep: from the side it is looked at now, and as close */
+  fit(points, view, glide, { travel = false, panel = null, keep = false } = {}) {
     if (!this.size) return; if (this.flat) view = { ...view, az: AZ, elev: Math.PI / 2 - 4e-4 }; // a pattern is looked at straight down
     if (this.setUp(view.up || null)) this.measure();
     if (panel) this.pad = { l: panel.left ?? 64, r: panel.right ?? 64, t: panel.top ?? 30, b: panel.bottom ?? 84 };
     this.framed = true;
     if (!this.w) return;
-    const P = points.map((p) => new Vector3(...p).applyMatrix4(this.root.matrix)), some = [...this.hull].filter(([id]) => !(this.stress && this.parts.get(id)?.userData.context)).flatMap(([, p]) => p); P.push(...some);
-    if (travel && this.joints.length) { const was = { ...this.values }; for (const j of this.joints.filter((j) => !j.ratio_of)) for (const v of [j.min, j.max]) { this.values[j.id] = v; this.move(); this.root.updateMatrixWorld(true); P.push(...[...this.corners().values()].flat()); this.values[j.id] = was[j.id]; } this.values = was; this.move(); this.root.updateMatrixWorld(true); }
-    const az = view.az, elev = view.elev, c = Math.cos(elev), f = new Vector3(-c * Math.cos(az), -c * Math.sin(az), -Math.sin(elev)), rt = new Vector3().crossVectors(f, new Vector3(0, 0, 1)).normalize(), up = new Vector3().crossVectors(rt, f);
-    const t = this.mid.clone(), th = Math.tan((this.cam.fov * Math.PI) / 360), a0 = this.area, q = { l: this.pad.l + a0.x0, r: this.pad.r + this.w - a0.x1, t: this.pad.t + a0.y0, b: this.pad.b + this.h - a0.y1 };
-    const W = Math.max(120, this.w - q.l - q.r), H = Math.max(120, this.h - q.t - q.b), ox = (q.l - q.r) / 2, oy = (q.b - q.t) / 2;
-    let dist = this.size * 4;
-    for (let k = 0; k < 8; k++) {
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (const p of P) {
-        const d = p.clone().sub(t), z = dist + d.dot(f), s = this.h / 2 / th / z, x = d.dot(rt) * s, y = d.dot(up) * s;
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-      }
-      const s = this.h / 2 / th / dist;
-      t.addScaledVector(rt, ((x0 + x1) / 2 - 0) / s).addScaledVector(up, ((y0 + y1) / 2) / s);
-      dist *= Math.max((x1 - x0) / W, (y1 - y0) / H) || 1;
+    const from = this.orbit.pose; this.wants = { points, travel }; this.gather(); this.base = 0;
+    if (!keep || !this.orbit.home) { const f = this.frameAt(view.az, view.elev); this.base = f.dist; this.seen = null; this.marks(f.dist); this.orbit.set({ az: view.az, elev: view.elev }, glide, from); return; }
+    this.rebase(); if (glide) this.orbit.easeFrom(from); else this.orbit.ebb = null; this.draw();
+  }
+  /** tool marks as fine as this picture can carry at its first distance; zooming in then shows them larger, as it would */
+  marks(dist) { this.mark = (this.h / 2 / Math.tan((this.cam.fov * Math.PI) / 360) / dist) * this.r.getPixelRatio() * 0.017; this.grain(); }
+  /** try several framings without showing them: call what this returns to go to the last one tried. view: the side to go home to */
+  trying() {
+    const o = this.orbit, from = o.pose, s = { az: o.az, elev: o.elev, zoom_: o.zoom_, slid: [...o.slid], moved: o.moved, fly: null };
+    return (glide, keep, view) => {
+      if (keep) { o.home = { az: view.az, elev: view.elev }; Object.assign(o, s); this.rebase(); this.marks(this.base); if (glide) o.easeFrom(from); else o.ebb = null; } else if (glide) { Object.assign(o, s); o.set(view, true, from); }
+      this.draw();
+    };
+  }
+  /** the distance of the first view, which turning never comes closer than: a long thing seen from its end doesn't swell */
+  rebase() { this.base = 0; this.seen = null; const h = this.orbit.home; if (h) this.base = this.frameAt(h.az, h.elev).dist; this.seen = null; }
+  /** everything the picture has to hold, as plain numbers */
+  gather() {
+    const { points = [], travel = false } = this.wants || {}, put = [], add = (p) => put.push(p.x, p.y, p.z); this.seen = null;
+    for (const p of points) add(new Vector3(...p).applyMatrix4(this.root.matrix));
+    for (const [id, l] of this.hull) if (!(this.stress && this.parts.get(id)?.userData.context)) l.forEach(add);
+    if (travel && this.joints.length) { const was = { ...this.values }; for (const j of this.joints.filter((j) => !j.ratio_of)) for (const v of [j.min, j.max]) { this.values[j.id] = v; this.move(); this.root.updateMatrixWorld(true); [...this.corners().values()].flat().forEach(add); this.values[j.id] = was[j.id]; } this.values = was; this.move(); this.root.updateMatrixWorld(true); }
+    this.cloud = new Float64Array(put);
+  }
+  /** where the camera stands to show all of it from this side, in the middle of the room it has. The part's outline is centred at every angle, so it turns about itself. */
+  frameAt(az, elev) {
+    if (!this.cloud || !this.w || !this.size) return null;
+    const a = this.area, d = this.pad, key = [az, elev, this.base, a.x0, a.y0, a.x1, a.y1, d.l, d.r, d.t, d.b, this.w, this.h].join(); if (this.seen?.key === key) return this.seen;
+    const c = Math.cos(elev), f = new Vector3(-c * Math.cos(az), -c * Math.sin(az), -Math.sin(elev)), rt = new Vector3().crossVectors(f, new Vector3(0, 0, 1)).normalize(), up = new Vector3().crossVectors(rt, f), P = this.cloud, n = P.length / 3, m = this.mid, k = this.h / 2 / Math.tan((this.cam.fov * Math.PI) / 360);
+    const l = d.l + a.x0, r = d.r + this.w - a.x1, t = d.t + a.y0, b = d.b + this.h - a.y1, W = Math.max(120, this.w - l - r), H = Math.max(120, this.h - t - b), X = new Float64Array(n), Y = new Float64Array(n), Z = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const x = P[3 * i] - m.x, y = P[3 * i + 1] - m.y, z = P[3 * i + 2] - m.z; X[i] = x * rt.x + y * rt.y + z * rt.z; Y[i] = x * up.x + y * up.y + z * up.z; Z[i] = x * f.x + y * f.y + z * f.z; }
+    let dist = this.size * 4, tx = 0, ty = 0, w = 0, h = 0;
+    for (let q = 0; q < 14; q++) {
+      if (q === 9 && this.base) dist = Math.max(dist, this.base); // from here on only the middle is found
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (let i = 0; i < n; i++) { const s = k / Math.max(dist + Z[i], dist * 0.05), x = (X[i] - tx) * s, y = (Y[i] - ty) * s; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      tx += ((x0 + x1) / 2) * dist / k; ty += ((y0 + y1) / 2) * dist / k; w = x1 - x0; h = y1 - y0; if (q < 9) dist *= Math.max(w / W, h / H) || 1;
     }
-    const s = this.h / 2 / th / dist;
-    t.addScaledVector(rt, -ox / s).addScaledVector(up, -oy / s);
-    // tool marks as fine as this picture can carry at its first distance; zooming in then shows them larger, as it would
-    const mark = (s * this.r.getPixelRatio()) * 0.017; this.mark = mark; this.grain();
-    this.orbit.set({ az, elev, dist, target: t }, glide);
+    return (this.seen = { key, dist, target: m.clone().addScaledVector(rt, tx).addScaledVector(up, ty), x: (l - r) / 2, y: (t - b) / 2, w, h, W: Math.max(W, a.x1 - a.x0 - 24), H: Math.max(H, a.y1 - a.y0 - 24), view: { w: this.w, h: this.h } });
   }
 
   /** point -> [x, y, z] in pixels of the picture, z > 1 behind the camera; also .x .y .visible. With a part's id the point travels with that part. */

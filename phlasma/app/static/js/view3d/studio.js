@@ -285,11 +285,11 @@ export class Floor {
       fragmentShader: 'uniform sampler2D t; uniform vec2 d; varying vec2 u; void main(){ float s = 0.0, w = 0.0; for (int i = -12; i <= 12; i++){ float g = exp(-float(i*i) / 60.0); s += g * texture2D(t, u + d * float(i) / 12.0).r; w += g; } gl_FragColor = vec4(vec3(s / w), 1.0); }' });
     this.quad = new Mesh(new PlaneGeometry(1, 1), this.blur); this.quad.frustumCulled = false;
     this.qs = new Scene(); this.qs.add(this.quad);
-    this.mat = new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { t: { value: this.a.texture }, k: { value: 1 }, view: { value: new Vector2(1, 1) } },
+    this.mat = new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { t: { value: this.a.texture }, k: { value: 1 }, view: { value: new Vector2(1, 1) }, mid: { value: new Vector2() } },
       vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform sampler2D t; uniform float k; uniform vec2 view; varying vec2 u; float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+      fragmentShader: `uniform sampler2D t; uniform float k; uniform vec2 view, mid; varying vec2 u; float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
         void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.6), 2.0) * 0.055 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
-          vec2 e = gl_FragCoord.xy / view * 2.0 - 1.0; pool *= smoothstep(0.92, 0.35, length(e)); // round, and gone well before the edge of the picture: no frame ever shows
+          vec2 e = (gl_FragCoord.xy - mid) / view * 2.0; pool *= smoothstep(0.92, 0.35, length(e)); // round, and gone well before the edge of the picture: no frame ever shows
           float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * step(0.003, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
     this.plane = new Mesh(new PlaneGeometry(1, 1), this.mat); this.plane.renderOrder = -5;
     this.group.add(this.plane);
@@ -302,6 +302,8 @@ export class Floor {
     Object.assign(this.cam, { left: -s, right: s, top: s, bottom: -s, near: 0, far: this.h });
     this.cam.position.set(c.x, c.y, z - 0.01); this.cam.up.set(0, 1, 0); this.cam.lookAt(c.x, c.y, z + 1); this.cam.updateProjectionMatrix();
   }
+  /** the room the part has, in pixels of the picture: the pool of light is gone before its edge */
+  look(w, h, k, a) { const u = this.mat.uniforms; u.mid.value.set(((a.x0 + a.x1) / 2) * k, h - ((a.y0 + a.y1) / 2) * k); u.view.value.set(Math.min(w, (a.x1 - a.x0) * k * 1.15), Math.min(h, (a.y1 - a.y0) * k * 1.15)); }
   bake(scene, hide) {
     const was = hide.map((o) => o.visible), bg = scene.background, env = scene.environment;
     hide.forEach((o) => { o.visible = false; }); scene.background = null; scene.overrideMaterial = this.depth;

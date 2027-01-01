@@ -30,7 +30,7 @@ export class Stage {
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
-      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
+      this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onRest: () => { if (this.v.moved && this.mode === 'part' && (this.view || this.cmp) && !this.figure.hidden === false) this.frame(true, true); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
@@ -109,7 +109,7 @@ export class Stage {
     this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
     if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
-    if (!(keep && solid) || !this.v.orbit.moved) this.frame(keep || (solid && was !== id));
+    const turned = keep && solid && this.v.orbit.moved; this.frame(turned || keep || (solid && was !== id), turned);
     this.v.draw();
     this.cut.hidden = !view.section; if (view.section) { this.cut.textContent = view.section.label; this.cut.setAttribute('aria-checked', String(!!this.sliced)); }
     if (!motion) {
@@ -135,14 +135,15 @@ export class Stage {
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
-  frame(glide) {
+  /** the whole part in its room, labels and all. keep: from the side it's looked at now, as close as it is now */
+  frame(glide, keep = false) {
     if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
-    const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : (this.view || this.cmp)?.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
+    const pts = this.mode === 'part' ? this.dims.points() : []; let view = viewFor(this.mode === 'drape' ? 'drape' : (this.view || this.cmp)?.verb, this.v.ext); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
     const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how);
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); if (o.dist > d) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -150,7 +151,7 @@ export class Stage {
       if (Math.max(s.l, s.r, s.t, s.b) <= 0) break;
       this.v.pad = { l: p.l + up(s.l), r: p.r + up(s.r), t: p.t + up(s.t), b: p.b + up(s.b) }; this.v.fit(pts, view, false, how);
     }
-    if (glide) { const to = o.home; Object.assign(o, was); o.set(to, true); }
+    go(glide, keep, home);
   }
   /** where a place on the part sits on the page, or null while it can't be seen */
   spot(at) {
@@ -314,7 +315,7 @@ export class Stage {
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
     this.shown = null; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
-    const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 20)) this.frame(true); this.v.draw();
+    this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */
   async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }

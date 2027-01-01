@@ -30,6 +30,14 @@ export class Dims {
   }
   size() { if (!this.sized) { for (const it of this.items) { it.w = it.lab.offsetWidth; it.hh = it.lab.offsetHeight; } this.sized = this.items.every((it) => it.w); } }
   light(keys) { for (const it of this.items) { const on = !!it.d.input && keys.has(it.d.input); it.lab.classList.toggle('lit', on); it.g.classList.toggle('lit', on); } }
+  /** the size is seen so nearly end on, or lies so wholly behind the cloth, that a line for it would mislead */
+  lost(it, v, g) {
+    const { d } = it; if (this.items.some((o) => o.d.path) && !g.cloth && d.path == null && v.hidden(d.a) && v.hidden(d.b)) return true;
+    if (!v.moved || g.cloth || g.pin || d.path) return false;
+    const full = (Math.hypot(d.a[0] - d.b[0], d.a[1] - d.b[1], d.a[2] - d.b[2]) * v.h) / 2 / Math.tan((v.cam.fov * Math.PI) / 360) / v.orbit.dist; return Math.hypot(g.a[0] - g.b[0], g.a[1] - g.b[1]) < 0.48 * full;
+  }
+  /** the four sides a measured line can stand on: where it was drawn for the first view, and a quarter turn each way round what it measures */
+  sides(d) { if (d.sides) return d.sides; const ax = new V3(...d.b).sub(new V3(...d.a)).normalize(), o = new V3(...d.off); return (d.sides = ax.lengthSq() ? [0, 1, 3, 2].map((k) => o.clone().applyAxisAngle(ax, (k * Math.PI) / 2).toArray()) : [d.off]); }
   points() { return this.items.flatMap(({ d }) => (d.path?.length > 1 ? [d.a, d.b] : [d.a, d.b, d.a.map((x, i) => x + d.off[i]), d.b.map((x, i) => x + d.off[i])])); }
   hide(x) { this.visible = !x; this.svg.style.display = this.box.style.display = x ? 'none' : ''; }
 
@@ -54,7 +62,14 @@ export class Dims {
     }
     if (!A) { // stand the line further off while it would still run across a turned part
       const to = (k) => [d.a, d.b].map((p) => P(p.map((x, i) => x + d.off[i] * k))), polys = off ? v.rounds() : []; [A, B] = to(1);
-      if (polys.length) for (let k = 1; k < 14; k *= 1.15) { const [p, q] = to(k); if ([0, 0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88, 1].every((t) => !polys.some((c) => within(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, c, 9)))) { if (k > 1) [A, B] = to(k * 1.08); break; } }
+      if (off && v.moved && !this.items.some((o) => o.d.path)) { // from another side: the nearest place to stand that is clear of the part and square to what it measures
+        let best = 1e9; const la = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        this.sides(d).forEach((o, n) => { for (const k of [1, 1.35, 1.8, 2.4, 3.2, 4.2]) {
+          const [p, q] = [d.a, d.b].map((u) => P(u.map((x, i) => x + o[i] * k))), ex = [p[0] - a[0], p[1] - a[1]], el = Math.hypot(...ex), lean = Math.abs(ex[0] * (b[1] - a[1]) - ex[1] * (b[0] - a[0])) / (la * (el || 1)); let over = 0;
+          for (let t = 0; t <= 8; t++) if (all.some((c) => within(p[0] + ((q[0] - p[0]) * t) / 8, p[1] + ((q[1] - p[1]) * t) / 8, c, 9))) over++;
+          const c = over * 60 + el + (lean < 0.4 ? 260 : lean < 0.65 ? 60 : 0) + n * 12; if (c < best) { best = c; A = p; B = q; } if (!over) break;
+        } });
+      } else if (polys.length) for (let k = 1; k < 14; k *= 1.15) { const [p, q] = to(k); if ([0, 0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88, 1].every((t) => !polys.some((c) => within(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, c, 9)))) { if (k > 1) [A, B] = to(k * 1.08); break; } }
     }
     const dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy), m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], o0 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     let out = off && !cloth ? [m[0] - o0[0], m[1] - o0[1]] : [m[0] - mid[0], m[1] - mid[1]], nx, ny;
@@ -70,9 +85,9 @@ export class Dims {
   }
   /** the near side of a tape line that lies on the cloth, as pixels; null when none of it can be seen */
   tape(d, v) {
-    let P = d.path; const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    let P = (d.smooth ||= d.kind === 'girth' ? tape(d.path) : even(d.path)); const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     if (d.kind !== 'girth') { const [s0, e0] = gap(P[0], d.a) <= gap(P[0], d.b) ? [d.a, d.b] : [d.b, d.a]; P = [...(gap(P[0], s0) > 1 ? [s0] : []), ...P, ...(gap(P[P.length - 1], e0) > 1 ? [e0] : [])]; if (v.hidden(P[Math.floor(P.length / 2)])) return null; return P.map((p) => v.project(p)); }
-    const c = P.reduce((m, p) => m.map((x, k) => x + p[k] / P.length), [0, 0, 0]), e = v.cam.position, loop = gap(P[0], P[P.length - 1]) < 60, near = P.map((p) => (p[0] - c[0]) * (e.x - c[0]) + (p[1] - c[1]) * (e.y - c[1]) > 0);
+    const c = P.reduce((m, p) => m.map((x, k) => x + p[k] / P.length), [0, 0, 0]), e = v.cam.position, loop = gap(P[0], P[P.length - 1]) < 60, near = P.map((p, i) => { const q = P[(i + 1) % P.length], o = P[(i - 1 + P.length) % P.length], nx = q[1] - o[1], ny = o[0] - q[0], s = nx * (p[0] - c[0]) + ny * (p[1] - c[1]) < 0 ? -1 : 1, l = Math.hypot(nx, ny) * Math.hypot(e.x - p[0], e.y - p[1]) || 1; return (s * (nx * (e.x - p[0]) + ny * (e.y - p[1]))) / l > 0.10; }); // where it faces us, stopping short of the turn
     if (!near.some(Boolean)) return null; if (near.every(Boolean)) return P.map((p) => v.project(p));
     const n = P.length, at = loop ? near.findIndex((x, i) => x && !near[(i - 1 + n) % n]) : near.indexOf(true), out = []; for (let k = 0; k < n; k++) { const i = (at + k) % n; if (!near[i] || (!loop && at + k >= n)) break; out.push(v.project(P[i])); }
     return out.length > 1 ? out : null;
@@ -96,11 +111,11 @@ export class Dims {
   }
 
   place(v, keepOut = []) {
-    if (!this.visible || !v.w || !v.size) return;
+    if (!this.visible || !v.w || !v.size) return; const turning = v.orbit.busy; this.svg.classList.toggle('away', turning); this.box.classList.toggle('away', turning); if (turning) return; // sizes step back while the part turns and are set out afresh when it stands still
     this.svg.setAttribute('viewBox', `0 0 ${v.w} ${v.h}`); this.size();
-    const Z = v.area, side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], cloth = this.items.some((it) => it.d.path);
+    const Z = v.area; this.svg.style.clipPath = `inset(${Math.max(0, Z.y0)}px ${Math.max(0, v.w - Z.x1)}px ${Math.max(0, v.h - Z.y1)}px ${Math.max(0, Z.x0)}px)`; const side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], cloth = this.items.some((it) => it.d.path);
     for (const it of this.items) {
-      const g = geo.get(it), spots = this.spots(it, v, g), ok = !(g.a[2] > 1 || g.b[2] > 1) && !(v.closed && /\bwall\b/i.test(`${it.d.id} ${it.d.label}`)) && (inside(g.A) || inside(g.B) || inside(g.m)); g.round = round; let best = null, cost = 1e9;
+      const g = geo.get(it), spots = this.spots(it, v, g), ok = !this.lost(it, v, g) && !(g.a[2] > 1 || g.b[2] > 1) && !(v.closed && /\bwall\b/i.test(`${it.d.id} ${it.d.label}`)) && (inside(g.A) || inside(g.B) || inside(g.m)); g.round = round; g.all = all; g.dark = off_(it, v, g) ? [v.hidden(it.d.a), v.hidden(it.d.b)] : [false, false]; let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
         const p = spots[k], q = boxAt(p[0], p[1], it); if (q[0] < x0 || q[1] < y0 || q[2] > x1 || q[3] > low || taken.some((z) => hit(q, z))) continue;
         let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost || (it.pr === 2 && Math.hypot(p[0] - p[2], Math.max(0, Math.abs(p[1] - p[3]) - it.hh)) > 130 + it.w / 2)) continue; // shortest way from the line to the words
@@ -124,8 +139,8 @@ export class Dims {
   }
   draw(it, g, { p, q }) {
     const [under, ext, run, ticks, lead] = it.g.children, { A, B, a, b } = g;
-    const past = (o0, e) => { const o = leave(o0, e, g.round || []); const l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (l < 2) return ''; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; return L(o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5); };
-    ext.setAttribute('d', g.off ? past(a, A) + past(b, B) : '');
+    const past = (o0, e, dark) => { const o = leave(o0, e, dark ? g.all : g.round || []); const l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (l < 2) return ''; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; return L(o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5); };
+    ext.setAttribute('d', g.off ? past(a, A, g.dark?.[0]) + past(b, B, g.dark?.[1]) : '');
     const line = g.cloth ? g.cloth.map((u, i) => `${i ? 'L' : 'M'}${f1(u[0])} ${f1(u[1])}`).join('') : g.pin ? [[A, B], [B, A]].map(([p, q]) => { const k = 16 / (g.len || 1); return L(p[0], p[1], p[0] + (p[0] - q[0]) * k, p[1] + (p[1] - q[1]) * k); }).join('') : L(A[0], A[1], B[0], B[1]); run.setAttribute('d', line); under.setAttribute('d', line);
     // end marks: a slash on a straight line, a short bar square to the tape on cloth
     const C = g.cloth, bar = (u, w) => { const l = Math.hypot(u[0] - w[0], u[1] - w[1]) || 1, x = (u[0] - w[0]) / l, y = (u[1] - w[1]) / l; return L(u[0] - y * 6, u[1] + x * 6, u[0] + y * 6, u[1] - x * 6); };
@@ -136,6 +151,16 @@ export class Dims {
   }
 }
 
+const off_ = (it, v, g) => v.moved && g.off;
+/** a line followed along the cloth, without the small steps of its mesh */
+function even(P, times = 3) { let Q = P.map((p) => [...p]); for (let t = 0; t < times; t++) Q = Q.map((p, i) => (i && i < Q.length - 1 ? p.map((x, k) => (Q[i - 1][k] + 2 * x + Q[i + 1][k]) / 4) : p)); return Q; }
+/** a tape pulled round the body: it bridges the folds from crest to crest, so it is the outer curve of the cloth there, closed and smooth */
+function tape(P) {
+  const H = hull(P.map((p) => [...p])); if (H.length < 4) return P; const out = [];
+  for (let i = 0; i < H.length; i++) { const a = H[i], b = H[(i + 1) % H.length], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6)); for (let k = 0; k < n; k++) out.push(a.map((x, j) => x + ((b[j] - x) * k) / n)); }
+  const z = out.reduce((s, p) => s + p[2], 0) / out.length, n = out.length; let Q = out; for (let t = 0; t < 30; t++) Q = Q.map((p, i) => p.map((x, k) => (Q[(i - 1 + n) % n][k] + 2 * x + Q[(i + 1) % n][k]) / 4)); return Q.map((p) => [p[0], p[1], z + (p[2] - z) * 0.5]);
+}
+function hull(P) { P.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const half = (L) => { const h = []; for (const p of L) { while (h.length > 1 && (h.at(-1)[0] - h.at(-2)[0]) * (p[1] - h.at(-2)[1]) - (h.at(-1)[1] - h.at(-2)[1]) * (p[0] - h.at(-2)[0]) <= 0) h.pop(); h.push(p); } h.pop(); return h; }; return [...half(P), ...half([...P].reverse())]; }
 /** is a pixel inside a convex outline */
 const within = (x, y, P, grow = 0) => { let s = 0, near = false; if (grow) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of P) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } if (x < x0 - grow || x > x1 + grow || y < y0 - grow || y > y1 + grow) return false; } for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.5) continue; if (Math.abs(c) / L < grow) { near = true; continue; } if (s && Math.sign(c) !== s) return false; s = Math.sign(c); } return true; };
 /** the point where a line from o to e leaves the turned parts it starts on, so it never runs across their faces */
