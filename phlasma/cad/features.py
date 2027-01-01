@@ -542,11 +542,13 @@ def build(job, params=None, fast=False):
     def flush():
         """apply the waiting same-sign features in one boolean; when the volumes do not prove every one of them good, apply them one by one"""
         todo, pending[:] = list(pending), []
+        nonlocal at_fault
         if not todo:
             return
         cut = todo[0][3]
         if cut and solid is None:
-            raise FeatureError(f"feature {todo[0][0]['id']}: a cut needs a body before it")
+            at_fault = todo[0][0]
+            raise FeatureError(f"feature {at_fault['id']}: a cut needs a body before it")
         if len(todo) > 1:
             tools = [tl for _, groups, *_ in todo for g in groups for tl in g]
             strict = [V for f, _, V, *_ in todo if cut or not f.get("allow_overlap")]
@@ -770,8 +772,10 @@ def build(job, params=None, fast=False):
                 made[fid] = {"tools": src["tools"] + flat, "cut": src["cut"], "volume": src["volume"] * n, "overlap": src.get("overlap")}
                 continue
             raise FeatureError(f"feature {fid}: unknown type {t!r}")
-        except (FeatureError, K.SketchError) as e:
+        except Exception as e:      # OpenCascade or a malformed field: still a failed history that names its feature, not a crash inside an optimizer
             bad = at_fault or f
+            if not isinstance(e, (FeatureError, K.SketchError)):
+                e = FeatureError(f"feature {bad['id']}: {type(e).__name__}: {str(e)[:120]}")
             ok, err = False, f"{type(e).__name__}: {e}"
             hist.append({"id": bad["id"], "type": bad.get("type"), "error": str(e)})
             break
