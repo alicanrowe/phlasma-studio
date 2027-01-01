@@ -3,7 +3,8 @@
 Cloth.k_self only keeps vertices 4 mm apart. On an 8-12 mm mesh a vertex slips through the middle of a triangle without coming
 near a vertex, and once through nothing knows it is on the wrong side: on the IKIYA coat the under-sleeves went through the
 fronts while the arms came down (1 Jan 2027). Here every vertex is held `gap` away from the triangles of every other piece, ON
-THE SIDE IT CAME FROM. The side is read when the vertex first comes within `reach` of the piece and kept for as long as it stays
+THE SIDE IT CAME FROM, or, for pieces with a stated order, on the side that order gives. Otherwise the side is read when the vertex
+first comes within `reach` of the piece and kept for as long as it stays
 there (the vertex-triangle proximity test of Bridson, Fedkiw and Anderson 2002, with the side remembered instead of taken from the
 current position, so a vertex that is pushed through is brought back).
 
@@ -101,9 +102,26 @@ def k_push(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dty
         wp.atomic_add(dx, f[j], -n * (m * w[f[j]] * h[j]))
 
 
+def stated_sides(orders, names, X, tris, piece):
+    """Side of a vertex of piece i on a triangle of piece j, where the job states which of them lies on top: a (P, P) table of 1 and -1, 0 = not stated.
+    orders: lists of piece names, lowest first. X: placed start positions, which say which side of a piece is out (as in LayerOrder)."""
+    num, T = {n: i for i, n in enumerate(names)}, np.asarray(tris)
+    N = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+    away = (N[:, :2] * X[T].mean(1)[:, :2]).sum(1)  # from the body's upright axis
+    out = np.where(np.bincount(np.asarray(piece)[T[:, 0]], away, len(names)) > 0, 1, -1)
+    S = np.zeros((len(names), len(names)), int)
+    for q in orders or []:
+        for k, lo in enumerate(q):
+            for hi in q[k + 1:]:
+                a, b = num[lo], num[hi]
+                S[b, a], S[a, b] = out[a], -out[b]
+    return S
+
+
 class ClothContact:
-    def __init__(self, cl, tris, piece, skip=(), gap=0.003, reach=0.01, held=(), near=0.0015):
-        """skip: pairs of piece numbers left alone. held: pairs that other rules space, kept `near` apart here. gap, reach, near in m."""
+    def __init__(self, cl, tris, piece, skip=(), gap=0.003, reach=0.01, held=(), near=0.0015, sides=None):
+        """skip: pairs of piece numbers left alone. held: pairs that other rules space, kept `near` apart here. gap, reach, near in m.
+        sides: stated_sides(...), used instead of the side a vertex is first seen on."""
         self.cl, self.gap, self.reach, self.n, self.searches = cl, float(gap), float(reach), 0, 0
         self.T, self.pid = np.asarray(tris, np.int32), np.asarray(piece, int)
         P = self.P = int(self.pid.max()) + 1
@@ -125,6 +143,7 @@ class ClothContact:
         near = self.near.tocoo()
         sewn = np.bincount(self.root, minlength=cl.n)[self.root[near.col]] > 1
         self.beside = np.unique(near.row[sewn].astype(np.int64) * cl.n + self.root[near.col[sewn]])
+        self.sides = np.zeros((P, P), int) if sides is None else np.asarray(sides)[:P, :P]
         self.room = 0
         self.keys, self.sgn = np.zeros(0, np.int64), np.zeros(0)  # sorted vertex * P + piece, and the side each was first seen on
         self.at = self.last = None
@@ -180,6 +199,8 @@ class ClothContact:
             k = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
             new = self.keys[k] != keys
             now = np.where(new, now, self.sgn[k])  # ... unless it is already known
+        told = self.sides[self.pid[keys // self.P], keys % self.P]
+        now, new = np.where(told != 0, told, now), new & (told == 0)
         now = self.vote(keys, now, new & ~np.isin(keys, key[row]))  # beside a seam the neighbours may well be on the other side
         self.keys, self.sgn = keys, now
         s = now[np.searchsorted(keys, key)]

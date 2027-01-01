@@ -156,3 +156,21 @@ def test_sheets_squeezed_between_two_body_walls_keep_their_order(final):
     gap = X[:m, 2].mean() - X[m:, 2].mean()
     print("gap mm", gap * 1e3)
     assert (gap > 0.0015) == bool(final)
+
+
+def test_a_stated_order_gives_the_side_whatever_is_seen_first():
+    from phlasma.garment.cloth_contact import stated_sides
+    cl, m = _fall(False, 0)
+    T, pid = np.vstack([cl_t for cl_t in (_sheet(20, 0.012, 0.0)[2], _sheet(8, 0.012, 0.0)[2] + m)]), cl.piece.numpy()
+    X = np.array([[1.0, y, z] for y in (0.0, 0.1) for z in (0.0, 0.1)])  # two upright patches beside the axis, wound both ways
+    P = np.vstack([X, X + [0.01, 0, 0]])
+    F = np.array([[0, 2, 3], [0, 3, 1], [4, 7, 6], [4, 5, 7]])
+    S = stated_sides([["in", "out"]], ["in", "out"], P, F, np.repeat([0, 1], 4))
+    assert S.tolist() == [[0, 1], [1, 0]]  # outer vertex: outside the inner patch (normal out); inner vertex: behind the outer one, whose normal points in
+    x = cl.x.numpy().copy()
+    x[m:, 2] = -0.002  # the small sheet starts just under the wide one ...
+    cl.x.assign(x), cl.xp.assign(x), cl.v.zero_()
+    cl.contact = ClothContact(cl, T, pid, held=[(0, 1)], sides=[[0, -1], [1, 0]])  # ... but is stated to lie on top
+    for _ in range(40):
+        cl.step(1 / 480, 8, self_r=1e-5)
+    assert (_height(cl.positions(), m) > 0).all()
