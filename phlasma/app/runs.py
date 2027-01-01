@@ -119,8 +119,12 @@ def _obj(path):
     return o if isinstance(o, dict) else {}
 
 
+HELD = {"clamp": ("a_mm", "t_mm")}          # sizes the generator searches in a [from, to] range: one number holds it there
+
+
 def new_run(module, verb, job, **meta):
     """make the folder and app.json, held by this process until release(); -> (id, run folder root)"""
+    job = {k: [v, v] if k in HELD.get(verb, ()) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in job.items()}
     now = time.time()
     rid = time.strftime("%y%m%d-%H%M%S-", time.localtime(now)) + f"{int(now % 1 * 4096):03x}{secrets.randbelow(4096):03x}"  # sorts by time within a second too
     root = os.path.join(runs_dir(), rid)
