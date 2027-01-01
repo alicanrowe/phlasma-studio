@@ -21,7 +21,7 @@ import sys
 import time
 import urllib.request
 
-SEED, SEED_FRESH, N = 20270101, 20270103, 8
+SEED, SEED_FRESH, SEED_THIRD, N = 20270101, 20270103, 20270105, 8
 REV = "f76f965585817c621d6ea0d150d745adf670e66e"
 URL = "https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data/resolve/" + REV + "/"
 GEN = [i for i in range(101, 151) if i not in (144,)]      # the 49 generation fixtures at this revision
@@ -320,12 +320,17 @@ def probe(step, probes):
 
 
 def sample(which="first"):
-    """"first": the sample of the first run. "fresh": drawn from what the first did not use"""
+    """"first": the sample of the first run. "fresh": drawn from what the first did not use. "third": drawings neither used"""
+    if which == "read3":
+        return ["111", "113", "123", "128", "129", "143", "145"], []
     r = random.Random(SEED)
     g, e = sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
     if which == "fresh":
         r = random.Random(SEED_FRESH)
         g, e = (sorted(r.sample([str(i) for i in pool if str(i) not in used], N), key=int) for pool, used in ((GEN, g), (EDIT, e)))
+    if which == "third":                                              # drawings only, one shot: drawn from what neither sample used
+        seen = {*g, *(x for x in sample("fresh")[0])}
+        return sorted(random.Random(SEED_THIRD).sample([str(i) for i in GEN if str(i) not in seen], N), key=int), []
     return g, e
 
 
@@ -362,6 +367,12 @@ def jobs(a):
     if a.sample == "model3":
         import cadgenbench_model3 as M3
         return M3.JOBS, M3.NOT_BUILT, {}, {}
+    if a.sample == "read3":
+        import cadgenbench_read3 as R3
+        return R3.JOBS, R3.NOT_BUILT, {}, {}
+    if a.sample == "third":
+        import cadgenbench_third as T
+        return T.JOBS, T.NOT_BUILT, {}, {}
     if a.attempt == 3:
         g, e = after()[a.sample]
         skip = dict.fromkeys(GEN + EDIT, "no job written after the change")
@@ -372,12 +383,16 @@ def jobs(a):
     return F.FIRST if a.attempt == 1 else {**F.FIRST, **F.SECOND}, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
 
 
+SECOND_SHEET = {127: ("input2.png",), 145: ("input2.png",)}       # description.yaml lists the files; known for the 16 drawings used so far
+
+
 def gen(a, ids):
     rows = []
     JOBS, NOT_BUILT = jobs(a)[:2]
     for i in ids:
         i = int(i)
-        fetch(a.data, f"{i}/input.png")
+        for f in ("input.png", *SECOND_SHEET.get(i, ())):
+            fetch(a.data, f"{i}/{f}")
         if i not in JOBS:
             rows.append({"id": i, "result": "not expressible", "missing": NOT_BUILT[i]})
             continue
@@ -492,7 +507,7 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
-    p.add_argument("--sample", choices=["first", "fresh", "model3"], default="first")
+    p.add_argument("--sample", choices=["first", "fresh", "third", "read3", "model3"], default="first", help="third: one shot, built and checked by different agents. read3, model3: practice on sheets already used, after reading them with read_sheet; not blind")
     p.add_argument("--attempt", type=int, choices=[1, 2, 3], default=1, help="fresh sample: 1 is the headline, 2 came after PHLASMA's own errors. Both samples: 3 came after new capabilities were built, and is not blind")
     p.add_argument("--gate-python", default=sys.executable, help="python of an environment where the benchmark runs (OCP 7.9)")
     a = p.parse_args()

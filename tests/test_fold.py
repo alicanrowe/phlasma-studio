@@ -72,3 +72,11 @@ def test_a_part_folded_into_itself_is_not_ok(tmp_path):
     """90 degree bends 20 apart with a long last leg, all the same way, come back through the first leg"""
     r = run(tmp_path, outline=[[0, 0], [160, 0], [160, 40], [0, 40]], bends=[bend(x, r=2) for x in (40, 60, 80, 100)])
     assert r["status"] == "check_failed" and r["failed_checks"], r
+
+
+def test_a_lug_standing_in_a_notch_unfolds(tmp_path):
+    """most of the plate lies beyond the bend line, on the lug's own side: unfold once laid such a lug back over the plate and called a good part unmakeable"""
+    from phlasma.cad.fold import verb
+    out = [[0, 0], [100, 0], [100, 100], [62, 100], [62, 18], [60, 18], [60, 70], [40, 70], [40, 18], [38, 18], [38, 100], [0, 100]]
+    r = verb({"name": "lug", "t": 2, "k": 0.4, "outline": out, "fixed": [10, 50], "bends": [{"id": "b", "line": [[40, 22], [60, 22]], "angle": 90, "r": 2, "dir": "up"}]}, str(tmp_path), lambda *a, **k: None)
+    assert all(c["pass"] for c in r["checks"].values()), r["checks"]

@@ -5957,6 +5957,186 @@
   "detail": "['history']",
   "commit": "be63aa9"
  },
+ "read3/angle": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/arc-radius": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/arcs-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/decimal-point": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/detail-digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/detail-pale-digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/detail-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/diameter-as-radius": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/hole-size": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/last-digit-in-chain": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/left-out": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/made-up": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/pdf-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/pdf-swapped": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/plate-pale": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/plate-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/rounded-thirds": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/tilted-digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
+ "read3/tilted-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'read_sheet'",
+  "commit": "ac3a49e"
+ },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
   "truth": "bad",
