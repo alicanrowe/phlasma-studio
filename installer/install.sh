@@ -30,6 +30,8 @@ if [ -n "$UN" ]; then
     "$DIR/bin/phlasma" install --uninstall
   fi
   [ "$(readlink "$LINK" 2>/dev/null)" != "$DIR/bin/phlasma" ] || rm -f "$LINK"
+  # the marks that say it is ours go last, so an interrupted removal can be run again
+  find "$DIR" -mindepth 1 -maxdepth 1 ! -name pyvenv.cfg ! -name .phlasma-install -exec rm -rf {} +
   rm -rf "$DIR"
   echo "PHLASMA is removed. Your runs are still in ${PHLASMA_APP_HOME:-$HOME/.phlasma/app-data}."
   exit 0
