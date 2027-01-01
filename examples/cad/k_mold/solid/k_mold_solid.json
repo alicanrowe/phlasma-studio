@@ -1,0 +1,798 @@
+{
+ "_doc": "K mold rev d: real STL pieces under the full liquid head (2283 kg/m3, filled to z 489; k_mold_revd.job.json). Run with run.py. Simulation only, nothing built. Limits: 10 MPa and 1.9 mm are the mold job's own panel limits (mold.py panel_fix); E 1500 MPa is mold.py / mold_fea.py, 2000 is moldcheck.py print_E_mpa; printed strength 50 MPa is moldcheck.py print_flex_mpa (buckling only); Poisson 0.38 is mold_fea.py NU; leak gap 0.1 mm is MY CHOICE. 'Bolts stiff' holds both washer faces still: a bolt that is only snug. 450 N is moldcheck.py thread_pullout_n. Pressure inside an opened gap is not added.",
+ "defaults": {
+  "h_mm": [
+   12,
+   8
+  ],
+  "limits": {
+   "stress_mpa": 10.0,
+   "deflection_mm": 1.9,
+   "leak_gap_mm": 0.1,
+   "strength_mpa": 50.0
+  }
+ },
+ "checks": [
+  {
+   "kind": "stiffness",
+   "name": "A8 under the full pour, E 1500",
+   "piece": "A8",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "B8 under the full pour, E 1500",
+   "piece": "B8",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "C8 under the full pour, E 1500",
+   "piece": "C8",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "D4 under the full pour, E 1500",
+   "piece": "D4",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "D2 under the full pour, E 1500",
+   "piece": "D2",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KA2 under the full pour, E 1500",
+   "piece": "KA2",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KA3 under the full pour, E 1500",
+   "piece": "KA3",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KA5 under the full pour, E 1500",
+   "piece": "KA5",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KB3 under the full pour, E 1500",
+   "piece": "KB3",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KC3 under the full pour, E 1500",
+   "piece": "KC3",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KC4 under the full pour, E 1500",
+   "piece": "KC4",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KD2 under the full pour, E 1500",
+   "piece": "KD2",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KD3 under the full pour, E 1500",
+   "piece": "KD3",
+   "E_mpa": 1500
+  },
+  {
+   "kind": "stiffness",
+   "name": "KB3 under the full pour, E 2000",
+   "piece": "KB3",
+   "E_mpa": 2000
+  },
+  {
+   "kind": "buckling",
+   "name": "KB3 pressed in by the concrete, E 1500",
+   "piece": "KB3",
+   "E_mpa": 1500,
+   "radius_mm": 289,
+   "skin_mm": 6.28,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "belly core panel, the one that bends most. Radius 289 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+  },
+  {
+   "kind": "buckling",
+   "name": "KC3 pressed in by the concrete, E 1500",
+   "piece": "KC3",
+   "E_mpa": 1500,
+   "radius_mm": 289,
+   "skin_mm": 6.35,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "tall shoulder core panel. Radius 289 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+  },
+  {
+   "kind": "buckling",
+   "name": "KC4 pressed in by the concrete, E 1500",
+   "piece": "KC4",
+   "E_mpa": 1500,
+   "radius_mm": 289,
+   "skin_mm": 6.35,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "tall shoulder core panel. Radius 289 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+  },
+  {
+   "kind": "buckling",
+   "name": "KD3 pressed in by the concrete, E 1500",
+   "piece": "KD3",
+   "E_mpa": 1500,
+   "radius_mm": 165,
+   "skin_mm": 6.35,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "neck core panel, 272 mm tall. Radius 165 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+  },
+  {
+   "kind": "buckling",
+   "name": "KA3 pressed in by the concrete, E 1500",
+   "piece": "KA3",
+   "E_mpa": 1500,
+   "radius_mm": 238,
+   "skin_mm": 6.29,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "lower core panel. Radius 238 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+  },
+  {
+   "kind": "buckling",
+   "name": "C8 pushed out by the concrete, E 1500",
+   "piece": "C8",
+   "E_mpa": 1500,
+   "radius_mm": 346,
+   "skin_mm": 6.35,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "Outer piece: the concrete stretches it, buckling is not expected."
+  },
+  {
+   "kind": "buckling",
+   "name": "D4 pushed out by the concrete, E 1500",
+   "piece": "D4",
+   "E_mpa": 1500,
+   "radius_mm": 236,
+   "skin_mm": 6.35,
+   "min_load_factor": 3,
+   "max_mesh_change": 0.2,
+   "note": "Outer piece: the concrete stretches it, buckling is not expected."
+  },
+  {
+   "kind": "rod",
+   "name": "hold-down rod in tension, 1210 N uplift",
+   "shape": {
+    "d_mm": 7.98,
+    "length_mm": 1183.7
+   },
+   "spec": {
+    "maxh_mm": 8,
+    "refine": 4,
+    "E_mpa": 200000,
+    "nu": 0.29,
+    "yield_mpa": 250,
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1,
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": -591.85
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 591.85
+      },
+      "force": [
+       0,
+       0,
+       1210
+      ]
+     }
+    ]
+   },
+   "note": "Length between the plates' outer faces (recheck kbolts.md KB-2); 50 mm2 stress area (moldcheck.py rods) as a plain 7.98 mm bar; yield 250 MPa (moldcheck.py). Uplift 2421 N on two rods (recheck kpour.md); 5 N m is about 2600 N with nut factor 0.2 ASSUMED."
+  },
+  {
+   "kind": "rod",
+   "name": "hold-down rod in tension, 3810 N uplift and nuts at 5 N m",
+   "shape": {
+    "d_mm": 7.98,
+    "length_mm": 1183.7
+   },
+   "spec": {
+    "maxh_mm": 8,
+    "refine": 4,
+    "E_mpa": 200000,
+    "nu": 0.29,
+    "yield_mpa": 250,
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1,
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": -591.85
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 591.85
+      },
+      "force": [
+       0,
+       0,
+       3810
+      ]
+     }
+    ]
+   },
+   "note": "Length between the plates' outer faces (recheck kbolts.md KB-2); 50 mm2 stress area (moldcheck.py rods) as a plain 7.98 mm bar; yield 250 MPa (moldcheck.py). Uplift 2421 N on two rods (recheck kpour.md); 5 N m is about 2600 N with nut factor 0.2 ASSUMED."
+  },
+  {
+   "kind": "rod",
+   "name": "bridge 2x6, core uplift 2421 N, E 9000",
+   "shape": {
+    "length_mm": 760,
+    "b_mm": 38,
+    "h_mm": 139.7
+   },
+   "spec": {
+    "maxh_mm": 20,
+    "refine": 11,
+    "E_mpa": 9000,
+    "nu": 0.3,
+    "yield_mpa": 9,
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1,
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -380.1,
+         -19.1,
+         -70
+        ],
+        [
+         -379.9,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "box": [
+        [
+         379.9,
+         -19.1,
+         -70
+        ],
+        [
+         380.1,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "near": [
+        -380,
+        0,
+        0
+       ],
+       "radius": 25
+      },
+      "dofs": "x",
+      "on": "points"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "box": [
+        [
+         -95,
+         -19.1,
+         -69.9
+        ],
+        [
+         95,
+         19.1,
+         -69.8
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       2421
+      ]
+     }
+    ]
+   },
+   "note": "38 x 140 bridge, 760 mm between rods, E 9000 and bending limit 9 MPa from moldcheck.py (bridge). 2421 N core uplift, or 2 x 2600 N from nuts tightened to 5 N m (nut factor 0.2 ASSUMED, recheck BUILD_DAY_proposed.md), from below over the middle. Wood twists far more easily than a solid with that E: E 3600 is the low end (ASSUMED shear modulus E/16, which enters under a square root)."
+  },
+  {
+   "kind": "rod",
+   "name": "bridge 2x6, core uplift 2421 N, E 3600",
+   "shape": {
+    "length_mm": 760,
+    "b_mm": 38,
+    "h_mm": 139.7
+   },
+   "spec": {
+    "maxh_mm": 20,
+    "refine": 11,
+    "E_mpa": 3600,
+    "nu": 0.3,
+    "yield_mpa": 9,
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1,
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -380.1,
+         -19.1,
+         -70
+        ],
+        [
+         -379.9,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "box": [
+        [
+         379.9,
+         -19.1,
+         -70
+        ],
+        [
+         380.1,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "near": [
+        -380,
+        0,
+        0
+       ],
+       "radius": 25
+      },
+      "dofs": "x",
+      "on": "points"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "box": [
+        [
+         -95,
+         -19.1,
+         -69.9
+        ],
+        [
+         95,
+         19.1,
+         -69.8
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       2421
+      ]
+     }
+    ]
+   },
+   "note": "38 x 140 bridge, 760 mm between rods, E 9000 and bending limit 9 MPa from moldcheck.py (bridge). 2421 N core uplift, or 2 x 2600 N from nuts tightened to 5 N m (nut factor 0.2 ASSUMED, recheck BUILD_DAY_proposed.md), from below over the middle. Wood twists far more easily than a solid with that E: E 3600 is the low end (ASSUMED shear modulus E/16, which enters under a square root)."
+  },
+  {
+   "kind": "rod",
+   "name": "bridge 2x6, nuts at 5 N m 5200 N, E 9000",
+   "shape": {
+    "length_mm": 760,
+    "b_mm": 38,
+    "h_mm": 139.7
+   },
+   "spec": {
+    "maxh_mm": 20,
+    "refine": 11,
+    "E_mpa": 9000,
+    "nu": 0.3,
+    "yield_mpa": 9,
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1,
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -380.1,
+         -19.1,
+         -70
+        ],
+        [
+         -379.9,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "box": [
+        [
+         379.9,
+         -19.1,
+         -70
+        ],
+        [
+         380.1,
+         19.1,
+         70
+        ]
+       ]
+      },
+      "dofs": "yz"
+     },
+     {
+      "select": {
+       "near": [
+        -380,
+        0,
+        0
+       ],
+       "radius": 25
+      },
+      "dofs": "x",
+      "on": "points"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "box": [
+        [
+         -95,
+         -19.1,
+         -69.9
+        ],
+        [
+         95,
+         19.1,
+         -69.8
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       5200
+      ]
+     }
+    ]
+   },
+   "note": "38 x 140 bridge, 760 mm between rods, E 9000 and bending limit 9 MPa from moldcheck.py (bridge). 2421 N core uplift, or 2 x 2600 N from nuts tightened to 5 N m (nut factor 0.2 ASSUMED, recheck BUILD_DAY_proposed.md), from below over the middle. Wood twists far more easily than a solid with that E: E 3600 is the low end (ASSUMED shear modulus E/16, which enters under a square root)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam A8/B8, bolts stiff, no preload",
+   "pieces": [
+    "A8",
+    "B8"
+   ],
+   "point": [
+    280.5,
+    0,
+    -252.6
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ],
+   "bolts": [
+    [
+     280.5,
+     -52.4,
+     -252.6
+    ],
+    [
+     280.5,
+     52.4,
+     -252.6
+    ]
+   ],
+   "along": [
+    0,
+    1,
+    0
+   ],
+   "span": [
+    -100,
+    100
+   ],
+   "preload_n": null,
+   "E_mpa": 1500,
+   "note": "Bolts J035, J036 (recheck bolt_schedule.csv)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam B8/C8, bolts stiff, no preload",
+   "pieces": [
+    "B8",
+    "C8"
+   ],
+   "point": [
+    325.7,
+    0,
+    -86.1
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ],
+   "bolts": [
+    [
+     325.7,
+     -51.6,
+     -86.1
+    ],
+    [
+     325.7,
+     51.6,
+     -86.1
+    ]
+   ],
+   "along": [
+    0,
+    1,
+    0
+   ],
+   "span": [
+    -110,
+    110
+   ],
+   "preload_n": null,
+   "E_mpa": 1500,
+   "note": "Bolts J067, J068; the most loaded joint (318 N a bolt, recheck kbolts.md)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam D3/D4, bolts stiff, no preload",
+   "pieces": [
+    "D3",
+    "D4"
+   ],
+   "point": [
+    99.2,
+    -99.2,
+    327
+   ],
+   "normal": [
+    0.70711,
+    0.70711,
+    0
+   ],
+   "bolts": [
+    [
+     99.2,
+     -99.2,
+     327
+    ]
+   ],
+   "along": [
+    0,
+    0,
+    1
+   ],
+   "span": [
+    195,
+    485
+   ],
+   "preload_n": null,
+   "E_mpa": 1500,
+   "note": "One bolt, J107, in 310 mm (recheck kbolts.md KB-9)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam A8/B8, 450 N preload a bolt",
+   "pieces": [
+    "A8",
+    "B8"
+   ],
+   "point": [
+    280.5,
+    0,
+    -252.6
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ],
+   "bolts": [
+    [
+     280.5,
+     -52.4,
+     -252.6
+    ],
+    [
+     280.5,
+     52.4,
+     -252.6
+    ]
+   ],
+   "along": [
+    0,
+    1,
+    0
+   ],
+   "span": [
+    -100,
+    100
+   ],
+   "preload_n": 450,
+   "E_mpa": 1500,
+   "note": "Bolts J035, J036 (recheck bolt_schedule.csv)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam B8/C8, 450 N preload a bolt",
+   "pieces": [
+    "B8",
+    "C8"
+   ],
+   "point": [
+    325.7,
+    0,
+    -86.1
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ],
+   "bolts": [
+    [
+     325.7,
+     -51.6,
+     -86.1
+    ],
+    [
+     325.7,
+     51.6,
+     -86.1
+    ]
+   ],
+   "along": [
+    0,
+    1,
+    0
+   ],
+   "span": [
+    -110,
+    110
+   ],
+   "preload_n": 450,
+   "E_mpa": 1500,
+   "note": "Bolts J067, J068; the most loaded joint (318 N a bolt, recheck kbolts.md)."
+  },
+  {
+   "kind": "seam",
+   "name": "seam D3/D4, 450 N preload a bolt",
+   "pieces": [
+    "D3",
+    "D4"
+   ],
+   "point": [
+    99.2,
+    -99.2,
+    327
+   ],
+   "normal": [
+    0.70711,
+    0.70711,
+    0
+   ],
+   "bolts": [
+    [
+     99.2,
+     -99.2,
+     327
+    ]
+   ],
+   "along": [
+    0,
+    0,
+    1
+   ],
+   "span": [
+    195,
+    485
+   ],
+   "preload_n": 450,
+   "E_mpa": 1500,
+   "note": "One bolt, J107, in 310 mm (recheck kbolts.md KB-9)."
+  },
+  {
+   "kind": "seam",
+   "name": "joint BASE/A8, no bolt in it",
+   "pieces": [
+    "A8"
+   ],
+   "point": [
+    170,
+    0,
+    -419.1
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ],
+   "bolts": [],
+   "along": [
+    0,
+    1,
+    0
+   ],
+   "span": [
+    -90,
+    90
+   ],
+   "preload_n": null,
+   "E_mpa": 1500,
+   "note": "The joint has no bolt in the 27 Dec files (recheck kbolts.md KB-3). BASE taken as rigid and flat."
+  }
+ ]
+}

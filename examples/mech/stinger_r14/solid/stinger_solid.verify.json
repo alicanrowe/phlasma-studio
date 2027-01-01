@@ -1,0 +1,2902 @@
+{
+ "name": "stinger_solid",
+ "revision": "r14 files of 27 Dec 2026",
+ "_doc": "Modal, buckling and contact checks on the Stinger r14 order files. Run it with run.py, which builds the geometry folder. Simulation only, nothing built; not a verdict on the machine. Every note says which values are ASSUMED; README.md lists the sources.",
+ "stages": {
+  "modal": [
+   {
+    "name": "tower top plate, Z motor 0.30 kg (low)",
+    "geometry": "geometry/tower_top_plate.step",
+    "maxh_mm": 10,
+    "refine": 5,
+    "grading": 0.95,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -72.5,
+         -442.5,
+         566.2
+        ],
+        [
+         -67.5,
+         -437.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         67.5,
+         -442.5,
+         566.2
+        ],
+        [
+         72.5,
+         -437.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -72.5,
+         -394.5,
+         566.2
+        ],
+        [
+         -67.5,
+         -389.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         67.5,
+         -394.5,
+         566.2
+        ],
+        [
+         72.5,
+         -389.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -47.5,
+         -386.5,
+         566.2
+        ],
+        [
+         -42.5,
+         -381.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         42.5,
+         -386.5,
+         566.2
+        ],
+        [
+         47.5,
+         -381.5,
+         574.4
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -21.2,
+         -446.2,
+         574.2
+        ],
+        [
+         21.2,
+         -403.8,
+         574.4
+        ]
+       ]
+      },
+      "mass_kg": 0.3,
+      "at": [
+       0,
+       -425,
+       598.3
+      ],
+      "inertia_kg_mm2": [
+       102,
+       102,
+       88
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     },
+     {
+      "hz": 1500,
+      "why": "Z motor full steps/s at 450 rpm (reports/stinger_r14_drives.json zcar motor_rpm_max; 200 steps a turn)"
+     }
+    ],
+    "note": "ASSUMED: motor mass 0.3 kg (17HS19-2004S1 mass is in no package file), bolted straight on the plate (the 50 mm spacers are not in the model), screw holes held rigidly."
+   },
+   {
+    "name": "tower top plate, Z motor 0.40 kg (high)",
+    "geometry": "geometry/tower_top_plate.step",
+    "maxh_mm": 10,
+    "refine": 5,
+    "grading": 0.95,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -72.5,
+         -442.5,
+         566.2
+        ],
+        [
+         -67.5,
+         -437.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         67.5,
+         -442.5,
+         566.2
+        ],
+        [
+         72.5,
+         -437.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -72.5,
+         -394.5,
+         566.2
+        ],
+        [
+         -67.5,
+         -389.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         67.5,
+         -394.5,
+         566.2
+        ],
+        [
+         72.5,
+         -389.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -47.5,
+         -386.5,
+         566.2
+        ],
+        [
+         -42.5,
+         -381.5,
+         574.4
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         42.5,
+         -386.5,
+         566.2
+        ],
+        [
+         47.5,
+         -381.5,
+         574.4
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -21.2,
+         -446.2,
+         574.2
+        ],
+        [
+         21.2,
+         -403.8,
+         574.4
+        ]
+       ]
+      },
+      "mass_kg": 0.4,
+      "at": [
+       0,
+       -425,
+       598.3
+      ],
+      "inertia_kg_mm2": [
+       136,
+       136,
+       118
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     },
+     {
+      "hz": 1500,
+      "why": "Z motor full steps/s at 450 rpm (reports/stinger_r14_drives.json zcar motor_rpm_max; 200 steps a turn)"
+     }
+    ],
+    "note": "ASSUMED: motor mass 0.4 kg (17HS19-2004S1 mass is in no package file), bolted straight on the plate (the 50 mm spacers are not in the model), screw holes held rigidly."
+   },
+   {
+    "name": "gearbox arm, held at its four screws, 1.8 kg drive",
+    "geometry": "geometry/gearbox_arm.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "bonded": true,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         177.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         183.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         223.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         229.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         269.59
+        ],
+        [
+         146.8,
+         -328.63,
+         275.59
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         329.59
+        ],
+        [
+         146.8,
+         -328.63,
+         335.59
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "plane": "x",
+       "at": 156.7
+      },
+      "mass_kg": 1.8,
+      "at": [
+       185.7,
+       -140,
+       345
+      ],
+      "inertia_kg_mm2": [
+       4500,
+       3600,
+       2700
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -147.2,
+         302.4
+        ],
+        [
+         146.8,
+         -114.9,
+         334.8
+        ]
+       ]
+      },
+      "mass_kg": 8.08,
+      "at": [
+       140.35,
+       -131.03,
+       318.59
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     }
+    ],
+    "note": "ASSUMED: gearbox and NEMA 23 together 1.8 kg and their centre; half the 16.16 kg pitching assembly (BALANCE.md) hung on the bearing bore as a point; arm and flange plate act as one piece (the four M5 holes are missing in the 27 Dec DXF, recheck P2); held only in the four screw holes (soft end)."
+   },
+   {
+    "name": "gearbox arm, held at its four screws, 2.8 kg drive",
+    "geometry": "geometry/gearbox_arm.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "bonded": true,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         177.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         183.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         223.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         229.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         269.59
+        ],
+        [
+         146.8,
+         -328.63,
+         275.59
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         329.59
+        ],
+        [
+         146.8,
+         -328.63,
+         335.59
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "plane": "x",
+       "at": 156.7
+      },
+      "mass_kg": 2.8,
+      "at": [
+       185.7,
+       -140,
+       345
+      ],
+      "inertia_kg_mm2": [
+       7000,
+       5600,
+       4200
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -147.2,
+         302.4
+        ],
+        [
+         146.8,
+         -114.9,
+         334.8
+        ]
+       ]
+      },
+      "mass_kg": 8.08,
+      "at": [
+       140.35,
+       -131.03,
+       318.59
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     }
+    ],
+    "note": "ASSUMED: gearbox and NEMA 23 together 2.8 kg and their centre; half the 16.16 kg pitching assembly (BALANCE.md) hung on the bearing bore as a point; arm and flange plate act as one piece (the four M5 holes are missing in the 27 Dec DXF, recheck P2); held only in the four screw holes (soft end)."
+   },
+   {
+    "name": "gearbox arm, whole edge clamped, 1.8 kg drive",
+    "geometry": "geometry/gearbox_arm.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "bonded": true,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -338.01,
+       "tol": 0.1
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "plane": "x",
+       "at": 156.7
+      },
+      "mass_kg": 1.8,
+      "at": [
+       185.7,
+       -140,
+       345
+      ],
+      "inertia_kg_mm2": [
+       4500,
+       3600,
+       2700
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -147.2,
+         302.4
+        ],
+        [
+         146.8,
+         -114.9,
+         334.8
+        ]
+       ]
+      },
+      "mass_kg": 8.08,
+      "at": [
+       140.35,
+       -131.03,
+       318.59
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     }
+    ],
+    "note": "ASSUMED: gearbox and NEMA 23 together 1.8 kg and their centre; half the 16.16 kg pitching assembly (BALANCE.md) hung on the bearing bore as a point; arm and flange plate act as one piece (the four M5 holes are missing in the 27 Dec DXF, recheck P2); whole rear edge clamped (stiff end)."
+   },
+   {
+    "name": "encoder arm with half the cradle",
+    "geometry": "geometry/yoke_arm.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         177.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         183.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         223.58999999999997
+        ],
+        [
+         146.8,
+         -328.63,
+         229.58999999999997
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         269.59
+        ],
+        [
+         146.8,
+         -328.63,
+         275.59
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -334.63,
+         329.59
+        ],
+        [
+         146.8,
+         -328.63,
+         335.59
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -147.2,
+         302.4
+        ],
+        [
+         146.8,
+         -114.9,
+         334.8
+        ]
+       ]
+      },
+      "mass_kg": 8.08,
+      "at": [
+       140.35,
+       -131.03,
+       318.59
+      ]
+     }
+    ],
+    "modes": 3,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     }
+    ],
+    "note": "ASSUMED: half the 16.16 kg pitching assembly as a point on the bearing bore; held only in the four screw holes."
+   },
+   {
+    "name": "encoder arm with half the cradle, whole edge clamped",
+    "geometry": "geometry/yoke_arm.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -338.01,
+       "tol": 0.1
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         133.9,
+         -147.2,
+         302.4
+        ],
+        [
+         146.8,
+         -114.9,
+         334.8
+        ]
+       ]
+      },
+      "mass_kg": 8.08,
+      "at": [
+       140.35,
+       -131.03,
+       318.59
+      ]
+     }
+    ],
+    "modes": 3,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     },
+     {
+      "hz": 375,
+      "why": "Z motor electrical cycles/s (full steps / 4)"
+     }
+    ],
+    "note": "As above with the whole rear edge clamped (stiff end)."
+   },
+   {
+    "name": "cradle front plate, drum and Geneva motor, side edges clamped",
+    "geometry": "geometry/cradle_front_plate.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "plane": "x",
+       "at": -110.0,
+       "tol": 0.05
+      }
+     },
+     {
+      "select": {
+       "plane": "x",
+       "at": 110.0,
+       "tol": 0.05
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -21.1,
+         5.6,
+         -0.1
+        ],
+        [
+         21.1,
+         48.0,
+         12.8
+        ]
+       ]
+      },
+      "mass_kg": 8.85,
+      "at": [
+       0,
+       26.75,
+       6.35
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -21,
+         -57.8,
+         -0.01
+        ],
+        [
+         21,
+         -15.8,
+         0.01
+        ]
+       ]
+      },
+      "mass_kg": 0.46,
+      "at": [
+       0,
+       -36.8,
+       -19
+      ]
+     }
+    ],
+    "modes": 3,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 0.86,
+      "why": "Geneva motor turns/s: crank 10 rpm x 5.18 (stinger_r14.verify.json drives; bom_v5.csv PG5 5.18:1)"
+     },
+     {
+      "hz": 172.7,
+      "why": "Geneva motor full steps/s"
+     },
+     {
+      "hz": 43.2,
+      "why": "Geneva motor electrical cycles/s"
+     },
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     }
+    ],
+    "note": "Drum 8.85 kg (STAGE_LOADS.md) as a point in the front bearing bore, Geneva motor 0.46 kg (BALANCE.md). ASSUMED: both side edges clamped to the cheeks (stiff end); the rear plate's help is not counted."
+   },
+   {
+    "name": "cradle front plate, drum and Geneva motor, side edges hinged",
+    "geometry": "geometry/cradle_front_plate.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "grading": 0.7,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -110.05,
+         -70,
+         -0.01
+        ],
+        [
+         -109.95,
+         70,
+         0.01
+        ]
+       ]
+      },
+      "on": "points"
+     },
+     {
+      "select": {
+       "box": [
+        [
+         109.95,
+         -70,
+         -0.01
+        ],
+        [
+         110.05,
+         70,
+         0.01
+        ]
+       ]
+      },
+      "on": "points"
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -21.1,
+         5.6,
+         -0.1
+        ],
+        [
+         21.1,
+         48.0,
+         12.8
+        ]
+       ]
+      },
+      "mass_kg": 8.85,
+      "at": [
+       0,
+       26.75,
+       6.35
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -21,
+         -57.8,
+         -0.01
+        ],
+        [
+         21,
+         -15.8,
+         0.01
+        ]
+       ]
+      },
+      "mass_kg": 0.46,
+      "at": [
+       0,
+       -36.8,
+       -19
+      ]
+     }
+    ],
+    "modes": 3,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": 0.86,
+      "why": "Geneva motor turns/s: crank 10 rpm x 5.18 (stinger_r14.verify.json drives; bom_v5.csv PG5 5.18:1)"
+     },
+     {
+      "hz": 172.7,
+      "why": "Geneva motor full steps/s"
+     },
+     {
+      "hz": 43.2,
+      "why": "Geneva motor electrical cycles/s"
+     },
+     {
+      "hz": 1.667,
+      "why": "pitch motor turns/s = worm mesh, 100 rpm (stinger_r14_drives.json pitch motor_rpm_max)"
+     },
+     {
+      "hz": 83.4,
+      "why": "pitch motor electrical cycles/s"
+     },
+     {
+      "hz": 333.5,
+      "why": "pitch motor full steps/s at 100 rpm"
+     }
+    ],
+    "note": "Drum 8.85 kg (STAGE_LOADS.md) as a point in the front bearing bore, Geneva motor 0.46 kg (BALANCE.md). ASSUMED: side edges held along one line only, free to hinge (soft end)."
+   },
+   {
+    "name": "base plate with the whole machine on it, tower 6 kg (low)",
+    "geometry": "geometry/base_plate.step",
+    "maxh_mm": 25,
+    "refine": 14,
+    "grading": 0.7,
+    "E_mpa": 70300,
+    "nu": 0.33,
+    "rho_kg_m3": 2680,
+    "fixes": [
+     {
+      "select": {
+       "near": [
+        -240,
+        -404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        -240,
+        404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        240,
+        -404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        240,
+        404,
+        0
+       ],
+       "radius": 16
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -80,
+         -300,
+         6.3
+        ],
+        [
+         80,
+         -220,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 6.0,
+      "at": [
+       0,
+       -239,
+       300
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -80,
+         -300,
+         6.3
+        ],
+        [
+         80,
+         -220,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 16.16,
+      "at": [
+       0,
+       1.64,
+       280.35
+      ],
+      "inertia_kg_mm2": [
+       191600,
+       191600,
+       191600
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -195,
+         76,
+         6.3
+        ],
+        [
+         -105,
+         236,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 5.7,
+      "at": [
+       -75,
+       156,
+       60
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         105,
+         76,
+         6.3
+        ],
+        [
+         195,
+         236,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 5.7,
+      "at": [
+       75,
+       156,
+       60
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -21.2,
+         370.8,
+         -0.01
+        ],
+        [
+         21.2,
+         413.2,
+         0.01
+        ]
+       ]
+      },
+      "mass_kg": 0.4,
+      "at": [
+       0,
+       392,
+       -24
+      ]
+     }
+    ],
+    "modes": 6,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": [
+       1.5,
+       1.875
+      ],
+      "why": "Y motor turns/s: 90 rpm in stinger_r14_drives.json, 112.5 rpm with the 16T pulley (bom_v5.csv, 32 mm a turn, 60 mm/s)"
+     },
+     {
+      "hz": [
+       300,
+       375
+      ],
+      "why": "Y motor full steps/s, same two pulleys"
+     },
+     {
+      "hz": [
+       75,
+       94
+      ],
+      "why": "Y motor electrical cycles/s"
+     },
+     {
+      "hz": [
+       25,
+       30
+      ],
+      "why": "X screw turns/s at 1500 to 1800 rpm (stinger_r14_drives.json xstage)"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     }
+    ],
+    "note": "Pitching assembly 16.16 kg, radius of gyration 108.9 mm (BALANCE.md, stinger_r14_balance_inputs.json), stages 11.4 kg (STAGE_LOADS.md). ASSUMED: tower and yoke 6.0 kg, glued over the whole tower footprint (160 x 80 mm); Y motor 0.4 kg; feet are rigid 32 mm pads (real ones are rubber, softer); 5052-H32 E 70300, density 2680 (ASM values, not in the package)."
+   },
+   {
+    "name": "base plate with the whole machine on it, tower 12 kg (high)",
+    "geometry": "geometry/base_plate.step",
+    "maxh_mm": 25,
+    "refine": 14,
+    "grading": 0.7,
+    "E_mpa": 70300,
+    "nu": 0.33,
+    "rho_kg_m3": 2680,
+    "fixes": [
+     {
+      "select": {
+       "near": [
+        -240,
+        -404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        -240,
+        404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        240,
+        -404,
+        0
+       ],
+       "radius": 16
+      }
+     },
+     {
+      "select": {
+       "near": [
+        240,
+        404,
+        0
+       ],
+       "radius": 16
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -80,
+         -300,
+         6.3
+        ],
+        [
+         80,
+         -220,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 12.0,
+      "at": [
+       0,
+       -239,
+       300
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -80,
+         -300,
+         6.3
+        ],
+        [
+         80,
+         -220,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 16.16,
+      "at": [
+       0,
+       1.64,
+       280.35
+      ],
+      "inertia_kg_mm2": [
+       191600,
+       191600,
+       191600
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -195,
+         76,
+         6.3
+        ],
+        [
+         -105,
+         236,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 5.7,
+      "at": [
+       -75,
+       156,
+       60
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         105,
+         76,
+         6.3
+        ],
+        [
+         195,
+         236,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 5.7,
+      "at": [
+       75,
+       156,
+       60
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -21.2,
+         370.8,
+         -0.01
+        ],
+        [
+         21.2,
+         413.2,
+         0.01
+        ]
+       ]
+      },
+      "mass_kg": 0.4,
+      "at": [
+       0,
+       392,
+       -24
+      ]
+     }
+    ],
+    "modes": 6,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": [
+       1.5,
+       1.875
+      ],
+      "why": "Y motor turns/s: 90 rpm in stinger_r14_drives.json, 112.5 rpm with the 16T pulley (bom_v5.csv, 32 mm a turn, 60 mm/s)"
+     },
+     {
+      "hz": [
+       300,
+       375
+      ],
+      "why": "Y motor full steps/s, same two pulleys"
+     },
+     {
+      "hz": [
+       75,
+       94
+      ],
+      "why": "Y motor electrical cycles/s"
+     },
+     {
+      "hz": [
+       25,
+       30
+      ],
+      "why": "X screw turns/s at 1500 to 1800 rpm (stinger_r14_drives.json xstage)"
+     },
+     {
+      "hz": 7.5,
+      "why": "Z screw turns/s at 450 rpm (same)"
+     }
+    ],
+    "note": "Pitching assembly 16.16 kg, radius of gyration 108.9 mm (BALANCE.md, stinger_r14_balance_inputs.json), stages 11.4 kg (STAGE_LOADS.md). ASSUMED: tower and yoke 12.0 kg, glued over the whole tower footprint (160 x 80 mm); Y motor 0.4 kg; feet are rigid 32 mm pads (real ones are rubber, softer); 5052-H32 E 70300, density 2680 (ASM values, not in the package)."
+   },
+   {
+    "name": "Y plate with the X motor and X carriage",
+    "geometry": "geometry/Y_plate.step",
+    "maxh_mm": 15,
+    "refine": 8,
+    "grading": 0.7,
+    "E_mpa": 70300,
+    "nu": 0.33,
+    "rho_kg_m3": 2680,
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -170,
+         -65,
+         -0.01
+        ],
+        [
+         -130,
+         -25,
+         0.01
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -170,
+         25,
+         -0.01
+        ],
+        [
+         -130,
+         65,
+         0.01
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         130,
+         -65,
+         -0.01
+        ],
+        [
+         170,
+         -25,
+         0.01
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         130,
+         25,
+         -0.01
+        ],
+        [
+         170,
+         65,
+         0.01
+        ]
+       ]
+      }
+     }
+    ],
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         170,
+         -40,
+         6.3
+        ],
+        [
+         200.1,
+         40,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 0.4,
+      "at": [
+       221,
+       0,
+       29
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -92,
+         -76,
+         6.3
+        ],
+        [
+         -28,
+         -24,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 2.4,
+      "at": [
+       -60,
+       -50,
+       25
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -92,
+         24,
+         6.3
+        ],
+        [
+         -28,
+         76,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 2.4,
+      "at": [
+       -60,
+       50,
+       25
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         28,
+         -76,
+         6.3
+        ],
+        [
+         92,
+         -24,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 2.4,
+      "at": [
+       60,
+       -50,
+       25
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         28,
+         24,
+         6.3
+        ],
+        [
+         92,
+         76,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 2.4,
+      "at": [
+       60,
+       50,
+       25
+      ]
+     }
+    ],
+    "modes": 4,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": [
+       25,
+       30
+      ],
+      "why": "X screw turns/s at 1500 to 1800 rpm (stinger_r14_drives.json xstage)"
+     },
+     {
+      "hz": [
+       1250,
+       1500
+      ],
+      "why": "X motor electrical cycles/s"
+     },
+     {
+      "hz": [
+       1.5,
+       1.875
+      ],
+      "why": "Y motor turns/s: 90 rpm in stinger_r14_drives.json, 112.5 rpm with the 16T pulley (bom_v5.csv, 32 mm a turn, 60 mm/s)"
+     },
+     {
+      "hz": [
+       300,
+       375
+      ],
+      "why": "Y motor full steps/s, same two pulleys"
+     },
+     {
+      "hz": [
+       75,
+       94
+      ],
+      "why": "Y motor electrical cycles/s"
+     }
+    ],
+    "note": "The X motor's full steps (5000 to 6000 a second) are left out: thirty-odd modes lie below them and the top ones do not settle. X carriage and stones 9.6 kg (STAGE_LOADS.md) split over its four blocks. ASSUMED: block places x +-60, y +-50; motor 0.4 kg, its bracket rigid; Y blocks hold rigid 32 x 28 mm pads; 5052-H32 constants as for the base plate. The X rails would stiffen the plate and are left out."
+   },
+   {
+    "name": "bed plate under the stones, on soft springs",
+    "geometry": "geometry/bed_plate.step",
+    "maxh_mm": 20,
+    "refine": 11,
+    "grading": 0.7,
+    "E_mpa": 70300,
+    "nu": 0.33,
+    "rho_kg_m3": 2680,
+    "free": true,
+    "masses": [
+     {
+      "select": {
+       "box": [
+        [
+         -101.6,
+         -124,
+         6.3
+        ],
+        [
+         101.6,
+         -48,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 0.7,
+      "at": [
+       0,
+       -86,
+       20.6
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -101.6,
+         -38,
+         6.3
+        ],
+        [
+         101.6,
+         38,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 0.7,
+      "at": [
+       0,
+       0,
+       20.6
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -101.6,
+         48,
+         6.3
+        ],
+        [
+         101.6,
+         124,
+         6.4
+        ]
+       ]
+      },
+      "mass_kg": 0.7,
+      "at": [
+       0,
+       86,
+       20.6
+      ]
+     }
+    ],
+    "modes": 3,
+    "min_hz": 30,
+    "avoid": [
+     {
+      "hz": [
+       1.5,
+       1.875
+      ],
+      "why": "Y motor turns/s: 90 rpm in stinger_r14_drives.json, 112.5 rpm with the 16T pulley (bom_v5.csv, 32 mm a turn, 60 mm/s)"
+     },
+     {
+      "hz": [
+       300,
+       375
+      ],
+      "why": "Y motor full steps/s, same two pulleys"
+     },
+     {
+      "hz": [
+       25,
+       30
+      ],
+      "why": "X screw turns/s at 1500 to 1800 rpm (stinger_r14_drives.json xstage)"
+     }
+    ],
+    "note": "The plate the 30 N hone force lands on. It floats on four 1.6 N/mm springs (bom_v5.csv), so it is solved free; the bounce on the springs is hand arithmetic in README.md. Stones 0.7 kg each (STAGE_LOADS.md, estimated). ASSUMED: stones spread over their 203 x 76 mm and add mass and stiffness under them; stone rows centred at y -86, 0, 86."
+   }
+  ],
+  "buckling": [
+   {
+    "name": "Z lead screw, free bottom end",
+    "geometry": "geometry/z_screw_core.step",
+    "maxh_mm": 6,
+    "refine": 3,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 0
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 294
+      },
+      "force": [
+       0,
+       0,
+       -174.4
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "Peak Z force 174.4 N, no strut credited (stinger_r14_drives.json zcar). WORST CASE: taken as a push on the far end although the weight hangs on the screw (tension). ASSUMED: the nut gives no side support; 304 stainless; core 5.5 mm as in the package's fatigue stage."
+   },
+   {
+    "name": "Z lead screw, nut guided sideways",
+    "geometry": "geometry/z_screw_core.step",
+    "maxh_mm": 6,
+    "refine": 3,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 0
+      }
+     },
+     {
+      "select": {
+       "plane": "z",
+       "at": 294
+      },
+      "dofs": "xy"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 294
+      },
+      "force": [
+       0,
+       0,
+       -174.4
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "As above with the nut held sideways by the carriage on its rails (what the CAD shows)."
+   },
+   {
+    "name": "X lead screw over its whole length",
+    "geometry": "geometry/x_screw_core.step",
+    "maxh_mm": 6,
+    "refine": 3,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 0
+      }
+     },
+     {
+      "select": {
+       "plane": "z",
+       "at": 361
+      },
+      "dofs": "xy"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 361
+      },
+      "force": [
+       0,
+       0,
+       -76.7
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "Force = 2 pi x 0.0244 N m / 2 mm = 76.7 N, an upper bound from the torque in stinger_r14_drives.json (screw friction not taken off). ASSUMED: 304, both ends held sideways, thrust end held square."
+   },
+   {
+    "name": "gas strut rod",
+    "geometry": "geometry/strut_rod.step",
+    "maxh_mm": 8,
+    "refine": 4,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 0
+      }
+     },
+     {
+      "select": {
+       "plane": "z",
+       "at": 428
+      },
+      "dofs": "xy"
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "z",
+       "at": 428
+      },
+      "force": [
+       0,
+       0,
+       -100
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "100 N gas spring (bom_v5.csv), 8 mm rod (CAD). WORST CASE: the whole 428 mm gap as bare rod. The strut on order does not fit that gap (recheck parts_table.csv)."
+   },
+   {
+    "name": "tower upright",
+    "geometry": "geometry/tower_upright.step",
+    "maxh_mm": 14,
+    "refine": 8,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -252.48,
+       "tol": 0.1
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "y",
+       "at": 252.48,
+       "tol": 0.1
+      },
+      "force": [
+       0,
+       -90,
+       0
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "Half of the 174.4 N Z peak plus the motor, on one upright. WORST CASE: top end free, no help from the cross plate."
+   },
+   {
+    "name": "bridge leg",
+    "geometry": "geometry/bridge_leg.step",
+    "maxh_mm": 12,
+    "refine": 7,
+    "material": "6061_T6",
+    "fixes": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -127.45,
+       "tol": 0.1
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "y",
+       "at": 127.45,
+       "tol": 0.1
+      },
+      "force": [
+       0,
+       -50,
+       0
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "ASSUMED 50 N a leg (the two tongue springs are about 24 N each plus the beam's weight). WORST CASE: top end free."
+   },
+   {
+    "name": "drum axle, whole pitching weight end-on",
+    "geometry": "geometry/drum_axle.step",
+    "maxh_mm": 10,
+    "refine": 5,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -372.3
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -220.7
+      },
+      "force": [
+       0,
+       -158.475,
+       0
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "158.475 N from stinger_r14.verify.json. WORST CASE: all of it along the axle, far end free. ASSUMED 304 (order says precision shaft)."
+   },
+   {
+    "name": "drum axle, drum hanging on its front end",
+    "geometry": "geometry/drum_axle.step",
+    "maxh_mm": 8,
+    "refine": 4,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "box": [
+        [
+         -10.1,
+         -372.4,
+         47.9
+        ],
+        [
+         10.1,
+         -360.1,
+         68.1
+        ]
+       ]
+      }
+     },
+     {
+      "select": {
+       "box": [
+        [
+         -10.1,
+         -310.8,
+         47.9
+        ],
+        [
+         10.1,
+         -298.0,
+         68.1
+        ]
+       ]
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "box": [
+        [
+         -10.1,
+         -240.8,
+         47.9
+        ],
+        [
+         10.1,
+         -220.6,
+         68.1
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       -86.8
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "note": "Drum 8.85 kg (STAGE_LOADS.md) on the 20 mm the axle reaches into the core; held in both 6004 bearings (CAD). The drum's centre is about 54 mm beyond this patch: that extra moment is not in this row (see the contact check)."
+   },
+   {
+    "name": "trunnion drive shaft, 8.0 N m holding peak",
+    "geometry": "geometry/trunnion_drive_shaft.step",
+    "maxh_mm": 2.6,
+    "refine": 1.5,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "x",
+       "at": 122.72
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -195.6
+      },
+      "force": [
+       0,
+       1518.0,
+       0
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         160,
+         -206,
+         50.9
+        ],
+        [
+         209.4,
+         -190,
+         61.9
+        ]
+       ]
+      },
+      "force": [
+       0,
+       -1518.0,
+       0
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.95,
+         -206.5,
+         49.5
+        ],
+        [
+         148.15,
+         -189.5,
+         66.5
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       -93
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1.0,
+    "note": "8.0 N m holding peak as a push of 1518 N on the key wall with the opposite push on the bore side, radial 93 N on the bearing seat (pitch bearing load in the package). ASSUMED 304, torque spread evenly along the key."
+   },
+   {
+    "name": "trunnion drive shaft, 17 N m gearbox rating",
+    "geometry": "geometry/trunnion_drive_shaft.step",
+    "maxh_mm": 2.6,
+    "refine": 1.5,
+    "material": "304_annealed",
+    "fixes": [
+     {
+      "select": {
+       "plane": "x",
+       "at": 122.72
+      }
+     }
+    ],
+    "loads": [
+     {
+      "select": {
+       "plane": "y",
+       "at": -195.6
+      },
+      "force": [
+       0,
+       3226.0,
+       0
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         160,
+         -206,
+         50.9
+        ],
+        [
+         209.4,
+         -190,
+         61.9
+        ]
+       ]
+      },
+      "force": [
+       0,
+       -3226.0,
+       0
+      ]
+     },
+     {
+      "select": {
+       "box": [
+        [
+         133.95,
+         -206.5,
+         49.5
+        ],
+        [
+         148.15,
+         -189.5,
+         66.5
+        ]
+       ]
+      },
+      "force": [
+       0,
+       0,
+       -93
+      ]
+     }
+    ],
+    "min_load_factor": 3,
+    "min_peak_yield_factor": 1.0,
+    "note": "17 N m gearbox rating as a push of 3226 N on the key wall with the opposite push on the bore side, radial 93 N on the bearing seat (pitch bearing load in the package). ASSUMED 304, torque spread evenly along the key."
+   }
+  ],
+  "contact": [
+   {
+    "name": "moving jaw 0 on the chisel edge, 1000 N a screw",
+    "bodies": {
+     "jaw": {
+      "geometry": "geometry/moving_jaw_0.step",
+      "maxh_mm": 2,
+      "material": "304_annealed",
+      "loads": [
+       {
+        "select": {
+         "near": [
+          21.15,
+          -70.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       },
+       {
+        "select": {
+         "near": [
+          21.15,
+          -50.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "jaw face on blade edge",
+      "a": "jaw",
+      "select_a": {
+       "plane": "x",
+       "at": 13.0
+      },
+      "rigid": {
+       "plane": {
+        "point": [
+         13.0,
+         -58,
+         -4
+        ],
+        "normal": [
+         1,
+         0,
+         0
+        ]
+       }
+      },
+      "must_stay_closed": 0.8
+     }
+    ],
+    "min_factor_of_safety": 1.5,
+    "_note": "ASSUMED: 1000 N a screw (no clamp force or torque in the package), blade edge flat and rigid, no friction. 0.8 of the face closed is MY CHOICE."
+   },
+   {
+    "name": "moving jaw 5 on the chisel edge, 1000 N a screw",
+    "bodies": {
+     "jaw": {
+      "geometry": "geometry/moving_jaw_5.step",
+      "maxh_mm": 2,
+      "material": "304_annealed",
+      "loads": [
+       {
+        "select": {
+         "near": [
+          58.38,
+          -70.1,
+          37.72
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -500.0,
+         0,
+         -866.0254
+        ]
+       },
+       {
+        "select": {
+         "near": [
+          58.38,
+          -50.1,
+          37.72
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -500.0,
+         0,
+         -866.0254
+        ]
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "jaw face on blade edge",
+      "a": "jaw",
+      "select_a": {
+       "plane": {
+        "point": [
+         54.52,
+         -58.1,
+         30.537
+        ],
+        "normal": [
+         0.5,
+         0,
+         0.8660254
+        ]
+       },
+       "tol": 0.02
+      },
+      "rigid": {
+       "plane": {
+        "point": [
+         54.52,
+         -58.1,
+         30.537
+        ],
+        "normal": [
+         0.5,
+         0,
+         0.8660254
+        ]
+       }
+      },
+      "must_stay_closed": 0.8
+     }
+    ],
+    "min_factor_of_safety": 1.5,
+    "_note": "ASSUMED: 1000 N a screw (no clamp force or torque in the package), blade edge flat and rigid, no friction. 0.8 of the face closed is MY CHOICE."
+   },
+   {
+    "name": "moving jaw 0 on a 1 in blade, thinnest (3.45 mm)",
+    "bodies": {
+     "jaw": {
+      "geometry": "geometry/moving_jaw_0.step",
+      "maxh_mm": 2,
+      "material": "304_annealed",
+      "loads": [
+       {
+        "select": {
+         "near": [
+          21.15,
+          -70.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       },
+       {
+        "select": {
+         "near": [
+          21.15,
+          -50.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     "blade": {
+      "geometry": {
+       "box": [
+        [
+         5,
+         -77.5,
+         -3.45
+        ],
+        [
+         13,
+         -38.7,
+         0
+        ]
+       ]
+      },
+      "maxh_mm": 2,
+      "E_mpa": 205000,
+      "nu": 0.29,
+      "yield_mpa": 1500,
+      "fixes": [
+       {
+        "select": {
+         "plane": "x",
+         "at": 5
+        }
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "blade edge on jaw face",
+      "a": "blade",
+      "select_a": {
+       "plane": "x",
+       "at": 13
+      },
+      "b": "jaw",
+      "select_b": {
+       "plane": "x",
+       "at": 13.0
+      },
+      "must_stay_closed": 0.5
+     }
+    ],
+    "min_factor_of_safety": 1.5,
+    "_note": "Blade 3.45 mm thick, the mean of the edge and shoulder bands for 1 in in chisel_params.json (3.2 to 4.9 and 3.7 to 7.4; not measured). The screws act 3.7 mm below the blade's back (jaw STEP). ASSUMED: 1000 N a screw, one even thickness, tool steel E 205000, yield 1500, no friction. Half of the blade edge closed is MY CHOICE."
+   },
+   {
+    "name": "moving jaw 0 on a 1 in blade, middle (4.8 mm)",
+    "bodies": {
+     "jaw": {
+      "geometry": "geometry/moving_jaw_0.step",
+      "maxh_mm": 2,
+      "material": "304_annealed",
+      "loads": [
+       {
+        "select": {
+         "near": [
+          21.15,
+          -70.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       },
+       {
+        "select": {
+         "near": [
+          21.15,
+          -50.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     "blade": {
+      "geometry": {
+       "box": [
+        [
+         5,
+         -77.5,
+         -4.8
+        ],
+        [
+         13,
+         -38.7,
+         0
+        ]
+       ]
+      },
+      "maxh_mm": 2,
+      "E_mpa": 205000,
+      "nu": 0.29,
+      "yield_mpa": 1500,
+      "fixes": [
+       {
+        "select": {
+         "plane": "x",
+         "at": 5
+        }
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "blade edge on jaw face",
+      "a": "blade",
+      "select_a": {
+       "plane": "x",
+       "at": 13
+      },
+      "b": "jaw",
+      "select_b": {
+       "plane": "x",
+       "at": 13.0
+      },
+      "must_stay_closed": 0.5
+     }
+    ],
+    "min_factor_of_safety": 1.5,
+    "_note": "Blade 4.8 mm thick, the mean of the edge and shoulder bands for 1 in in chisel_params.json (3.2 to 4.9 and 3.7 to 7.4; not measured). The screws act 3.7 mm below the blade's back (jaw STEP). ASSUMED: 1000 N a screw, one even thickness, tool steel E 205000, yield 1500, no friction. Half of the blade edge closed is MY CHOICE."
+   },
+   {
+    "name": "moving jaw 0 on a 1 in blade, thickest (6.15 mm)",
+    "bodies": {
+     "jaw": {
+      "geometry": "geometry/moving_jaw_0.step",
+      "maxh_mm": 2,
+      "material": "304_annealed",
+      "loads": [
+       {
+        "select": {
+         "near": [
+          21.15,
+          -70.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       },
+       {
+        "select": {
+         "near": [
+          21.15,
+          -50.1,
+          -3.7
+         ],
+         "radius": 2.2
+        },
+        "force": [
+         -1000,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     "blade": {
+      "geometry": {
+       "box": [
+        [
+         5,
+         -77.5,
+         -6.15
+        ],
+        [
+         13,
+         -38.7,
+         0
+        ]
+       ]
+      },
+      "maxh_mm": 2,
+      "E_mpa": 205000,
+      "nu": 0.29,
+      "yield_mpa": 1500,
+      "fixes": [
+       {
+        "select": {
+         "plane": "x",
+         "at": 5
+        }
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "blade edge on jaw face",
+      "a": "blade",
+      "select_a": {
+       "plane": "x",
+       "at": 13
+      },
+      "b": "jaw",
+      "select_b": {
+       "plane": "x",
+       "at": 13.0
+      },
+      "must_stay_closed": 0.5
+     }
+    ],
+    "min_factor_of_safety": 1.5,
+    "_note": "Blade 6.15 mm thick, the mean of the edge and shoulder bands for 1 in in chisel_params.json (3.2 to 4.9 and 3.7 to 7.4; not measured). The screws act 3.7 mm below the blade's back (jaw STEP). ASSUMED: 1000 N a screw, one even thickness, tool steel E 205000, yield 1500, no friction. Half of the blade edge closed is MY CHOICE."
+   },
+   {
+    "name": "6201 bearing in the yoke arm bore",
+    "bodies": {
+     "arm": {
+      "geometry": "geometry/yoke_arm.step",
+      "maxh_mm": 20,
+      "grading": 0.8,
+      "material": "6061_T6",
+      "refine_at": [
+       {
+        "line": [
+         [
+          134.0,
+          -131.03,
+          302.54
+         ],
+         [
+          146.7,
+          -131.03,
+          302.54
+         ]
+        ],
+        "maxh_mm": 0.5
+       }
+      ],
+      "fixes": [
+       {
+        "select": {
+         "plane": "y",
+         "at": -338.01,
+         "tol": 0.1
+        },
+        "dofs": "xy"
+       }
+      ],
+      "loads": [
+       {
+        "select": {
+         "plane": "y",
+         "at": -338.01,
+         "tol": 0.1
+        },
+        "force": [
+         0,
+         0,
+         93
+        ]
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "outer ring in bore",
+      "a": "arm",
+      "select_a": {
+       "box": [
+        [
+         133.9,
+         -140,
+         302.4
+        ],
+        [
+         146.8,
+         -122,
+         306
+        ]
+       ]
+      },
+      "surface_a": {
+       "cylinder": {
+        "point": [
+         140,
+         -131.03,
+         318.59
+        ],
+        "axis": [
+         1,
+         0,
+         0
+        ],
+        "radius": 16.05
+       }
+      },
+      "rigid": {
+       "cylinder": {
+        "point": [
+         140,
+         -131.03,
+         318.54
+        ],
+        "axis": [
+         1,
+         0,
+         0
+        ],
+        "radius": 16.0
+       }
+      }
+     }
+    ],
+    "min_factor_of_safety": 3,
+    "_note": "Pitch bearing load 93 N (package, trunnion bearing row) carried by the 32.0 mm ring in the 32.1 mm laser bore. ASSUMED: ring rigid and square to the plate, no friction, arm kept upright by its rear edge; the ring starts seated on the bottom of the bore (with the 0.05 mm gap open the solver misses the contact, see README.md). The bore may become a press seat on the corrected files."
+   },
+   {
+    "name": "trunnion drive shaft seat in the 6201 bearing",
+    "bodies": {
+     "shaft": {
+      "geometry": "geometry/trunnion_drive_shaft.step",
+      "maxh_mm": 5,
+      "grading": 0.5,
+      "material": "304_annealed",
+      "refine_at": [
+       {
+        "line": [
+         [
+          134.5,
+          -198.1,
+          52.0
+         ],
+         [
+          147.6,
+          -198.1,
+          52.0
+         ]
+        ],
+        "maxh_mm": 0.5
+       }
+      ],
+      "fixes": [
+       {
+        "select": {
+         "plane": "x",
+         "at": 122.72
+        },
+        "dofs": "xy"
+       }
+      ],
+      "loads": [
+       {
+        "select": {
+         "plane": "x",
+         "at": 122.72
+        },
+        "force": [
+         0,
+         0,
+         -93
+        ]
+       }
+      ]
+     }
+    },
+    "contacts": [
+     {
+      "name": "seat in inner ring",
+      "a": "shaft",
+      "select_a": {
+       "box": [
+        [
+         133.95,
+         -203,
+         51.9
+        ],
+        [
+         148.15,
+         -193.2,
+         54.5
+        ]
+       ]
+      },
+      "surface_a": {
+       "cylinder": {
+        "point": [
+         140,
+         -198.1,
+         58
+        ],
+        "axis": [
+         1,
+         0,
+         0
+        ],
+        "radius": 6.0
+       }
+      },
+      "rigid": {
+       "cylinder": {
+        "point": [
+         140,
+         -198.1,
+         58
+        ],
+        "axis": [
+         1,
+         0,
+         0
+        ],
+        "radius": 6.01
+       },
+       "inside": true
+      }
+     }
+    ],
+    "min_factor_of_safety": 3,
+    "_note": "93 N pitch bearing load on the 12 mm seat; 0.02 mm diametral clearance ASSUMED. ASSUMED 304. The seat goes to 15 mm on the corrected files (recheck cnc.md C1)."
+   }
+  ]
+ }
+}
