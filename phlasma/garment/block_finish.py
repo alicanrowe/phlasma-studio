@@ -154,3 +154,29 @@ def strain(skin, meshes, X):
     for c in range(3):
         np.add.at(top, T[:, c], e * A), np.add.at(bot, T[:, c], A)
     return skin.S @ (top / np.maximum(bot, 1e-12)), e, A
+
+
+SPREAD = 0.015  # m: the stretch map is a weighted mean round each point, falling off over this distance. Ours
+
+
+def even_out(skin, meshes, e, A, reach=SPREAD):
+    """the stretch of each triangle (`strain`) as a map fit to look at: the area-weighted mean round every drawn point of its own piece, equal on both
+    sides of a closed seam. Single triangles of the mesh stretch and shrink by turns; the leather over a few centimetres does not"""
+    from scipy.spatial import cKDTree
+    out, o = np.zeros(skin.N), 0
+    for i, M in enumerate(meshes):
+        C, k = M["uv"][M["tris"]].mean(1), len(M["tris"])
+        own = np.flatnonzero(skin.pid == i)
+        d, j = cKDTree(C).query(skin.uv[own], k=min(120, k), distance_upper_bound=3 * reach)
+        ok = np.isfinite(d)
+        j = np.where(ok, j, 0)
+        w = np.where(ok, np.exp(-0.5 * np.where(ok, d, 0.0) ** 2 / reach ** 2) * A[o:o + k][j], 0.0)
+        out[own] = (w * e[o:o + k][j]).sum(1) / np.maximum(w.sum(1), 1e-30)
+        o += k
+    s = skin.at_seam
+    if len(s):
+        g = skin.group[s]
+        off = np.zeros(skin.N)
+        off[s] = (np.bincount(g, out[s]) / np.maximum(np.bincount(g), 1))[g] - out[s]
+        out = out + skin.moves_with @ off
+    return out

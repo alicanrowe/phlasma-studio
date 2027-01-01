@@ -37,9 +37,9 @@ COLOUR = {"black": [0.014, 0.013, 0.013], "oxblood": [0.085, 0.011, 0.013], "nat
 HIDE_LENGTH = 1800.0
 FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (https://en.wikipedia.org/wiki/EN_13402)
 LENGTH_TOL = 10.0  # ours
-FLARE = 400.0  # mm added round the hem when nobody asked for a width. Ours
-SIM = dict(h=0.012, dt=1 / 1440, iters=2, thick=0.002, sew_s=0.5, settle_s=0.5, settle_iters=3, settle_iters_end=6, settle_more_s=2.2, settle_damp=0.98 ** (1 / 3), seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)  # short steps with few sweeps: the same work as 480 a second with three times the sweeps, and far less false stretch
-SKIRT_SIM = dict(h=0.014, dt=1 / 480, iters=4, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_iters_end=8, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
+FLARE = 180.0  # mm added round the hem when nobody asked for a width. Ours
+SIM = dict(h=0.012, dt=1 / 1440, iters=2, thick=0.002, sew_s=0.5, settle_s=0.5, settle_iters=3, settle_iters_end=6, settle_more_s=2.2, settle_damp=0.98 ** (1 / 3), seam_last=True, bend_release="settle", pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)  # short steps with few sweeps: the same work as 480 a second with three times the sweeps, and far less false stretch
+SKIRT_SIM = dict(bend_release=None, h=0.014, dt=1 / 480, iters=4, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_iters_end=8, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -65,20 +65,27 @@ def _pick(job, key, table, default):
     return v
 
 
+FORMS = {"straight": "man", "curved": "woman"}  # job["form"]: the shape of the tailor's form. A chest measurement does not say which, so it is assumed and can be changed
+
+
 def measure_vest(job):
     """job -> every measurement the vest needs, and where each one that was not given came from"""
     m, why = {}, {}
     m["chest"] = _read(job, "chest_mm", 1000)
-    who = "man"
-    k = m["chest"] / 1000.0
-    for key, val, src in (("waist", m["chest"] - 120.0, "chest less 12 cm, the regular drop of EN 13402-3"), ("hip", m["chest"], "same as the chest, as an average man's is within 2 cm (FreeSewing size table)"),
-                          ("shoulder", round(F.proportion("shoulderToShoulder", k)), "scaled from an average man's 45 cm (FreeSewing size table)")):
+    who = FORMS[_pick(job, "form", FORMS, "straight")]
+    k = m["chest"] / F.TABLE["chest"][0][who == "man"]
+    waist = _read(job, "waist_mm", float(np.clip(m["chest"] - 160.0, *LIMITS["waist_mm"])))
+    drop = ("waist", m["chest"] - 120.0, "chest less 12 cm, the regular drop of EN 13402-3"), ("hip", m["chest"], "same as the chest, as an average man's is within 2 cm (FreeSewing size table)")
+    if who == "woman":
+        drop = ("waist", m["chest"] - 160.0, "chest less 16 cm, as EN 13402-3 pairs them"), ("hip", F.hip_for(waist, who), "the hip EN 13402-3 pairs with this waist")
+    for key, val, src in (*drop,
+                          ("shoulder", round(F.proportion("shoulderToShoulder", k, who)), f"scaled from an average {who}'s {F.TABLE['shoulderToShoulder'][0][who == 'man'] / 10:g} cm (FreeSewing size table)")):
         lo, hi = LIMITS[key + "_mm"]
         m[key] = _read(job, key + "_mm", float(np.clip(val, lo, hi)))
         if job.get(key + "_mm") is None:
             why[key + "_mm"] = src
-    m["neck"] = F.proportion("neck", k)
-    m["ease"] = _read(job, "ease_mm", 110)
+    m["neck"], m["who"] = F.proportion("neck", k, who), who
+    m["ease"] = _read(job, "ease_mm", 80)
     m["length"] = _read(job, "length_mm", 620)
     m["neckline"] = _pick(job, "neckline", ("v", "round"), "v")
     m["neck_drop"] = _read(job, "neck_drop_mm", 200 if m["neckline"] == "v" else 105)
@@ -88,7 +95,7 @@ def measure_vest(job):
         raise BadJob("the hips are more than 20 cm larger than the chest: this block has no hip panel for that")
     if m["shoulder"] > (m["chest"] + m["ease"]) / 2 - 40 or m["shoulder"] < 1.6 * m["neck"] / 4.8 * 2:
         raise BadJob(f"a {m['shoulder'] / 10:.0f} cm shoulder does not go with a {m['chest'] / 10:.0f} cm chest in this block")
-    under = F.proportion("hpsToWaistBack", k) - 0.905 * F.proportion("waistToArmpit", k)
+    under = F.proportion("hpsToWaistBack", k, who) - 0.905 * F.proportion("waistToArmpit", k, who)
     if m["length"] < under + 70:
         raise BadJob(f"too short: the armhole alone runs {under / 10:.0f} cm down, so this vest needs at least {np.ceil((under + 70) / 10):.0f} cm of length")
     if m["neck_drop"] > m["length"] - 120:
@@ -98,21 +105,22 @@ def measure_vest(job):
 
 def measure_skirt(job):
     m, why = {}, {}
+    who = FORMS[_pick(job, "form", FORMS, "curved")]
     m["waist"] = _read(job, "waist_mm", 760)
-    m["hip"] = _read(job, "hip_mm", F.hip_for(m["waist"], "woman"))
+    m["hip"] = _read(job, "hip_mm", F.hip_for(m["waist"], who))
     if job.get("hip_mm") is None:
-        why["hip_mm"] = "the hip EN 13402-3 pairs with this waist"
+        why["hip_mm"] = "the hip EN 13402-3 pairs with this waist" if who == "woman" else "waist and 12 cm: the chest EN 13402-3 pairs with this waist, and a straight figure's hips are about its chest"
     m["length"] = _read(job, "length_mm", 550)
     m["ease"], m["waist_ease"] = _read(job, "ease_mm", 40), _read(job, "waist_ease_mm", 20)
     m["flare"], m["band"] = _read(job, "flare_mm", FLARE), _read(job, "band_mm", 35)
     if job.get("flare_mm") is None:
-        why["flare_mm"] = "ours: enough width for the hem to fall in folds. 0 cuts a plain cone"
+        why["flare_mm"] = "ours: enough width for the hem to fall in soft folds. 0 cuts a plain cone"
     if m["hip"] < m["waist"] + 40:
         raise BadJob("the hips are barely larger than the waist, so nothing would hold this skirt up: it has no belt or elastic")
     if m["hip"] - m["waist"] > 380:
         raise BadJob("the hips are more than 38 cm larger than the waist: a skirt without darts cannot follow that")
-    chest = float(np.clip(m["waist"] + 160, 760, 1400))  # EN 13402-3 women: waist = bust - 16 cm. Only the form's upper half uses it
-    return m, why, {"chest": chest, "waist": m["waist"], "hip": m["hip"], "who": "woman"}
+    chest = float(np.clip(m["waist"] + (160 if who == "woman" else 120), 760, 1400))  # EN 13402-3: waist = bust - 16 cm, or chest - 12 cm. Only the form's upper half uses it
+    return m, why, {"chest": chest, "waist": m["waist"], "hip": m["hip"], "who": who}
 
 
 # ---- warm start ------------------------------------------------------------------------------------------------------------------------------
@@ -266,7 +274,11 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     log("progress", stage="Measuring the drape", pct=97, detail="")
     _save_state(os.path.join(out, "state.npz"), G, X, o["h"], what)
     P, N = skin.surface(X)
-    K.write_glb(os.path.join(live, "cloth.glb"), (P + N * skin.t / 2) * 1000.0, skin.faces(), N, skin.uv * 1000.0)
+    Pp, Np = skin.drawn(X)  # for the picture only
+    f = body.field(Pp * 100.0) / 100.0
+    low = f < skin.t
+    Pp[low] += body.normals(Pp[low]) * (skin.t - f[low])[:, None]
+    K.write_glb(os.path.join(live, "cloth.glb"), (Pp + Np * skin.t / 2) * 1000.0, skin.faces(), Np, skin.uv * 1000.0)
 
     # ---- measured on the draped cloth
     num = {p.name: i for i, p in enumerate(pieces)}
@@ -353,12 +365,14 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     log("checks", **{k: {"pass": v["pass"], "value": v["value"], "limit": v["limit"]} for k, v in checks.items()})
 
     # ---- drawn
-    gl = _draw(verb, out, skin, P, N, pieces, num, facts, sa)
-    pct, tri, A = Z.strain(skin, G["meshes"], X)
+    gl = _draw(verb, out, skin, Pp, Np, pieces, num, facts, sa)
+    raw, tri, A = Z.strain(skin, G["meshes"], X)
+    pct = Z.even_out(skin, G["meshes"], tri, A)
     pct.astype("<f4").tofile(os.path.join(out, "strain.f32"))
     o95 = np.argsort(tri)
     strain = {"url": "out/strain.f32", "of": "out/live/cloth.glb", "unit": "%", "min": round(float(pct.min()), 2), "max": round(float(pct.max()), 2), "p95": round(float(tri[o95][np.searchsorted(np.cumsum(A[o95]), 0.95 * A.sum())]), 2),
-              "what": "stretch of the cloth against its flat pattern, larger principal direction, one little-endian float per point of cloth.glb"}
+              "max_one": round(float(raw.max()), 2), "smoothed_mm": 1000.0 * Z.SPREAD,
+              "what": f"stretch of the cloth against its flat pattern, larger principal direction, averaged over about {200 * Z.SPREAD:.0f} cm round each point (max_one is the highest before averaging), one little-endian float per point of cloth.glb"}
 
     def v3(a):
         return [round(float(x), 2) for x in a]

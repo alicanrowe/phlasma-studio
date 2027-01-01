@@ -61,6 +61,55 @@ def loop(F, n, fixed):
     return G, S, U, en
 
 
+SMOOTH = 0.013  # m: reach of the fit that draws the cloth. Waves shorter than about three times this are the mesh's, not the leather's. Ours
+
+
+def _fit(meshes, uv, pid, ends, reach):
+    """three sparse maps, simulated points -> drawn points and their two slopes along the pattern: at every drawn point a quadratic surface fitted to the
+    simulated points round it (weights falling off over `reach`, distance taken through the cloth, so the two legs of a dart are not neighbours).
+    A plane, a cylinder or a cone comes out as it went in, up to an edge, which plain averaging would curl."""
+    from scipy.sparse.csgraph import dijkstra
+    rows, cols, vals = [], [], [[], [], []]
+    for i, M in enumerate(meshes):
+        U, o, own = M["uv"], M["offset"], np.flatnonzero(pid == i)
+        E = _edges(M["tris"])[0]
+        L = np.linalg.norm(U[E[:, 0]] - U[E[:, 1]], axis=1)
+        D = dijkstra(sparse.coo_matrix((L, (E[:, 0], E[:, 1])), shape=(len(U),) * 2).tocsr(), directed=False, limit=3.2 * reach)
+        for s in range(0, len(own), 2000):
+            q = own[s:s + 2000]
+            d = np.minimum(*(D[ends[q, c] - o] + np.linalg.norm(uv[q] - U[ends[q, c] - o], axis=1)[:, None] for c in (0, 1)))
+            k = min(40, len(U))
+            near = np.argpartition(d, k - 1, axis=1)[:, :k]
+            d = np.take_along_axis(d, near, 1)
+            r = (U[near] - uv[q][:, None]) / reach
+            w = np.where(np.isfinite(d), np.exp(-0.5 * np.minimum(d, 1.0) ** 2 / reach ** 2), 0.0)
+            x, y = r[..., 0], r[..., 1]
+            B = np.stack([np.ones_like(x), x, y, x * x, x * y, y * y], -1)
+            A = np.einsum("nk,nki,nkj->nij", w, B, B) + np.diag([1e-9, 1e-6, 1e-6, 2e-2, 2e-2, 2e-2])
+            C = np.linalg.solve(A, np.swapaxes(B * w[..., None], 1, 2))  # coefficient x neighbour
+            rows.append(np.repeat(q, k)), cols.append((near + o).ravel())
+            for c in range(3):
+                vals[c].append(C[:, c].ravel())
+    shape = (len(uv), sum(len(M["uv"]) for M in meshes))
+    return [sparse.csr_matrix((np.concatenate(v), (np.concatenate(rows), np.concatenate(cols))), shape=shape) for v in vals]
+
+
+def _spread(uv, pid, sewn, reach):
+    """sparse map: what is moved at the sewn points -> what moves with it round them, dying away over `reach`; a sewn point moves by its own amount"""
+    from scipy.spatial import cKDTree
+    n, r, c, v = len(uv), [sewn], [sewn], [np.ones(len(sewn))]
+    for i in np.unique(pid):
+        a, b = sewn[pid[sewn] == i], np.setdiff1d(np.flatnonzero(pid == i), sewn)
+        if not len(a) or not len(b):
+            continue
+        d, j = cKDTree(uv[a]).query(uv[b], k=min(6, len(a)))
+        d, j = d.reshape(len(b), -1), j.reshape(len(b), -1)
+        g = np.exp(-0.5 * (d / reach) ** 2)
+        g *= g[:, :1] / np.maximum(g.sum(1, keepdims=True), 1e-30)
+        r.append(np.repeat(b, d.shape[1])), c.append(a[j].ravel()), v.append(g.ravel())
+    return sparse.csr_matrix((np.concatenate(v), (np.concatenate(r), np.concatenate(c))), shape=(n, n))
+
+
 class Skin:
     def __init__(self, meshes, pairs, seams, thickness, h, fine=0.008):
         """meshes: pattern.build's; pairs: sewn point pairs; seams: the job's; thickness and h in metres. Meshes already finer than `fine` are not split."""
@@ -73,6 +122,7 @@ class Skin:
             br = [set(round(b, 6) for b in s) for s in M["piece"].breaks]
             fixed += [M["offset"] + j for j, (k, t) in enumerate(M["seq"]) if t < 1e-6 or round(t, 6) in br[k]]
         pairs = np.asarray(pairs, int).reshape(-1, 2)
+        ends = np.repeat(np.arange(n)[:, None], 2, 1)
         if h > fine:
             F, self.S, U, en = loop(F, n, fixed)
             look = {(int(a), int(b)): int(e) for (a, b), e in zip(U, en)}
@@ -80,6 +130,7 @@ class Skin:
                    if a != c and b != d and tuple(sorted((a, c))) in look and tuple(sorted((b, d))) in look]
             pairs = np.vstack([pairs, np.array(mid, int).reshape(-1, 2)])
             pid = np.r_[pid, pid[U[:, 0]]]
+            ends = np.vstack([ends, U])
         else:
             self.S = sparse.identity(n, format="csr")
         self.F, self.N, self.pid, self.uv = F, len(pid), pid, self.S @ uv
@@ -92,6 +143,14 @@ class Skin:
         rank = {tuple(e): c for e, c in zip(E.tolist(), cnt.tolist())}
         self.rim = np.array([e for e in d.tolist() if rank[tuple(sorted(e))] == 1], int)  # directed, cloth on the left
         self.sign = 1.0
+        # the drawn surface
+        self.fit = _fit(meshes, self.uv, pid, ends, max(SMOOTH, h))
+        at = np.unique(self.pairs)
+        self.group = sparse.csgraph.connected_components(sparse.coo_matrix((np.ones(len(self.pairs)), self.pairs.T), shape=(self.N,) * 2), directed=False)[1]
+        self.at_seam, self.moves_with, self.turns_with = at, _spread(self.uv, pid, at, 0.010), _spread(self.uv, pid, at, 0.005)
+        a, b, c = self.uv[F[:, 0]], self.uv[F[:, 1]], self.uv[F[:, 2]]
+        wind = np.sign((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
+        self.wind = np.sign(np.bincount(pid[F[:, 0]], wind, minlength=len(meshes)))[pid]
 
     def orient(self, X, centre_y=-0.005):
         P, N = self.S @ X, None
@@ -119,6 +178,29 @@ class Skin:
             m = 0.5 * (P[a[near]] + P[b[near]])
             P[a[near]], P[b[near]] = m, m
         return P, self._normals(P, weld)
+
+    def drawn(self, X):
+        """-> (points, outward normals) for the picture, metres: the simulated surface without the ripple of its own mesh (_fit), edges that have met
+        joined and pressed flat. For looking at only: every measurement is taken on `surface`"""
+        X = np.asarray(X, float)
+        P, a, b = (S @ X for S in self.fit)
+        N = np.cross(a, b) * (self.sign * self.wind)[:, None]
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        k, g = self.at_seam, self.group[self.at_seam]
+        if len(k):
+            n = np.maximum(np.bincount(g, minlength=g.max() + 1), 1)[:, None]
+
+            def mean(A):
+                return np.stack([np.bincount(g, A[k, c], minlength=len(n)) for c in range(3)], 1) / n
+            off = mean(P)[g] - P[k]
+            far = np.zeros(len(n))
+            np.maximum.at(far, g, np.linalg.norm(off, axis=1))
+            met = (far[g] < 0.004)[:, None]
+            move, turn = np.zeros_like(P), np.zeros_like(P)
+            move[k], turn[k] = off * met, (mean(N)[g] - N[k]) * met
+            P, N = P + self.moves_with @ move, N + self.turns_with @ turn
+            N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        return P, N
 
     def faces(self):
         return self.F if self.sign > 0 else self.F[:, ::-1]
@@ -274,13 +356,13 @@ class Live:
 
     def start(self, X, total, **_):
         self.skin.orient(X)
-        P, N = self.skin.surface(X)
+        P, N = self.skin.drawn(X)
         write_glb(os.path.join(self.root, "cloth.glb"), P * 1000.0, self.skin.faces(), N, self.skin.uv * 1000.0)
         self.total, self.of, self.done = total, total // self.every + 2, 0
         self.log("drape_start", sim="drape", body=self.body_glb, glb=f"{self.rel}/cloth.glb", of=self.of)
 
     def frame(self, phase, i, n, X):
-        P, N = self.skin.surface(X)
+        P, N = self.skin.drawn(X)
         name = f"{len(self.frames):04d}.f32"
         with open(os.path.join(self.root, name), "wb") as f:
             f.write(((P + N * self.skin.t / 2) * 1000.0).astype("<f4").tobytes())

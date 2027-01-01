@@ -7,7 +7,7 @@ Cock and contributors, rewritten here from the published drafting steps and defa
       half of 15 % biceps ease); chest quarter = (chest + ease) / 4; across-back 97-98 % of the shoulder; armhole through pitch and hollow points
   https://github.com/freesewing/freesewing/blob/develop/designs/wahid/src/options.mjs  shoulder inset 10 %, neck inset 5 %, front and back armhole
       inset 15 % of the shoulder seam, front armhole deeper by 0.5 % of the chest, waist and hip ease 8 %
-      the waist reduction is shared as 1/12 per side-seam edge and per dart edge (wahid/src/shared.mjs, constructMainDart), the dart at mid front
+      the waist reduction is shared over the side seams and darts (wahid/src/shared.mjs, constructMainDart), the dart at mid front
       panel with its tip 35 % of the way up from the waist
 Ours, not theirs: no dart in the back (the back keeps that ease), the front dart runs out at the hem at its waist width, 6 % ease at the hem, and
 the fronts meet edge to edge on a zip.
@@ -102,9 +102,10 @@ def shoulder_fit(ridge, nx, sx):
 
 def vest(m):
     """m: chest, waist, hip, ease, length, shoulder, neck, neck_drop, neckline ("v" or "round"), zip -> (pieces, seams, facts)"""
-    f = m["chest"] / F.TABLE["chest"][0][1]
-    waist_y = F.proportion("hpsToWaistBack", f)
-    armpit = F.proportion("waistToArmpit", f)
+    who = m.get("who", "man")
+    f = m["chest"] / F.TABLE["chest"][0][who == "man"]
+    waist_y = F.proportion("hpsToWaistBack", f, who)
+    armpit = F.proportion("waistToArmpit", f, who)
     quarter = (m["chest"] + m["ease"]) / 4.0
     nx = 1.05 * m["neck"] / 4.8
     sx = m["shoulder"] / 2.0
@@ -114,8 +115,9 @@ def vest(m):
     L = np.linalg.norm(tip - hps)
     hps_i, tip_i = hps + u * 0.05 * L, tip - u * 0.10 * L
     under_y = -(waist_y - 0.905 * armpit)
-    dart = take = min(24.0, max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 12.0)  # per edge: Wahid's `wr12`
-    nb = 0.12 * m["neck"]  # deeper than Brian's 5 %, a shirt's: the edge lies level below the neck's base instead of riding up it and puckering (ours; 5, 7.5 and 12 % were draped)
+    spare = max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 4.0  # a quarter of what the waist must lose to keep Wahid's 8 % ease there
+    take, dart = min(16.0, (0.25 if who == "man" else 0.4) * spare), min(22.0, 0.6 * spare)  # per edge. Wahid shares it over twelve edges; the four of its back darts are not here, so the eight that are take it all, the front darts more than the side seams and, on a straight form, a little left in
+    nb = 0.15 * m["neck"]  # deeper than Brian's 5 %, a shirt's: the edge lies level below the neck's base instead of riding up it and puckering (ours; 5, 7.5, 12 and 15 % were draped)
     fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
     hem_y = hps_i[1] - m["length"]
     for _ in range(4):  # length: from the neck point straight down the front to its hem
