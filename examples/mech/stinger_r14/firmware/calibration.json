@@ -1,1 +1,1 @@
-{"as5600_zero": 0.0, "pose_trim_deg": {"hone": 0.0, "micro": 0.0, "back": 0.0}, "chamber_trim_deg": [0, 0, 0, 0, 0, 0]}
+{"as5600_zero": null, "as5600_sign": 1, "directions_checked": false, "stone_wear_mm": [0.0, 0.0, 0.0], "pose_trim_deg": {"hone": 0.0, "micro": 0.0, "back": 0.0}, "chamber_trim_deg": [0, 0, 0, 0, 0, 0], "frame_width_mm": null, "projection_err_mm": [0, 0, 0, 0, 0, 0]}

@@ -1,6 +1,6 @@
 {
  "name": "stinger_r14",
- "_note": "STINGER r14 desk model (12 Dec 2026). Pi 5 library part stands in for the Pi 4 (same 5.1 V, 3 A peak). HX711 and the Pi USB link are not wired in the netlist (Pi talks to the Octopus over USB). Cable lengths are in examples/mech/stinger_r14/cable_schedule.csv.",
+ "_note": "STINGER r14 desk model, r15 wiring (1 Jan 2027). Checked against examples/mech/stinger_r14/firmware/printer.cfg and bom_v5.csv. Pi talks to the Octopus over USB (not in the netlist). Cable lengths are the cut lengths of examples/mech/stinger_r14/cable_schedule.csv.",
  "settings": {
   "i2c_hz": 100000
  },
@@ -13,11 +13,12 @@
   },
   {
    "ref": "PSU",
-   "type": "mean_well_lrs_150_24"
+   "type": "mean_well_hlg_150h_24a",
+   "bom_expect": "HLG"
   },
   {
    "ref": "ES1",
-   "type": "estop_nc"
+   "type": "estop_nc2"
   },
   {
    "ref": "K1",
@@ -70,35 +71,36 @@
   },
   {
    "ref": "SW_X",
-   "type": "switch_no"
+   "type": "switch_nc"
   },
   {
    "ref": "SW_Y",
-   "type": "switch_no"
+   "type": "switch_nc"
   },
   {
    "ref": "SW_Z",
-   "type": "switch_no"
+   "type": "switch_nc"
   },
   {
    "ref": "HALL",
-   "type": "hall_a1104"
+   "type": "hall_a1104",
+   "bom_expect": "A1104LUA"
   },
   {
    "ref": "FL1",
-   "type": "switch_no"
+   "type": "switch_nc"
   },
   {
    "ref": "FL2",
-   "type": "switch_no"
+   "type": "switch_nc"
   },
   {
    "ref": "BK_PI",
-   "type": "buck_24_5v"
+   "type": "pololu_d24v50f5"
   },
   {
    "ref": "PI",
-   "type": "raspberry_pi_5"
+   "type": "raspberry_pi_4"
   },
   {
    "ref": "ENC",
@@ -110,7 +112,7 @@
   },
   {
    "ref": "BK_CAM",
-   "type": "buck_24_5v_3a"
+   "type": "pololu_d24v50f5"
   },
   {
    "ref": "ZERO",
@@ -127,6 +129,16 @@
   {
    "ref": "LS",
    "type": "level_shifter_74ahct125"
+  },
+  {
+   "ref": "F_PI",
+   "type": "fuse",
+   "rating_a": 2
+  },
+  {
+   "ref": "F_CAM",
+   "type": "fuse",
+   "rating_a": 2
   }
  ],
  "nets": {
@@ -146,8 +158,8 @@
    "PSU.V+",
    "ES1.1",
    "K1.L1",
-   "BK_PI.VIN+",
-   "BK_CAM.VIN+"
+   "F_PI.1",
+   "F_CAM.1"
   ],
   "V24_ESTOP": [
    "ES1.2",
@@ -179,7 +191,8 @@
    "SW_Z.2",
    "FL1.2",
    "FL2.2",
-   "LS.GND"
+   "LS.GND",
+   "ES1.4"
   ],
   "V5_PI": [
    "BK_PI.VOUT+",
@@ -227,15 +240,15 @@
    "SW_Z.1"
   ],
   "GEN_HALL": [
-   "U1.DIAG3",
+   "U1.DIAG4",
    "HALL.OUT"
   ],
   "FLOAT1": [
-   "U1.DIAG4",
+   "U1.DIAG5",
    "FL1.1"
   ],
   "FLOAT2": [
-   "U1.DIAG5",
+   "U1.DIAG6",
    "FL2.1"
   ],
   "HALL_5V": [
@@ -353,11 +366,23 @@
   ],
   "LC_DT": [
    "LC.DT",
-   "U1.PB7"
+   "U1.PB6"
   ],
   "LC_SCK": [
    "LC.SCK",
-   "U1.PB6"
+   "U1.PB7"
+  ],
+  "V24_PI": [
+   "F_PI.2",
+   "BK_PI.VIN+"
+  ],
+  "V24_CAM": [
+   "F_CAM.2",
+   "BK_CAM.VIN+"
+  ],
+  "ESTOP_SENSE": [
+   "U1.DIAG7",
+   "ES1.3"
   ]
  },
  "drivers": [
@@ -366,37 +391,259 @@
    "board": "U1",
    "socket": "M0",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.2
+   "run_current_a": 1.2,
+   "klipper": "stepper_x",
+   "cooled_by": "FAN1"
   },
   {
    "motor": "M_Y",
    "board": "U1",
    "socket": "M1",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.8
+   "run_current_a": 1.8,
+   "klipper": "stepper_y",
+   "cooled_by": "FAN1"
   },
   {
    "motor": "M_Z",
    "board": "U1",
    "socket": "M2",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.8
+   "run_current_a": 1.8,
+   "klipper": "stepper_z",
+   "cooled_by": "FAN1"
   },
   {
    "motor": "M_P",
    "board": "U1",
    "socket": "M3",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.5
+   "run_current_a": 1.5,
+   "klipper": "manual_stepper pitch",
+   "cooled_by": "FAN1"
   },
   {
    "motor": "M_G",
    "board": "U1",
    "socket": "M4",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.2
+   "run_current_a": 1.2,
+   "klipper": "manual_stepper geneva",
+   "cooled_by": "FAN1"
   }
  ],
- "cables": [],
- "placements": {}
+ "cables": [
+  {
+   "id": "X stepper",
+   "nets": [
+    "M_X_A1",
+    "M_X_A2",
+    "M_X_B1",
+    "M_X_B2"
+   ],
+   "awg": 22,
+   "length_m": 1.2,
+   "type": "shielded",
+   "chain": true
+  },
+  {
+   "id": "Y stepper",
+   "nets": [
+    "M_Y_A1",
+    "M_Y_A2",
+    "M_Y_B1",
+    "M_Y_B2"
+   ],
+   "awg": 22,
+   "length_m": 1.2,
+   "type": "shielded"
+  },
+  {
+   "id": "Z stepper",
+   "nets": [
+    "M_Z_A1",
+    "M_Z_A2",
+    "M_Z_B1",
+    "M_Z_B2"
+   ],
+   "awg": 22,
+   "length_m": 1.05,
+   "type": "shielded"
+  },
+  {
+   "id": "Pitch stepper",
+   "nets": [
+    "M_P_A1",
+    "M_P_A2",
+    "M_P_B1",
+    "M_P_B2"
+   ],
+   "awg": 20,
+   "length_m": 1.05,
+   "type": "shielded",
+   "chain": true
+  },
+  {
+   "id": "Geneva stepper",
+   "nets": [
+    "M_G_A1",
+    "M_G_A2",
+    "M_G_B1",
+    "M_G_B2"
+   ],
+   "awg": 22,
+   "length_m": 1.3,
+   "type": "shielded",
+   "chain": true
+  },
+  {
+   "id": "Geneva hall",
+   "nets": [
+    "GEN_HALL",
+    "HALL_5V"
+   ],
+   "awg": 26,
+   "length_m": 1.2,
+   "type": "shielded",
+   "chain": true
+  },
+  {
+   "id": "AS5600",
+   "nets": [
+    "I2C_SDA",
+    "I2C_SCL",
+    "ENC_3V3"
+   ],
+   "awg": 26,
+   "length_m": 1.3,
+   "type": "twisted",
+   "shielded": true,
+   "chain": true
+  },
+  {
+   "id": "Load cell HX711",
+   "nets": [
+    "LC_DT",
+    "LC_SCK"
+   ],
+   "awg": 26,
+   "length_m": 0.75,
+   "type": "shielded"
+  },
+  {
+   "id": "Camera node supply",
+   "nets": [
+    "V24_CAM"
+   ],
+   "awg": 22,
+   "length_m": 2.15,
+   "type": "power",
+   "chain": true
+  },
+  {
+   "id": "Pi buck feed",
+   "nets": [
+    "V24_PI"
+   ],
+   "awg": 20,
+   "length_m": 0.5,
+   "type": "power"
+  },
+  {
+   "id": "X end stop",
+   "nets": [
+    "LIM_X"
+   ],
+   "awg": 24,
+   "length_m": 1.2,
+   "type": "power",
+   "chain": true
+  },
+  {
+   "id": "Y end stop",
+   "nets": [
+    "LIM_Y"
+   ],
+   "awg": 24,
+   "length_m": 1.2,
+   "type": "power"
+  },
+  {
+   "id": "Z end stop",
+   "nets": [
+    "LIM_Z"
+   ],
+   "awg": 24,
+   "length_m": 1.05,
+   "type": "power"
+  },
+  {
+   "id": "Water float",
+   "nets": [
+    "FLOAT1"
+   ],
+   "awg": 24,
+   "length_m": 0.75,
+   "type": "power"
+  },
+  {
+   "id": "Sump float",
+   "nets": [
+    "FLOAT2"
+   ],
+   "awg": 24,
+   "length_m": 1.25,
+   "type": "power"
+  },
+  {
+   "id": "E-stop sense",
+   "nets": [
+    "ESTOP_SENSE"
+   ],
+   "awg": 24,
+   "length_m": 0.3,
+   "type": "power"
+  },
+  {
+   "id": "Mist pump",
+   "nets": [
+    "P1V",
+    "P1N"
+   ],
+   "awg": 22,
+   "length_m": 1.2,
+   "type": "power"
+  },
+  {
+   "id": "Rinse pump",
+   "nets": [
+    "P2N"
+   ],
+   "awg": 22,
+   "length_m": 1.1,
+   "type": "power"
+  },
+  {
+   "id": "Air pump",
+   "nets": [
+    "P3N"
+   ],
+   "awg": 22,
+   "length_m": 1.0,
+   "type": "power"
+  },
+  {
+   "id": "Driver fan",
+   "nets": [
+    "FAN_P",
+    "FAN_N"
+   ],
+   "awg": 24,
+   "length_m": 0.3,
+   "type": "power"
+  }
+ ],
+ "placements": {},
+ "klipper_cfg": "../mech/stinger_r14/firmware/printer.cfg",
+ "bom_csv": "../mech/stinger_r14/bom_v5.csv"
 }
