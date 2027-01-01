@@ -238,20 +238,20 @@ FACT_RULES = f"""You read one plain request for ONE mechanical part and list the
 
 UNITS: mm, N, kg for a carried mass, N mm, g for the part's own mass, degrees. Convert inches (1 in = 25.4 mm) without rounding.
 
-Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Leave out every key the request does not state, also a count ("M3 holes at 30 x 30" has none), as long as one key is left that can be measured. Kinds and keys:
+Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Leave out every key the request does not state, also a count ("M4 holes at 50 x 35" has none), as long as one key is left that can be measured. Kinds and keys:
 {_fact_lines()}
 
-  size           an overall size of the whole part, from end to end. Use mm_min or mm_max for "at least", "no more than". How far a part sticks out or reaches to where something hangs or sits is mm_min: the part may go on a little past it. which is "any" when the words do not say
-  thickness      of a plate, sheet, wall or prong, and the width of a ring or rim: metal between two parallel or coaxial faces
-  edge           the height of a narrow end face: the thin end of a wedge or ramp, a lip, a blunt tip. "thin edge 5 mm" is edge with mm 5, never a distance
+  size           an overall size of the whole part, from end to end. Use mm_min or mm_max for "at least", "no more than". How far a part sticks out from its wall is a size too, with mm: copy those words ("sticks out 300 mm"), for then it is measured from the held face. which is "any" when the words do not say
+  thickness      of a plate, sheet, wall or prong
+  edge           the height of a narrow end face: the thin end of a wedge or ramp, a lip, a blunt tip. "tapers to 2 mm at the tip" is edge with mm 2, never a distance
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
   spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
-  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width, l_mm the length. screw "M6" instead of w_mm when only the bolt is named ("slots for M6 bolts"). A gap between prongs counts as a slot: three prongs, two slots
+  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width, l_mm the length. screw "M6" instead of w_mm when only the bolt is named ("slots to take M8 bolts"). A gap between prongs counts as a slot: three prongs, two slots
   pocket         an open recess or the inside of a box. depth_mm alone is enough when the words give no more
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
-  distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice: "block centres 70 mm apart" is from "pattern M3", to "pattern M3"). No other words
+  distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice and a spacing fact describes it: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"), "hole edge" (metal left between two holes is from "hole edge" to "hole edge"). No other words. The width of a rim or ring is from "face" to "face", with the word rim in the quote
   load           mass_kg for something carried, force_n, or torque_nmm. direction: down, along (along the part's length), across, pull (away from its fixing), any. arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made
@@ -260,7 +260,7 @@ RULES
 - One fact may not repeat another. Do not list a number twice in two kinds.
 - A size that follows only by arithmetic is not a fact. A standard the request names (a bearing number, VESA, NEMA) may give facts you know for certain: quote the name and add "why": "the standard".
 - "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". Where a kind has no range keys, give the number.
-- An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 12.5 mm cuvette", "for a 36 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("38.5 mm hole", "12 mm bore") gets exactly that size.
+- An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 14 mm square bar", "for a 24 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("25 mm hole", "9 mm bore") gets exactly that size.
 - Holes named only by a screw size get screw, not d_mm.
 - unmeasured: a requirement on the shape that none of these kinds and keys can say: {{"quote": "...", "why": "..."}}. Put it here and make no fact of it; never bend a kind to something it does not mean. It is shown to the person as not checked. A load, a mass and a limit always go in a fact.
 - notes: words copied from the request that hold a number no fact uses (what the part is for, a speed, a model number, a keyway depth).
