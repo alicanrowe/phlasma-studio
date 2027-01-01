@@ -557,8 +557,8 @@ def drawing(job, out, log, **opts):
     folder = os.path.join(out, "drawings")
     os.makedirs(folder, exist_ok=True)
     index = {"title": title, "sheets": [], "note": DR.NOTE}
-    r = DR.sheet(Compound([s for _, s in items]), f"{title} ASSEMBLY", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
-                 size, info=f"{len(items)} parts (mesh hidden-line removal)", fast=True)
+    r = DR.sheet(Compound([s for _, s in items]), f"{title} assembly", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
+                 size, info=f"{len(items)} parts", fast=True)
     index["sheets"].append({"name": "assembly", "svg": "drawings/assembly.svg", "dxf": "drawings/assembly.dxf", **r})
     log("drawing", name="assembly", parts=len(items))
     if job.get("per_part", True):
