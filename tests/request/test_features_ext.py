@@ -423,7 +423,7 @@ def test_thread_tables_make_sense_and_are_called_out():
     for fast in (False, True):
         r = run([box(), hole, {"id": "p", "type": "pattern_rect", "of": "h", "du": [40, 0, 0], "dv": [0, 20, 0], "nu": 2, "nv": 2}], fast=fast)
         t, = r["threads"]
-        assert (t["callout"], t["count"], t["drill_mm"], t["depth_mm"]) == ("M6x1", 4, 5.0, 8) and sorted(map(tuple, t["at"])) == pytest.approx([(10, 10, 10), (10, 30, 10), (50, 10, 10), (50, 30, 10)])
+        assert (t["callout"], t["count"], t["drill_mm"], t["depth_mm"]) == ("M6x1", 4, 5.0, 8) and np.array(sorted(map(tuple, t["at"]))) == pytest.approx(np.array([(10, 10, 10), (10, 30, 10), (50, 10, 10), (50, 30, 10)]))
     bad([box(), {**hole, "d": 5}], "h", "d or thread, not both")
     bad([box(), {**hole, "thread": "M6x9"}], "h", "not an ISO metric size")
 

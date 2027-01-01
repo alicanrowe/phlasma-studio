@@ -539,6 +539,11 @@ def drape(job, out, log, **opts):
         if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
             lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
             Gv[lp] = float(o["bend_G_lapel"])
+        if o.get("bend_G_double"):  # opt-in: welts and zip facings are two sheets
+            from .double_layer import doubled
+            two = doubled(G["meshes"], job.get("lines"), pid, uv)
+            Gv[two] = np.maximum(Gv[two], float(o["bend_G_double"]))
+            log("bend_double", vertices=int(two.sum()), G=float(o["bend_G_double"]))
         faced(Gv, G["meshes"], pid, uv)
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
@@ -584,12 +589,13 @@ def drape(job, out, log, **opts):
         cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
         log("hold_order", pairs=cl.order.n)
     if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
-        from .cloth_contact import ClothContact
-        ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
+        from .cloth_contact import ClothContact, stated_sides
+        names = [M["name"] for M in G["meshes"]]
+        ordered, skipped = left_alone(job, names)
         held = ordered - skipped  # kept a little closer than their own rule keeps them
-        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
+        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)), sides=stated_sides(job.get("order"), names, X, tris, pid))
         # Flat pieces wrapped round the body may have to pass each other while the seams pull in; pieces that start from their 3D shape are already in order
-        cl.contact.final = int(o.get("contact_final", 0))
+        cl.contact.final = int(o.get("contact_final", 1 if o.get("contact_all") else 0))  # contact after the last body push of each step
         cl.contact.always = all(M["piece"].spec.get("start") for M in G["meshes"])
         log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
