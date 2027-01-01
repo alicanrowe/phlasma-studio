@@ -177,6 +177,8 @@ def tokenize(text):
                 u, b = "lbf", b + re.match(r"[\s-](?:of )?force\b", t[b:], re.I).end()
             if u and u.lower() in ("°", "deg", "degree", "degrees") and re.match(r"\s?[cf]\b", t[b:], re.I):
                 u, b = "°c", b + re.match(r"\s?[cf]\b", t[b:], re.I).end()
+            if u is None and "/" in s and re.match(r" (?:dia\w* |clearance |round |through |tapped )*(?:holes?|bores?)\b", t[b:], re.I):          # "two 3/8 holes": a fraction is inches
+                u = "in"
             if u is None:
                 put("C", val, a, a + len(s))
                 b = a + len(s)

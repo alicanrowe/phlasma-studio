@@ -307,6 +307,8 @@ class Frame:
         if len(dirs) > 1:
             p.unsupported.append(f"a load with two directions ({' and '.join(dirs)})")
         w = basis.get(dirs[0])
+        if w and dirs[0] in ("side", "horizontal"):
+            p.assume(f"loads.{n}.sideways", "along " + "xyz"[[abs(c) for c in w].index(1)], f"{dirs[0]}ways".replace("horizontalways", "horizontal") + " can mean two directions on this part")
         if w is None:
             p.unsupported.append(f"load direction {dirs[0]!r} on this part")
             w = (0, 0, -1)
@@ -409,7 +411,7 @@ def plate(fr, round_=False):
     if p.frame == "plate" and X and T and T > min(X, Y):          # 6 x 100 x 60: the thinnest number is the thickness
         v = sorted([X, Y, T])
         T, (X, Y) = v[0], [x for x in (X, Y, T) if x != v[0]][:2] if [X, Y, T].count(v[0]) == 1 else (v[2], v[1])
-    od = fr.dim("od", "diameter") or (fr.dim("radius") if round_ else None)
+    od = fr.dim("od", "diameter") or (fr.dim("radius", "width") if round_ else None)          # a round plate 120 mm across
     if od:
         D = od["v"] * (2 if od.a == "radius" else 1)
         if od.a == "radius":
@@ -551,10 +553,15 @@ def slots(fr):
             p.ask("window", "Where do the windows go?")
             break
         t = fr.size.get("z", {}).get("eq") if p.frame in ("plate", "disc", "flange", "motor") else None
-        if t is None:
+        if t is None and not w.get("depth"):
             p.ask("plate_thickness", "How thick is the plate with the rectangular opening?")
             break
-        fr.add(id="window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=t)
+        deep = w.get("depth")
+        fr.add(id="pocket" if deep else "window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=deep or t)
+        if deep:
+            if not w.get("center"):
+                p.assume("interfaces.pocket.at", "centred", "position not stated: in the middle")
+            continue
         p.assume("interfaces.window.depth_mm", t, "a rectangular opening is a pocket as deep as the plate is thick")
         if not w.get("center"):
             p.assume("interfaces.window.at", "centred", "position not stated: in the middle")
@@ -835,6 +842,11 @@ def bracket(fr):
     bores = [b for b in p.find("bore")]
     if p.find("nema"):
         return motor(fr)
+    for b in [b for b in bores if b.clears and not b.own]:          # room beside a pipe is not a hole for it
+        b.used = True
+        bores.remove(b)
+        p.assume("context.clears_mm", b["d"], f"the {b['what']} that the part must stay clear of")
+        p.ask("keepout", f"Where does the {g(b['d'])} mm {b['what']} run: how far from the fixed face and from the screws, or does it go through a hole in the part?")
     if bores and not re.search("shelf", word):
         return holder(fr)
     normal, out, side = mount_of(fr, "wall")
