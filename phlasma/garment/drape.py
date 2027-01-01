@@ -324,7 +324,7 @@ def drape(job, out, log, **opts):
     o = {**looks.look(job, {**o, "gpu": str(dev) != "cpu"}), **o}
     T = {}
     t = time.time()
-    G = pattern.build(job, h=o["h"], log=log)
+    G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
     for s in G["seam_report"]:
         if abs(s["La_mm"] - s["Lb_mm"]) > max(3.0, 0.04 * max(s["La_mm"], s["Lb_mm"])):
             log("seam_length_mismatch", "warn", **s)
@@ -411,6 +411,8 @@ def drape(job, out, log, **opts):
     t = time.time()
     Xs = place.place(G["meshes"], o["pose_from"], log=log)
     X = np.vstack(Xs)
+    if o.get("start_X") is not None:  # warm start from an earlier drape of the same topology
+        X = np.asarray(o["start_X"], float)
     if o.get("under"):  # start every piece OUTSIDE the garments under it: a hem placed inside a flared leg is caught
         # on the wrong side as the collider grows, and the whole garment is dragged apart
         from scipy.spatial import cKDTree as _KD2
@@ -471,6 +473,16 @@ def drape(job, out, log, **opts):
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
         cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
+    if o.get("bend_seam_flat") and o.get("bend_G"):
+        # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
+        # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
+        from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
+        H6 = [seam_hinges(tris, pid, G["pairs"], np.arange(len(G["meshes"])) == i) for i in range(len(G["meshes"]))]
+        H6 = np.vstack([h[pid[h[:, 4]] > i] for i, h in enumerate(H6) if len(h)])  # each seam once
+        if len(H6):
+            cl.sbend = SeamBending(cl, H6, uv, X, float(o["bend_seam_flat"]) * CLOTH_Q_SCALE)
+            cl.sbend.phi0.assign(np.full(len(H6), np.pi, np.float32))
+        log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
@@ -493,7 +505,16 @@ def drape(job, out, log, **opts):
         n_sew = n_pose = n_settle = 0
         cl.set_body(_posed(o["pose_to"]))
     step = 0
-    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
+    watch = o.get("watch")  # opt-in observer: start(...) once, then frame(phase, i, n, positions) every watch.every steps; never touches the sim
+    if watch is not None:
+        watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
+    mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick", "contact_once", "seam_last") if k in o}  # cloth stiffness
+    for i, M in enumerate(G["meshes"]):  # opt-in stay tape: spec["stay"] names edges of a piece that close into a ring and may not grow
+        for e in M["piece"].spec.get("stay", ()):
+            k = M["piece"].spec["edges"].index(e)
+            on = [j for j, (kk, _) in enumerate(M["seq"]) if kk == k]
+            on.append((on[-1] + 1) % len(M["seq"]))
+            cl.stay(np.nonzero(pid == i)[0][0] + np.array(on[:-1]), np.linalg.norm(np.diff(M["uv"][on], axis=0), axis=1).sum())
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     # Optional checkpoint file (`checkpoint=path`, `checkpoint_every=N` steps): a long drape survives a restart. The file holds
@@ -532,6 +553,8 @@ def drape(job, out, log, **opts):
         step += 1
         if i % 60 == 0:
             log("sew", step=i, of=n_sew)
+        if watch is not None and i % watch.every == 0:
+            watch.frame("sew", i, n_sew, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(0, i + 1)
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
@@ -540,12 +563,22 @@ def drape(job, out, log, **opts):
         cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
+        if watch is not None and i % watch.every == 0:
+            watch.frame("pose", i, n_pose, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
     for i in range(i0 if ph0 == 2 else 0, n_settle):  # 3. settle
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
+        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        if watch is not None and (i % watch.every == 0 or i == n_settle - 1):
+            watch.frame("settle", i, n_settle, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
+    i = 0
+    while watch is not None and i < int(o.get("settle_more_s", 0.0) / dt) and not watch.still():  # opt-in: hang on until the watcher sees it still
+        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        i += 1
+        if i % watch.every == 0:
+            watch.frame("settle", n_settle - 1, n_settle, cl.positions())
     if dev.startswith("cuda") if isinstance(dev, str) else False:
         wp.synchronize()
     T["simulate"] = time.time() - t

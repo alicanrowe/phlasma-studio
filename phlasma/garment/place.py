@@ -75,6 +75,27 @@ def _leg(x, y, side, spec, J, arm_angle):
     return X, C, (w[:, 0] < 0.5) | (np.cos(phi) > -0.2)
 
 
+def _wrap(uv, w):
+    """Start positions of a piece wrapped round an upright ellipse (a, b in metres, centred on y0) at height z0 + y. Bearing 0 = centre back,
+    pi = centre front: pi * x / half for a straight piece; for a cone development (`apex` [x, y] and `span`, its half angle) the polar angle
+    about the apex plays x and the distance from the apex plays height, and the ellipse grows with that distance by `grow` per metre."""
+    x, y = uv[:, 0], uv[:, 1]
+    a, b = float(w["a"]), float(w["b"])
+    k = np.ones(len(x))
+    if w.get("apex"):
+        q = uv - np.asarray(w["apex"], float)
+        r = np.hypot(q[:, 0], q[:, 1])
+        th = np.pi * np.arctan2(q[:, 0], -q[:, 1]) / float(w["span"]) + float(w.get("bearing", 0.0))
+        y = float(w["r0"]) - r
+        k = r / float(w["r0"])
+    else:
+        th = np.pi * (x + float(w.get("x0", 0.0))) / float(w["half"])
+    y0 = float(w.get("y0", -0.005))
+    z = float(w["z0"]) + y
+    X = np.c_[-a * k * np.sin(th), y0 - b * k * np.cos(th), z]
+    return X, np.c_[np.zeros(len(x)), np.full(len(x), y0), np.minimum(z, float(w.get("axis_top", 1.30)))]
+
+
 def place(meshes, arm_angle=50.0, clear=0.025, log=print):
     J = mq.joints(arm_angle)
     out = []
@@ -86,7 +107,10 @@ def place(meshes, arm_angle=50.0, clear=0.025, log=print):
         x, y = uv[:, 0], uv[:, 1]
         lay = float(spec.get("layer", 0) or 0)
         clear_p = clear + 0.008 * lay  # under-layers (layer -1) start inside their outer piece
-        if kind == "body":
+        if spec.get("wrap"):  # a piece that states its own start: bearing round the figure and height, from the block generator
+            X, C = _wrap(uv, spec["wrap"])
+            X = _clear_along(X, C, clear_p if spec["wrap"].get("clear") is None else float(spec["wrap"]["clear"]), arm_angle)
+        elif kind == "body":
             fold = spec.get("fold")  # a lapel: the flat piece is mirrored across its roll line, then lies on the chest
             if fold:
                 p0, p1 = (np.asarray(q, float) / 1000.0 for q in fold)
