@@ -5,7 +5,7 @@
     refusal(spec) -> str | None     why this spec may not be built (missing, unsupported)
 
 Additions to the contract, all optional: `derived` [{"key", "value", "expr", "why"}] (arithmetic on numbers of the text, checked here), `op` "eq"|"max"|"min" on a stated_dim (default "eq"),
-`d_mm` on a cavity (a round blind pocket, w_mm and l_mm then null), and the interface kind `window`: a rectangular through opening, `w_mm` along u and `h_mm` along v."""
+and `d_mm` on a cavity (a round blind pocket, w_mm and l_mm then null). A rectangular opening is a cavity as deep as the plate is thick."""
 import ast
 import copy
 import math
@@ -25,7 +25,6 @@ KINDS = {          # kind -> its extra keys with defaults
     "boss": {"d_mm": None, "length_mm": None},
     "pad": {"w_mm": None, "h_mm": None, "d_mm": None},
     "slot": {"w_mm": None, "l_mm": None, "along": "u"},
-    "window": {"w_mm": None, "h_mm": None},
     "cavity": {"w_mm": None, "l_mm": None, "depth_mm": None, "d_mm": None},
 }
 HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rect", "circle", "points"), ("H7", "clearance", "press", "plain")
@@ -133,8 +132,6 @@ def _interface(raw, n):
         raise BadJob(f"{key}.w_mm is needed for a slot")
     if kind == "slot" and f["l_mm"] is not None and f["l_mm"] < f["w_mm"]:
         raise BadJob(f"{key}: a slot {f['l_mm']:g} mm long cannot be {f['w_mm']:g} mm wide")
-    if kind == "window" and not (f["w_mm"] and f["h_mm"]):
-        raise BadJob(f"{key}: a window needs w_mm and h_mm")
     if kind == "cavity" and f["depth_mm"] is None:
         raise BadJob(f"{key}.depth_mm is needed for a cavity")
     if kind == "cavity" and bool(f["d_mm"]) == bool(f["w_mm"] and f["l_mm"]):
