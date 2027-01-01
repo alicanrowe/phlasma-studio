@@ -304,18 +304,28 @@ class Measured:
         return {"w": w, "l": l, "through": not math.isfinite(d[0]), "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v)), "closed": g["closed"]}
 
     def cavity_at(self, n, centre):
-        """{"u", "v", "d" (round), "depth", "off_mm"} of the pocket whose open side is the face with normal n at `centre`, or None"""
+        """{"u", "v", "d" (round), "depth", "off_mm", "through"} of the pocket whose open side is the face with normal n at `centre`, or None. An opening without a floor is as deep as the
+        material around it is thick (schema.py counts it as a cavity)."""
         n, centre = np.asarray(n, float), np.asarray(centre, float)
         u, v = basis(n)
         d, N = self.rays([centre + n * 0.01 + a * u + b * v for a, b in ((0, 0), (0.7, 0.4), (-0.6, 0.5), (0.3, -0.8), (-0.5, -0.5))], [-n] * 5)
         hit = np.isfinite(d) & (N @ n > 0.99)
+        through = not np.isfinite(d).any()
+        if through:
+            g = self.gap_at(n, float(centre @ n) - 0.05, centre)
+            if g is None or g["void"] is None:
+                return None
+            rim = g["void"].buffer(0.2).exterior             # straight down through the metal, 0.2 mm outside the opening
+            d, _ = self.rays([q.x * u + q.y * v + n * (centre @ n - 0.01) for q in (rim.interpolate(i / 16, normalized=True) for i in range(16))], [-n] * 16)
+            hit = np.isfinite(d)
+            d = d + 0.02
         if not hit.any() or d[hit].min() < 0.05:
             return None
         depth = float(np.median(d[hit])) - 0.01
         g = self.gap_at(n, float(centre @ n) - depth / 2, centre)
         if g is None:
             return None
-        return {"u": g["u"], "v": g["v"], "d": g["round"], "depth": depth, "closed": g["closed"], "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v))}
+        return {"u": g["u"], "v": g["v"], "d": g["round"], "depth": depth, "through": through, "closed": g["closed"], "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v))}
 
     # ------------------------------------------------------------ walls
     def walls(self):
@@ -342,16 +352,17 @@ class Measured:
 
     def min_wall(self, n=500, seed=0):
         """(thinnest wall mm, where, rays used): from points on the surface straight in to the far side, kept when the far side faces back (within 25 deg), so that a chamfer's or a
-        wedge's edge is not called a wall. Each round hole also sends rays out to its surroundings, 48 around at three heights, which finds the web between a hole and an edge."""
+        wedge's edge is not called a wall. Each round hole also sends rays out to its surroundings, 16 to 48 around (fewer when there are many holes) at three heights, which finds the web between a hole and an edge."""
         a, b, c, N, A = self.tri
         rng = np.random.default_rng(seed)
         i = rng.choice(len(A), n, p=A / A.sum())
         r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
         P = [(1 - r1)[:, None] * a[i] + (r1 * (1 - r2))[:, None] * b[i] + (r1 * r2)[:, None] * c[i]]
         D = [-N[i]]
-        for h in self.holes():
+        hs = self.holes()
+        th = np.linspace(0, 2 * np.pi, 4 * min(12, max(4, 75 // max(len(hs), 1))), endpoint=False)
+        for h in hs:
             u, v = basis(h["axis"])
-            th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
             R = np.cos(th)[:, None] * u + np.sin(th)[:, None] * v
             for f in (0.1, 0.5, 0.9):
                 P.append(h["at"] + h["axis"] * (h["lo"] + f * h["length"]) + R * h["d"] / 2)
