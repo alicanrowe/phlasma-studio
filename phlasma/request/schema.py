@@ -933,6 +933,12 @@ def readings(text):
             t["vals"] = {float(t["v"][1:])} if t["k"] == "S" else set()
             if t.get("len"):
                 t["vals"].add(float(t["len"]))
+        m = re.match(r"(?:\s*(?:x|by|×|\*)\s*\d+(?:\.\d+)?)*?\s*(?:x|by|×|\*)\s*\d+(?:\.\d+)?\s*(mm|cm|m)\b", text[b:], re.I) if t["k"] == "L" and isinstance(n, (int, float)) and re.fullmatch(r"[\d.]+", t["raw"]) else None
+        if m:          # "40 x 30 mm x 1/8 inch": the nearest unit, not the last one
+            t["vals"].add(n * {"mm": 1.0, "cm": 10.0, "m": 1000.0}[m[1].lower()])
+        m = re.match(r"(?:'|\s?f(?:oo|ee)?t)[\s-]*(\d+(?:\.\d+)?)\s*(?:\"|in)", text[b:]) if t["k"] in "CL" and isinstance(n, (int, float)) else None
+        if m:          # 5'6"
+            t["vals"] |= {304.8 * n, 304.8 * n + 25.4 * float(m[1])}
         if t["k"] == "C" and re.match(r"(?:[- ]?(?:2?rs|zz|2z))?\s+(?:ball\s+|thin\s+|deep\s+groove\s+)*bearings?\b", text[b:], re.I) and re.fullmatch(r"[1-7]\d{2,4}", t["raw"]):
             t["k"], t["vals"] = "B", set()          # a bearing number the table does not hold
         left, right = text[max(0, a - 2):a], text[b:b + 2]
@@ -998,6 +1004,8 @@ def fair(v, quote, at, q):
         return "doubt", says + ", a limit that it keeps"
     if re.search(r"\b(?:bolts?|screws?|studs?|nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= 1.2 * x for x in near):          # MY CHOICE: the play round a thing of that size
         return "doubt", says + ", so this is that size with some play"
+    if re.search(r"#\s?\d|\b(?:ga|gauge|no\.?|number|schedule|dn|nps|iso|din|ansi|type|size|lumber|timber|extrusion|profile)\b", low) or any(t.get("code") for t in mine):
+        return "doubt", says + ", a name whose size a standard gives"
     few = near[:8]
     if any(_close(v, y) for x in few for y in (x / 2, 2 * x)) or any(_close(v, y) for a, b in itertools.permutations(few, 2) for y in (a + b, a - b, a * b, a / b if b else 0) if y > 0):
         return "doubt", says + ", from which it follows by arithmetic"
