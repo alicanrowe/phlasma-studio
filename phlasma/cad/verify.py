@@ -62,8 +62,8 @@ SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "functi
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),
        ("tolerance", "links"): _T("name type nominal sign tol datum position zone modifier mmc lmc actual")}
-SOLID_STAGES = ("modal", "buckling", "contact", "plastic")
-KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py, solid_plastic.py) refuses a key it does not know
+SOLID_STAGES = ("modal", "buckling", "contact", "plastic", "bolted_fe")
+KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py, solid_plastic.py, solid_bolted_fe.py) refuses a key it does not know
 ONE = ("clash", "mates", "statics", "electrical")              # one spec; every other stage is a list of them
 # what a check assumes when the manifest does not say: written into the row, so a default is never mistaken for an input
 DEFAULTS = {
