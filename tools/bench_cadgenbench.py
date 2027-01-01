@@ -321,6 +321,8 @@ def probe(step, probes):
 
 def sample(which="first"):
     """"first": the sample of the first run. "fresh": drawn from what the first did not use"""
+    if which == "read3":
+        return ["111", "113", "123", "128", "129", "143", "145"], []
     r = random.Random(SEED)
     g, e = sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
     if which == "fresh":
@@ -359,6 +361,9 @@ def after():
 
 def jobs(a):
     """(drawing jobs, why the others were not built, edits, why the others were not made) for the sample and attempt asked for"""
+    if a.sample == "read3":
+        import cadgenbench_read3 as R3
+        return R3.JOBS, R3.NOT_BUILT, {}, {}
     if a.attempt == 3:
         g, e = after()[a.sample]
         skip = dict.fromkeys(GEN + EDIT, "no job written after the change")
@@ -489,7 +494,7 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
-    p.add_argument("--sample", choices=["first", "fresh"], default="first")
+    p.add_argument("--sample", choices=["first", "fresh", "read3"], default="first", help="read3: practice on sheets already used, after reading them with read_sheet; not blind")
     p.add_argument("--attempt", type=int, choices=[1, 2, 3], default=1, help="fresh sample: 1 is the headline, 2 came after PHLASMA's own errors. Both samples: 3 came after new capabilities were built, and is not blind")
     p.add_argument("--gate-python", default=sys.executable, help="python of an environment where the benchmark runs (OCP 7.9)")
     a = p.parse_args()
