@@ -250,7 +250,7 @@ def drape(job, out, log, **opts):
     dev = o["device"] or ("cuda" if wp.is_cuda_available() else "cpu")
     T = {}
     t = time.time()
-    G = pattern.build(job, h=o["h"], log=log)
+    G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
     for s in G["seam_report"]:
         if abs(s["La_mm"] - s["Lb_mm"]) > max(3.0, 0.04 * max(s["La_mm"], s["Lb_mm"])):
             log("seam_length_mismatch", "warn", **s)
@@ -336,6 +336,8 @@ def drape(job, out, log, **opts):
     t = time.time()
     Xs = place.place(G["meshes"], o["pose_from"], log=log)
     X = np.vstack(Xs)
+    if o.get("start_X") is not None:  # warm start from an earlier drape of the same topology
+        X = np.asarray(o["start_X"], float)
     if o.get("under"):  # start every piece OUTSIDE the garments under it: a hem placed inside a flared leg is caught
         # on the wrong side as the collider grows, and the whole garment is dragged apart
         from scipy.spatial import cKDTree as _KD2
@@ -391,6 +393,9 @@ def drape(job, out, log, **opts):
         n_sew = n_pose = n_settle = 0
         cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
     step = 0
+    watch = o.get("watch")  # opt-in observer: start(...) once, then frame(phase, i, n, positions) every watch.every steps; never touches the sim
+    if watch is not None:
+        watch.start(X=X, tris=tris, uv=uv, piece=pid, meshes=G["meshes"], pairs=G["pairs"], body=(bV[:n_body], bF), total=n_sew + n_pose + n_settle)
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
@@ -430,6 +435,8 @@ def drape(job, out, log, **opts):
         step += 1
         if i % 60 == 0:
             log("sew", step=i, of=n_sew)
+        if watch is not None and i % watch.every == 0:
+            watch.frame("sew", i, n_sew, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(0, i + 1)
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
@@ -438,10 +445,14 @@ def drape(job, out, log, **opts):
         cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
+        if watch is not None and i % watch.every == 0:
+            watch.frame("pose", i, n_pose, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
     for i in range(i0 if ph0 == 2 else 0, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
+        if watch is not None and (i % watch.every == 0 or i == n_settle - 1):
+            watch.frame("settle", i, n_settle, cl.positions())
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
     if dev.startswith("cuda") if isinstance(dev, str) else False:
