@@ -1062,11 +1062,11 @@ _cam = _lazy('cam', 'cam', 'verb: {"part": "demo_bracket" | {"polygon", "holes"}
 _pour_fill = _lazy('pour_fill', 'pour_fill', 'phlasma cad pour_fill: shortest-path (eikonal) Bingham fill of the real mold cavity for each feed plan, with sealed-air and pause checks. Simulation only, nothing poured.')
 _mold_fea = _lazy('mold_fea', 'mold_fea', 'phlasma cad mold_fea: voxel FEA of each mold piece on its real shape under the pour (stress, deflection), same limits as `mold`. Simulation only, nothing poured.')
 _pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
+_solid_modal = _lazy('solid_modal', 'solid_modal', 'phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built.')
+_solid_buckling = _lazy('solid_buckling', 'solid_buckling', 'phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built.')
+_solid_contact = _lazy('solid_contact', 'solid_contact', 'phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
-_solid_contact = _lazy("solid_contact", "solid_contact", "frictionless contact between two or more linear-elastic solid parts: mortar segment-to-segment, P2 tets / P1 pressure, exact primal-dual active set; contact pressure, gap, penetration, von Mises, reactions (phlasma.cad.solid_contact)")
-_solid_modal = _lazy("solid_fea_eigen", "solid_modal", "natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only)")
-_solid_buckling = _lazy("solid_fea_eigen", "solid_buckling", "linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only)")
 
 from .part_check import part_check as _part_check  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
