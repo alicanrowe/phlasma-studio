@@ -76,7 +76,9 @@ def _pads(p, spec, n, side=None):
             first.set(a, 0.0, "position not stated; taken as the origin")
     for f in F:
         for a in f.uv:
-            if f.coord(a) is None:
+            if f.coord(a) is None and a == first.k and f.k != first.k and first.kind != "bore":
+                f.set(a, S(first.f, -first.s * (max(abs(x) for x in f.span(a)) + f.head / 2 + 10.0)), f"distance from {first.id} not stated; MY CHOICE: 10 mm of clear space between them")
+            elif f.coord(a) is None:
                 f.set(a, first.coord(a), f"position not stated; in line with {first.id}")
         if f.f is None:
             if f.kind == "bore":
