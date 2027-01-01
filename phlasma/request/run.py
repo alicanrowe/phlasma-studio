@@ -773,6 +773,19 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 out.append({"change": "envelope", "from": size, "to": s2["size_mm"], **{k: r[k] for k in ("candidate", "params", "mass_g")},
                             "plain": f"an overall size limit {round((f - 1) * 100)} % larger: " + ", ".join(f"{a} up to {s['max']:g} mm" for a, s in s2["size_mm"].items() if "max" in s)})
                 break
+    close = [(r["mass_g"], str(r["params"]), t, r, bad) for t in tops for r in t.seen.values() if "error" not in r for bad in [[w for w in r["rows"] if not w["ok"]]]
+             if bad and all(w["name"].startswith("strength") for w in bad)]
+    for m in _stronger(spec) if close and not out else []:        # a design that only its strength stops: the same shape in the stronger material, one final judge and no search
+        from .matdb import MATERIALS as tab
+        s2, up = {**copy.deepcopy(spec), "material": m}, tab[m]["sy"] / tab[spec["material"]]["sy"]
+        for *_, t, r, bad in sorted(close, key=lambda x: x[:2]):
+            if min(w["margin"] for w in bad) * up >= 1.05:        # 5 % room for the finer mesh
+                fin = judge(s2, t.cand, r["params"], "final")
+                if "error" not in fin and all(w["ok"] for w in fin["rows"]):
+                    out.append({"change": "material", "from": spec.get("material"), "to": m, "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"], "plain": f"{m} instead of {spec.get('material')}"})
+                break
+        if out:
+            break
     for m in _stronger(spec) if not out else []:                  # one change that works is enough; another material is the dearest to search
         r = _try_spec({**copy.deepcopy(spec), "material": m}, stages, judge, log, seed, f"material {m}")
         if r:
