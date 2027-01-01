@@ -488,7 +488,10 @@ def _block(p, spec, n):
     lo, hi = MIN(*[q.lo[n] for q in pads]), MAX(*[q.hi[n] for q in pads])
     wide = p.var("fill", 0.35, 1.0)
     mid, hf = K(0.5, S(lo, hi)), f"{wide} * {K(0.5, S(hi, N(lo)))}"
-    c = [[x, y, 0] for q in pads for x in (q.lo[u], q.hi[u]) for y in (q.lo[v], q.hi[v])]
+    def ends(q, a):          # 0.5 mm inside a round hub: a face that only touches the cylinder leaves a seam line on the solid
+        d = 0.5 if q.kind == "hub" and a != q.face.k else 0
+        return S(q.lo[a], d), S(q.hi[a], -d)
+    c = [[x, y, 0] for q in pads for x in ends(q, u) for y in ends(q, v)]
     p.hull("body", n, c, (S(mid, N(hf)), S(mid, hf)))
     _blend(p, spec, pads)
     body = p.adds[-1]

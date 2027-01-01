@@ -103,14 +103,14 @@ def _post(p, spec, ribs):
         if flat:
             e = p.var("e_end", 0.0, 6.0)
             lo, hi = zip(*[(S(f.coord(a), f.span(a)[0], N(e)), S(f.coord(a), f.span(a)[1], e)) for a in f.uv])
-            p.plate("end", f, te, lo, hi)
+            p.plate("end_plate", f, te, lo, hi)
             p.never("the plate: the stand-off is too short for the end plate", S(t, te, 1.0 - off))
         p.fillet("plate", "post", r, optional=not fix)
         p.skirt("the fillet at the root of the post", front, up, k, [S(x, K(-0.5, d0)) for x in f.c], [S(x, K(0.5, d0)) for x in f.c], r)
         if ribs:
             tr = p.var("t_rib", p.tmin, max(3 * p.tmin, 0.5 * shoulder), {"rib_thickness", "gusset_thickness"}, ids, wall=True)
             stated_feature(p, "rib", tr, [x.id for x in base + load], keep_if_null=True)
-            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 1.0)
+            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 0.95)
             pl = p.adds[0]
             for j, a in enumerate(f.uv):
                 o = f.uv[1 - j]
