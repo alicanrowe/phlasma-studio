@@ -350,9 +350,10 @@ class Cloth:
         cross springs are inert and step's bend_alpha is ignored unless keep_cross=True (they then keep running beside the
         quadratic constraint as before).
         graph: record the iterations of step() once and replay them (Warp graph capture) instead of launching every kernel
-        from Python. Off unless asked for; also works on the CPU (used by the tests)."""
+        from Python. On by default on a GPU (fine IKIYA coat on the 4090, 1 Jan 2027: 388 s against 490 s, same check results);
+        also works on the CPU (used by the tests)."""
         self.dev = wp.get_device(device)
-        self.graph = bool(graph)  # opt-in until tests/test_cloth_graph.py has passed on a GPU
+        self.graph = self.dev.is_cuda if graph is None else bool(graph)
         self._graphs, self._graph_key, self._seam_scale = {}, None, None
         self.log = log
         n = len(X)
@@ -563,8 +564,13 @@ class Cloth:
         # after self collision: patches held at their exact pattern point (patch_glue.py), then the stated layer order
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
+        contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
+        if contact is not None and self_r > 0:
+            contact.begin()
+            hooks.append(contact)
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
-        frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide)
+        ops.update({f"hook{k}": h.project for k, h in enumerate(hooks)})
+        frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide, *(id(h) for h in hooks))
         seg = []
         for it in range(iters):
             seg.append("solve")
@@ -577,10 +583,12 @@ class Cloth:
                 if not nat:
                     self.grid.build(self.x, self_r)
                 seg = ["self"]
-            if hooks:  # never recorded: layer_contact finds its pairs again on the host every so often
-                self._run(seg, ops, frozen)
-                for h in hooks:
-                    h.project()
+            for k, h in enumerate(hooks):
+                if getattr(h, "fixed", False):  # its pairs never change, so it can be recorded
+                    seg.append(f"hook{k}")
+                    continue
+                self._run(seg, ops, frozen)  # layer_contact and cloth_contact find their pairs again on the host every so often
+                h.project()
                 seg = []
             seg.append("last" if it == iters - 1 else "body")
         self._run(seg, ops, frozen)
