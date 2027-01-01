@@ -376,7 +376,11 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
     if not core and not job.get("no_core"):
         afloat = sorted((MG.code(n) for n in force if force[n][2] > 0), key=str)
         flag("holddown_no_core", "core", f"no part matches the core group {groups.get('core')!r}, so the uplift is unknown, not zero (parts pushed up: {', '.join(afloat) or 'none'}); fix groups.core or say why in no_core")
-    up = float(sum(force[n][2] for n in core if n in force)) if core else None
+    hurt = [MG.code(n) for n in mold_names if n not in closed and groups.get("core") and re.search(groups["core"], n)]
+    dry_core = bool(core) and not any(n in force for n in core)
+    if hurt or dry_core:
+        flag("holddown_no_core", "core", f"the uplift cannot be worked out: {'core pieces that are not closed solids: ' + ', '.join(hurt) if hurt else 'no core piece touches the pour'}")
+    up = float(sum(force[n][2] for n in core if n in force)) if core and not hurt and not dry_core else None
     R = P["rods"]
     rep["holddown"] = {"core_uplift_n": None if up is None else round(up, 1), "design_load_n": None if up is None else round(safety * up, 1)}
     if up is not None and up > 0:

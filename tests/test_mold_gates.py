@@ -149,6 +149,14 @@ def test_uplift_is_never_silently_zero(tmp_path):
     for g in ({"core": "^CORE"}, {}):                                         # a typo in the pattern, and no pattern at all
         r = MC.analyse(_cored_job(d, groups=g))
         assert r["holddown"]["core_uplift_n"] is None and "K1" in next(f["msg"] for f in r["flags"] if f["kind"] == "holddown_no_core")
+    m = trimesh.load(f"{d}/K1_pull_up.stl")
+    trimesh.Trimesh(m.vertices, m.faces[1:]).export(f"{d}/K1_pull_up.stl")     # an open core mesh is skipped by the fluid sum: unknown again, not zero
+    r = MC.analyse(_cored_job(d))
+    assert r["holddown"]["core_uplift_n"] is None and "holddown_no_core" in {f["kind"] for f in r["flags"]}
+    cored(d)
+    trimesh.load(f"{d}/K1_pull_up.stl").apply_translation([0, 0, 200]).export(f"{d}/K1_pull_up.stl")     # a core that the pour does not touch
+    r = MC.analyse(_cored_job(d))
+    assert r["holddown"]["core_uplift_n"] is None and "holddown_no_core" in {f["kind"] for f in r["flags"]}
     run = run_verb("cad", "moldcheck", VERBS["moldcheck"], _cored_job(d, groups={}), str(tmp_path / "o"), echo=False)
     assert run["status"] == "check_failed" and any("holddown_no_core" in b for b in run["checks"]["mold_ok"]["blocking"])
 
