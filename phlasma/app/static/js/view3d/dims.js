@@ -73,6 +73,11 @@ export class Dims {
       const [ext, run, ticks, lead] = it.g.children, f = (x) => x.toFixed(1), L = (x0, y0, x1, y1) => `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
       const over = (p, P) => { const l = Math.hypot(P[0] - p[0], P[1] - p[1]) || 1; return [P[0] + ((P[0] - p[0]) / l) * 6, P[1] + ((P[1] - p[1]) / l) * 6, p[0] + ((P[0] - p[0]) / l) * 3, p[1] + ((P[1] - p[1]) / l) * 3]; };
       if (off) { const e0 = over(a, A), e1 = over(b, B); ext.setAttribute('d', L(e0[2], e0[3], e0[0], e0[1]) + L(e1[2], e1[3], e1[0], e1[1])); }
+      if (it.d.path?.length > 1) { // a tape round the body: only the near side is drawn
+        const P = it.d.path, c = P.reduce((m, p) => m.map((x, k) => x + p[k] / P.length), [0, 0, 0]), e = v.cam.position, girth = it.d.kind === 'girth'; let on = false, d = '';
+        for (const p of P) { const near = !girth || (p[0] - c[0]) * (e.x - c[0]) + (p[1] - c[1]) * (e.y - c[1]) > 0; if (near) { const q = v.project(p); d += `${on ? 'L' : 'M'}${f(q[0])} ${f(q[1])}`; } on = near; }
+        run.setAttribute('d', d); ticks.setAttribute('d', ''); lead.setAttribute('d', ''); continue;
+      }
       run.setAttribute('d', L(A[0], A[1], B[0], B[1]));
       ticks.setAttribute('d', [A, B].map((p) => L(p[0] - 4, p[1] + 4, p[0] + 4, p[1] - 4)).join(''));
       const gone = Math.abs(best.p[4]) > reach + 4;

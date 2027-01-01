@@ -1,5 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
+  RepeatWrapping, TextureLoader,
   ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
@@ -8,6 +9,8 @@ import { Orbit } from './orbit.js';
 import { Floor, lamps, stressSurface, studioLight, surface } from './studio.js';
 
 const AZ = -Math.PI / 2; // the lights are drawn for a camera standing at -Y
+
+const FORM = { color: [0.13, 0.13, 0.134], metalness: 0, roughness: 0.66 }; // the tailor's form under a garment
 
 export class Viewer {
   constructor(canvas, { onFrame, onFit } = {}) {
@@ -94,14 +97,22 @@ export class Viewer {
       const pose = [...p.pose];
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
-      const mat = surface(p.material, p.material?.metalness === 0), g = this.add(p.id, own, mat, pose, p.context ? { edges: 0.13 } : k >= 0 ? { edges: 0 } : {});
-      if (p.context) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
+      const form = p.context && p.id === 'body', mat = surface(form ? FORM : p.material, !form && p.material?.metalness === 0); if (p.material?.normal_map) this.weave(mat, p.material, url);
+      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : p.context ? { edges: 0.13 } : k >= 0 ? { edges: 0 } : {});
+      if (form) g.userData.body = true; else if (p.context) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
       if (k >= 0) { g.children.forEach((x) => { if (x.isMesh) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.joints = joints || [];
     for (const j of this.joints) this.values[j.id] = j.value;
     this.move(); this.measure();
     return geos.some(Boolean);
+  }
+
+  /** the grain of leather or the weave of cloth, at its true size */
+  weave(mat, m, url) {
+    if (!m?.normal_map) return mat;
+    new TextureLoader().load(url(m.normal_map), (t) => { t.wrapS = t.wrapT = RepeatWrapping; t.repeat.setScalar(1 / (m.tile_mm || 40)); t.anisotropy = 8; mat.normalMap = t; mat.needsUpdate = true; this.draw(); }, undefined, () => {});
+    return mat;
   }
 
   /** a clamp frame at the sizes the search is trying right now, so the search can be watched */
@@ -141,10 +152,10 @@ export class Viewer {
     if (n !== this.seq) return false;
     if (!cloth) return null;
     this.clear();
-    if (body) { const g = this.add('body', body, surface({ color: [0.16, 0.16, 0.165], metalness: 0, roughness: 0.62 }), null, { edges: 0 }); g.userData.body = true; }
+    if (body) { const g = this.add('body', body, surface(FORM), null, { edges: 0 }); g.userData.body = true; }
     const own = cloth.map(copy);
     this.cloth = own;
-    own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], surface({ color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), null, { edges: 0 }); grp.children[0].userData.own = true; });
+    own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], this.weave(surface(sim.material || { color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), sim.material, url), null, { edges: 0 }); grp.children[0].userData.own = true; });
     this.move(); this.measure();
     return true;
   }
@@ -253,7 +264,7 @@ function spread(parts, joints) {
 
 /** a flattering three-quarter view for the shape of the thing */
 export function viewFor(verb, ext) {
-  const V = { clamp: { az: -0.62, elev: 0.80 }, stage: { az: -2.2, elev: 0.55 }, drape: { az: Math.PI / 2 - 0.35, elev: 0.08 } }[verb];
+  const V = { clamp: { az: -0.62, elev: 0.80 }, stage: { az: -2.2, elev: 0.55 }, drape: { az: Math.PI / 2 - 0.35, elev: 0.08 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
   if (V) return V;
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };

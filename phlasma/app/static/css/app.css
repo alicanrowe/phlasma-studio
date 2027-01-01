@@ -318,3 +318,5 @@ summary:hover{color:#fff}
 ::selection{background:#fff;color:#000}.sentence input::selection{background:#000;color:#fff}
 .fixes details{padding-top:10px}.fixes details summary{text-decoration:underline;text-decoration-color:#777;text-underline-offset:.25em}
 @media (max-width:900px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--edge));padding-right:var(--edge)}.tabs button{white-space:nowrap;flex:none}}
+.pattern text{paint-order:stroke;stroke:#1b1b1b;stroke-width:7px;stroke-linejoin:round}
+.figure:has(.pattern){padding:0}

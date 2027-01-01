@@ -12,12 +12,14 @@ const T = {
   screw_jack: { main: 'A screw jack that lifts {load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition}, and its thread {lubrication}' },
   spur_gear: { main: 'A {ratio} gear pair for {torque_nm} at {pinion_rpm}', tail: 'Built for {design_factor} the load, in {material}' },
   pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
+  vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} seams cut from a {width_mm} width' },
+  skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} seams cut from a {width_mm} width' },
   shaft_key: { main: 'A key for a {shaft_diameter_mm} shaft, carrying {torque_nm} in a {hub_length_mm} hub', tail: 'Built for {safety_factor} the load, with a key at least {min_key_length_mm} long' },
 };
 
 /** what a quantity says when 0 means it isn't there */
-const OFF = { process_force_n: 'nothing', resolution_mm: 'any size', min_id_mm: 'nothing', torque_nm: 'nothing', min_key_length_mm: 'any length' };
-export const offWord = (i, v) => (v === 0 && i.zero ? OFF[i.key] || i.zero : '');
+const OFF = { process_force_n: 'nothing', resolution_mm: 'any size', min_id_mm: 'nothing', torque_nm: 'nothing', min_key_length_mm: 'any length', flare_mm: 'nothing' };
+export const offWord = (i, v) => (v === 0 && (i.zero || i.key === 'flare_mm') ? OFF[i.key] || i.zero : '');
 
 const split = (text) => text.split(/(\{\w+\})/).filter(Boolean).map((t) => (t[0] === '{' ? { key: t.slice(1, -1) } : { text: t }));
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);

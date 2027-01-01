@@ -140,7 +140,8 @@ function follow(info, inputs, body) {
   });
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
-    progress: mine((d) => { const l = get().live, name = stageWords(d.stage), last = l.steps.at(-1), now = performance.now(); if (d.current || d.best) trial(d, inputs); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
+    progress: mine((d) => { const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const last = l.steps.at(-1), now = performance.now(); if (d.current || d.best) trial(d, inputs); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
+    drape_start: mine((d) => { if (!get().live.watch) set({ live: { ...get().live, watch: true } }); stage.liveStart(d, (p) => api.file(info.id, p)); }), frame: mine((d) => stage.liveFrame(d, (p) => api.file(info.id, p))),
     done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800), gone: mine(() => patch({ gone: true })), back: mine(() => get().live.gone && patch({ gone: false })),
   });
 }
@@ -248,7 +249,7 @@ function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run;
   if (s.sketch) { panel.replaceChildren(h('h2', { class: 'verdict', text: 'Not checked yet' }), h('p', { class: 'sub', text: 'This is only the shape the new value would give. Let go, or press Enter, to work it out and check it.' })); foot.replaceChildren(); return; }
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, openN = (v.checks || []).filter((c) => c.status === 'open').length;
-  const head = { verified: openN ? `${n - openN} of ${n} checks pass, ${openN} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks fail${bad === 1 ? 's' : ''}` : 'A check failed', refused: 'It can’t be built as asked', error: 'Something broke', cancelled: 'Stopped', done: 'Finished' }[v.status];
+  const head = { verified: openN ? `${n - openN} of ${n} checks pass, ${openN} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks fail${bad === 1 ? 's' : ''}` : 'A check failed', refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'Something broke', cancelled: 'Stopped', done: 'Finished' }[v.status];
   const kids = [h('h2', { class: `verdict ${v.status}` }, ['failed', 'refused', 'error'].includes(v.status) ? mark('fail') : v.status === 'verified' ? mark('pass') : null, head)];
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there is nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
   if (sub) kids.push(h('p', { class: 'sub', text: sub }));

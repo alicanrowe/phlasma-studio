@@ -36,12 +36,12 @@ export class Stage {
     this.pause(); this.view = view; this.prev = prev; this.message();
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], tabs = [];
-    if (view.parts?.length) tabs.push({ id: 'part', label: view.parts.length > 1 ? 'The parts' : 'The part' });
+    if (view.parts?.length) tabs.push({ id: 'part', label: view.module === 'garment' ? 'The garment' : view.parts.length > 1 ? 'The parts' : 'The part' });
     for (const s of sims) tabs.push({ id: s.id, label: s.title, sim: s, wait: s.state === 'running' });
     if (view.joints?.length && !sims.some((s) => s.kind === 'motion')) tabs.push({ id: 'motion', label: 'Motion' });
     if (view.pattern?.pieces?.length) tabs.push({ id: 'pattern', label: 'Flat pattern' });
     this.list = tabs;
-    const first = sims.find((s) => s.kind === 'drape') || null;
+    const first = view.parts?.length ? null : sims.find((s) => s.kind === 'drape');
     await this.pick(same && tabs.some((t) => t.id === this.tab) ? this.tab : first ? first.id : tabs[0]?.id, !!same);
   }
 
@@ -179,11 +179,20 @@ export class Stage {
     const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }); let want = n - 1;
     const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === sim.id) this.v.clothFrame(b); };
     r.addEventListener('input', () => { this.pause(); set(Number(r.value)); });
-    const go = this.player((t) => { const i = Math.min(n - 1, Math.floor(t / Math.max(dt, 2.4 / n))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
+    const go = this.player((t) => { const i = Math.min(n - 1, Math.max(0, Math.floor(t / Math.max(dt, 2.4 / n)))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
     this.ctl.replaceChildren(go, h('div', { class: 'slides' }, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r))); r.style.setProperty('--at', '100%');
     if (!calm.matches) go.click();
   }
-  liveCloth(buf) { if (this.v?.cloth) this.v.clothFrame(buf); }
+  /** the cloth falling while it is being worked out: each frame is the solver's own */
+  async liveStart(d, url) {
+    if (!this.gl) return; this.pause(); this.mode = 'drape'; this.tab = 'live'; this.list = []; this.tabs.replaceChildren(); this.ctl.replaceChildren(); this.tags.replaceChildren(); this.fig = null; this.figure.hidden = true; this.back.hidden = true; this.canvas.style.visibility = '';
+    this.shown = null; this.dims.set([]); this.dims.hide(true);
+    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 30, b: 60 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.v.draw(); }
+  }
+  async liveFrame(d, url) {
+    this.liveAt = d.i; const b = await fetch(url(d.url)).then((r) => r.arrayBuffer()).catch(() => null);
+    if (b && this.tab === 'live' && this.liveAt === d.i && this.v.cloth) this.v.clothFrame(b);
+  }
 
   drawFigure() {
     const W = this.figure.clientWidth, H = this.figure.clientHeight; if (!W || !H) return;

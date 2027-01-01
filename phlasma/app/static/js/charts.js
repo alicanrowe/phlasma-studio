@@ -51,13 +51,13 @@ export function chart(sim, W, H) {
 /** flat garment pieces laid out at one scale */
 export function pattern(p, W, H) {
   const pieces = p.pieces.map((q) => { const xs = q.outline.map((a) => a[0]), ys = q.outline.map((a) => a[1]); return { q, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }).sort((a, b) => b.h - a.h);
-  const gap = 40, area = pieces.reduce((a, q) => a + (q.w + gap) * (q.h + gap), 0), wide = Math.max(Math.sqrt((area * 1.25 * W) / H), ...pieces.map((q) => q.w + gap));
-  let x = 0, y = 0, row = 0; for (const q of pieces) { if (x + q.w > wide && x) { x = 0; y += row + gap; row = 0; } q.at = [x, y]; x += q.w + gap; row = Math.max(row, q.h); }
-  const k = Math.min((W - 80) / wide, (H - 90) / (y + row)), svg = s('svg', { class: 'pattern', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${pieces.length} flat pattern pieces` }), ox = (W - wide * k) / 2 + 10, oy = 30;
+  const gap = 40, lay = (lim) => { let x = 0, y = 0, row = 0, wide = 0; for (const q of pieces) { if (x + q.w > lim && x) { x = 0; y += row + gap; row = 0; } q.at = [x, y]; x += q.w + gap; wide = Math.max(wide, x - gap); row = Math.max(row, q.h); } return { wide, k: Math.min((W - 90) / wide, (H - 130) / (y + row)) }; };
+  const least = Math.max(...pieces.map((q) => q.w)), most = pieces.reduce((a, q) => a + q.w + gap, 0), tries = Array.from({ length: 40 }, (_, i) => least + ((most - least) * i) / 39 + 0.01); // the row width that shows the pieces largest
+  const { wide, k } = lay(tries.reduce((a, b) => (lay(b).k > lay(a).k * 1.001 ? b : a))), svg = s('svg', { class: 'pattern', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${pieces.length} flat pattern pieces` }), ox = (W - wide * k) / 2, oy = 30;
   for (const q of pieces) {
     const P = (a) => `${(ox + (q.at[0] + a[0] - q.x) * k).toFixed(1)} ${(oy + (q.at[1] + q.h - (a[1] - q.y)) * k).toFixed(1)}`, line = (l, c) => s('path', { class: c, d: `M${l.map(P).join('L')}Z` });
     svg.append(line(q.q.outline, 'piece')); if (q.q.seam) svg.append(line(q.q.seam, 'seam')); if (q.q.grain) svg.append(s('path', { class: 'grain', d: `M${q.q.grain.map(P).join('L')}` }));
-    const cx = ox + (q.at[0] + q.w / 2) * k, cy = oy + (q.at[1] + q.h / 2) * k; if (q.w * k > 46) svg.append(s('text', { x: cx, y: cy, 'text-anchor': 'middle', class: 'piece-name' }, q.q.name), s('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'piece-size' }, `${num(q.w)} × ${num(q.h)} ${p.unit || 'mm'}`));
+    const cx = ox + (q.at[0] + q.w / 2) * k, cy = oy + (q.at[1] + q.h / 2) * k; if (q.w * k > 46) svg.append(s('text', { x: cx, y: q.h * k < 40 ? cy + 4 : cy, 'text-anchor': 'middle', class: 'piece-name' }, q.q.name)); if (q.w * k > 46 && q.h * k >= 40) svg.append(s('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'piece-size' }, `${num(q.w)} × ${num(q.h)} ${p.unit || 'mm'}`));
   }
   return h('div', { class: 'figure-fit' }, svg);
 }
