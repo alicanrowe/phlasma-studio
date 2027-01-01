@@ -343,6 +343,8 @@ class Cloth:
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
                                       self.cnt], device=self.dev)
                 wp.launch(k_apply, n, [self.x, self.dx, self.cnt, 1.0], device=self.dev)
+            if getattr(self, "order", None) is not None:  # stated layer order (layer_order.py)
+                self.order.project()
             if pair_collide:
                 wp.launch(k_body_pair, n, [self.x, self.w, self.partner, self.mesh.id, thick, self.db, self.hit], device=self.dev)
                 wp.launch(k_add, n, [self.x, self.db], device=self.dev)
