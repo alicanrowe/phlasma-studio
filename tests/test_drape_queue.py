@@ -21,7 +21,7 @@ time.sleep(job.get("sleep", 0)); mode = job.get("mode", "ok")
 if mode == "crash": print("boom: segfault"); os._exit(139)
 if mode != "nostate": open(out + "/garment_state.npz", "wb").write(b"x")
 run = {"checks": {"stretch": {"pass": mode != "check"}}, "metrics": {"seconds": {"simulate": 1.0}}, "opts": o}
-json.dump(run, open(out + "/run.json", "w")); sys.exit(3 if mode == "check" else 0)
+json.dump(run, open(out + "/run.json", "w")); sys.exit({"check": 3, "unsaid": 5}.get(mode, 0))
 '''
 
 
@@ -86,6 +86,12 @@ def test_failures_are_reported_and_do_not_stop_the_rest(box):
     assert {k: v["status"] for k, v in r.items()} == {"crash": "crashed", "check": "check_failed", "slow": "timeout",
                                                       "nostate": "error", "ok": "ok"}
     assert "boom" in r["crash"]["log_tail"]
+
+
+def test_a_drape_that_was_not_fully_checked_is_not_a_crash(box):
+    box.put({"queue/drape/x/c.json": job(mode="unsaid")})
+    assert box.run("--name", "b", "--job", "queue/drape/x/c.json") == 5
+    assert box.summary()["runs"]["c"]["status"] == "not_fully_checked"
 
 
 def test_exit_code_for_failed_checks_only_and_job_flags(box):
