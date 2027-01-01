@@ -19,7 +19,7 @@ CSS = """.working p{margin:0 0 .5em}.working .formula,.working .numbers{font-siz
 
 GREEK = {"alpha": "\u03b1", "beta": "\u03b2", "delta": "\u03b4", "eta": "\u03b7", "theta": "\u03b8", "lambda": "\u03bb", "mu": "\u03bc", "nu": "\u03bd", "pi": "\u03c0", "rho": "\u03c1", "sigma": "\u03c3", "tau": "\u03c4", "phi": "\u03c6", "omega": "\u03c9"}
 # names the generators write as one word -> (letter, what stands under it)
-NAMES = {"Th": ("T", "hand"), "Fh": ("F", "hand"), "At": ("A", "t"), "Sp": ("S", "p"), "Sy": ("S", "y"), "Sut": ("S", "ut"), "Ssy": ("S", "sy"), "Se": ("S", "e"), "Ks": ("K", "s"), "Kv": ("K", "v"), "Kf": ("K", "f"), "Wt": ("W", "t"),
+NAMES = {"Sh": ("S", "half"), "Th": ("T", "hand"), "Fh": ("F", "hand"), "At": ("A", "t"), "Sp": ("S", "p"), "Sy": ("S", "y"), "Sut": ("S", "ut"), "Ssy": ("S", "sy"), "Se": ("S", "e"), "Ks": ("K", "s"), "Kv": ("K", "v"), "Kf": ("K", "f"), "Wt": ("W", "t"),
          "Na": ("N", "a"), "mc": ("m", "c"), "L10": ("L", "10"), "L10h": ("L", "10h"), "ri": ("r", "i"), "ro": ("r", "o"), "ra1": ("r", "a1"), "ra2": ("r", "a2"), "rb1": ("r", "b1"), "rb2": ("r", "b2"), "a1": ("a", "1"), "C0": ("C", "0"), "P0": ("P", "0"), "L0": ("L", "0"), "D1": ("D", "1"), "d2": ("d", "2"), "d3": ("d", "3")}
 UP = dict(zip("0123456789-", "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207b"))
 FUNCS = ("sqrt", "min", "max", "ln", "sin", "cos", "tan", "abs")

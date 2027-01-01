@@ -235,11 +235,11 @@ def build_jobs(req, screw):
     bow = column_load(d3, lf, steel["sy"], steel["E"] * 1000.0)[1]
     often = float(req.get("tighten_cycles", 20000))
     s_rep, su_rep, n_rep, p_rep, src_rep = frame_repeats(mat, often, 0.808 * math.sqrt(a_hi * t_hi))          # the equivalent diameter of a bent rectangle, Shigley eq. 6-25
-    swing = f"((F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2)) / 2)"          # from nothing to full: the swing and the mean are each half of the corner's stress
+    half = f"(F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2)) / 2"          # from nothing to full: the swing and the mean are each half of the corner's stress
     design = {
         "name": req.get("name", "c_clamp"),
         "params": {"a": 0.5 * (a_lo + a_hi), "t": 0.5 * (t_lo + t_hi), "O": float(req["opening_mm"]), "T": float(req["throat_mm"]), "d": screw["d"],
-                   "F": float(req["force_n"]), "Th": float(req["hand_torque_nm"]) * 1000.0, "At": screw["At"], "Sp": SP_88, "Sy_screw": steel["sy"], "E_screw": steel["E"] * 1000.0, "d3": d3, "Lf": "O + bore + lift",
+                   "F": float(req["force_n"]), "Th": float(req["hand_torque_nm"]) * 1000.0, "Sh": half, "At": screw["At"], "Sp": SP_88, "Sy_screw": steel["sy"], "E_screw": steel["E"] * 1000.0, "d3": d3, "Lf": "O + bore + lift",
                    "Sy_frame": None, "XS": "a + T", "W": "2*a + T", "hp": k["pad_h"], "lift": LIFT, "G": "O + hp + lift", "Y": "a + G", "H": "G + 2*a", "r": f"{ROUND} * a", "tz": "t / 2", "rd": "d / 2", "D1": th["D1"], "rh": "D1 / 2",
                    "ring": "pi / 4 * (d ** 2 - D1 ** 2)", "lip": k["lip"], "wg": k["neck"], "rg": k["neck_d"] / 2, "floor": k["floor"], "bore": k["bore"], "L": "O + a + bore + lift + 25", "z_rod": "lip + wg", "l_rod": "L - lip - wg"},
         "parts": {"frame": {"features": ff, "material": mat}, "screw": {"features": sc, "material": "8.8_steel"}},
@@ -270,8 +270,8 @@ def build_jobs(req, screw):
                  "source": f"the corner as a curved beam of depth a round its inside radius r = {ROUND:g} a: Winkler, rn = a / ln((r + a) / r), sigma = F / A + M (rn - r) / (A e r) = {K_CORNER:.3f} times the straight beam's bending stress (Shigley 10th ed. eq. 3-65, Table 3-4); bending arm to the middle of the spine, the metal outside that depth left out"},
                 {"name": "inside corners hold a hard twist", "expr": f"Sy_frame / ((Th / (0.2 * d)) / (a * t) + {K_CORNER} * 6 * (Th / (0.2 * d)) * (T + a / 2) / (t * a ** 2))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same curved beam at F = T / (0.2 d): no spot in the frame may bend for good"},
                 {"name": "frame, 0 to rated force each time it is tightened", "limit": n_rep, "op": ">=", "unit": "x",
-                 "expr": f"{s_rep} * (1 - ({swing} / {su_rep}) ** 2) / {swing}" if p_rep == 2 else f"1 / ({swing} / {s_rep} + {swing} / {su_rep})",
-                 "source": f"the inside corner's own stress, curved beam included, half of it swinging and half of it steady, {often:g} times; {src_rep}. Cut edges smoothed; not counted: the overload a hand can make, nicks and corrosion"},
+                 "expr": f"{s_rep:.4g} * (1 - (Sh / {su_rep:g}) ** 2) / Sh" if p_rep == 2 else f"1 / (Sh / {s_rep:.4g} + Sh / {su_rep:g})",
+                 "source": f"Sh is half the inside corner's own stress, (F / (a t) + {K_CORNER:.3f} x 6 F (T + a / 2) / (t a^2)) / 2: it swings by that much about a steady part as large, {often:g} times; {src_rep}. Cut edges smoothed; not counted: the overload a hand can make, nicks and corrosion"},
                 {"name": "top arm bending at rated force", "expr": "Sy_frame * t * a ** 2 / (6 * F * (T - 1))", "limit": n_frame, "op": ">=", "unit": "x",
                  "source": "cantilever from the spine, one arm of width a and thickness t bent in the plane of the C: sigma = M c / I = 6 F (T - 1) / (t a^2) at 1 mm from the spine (the hole's own width left out: it sits at the load, where the moment is zero)"},
                 {"name": "top arm at the force the full hand torque makes", "expr": "Sy_frame * t * a ** 2 / (6 * (Th / (0.2 * d)) * (T - 1))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same cantilever at F = T / (0.2 d): the frame must not bend for good"},

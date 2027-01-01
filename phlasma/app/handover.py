@@ -27,7 +27,8 @@ KIND = {  # ending -> (group, label, about)
 
 def folders(groups):
     """{group: folder in export.zip}, numbered from 1 over the groups this run has, so no number is missing"""
-    have = [g for g in GROUPS if g in set(groups)]
+    groups = set(groups)
+    have = [g for g in GROUPS if g in groups]
     return {g: FOLDER[g] if g == "more" else f"{i} {FOLDER[g]}" for i, g in enumerate(have, 1)}
 
 

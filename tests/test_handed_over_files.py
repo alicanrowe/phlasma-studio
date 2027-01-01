@@ -133,7 +133,7 @@ def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
 
 def test_folders_in_the_export_are_numbered_without_a_gap():
     from phlasma.app import handover as H
-    assert list(H.folders(["more", "buy", "send", "proof", "send"]).values()) == ["1 Send to a shop", "2 Buy", "3 Keep with it", "More formats"]
+    assert list(H.folders(g for g in ["more", "buy", "send", "proof", "send"]).values()) == ["1 Send to a shop", "2 Buy", "3 Keep with it", "More formats"]
 
 
 def test_plate_stock_has_room_to_cut_and_its_cutting_file_shows_the_holes(tmp_path):
