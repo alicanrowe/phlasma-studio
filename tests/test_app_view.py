@@ -41,7 +41,7 @@ def made(tmp_path_factory):
     mp.undo()
 
 
-VERBS = [v for v, c in CAT.items() if c["module"] == "cad"]  # garments: tests/test_garment_block.py
+VERBS = [v for v, c in CAT.items() if c["module"] == "cad" and not c.get("free")]  # a free request has no fixed inputs and its example takes minutes: tests/test_app_make.py  # garments: tests/test_garment_block.py
 
 
 @pytest.mark.parametrize("verb", VERBS)

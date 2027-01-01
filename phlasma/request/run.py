@@ -739,12 +739,12 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.why = f"its {t.finals} lightest designs failed the final judge"
             continue
         coarse = {r["name"]: r for r in rec["rows"]}
-        least = {}
-        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 5 %, and 10 % more for each time it failed here before (MY CHOICE; the limits themselves stay)
+        least, corner = {}, isinstance(rec["params"].get("r"), (int, float))
+        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %, and 3 % more for each time it failed here before, or 5 % and 10 % in a part with a free inside corner, where the quick mesh is worst (MY CHOICE; the limits themselves stay)
             c = coarse.get(r["name"])
             if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
-                least[r["name"]] = max(t.floors.get(r["name"], 1.0), (1.05 + 0.1 * (t.finals - 1)) * c["margin"] / r["margin"])
-                t.floors[r["name"]] = max(least[r["name"]], QUICK_LOW if r["name"].startswith("strength") else 1.0)
+                least[r["name"]] = max(t.floors.get(r["name"], 1.0), ((1.05 + 0.1 * (t.finals - 1)) if corner else (1.02 + 0.03 * (t.finals - 1))) * c["margin"] / r["margin"])
+                t.floors[r["name"]] = max(least[r["name"]], QUICK_LOW if corner and r["name"].startswith("strength") else 1.0)
         if any(r["name"].startswith("mesh convergence") for r in bad):          # a stress that still climbs on the finer mesh sits in a corner that is too sharp or a spot that is too thin: more margin takes both away
             for nm, c in coarse.items():
                 if nm.startswith("strength") and c.get("margin"):

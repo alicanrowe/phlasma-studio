@@ -70,6 +70,31 @@ def test_a_load_edit_keeps_its_direction():
     assert sum(x * x for x in g) ** 0.5 == pytest.approx(300) and [x / 300 for x in g] == pytest.approx([x / 200 for x in f])
 
 
+# ---------------------------------------------------------------- one part all the way, by the code the window's worker runs
+def test_a_plate_is_made_shown_and_handed_over(tmp_path, monkeypatch):
+    import numpy as np
+    from phlasma.app import worker
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    job = parse.parse(PLATE)["job"]
+    _, root = runs.new_run("cad", "make", job, request=PLATE)
+    worker.work(root)
+    with open(os.path.join(root, "view", "view.json"), encoding="utf-8") as f:
+        v = json.load(f)
+    by = {i["key"]: i for i in v["inputs"]}
+    assert v["status"] == "verified" and v["view_error"] is None and v["sims"] == [] and "strength" in v["caveat"]
+    assert v["parts"][0]["volume_mm3"] == pytest.approx(100 * 60 * 6 - 4 * np.pi * 2.75 ** 2 * 6, rel=1e-3)
+    for d in v["dims"]:
+        a, b, off = (np.array(d[k]) for k in ("a", "b", "off"))
+        assert np.linalg.norm(b - a) == pytest.approx(d["value"], abs=2e-3) and abs(off @ (b - a)) < 1e-9 and (d["input"] is None or d["input"] in by)
+        if d["input"] and by[d["input"]]["type"] == "number":
+            assert d["value"] == pytest.approx(by[d["input"]]["value"], abs=2e-3)
+    assert {"size_x", "size_y", "size_z", "i0_dx", "i0_dy", "i0_screw"} <= {d["input"] for d in v["dims"]}
+    groups = {f["group"] for f in W.dress(v, root)["files"]}
+    assert "send" in groups and all(os.path.isfile(os.path.join(root, f["path"])) for f in v["files"])
+    p = make_view.sketch(root, parse.edit("length 130 mm", "make", job)["job"], "preview/1")
+    assert p["parts"][0]["bbox"][1][0] - p["parts"][0]["bbox"][0][0] == pytest.approx(130)
+
+
 # ---------------------------------------------------------------- the view of a real answer
 @pytest.fixture
 def seen(made, tmp_path, monkeypatch):
