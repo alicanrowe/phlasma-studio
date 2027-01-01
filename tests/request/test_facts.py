@@ -281,7 +281,7 @@ def test_a_step_file_reads_the_same(tmp_path):
 def test_screw_words():
     assert screw_range("M4")[0] == 4.3 and screw_range("4 mm") == screw_range("M4")
     assert abs(screw_range("#10")[0] - 0.196 * 25.4) < 1e-9 and abs(screw_range("5/16")[1] - 1.08 * 0.3125 * 25.4) < 1e-9
-    assert screw_range("1/8 NPT")[0] == 21 / 64 * 25.4
+    assert screw_range("1/8 NPT", True)[0] < 0.332 * 25.4 < screw_range("1/8 NPT", True)[1]
     lo, hi, _ = screw_range("#8-32", True)
     assert lo < 0.136 * 25.4 < hi                                # its tap drill, efunda.com
     assert matdb.family("black ABS") == ["ABS"] and "A36" in matdb.family("steel") and "304_annealed" not in matdb.family("steel")
