@@ -1,12 +1,13 @@
 """A plate with something standing out of it: a peg or a post square to the plate, or a narrow arm whose working face is square to the plate (a hook when something just hangs on it)."""
-from ._build import AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick
+from ._build import arm_end, AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick
 
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}
+OPENING = {"hook_opening", "opening", "gap", "throat"}
 ARM_W, ARM_H = {"arm_width", "width"}, {"arm_height", "arm_thickness", "arm_depth"}
 
 
 def _split(p, spec):
-    F = faces(p, spec, ("bolt_pattern", "slot", "pad", "boss"))
+    F = faces(p, spec, ("bolt_pattern", "slot", "pad", "boss", "window"))
     if len(F) < len(spec["interfaces"]):
         raise No("a plate with a peg or an arm holds flat faces, holes and pegs, not bores or cavities")
     first = next((f for f in F if f.role == "fixed"), None)
@@ -93,7 +94,7 @@ def _post(p, spec, ribs):
     fix = stated_feature(p, "fillet", r, [x.id for x in base + load])
     c = f.at()
     if off:
-        p.keep_clear("the plate: the stand-off is too short", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(t, 1.0 - off)})
+        p.never("the plate: the stand-off is too short", S(t, 1.0 - off))
         back = S(pa, K(up / 2, t))
         flat = f.kind != "boss"
         te = p.var("t_end", max(p.tmin, f.tneed), max(0.35 * off, p.tmin, 1.2 * f.tneed), {"end_thickness", "pad_thickness"}, ids, wall=True) if flat else None
@@ -102,14 +103,14 @@ def _post(p, spec, ribs):
         if flat:
             e = p.var("e_end", 0.0, 6.0)
             lo, hi = zip(*[(S(f.coord(a), f.span(a)[0], N(e)), S(f.coord(a), f.span(a)[1], e)) for a in f.uv])
-            p.plate("end", f, te, lo, hi)
-            p.keep_clear("the plate: the stand-off is too short for the end plate", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(t, te, 1.0 - off)})
+            p.plate("end_plate", f, te, lo, hi)
+            p.never("the plate: the stand-off is too short for the end plate", S(t, te, 1.0 - off))
         p.fillet("plate", "post", r, optional=not fix)
         p.skirt("the fillet at the root of the post", front, up, k, [S(x, K(-0.5, d0)) for x in f.c], [S(x, K(0.5, d0)) for x in f.c], r)
         if ribs:
             tr = p.var("t_rib", p.tmin, max(3 * p.tmin, 0.5 * shoulder), {"rib_thickness", "gusset_thickness"}, ids, wall=True)
             stated_feature(p, "rib", tr, [x.id for x in base + load], keep_if_null=True)
-            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 1.0)
+            hr, wr = p.var("h_rib", 0.3, 0.9), p.var("w_rib", 0.5, 0.95)
             pl = p.adds[0]
             for j, a in enumerate(f.uv):
                 o = f.uv[1 - j]
@@ -138,12 +139,12 @@ def _arm(p, spec):
     w = 3 - a - b
     pa, sa, sb = first.f, first.s, lead.s
     hook = _hangs(spec, load)
-    if hook:
-        lead.half = [8.0, 8.0]          # a strap or a coat loop needs less than the 20 mm patch. MY CHOICE
-        for key in ("w_mm", "h_mm"):
-            lead.fill[key] = 16.0
-            p.assumed = [x for x in p.assumed if x["key"] != f"{lead.id}.{key}"]
-            p.assume(f"{lead.id}.{key}", 16.0, "size of what hangs on the hook not stated; MY CHOICE 16 mm")
+    mouth = p.dim(OPENING, [f.id for f in load]) if hook else None
+    if hook:          # a strap or a coat loop needs less than the 20 mm patch: 16 mm, MY CHOICE, or what the stated opening leaves past the load
+        for x in lead.uv:
+            room = mouth[0] + p.tmin - abs(lead.coord(a) - pa) if mouth and x == a and lead.coord(a) is not None else 8.0
+            lead.patch(x, min(8.0, room, lead.half[lead.uv.index(x)]))
+    arm = arm_end(p, load, a, pa)
     fs = {f.f for f in load if f.f is not None}
     if len(fs) > 1:
         raise No("the faces on the arm lie at different heights")
@@ -195,7 +196,22 @@ def _arm(p, spec):
         if not any(d["what"] in LIP for d in spec.get("stated_dims") or []):
             p.assume(f"{lead.id}.lip_mm", 8.0, "a load that only hangs here needs a raised tip to stay on; MY CHOICE 8 mm")
         tl = p.var("t_lip", max(2 * p.tmin, 3.0), max(10.0, 4 * p.tmin), {"lip_thickness"}, ids, wall=True)
+        if mouth:          # the clear way between plate and tip
+            v = S(pa, K(out, S(t, mouth[0])))
+            p.never(f"the stated opening of {mouth[0]:g} mm: the load sits further out", p._spill(a, 1 if out > 0 else 0, v, end))
+            end = v
+            p.free.pop(e, None)
+            p.params[e] = 0.0
         end = S(end, K(out, tl))
+    if arm:
+        v = S(pa, K(out, arm[0]))
+        if arm[1] == "eq" and not hook:
+            p.never(f"its stated length of {arm[0]:g} mm: what sits on the arm needs more", p._spill(a, 1 if out > 0 else 0, v, end))
+            end = v
+        elif arm[1] == "eq":
+            raise No(f"the arm is stated {arm[0]:g} mm long but the load sits elsewhere on the hook")
+        else:
+            end = (MIN if (arm[1] == "max") == (out > 0) else MAX)(end, v)
     start = S(pa, K(out / 2, t))
     prof = [[start, pb], [end, pb], [end, S(pb, K(-sb, h1))], [start, S(pb, K(-sb, h0))]]
     p.poly("arm", w, prof if a < b else [[y, x] for x, y in prof], (S(mid, K(-0.5, wa)), S(mid, K(0.5, wa))))

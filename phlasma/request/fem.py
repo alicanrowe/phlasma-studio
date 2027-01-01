@@ -169,8 +169,14 @@ class Fem:
         q = self.p[self.bf] - at
         s = q @ axis
         r = np.linalg.norm(q - s[..., None] * axis, axis=2)
-        ok = (np.abs(r - d / 2) < tol).all(1) & (s > lo - tol).all(1) & (s < hi + tol).all(1) & (np.abs(self.fnormal @ axis) < 0.05)
-        return Region(self, np.nonzero(ok)[0])
+        ok = (np.abs(r - d / 2) < tol).all(1) & (s > lo - tol).all(1) & (s < hi + tol).all(1) & (np.abs(self.fnormal @ axis) < 0.7)
+        g = Region(self, np.nonzero(ok)[0])
+        if len(g.w):                                         # the true radial normal, not the facet's, which leans on a skew mesh
+            e = g.x - at
+            e -= (e @ axis)[:, None] * axis
+            e /= np.linalg.norm(e, axis=1)[:, None]
+            g.n = e * np.sign((g.w * np.einsum("ij,ij->i", g.n, e)).sum())
+        return g
 
     # ------------------------------------------------------------ stiffness, supports, loads
     def stiffness(self, E, nu):
@@ -248,7 +254,7 @@ class Fem:
                 B[c::3, c] = 1.0
             for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
                 B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=500)
+            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu")
             X = np.column_stack([ml.solve(f, tol=1e-7, accel="cg", maxiter=400) for f in F.T])
             self.solver = "pyamg SA + CG"
         res = np.abs(A @ X - F).max() / max(np.abs(F).max(), 1e-30)

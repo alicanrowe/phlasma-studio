@@ -16,6 +16,8 @@ HUB_D, FLANGE_T = ("hub_diameter", "hub_od"), ("flange_thickness",)
 def plan(spec):
     ask = S.Ask(spec)
     st = S.Stack(ask, "a turned part", LEN)
+    if not any(d["what"] in OD or "diameter" in d["what"] for d in ask.dims) and any("eq" in ask.sizes.get(a, {}) for a in (S.AXES[st.frame.u], S.AXES[st.frame.v])):
+        raise No("the overall size is stated but no diameter, which describes a rectangular part")
     F, wall = st.frame, ask.wall
     if ask.process in S.FLAT and not st.t_pin:
         ask.assume("thickness", "one sheet", f"process {ask.process}")

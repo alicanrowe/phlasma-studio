@@ -143,7 +143,8 @@ class Part:
     def __init__(self, spec, family):
         self.spec, self.family = spec, family
         self.params, self.free, self.walls, self.assumed, self.ifs = {}, {}, [], [], {}
-        self.adds, self.cuts, self.blends, self.space, self.ghosts = [], [], [], [], []
+        self.adds, self.cuts, self.blends, self.space, self.ghosts, self.limits = [], [], [], [], [], []
+        self.round = None
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
@@ -226,6 +227,10 @@ class Part:
         """space no material may enter; `but` names the solids it does not apply to"""
         self.space.append({"name": name, "prism": prism, "but": set(but)})
 
+    def never(self, name, expr):
+        """the sizes may not make expr positive (beyond 0.001 mm); `name` says what goes wrong"""
+        self.limits.append((name, expr))
+
     def fillet(self, a, b, r, optional=True):
         # made right after the solids so far: a rib added later lands on the fillet, and there are fewer edges to search
         self.blends.append({"after": len(self.adds), "type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
@@ -254,6 +259,9 @@ class Part:
     def check(self, over=None):
         """-> None, or what is wrong at these parameters"""
         P = self.values(over)
+        for name, x in self.limits:
+            if ev(x, P) > 1e-3:
+                return f"it runs into {name}"
         A = {}
         for p in self.adds:
             s = solid2d(p, P)
@@ -263,6 +271,14 @@ class Part:
                 return f"{p['id']} has no thickness left"
             A[p["id"]] = s
         G = {g["id"]: solid2d(g, P) for g in self.ghosts}
+        R = ev(self.round[1], P) if self.round else 0.0
+        if R > 0.01:          # a fillet of this radius round the foot of these struts must stay clear of every screw's seat
+            for k in self.round[0]:
+                if k in A:
+                    x, g, lo, hi = A[k]
+                    for o in self.space:
+                        if o.get("seat") and overlap((x, g.buffer(R, 8), lo - R, hi + R), solid2d(o["seat"], P)):
+                            return f"the fillet round {k} runs into {o['name']}"
         for o in self.space:
             s = solid2d(o["prism"], P)
             for k, a in [*A.items(), *(G.items() if "screw head" in o["name"] else ())]:
@@ -368,7 +384,7 @@ class Part:
                         continue
                     if "eq" in c:
                         bound = (own_lo, own_hi)[e]
-                        self.keep_clear(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
+                        self.never(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
                         x = x if p["id"] in ids else cell(e)
                     else:
                         x = (MIN, MAX)[e](cell(e), x)
@@ -377,11 +393,10 @@ class Part:
                     else:
                         p["pts"][e][i] = x
 
-    def _spill(self, k, e, edge, need):
-        """a probe that only has volume when `need` lies beyond `edge`: then the stated size cuts into what the face must carry"""
-        u, v = UV[k]
-        over = S(edge, N(need)) if e else S(need, N(edge))          # > 0 when there is room
-        return {"kind": "box", "ax": k, "pts": [[-FAR, -FAR], [FAR, FAR]], "w": [-FAR, FAR], "skip": S(N(over), -1e-3)}
+    @staticmethod
+    def _spill(k, e, edge, need):
+        """how far `need` lies beyond `edge`: then the stated size cuts into what the face must carry"""
+        return S(need, N(edge)) if e else S(edge, N(need))
 
     def _reach(self, p, k):
         """a prism's extent along axis k as expressions"""
@@ -505,6 +520,8 @@ class Face:
             self.need = self.d / 2 + 1.0          # a 1 mm shoulder around it. MY CHOICE
         elif k == "pad":
             self._pad()
+        elif k == "window":
+            self.d, self.half, self.need = None, [i["w_mm"] / 2, i["h_mm"] / 2], max(3.0, 2 * p.tmin)          # MY CHOICE: 3 mm of frame at the least
         else:
             raise No(f"it cannot make the {k} {self.id}")
 
@@ -522,6 +539,7 @@ class Face:
         if self.blind:
             self.tneed = self.blind + p.tmin
         self.need = max(SH.edge_min(self.d, sc, p.tmin), self.head / 2, D / 2 + p.tmin if D else 0.0)
+        self.hard = max(self.d, D) / 2 + p.tmin          # the least that leaves a wall: used along an axis whose stated size is too tight for the usual distance (the judge holds the edge rule)
 
     def _pad(self):
         i, p = self.i, self.p
@@ -529,17 +547,34 @@ class Face:
         if i.get("d_mm"):
             self.half = [i["d_mm"] / 2] * 2
             return
-        for j, key in enumerate(("w_mm", "h_mm")):
+        for j, (key, a) in enumerate(zip(("w_mm", "h_mm"), self.uv)):
             v = i.get(key)
+            self.half[j] = v / 2 if v else 10.0
             if v is None:
-                v = self.fill[key] = 20.0
-                p.assume(f"{self.id}.{key}", v, "size of the loaded or touching face not stated; MY CHOICE 20 mm")
-            self.half[j] = v / 2
+                c = (p.spec.get("size_mm") or {}).get(AX[a], {})
+                self.patch(a, min([10.0] + [x / 2 for x in (c.get("eq"), c.get("max")) if x]))
+
+    def patch(self, a, half):
+        """size a pad the request leaves open along axis a to what fits; under 2 mm it stays open and the load acts on the spot itself"""
+        j = self.uv.index(a)
+        key = ("w_mm", "h_mm")[j]
+        if self.kind != "pad" or self.i.get(key) or self.i.get("d_mm"):
+            return
+        self.half[j] = half = _f(half) if half >= 2.0 else 0.0
+        self.p.assumed = [x for x in self.p.assumed if x["key"] != f"{self.id}.{key}"]
+        self.fill.pop(key, None)
+        if half:
+            self.fill[key] = 2 * half
+        self.p.assume(f"{self.id}.{key}", 2 * half or None, "size of the loaded or touching face not stated; MY CHOICE 20 mm, less where the part ends" if half else "the load acts at the very end of the part, so no face is laid out around it")
 
     def span(self, a, need=True):
         """reach of the interface along global axis a, relative to its centre: (lo, hi), with the edge distance"""
         j = self.uv.index(a)
         n = self.need if need else 0.0
+        c = (self.p.spec.get("size_mm") or {}).get(AX[a], {})
+        v = c.get("eq") or c.get("max")
+        if n and v and hasattr(self, "hard") and max(q[j] for q in self.pts) - min(q[j] for q in self.pts) + 2 * n > v:
+            n = self.hard
         return min(q[j] for q in self.pts) - self.half[j] - n, max(q[j] for q in self.pts) + self.half[j] + n
 
     def at(self):
@@ -596,6 +631,7 @@ class Face:
                     L = head_len or DRIVER(self.d)
                     p.keep_clear(f"the {'screw head and driver' if self.kind == 'bolt_pattern' else 'shaft'} at {self.id}",
                                  {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.head]], "w": self.out(S(N(t), N(L)), N(t))})
+                    p.space[-1]["seat"] = {**p.space[-1]["prism"], "w": self.out(S(N(t), -0.3), S(N(t), -0.02))}
         elif self.kind == "slot":
             c = [[S(self.c[0], q[0]), S(self.c[1], q[1]), self.d] for q in self.pts]
             w = self.out(S(N(t), -1.0), 1.0)
@@ -603,13 +639,18 @@ class Face:
             p.cut({**_json(pr), "mode": "cut"}, {**pr, "w": self.out(N(t), 0)}, self.id)
             if self.head:
                 p.keep_clear(f"the screw head and driver at {self.id}", {"kind": "hull", "ax": self.k, "pts": [[*c_[:2], self.head] for c_ in c], "w": self.out(S(N(t), N(DRIVER(self.d))), N(t))})
+        elif self.kind == "window":
+            pts = [[S(c, -h) for c, h in zip(self.c, self.half)], [S(c, h) for c, h in zip(self.c, self.half)]]
+            pr = {"kind": "box", "ax": self.k, "pts": pts, "w": self.out(S(N(t), -1.0), 1.0)}
+            q = _json(pr)
+            p.cut({**q, "mode": "cut"}, {**pr, "w": self.out(N(t), 0)}, self.id)
         elif self.kind == "boss":
             c = self._on((0, 0), 0)
             p.cyl(f"boss_{self.id}", self.k, c, self.d, self.out(K(-0.5, t), self.L))
             # what sits on it is taken as twice its diameter. MY CHOICE
             p.keep_clear(f"the part that sits on {self.id}", {"kind": "cyl", "ax": self.k, "pts": [[c[self.uv[0]], c[self.uv[1]], 2 * self.d]], "w": self.out(0, self.L)}, but=(f"boss_{self.id}",))
             return
-        if mate and self.role != "free" and self.kind != "bore":
+        if mate and self.role != "free" and self.kind not in ("bore", "window"):
             self.mate(others)
 
     def mate(self, others, but=()):
@@ -624,6 +665,44 @@ class Face:
             pts = [[S(self.c[0], a[0]), S(self.c[1], b[0])], [S(self.c[0], a[1]), S(self.c[1], b[1])]]
         p.keep_clear(f"the part that {self.id} touches", {"kind": "box", "ax": self.k, "pts": pts, "w": self.out(0, FAR)},
                      but={*but, *(f"boss_{o.id}" for o in others if o.kind == "boss")})
+
+
+# ---------------------------------------------------------------- bent sheet
+def bend_least(spec):
+    """least inside bend radius over thickness, from the judge's table so that both read one number"""
+    from ..judge import BEND_T
+    return BEND_T.get(spec.get("material"), (1.0,))[0]
+
+
+def sheet_r(p, t, ids):
+    """the inside bend radius of a sheet part of thickness t"""
+    low = bend_least(p.spec)
+    got = p.dim({"fillet_r", "fillet", "inside_radius", "bend_radius"}, ids)
+    if got and got[1] == "eq":
+        if t not in p.free and got[0] < low * p.params[t] - 1e-9:
+            raise No(f"a {got[0]:g} mm inside bend radius cracks {p.params[t]:g} mm sheet; it takes at least {low:g} times the thickness")
+        if t in p.free:
+            p.free[t][1] = min(p.free[t][1], got[0] / low)
+        p.params["r"] = got[0]
+        return "r"
+    k = p.var("bend", low, low + 2.0)
+    return p.let("r", f"{k} * {t}")
+
+
+def bend(p, a, b, lo, hi, w, t, r):
+    """round the corner where plates a and b meet, r inside and r + t outside. lo, hi = the t x t corner they share"""
+    id = f"bend_{a}_{b}"
+    p.box(id, lo, hi)
+    p.fillet(a, b, r, optional=False)
+    p.blends.append({"after": len(p.adds), "type": "fillet", "r": S(r, t), "edges": {"parallel": AX[w], "of": id}})
+
+
+def hole_to_bend(p, f, a, face, t, r):
+    """holes keep 2.5 t + r between their edge and the centre of the bend (the judge's sheet rule); `face` = outer face of the plate the bend turns into, along axis a"""
+    for q in f.pts if f.d and f.kind in ("bolt_pattern", "bore", "slot") else ():
+        y = S(f.coord(a), q[f.uv.index(a)])
+        d = S(y, N(face)) if p.now(y) > p.now(face) else S(face, N(y))
+        p.never(f"the bend beside the holes of {f.id}", S(K(3.5, t), K(2, r), f.d / 2, N(d), -1e-3))
 
 
 # ---------------------------------------------------------------- loads -> how thick is thick
@@ -678,6 +757,25 @@ def family(name, variants):
     return match, make
 
 
+ARM = {"arm_length", "leg_length", "reach", "projection", "overhang"}
+
+
+def arm_end(p, load, a, pa):
+    """the stated arm length, measured from the mounting face at pa along axis a -> the length the arm's end must be at, or None when nothing is stated or a load point already sits there"""
+    got = p.dim(ARM, [f.id for f in load])
+    c = (p.spec.get("size_mm") or {}).get(AX[a], {})
+    at = [abs(f.coord(a) - pa) for f in load if f.coord(a) is not None]
+    lim = [x for x in (c.get("eq"), c.get("max")) if x]
+    if got and got[1] != "min":
+        if any(abs(x - got[0]) < 1e-6 for x in at) and not lim and got[1] == "eq":
+            return None          # the load is that far out: that is the arm length
+        lim.append(got[0])
+    for f in load:
+        if lim and f.coord(a) is not None:
+            f.patch(a, min(f.half[f.uv.index(a)], min(lim) - abs(f.coord(a) - pa)))
+    return got
+
+
 def process_ok(spec, sheet=False):
     if spec.get("process") == "laser":
         raise No("laser cutting makes flat parts, and these faces do not lie in one flat plate")
@@ -685,7 +783,7 @@ def process_ok(spec, sheet=False):
         raise No("sheet metal is one constant thickness with bends, which this shape is not")
 
 
-def faces(p, spec, kinds=("bolt_pattern", "slot", "pad", "boss", "bore")):
+def faces(p, spec, kinds=("bolt_pattern", "slot", "pad", "boss", "bore", "window")):
     return [Face(p, i) for i in spec["interfaces"] if i["kind"] in kinds]
 
 
@@ -702,7 +800,7 @@ def stated_feature(p, kind, name, ids, keep_if_null=False):
         elif kind != "fillet" and not keep_if_null:
             continue
         p.used_feats.add(n)
-    return got
+    return got or name in p.params and name not in p.free
 
 
 def through(p, f):
