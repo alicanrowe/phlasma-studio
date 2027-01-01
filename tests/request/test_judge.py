@@ -283,6 +283,67 @@ def test_an_opening_is_a_cavity_as_deep_as_the_plate():
     assert own(J.judge(spec([{**cav, "w_mm": 41.0}]), part(3, 0))) == {"w: cavity width error"}
 
 
+def region(i, role, n, lo, hi, **kw):
+    return {"id": i, "role": role, "kind": "region", "normal": n, "min": lo, "max": hi, **kw}
+
+
+def test_a_clamped_region_is_a_clamped_pad():
+    part = cand([box("b", [0, -10, 0], [100, 20, 8])])
+    tip = region("tip", "load", "+x", [100, -10, 0], [100, 10, 8])
+    ls = [{"on": "tip", "force_n": [0, 0, -100]}]
+    a = J.judge(spec([pad("w", "fixed", "-x", [0, 0, 4], 20, 8), tip], ls), part)
+    b = J.judge(spec([region("w", "fixed", "-x", [0, -10, 0], [0, 10, 8], restraint="clamped"), tip], ls), part)
+    A, B = (x["detail"]["fea"]["cases"]["main"] for x in (a, b))
+    assert abs(A["deflection_mm"] / B["deflection_mm"] - 1) < 1e-3 and abs(A["von_mises_mpa"] / B["von_mises_mpa"] - 1) < 0.02 and not bad(b)
+    assert abs(B["deflection_mm"] / (100 * 100 ** 3 / (3 * E6 * 20 * 8 ** 3 / 12)) - 1) < 0.05
+    assert "w: surface in the region" in bad(J.judge(spec([region("w", "fixed", "-x", [-9, -10, 0], [-5, 10, 8]), tip], ls), part))
+
+
+def shelf(force, t=10.0, rest=5.0):
+    part = cand([box("b", [0, -25, 0], [300, 50, t])])
+    ifs = [region(k, "fixed", "-z", [x, -25, 0], [x + rest, 25, 0], restraint="supported") for k, x in (("left", 0), ("right", 300 - rest))] + [region("mid", "load", "+z", [140, -25, t], [160, 25, t])]
+    return J.judge(spec(ifs, [{"on": "mid", "force_n": force}], limits={"max_deflection_mm": 5}), part)
+
+
+@pytest.mark.parametrize("rest", [5.0, 20.0])
+def test_a_shelf_resting_on_two_ends_is_a_simple_beam_however_wide_the_rests(rest):
+    d = shelf([0, 0, -500], rest=rest)["detail"]["fea"]["cases"]["main"]["deflection_mm"]
+    L = 300 - 2 * rest                                           # it turns on the inner edges of its rests
+    want = 500 * L ** 3 / (48 * E6 * 50 * 10 ** 3 / 12)
+    assert -0.03 < d / want - 1 < 0.08, (d, want)                # never stiff; soft because a rest is patches some 5 mm wide, each pushing at its middle
+
+
+def test_what_only_rests_cannot_be_pulled_up_or_pushed_aside():
+    for F in ([0, 0, 500], [200, 0, -500]):
+        assert "nowhere to go" in shelf(F)["detail"]["fea_skipped"]
+    assert not bad(shelf([0, 0, -500]))
+
+
+def test_wall_push_against_mortar_contact():
+    """An L bracket on a pin line through two holes side by side, pushed against a wall. cad/solid_contact.py (exact mortar contact, wall a 50 mm block of E 500 MPa, so 10 N/mm3; run 1 Jan 2027, 6 mm mesh):
+    wall push 44.07 N, tip 0.1909 mm. The patches gave 43.1 N and 0.1931 mm: 2 % less push, 1 % more give"""
+    from build123d import Box, Cylinder, Pos, Rot
+    b = Pos(35, 0, 57) * Box(70, 60, 6) + Pos(3, 0, 30) * Box(6, 60, 60)
+    for y in (15, -15):
+        b -= Pos(3, y, 44) * Rot(0, 90, 0) * Cylinder(3.3, 20)
+    f, X = fem.Fem(fem.mesh_part(b.solid(), 6.0)), np.eye(3)
+    for y in (15.0, -15.0):
+        for d in (1, 2):
+            f.support(f.round(np.array([0, y, 44.0]), X[0], 6.6, 0, 6), 1e5, (y, d), X[d])
+    f.support(f.where(lambda x: (np.abs(np.hypot(np.abs(x[:, 1]) - 15, x[:, 2] - 44) - 3.3) < 0.2) & (np.abs(x[:, 2] - 44) < 1)), 1e6, ("pin", 0), X[0])
+    f.wall(-X[0], 0.0, None, J.WALL_K, ("wall", -1), J.WALL_CELLS)
+    load = f.wrench(f.flat(X[0], 70.0), [0, 0, -100])
+    got, big = [], fem.DIRECT_MAX
+    for fem.DIRECT_MAX in (big, 1):                              # both solvers find the same contact
+        u = f.solve(E6, 0.33, [load])[0]
+        rc = f.reactions(u)
+        assert np.linalg.norm(sum(r[1] for r in rc) + [0, 0, -100]) < 1e-3 and (f.pushes[0] >= 0).all() and (f.pushes[0] == 0).any()
+        got.append((rc[-1][1][0], float(np.linalg.norm(u, axis=1).max())))
+    fem.DIRECT_MAX = big
+    assert np.allclose(got[0], got[1], rtol=1e-4)
+    assert abs(got[0][0] / 44.07 - 1) < 0.05 and 0 < got[0][1] / 0.1909 - 1 < 0.03
+
+
 def test_every_material_has_what_the_judge_needs():
     for k in matdb.MATERIALS:
         m = matdb.get(k)

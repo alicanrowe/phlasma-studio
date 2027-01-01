@@ -13,14 +13,16 @@ that faces the force (the usual pin-load distribution; ANSYS's Bearing Load does
 Assembly is a closed-form sum over barycentric gradients (straight-sided P2), checked against scikit-fem's in the tests. Factorisation: SuperLU with the MMD_AT_PLUS_A ordering in
 symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it."""
 import itertools
+import math
 
 import numpy as np
-from scipy.sparse import coo_matrix
+from scipy.optimize import nnls
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
 
-DIRECT_MAX = 16000           # unknowns; above it smoothed-aggregation CG. MY CHOICE from timings on brackets, 1 Jan 2027: 12 k direct 0.55 s, CG 1.0 s; 20 k 3.3 s and 2.1 s; answers equal to 1e-9
+DIRECT_MAX = 16000           # unknowns; above it smoothed-aggregation CG. MY CHOICE from timings on brackets, 1 Jan 2027: 10 k direct 0.4 to 0.7 s, CG 1.3 s; 20 k 3.3 and 2.1 s; 22 k 13 and 3.9 s; 35 k 9 and 4.3 s (machine shared); answers equal to 1e-6
 
 
 def _bary(d, powers):
@@ -120,6 +122,7 @@ class Region:
             ok = np.asarray(mask(self.x), bool)
             self.x, self.n, self.w, self.nodes, self.N = (a[ok] for a in (self.x, self.n, self.w, self.nodes, self.N))
         self.area = float(self.w.sum())
+        self.dir = None                                   # a unit vector: the springs on this region act along it only
         self.s = np.ones(len(self.w))                     # share of the spring stiffness or traction at each point; see taper
 
     def centroid(self):
@@ -156,7 +159,7 @@ class Fem:
         self.sign = np.where(np.einsum("ij,ij->i", nr, q[:, 0] - c) > 0, 1.0, -1.0)
         self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
         self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
-        self.springs, self.rhs, self.names = [], [], []
+        self.springs, self.patches, self.pushes = [], [], []
 
     # ------------------------------------------------------------ regions
     def flat(self, n, w, mask=None, tol=0.02):
@@ -177,6 +180,11 @@ class Fem:
             e /= np.linalg.norm(e, axis=1)[:, None]
             g.n = e * np.sign((g.w * np.einsum("ij,ij->i", g.n, e)).sum())
         return g
+
+    def where(self, mask, facets=None):
+        """the boundary points for which mask(x) holds, on any face (or on the facets picked by facets(normals))"""
+        ok = np.ones(len(self.bf), bool) if facets is None else facets(self.fnormal)
+        return Region(self, np.nonzero(ok)[0], mask)
 
     # ------------------------------------------------------------ stiffness, supports, loads
     def stiffness(self, E, nu):
@@ -200,8 +208,34 @@ class Fem:
         self.E, self.nu, self.lam, self.mu = E, nu, lam, mu
         return coo_matrix((K.ravel(), (I.ravel(), Jx.ravel())), shape=(n, n)).tocsr()
 
-    def support(self, region, k, name):
+    def support(self, region, k, name, direction=None):
+        """springs of k N/mm3 on a region, in every direction or along one only"""
+        region.dir = None if direction is None else np.asarray(direction, float)
         self.springs.append((region, float(k), name))
+
+    def wall(self, n, plane, mask, k, name, cells=40):
+        """a wall behind a flat face that can push and never pull: about `cells` patches, each a spring of k N/mm3 on the patch's mean movement into the wall"""
+        self.push(self.flat(n, plane, mask), k, name, cells, n)
+
+    def push(self, r, k, name, cells, n):
+        if not len(r.w):
+            return
+        a = np.cross(n, np.eye(3)[int(np.argmin(np.abs(n)))])
+        a /= np.linalg.norm(a)
+        q = np.column_stack([r.x @ a, r.x @ np.cross(n, a)])
+        lo, L = q.min(0), np.maximum(np.ptp(q, axis=0), 1e-6)
+        h = math.sqrt(r.area / cells)
+        m = np.maximum(1, np.ceil(L / h)).astype(int)
+        ij = np.minimum((q - lo) / L * m, m - 1).astype(int)
+        cell = ij[:, 0] * m[1] + ij[:, 1]
+        for c in np.unique(cell):
+            ok = cell == c
+            A = float(r.w[ok].sum())
+            if A < 1e-3 * r.area:
+                continue
+            v = np.zeros((self.nn, 3))
+            np.add.at(v, r.nodes[ok], r.N[ok][:, :, None] * (n * (r.w[ok] / A)[:, None])[:, None, :])
+            self.patches.append((v.ravel(), k * A, n, (r.w[ok][:, None] * r.x[ok]).sum(0) / A, name))
 
     def _vec(self, r, t):
         f = np.zeros((self.nn, 3))
@@ -237,39 +271,72 @@ class Fem:
         I, J, V = [], [], []
         for r, k, _ in self.springs:
             B = np.einsum("qi,qj->qij", r.N, r.N) * (k * r.w * r.s)[:, None, None]
-            for c in range(3):
-                I.append(np.broadcast_to(3 * r.nodes[:, :, None] + c, B.shape).ravel())
-                J.append(np.broadcast_to(3 * r.nodes[:, None, :] + c, B.shape).ravel())
-                V.append(B.ravel())
+            D = np.eye(3) if r.dir is None else np.outer(r.dir, r.dir)
+            for c, d in itertools.product(range(3), range(3)):
+                if abs(D[c, d]) > 1e-12:
+                    I.append(np.broadcast_to(3 * r.nodes[:, :, None] + c, B.shape).ravel())
+                    J.append(np.broadcast_to(3 * r.nodes[:, None, :] + d, B.shape).ravel())
+                    V.append(B.ravel() * D[c, d])
         n = K.shape[0]
         A = (K + coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()).tocsc()
         F = np.column_stack(cases)
+        C, kp = (np.column_stack([p[0] for p in self.patches]), np.array([p[1] for p in self.patches])) if self.patches else (np.zeros((n, 0)), np.zeros(0))
+        nc, m, self.pushes = F.shape[1], len(kp), [np.zeros(len(kp))] * F.shape[1]
         if n <= DIRECT_MAX:
-            X = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve(F)
+            X = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve(np.column_stack([F, C]))
             self.solver = "SuperLU"
+            U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
+            if m:                                            # push = k max(0, movement into the wall): a small quadratic programme over the patches, solved exactly (non-negative least squares)
+                S_ = C.T @ XC
+                L = np.linalg.cholesky((S_ + S_.T) / 2 + np.diag(1.0 / kp))
+                for i in range(nc):
+                    lam, _ = nnls(L.T, np.linalg.solve(L, C.T @ U[i]), maxiter=50 * m)
+                    U[i], self.pushes[i] = U[i] - XC @ lam, lam
         else:
             import pyamg
+            from scipy.sparse.linalg import LinearOperator, cg
             B = np.zeros((n, 6))
             for c in range(3):
                 B[c::3, c] = 1.0
             for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
                 B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu")
-            X = np.column_stack([ml.solve(f, tol=1e-7, accel="cg", maxiter=400) for f in F.T])
-            self.solver = "pyamg SA + CG"
-        res = np.abs(A @ X - F).max() / max(np.abs(F).max(), 1e-30)
+            pre = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu").aspreconditioner()
+            A_, Cs = A.tocsr(), csr_matrix(C)
+            self.solver, U = "pyamg SA + CG", []
+            for i in range(nc):
+                x, on = None, np.ones(m, bool)
+                for _ in range(25):                          # which patches touch: guess, solve, look again (an active set, the semi-smooth Newton of cad/solid_contact.py)
+                    op = LinearOperator((n, n), matvec=lambda v, on=on: A_ @ v + Cs @ (np.where(on, kp, 0.0) * (Cs.T @ v)), dtype=float)
+                    x, _ = cg(op, F[:, i], x0=x, rtol=1e-7, maxiter=400, M=pre)
+                    w = Cs.T @ x
+                    if ((w > 0) == on).all():
+                        break
+                    on = w > 0
+                else:
+                    raise ValueError("the wall contact did not settle")
+                U.append(x)
+                self.pushes[i] = np.where(on, kp * w, 0.0)
+        got = A @ np.column_stack(U) + C @ np.column_stack(self.pushes)
+        res = np.abs(got - F).max() / max(np.abs(F).max(), 1e-30)
         if not res < 1e-4:
             raise ValueError(f"the FEA solve did not converge (residual {res:.1e})")
         self.applied = [f.reshape(-1, 3).sum(0) for f in F.T]
-        return [x.reshape(-1, 3) for x in X.T]
+        return [x.reshape(-1, 3) for x in U]
 
-    def reactions(self, u):
-        """[(name, force on the part, moment about the region's centroid, centroid)] of each support"""
+    def reactions(self, u, case=0):
+        """[(name, force on the part, moment about the region's centroid, centroid)] of each support; the walls' pushes of load case number `case` last"""
         out = []
         for r, k, name in self.springs:
             t = -k * np.einsum("qi,qic->qc", r.N, u[r.nodes]) * (r.w * r.s)[:, None]
+            if r.dir is not None:
+                t = (t @ r.dir)[:, None] * r.dir
             c = r.centroid()
             out.append((name, t.sum(0), np.cross(r.x - c, t).sum(0), c))
+        for name in dict.fromkeys(p[4] for p in self.patches):
+            ps = [(lam, p) for lam, p in zip(self.pushes[case], self.patches) if p[4] == name]
+            f = np.array([-lam * p[2] for lam, p in ps])
+            c = sum((lam * p[3] for lam, p in ps), np.zeros(3)) / max(sum(lam for lam, _ in ps), 1e-30)
+            out.append((name, f.sum(0), np.cross(np.array([p[3] for _, p in ps]) - c, f).sum(0), c))
         return out
 
     def von_mises(self, u):
