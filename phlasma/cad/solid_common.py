@@ -1,0 +1,149 @@
+"""What solid_modal, solid_buckling and solid_contact share: curved quadratic meshes and strict reading of a spec. Simulation only, nothing built.
+
+A straight-sided tet beside a hole leaves material inside the hole, so a thin web next to it comes out far too stiff (2.7 x in frequency on a
+0.4 mm web between two R8 holes, found in review 1 Jan 2027). Mid-edge nodes go onto the CAD surface here, and `curvature` scales Netgen's own
+curvature rule so a second mesh is finer at curved faces too."""
+import os
+import tempfile
+
+import numpy as np
+
+from . import solid_fea as SF
+
+
+class SolidError(RuntimeError):
+    """a solve that did not give a usable answer: the check fails"""
+
+
+def known_keys(d, allowed, where):
+    """a misspelt key must never be dropped silently: a lost limit, fix or mass turns a failing part into a passing one"""
+    from phlasma.core.jobs import BadJob
+    if not isinstance(d, dict):
+        raise BadJob(f"{where}: expected an object, got {d!r}")
+    unknown = sorted(str(k) for k in set(d) - set(allowed))
+    if unknown:
+        raise BadJob(f"{where}: unknown keys {unknown}; known: {sorted(allowed)}")
+
+
+SELECT_KEYS = {"plane", "at", "tol", "box", "near", "radius", "cad_face"}
+
+
+def check_select(sel, where):
+    if not callable(sel):
+        known_keys(sel, SELECT_KEYS, where + " select")
+
+
+def flag(d, key, default=False, where="spec"):
+    """a real true/false: the string "false" is not true"""
+    from phlasma.core.jobs import BadJob
+    v = d.get(key, default)
+    if not isinstance(v, bool):
+        raise BadJob(f"{where}: {key} must be true or false, got {v!r}")
+    return v
+
+
+def count_solids(path):
+    """solids in a CAD file (1 for an STL, which cannot say)"""
+    if os.path.splitext(str(path))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
+        return 1
+    try:
+        import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
+    except ImportError:
+        pass
+    from netgen.occ import OCCGeometry
+    return len(OCCGeometry(str(path)).shape.solids)
+
+
+def require_bonded(solids, bonded, where):
+    """touching solids in one file are meshed as if glued; the spec has to say that they are"""
+    from phlasma.core.jobs import BadJob
+    if solids > 1 and not bonded:
+        raise BadJob(f"{where}: the file holds {solids} solids, which would be welded together where they touch. Set \"bonded\": true if they really are one part, or use solid_contact")
+
+
+# ---------------------------------------------------------------- mesh with mid-edge nodes on the CAD surface
+_NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
+
+
+def mesh_curved(src, maxh, grading=0.3, curvature=1.0):
+    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose mid-node lies off the chord (curved CAD faces)."""
+    try:
+        import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
+    except ImportError:
+        pass
+    from netgen.occ import OCCGeometry
+    tmp = None
+    if hasattr(src, "wrapped") and hasattr(src, "volume"):
+        from build123d import export_step
+        fd, tmp = tempfile.mkstemp(suffix=".step")
+        os.close(fd)
+        export_step(src, tmp)
+        src = tmp
+    try:
+        if os.path.splitext(str(src))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
+            return SF.mesh_geometry(src, maxh, grading)  # STL: facets are the geometry; anything else raises there
+        geo = OCCGeometry(str(src))
+        solids = len(geo.shape.solids)
+        ngm = SF._glued(geo).GenerateMesh(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
+    finally:
+        if tmp is not None:
+            os.unlink(tmp)
+    p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
+    if len(t) == 0:
+        raise ValueError("solid_common: the mesher produced no tetrahedra (is the geometry a closed solid?)")
+    ngm.SecondOrder()
+    P = np.asarray(ngm.Coordinates(), float)
+    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
+    mid = {}
+    for k, (a, b) in enumerate(_NG_EDGES):
+        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
+        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
+        for e in np.nonzero(off)[0]:
+            i, j = sorted((int(t[e, a]), int(t[e, b])))
+            mid[i, j] = pm[e]
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": mid, "solids": solids}
+
+
+def _curved_mesh(X, t):
+    """skfem MeshTet2 with a sturdier inverse map: skfem's own Newton starts outside the tet and clips to a cube, which cycles on elements
+    that are strongly curved (seen 1 Jan 2027 on a cylinder with 6 elements around)."""
+    from skfem import MeshTet2
+    from skfem.mapping import MappingIsoparametric
+
+    class Mapping(MappingIsoparametric):
+        def invF(self, x, tind=None, newton_max_iters=50, newton_tol=1e-10):
+            Y = np.full(x.shape, 0.25)
+            for _ in range(newton_max_iters):
+                d = np.einsum("ijkl,jkl->ikl", self.invDF(Y, tind), x - self.F(Y, tind))
+                Y = Y + d
+                if np.abs(d).max() < newton_tol:
+                    return Y
+            raise SolidError("curved element too distorted: use a smaller maxh_mm")
+    m = MeshTet2(X, t)
+    object.__setattr__(m, "_cached_mapping", Mapping(m, m.elem(), m.bndelem))
+    return m
+
+
+def curve_mesh(mesh, mid):
+    """put the mid-edge nodes in `mid` (from mesh_curved) onto the CAD surface. Returns (MeshTet2, number of elements left straight because curving would fold them)."""
+    from skfem import Basis, ElementTetP2, MeshTet2
+    straightened = 0
+    m = mesh
+    edge = {(int(i), int(j)): e for e, (i, j) in enumerate(np.sort(m.edges, axis=0).T)}
+    b2 = Basis(m, ElementTetP2(), intorder=2)
+    X = b2.doflocs.copy()
+    straight = X.copy()
+    dof = b2.edge_dofs[0]
+    idx = np.array([edge[k] for k in mid if k in edge], dtype=np.int64)
+    X[:, dof[idx]] = np.array([mid[k] for k in mid if k in edge]).T
+    corners = np.array([[0., 1, 0, 0, .5, .5, 0, 0, .5, 0], [0., 0, 1, 0, 0, .5, .5, 0, 0, .5], [0., 0, 0, 1, 0, 0, 0, .5, .5, .5]])
+    vol = np.abs(MeshTet2(straight, m.t).mapping().detDF(corners)[:, 0])
+    for _ in range(20):  # a mid-node pushed onto the surface can fold a thin element: put its edges back on the chord
+        det = MeshTet2(X, m.t).mapping().detDF(corners)
+        sgn = np.sign(MeshTet2(straight, m.t).mapping().detDF(corners)[:, :1])
+        bad = np.nonzero((det * sgn < 0.05 * vol[:, None]).any(axis=1))[0]
+        if len(bad) == 0:
+            break
+        straightened += len(bad)
+        X[:, dof[m.t2e[:, bad]]] = straight[:, dof[m.t2e[:, bad]]]
+    return _curved_mesh(X, m.t), straightened

@@ -30,13 +30,13 @@ Extra load keys on top of solid_fea's vocabulary: "constant": true (not scaled b
 import json
 import math
 import os
-import tempfile
 import warnings
 
 import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import ArpackError, LinearOperator, cg, eigsh, lobpcg, splu
 
+from . import solid_common as SC
 from . import solid_fea as SF
 
 LABEL = SF.LABEL
@@ -54,8 +54,7 @@ SHELL_PATCH = 3.0              # MY CHOICE: a thin curved patch smaller than 3 R
 CG_TOL, CG_MAXITER = 1e-11, 400
 
 
-class BucklingError(RuntimeError):
-    """the analysis did not produce a trustworthy answer"""
+BucklingError = SC.SolidError
 
 
 # ---------------------------------------------------------------- closed-form helpers used by the checks
@@ -74,67 +73,6 @@ def cylinder_knockdown(radius, thickness):
     if not 0 < rt < 1500:
         raise ValueError("solid_buckling: the SP-8007 cylinder knock-down is for 0 < R/t < 1500")
     return 1 - 0.901 * (1 - math.exp(-math.sqrt(rt) / 16))
-
-
-# ---------------------------------------------------------------- mesh with mid-edge nodes on the CAD surface
-_NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
-
-
-def mesh_curved(src, maxh, grading=0.3, curvature=1.0):
-    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose mid-node lies off the chord (curved CAD faces)."""
-    try:
-        import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
-    except ImportError:
-        pass
-    from netgen.occ import OCCGeometry
-    tmp = None
-    if hasattr(src, "wrapped") and hasattr(src, "volume"):
-        from build123d import export_step
-        fd, tmp = tempfile.mkstemp(suffix=".step")
-        os.close(fd)
-        export_step(src, tmp)
-        src = tmp
-    try:
-        if os.path.splitext(str(src))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
-            return SF.mesh_geometry(src, maxh, grading)  # STL: facets are the geometry; anything else raises there
-        ngm = SF._glued(OCCGeometry(str(src))).GenerateMesh(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
-    finally:
-        if tmp is not None:
-            os.unlink(tmp)
-    p, t, f, fid = SF._netgen_mesh_to_arrays(ngm)
-    if len(t) == 0:
-        raise ValueError("solid_buckling: the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    ngm.SecondOrder()
-    P = np.asarray(ngm.Coordinates(), float)
-    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
-    mid = {}
-    for k, (a, b) in enumerate(_NG_EDGES):
-        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
-        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
-        for e in np.nonzero(off)[0]:
-            i, j = sorted((int(t[e, a]), int(t[e, b])))
-            mid[i, j] = pm[e]
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": mid}
-
-
-def _curved_mesh(X, t):
-    """skfem MeshTet2 with a sturdier inverse map: skfem's own Newton starts outside the tet and clips to a cube, which cycles on elements
-    that are strongly curved (seen 1 Jan 2027 on a cylinder with 6 elements around)."""
-    from skfem import MeshTet2
-    from skfem.mapping import MappingIsoparametric
-
-    class Mapping(MappingIsoparametric):
-        def invF(self, x, tind=None, newton_max_iters=50, newton_tol=1e-10):
-            Y = np.full(x.shape, 0.25)
-            for _ in range(newton_max_iters):
-                d = np.einsum("ijkl,jkl->ikl", self.invDF(Y, tind), x - self.F(Y, tind))
-                Y = Y + d
-                if np.abs(d).max() < newton_tol:
-                    return Y
-            raise BucklingError("curved element too distorted: use a smaller maxh_mm")
-    m = MeshTet2(X, t)
-    object.__setattr__(m, "_cached_mapping", Mapping(m, m.elem(), m.bndelem))
-    return m
 
 
 # ---------------------------------------------------------------- linear solver for one SPD matrix
@@ -247,31 +185,13 @@ class BucklingModel(SF.Model):
 
     def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None):
         super().__init__(points, tets, faces, face_ids)
-        from skfem import Basis, ElementTetP2, MeshTet2
+        from skfem import Basis
         self.density = density
         self.straightened = 0
         self.curved = False
         order = 3  # straight tets: grad . sigma . grad is cubic
         if mid:
-            m = self.mesh
-            edge = {(int(i), int(j)): e for e, (i, j) in enumerate(np.sort(m.edges, axis=0).T)}
-            b2 = Basis(m, ElementTetP2(), intorder=2)
-            X = b2.doflocs.copy()
-            straight = X.copy()
-            dof = b2.edge_dofs[0]
-            idx = np.array([edge[k] for k in mid if k in edge], dtype=np.int64)
-            X[:, dof[idx]] = np.array([mid[k] for k in mid if k in edge]).T
-            corners = np.array([[0., 1, 0, 0, .5, .5, 0, 0, .5, 0], [0., 0, 1, 0, 0, .5, .5, 0, 0, .5], [0., 0, 0, 1, 0, 0, 0, .5, .5, .5]])
-            vol = np.abs(MeshTet2(straight, m.t).mapping().detDF(corners)[:, 0])
-            for _ in range(20):  # a mid-node pushed onto the surface can fold a thin element: put its edges back on the chord
-                det = MeshTet2(X, m.t).mapping().detDF(corners)
-                sgn = np.sign(MeshTet2(straight, m.t).mapping().detDF(corners)[:, :1])
-                bad = np.nonzero((det * sgn < 0.05 * vol[:, None]).any(axis=1))[0]
-                if len(bad) == 0:
-                    break
-                self.straightened += len(bad)
-                X[:, dof[m.t2e[:, bad]]] = straight[:, dof[m.t2e[:, bad]]]
-            self.mesh = _curved_mesh(X, m.t)
+            self.mesh, self.straightened = SC.curve_mesh(self.mesh, mid)
             order = 4
             self.curved = True
         self.basis = Basis(self.mesh, self.elem, intorder=order)
@@ -632,7 +552,7 @@ class BucklingModel(SF.Model):
 def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0, bound=None, prove_reverse=False):
     """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
     if mesh is None:
-        mesh = mesh_curved(geometry, maxh, grading, curvature)
+        mesh = SC.mesh_curved(geometry, maxh, grading, curvature)
     M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density)
     for fx in fixes:
         M.fix(**fx)
@@ -715,12 +635,12 @@ def _check(spec, base, need_yield=True):
     runs, M, fail = [], None, None
     for h in (h1, h2):
         try:
-            mesh = mesh_curved(geo, h, curvature=h1 / h)
+            mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
             for _ in range(6):  # small features or curvature can set the mesh size instead of maxh: force a mesh that is really finer
                 if not runs or len(mesh["tets"]) >= 1.5 * runs[0]["tets"]:
                     break
                 h *= 0.75
-                mesh = mesh_curved(geo, h, curvature=h1 / h)
+                mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
             else:
                 raise BucklingError("could not make a second mesh with at least 1.5 x the elements")
             M, r = run(None, None, spec["fixes"], spec["loads"], E, nu, mesh=mesh, modes=modes, density=density, solver=spec.get("solver", "auto"), bound=PROOF_SPAN * bar / kd, prove_reverse=bool(spec.get("reversible")),

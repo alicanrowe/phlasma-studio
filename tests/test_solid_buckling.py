@@ -279,7 +279,7 @@ def test_shell_detector_flat_and_solid_parts_do_not_trip():
             "tube": (bd.Cylinder(50, 100) - bd.Cylinder(48, 100), 20, True), "sphere": (bd.Sphere(50) - bd.Sphere(48), 20, True),
             "panel": ((bd.Cylinder(200, 100) - bd.Cylinder(198, 100)) & bd.Pos(200, 0, 0) * bd.Box(60, 80, 100), 15, True)}
     for name, (part, h, shell) in both.items():
-        m = SB.mesh_curved(part, h)
+        m = SB.SC.mesh_curved(part, h)
         assert (SB.BucklingModel(**m).thin_curved() is not None) == shell, name
         if name in ("rod", "tube"):  # no CAD curvature (STL): the angles between neighbouring facets decide
             assert (SB.BucklingModel(**{**m, "mid": None}).thin_curved() is not None) == shell, name
