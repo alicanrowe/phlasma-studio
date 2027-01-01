@@ -86,7 +86,7 @@ def _words_to_numbers(t):
             (r"\b(?:a )?quarter(?:[- ]of an)?(?=[- ]inch\b|[- ]in\b)", "1/4"), (r"\b(?:an?|one)(?= (?:inch|millimet|newton|kilo\b|kilogram|pound))", "1"), (r"\b(?:a )?pair of\b|\ba couple(?: of)?\b", "2"), (r"\bhalf a dozen\b", "6"), (r"\ba dozen\b", "12"),
             (r"\b(?:an?|one) hundred\b", "100"), (r"\b(" + "|".join(_WORDNUM) + r") hundred\b", lambda m: str(100 * _WORDNUM[m[1].lower()])),
             (r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](one|two|three|four|five|six|seven|eight|nine)\b", lambda m: str(_WORDNUM[m[1].lower()] + _WORDNUM[m[2].lower()])),
-            (r"\b(" + "|".join(_WORDNUM) + r")\b(?! (?:another|of them|piece|end of|side of|above|on top))", lambda m: str(_WORDNUM[m[1].lower()])),
+            (r"\bone(?= (?:m?\d|hole|bolt|screw|single|clearance|tapped|threaded|counter|through|slot))", "1"), (r"\b(" + "|".join(w for w in _WORDNUM if w != "one") + r")\b", lambda m: str(_WORDNUM[m[1].lower()])),
             ("[" + "".join(_VULGAR) + "]", lambda m: " " + _VULGAR[m[0]])]
     out, idx = t, list(range(len(t) + 1))
     for pat, rep in subs:
