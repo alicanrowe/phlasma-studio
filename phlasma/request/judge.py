@@ -897,7 +897,7 @@ def _names(W, fixed, cases, lim, level):
 def judge(spec, cand, params=None, level="coarse"):
     from ..cad import features as FT
     t0 = time.time()
-    b = FT.build(cand["design"], dict(params or {}))
+    b = FT.build(cand["design"], dict(params or {}), fast=level == "coarse")
     if not b["ok"] or b["solid"] is None:
         r = row("one valid body", 0, 1, ">=", "", "rule", f"the shape could not be built: {b['error']}", "", "Is it one solid piece?")
         return {"rows": [r], "mass_g": None, "solid": None, "objectives": [1e9], "detail": {"label": LABEL, "error": b["error"], "params": b["params"], "level": level}}
