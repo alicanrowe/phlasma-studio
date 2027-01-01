@@ -15,6 +15,8 @@ Also: virtual condition and resultant condition of a feature of size (the fixed-
 """
 import math
 
+from ..core.jobs import BadJob
+
 
 def bonus_tolerance(modifier, mmc, lmc, actual=None):
     """bonus position tolerance for a feature of size: 0 at RFS; at MMC the departure from MMC (if `actual` is None, the worst case |LMC - MMC|); at LMC the departure from LMC"""
@@ -37,6 +39,12 @@ def virtual_condition(kind, mmc, zone, modifier="MMC"):
 
 def _link(l):
     kind = l.get("type", "size")
+    for k in ("tol", "zone"):
+        v = l.get(k, (l.get("position") or {}).get(k))
+        if v is not None and not (math.isfinite(float(v)) and float(v) >= 0):
+            raise BadJob(f"tolerance link '{l.get('name', '?')}': {k} = {v} must be zero or more (a tolerance is a width, it has no sign)")
+    if not math.isfinite(float(l.get("nominal", 0.0))) or abs(float(l.get("sign", 1.0))) != 1.0:
+        raise BadJob(f"tolerance link '{l.get('name', '?')}': nominal must be finite and sign +1 or -1")
     if kind == "size":
         return float(l["tol"])
     if kind == "position":
@@ -52,6 +60,11 @@ def _link(l):
 
 def chain_stack(spec):
     links, rows = spec["links"], []
+    lims = {k: spec[k] for k in ("limit", "min_gap", "max_gap") if spec.get(k) is not None}
+    if not links or not lims:
+        raise BadJob(f"stack-up '{spec.get('name', 'chain')}': needs at least one link and one of limit, min_gap or max_gap; without them nothing is checked")
+    if not all(math.isfinite(float(v)) for v in lims.values()):
+        raise BadJob(f"stack-up '{spec.get('name', 'chain')}': limits must be finite numbers")
     gap = 0.0
     for l in links:
         t = _link(l)
@@ -66,9 +79,9 @@ def chain_stack(spec):
     ok = True
     if lim is not None:
         ok = wc <= float(lim)
-    if "min_gap" in spec:
+    if spec.get("min_gap") is not None:
         ok = ok and gap - wc >= float(spec["min_gap"])
-    if "max_gap" in spec:
+    if spec.get("max_gap") is not None:
         ok = ok and gap + wc <= float(spec["max_gap"])
     return {"name": spec.get("name", "chain"), "nominal_gap": gap, "worst_case": wc, "rss": rss, "rss_3sigma_read": True, "links": rows, "by_datum": by_datum,
             "limit": lim if lim is not None else spec.get("max_gap", spec.get("min_gap")), "pass": bool(ok),

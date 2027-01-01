@@ -79,6 +79,7 @@ def flat_guide(job, out, log, **opts):
     export_stl(body, os.path.join(out, "guide_wedge.stl"))
     w, t = float(job["blade_width_mm"]), float(job["blade_thickness_mm"])
     gap_side = float(job.get("slot_side_clearance_mm", 0.05))
+    depth_room, bore = float(job.get("slot_depth_clearance_mm", 1.5)), float(job.get("plunger_bore_d_mm", 6.1))
     jaw_room = float(job.get("jaw_room_mm", 0.05))          # slot room beyond the jaw's outer face
     rep = {"volume_mm3": round(body.volume, 1), "jaw_volume_mm3": round(jaw.volume, 1), "blade_slot": {"width_mm": round(w + gap_side + float(job.get("jaw_width_mm", 10.0)) + 0.2 + jaw_room, 2), "depth_mm": round(t + float(job.get("slot_depth_clearance_mm", 1.5)), 2)},
            "fits": {"blade_side_clearance_mm": gap_side, "jaw_room_mm": round(jaw_room, 3), "jaw_closes_on_blade_by_mm": 0.05}}
@@ -87,7 +88,10 @@ def flat_guide(job, out, log, **opts):
     wall = round(half - (w / 2 + float(job.get("jaw_width_mm", 10.0)) + 0.2 + jaw_room), 2)              # what is left of the sector wall beside the jaw
     rep["wall_beside_jaw_mm"] = wall
     checks = {"jaw_side_wall_at_least_1p5_mm": {"pass": wall >= float(job.get("min_wall_mm", 1.5)), "wall_mm": wall}, "wedge_is_one_solid": {"pass": len(body.solids()) == 1}, "jaw_is_one_solid": {"pass": len(jaw.solids()) == 1},
-              "jaw_clears_slot": {"pass": jaw_room > 0.0}}
+              "jaw_clears_slot": {"pass": jaw_room > 0.0},
+              # the jaw's underside sits 0.1 mm above the slot floor, so the slot must be deeper than that below the blade
+              "blade_fits_slot": {"pass": gap_side >= 0.0 and depth_room > 0.1, "side_clearance_mm": gap_side, "depth_clearance_mm": depth_room},
+              "plunger_bore_under_blade": {"pass": bore < w, "bore_mm": bore, "blade_width_mm": w}}
     ref = job.get("compare_stl")
     if ref and os.path.exists(ref):
         m = trimesh.load(ref)

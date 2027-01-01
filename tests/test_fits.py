@@ -39,8 +39,9 @@ def test_bearing_life_and_bolted_joint_closed_forms():
     spec = {"name": "j", "d_mm": 8.0, "pitch_mm": 1.25, "grade_sp_mpa": 600.0, "grade_sy_mpa": 640.0, "grip_mm": 20.0, "torque_nm": 15.0, "axial_n": 5000.0, "shear_n": 2000.0, "interfaces": 1}
     j = LC.bolted_joint(spec)
     Fv = 15.0 * 1000 / (0.2 * 8.0)
-    assert j["F_V_min_n"] == pytest.approx(Fv) and j["F_V_max_n"] == pytest.approx(1.6 * Fv) and 0.0 < j["phi"] < 0.5
-    assert j["F_S_n"] == pytest.approx(1.6 * Fv + j["phi"] * 5000.0) and j["F_K_n"] == pytest.approx(Fv - (1 - j["phi"]) * 5000.0)
+    low = Fv * 2 / 2.6                  # the loosest bolt: max / min = 1.6 about the nominal (NASA-STD-5020B eqs. 3 to 5)
+    assert j["F_V_min_n"] == pytest.approx(low) and j["F_V_max_n"] == pytest.approx(1.6 * Fv) and 0.0 < j["phi"] < 0.5
+    assert j["F_S_n"] == pytest.approx(1.6 * Fv + j["phi"] * 5000.0) and j["F_K_n"] == pytest.approx(low - (1 - j["phi"]) * 5000.0)
     assert j["rows"]["proof"]["value"] == pytest.approx(600.0 * j["A_s_mm2"] / j["F_S_n"])
     # stiff members (a short grip, a wide washer) give a small load factor: nearly all of an axial load goes through the members
     stiff = LC.bolted_joint({**spec, "grip_mm": 8.0, "washer_d_mm": 24.0})

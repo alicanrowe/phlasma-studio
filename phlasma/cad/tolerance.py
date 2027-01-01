@@ -3,15 +3,19 @@
 `stack(fn, nominal, tol)`: fn(params) -> {output name: number}, solved by the constraint or mate model (a sketch, a design, anything). For each
 parameter the sensitivity S = d output / d parameter is taken by central difference on that model, so a loop that closes through a mate or a
 sketch constraint is followed, not approximated by a straight chain. Then three answers, all reported:
-  worst_case   sum |S_i| t_i                      (linearised; every parameter at its limit in the worst direction)
+  worst_case   sum |S_i| t_i                      (linearised; every parameter at its limit in the worst direction), or the largest deviation the full model shows at the
+               corners (every parameter at +-t; up to 2^10 corners) and in the Monte Carlo draws when that is larger: at a dead centre S is zero but the output still moves
   rss          sqrt(sum (S_i t_i)^2)              (linearised; statistical, treats each +-t as a 3 sigma bound: Chase and Greenwood, "Design Issues
                in Mechanical Tolerance Analysis", Manufacturing Review 1(1), 1988)
   monte_carlo  n random parameter sets through the full non-linear model: mean, sigma, the 0.135 and 99.865 percent points, and the extremes seen
 Distribution: "normal" (sigma = t / 3, truncated at +-t) or "uniform" (+-t). Tolerances are +-t on each named parameter.
 """
+import itertools
 import math
 
 import numpy as np
+
+from ..core.jobs import BadJob
 
 
 def sensitivities(fn, nominal, tol, rel_step=1e-4):
@@ -26,6 +30,8 @@ def sensitivities(fn, nominal, tol, rel_step=1e-4):
 
 
 def stack(fn, nominal, tol, n=500, dist="normal", seed=1):
+    if not tol or not all(math.isfinite(float(t)) and float(t) >= 0 for t in tol.values()):
+        raise BadJob(f"stack-up: tolerances must be given, finite and zero or more, got {tol}")
     base, S = sensitivities(fn, nominal, tol)
     rng = np.random.default_rng(seed)
     names = list(tol)
@@ -37,9 +43,12 @@ def stack(fn, nominal, tol, n=500, dist="normal", seed=1):
             x = rng.uniform(-t, t) if dist == "uniform" else float(np.clip(rng.normal(0, t / 3.0), -t, t))
             d[p] = nominal[p] + x
         draws.append(fn({**nominal, **d}))
+    corners = [fn({**nominal, **{p: nominal[p] + sg * float(tol[p]) for p, sg in zip(names, sgs)}}) for sgs in itertools.product((-1, 1), repeat=len(names))] if len(names) <= 10 else []
     out = {}
     for o, b in base.items():
-        wc = sum(abs(S[o][p]) * tol[p] for p in names)
+        lin = sum(abs(S[o][p]) * tol[p] for p in names)
+        seen = max((abs(d[o] - b) for d in corners + draws), default=0.0)
+        wc = seen if seen > lin * (1 + 1e-3) else lin          # the linear sum is kept where the model agrees with it
         sig_scale = (1 / math.sqrt(3)) if dist == "uniform" else (1 / 3.0)
         rss = math.sqrt(sum((S[o][p] * tol[p]) ** 2 for p in names))
         v = np.array([d[o] for d in draws])
