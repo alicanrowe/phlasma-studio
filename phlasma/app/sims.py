@@ -158,8 +158,8 @@ def _clamp_frame(job, out, s, k=1.0):
     bend = 6 * F * (T + a / 2) / (t * a * a)
     hand, corner = F / (a * t) + bend, F / (a * t) + K_CORNER * bend          # the manifest's spine row, and its inside corners
     hard = float(s["screw"]["f_hand_n"])
-    note = (f"At the inside of the spine the simulation gives {fea:.0f} MPa and the hand calculation in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. "
-            f"The stress is highest in the rounded inside corners: {top:.0f} MPa here, {corner:.0f} MPa in the record, which takes the bending out to the middle of the spine. The higher one counts. "
+    note = (f"At the inside of the spine the simulation gives {fea:.0f} MPa and the hand calculation gives {hand:.0f} MPa: {_agree(fea / hand)}. "
+            f"The stress is highest in the rounded inside corners: {top:.0f} MPa here, {corner:.0f} MPa by the hand calculation, which takes the bending out to the middle of the spine. The higher one counts. "
             f"The jaws open by about {spread:.1f} mm at the screw under the full force" + (f", and {spread * hard / F:.1f} mm if the screw is turned as hard as a hand can, which puts {hard:,.0f} N on it." if hard > 1.02 * F else "."))
     return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + G + a / 2, t], "label": "Held by the screw thread"}],
                  {"label": "Stress at the inside of the spine", "unit": "MPa", "simulated": fea, "formula": hand}, note, peak_mpa=round(float(vm.max()), 2), peak_at=[round(float(c), 2) for c in M.mesh.p[:, int(vm.argmax())]],
@@ -208,7 +208,7 @@ def _tube(job, out, s, k=1.0):
     vm, u = _results(M)
     bore = (np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri + 1e-3) & (M.mesh.p[2] < L / 4)
     fea, hand = float(vm[bore].mean()), float(s["stresses_mpa"]["von_mises"])
-    note = (f"At the bore the simulation gives {fea:.1f} MPa and the thick-wall formula in the record gives {hand:.1f} MPa: {_agree(fea / hand)}. "
+    note = (f"At the bore the simulation gives {fea:.1f} MPa and the thick-wall formula gives {hand:.1f} MPa: {_agree(fea / hand)}. "
             f"The nuts pull the flanges out as the pressure pushes the caps, and that bends the wall where each flange meets it: {vm.max():.0f} MPa there, which the record doesn't check. "
             "The cap is left out, so the flange bends more here than it would bolted up. Bolt holes and the O-ring groove are not modelled.")
     return _done(M, vm, u, [(0, 0.0), (1, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
@@ -239,7 +239,7 @@ def _cap(job, out, s, k=1.0):
     vm, u = _results(M)
     fea = float(vm[np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri / 2].max())          # the peak of the plate formula is at the middle; the thin line support has its own false peak
     hand = float(s["cap_stress_mpa"])
-    note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
+    note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
             "The simulation also has the rim outside the bolts, which stiffens it a little. Bolt holes are not modelled.")
     return _done(M, vm, u, [(0, 0.0), (1, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
                  {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"))
@@ -290,7 +290,7 @@ def _shaft(job, out, s, k=1.0):
     fea, hand = abs(float(np.polyfit(x, sz, 1)[0])) * r, float(s["bending_stress_mpa"])
     spread = F * w / 6 / (F * a * (1 - a) * L)                       # beam theory: a load spread over w lowers the mean moment under it by F w / 6
     sag, sag_hand = float(u[near, 0].mean()), float(s["deflection_mm"])
-    note = (f"Under the load the simulation gives {fea:.1f} MPa of bending stress and the hand calculation in the record gives {hand:.1f} MPa: {_agree(fea / hand)}. "
+    note = (f"Under the load the simulation gives {fea:.1f} MPa of bending stress and the hand calculation gives {hand:.1f} MPa: {_agree(fea / hand)}. "
             + (f"The hand calculation puts the load on a single point; here it is spread over {w:.1f} mm, which accounts for {100 * spread:.0f}%. " if spread > 0.01 else "") + f"The shaft bends {sag:.3f} mm there in the simulation and {sag_hand:.3f} mm by hand" + (". On a shaft this short and thick, shear adds bend that the hand formula leaves out" if sag / sag_hand > 1.1 else "") + (". The load sits within a shaft's width of a bearing, where the hand formula is only rough" if gap < d else "") + f". A plain rod: no shoulder, keyway or groove is modelled, and each of those raises the stress where it is cut.")
     loads = [{"at": [-r, 0, zl], "vec": [F, 0, 0], "label": f"Load, {F:g} N"}]
     if T:
@@ -324,7 +324,7 @@ def _base_plate(job, out, s, k=1.0):
     fea = float(-u[under, 2].mean())
     hand = F * span ** 3 / (48 * E * float(s.get("base_beam_width_mm", width)) * t ** 3 / 12)
     lim = float(job.get("max_plate_deflection_mm", job.get("resolution_mm") or 0.01))
-    note = (f"The middle of the plate sags {fea * 1000:.1f} thousandths of a mm in the simulation and {hand * 1000:.1f} by the beam formula in the record: {_agree(fea / hand)}. "
+    note = (f"The middle of the plate sags {fea * 1000:.1f} thousandths of a mm in the simulation and {hand * 1000:.1f} by the beam formula: {_agree(fea / hand)}. "
             "The plate rests on its two far edges only, which is the worst case. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
     edge = [span / 2, 0, 0] if ax == 0 else [0, span / 2, 0]
     return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],

@@ -3,7 +3,7 @@
 import { exact, num, scaleOf, shown, shownUnit, unit } from './format.js';
 
 const T = {
-  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n} {~force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
+  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} deep and squeezes with {force_n} {~force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
   stage: { main: 'A two-axis stage with {x_travel_mm} by {y_travel_mm} of travel, carrying {payload_kg} at {max_speed_mm_s}',
     tail: 'Speeding up at {accel_mm_s2}, against {process_force_n}, in steps of {resolution_mm}, with motors {required_margin} as strong as needed' },
   spring: { main: 'A compression spring that pushes {force_n} {~force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },

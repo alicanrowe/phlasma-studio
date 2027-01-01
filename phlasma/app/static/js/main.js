@@ -110,6 +110,7 @@ function blank(v) {
   const T = { refused: regroup(f?.reason) || 'No part can be made from these numbers.', error: 'This didn’t finish.', cancelled: 'You stopped this one.', done: 'This run has no part to show.' };
   stage.message(h('p', { class: `msg-main ${v.status}${stage.fig ? ' brief' : ''}`, text: T[v.status] || 'The part couldn’t be drawn.' }),
     v.status === 'refused' && !stage.fig ? h('p', { class: 'msg-why', text: 'Change a value in the sentence to try again.' }) : null,
+    v.status === 'refused' && !stage.fig ? h('figure', { class: 'like' }, h('img', { src: `/img/${v.verb}.webp`, alt: '', onerror: (e) => e.target.parentNode.remove() }), h('figcaption', { text: 'The kind of part you asked for, as an example. Yours can’t be drawn from these numbers.' })) : null,
     bad ? h('p', { class: 'msg-why', text: 'Something inside Phlasma broke while designing this. Changing a value or trying again often gets past it.' }) : null,
     !T[v.status] ? h('p', { class: 'msg-why', text: 'Its checks and files are still here.' }) : null,
     bad && (f?.reason || v.error) ? h('details', { class: 'working' }, h('summary', { text: 'What it said' }), h('p', { text: f?.reason || v.error })) : null,

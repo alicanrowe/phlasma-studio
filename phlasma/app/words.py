@@ -574,9 +574,11 @@ def thread_sizes(v):
 
 def once(note, compare):
     """a simulation's note without the sentence that only says the comparison beside it again"""
+    if note:          # runs made before the notes said where a number comes from
+        note = re.sub(r"((?:hand calculation|formula)) in the record", r"\1", note).replace(" MPa in the record", " MPa by the hand calculation")
     if not note or not compare or compare.get("simulated") is None:
         return note
-    return re.sub(r"^[^.]*(?:\.\d[^.]*)*?(?:hand calculation|formula) in the record(?:[^.]|\.\d)*\.(?:\s+|$)", "", note, count=1)
+    return re.sub(r"^[^.]*(?:\.\d[^.]*)*?(?:hand calculation|formula)(?: gives|:)(?:[^.]|\.\d)*\.(?:\s+|$)", "", note, count=1)
 
 
 # ---------------------------------------------------------------- what can be made

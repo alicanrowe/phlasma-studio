@@ -96,7 +96,7 @@ export class Home {
     if (!p.verb || p.refused) { this.err.textContent = ''; this.ta.focus(); return; }
     const gap = (p.missing || []).find((m) => drafts[m.key] == null);
     if (gap) { this.err.textContent = gap.question; this.sentence.focus(gap.key); return; }
-    const job = { ...p.job }, why = {}, units = { ...this.sentence.units };
+    const job = { ...p.job }, why = {}, units = { ...p.units, ...this.sentence.units };
     if (!p.inputs) for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
     Object.assign(job, drafts);
     const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
