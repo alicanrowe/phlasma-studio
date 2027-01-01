@@ -18,7 +18,7 @@ def _r(v):
     return None if v is None else float(f"{v:.5g}")
 
 
-PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Bowing", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "key-length": "Key length",
+PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Bowing", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
@@ -107,14 +107,10 @@ def _same(a, b, tol=0.02):
 # ---------------------------------------------------------------- clamp
 def _hand_force(job, screw=None):
     from ..cad import clamp as C
-    from ..cad.lifecycle import safety_factor
-    from ..cad.materials import MATERIALS
     F, T = float(job["force_n"]), float(job["hand_torque_nm"])
     rows, need = [], []
-    for name, d, _, At in C.ISO_COARSE:
-        half = F / 2.0 / At
-        tired = safety_factor("goodman", half, half, 129.0, MATERIALS["8.8_steel"]["sut"]) < 1.5          # the two tests of clamp.pick_screw
-        top = C.SP_88 * At / 1.5
+    for name, d, pitch, At in C.ISO_COARSE:
+        tired, top = not C.lasts(F, At), C.hand_limit_n(d, pitch)          # two of the tests of clamp.pick_screw; whether it bows depends on the opening too
         if (screw and name != screw["name"]) or (not screw and tired):
             continue
         rows.append((name, d, top))
@@ -139,14 +135,20 @@ def clamp(job, out, s):
     if not s:
         return [_hand_force(job)]
     a, t, d = float(s["rounded"]["a"]), float(s["rounded"]["t"]), float(s["screw"]["d"])
+    from ..cad.clamp import K_CORNER
     from ..cad.materials import MATERIALS
     F, T, sy, need = float(job["force_n"]), float(job["throat_mm"]), MATERIALS[job.get("frame_material", "6061_T6")]["sy"], float(job.get("n_frame", 2.0))
 
     def n(w):
-        return sy / (F / (w * t) + 6 * F * (T + w / 2) / (t * w * w))
-    _same(n(a), _read(os.path.join(out, "verify", "work", "section.json"))[0]["safety_factor"])
+        return sy / (F / (w * t) + K_CORNER * 6 * F * (T + w / 2) / (t * w * w))
+    rows = {r["name"]: r["value"] for r in _read(os.path.join(out, "verify", "work", "formulas.json"), [])}
+    if "inside corners hold the load" not in rows:          # a run from before the corners were checked
+        return [_hand_force(job, s["screw"])]
+    hard = float(s["screw"]["f_hand_n"]) > F * need          # over-tightening asks for 1x at the hand's force: then that is the closer of the two
+    F, need = (float(s["screw"]["f_hand_n"]), 1.0) if hard else (F, need)
+    _same(n(a), rows["inside corners hold a hard twist" if hard else "inside corners hold the load"])
     xs = _xs(min(1.5 * d, 0.8 * a), max(30.0, 1.25 * a))
-    return [chart("spine", f"How strong the back of the frame is, {t:g} mm plate", ("Frame width", "mm", xs), [("Times the load it could take", [n(w) for w in xs])], ("Times the load it could take", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}×")),
+    return [chart("spine", f"How strong the inside corners are{', over-tightened' if hard else ''}, {t:g} mm plate", ("Frame width", "mm", xs), [("Times the load it could take", [n(w) for w in xs])], ("Times the load it could take", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}×")),
             _hand_force(job, s["screw"])]
 
 
@@ -290,7 +292,12 @@ def spur_gear(job, out, s):
     a = G.VELOCITY_A[job.get("profile", "milled")]
     for z, v in zip((s["pinion_teeth"], s["gear_teeth"]), s["bending_stress_mpa"]):
         _same(G.bending_stress(2000 * T / s["pitch_diameters_mm"][0], s["face_width_mm"], s["module_mm"], G.lewis_y(z), s["pitch_line_speed_ms"], a), v)
-    return [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}× margin")]
+    sc, sf = s.get("surface_strength_mpa"), s.get("contact_stress_mpa")
+    faces = []
+    if sc and sf and s.get("contact_load_factor"):          # Hertz stress goes with the square root of the load
+        xs, most = _xs(0, 1.6 * T), sc / math.sqrt(s["contact_load_factor"])
+        faces = [chart("faces", "How hard the tooth faces press on each other", ("Pinion torque", "N m", xs), [("Tooth faces", [sf * math.sqrt(x / T) for x in xs])], ("Stress", "MPa"), ("Most before they wear into pits, with its margin", most, "below"), (T, sf, f"At {T:g} N m: {sf:.0f} MPa"))]
+    return faces + [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}× margin")]
 
 
 def shaft_key(job, out, s):

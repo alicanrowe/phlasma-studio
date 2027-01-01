@@ -3,18 +3,19 @@
 requirements: {"name", "opening_mm": widest workpiece, "throat_mm": depth from the spine to the screw axis, "force_n": clamp force wanted,
                "hand_torque_nm": what a hand can put on the screw, "frame_material": "6061_T6", "a_mm": [lo, hi], "t_mm": [lo, hi]}
 Steps, each one a named method with its source:
-  1. screw: the smallest ISO coarse thread (M6 to M12) whose proof load (class 8.8, ISO 898-1) is still 1.5x the force the hand torque can make, T = K F d with K = 0.2
-     (Shigley 10th ed. eq. 8-27, Table 8-15) and whose torque can make the force wanted.
+  1. screw: the smallest ISO coarse thread (M6 to M12, class 8.8) whose torque can make the force wanted, T = K F d with K = 0.2 (Shigley 10th ed. eq. 8-27, Table 8-15), and which at the
+     most a hand can do holds pull and twist together with 1.5 on yield (von Mises at the thread's root, as Shigley works the C-clamp of problem 8-7) and does not bow with 2.0
+     (Euler or Johnson column at the root diameter, the same problem, part d).
   2. the frame is a feature tree (features.py): a fully constrained 8-point C outline of arm width `a`, extruded to plate thickness `t`, every corner of the outline rounded to
      r = 0.4 a, and a hole for the screw cut in the top arm. The gap between the jaws is the opening asked for plus the height of the pad, so the whole opening can be used.
      Dimensions are expressions of the requirements, so the history rebuilds for any (a, t).
-  3. free search (optimize.py, differential evolution, seeded) over (a, t) for the least mass with every row of the manifest passing: spine bending (sigma = F/A + M c/I, n >= 2 on yield),
-     the inside corners as curved beams (Winkler, Shigley Table 3-4), arm bending, thread stripping in the frame, screw proof, wall beside the hole, and a waterjet web rule.
-     a and t are then rounded UP to 0.5 mm.
-  4. verify (verify.py) on the rounded design: clash over the screw travel, the same rows, one sealed record with explain.md.
+  3. search (optimize.py, grid) over (a, t) for the least mass with every row of the manifest passing: spine bending (sigma = F/A + M c/I, n >= 2 on yield), the inside corners as curved
+     beams (Winkler, Shigley Table 3-4), arm bending, thread stripping in the frame, wall beside the hole, and a waterjet web rule. t is a plate thickness that is sold, a goes in steps
+     of 0.5 mm. The frame's strength rows are given 1.1 times what they need wherever the search is free to (ROOM, a choice made here); what passes stays as it was.
+  4. verify (verify.py) on that design: clash over the screw travel, the same rows, one sealed record with explain.md.
   5. STEP files and drawings of every part that is made (frame, screw, pad, handle hub and bar), the flat cut file (DXF) with its corner arcs, a shopping list and what is left to do.
 Simulation only: nothing is built. The thread is modelled as a plain rod at its nominal diameter; the frame is checked statically at the rated force (no fatigue). The hole's thread
-strength assumes full engagement over the arm thickness. The pad, the handle's hub and its pin are drawn and written out but not checked, nor is the screw as a slender column."""
+strength assumes full engagement over the arm thickness. The screw's repeated-use row counts its pull, not its twist. The pad, the handle's hub and its pin are drawn and written out but not checked."""
 import copy
 import json
 import math
@@ -27,22 +28,73 @@ from . import deliver as DL, generator_contract as GC
 ISO_COARSE = [("M6", 6.0, 1.0, 20.1), ("M8", 8.0, 1.25, 36.6), ("M10", 10.0, 1.5, 58.0), ("M12", 12.0, 1.75, 84.3)]
 K_TORQUE = 0.2            # Shigley 10th ed. Table 8-15, "non-plated, black finish": K = 0.30; "zinc-plated" 0.20; "lubricated" 0.18; 0.2 is the commonly used mean value (eq. 8-27)
 SP_88 = 600.0             # MPa proof strength, ISO 898-1 class 8.8
+TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
+# plate thicknesses sold in millimetres, mm. 2 to 6, 8, 10, 15, 20, 25, 30: McMaster-Carr, metric 6061 sheets and bars; 12, 16, 40: 1st Choice Metals, 6082-T6 plate (both read 1 Jan 2027)
+PLATE = [2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 16.0, 20.0, 25.0, 30.0, 40.0]
+ROOM = 1.1                # what a size that is free to change is given over what it needs: a choice made here, not a limit. A design that only just passes still passes
+N_TWIST, N_BOW = 1.5, 2.0  # factors chosen here. 1.5 on yield is what the pull alone was held to; 2.0 is a little over AISC 360 ch. E for a slender column, 1.67 / 0.877 = 1.90 on the Euler load
 
 
-def pick_screw(force_n, torque_nm, proof_factor=1.5, fatigue_force_n=None, fatigue_factor=1.5):
-    """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, and (b) whose proof load is >= proof_factor x the force the hand could make."""
-    T = torque_nm * 1000.0
-    for name, d, pitch, At in ISO_COARSE:
-        f_hand = T / (K_TORQUE * d)
-        if f_hand >= force_n and SP_88 * At >= proof_factor * f_hand:
-            if fatigue_force_n:          # the fatigue stage would fail a screw the proof test accepts (3000 N on M6 gave Goodman 1.49): skip it here instead
-                from .lifecycle import safety_factor
-                from .materials import MATERIALS
-                half = fatigue_force_n / 2.0 / At
-                if safety_factor("goodman", half, half, 129.0, MATERIALS["8.8_steel"]["sut"]) < fatigue_factor:
-                    continue
+def root_d(d, pitch):
+    """minor diameter of the external thread, d3 = d - 1.2269 P (ISO 68-1)"""
+    return d - 1.2269 * pitch
+
+
+def screw_mises(force_n, torque_nmm, dr):
+    """pull and twist together at the root of the thread: sigma = 4 F / (pi dr^2), tau = 16 T / (pi dr^3), von Mises sqrt(sigma^2 + 3 tau^2). The body stresses are those of Shigley's C-clamp (11th ed.,
+    problem 8-7 c: 5.77 and 6.10 kpsi). The whole torque is taken with the whole pull, though no one section of the screw carries both in full: conservative."""
+    return math.sqrt((4 * force_n / (math.pi * dr ** 2)) ** 2 + 3 * (16 * torque_nmm / (math.pi * dr ** 3)) ** 2)
+
+
+def column_load(dr, length, sy, E, C=1.0):
+    """(critical load, "Euler" or "Johnson") of a round column of diameter dr: k = dr / 4, tangent point (l/k)1 = sqrt(2 pi^2 C E / Sy) (Shigley eqs. 4-45 and 4-48, used for a C-clamp's screw at its
+    root diameter in problem 8-7 d, 11th ed.: 9995 lbf). C = 1 holds neither end against turning; Shigley takes 1.2 for a screw in its thread and a swivel pad."""
+    A, lk = math.pi * dr * dr / 4, 4 * length / dr
+    if lk > math.sqrt(2 * math.pi ** 2 * C * E / sy):
+        return C * math.pi ** 2 * E * A / lk ** 2, "Euler"
+    return A * (sy - (sy * lk / (2 * math.pi)) ** 2 / (C * E)), "Johnson"
+
+
+def free_length(opening_mm, d, torque_nm=0.0):
+    """the longest the screw ever stands between the top arm and the floor of its pad: wound right down with nothing between the jaws"""
+    return opening_mm + trim(d, torque_nm)["bore"] + LIFT
+
+
+def hand_limit_n(d, pitch, factor=N_TWIST):
+    """the most force the screw may be wound to: pull and twist (T = K F d) together reach yield over `factor`"""
+    from .materials import MATERIALS
+    return MATERIALS["8.8_steel"]["sy"] / factor / screw_mises(1.0, K_TORQUE * d, root_d(d, pitch))
+
+
+def lasts(force_n, At, factor=1.5):
+    """whether the screw takes 0 to `force_n` again and again: Goodman on 129 MPa (see the manifest's fatigue row)"""
+    from .lifecycle import safety_factor
+    from .materials import MATERIALS
+    half = force_n / 2.0 / At
+    return safety_factor("goodman", half, half, 129.0, MATERIALS["8.8_steel"]["sut"]) >= factor
+
+
+def pick_screw(force_n, torque_nm, proof_factor=N_TWIST, fatigue_force_n=None, fatigue_factor=1.5, opening_mm=None):
+    """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, (b) holds the pull and the twist of that whole torque with `proof_factor` on yield, (c) lasts at `fatigue_force_n`
+    when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with ROOM to spare is preferred to a smaller one that only just passes."""
+    from .materials import MATERIALS
+    T, m = torque_nm * 1000.0, MATERIALS["8.8_steel"]
+    for room in (ROOM, 1.0):
+        for name, d, pitch, At in ISO_COARSE:
+            f_hand = T / (K_TORQUE * d)
+            if f_hand < force_n or f_hand > hand_limit_n(d, pitch, proof_factor * room):
+                continue
+            if fatigue_force_n and not lasts(fatigue_force_n, At, fatigue_factor * room):          # the fatigue stage would fail a screw the overload test accepts: skip it here instead
+                continue
+            if opening_mm and column_load(root_d(d, pitch), free_length(opening_mm, d, torque_nm), m["sy"], m["E"] * 1000.0)[0] < N_BOW * room * f_hand:
+                continue
             return {"name": name, "d": d, "pitch": pitch, "At": At, "f_hand_n": f_hand, "proof_n": SP_88 * At}
-    raise BadJob(f"clamp: no M6-M12 screw makes {force_n} N from {torque_nm} N m and survives the hand overload at {proof_factor}x proof")
+    raise BadJob(f"clamp: no M6-M12 screw makes {force_n} N from {torque_nm} N m and survives the hand overload at {proof_factor}x yield" + (f" without bowing over {opening_mm:g} mm" if opening_mm else ""))
+
+
+def screw_for(req):
+    """the screw a clamp's requirements lead to"""
+    return pick_screw(float(req["force_n"]), float(req["hand_torque_nm"]), fatigue_force_n=float(req["force_n"]), opening_mm=float(req["opening_mm"]))
 
 
 def curved_beam(ri, h):
@@ -59,7 +111,7 @@ LIFT = 0.5                                    # mm between the pad and the top a
 BALL = {6: (4, 16), 8: (5, 20), 10: (6, 25), 12: (8, 32), 16: (10, 40)}      # bar -> thread and diameter of the DIN 319 ball knob on its ends (form C, as listed by Ganter and Halder)
 
 
-def bar_for(torque_nm, screw_d, factor=1.5):
+def bar_for(torque_nm, screw_d, factor=1.5 * ROOM):
     """the handle's bar: the thinnest stock size, no thinner than the screw, that keeps `factor` on yield when the whole hand torque bends it at the hub"""
     from .materials import MATERIALS
     need = (32 * factor * torque_nm * 1000.0 / (math.pi * MATERIALS["1018_cold_drawn"]["sy"])) ** (1 / 3)
@@ -78,7 +130,8 @@ def trim(d, torque_nm=0.0):
 
 
 def fittings(d, torque_nm=0.0):
-    """{"pad", "hub", "bar"}: solids in their own frames. The pad's work face is z = 0 and its bore opens upwards; the hub sits with z = 0 at the lower face, its bar along X."""
+    """{"pad", "hub", "bar"}: solids in their own frames. The pad's work face is z = 0 and its bore opens upwards; the hub sits with z = 0 at the lower face, its bar along X.
+    Tapped holes are at their tap drill's size; the hub's runs through to the bar's hole, so the tap has somewhere to go."""
     from build123d import Axis, Cylinder, Pos, chamfer
     k = trim(d, torque_nm)
 
@@ -92,8 +145,8 @@ def fittings(d, torque_nm=0.0):
     grub = k["floor"] + k["lip"] + k["neck"] / 2
     foot = 0.45 * hp
     pad = rod(R, foot, c=0.05 * d) + rod(0.8 * d + 1, hp - foot, foot, 0.06 * d, bottom=False)
-    pad = pad - Pos(0, 0, k["floor"] + k["bore"]) * Cylinder(d / 2 + 0.15, 2 * k["bore"]) - Pos(R / 2, 0, grub) * Cylinder((k["gs"] - 0.5) / 2, R).rotate(Axis.Y, 90)
-    hub = rod(k["hub_d"] / 2, k["hub_h"], c=0.12 * d) - Cylinder(d / 2, 2 * k["hub_in"]) - Pos(0, 0, k["bar_z"]) * Cylinder(k["bar"] / 2 + 0.1, 2 * k["hub_d"]).rotate(Axis.Y, 90)
+    pad = pad - Pos(0, 0, k["floor"] + k["bore"]) * Cylinder(d / 2 + 0.15, 2 * k["bore"]) - Pos(R / 2, 0, grub) * Cylinder(TAP_DRILL[int(k["gs"])] / 2, R).rotate(Axis.Y, 90)
+    hub = rod(k["hub_d"] / 2, k["hub_h"], c=0.12 * d) - Cylinder(TAP_DRILL[int(d)] / 2, 2 * k["bar_z"]) - Pos(0, 0, k["bar_z"]) * Cylinder(k["bar"] / 2 + 0.1, 2 * k["hub_d"]).rotate(Axis.Y, 90)
     grip = 0.45 * k["ball"]                                                 # how far each end goes into its ball
     bar = Cylinder(k["bar"] / 2, k["bar_l"]) + Cylinder(k["end"] / 2, k["bar_l"] + 2 * grip)
     return {"pad": pad, "hub": hub, "bar": bar.rotate(Axis.Y, 90)}
@@ -133,10 +186,13 @@ def _handle_rows(req, d=None):
     return rows
 
 
+ROOMY = r"^section |inside corners|top arm|thread stripping"          # the rows the frame's own sizes move and that are strengths, not fits
+
+
 def build_jobs(req, screw):
     """-> (design json, verify manifest, study json) for the requirements and the chosen screw"""
-    from . import fits as FI
-    th = FI.thread(screw["d"], screw["pitch"], "g")       # the hole is drawn at the tap drill size D1, the screw at its major diameter: the overlap is the thread engagement, not a plug number
+    th = {"D1": TAP_DRILL[int(screw["d"])]}       # the hole is drawn at the tap drill's size, the screw at its major diameter: the overlap is the thread engagement, not a plug number
+    from .materials import MATERIALS
     ff, s1, L = _frame_features()
     mat = req.get("frame_material", "6061_T6")
     k = trim(screw["d"], float(req["hand_torque_nm"]))
@@ -149,16 +205,18 @@ def build_jobs(req, screw):
     sc = {"params": {}, "features": [*round_bar("tip", 0.0, "$rd", "$lip"), *round_bar("groove", "$lip", "$rg", "$wg"), *round_bar("rod", "$z_rod", "$rd", "$l_rod")]}
     a_lo, a_hi = req.get("a_mm", [1.5 * screw["d"], 45.0])
     t_lo, t_hi = req.get("t_mm", [2.0 * screw["d"], 40.0])
+    d3, steel = root_d(screw["d"], screw["pitch"]), MATERIALS["8.8_steel"]
+    lf = free_length(float(req["opening_mm"]), screw["d"], float(req["hand_torque_nm"]))
+    bow = column_load(d3, lf, steel["sy"], steel["E"] * 1000.0)[1]
     design = {
         "name": req.get("name", "c_clamp"),
         "params": {"a": 0.5 * (a_lo + a_hi), "t": 0.5 * (t_lo + t_hi), "O": float(req["opening_mm"]), "T": float(req["throat_mm"]), "d": screw["d"],
-                   "F": float(req["force_n"]), "Th": float(req["hand_torque_nm"]) * 1000.0, "At": screw["At"], "Sp": SP_88,
+                   "F": float(req["force_n"]), "Th": float(req["hand_torque_nm"]) * 1000.0, "At": screw["At"], "Sp": SP_88, "Sy_screw": steel["sy"], "E_screw": steel["E"] * 1000.0, "d3": d3, "Lf": "O + bore + lift",
                    "Sy_frame": None, "XS": "a + T", "W": "2*a + T", "hp": k["pad_h"], "lift": LIFT, "G": "O + hp + lift", "Y": "a + G", "H": "G + 2*a", "r": f"{ROUND} * a", "tz": "t / 2", "rd": "d / 2", "D1": th["D1"], "rh": "D1 / 2",
                    "ring": "pi / 4 * (d ** 2 - D1 ** 2)", "lip": k["lip"], "wg": k["neck"], "rg": k["neck_d"] / 2, "floor": k["floor"], "bore": k["bore"], "L": "O + a + bore + lift + 25", "z_rod": "lip + wg", "l_rod": "L - lip - wg"},
         "parts": {"frame": {"features": ff, "material": mat}, "screw": {"features": sc, "material": "8.8_steel"}},
         "joints": [{"name": "screw_travel", "kind": "prismatic", "parent": "frame", "child": "screw", "origin": ["a + T", "a + O + floor", "t / 2", -90, 0, 0], "axis": [0, 0, 1],
                     "limits": [-(float(req["opening_mm"]) - 1.0), 0.0]}]}
-    from .materials import MATERIALS
     design["params"]["Sy_frame"] = MATERIALS[mat]["sy"]
     n_frame = float(req.get("n_frame", 2.0))
     req_open = float(req["opening_mm"])
@@ -167,7 +225,7 @@ def build_jobs(req, screw):
         "stages": {
             "clash": {"n": 9,
                   "fits": [{"shaft": "screw", "bore": "frame", "axis": 1, "nearest": True, "lo": -(screw["d"] - th["D1"]) / 2 - 0.03, "hi": -(screw["d"] - th["D1"]) / 2 + 0.03,
-                            "why": f"tapped hole drawn at the ISO 68-1 tap drill size D1 = {th['D1']:.3f} mm, screw at its {screw['d']} mm major diameter: the radial overlap is the thread depth 0.541 P = {(screw['d'] - th['D1']) / 2:.3f} mm"}],
+                            "why": f"tapped hole drawn at the ISO 2306 tap drill size {th['D1']:g} mm, screw at its {screw['d']} mm major diameter: the radial overlap is the depth of the thread, {(screw['d'] - th['D1']) / 2:.3f} mm"}],
                   "function": [
                       {"name": "workpiece of the full opening fits under the retracted screw", "kind": "ray_gap", "at": {"screw_travel": 0.0}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [req_open + k["floor"] - 0.05, req_open + k["floor"] + 0.05]},
                       {"name": "screw closes to within 1 mm of the lower jaw", "kind": "ray_gap", "at": {"screw_travel": -(req_open - 1.0)}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [k["floor"] + 0.95, k["floor"] + 1.05]}],
@@ -187,7 +245,10 @@ def build_jobs(req, screw):
                  "source": "cantilever from the spine, one arm of width a and thickness t bent in the plane of the C: sigma = M c / I = 6 F (T - 1) / (t a^2) at 1 mm from the spine (the hole's own width left out: it sits at the load, where the moment is zero)"},
                 {"name": "top arm at the force the full hand torque makes", "expr": "Sy_frame * t * a ** 2 / (6 * (Th / (0.2 * d)) * (T - 1))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same cantilever at F = T / (0.2 d): the frame must not bend for good"},
                 {"name": "hand torque makes the force wanted", "expr": "Th / (0.2 * d)", "limit": "F", "op": ">=", "as": "Fh", "unit": "N", "source": "Shigley 10th ed. eq. 8-27, T = K F d, K = 0.2"},
-                {"name": "screw proof load over the hand-torque force", "expr": "Sp * At / Fh", "limit": 1.5, "op": ">=", "unit": "x", "source": "ISO 898-1 class 8.8 proof strength 600 MPa times the tensile stress area (Shigley Table 8-1)"},
+                {"name": "screw holds the pull and the twist of the full hand torque", "expr": "Sy_screw / sqrt((4 * Fh / (pi * d3 ** 2)) ** 2 + 3 * (16 * Th / (pi * d3 ** 3)) ** 2)", "limit": N_TWIST, "op": ">=", "unit": "x",
+                 "source": f"von Mises at the thread's root d3 = d - 1.2269 P = {d3:.3f} mm: pull 4 F / (pi d3^2) and twist 16 T / (pi d3^3) as in Shigley 11th ed. problem 8-7 (a C-clamp), class 8.8 yield {steel['sy']:g} MPa (ISO 898-1); all of the torque with all of the force, which no one place in the screw carries; factor {N_TWIST:g} chosen"},
+                {"name": "screw does not bow at the hand-torque force", "expr": "pi ** 3 * E_screw * d3 ** 4 / (64 * Lf ** 2) / Fh" if bow == "Euler" else "pi * d3 ** 2 / 4 * (Sy_screw - (2 * Sy_screw * Lf / (pi * d3)) ** 2 / E_screw) / Fh", "limit": N_BOW, "op": ">=", "unit": "x",
+                 "source": f"{bow} column, length {lf:g} mm from the top arm to the floor of the pad with the jaws closed, root diameter {d3:.3f} mm, both ends free to turn (C = 1; Shigley takes 1.2 for a C-clamp's screw, 11th ed. problem 8-7, Table 4-2), pad held from sliding by its grip; factor {N_BOW:g} chosen, AISC 360 ch. E comes to 1.67 / 0.877 = 1.90"},
                 {"name": "thread stripping in the frame at the hand-torque force", "expr": "0.577 * Sy_frame * 0.5 * pi * d * a / Fh", "limit": 1.5, "op": ">=", "unit": "x",
                  "source": "shear area about 0.5 pi d L_e over the arm thickness; shear yield 0.577 Sy (distortion energy; Shigley ch. 5)"},
                 {"name": "wall beside the screw hole", "expr": "(t - d) / 2", "limit": "0.5 * d", "op": ">=", "unit": "mm", "source": "stated design rule of thumb (boss wall at least half the screw diameter), not a standard"},
@@ -196,8 +257,9 @@ def build_jobs(req, screw):
                 {"name": "screw reaches the full opening", "expr": "L - a - bore - lift", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: rod length less the arm it passes through and the end inside the pad"},
                 {"name": "full opening with the pad on", "expr": "G - hp - lift", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: the gap between the jaws less the pad's height and the 0.5 mm it stands off the top arm"}]},
         "requirements": []}
-    study = {"manifest": man["name"] + ".verify.json", "free": {"a": [a_lo, a_hi], "t": [t_lo, t_hi]}, "margin_floor": 1.0, "seed": int(req.get("seed", 0)),
-             "max_evaluations": int(req.get("max_evaluations", 120)), "clash_n": 5, "popsize": 6, "polish_rounds": 3, "name": design["name"]}
+    ts = [t for t in PLATE if t_lo - 1e-9 <= t <= t_hi + 1e-9]          # a range with no stock size in it (one held thickness, say) is taken as it is
+    half = [0.5 * i for i in range(math.ceil(2 * a_lo - 1e-9), math.floor(2 * a_hi + 1e-9) + 1)]
+    study = {"manifest": man["name"] + ".verify.json", "free": {"a": [a_lo, a_hi], "t": [t_lo, t_hi]}, "grid": {"a": half if a_hi > a_lo and half else [a_hi], "t": ts or [t_hi]}, "room": {"factor": ROOM, "rows": ROOMY}, "mass_of": ["frame"], "clash_n": 5, "name": design["name"]}
     return design, man, study, s1, L
 
 
@@ -237,7 +299,7 @@ def clamp(job, out, log, **opts):
         if k not in req:
             raise BadJob(f"clamp: requirements need {k!r}")
     GC.check_requirements("clamp", req, positive=("opening_mm", "throat_mm", "force_n", "hand_torque_nm", "hand_force_n", "max_handle_mm", "tighten_cycles"), factors=("n_frame",))
-    screw = pick_screw(float(req["force_n"]), float(req["hand_torque_nm"]), fatigue_force_n=float(req["force_n"]))
+    screw = screw_for(req)
     log("screw", **screw)
     design, man, study, s1, L = build_jobs(req, screw)
     dp, mp = (os.path.join(out, man["design"]), os.path.join(out, study["manifest"]))
@@ -249,8 +311,8 @@ def clamp(job, out, log, **opts):
         low = [r["name"] for r in json.load(open(sr["outputs"]["json"]))["rows"] if r["margin"] < r["required"] or not r["ok"]]
         raise BadJob(f"clamp: no frame with arm a {study['free']['a']} mm and thickness t {study['free']['t']} mm passes; at the nearest point these fail: {'; '.join(low[:4]) or 'see search/optimize_free.md'}. "
                      "Widen a_mm or t_mm, or lower the force or the throat")
-    a, t = _round_up(opt["a"]), _round_up(opt["t"])
-    man["params"] = {"a": a, "t": t}          # the rounded values go in the manifest, so the record is of the part that would be cut
+    a, t = float(opt["a"]), float(opt["t"])
+    man["params"] = {"a": a, "t": t}          # the chosen values go in the manifest, so the record is of the part that would be cut
     json.dump(man, open(mp, "w"), indent=1)
     ver = VF.verify({**man, "_dir": out}, os.path.join(out, "verify"), log)
     mech, built = DS.build_design(design, man["params"])
@@ -258,7 +320,7 @@ def clamp(job, out, log, **opts):
     files, sheets = {}, {}
     d, r, G, O = screw["d"], names["r"], names["G"], names["O"]
     k = trim(d, float(req["hand_torque_nm"]))
-    d1 = names["D1"]          # the frame's hole is drawn at the tap drill size, not the screw's major diameter: asking for d left the position callout off the sheet
+    d1 = names["D1"]          # the frame's hole is drawn at the tap drill's size, not the screw's major diameter: asking for d left the position callout off the sheet
     G_frame = {"datums": {"A": "-z", "B": "-x"},
                "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
                "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]}
@@ -266,16 +328,16 @@ def clamp(job, out, log, **opts):
     fit, mat, pitch = fittings(d, float(req["hand_torque_nm"])), design["parts"]["frame"]["material"], screw["pitch"]
     T, W, H, Ls = names["T"], names["W"], names["H"], names["L"]
     S = DL.size
-    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Tap the hole M{d:g} x {pitch:g} through. All corners R{r:g}.", {"thickness": t, "tapped": f"M{d:g}"},
+    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. All corners R{r:g}.", {"thickness": t, "tapped": f"M{d:g}"},
              [S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),
             ("screw", built["screw"]["solid"], "Clamp screw", "8.8_steel", G_screw, f"Thread M{d:g} x {pitch:g}, 6g, full length but the groove.", {},
              [S("Length", Ls, (0, 0, 0), (0, 0, Ls), "left"), S("Thread", d, (-d / 2, 0, Ls), (d / 2, 0, Ls), "diameter"), S("Groove from the tip", k["lip"], (0, 0, 0), (0, 0, k["lip"]), "right"), S("Groove width", k["neck"], (0, 0, k["lip"]), (0, 0, k["lip"] + k["neck"]), "right"),
               S("Groove", k["neck_d"], (-k["neck_d"] / 2, 0, k["lip"]), (k["neck_d"] / 2, 0, k["lip"]), "diameter")]),
-            ("pad", fit["pad"], "Swivel pad", "1018_cold_drawn", None, f"Tap the side hole M{k['gs']:g}. Break sharp edges.", {"tapped": f"M{k['gs']:g}"},
+            ("pad", fit["pad"], "Swivel pad", "1018_cold_drawn", None, f"Drill the side hole {TAP_DRILL[int(k['gs'])]:g} and tap it M{k['gs']:g}. Break sharp edges.", {"tapped": f"M{k['gs']:g}"},
              [S("Outside", k["pad_d"], (-k["pad_d"] / 2, 0, 0), (k["pad_d"] / 2, 0, 0), "diameter"), S("Height", k["pad_h"], (0, 0, 0), (0, 0, k["pad_h"]), "left"), S("Bore", d + 0.3, (-d / 2 - 0.15, 0, k["pad_h"]), (d / 2 + 0.15, 0, k["pad_h"]), "diameter"),
               S("Bore depth", k["bore"], (0, 0, k["floor"]), (0, 0, k["pad_h"]), "right")]),
-            ("handle_hub", fit["hub"], "Handle hub", "1018_cold_drawn", None, f"Tap the end hole M{d:g} x {pitch:g}, {k['hub_in']:g} deep. Break sharp edges.", {"tapped": f"M{d:g}"},
+            ("handle_hub", fit["hub"], "Handle hub", "1018_cold_drawn", None, f"Drill the end hole {TAP_DRILL[int(d)]:g} through to the bar hole and tap it M{d:g} x {pitch:g}, {k['hub_in']:g} deep. Break sharp edges.", {"tapped": f"M{d:g}"},
              [S("Outside", k["hub_d"], (-k["hub_d"] / 2, 0, 0), (k["hub_d"] / 2, 0, 0), "diameter"), S("Length", k["hub_h"], (0, 0, 0), (0, 0, k["hub_h"]), "left"), S("To the bar hole", k["bar_z"], (0, 0, 0), (0, 0, k["bar_z"]), "right"), S("Bar hole", k["bar"] + 0.2, (0, -k["bar"] / 2 - 0.1, k["bar_z"]), (0, k["bar"] / 2 + 0.1, k["bar_z"]), "diameter")]),
             ("handle_bar", fit["bar"], "Handle bar", "1018_cold_drawn", None, f"Thread both ends M{k['end']:g} for the ball knobs.", {},
              [S("Between the balls", k["bar_l"], (-k["bar_l"] / 2, 0, 0), (k["bar_l"] / 2, 0, 0), "top"), S("Bar", k["bar"], (0, -k["bar"] / 2, 0), (0, k["bar"] / 2, 0), "diameter")])]
@@ -291,12 +353,12 @@ def clamp(job, out, log, **opts):
         DL.item(f"Set screw M{k['gs']:g}", 1, f"M{k['gs']:g} x {max(3, round(k['pad_d'] / 2 - d / 2)):g}, dog or flat point", "Sits in the pad and runs in the screw's groove."),
         DL.item("Ball knob", 2, f"DIN 319, {k['ball']:g} mm, M{k['end']:g} thread", "One on each end of the handle bar."),
         DL.item("Spring pin", 1, f"{max(1.5, round(d / 3 * 2) / 2):g} mm, {k['hub_d']:g} mm long", "Locks the hub to the screw.")],
-        [f"Cut the frame from {t:g} mm plate with the cutting outline, then drill {d1:.1f} mm through the top arm and tap it M{d:g} x {pitch:g}.",
+        [f"Cut the frame from {t:g} mm plate with the cutting outline, then drill {d1:g} mm through the top arm and tap it M{d:g} x {pitch:g}.",
          "Break the frame's sharp edges by 0.5 mm.", "Turn the groove near the screw's tip.", "Fit the pad: tighten its set screw into the groove, then back it off a little so the pad turns.",
-         "Screw the hub on, drill through both and drive the spring pin in. The pin, the hub and the pad are not checked.", f"Work with a sharp corner stops short of the spine: the inside corners are rounded to {r:g} mm."]))
+         "Screw the hub on, drill through both and drive the spring pin in. The pin, the hub and the pad are not checked.", *([] if t in PLATE else [f"{t:g} mm is not a thickness plate is usually sold in: have thicker plate milled down to it, or let the size go."]), f"Work with a sharp corner stops short of the spine: the inside corners are rounded to {r:g} mm."]))
     rows = ver["metrics"] if isinstance(ver.get("metrics"), dict) else {}
     ok = bool(ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"] and skr["checks"]["sketch"]["pass"])
-    summary = {"requirements": req, "screw": screw, "search": sr["metrics"], "rounded": {"a": a, "t": t}, "corner_radius_mm": r, "jaw_gap_mm": G, "pad_height_mm": k["pad_h"], "trim": k, "frame_mass_kg": round(built["frame"]["solid"].volume * 1e-9 * MATERIALS[mat]["rho"], 4),
+    summary = {"requirements": req, "screw": screw, "search": sr["metrics"], "rounded": {"a": a, "t": t}, "stock_plate": t in PLATE, "room": sr["metrics"]["room"], "corner_radius_mm": r, "jaw_gap_mm": G, "pad_height_mm": k["pad_h"], "trim": k, "frame_mass_kg": round(built["frame"]["solid"].volume * 1e-9 * MATERIALS[mat]["rho"], 4),
                "verified": ok, "drawings": {k: ({"holes": len(v.get("holes", []))} if "error" not in v else v) for k, v in sheets.items()}, "files": files, "verify_outputs": ver["outputs"]}
     json.dump(summary, open(os.path.join(out, "clamp.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "clamp.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},

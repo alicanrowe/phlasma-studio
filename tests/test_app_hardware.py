@@ -75,7 +75,7 @@ def whole(verb):
         from phlasma.cad import clamp as C
         job = JOB[verb]
         screw = C.pick_screw(2000, 5)
-        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 30.5, "t": 13}, None, verb, job, {"screw": screw})
+        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 30.5, "t": 16}, None, verb, job, {"screw": screw})
     if verb == "stage":
         from phlasma.cad import stage as S
         return assembly.from_design(S.build_design(JOB[verb], SUM[verb]["rail_blocks"]), None, None, verb, JOB[verb], SUM[verb])
@@ -140,7 +140,7 @@ def test_the_clamp_pad_slides_while_the_screw_turns_at_its_pitch():
     drop = (home["screw"] @ tip - shut["screw"] @ tip)[1]
     assert n["start"] < 0 and drop == pytest.approx(n["O"] + n["start"]) and (home["pad"] @ tip)[1] == pytest.approx(n["a"] + n["O"] + n["start"]) and (home["pad"] @ tip - shut["pad"] @ tip)[1] == pytest.approx(drop)
     turn = next(j for j in joints if j["id"] == "screw_turn")
-    assert turn["ratio_of"]["ratio"] == pytest.approx(360.0)        # M6: 1 mm a turn, right-handed: in as it turns clockwise seen from the handle
+    assert turn["ratio_of"]["ratio"] == pytest.approx(288.0)        # M8: 1.25 mm a turn, right-handed: in as it turns clockwise seen from the handle
     assert turn["axis"][1] == pytest.approx(1)
 
 
@@ -165,5 +165,5 @@ def test_what_is_only_drawn_says_so(tmp_path):
     assert P["handle_balls"]["shown"] == "context" and not any("shown" in P[k] for k in ("frame", "screw", "pad", "handle_hub", "handle_bar"))          # what is made has a file; only the bought knobs don't
     assert "aren't checked" in assembly.notes("clamp", {}, {})
     assert sum(os.path.getsize(tmp_path / p["glb"]) for p in P.values()) < 3e6
-    assert P["screw"]["thread"]["pitch"] == 1.0 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 9 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
+    assert P["screw"]["thread"]["pitch"] == 1.25 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 16 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
     json.dumps(P)

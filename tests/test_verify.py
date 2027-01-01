@@ -253,15 +253,15 @@ def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
     pytest.importorskip("pyamg")
     pytest.importorskip("scipy")
     from phlasma.cad import clamp as CL, design as DS
-    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4}
     sc = CL.pick_screw(1500, 4)
-    assert sc["name"] == "M6"                                   # F = T/(K d) = 4000/(0.2 * 6) = 3333 N >= 1500 and proof 12060 N >= 1.5 x 3333
+    assert sc["name"] == "M6"                                   # F = T/(K d) = 4000/(0.2 * 6) = 3333 N >= 1500; at the root, 4.773 mm, pull 186 and twist 187 MPa make 374 MPa von Mises, 1.71 under 640
     with pytest.raises(Exception):
         CL.pick_screw(9000, 2)                                  # 2 N m cannot make 9 kN on any of the four threads
     r = CL.clamp(req, str(tmp_path / "o"), lambda *a, **k: None)
     assert r["checks"]["clamp_verified"]["pass"] and r["checks"]["search_feasible"]["pass"] and r["checks"]["cut_sketch_fully_constrained"]["pass"]
     a, t = r["metrics"]["a_mm"], r["metrics"]["t_mm"]
-    assert a % 0.5 == 0 and t % 0.5 == 0
+    assert a % 0.5 == 0 and t in CL.PLATE
     # the verify row for the spine against the hand calculation: sigma = F/A + F (T + a/2) (a/2) / (t a^3 / 12), n = Sy / sigma
     sec = json.load(open(tmp_path / "o" / "verify" / "work" / "section.json"))
     spine = [s for s in sec if "spine" in s["name"]][0]
@@ -273,13 +273,30 @@ def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
         ri, rn = 0.4 * a_, a_ / math.log(1.4 / 0.4)
         M, e = 1500 * (40 + a_ / 2), 0.9 * a_ - rn
         return 276.0 / (1500 / (a_ * t) + M * (rn - ri) / (a_ * t * e * ri))
-    assert corner(a) >= 2.0 > corner(a - 3.0)
+    need = CL.ROOM * max(2.0, 4000 / 1.2 / 1500)          # twice the clamping force, or once the 3333 N of a hard twist (2.22 times 1500): the twist asks for more here, and 1.1 times it is left where it is free
+    assert corner(a) >= need > corner(a - 0.5) and 2.0 > corner(a - 3.0)
     mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 3.0, "t": t})
     from phlasma.cad import optimize as OP
     man = json.load(open(tmp_path / "o" / "c_clamp.verify.json"))
     low = {r["name"]: r for r in OP.evaluate({**man, "_dir": str(tmp_path / "o")}, mech, set())}
     assert low["formula inside corners hold the load"]["margin"] * 2.0 == pytest.approx(corner(a - 3.0), rel=2e-3)
     assert os.path.exists(tmp_path / "o" / "cut" / "profile.dxf") and os.path.exists(tmp_path / "o" / "frame.svg")
+    # every hole that is tapped is cut at its tap drill in the STEP file (M6: 5.0, M3: 2.5, ISO 2306), and the drawing names both the drill and the thread
+    from build123d import GeomType, import_step
+    bores = lambda part: {round(2 * f.radius, 2) for f in import_step(r["outputs"][f"step_{part}"] if f"step_{part}" in r["outputs"] else str(tmp_path / "o" / f"{part}.step")).faces() if f.geom_type == GeomType.CYLINDER}
+    assert 5.0 in bores("handle_hub") and 6.0 not in bores("handle_hub") and 5.0 in bores("frame") and 2.5 in bores("pad")
+    for part in ("frame", "handle_hub"):
+        text = open(tmp_path / "o" / f"{part}.svg").read()
+        assert "tap it M6 x 1" in text and ("hole 5 and" in text or "hole 5 through" in text)
+    # the frame chart plots whichever corner check is nearer its limit: here the hard twist, and for a clamp that is barely over-tightened the plain load
+    from phlasma.app import charts
+    summ = json.load(open(tmp_path / "o" / "clamp.json"))
+    assert charts.clamp(req, str(tmp_path / "o"), summ)[0]["title"].startswith("How strong the inside corners are, over-tightened")
+    soft = json.loads(json.dumps(summ))
+    soft["screw"]["f_hand_n"] = 2900.0          # under 2 x 1500 N
+    from unittest import mock
+    with mock.patch.object(charts, "_same"):          # the made-up force isn't the record's
+        assert "over-tightened" not in charts.clamp(req, str(tmp_path / "o"), soft)[0]["title"]
 
 
 def test_declared_function_and_fit_rows_fail_on_substance_and_clash_is_in_the_search_loop(tmp_path):
@@ -299,7 +316,7 @@ def test_declared_function_and_fit_rows_fail_on_substance_and_clash_is_in_the_se
     assert ok["checks"]["no_requirement_failed"]["pass"]
     c = json.load(open(out / "v1" / "work" / "clash.json"))["checks"]
     assert c["function"]["checks"]["workpiece of the full opening fits under the retracted screw"]["measured_mm"] == pytest.approx(52.5, abs=0.01)          # to the screw's tip, which stands 2.5 mm above the pad's face: 50 mm is left under the pad
-    assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(-0.541, abs=0.02)      # the thread depth 0.541 P of an M6x1, measured on the built solids
+    assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(-0.5, abs=0.02)      # half of 6 less its 5.0 mm tap drill, measured on the built solids
     bad = json.loads(json.dumps(man))
     bad["stages"]["clash"]["function"][0]["expect"] = [59.95, 60.05]
     r = V.verify({**bad, "_dir": str(out)}, str(out / "v2"), lambda *a, **k: None)
@@ -616,12 +633,13 @@ def test_shaft_bearing_generator_matches_hand_calculations(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     subprocess.run([sys.executable, "-m", "phlasma", "--out", str(tmp_path / "o"), "cad", "shaft_bearing", str(tmp_path / "j.json")], cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": root}, check=True, capture_output=True)
     s = json.load(open(tmp_path / "o" / "shaft_bearing.json"))
-    # larger reaction 800 x 0.6 = 480 N; 6000 (C 5050 N) gives (5050/480)^3 x 1e6 / (60 x 1500) = 12.9 kh, 6001 (5600) 17.8 kh, both under 20 kh; 6002 uses the lower SKF rating 5850 (NSK 6150): 20.1 kh, still passes
-    assert s["bearing"] == "6002" and s["reactions_n"] == [480.0, 320.0]
-    assert s["L10h"] == pytest.approx((5850 / 480.0) ** 3 * 1e6 / (60 * 1500), rel=1e-9)
-    # M = F a (1 - a) L = 800 x 0.24 x 120 = 23040 N mm on a 15 mm rod: 32 M / (pi d^3) = 69.5 MPa
-    assert s["bending_stress_mpa"] == pytest.approx(32 * 23040 / (math.pi * 15 ** 3), rel=1e-9)
-    assert s["shear_stress_mpa"] == pytest.approx(16 * 4000 / (math.pi * 15 ** 3), rel=1e-9)
+    # the life asked for is given 1.1 times over where a listed bearing has it, so 22 kh is looked for. Larger reaction 800 x 0.6 = 480 N; 6000 (C 5050 N) gives (5050/480)^3 x 1e6 / (60 x 1500) = 12.9 kh, 6001 (5600) 17.8 kh, both under 20 kh; 6002 uses the lower SKF rating 5850 (NSK 6150): 20.1 kh, passes with nothing to spare, so 6003 is taken
+    from phlasma.cad.shaft_bearing import design_cr
+    assert s["bearing"] == "6003" and s["reactions_n"] == [480.0, 320.0]
+    assert s["L10h"] == pytest.approx((design_cr("6003") / 480.0) ** 3 * 1e6 / (60 * 1500), rel=1e-9) and s["L10h"] >= 22000
+    # M = F a (1 - a) L = 800 x 0.24 x 120 = 23040 N mm on a 17 mm rod: 32 M / (pi d^3) = 47.8 MPa
+    assert s["bending_stress_mpa"] == pytest.approx(32 * 23040 / (math.pi * 17 ** 3), rel=1e-9)
+    assert s["shear_stress_mpa"] == pytest.approx(16 * 4000 / (math.pi * 17 ** 3), rel=1e-9)
     assert s["verified"] is True and (tmp_path / "o" / "shaft.step").exists() and (tmp_path / "o" / "housing.step").exists()
     # a life no listed bearing reaches must fail loudly, not pick the biggest
     job["required_life_h"] = 1e9
@@ -656,7 +674,9 @@ def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_pat
     M = c * c * 3.0 / 4 * (1.33 * math.log(a / c) + 1 - 0.67 * c * c / (4 * a * a))
     assert s["cap_stress_mpa"] == pytest.approx(6 * M / s["cap_thickness_mm"] ** 2, rel=1e-9)
     assert s["cap_stress_mpa"] > 3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2)
-    assert cap_stress(3.0, c, s["bolt_circle_radius_mm"], s["cap_thickness_mm"] - 1, 0.33) > 138.0
+    from phlasma.cad.clamp import PLATE
+    thinner = max(x for x in PLATE if x < s["cap_thickness_mm"])          # a thickness that is sold, the thinnest with 1.1 times what it needs
+    assert s["cap_thickness_mm"] in PLATE and s["cap_stress_mpa"] * 1.1 <= 138.0 < 1.1 * cap_stress(3.0, c, s["bolt_circle_radius_mm"], thinner, 0.33)
     assert s["end_force_n"] == pytest.approx(3.0 * math.pi * c * c, rel=1e-9)
     # the flange: a strip 2 pi ro long, its arm out to the bolts
     tf = s["flange_thickness_mm"]
@@ -750,9 +770,55 @@ def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
 
 def test_clamp_pick_screw_skips_a_screw_that_fails_fatigue():
     from phlasma.cad import clamp as CL
-    assert CL.pick_screw(3000, 5)["name"] == "M6"                              # proof alone accepts M6 (Goodman 1.49 on 0 to 3000 N)
-    assert CL.pick_screw(3000, 5, fatigue_force_n=3000)["name"] == "M8"
-    assert CL.pick_screw(2000, 5, fatigue_force_n=2000)["name"] == "M6"        # 2.23 by hand, unchanged
+    assert CL.pick_screw(3000, 4)["name"] == "M6"                              # the overload test alone accepts M6 (Goodman 1.49 on 0 to 3000 N)
+    assert CL.pick_screw(3000, 4.9, fatigue_force_n=3000)["name"] == "M8"
+    assert CL.pick_screw(2000, 4, fatigue_force_n=2000)["name"] == "M6"        # 2.23 by hand
+
+
+def test_clamp_screw_holds_pull_and_twist_and_does_not_bow():
+    """against the C-clamp of Shigley 11th ed. problem 8-7 (solutions, Oakland ME 4300): 3/4-6 Acme, root 0.5833 in, 237.7 lbf in, 1542 lbf, 1006 CD 41 kpsi, 8 in long, C = 1.2"""
+    from phlasma.cad import clamp as CL
+    assert CL.screw_mises(1542, 237.7, 0.5833) == pytest.approx(math.hypot(5.77, math.sqrt(3) * 6.10) * 1e3, rel=2e-3)          # parts (c): the axial and torsional stress in the screw's body
+    P, kind = CL.column_load(0.5833, 8.0, 41e3, 30e6, 1.2)
+    assert kind == "Johnson" and P == pytest.approx(9995, rel=1e-3)                                                               # part (d)
+    # M6 at 5 N m, by hand: 4167 N on a 4.773 mm root is 232.9 MPa, the torque 234.2 MPa of shear, together 467.7: 1.37 on 640, so M8 is asked for
+    d3 = CL.root_d(6, 1)
+    assert CL.screw_mises(5000 / 1.2, 5000, d3) == pytest.approx(math.sqrt(232.9 ** 2 + 3 * 234.2 ** 2), rel=1e-3) and 640 / CL.screw_mises(5000 / 1.2, 5000, d3) == pytest.approx(1.37, abs=0.01)
+    assert CL.pick_screw(2000, 5)["name"] == "M8"
+    # and as a pinned column 110 mm long it bows at pi^2 207000 (pi 4.773^4 / 64) / 110^2 = 4302 N
+    P, kind = CL.column_load(d3, 110, 640, 207e3)
+    assert kind == "Euler" and P == pytest.approx(math.pi ** 2 * 207e3 * 25.48 / 110 ** 2, rel=1e-3) and P == pytest.approx(4302, rel=2e-3)
+    a, b = (CL.column_load(d3, L, 640, 207e3)[0] for L in (95.32, 95.34))                                                         # the two curves meet at the tangent point, (l / k) = 79.9
+    assert a == pytest.approx(b, rel=1e-3)
+    assert CL.pick_screw(1500, 3)["name"] == CL.pick_screw(1500, 3, opening_mm=60)["name"] == "M6" and CL.pick_screw(1500, 3, opening_mm=110)["name"] == "M8"          # a long opening drives the size
+    with pytest.raises(Exception, match="without bowing"):
+        CL.pick_screw(4000, 10, opening_mm=900)
+
+
+def test_gears_are_held_to_tooth_face_wear_and_springs_fill_their_hole():
+    from phlasma.cad import spring as SP, spur_gear as SG
+    assert SG.soft_steel_strength(126) == pytest.approx((41.5 + 0.6) * 9.80665) and SG.soft_steel_strength(210) == pytest.approx(52.5 * 9.80665)          # KHK Gear Guide table 10.12
+    with pytest.raises(Exception):
+        SG.soft_steel_strength(95)
+    # a coil whose ends are free, shut: one turn of wire, pi D by p, keeps its length
+    c = {"d": 1.5, "D": 13.7, "Na": 7.0}
+    wide, p = SP.shut_od(c, 17.25) - 1.5, 1.5 + 17.25 / 7
+    assert math.hypot(math.pi * wide, 1.5) == pytest.approx(math.hypot(math.pi * 13.7, p), rel=1e-12) and 0 < wide - 13.7 < 0.1
+
+
+def test_grid_search_finds_what_trying_every_size_finds():
+    from phlasma.cad.optimize import _grid
+    import random
+    rng = random.Random(3)
+    for _ in range(200):
+        need, A, B = rng.uniform(5, 9000), [12 + 0.5 * i for i in range(67)], [12.0, 15.0, 16.0, 20.0, 25.0, 30.0, 40.0]
+        fits = lambda a, b: a * a * b >= need * (60 + a / 2) / 20 and a >= b
+        mass = lambda a, b: b * (160 * a + 2 * a * a)
+        every = [(mass(a, b), a, b) for a in A for b in B if fits(a, b)]
+        tried = []
+        got = _grid(A, B, lambda a, b: (tried.append(1) or fits(a, b), mass(a, b)))
+        assert (got is None and not every) or mass(*got) == min(every)[0]
+        assert len(tried) < 90
 
 
 def test_shaft_bearing_never_returns_a_part_that_fails_its_own_record(tmp_path):
@@ -787,9 +853,9 @@ def test_shaft_key_matches_hand_calculation_and_refuses_when_nothing_fits(tmp_pa
     s = json.load(open(tmp_path / "o" / "shaft_key.json"))
     assert (s["key_width_mm"], s["key_height_mm"]) == (8, 7)                 # DIN 6885-1: over 22 to 30 mm shaft
     # shortest preferred length passing shear 0.577 Sy / 2 = 106.7 MPa and crushing Sy / 2 = 185 MPa (Sy 370):
-    # tau = 2 T / (d b L) -> L >= 2 * 60000 / (25 * 8 * 106.7) = 5.6 ; sigma = 4 T / (d h L) -> L >= 4 * 60000 / (25 * 7 * 185) = 7.4 -> 8 mm
-    assert s["key_length_mm"] == 8
-    assert s["shear_mpa"] == pytest.approx(2 * 60000 / (25 * 8 * 8)) and s["crushing_mpa"] == pytest.approx(4 * 60000 / (25 * 7 * 8))
+    # tau = 2 T / (d b L) -> L >= 2 * 60000 / (25 * 8 * 106.7) = 5.6 ; sigma = 4 T / (d h L) -> L >= 4 * 60000 / (25 * 7 * 185) = 7.4; 8 mm leaves 1.08, so with 1.1 times to spare -> 10 mm
+    assert s["key_length_mm"] == 10
+    assert s["shear_mpa"] == pytest.approx(2 * 60000 / (25 * 8 * 10)) and s["crushing_mpa"] == pytest.approx(4 * 60000 / (25 * 7 * 10))
     assert s["verified"]
     assert run({"name": "k", "shaft_diameter_mm": 25, "torque_nm": 5000, "hub_length_mm": 30}).returncode != 0
     assert run({"name": "k", "shaft_diameter_mm": 70, "torque_nm": 10, "hub_length_mm": 60}).returncode != 0
@@ -917,7 +983,10 @@ def test_spur_gear_contact_matches_shigley_example_14_3_and_gates_the_pick(tmp_p
                               env={**os.environ, "PYTHONPATH": root}, capture_output=True, text=True)
     base = {"name": "g", "torque_nm": 20, "pinion_rpm": 600, "ratio": 3.0}
     s0 = json.load(open(tmp_path / "b" / "spur_gear.json")) if run(base, "b").returncode == 0 else None
-    assert s0 is not None and s0["contact_stress_mpa"] is None
+    assert s0["surface_strength_mpa"] == pytest.approx(42.1 * 9.80665) and s0["surface_strength_mpa"] / s0["contact_stress_mpa"] >= 1.15 * 1.1 ** 0.5          # 1018 is held to its own hardness when nothing is given
+    p0 = json.load(open(tmp_path / "p" / "spur_gear.json")) if run({**base, "yield_mpa": 370}, "p").returncode == 0 else None
+    assert p0 is not None and p0["contact_stress_mpa"] is None and p0["module_mm"] < s0["module_mm"]          # a bare yield strength says nothing about the surface
+    s0 = p0
     r = run({**base, "allowable_contact_mpa": 700}, "c")
     assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]
     s = json.load(open(tmp_path / "c" / "spur_gear.json"))
@@ -1038,7 +1107,7 @@ def test_a_generator_whose_drawing_fails_says_so(tmp_path, monkeypatch):
     pytest.importorskip("skfem")
     pytest.importorskip("pyamg")
     from phlasma.cad import clamp as CL, drawing as DR
-    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4}
     r = CL.clamp(req, str(tmp_path / "a"), lambda *a, **k: None)
     assert r["checks"]["drawings_written"]["pass"] and "4.9" in open(tmp_path / "a" / "frame.svg").read()
 

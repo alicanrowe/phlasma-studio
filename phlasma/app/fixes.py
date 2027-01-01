@@ -15,6 +15,7 @@ One process per search, at most two searches at once, kept in <run>/fixes.json."
 import json
 import math
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -41,15 +42,22 @@ class _Judged(Exception):
     pass
 
 
+ROOM = 1.1          # a number that is moved to cure a part is moved until each strength has this much over what it needs, when it can be: a choice made here, as in the generators
+SHAPE = (r"wall beside the screw|arm wide enough|screw reaches|full opening|outside diameter|working force|contact ratio|do not overlap|tooth thickness|at least 17 teeth|face width|tooth ratio|enough metal under|"
+         r"bolt count|not longer than the hub|step resolution|self-lock|speed against the grease")          # rows about size and fit, where more than enough means nothing
+
+
 def _rows(man, out):
-    """every row of a generator's manifest that needs no sweep: [(name, ok)]"""
+    """every row of a generator's manifest that needs no sweep: [(name, ok, ok with ROOM to spare)]"""
     from ..cad import design as DS, lifecycle as LC, optimize as OP
     mech = None
     if man.get("design"):
         mech, _ = DS.build_design(_read(os.path.join(out, man["design"])), man.get("params"))
-    rows = [(r["name"], r["ok"]) for r in OP.evaluate(man, mech, set())]
+    rows = [(r["name"], r["ok"], r["ok"] and (r["margin"] >= r["required"] * ROOM or bool(re.search(SHAPE, r["name"])))) for r in OP.evaluate(man, mech, set())]
     st = man["stages"]
-    return rows + [(s["name"], LC.bearing_life(s)["pass"]) for s in st.get("bearing", [])] + [(s["name"], LC.bolted_joint(s)["pass"]) for s in st.get("bolted", [])]
+    life = [(s, LC.bearing_life(s), LC.bearing_life({**s, "required_h": s["required_h"] * ROOM})) for s in st.get("bearing", [])]
+    bolts = [(s, LC.bolted_joint(s)) for s in st.get("bolted", [])]
+    return rows + [(s["name"], a["pass"], b["pass"]) for s, a, b in life] + [(s["name"], r["pass"], r["pass"] and all(q["value"] >= q["need"] * ROOM for q in r["rows"].values())) for s, r in bolts]
 
 
 class Quick:
@@ -57,7 +65,7 @@ class Quick:
     engine's slow steps (the sealed record, the lightest-frame search, repeated motor sums) for quick ones while it is open."""
 
     def __init__(self, verb, module="cad", until=math.inf):
-        self.verb, self.module, self.until, self.tried, self.seen = verb, module, until, 0, {}
+        self.verb, self.module, self.until, self.tried, self.seen, self.roomy = verb, module, until, 0, {}, set()
 
     def __enter__(self):
         from ..cad import mates, optimize, verify
@@ -82,14 +90,14 @@ class Quick:
 
     @staticmethod
     def _verify(man, out, log, **k):
-        raise _Judged([n for n, ok in _rows(man, man.get("_dir") or os.path.dirname(out)) if not ok])
+        raise _Judged(_rows(man, man.get("_dir") or os.path.dirname(out)))
 
     @staticmethod
     def _search(study, out, log, **k):
         """the strongest frame the search may pick (widest arm, and the thickest plate that arm allows): if that one fails, they all do"""
         d = study["_dir"]
         man, (a0, a1), (t0, t1) = _read(os.path.join(d, study["manifest"])), study["free"]["a"], study["free"]["t"]
-        raise _Judged([n for n, ok in _rows({**man, "params": {**man.get("params", {}), "a": a1, "t": max(t0, min(t1, a1))}}, d) if not ok])
+        raise _Judged(_rows({**man, "params": {**man.get("params", {}), "a": a1, "t": max(t0, min(t1, a1))}}, d))
 
     def why_not(self, job):
         """None when the job makes a part that passes its quick rows, else the reason it does not"""
@@ -104,15 +112,18 @@ class Quick:
                 self.fn({**job, "_dir": tmp}, tmp, lambda *a, **k: None)
                 self.seen[key] = None
             except _Judged as e:
-                self.seen[key] = ", ".join(e.args[0]) or None
+                self.seen[key] = ", ".join(n for n, ok, _ in e.args[0] if not ok) or None
+                if all(roomy for *_, roomy in e.args[0]):
+                    self.roomy.add(key)
             except Exception as e:  # noqa: BLE001 - a refusal, or a shape that cannot be built: either way this change is no cure
                 self.seen[key] = str(e) or repr(e)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         return self.seen[key]
 
-    def works(self, job):
-        return self.why_not(job) is None
+    def works(self, job, room=False):
+        """whether the job makes a part that passes; with `room`, whether its strengths also have ROOM to spare"""
+        return self.why_not(job) is None and (not room or json.dumps(job, sort_keys=True, default=str) in self.roomy)
 
 
 # ---------------------------------------------------------------- one input at a time
@@ -156,6 +167,12 @@ def smallest_move(ok, now, lo, hi, step, ways):
     return found
 
 
+def stock_move(ok, now, hi):
+    """the nearest plate thicknesses that are sold, thicker and thinner, for which ok(value) is true"""
+    from ..cad.clamp import PLATE
+    return [v for side in ([t for t in PLATE if now < t <= hi], [t for t in reversed(PLATE) if t < now]) for v in [next((_tidy(t) for t in side if ok(t)), None)] if v is not None]
+
+
 def _text(label, unit, old, new):
     return f"{label} from {old:g} to {new:g}" + (f" {unit}" if unit not in ("", "x", ": 1") else "")
 
@@ -196,7 +213,14 @@ def candidates(verb, job, q, stated=None):
     numbers = [(k, spec[k]["label"], spec[k]["unit"], float(job[k]), spec[k]["min"], spec[k]["max"], spec[k]["step"], ways, lambda v: v) for k, ways in HELPS.get(verb, {}).items() if isinstance(job.get(k), (int, float))]
     numbers += [(k, names[k], "mm", float(job[k][0]), 0.5, 4 * float(job[k][0]), 0.5, BOTH, lambda v: [v, v]) for k in held]
     for k, label, unit, now, lo, hi, step, ways, wrap in numbers:
-        moves = smallest_move(lambda x: q.works(merged(job, {k: wrap(x)})), now, lo, hi, step, ways)  # noqa: B023 - used before the loop moves on
+        moves = []
+        for room in (True, False):          # a cure that only just passes is offered only when none near the request has room to spare
+            def ok(x):
+                return q.works(merged(job, {k: wrap(x)}), room)  # noqa: B023 - used before the loop moves on
+            got = stock_move(ok, now, hi) if k == "t_mm" else smallest_move(ok, now, lo, hi, step, ways)
+            moves = got or moves
+            if any(k in held or 1 / FAR <= v / now <= FAR for v in got if now):
+                break
         if not moves:
             q.none.append(k)
         for v in moves:

@@ -16,7 +16,7 @@ from phlasma.app import anchors, assembly, catalog, checks as CK, parse, preview
 from phlasma.core.jobs import BadJob  # noqa: E402
 
 CAT = catalog.CATALOG
-EXTRA = {"clamp": {"a_mm": [30.5, 30.5], "t_mm": [13.0, 13.0]}}          # both sizes pinned: no search, and a test that pins are honoured
+EXTRA = {"clamp": {"a_mm": [30.5, 30.5], "t_mm": [16.0, 16.0]}}          # both sizes pinned: no search, and a test that pins are honoured
 
 
 def base(verb):
@@ -128,7 +128,7 @@ def test_drawn_parts_are_the_parts_in_the_files(made, verb):
 def test_pins_hold_the_solvers_sizes(made):
     _, v = made("clamp")
     pins = {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")}
-    assert pins == {"a_mm": 30.5, "t_mm": 13.0}
+    assert pins == {"a_mm": 30.5, "t_mm": 16.0}
 
 
 # ---- the catalog and the tables against the generators themselves
@@ -180,6 +180,7 @@ def test_each_check_lists_every_input_that_moves_it(verb, tmp_path, monkeypatch)
     first = rows(job)
     table = {k: next((set(ins or []) for rx, _, _, ins in CK.ROWS[verb] if re.search(rx, k, re.I)), None) for k in first}
     assert None not in table.values(), [k for k, t in table.items() if t is None]
+    missing = set()
     for i in CAT[verb]["inputs"]:
         for x in ([c["value"] for c in i["choices"]] if i["type"] == "choice" else [job[i["key"]] * f or 1 for f in (0.6, 1.25, 1.6)]):
             try:
@@ -187,8 +188,9 @@ def test_each_check_lists_every_input_that_moves_it(verb, tmp_path, monkeypatch)
             except BadJob:
                 continue
             for k in first.keys() & R.keys():
-                if any(abs(p - q) > 1e-9 * max(1, abs(p)) for p, q in zip(first[k], R[k])):
-                    assert i["key"] in table[k], f"{i['key']} moves {k}"
+                if any(abs(p - q) > 1e-9 * max(1, abs(p)) for p, q in zip(first[k], R[k])) and i["key"] not in table[k]:
+                    missing.add(f"{i['key']} moves {k}")
+    assert not missing, "\n".join(sorted(missing))
 
 
 # ---- text

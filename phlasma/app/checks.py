@@ -18,7 +18,7 @@ HOLDS = {"function": "checks", "fits": "fits", "walls": "parts", "purchasable": 
 
 LOADS_STAGE = ["payload_kg", "process_force_n"]
 SHAFT = ["radial_load_n", "span_mm", "load_position"]
-GEAR = ["torque_nm", "material", "design_factor"]
+GEAR = ["torque_nm", "ratio", "pinion_rpm", "material", "design_factor"]          # the tooth size is picked for wear of the faces too, so all of these move it
 # verb -> [(what the record calls it, the name shown, the question, the inputs that move it)]. The inputs were found by running each generator with one input
 # changed at a time and comparing the rows (tests/test_app_view.py repeats it); the input that matters most comes first.
 ROWS = {
@@ -27,10 +27,10 @@ ROWS = {
               (r"spine at the force the full hand torque", "Frame spine holds a hard twist", "Does the back of the frame spring back when a hand gives all it has?", None),
               (r"top arm at the force the full hand torque", "Top arm holds a hard twist", "Does the top arm spring back when a hand gives all it has?", None),
               (r"spine bending", "Frame spine holds the load", "Is the back of the frame strong enough at the clamp force?", None), (r"top arm bending", "Top arm holds the load", "Is the top arm strong enough at the clamp force?", None),
-              (r"hand torque makes", "Hand torque makes the force", "Can a hand put this much force on the screw?", None), (r"screw proof load", "Screw survives a hard twist", "Does the screw hold when a hand gives all it has?", None),
+              (r"hand torque makes", "Hand torque makes the force", "Can a hand put this much force on the screw?", None), (r"screw holds the pull and the twist", "Screw survives a hard twist", "Does the screw hold the pull and the twist together when a hand gives all it has?", None), (r"screw does not bow", "Screw stays straight", "Does the screw stay straight when it is wound right down and a hand gives all it has?", None),
               (r"thread stripping", "Frame threads don't strip", "Do the threads in the frame hold when a hand gives all it has?", None), (r"wall beside the screw hole", "Enough metal beside the screw hole", "Is there enough plate on each side of the screw hole?", None),
               (r"arm wide enough", "Frame wide enough to cut", "Is the frame at least as wide as the plate is thick?", None), (r"screw reaches", "Screw reaches the full opening", "Is the screw long enough?", None),
-              (r"clamp screw, 0 to rated force", "Screw survives repeated use", "Does the screw last when it is tightened again and again?", ["force_n", "hand_torque_nm"]),
+              (r"clamp screw, 0 to rated force", "Screw survives repeated use", "Does the screw last when it is tightened again and again?", ["force_n", "hand_torque_nm", "opening_mm"]),
               (r"handle bar length", "Handle is short enough", "Does the handle fit the length allowed?", ["hand_torque_nm"]), (r"handle bar bending", "Handle doesn't bend", "Is the handle strong enough?", ["hand_torque_nm", "force_n"])],
     "stage": [(r"x_axis: the motor", "X motor is strong enough", "Is the X motor strong enough at the speed it has to run?", ["payload_kg", "accel_mm_s2", "max_speed_mm_s", "process_force_n", "x_travel_mm", "required_margin"]),
               (r"y_axis: the motor", "Y motor is strong enough", "Is the Y motor strong enough at the speed it has to run?", ["payload_kg", "accel_mm_s2", "max_speed_mm_s", "process_force_n", "x_travel_mm", "y_travel_mm", "required_margin"]),
@@ -40,26 +40,26 @@ ROWS = {
               (r"x guide block static util", "X guide blocks carry the load", "Are the X guide blocks strong enough?", LOADS_STAGE), (r"y guide block static util", "Y guide blocks carry the load", "Are the Y guide blocks strong enough?", [*LOADS_STAGE, "x_travel_mm"]),
               (r"(x|y) guide block static (pitch|roll)", "{0} guide blocks resist {1}", "Do the {0} guide blocks hold against {1}?", ["process_force_n"]),
               (r"x motor winding", "X motor stays cool enough", "Does the X motor stay under its temperature limit?", ["required_margin", "payload_kg"]), (r"y motor winding", "Y motor stays cool enough", "Does the Y motor stay under its temperature limit?", ["required_margin", "payload_kg"])],
-    "spring": [(r"shear stress at solid", "Survives being squeezed shut", "Does the wire hold when the coils touch?", ["force_n", "deflection_mm", "end_support"]), (r"absolute stability", "Doesn't buckle", "Does it stay straight when it is squeezed?", ["deflection_mm", "end_support", "force_n"]),
-               (r"outside diameter", "Fits the hole", "Is it slim enough for the hole?", ["max_od_mm", "force_n", "deflection_mm", "end_support"]), (r"soft end", "Pushes hard enough with the softest wire", "Is the force close enough if the wire is at the soft end of its range?", ["force_n", "deflection_mm", "end_support"]),
-               (r"stiff end", "Not too strong with the stiffest wire", "Is the force close enough if the wire is at the stiff end of its range?", ["force_n", "deflection_mm", "end_support"]),
-               (r"natural frequency", "Doesn't ring", "Is its own frequency far enough above the one that shakes it?", ["force_n", "deflection_mm"]), (r"gerber fatigue", "Survives repeated squeezing", "Does the wire last when it is squeezed again and again?", ["force_n", "deflection_mm"])],
-    "shaft_bearing": [(r"^bearing 'bearing.*static factor", "Bearings don't dent under the load", "Can the bearings take the load without the balls marking their tracks?", [*SHAFT, "required_life_h", "rpm"]),
-                      (r"^bearing 'bearing", "Bearings last long enough", "Do the bearings last the hours asked for?", ["required_life_h", "rpm", *SHAFT]), (r"static yield", "Shaft is strong enough", "Is the shaft strong enough at the full load?", [*SHAFT, "torque_nm", "shaft_material"]),
+    "spring": [(r"shear stress at solid", "Survives being squeezed shut", "Does the wire hold when the coils touch?", ["force_n", "deflection_mm", "end_support", "max_od_mm"]), (r"absolute stability", "Doesn't buckle", "Does it stay straight when it is squeezed?", ["deflection_mm", "end_support", "force_n", "max_od_mm"]),
+               (r"outside diameter", "Fits the hole", "Is it slim enough for the hole?", ["max_od_mm", "force_n", "deflection_mm", "end_support"]), (r"soft end", "Pushes hard enough with the softest wire", "Is the force close enough if the wire is at the soft end of its range?", ["force_n", "deflection_mm", "end_support", "max_od_mm"]),
+               (r"stiff end", "Not too strong with the stiffest wire", "Is the force close enough if the wire is at the stiff end of its range?", ["force_n", "deflection_mm", "end_support", "max_od_mm"]),
+               (r"natural frequency", "Doesn't ring", "Is its own frequency far enough above the one that shakes it?", ["force_n", "deflection_mm", "max_od_mm"]), (r"gerber fatigue", "Survives repeated squeezing", "Does the wire last when it is squeezed again and again?", ["force_n", "deflection_mm", "max_od_mm"])],
+    "shaft_bearing": [(r"^bearing 'bearing.*static factor", "Bearings don't dent under the load", "Can the bearings take the load without the balls marking their tracks?", [*SHAFT, "required_life_h", "rpm", "shaft_material"]),
+                      (r"^bearing 'bearing", "Bearings last long enough", "Do the bearings last the hours asked for?", ["required_life_h", "rpm", *SHAFT, "shaft_material"]), (r"static yield", "Shaft is strong enough", "Is the shaft strong enough at the full load?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shaft slope", "Shaft stays straight in the bearings", "Does the shaft tilt too much inside the bearings?", [*SHAFT, "shaft_material"]), (r"deflection under the load", "Shaft doesn't sag too much", "Does the shaft sag too much under the load?", [*SHAFT, "shaft_material"]),
-                      (r"grease limit", "Bearings can run this fast", "Is the speed under the limit for grease?", ["rpm", *SHAFT]), (r"load point, rotating", "Shaft survives turning under load", "Does the shaft last through every turn?", [*SHAFT, "torque_nm", "shaft_material"]),
+                      (r"grease limit", "Bearings can run this fast", "Is the speed under the limit for grease?", ["rpm", *SHAFT, "shaft_material"]), (r"load point, rotating", "Shaft survives turning under load", "Does the shaft last through every turn?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shoulder fillet", "Shaft step survives turning", "Does the step at the bearing last through every turn?", [*SHAFT, "torque_nm", "shaft_material"])],
     "screw_jack": [(r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
                    (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication", "margin"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
-    "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format(w), ["torque_nm", "ratio", *GEAR]) for w in ("pinion", "gear") for rx, name, q in (
+    "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format(w), GEAR) for w in ("pinion", "gear") for rx, name, q in (
                       ("shaft is strong", "shaft is strong enough", "Does the {0} shaft carry the twist?"), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
                       ("has enough metal", "has enough metal under its teeth", "Does the bore leave enough metal under the {0}'s teeth?"))],
-                  (r"^pinion lewis", "Pinion teeth are strong enough", "Do the small gear's teeth hold?", ["torque_nm", "pinion_rpm", "material", "design_factor"]), (r"^gear lewis", "Gear teeth are strong enough", "Do the large gear's teeth hold?", ["torque_nm", "pinion_rpm", "ratio", "material", "design_factor"]),
-                  (r"hertz contact", "Tooth faces don't pit", "Do the tooth surfaces last?", ["torque_nm", "pinion_rpm", "ratio", "design_factor"]), (r"contact ratio", "Teeth hand over smoothly", "Is the next pair of teeth always in touch before the last one lets go?", ["ratio", *GEAR]),
-                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", ["ratio", *GEAR]), (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
+                  (r"^pinion lewis", "Pinion teeth are strong enough", "Do the small gear's teeth hold?", GEAR), (r"^gear lewis", "Gear teeth are strong enough", "Do the large gear's teeth hold?", GEAR),
+                  (r"hertz contact", "Tooth faces don't pit", "Do the tooth surfaces last?", GEAR), (r"contact ratio", "Teeth hand over smoothly", "Is the next pair of teeth always in touch before the last one lets go?", GEAR),
+                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", GEAR), (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
                   (r"at least 17 teeth", "Pinion has enough teeth", "Are there enough teeth to keep their roots full?", GEAR), (r"face width at least", "Gears are wide enough", "Is the face wide enough for the tooth size?", GEAR), (r"face width at most", "Gears are not too wide", "Is the face narrow enough to share the load?", GEAR),
                   (r"tooth ratio", "Ratio is what you asked for", "Is the tooth count close enough to the ratio?", ["ratio"])],
-    "pressure_vessel": [(r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
+    "pressure_vessel": [(r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
                         (r"tube von mises", "Tube wall holds the pressure", "Is the wall thick enough?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"flat cap bending", "End caps hold the pressure", "Are the caps thick enough?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]),
                         (r"bolt count fits", "Bolts have room", "Is there room for a tool between the bolts?", ["inner_diameter_mm", "min_wall_mm", "pressure_mpa"])],
     "shaft_key": [(r"key shear", "Key doesn't shear", "Is the key strong enough across its width?", ["torque_nm", "shaft_diameter_mm", "safety_factor", "min_key_length_mm"]), (r"crushing", "Key sides don't crush", "Do the sides of the key, shaft and hub hold?", ["torque_nm", "shaft_diameter_mm", "safety_factor", "min_key_length_mm"]),
@@ -67,7 +67,7 @@ ROWS = {
 
 # a design's named sizes -> the inputs behind them. The search picks a and t again for every new set of loads and sizes.
 SOLVED = ["force_n", "throat_mm", "opening_mm", "frame_material", "n_frame"]
-SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], "Th": ["hand_torque_nm"], "Sy_frame": ["frame_material"], "a": SOLVED, "t": SOLVED, "d": ["force_n", "hand_torque_nm"], "At": ["force_n", "hand_torque_nm"], "D1": ["force_n", "hand_torque_nm"]}}
+SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], "Th": ["hand_torque_nm"], "Sy_frame": ["frame_material"], "a": SOLVED, "t": SOLVED, "d": ["force_n", "hand_torque_nm"], "At": ["force_n", "hand_torque_nm"], "D1": ["force_n", "hand_torque_nm"], "d3": ["force_n", "hand_torque_nm", "opening_mm"]}}
 
 # what a row's text may name -> how the window says it (None = the words as they stand)
 CITES = [(r"Shigley(?:'s)?(?: 10th ed\.| 8th ed\.)?(?:,?\s*(?:ch\.|eq\.|[Tt]able|fig\.) ?[\dA-Z][\w-]*)?", None), (r"ISO 898-1", None), (r"ISO 281", None), (r"DIN \d[\d-]*", None), (r"ASTM A\d+", None), (r"VDI 2230", None), (r"Roark", None), (r"Timoshenko", None),
@@ -189,6 +189,36 @@ def _restate(verb, text, row, summary):
     row["margin"] = round(row["limit"] / row["value"], 3) if row["value"] else None
 
 
+# rows that hold a layout rule, where meeting it exactly is what is meant: never called close to a limit
+RULE = {"Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening", "Bolts have room", "Gears are wide enough", "Gears are not too wide", "Pinion has enough teeth", "Key fits in the hub", "Fits the hole",
+        "Pinion has enough metal under its teeth", "Gear has enough metal under its teeth"}
+
+
+def reasons(verb, job, s):
+    """{check name: one line to stand beside its verdict}: what its number leaves out, or takes in, that a maker should know there and then"""
+    if verb == "clamp":
+        return {"Screw survives repeated use": "Counts the pull on the screw, not its twist.", "Screw stays straight": "With the jaws almost closed, when most of the screw stands free."}
+    if verb == "spur_gear" and s.get("contact_load_factor"):
+        return {"Tooth faces don't pit": "For 10 million turns or more, kept oiled and clean."}
+    return {}
+
+
+def caveat(verb, job, s):
+    """the one important thing about this part that its checks don't cover, or "" """
+    if verb == "clamp":
+        t = (s.get("rounded") or {}).get("t")
+        odd = f"{t:g} mm isn't a thickness plate is usually sold in. " if t and s.get("stock_plate") is False else ""
+        return odd + "Checked on flat work. If the pad slides or the work slopes, the screw bends, and that isn't checked."
+    if verb == "spring" and s.get("hole_play_mm") is not None:
+        od, play = float(job["max_od_mm"]), float(s["hole_play_mm"])
+        return f"This spring is loose in a {od:g} mm hole: {play:.1f} mm of play. No wider one passes." if play > max(0.12 * od, 1.0) else ""
+    if verb == "spur_gear" and s.get("surface_strength_mpa") is None:
+        return f"Wear of the tooth faces isn't checked: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}. The teeth are checked for breaking only."
+    if verb == "pressure_vessel":
+        return "Where each flange meets the wall, the wall bends. The checks don't cover that; the stress picture shows it."
+    return ""
+
+
 def load(out, verb, summary):
     """-> (checks, record) of a finished run"""
     rec = _read(os.path.join(out, "verify", "seal", "sealed_record.json"))
@@ -201,6 +231,7 @@ def load(out, verb, summary):
     fatigue = {r["name"]: r for r in _read(os.path.join(out, "verify", "work", "fatigue.json"), [])}
     mech = (_read(os.path.join(out, "verify", "work", "clash.json"), {}) or {}).get("checks", {})
     rows, skipped = [], []
+    why_beside = reasons(verb, (summary or {}).get("requirements") or {}, summary or {})
     for r in rec["requirements"]:
         res, st, text = r.get("result") or {}, r["status"], r.get("text", r["id"])
         m = re.search(r"'([^']+)' passes", text)
@@ -238,6 +269,10 @@ def load(out, verb, summary):
             row["source"] = cite(text + " " + whole) or ("Stress is force over area" if "MPa" in whole else "The geometry itself")
             row["method"] = _tidy(f"{expr}: {why}" if symbolic else (why if why and re.fullmatch(r"[\d\s.+\-*/(),esqrtmax]+", expr) else r.get("method") or ""))
         _restate(verb, text, row, summary or {})
+        if row["name"] in RULE:
+            row["rule"] = True
+        if row["name"] in why_beside:
+            row["reason"] = why_beside[row["name"]]
         if isinstance(row["value"], float) and not math.isfinite(row["value"]):
             row["value"] = None
         rows.append(row)

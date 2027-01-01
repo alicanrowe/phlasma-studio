@@ -2,10 +2,13 @@
 Requirements (JSON): force_n at deflection_mm (the working point), max_od_mm, optional min_id_mm (a rod it must clear), end_support ("flat_flat" alpha 0.5, "pivot_flat" alpha 1,
 "free_flat" alpha 2; default "flat_flat"), clash (fraction of the working deflection kept before solid, default 0.15, Shigley's xi), solid_factor (default 1.2: the solid-height shear stress must
 leave this factor against the torsional yield; chosen), name.
-Steps: for each standard wire diameter and spring index C = D/d from 4 to 12 the active coils follow from the rate (k = G d^4 / (8 D^3 Na), Na rounded to the nearest quarter turn), Nt = Na + 2, solid
+Steps: for each standard wire diameter and outside diameter with a spring index C = D/d from 4 to 12 the active coils follow from the rate (k = G d^4 / (8 D^3 Na), Na rounded to the nearest quarter turn), Nt = Na + 2, solid
 length Ls = Nt d, free length L0 = Ls + (1 + clash) y; shear stress at solid with the direct-shear Bergstrasser factor Kb = (4C + 2)/(4C - 3) (Shigley ch. 10: Ks = 1 + 0.5/C at the working point is the
 simpler form used here for the solid check, Kb is reported) against 0.45 Sut with Sut = A / d^m (music wire A = 2211 MPa mm^m, m = 0.145, Shigley table 10-4); absolute stability L0 < 2.63 D / alpha
-(Shigley eq. 10-13). The candidate with the least wire volume that passes and fits the OD (and ID) limits wins; a verify record is sealed and a STEP of the coil is written.
+(Shigley eq. 10-13). The spring is made to fill its hole: outside diameters are tried from the hole less its play downwards, and at the first that any wire passes the one with the least wire
+wins. Play is 5 % of the hole, at least 0.3 mm (chosen here; Lee Spring's LCM130F 02 is sold as 10.8 mm for an 11.3 mm hole, 4.4 %). Shut, the coil is wider: with its ends free to turn and the
+wire's length unchanged, (pi D')^2 + d^2 = (pi D)^2 + p^2, and it is that width the hole must take. Springs of 3 to 15 active coils (Shigley eq. 10-19) with 1.1 times what each strength row needs (chosen here) are
+preferred; what passes stays as it was. A verify record is sealed and a STEP of the coil is written.
 Cross-check: A / d^m is inside the ASTM A228 tensile band at 1 mm (2150-2400 MPa) and 2 mm (1950-2200 MPa), read from the standard's public preview.
 Shear modulus: two sources disagree for A228 (72 GPa a materials database, 81.7 GPa Shigley). The coils are sized at the middle value and the working force is checked at BOTH ends: it must stay within `rate_tolerance` (default 0.10) of the
 request, else the job fails loudly and asks for a measured modulus (job key g_gpa collapses the band). The stress at solid uses the high end. Optional surge: `forcing_hz` with `surge_factor` (default 15, chosen) requires the first natural frequency of the coil, f = 1/2 sqrt(k / m_active) with both ends held, to be that many times the forcing frequency. Optional fatigue: with `cycles` >= 1e3 and optional `min_force_n` (default 0) the force swing is checked by the Gerber
@@ -44,6 +47,20 @@ def design(F, y, d, C, G_mpa, clash):
     tau_w = Ks * 8 * F * D / (math.pi * d ** 3)
     return {"d": d, "D": D, "C": C, "Na": Na, "Nt": Nt, "k": k, "Ls": Ls, "L0": L0, "Fs": Fs, "tau_solid": tau_s, "tau_work": tau_w,
             "Kb": (4 * C + 2) / (4 * C - 3), "volume": math.pi / 4 * d * d * math.pi * D * Nt}
+
+
+PLAY, ROOM, COILS = 0.05, 1.1, (3.0, 15.0)          # the first two are chosen here, see above
+
+
+def hole_play(od):
+    """how much slimmer than its hole a spring is aimed at"""
+    return max(PLAY * od, 0.3)
+
+
+def shut_od(c, clash_y):
+    """outside diameter with the coils touching: one turn of wire keeps its length while its pitch drops from p to d; `clash_y` is the travel from free to solid"""
+    p = c["d"] + clash_y / c["Na"]
+    return math.sqrt(c["D"] ** 2 + (p * p - c["d"] ** 2) / math.pi ** 2) + c["d"]
 
 
 def fatigue_n(c, F, fmin, hi=1.0):
@@ -95,31 +112,23 @@ def spring(job, out, log, **opts):
     fmin = float(req.get("min_force_n", 0.0))
     fat_n = 1.5
     alpha = ALPHA[req.get("end_support", "flat_flat")]
+    hi, lo = g_hi / (G / 1000.0), g_lo / (G / 1000.0)
+
+    def passes(c, room):
+        return (c["D"] - c["d"] >= min_id and shut_od(c, c["L0"] - c["Ls"]) <= od and 1 - tol <= lo * c["k"] * y / F and hi * c["k"] * y / F <= 1 + tol and 0.45 * sut(c["d"]) / (hi * c["tau_solid"]) >= nf * room
+                and 2.63 * c["D"] / alpha > c["L0"] * room and not (forcing > 0 and surge_hz(c, lo) < surge_n * forcing * room) and not (cycles >= FATIGUE_FROM and fatigue_n(c, F, fmin, hi) < fat_n * room))
+    aim = math.floor((od - hole_play(od)) * 10 + 1e-9) / 10
+    sizes = [[design(F, y, d, (D - d) / d, G, clash) for d in WIRES if 4 <= (D - d) / d <= 12] for D in (round(aim - 0.1 * i, 1) for i in range(int(aim * 10)))]
+    tried = sum(map(len, sizes))
     best = None
-    tried = 0
-    for d in WIRES:
-        for C in [4 + 0.5 * i for i in range(17)]:
-            c = design(F, y, d, C, G, clash)
-            if c["D"] + d > od or c["D"] - d < min_id:
-                continue
-            tried += 1
-            hi = g_hi / (G / 1000.0)
-            lo = g_lo / (G / 1000.0)
-            if not (1 - tol <= lo * c["k"] * y / F and hi * c["k"] * y / F <= 1 + tol):
-                continue
-            if 0.45 * sut(d) / (hi * c["tau_solid"]) < nf:
-                continue
-            if c["L0"] >= 2.63 * c["D"] / alpha:
-                continue
-            if forcing > 0 and surge_hz(c, lo) < surge_n * forcing:
-                continue
-            if cycles >= FATIGUE_FROM and fatigue_n(c, F, fmin, hi) < fat_n:
-                continue
-            if best is None or c["volume"] < best["volume"]:
-                best = c
+    for room, (few, many) in ((ROOM, COILS), (1.0, COILS), (1.0, (1.0, math.inf))):
+        best = next((min(ok, key=lambda c: c["volume"]) for row in sizes for ok in [[c for c in row if few <= c["Na"] <= many and passes(c, room)]] if ok), None)
+        if best:
+            break
     if best is None:
         raise BadJob(f"spring: no music-wire spring (d {WIRES[0]:g} to {WIRES[-1]:g} mm, C 4 to 12) meets {F:g} N at {y:g} mm inside OD {od:g} mm with solid factor {nf:g} and absolute stability ({tried} sized, none passed)")
     b = best
+    shut = shut_od(b, b["L0"] - b["Ls"])
     log("picked", sizes_tried=tried, wire_mm=b["d"], outside_mm=b["D"] + b["d"], coils=b["Nt"])
     man = {"name": req.get("name", "spring"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
@@ -127,7 +136,7 @@ def spring(job, out, log, **opts):
                 "source": f"d {b['d']:g}, D {b['D']:g}, C {b['C']:g}; Sut {sut(b['d']):.0f} MPa = {A_MPA:g}/d^{M_EXP} (Shigley table 10-4 as quoted, checked against ASTM A228 bands), Ssy = 0.45 Sut, Ks = 1 + 0.5/C, force at solid {b['Fs']:.1f} N at the middle modulus, stress scaled to the stiff end {g_hi:g} GPa"},
                {"name": "absolute stability: critical free length over the free length", "expr": f"{2.63 * b['D'] / alpha} / {b['L0']}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": f"L0 < 2.63 D / alpha, alpha {alpha:g} ({req.get('end_support', 'flat_flat')}), Shigley eq. 10-13"},
-               {"name": "outside diameter within the limit", "expr": f"{od} / {b['D'] + b['d']}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"OD {b['D'] + b['d']:.2f} mm"},
+               {"name": "outside diameter within the limit", "expr": f"{od} / {shut}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"OD {b['D'] + b['d']:.2f} mm, {shut:.2f} mm with the coils shut: pi^2 (D'^2 - D^2) = p^2 - d^2, the wire's length unchanged and the ends free to turn"},
                {"name": "working force at the soft end of the modulus band over the request", "expr": f"{g_lo / (G / 1000.0) * b['k'] * y} / {F}", "limit": 1 - tol, "op": ">=", "unit": "x",
                 "source": f"k = G d^4 / (8 D^3 Na) = {b['k']:.3f} N/mm at G {G / 1000:g} GPa (middle), Na {b['Na']:g} rounded to a quarter turn; G band {g_lo:g} to {g_hi:g} GPa (two sources disagree for A228); tolerance {tol:g}"},
                {"name": "working force at the stiff end of the modulus band over the request", "expr": f"{g_hi / (G / 1000.0) * b['k'] * y} / {F}", "limit": 1 + tol, "op": "<=", "unit": "x",
@@ -152,7 +161,7 @@ def spring(job, out, log, **opts):
         files = {"spring_step": os.path.join(out, "spring.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])
-    summary = {"requirements": req, "fatigue_checked": cycles >= FATIGUE_FROM, "wire_mm": b["d"], "mean_diameter_mm": b["D"], "index": b["C"], "active_coils": b["Na"], "total_coils": b["Nt"], "rate_n_per_mm": b["k"],
+    summary = {"requirements": req, "fatigue_checked": cycles >= FATIGUE_FROM, "wire_mm": b["d"], "mean_diameter_mm": b["D"], "index": b["C"], "active_coils": b["Na"], "total_coils": b["Nt"], "outside_shut_mm": shut, "hole_play_mm": od - b["D"] - b["d"], "rate_n_per_mm": b["k"],
                "free_length_mm": b["L0"], "natural_frequency_hz_soft_end": surge_hz(b, g_lo / (G / 1000.0)), "rate_band_n_per_mm": [g_lo / (G / 1000.0) * b["k"], g_hi / (G / 1000.0) * b["k"]], "solid_length_mm": b["Ls"], "force_at_solid_n": b["Fs"], "shear_work_mpa": b["tau_work"], "shear_solid_mpa": b["tau_solid"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spring.json"), "w"), indent=1, default=float)

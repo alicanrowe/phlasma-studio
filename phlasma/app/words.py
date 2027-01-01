@@ -188,7 +188,7 @@ def _check(c, job, unit, verb=None):
             match(c, job, unit, verb)
             c["short"] = short(c)
     r = room(c)
-    c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and r is not None and r < TIGHT
+    c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("method") or c.get("sealed"):
         raw = c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})          # the record's own words, for whoever audits it
         c.update(working.say(OLD.get(c["name"], c["name"]), raw["method"], raw["source"], raw["assumes"]))
@@ -216,7 +216,7 @@ def _whole(v):
 
 def closest(checks, verb=None, job=None):
     """the passing check with the least room, as a sentence: {id, text, tight, more}; None when nothing measured is near anything"""
-    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and room(c) not in (None, math.inf)]
+    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and room(c) not in (None, math.inf)]
     if not near:
         return None
     r, c = min(near, key=lambda q: q[0])
@@ -238,10 +238,8 @@ def _hand(job):
     """(force, screw): the most this hand torque gives from any screw it would not overload and that would last at the force asked for, as the hand-force chart
     marks it; and the same without asking that it lasts"""
     from ..cad import clamp as C
-    from ..cad.lifecycle import safety_factor
-    from ..cad.materials import MATERIALS
     T, F = float(job["hand_torque_nm"]) * 1000, float(job["force_n"])
-    got = [(T / (C.K_TORQUE * d), name, safety_factor("goodman", F / 2 / At, F / 2 / At, 129.0, MATERIALS["8.8_steel"]["sut"]) >= 1.5) for name, d, _, At in C.ISO_COARSE if T / (C.K_TORQUE * d) <= C.SP_88 * At / 1.5]
+    got = [(T / (C.K_TORQUE * d), name, C.lasts(F, At)) for name, d, pitch, At in C.ISO_COARSE if T / (C.K_TORQUE * d) <= C.hand_limit_n(d, pitch)]
     return max((g[:2] for g in got if g[2]), default=(0.0, None)), max((g[:2] for g in got), default=(0.0, None))
 
 

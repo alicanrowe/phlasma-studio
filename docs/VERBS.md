@@ -55,7 +55,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
 | `solid_modal` | `verbs.py` | phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built. |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
-| `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built. |
+| `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, Hertz contact where the surface strength is known). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
 | `step_edit` | `step_edit.py` | edit an imported STEP by geometry-named operations (resize / move / add / remove hole, add, cut, move_face, remove_faces, fillet, chamfer): refuses an ambiguous selection, reports the volume change and checks that nothing else moved. |
 | `step_mates` | `step_mates.py` | verb step_mates: {"step": file.step, "ground": optional part name} -> inferred_mates.json and inferred_mates.txt (and the tree as a mech summary) |

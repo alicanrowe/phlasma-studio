@@ -141,7 +141,7 @@ def build(root, simulate=False):
             run["view_error"] = repr(e)
     v = {"id": a["id"], "title": spec.get("title") or _nice(a["verb"]), "module": a["module"], "verb": a["verb"], "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"],
          "request": a.get("request"), "inputs": catalog.inputs_for(a["verb"], a["job"], a.get("stated", []), a.get("why", {})), "parts": parts, "joints": joints, "dims": dims, "results": results, "checks": checks,
-         "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built.", **{k: x for k, x in shown.items() if x}}
+         "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "caveat": CK.caveat(a["verb"], a["job"], summary) if checks else "", "note": "Simulation only. Nothing has been built.", **{k: x for k, x in shown.items() if x}}
     if near:
         v["nearest"] = nearest.say(a["job"], summary["rounded"])
         v["context_note"] = f"{v['nearest']} The handle and swivel pad are drawn for scale and aren't checked."
