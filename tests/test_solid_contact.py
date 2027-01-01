@@ -95,7 +95,8 @@ def two_blocks(loads, fixes=(), friction=0.0, h=(5.0, 3.3), **contact):
     return {"name": "blocks", "bodies": {
         "top": {"geometry": block(10, 10, 10, 18), "maxh_mm": h[0], "E_mpa": 2e5, "nu": 0.3, "fixes": list(fixes), "loads": loads},
         "bottom": {"geometry": block(10, 10, 0, 10), "maxh_mm": h[1], "E_mpa": 7e4, "nu": 0.3, "fixes": base}},
-        "contacts": [{"a": "top", "select_a": {"plane": "z", "at": 10.0}, "b": "bottom", "select_b": {"plane": "z", "at": 10.0}, "friction": friction, **contact}]}
+        "contacts": [{"a": "top", "select_a": {"plane": "z", "at": 10.0}, "b": "bottom", "select_b": {"plane": "z", "at": 10.0}, "friction": friction,
+                      "max_pressure_mpa": 1e5, **contact}]}
 
 
 @pytest.mark.parametrize("slave", ["a", "b"])
@@ -362,7 +363,9 @@ def test_old_gap_opens_without_tension():
 def test_old_job_writes_outputs(tmp_path):
     res = SC.solid_contact({"parts": old_blocks(PRESS), "contacts": "auto"}, str(tmp_path), lambda *a, **k: None)
     assert all(c["pass"] for c in res["checks"].values()), res["checks"]
-    assert abs(res["metrics"]["max_contact_pressure_mpa"] - 10) < 1e-5
+    assert abs(res["metrics"]["max_contact_pressure_mpa"] - 10) < 1e-5 and res["metrics"]["requirement_given"] is False
+    assert {"equilibrium", "penetration", "no_tensile_contact"} <= set(res["checks"])  # the old version's check names
+    assert set(res["checks"]["equilibrium"]) == {"pass", "rel_error"} and set(res["checks"]["penetration"]) == {"pass", "max_mm", "tol_mm"}
     f = np.load(res["outputs"]["contact_npz"])
     assert np.abs(f["pair0_pressure"] - 10).max() < 1e-6 and f["pair0_xyz"].shape == (len(f["pair0_pressure"]), 3) and len(f["pair0_point_gap"]) > 0
     for body in ("upper", "lower"):
@@ -382,7 +385,7 @@ def test_mixed_vocabulary_is_refused():
              "cannot be refined": {"parts": [{**P[0], "mesh": {"points": [], "tets": []}}, P[1]], "contacts": C}}
     for text, spec in cases.items():
         with pytest.raises(BadJob, match=text):
-            SC.contact_check(spec)
+            SC.contact_check({"min_factor_of_safety": 1, **spec})
 
 
 # ---------------------------------------------------------------- rigid cylinder, outside and bore
@@ -455,7 +458,7 @@ def test_clamped_face_opens_under_eccentric_load():
     """a clamp load over the middle keeps the joint closed; the same load at the edge lifts the far side."""
     def check(x):
         s = two_blocks([{"select": {"box": [[x, 0, 18], [x + 2.5, 10, 18]]}, "force": [0, 0, -5000.0]}], must_stay_closed=0.95, h=(2.5, 3.0))
-        s["bodies"]["top"]["geometry"] = pad(x)
+        s["bodies"]["top"].update(geometry=pad(x), bonded=True)
         s["max_mesh_change"] = 0.1
         return SC.contact_check(s)
 
@@ -472,7 +475,7 @@ def test_default_overlap_limit_on_touching_faces():
     """faces that touch from the start: the gap hardly changes, so 5 % of it is nanometres; the pressure-based floor must take over."""
     from netgen.occ import Box, Glue, Pnt
     s = two_blocks([{"select": {"box": [[3.75, 0, 18], [6.25, 10, 18]]}, "force": [0, 0, -5000.0]}], h=(2.5, 3.0))
-    s["bodies"]["top"]["geometry"] = Glue([block(10, 10, 10, 18), Box(Pnt(3.75, 0, 17), Pnt(6.25, 10, 18))])
+    s["bodies"]["top"].update(geometry=Glue([block(10, 10, 10, 18), Box(Pnt(3.75, 0, 17), Pnt(6.25, 10, 18))]), bonded=True)
     cm, r = SC.solve_spec(s)
     c = r["contacts"][0]
     change = np.abs(cm.pairs[0].qg - cm.pairs[0].q_gap).max()
@@ -493,7 +496,7 @@ def test_failure_paths(ball_tmp, monkeypatch):
     assert [r["pass"] for r in res["rows"][1:3]] == [False, False] and "nodes carry pressure" in res["rows"][1]["text"]
     coarse["bodies"]["block"]["refine_at"] = [{"near": [0, 0, 0], "radius": 0.67, "maxh_mm": 0.18}]
     res = SC.contact_check(coarse, str(ball_tmp))
-    assert not res["pass"] and not res["rows"][-1]["pass"]  # unsettled mesh
+    assert not res["pass"] and not rows_with(res, "refining the mesh")[0]["pass"]  # unsettled mesh
     monkeypatch.setattr(SC, "MAX_ITER", 1)
     res = SC.contact_check(two_blocks([{"select": {"box": [[5, 0, 18], [10, 10, 18]]}, "force": [0, 0, -1000.0]}]))
     assert not res["pass"] and "NOT CONVERGED" in res["rows"][0]["text"]
@@ -509,7 +512,7 @@ def test_bad_input(ball_tmp):
         return s
     cases = {"cannot resist": two_blocks(side), "is not a body": edit(lambda s: s["contacts"][0].update(a="nope")),
              "picked no boundary faces": edit(lambda s: s["contacts"][0].update(select_a={"plane": "z", "at": 3.0})),
-             "at least one contact": edit(lambda s: s.update(contacts=[])), "needs bodies": {"contacts": [{}]},
+             "at least one contact": edit(lambda s: s.update(contacts=[])), "needs bodies": {"contacts": [{}], "min_factor_of_safety": 1},
              "no part of the two surfaces": two_blocks(press, clearance_mm=0.0, select_b={"plane": "z", "at": 0.0}),
              "needs a yield": edit(lambda s: s.update(min_factor_of_safety=2)), "off the stated surface": two_blocks(press, surface_a={
                  "sphere": {"center": [5, 5, 30], "radius": 20}}), "no such file": edit(lambda s: s["bodies"]["top"].update(geometry="missing.step")),
@@ -517,3 +520,169 @@ def test_bad_input(ball_tmp):
     for text, spec in cases.items():
         with pytest.raises(BadJob, match=text):
             SC.contact_check(spec, str(ball_tmp))
+
+
+# ---------------------------------------------------------------- false passes found in review, 1 Jan 2027
+def rows_with(res, text):
+    got = [r for r in res["rows"] if text in r["text"]]
+    assert got, [r["text"] for r in res["rows"]]
+    return got
+
+
+def test_misspelt_or_odd_keys_are_refused():
+    """a dropped `min_factor_of_saftey` let a part at 0.43 through: no key may be ignored at any level."""
+    import copy
+    z = lambda v: {"plane": "z", "at": v}  # noqa: E731
+    base = {"min_factor_of_safety": 1.0, "bodies": {"p": {"geometry": {"box": [[0, 0, 0], [1, 1, 1]]}, "maxh_mm": 1, "E_mpa": 1e5, "nu": 0.3, "yield_mpa": 1,
+                                                          "refine_at": [{"near": [0, 0, 0], "radius": 1, "maxh_mm": 1}],
+                                                          "fixes": [{"select": z(1.0)}], "loads": [{"select": z(1.0), "force": [0, 0, -1]}]}},
+            "contacts": [{"a": "p", "select_a": z(0.0), "rigid": {"plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}},
+                          "surface_a": {"sphere": {"center": [0, 0, 0], "radius": 1}}}]}
+
+    def at(s, path):
+        for k in path:
+            s = s[k]
+        return s
+    body, pair = ("bodies", "p"), ("contacts", 0)
+    for path in ((), body, body + ("geometry",), body + ("refine_at", 0), body + ("fixes", 0), body + ("fixes", 0, "select"), body + ("loads", 0),
+                 body + ("loads", 0, "select"), pair, pair + ("select_a",), pair + ("rigid",), pair + ("rigid", "plane"), pair + ("surface_a",),
+                 pair + ("surface_a", "sphere")):
+        s = copy.deepcopy(base)
+        at(s, path)["min_factor_of_saftey"] = 2
+        with pytest.raises(BadJob, match="min_factor_of_saftey"):
+            SC.contact_check(s)
+    for path, key, val in (((), "min_factor_of_safety", "2"), ((), "min_factor_of_safety", float("nan")), ((), "max_mesh_change", 9), (body, "bonded", "false"),
+                           (pair, "may_stay_open", 1), (pair, "must_stay_closed", 80), (body + ("fixes", 0), "dofs", "zn"), (body + ("fixes", 0), "on", "nodes"),
+                           (body + ("loads", 0), "pressure", 1), (body + ("loads", 0), "force", [0, 0, float("inf")]), (pair + ("select_a",), "box", [[0, 0, 0], [1, 1, 1]]),
+                           (pair + ("rigid",), "sphere", {"center": [0, 0, 0], "radius": 1}), ((), "refine_factor", 1.0001)):
+        s = copy.deepcopy(base)
+        at(s, path)[key] = val
+        with pytest.raises(BadJob):
+            SC.contact_check(s)
+    with pytest.raises(BadJob, match="min_factor_of_saftey"):
+        SC.contact_check({**base, "contacts": "auto", "auto_contact": {"min_factor_of_saftey": 1}})
+    del base["min_factor_of_safety"]
+    with pytest.raises(BadJob, match="nothing to judge"):
+        SC.contact_check(base)
+
+
+def cube(x, y, z0, z1, x0=0.0, h=5.0, **kw):
+    return {"geometry": {"box": [[x0, 0, z0], [x0 + x, y, z1]]}, "maxh_mm": h, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, **kw}
+
+
+Z = lambda v: {"plane": "z", "at": v}  # noqa: E731
+
+
+def test_block_slid_off_its_support_is_refused():
+    """moved 12 mm off a 10 mm support, every node still found its first partner and carried 20 MPa."""
+    roll = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xyz"]
+    s = {"min_factor_of_safety": 1.5, "max_mesh_change": 0.1, "bodies": {
+        "top": cube(10, 10, 10, 18, fixes=[{"select": Z(18.0), "dofs": "xy", "value_mm": [12, 0, 0]}], loads=[{"select": Z(18.0), "pressure": 20}]),
+        "bottom": cube(10, 10, 0, 10, fixes=roll)},
+        "contacts": [{"a": "top", "select_a": Z(10.0), "b": "bottom", "select_b": Z(10.0), "must_stay_closed": 0.9, "max_pressure_mpa": 50}]}
+    res = SC.contact_check(s)
+    bad = [r for r in res["rows"] if not r["pass"]]
+    assert len(bad) == 1 and "faces slide 12 mm" in bad[0]["text"] and bad[0]["limit"] == pytest.approx(0.5, rel=0.02)
+    s["bodies"]["top"]["fixes"][0]["value_mm"] = [0.05, 0, 0]
+    res = SC.contact_check(s)
+    assert res["pass"], [r["text"] for r in res["rows"]]
+    for c, f, text in zip(res["result"]["coarse"]["contacts"], res["result"]["fine"]["contacts"], ["peak contact pressure"]):  # judged on the unsafe side
+        assert rows_with(res, text)[0]["value"] == pytest.approx(f["peak_pressure_mpa"] + abs(f["peak_pressure_mpa"] - c["peak_pressure_mpa"]))
+
+
+def test_tip_through_a_ledge_beyond_the_search_is_refused():
+    """the seat is watched, the ledge 6 mm under the tip is not (search 5 mm): the tip went 2 mm into it unnoticed."""
+    stop = block(30, 10, 0, 10) + block(100, 10, 0, 2)
+    from netgen.occ import Box, Pnt
+    stop = stop + Box(Pnt(70, 0, 0), Pnt(100, 10, 4))
+    s = {"contacts": [{"a": "strip", "select_a": Z(10.0), "b": "stop", "select_b": {"box": [[0, 0, 3.9], [100, 10, 10.01]]}, "max_pressure_mpa": 1e5}], "bodies": {
+        "strip": cube(100, 10, 10, 14, loads=[{"select": {"plane": "x", "at": 100.0}, "force": [0, 0, -900]}], fixes=[
+            {"select": {"plane": "x", "at": 0.0}, "dofs": "xy"}, {"select": {"box": [[0, 0, 13.9], [31, 10, 14.1]]}, "dofs": "z", "value_mm": -0.02}]),
+        "stop": {**cube(1, 1, 0, 1), "geometry": stop, "fixes": [{"select": Z(0.0)}]}}}
+    res = SC.contact_check(s)
+    r = rows_with(res, "goes")[0]
+    assert not res["pass"] and not r["pass"] and "mm into" in r["text"] and r["value"] > 1
+    assert not rows_with(res, "largest rotation")[0]["pass"]
+
+
+def test_bodies_without_a_declared_contact():
+    """a block pushed 0.05 mm sideways into a neighbour 0.01 mm away that no contact mentions; 0.005 mm stays clear."""
+    def run(dx):
+        return SC.solve_spec({"bodies": {"a": cube(10, 10, 0, 10, fixes=[{"select": Z(10.0), "dofs": "xy", "value_mm": [dx, 0, 0]}], loads=[{"select": Z(10.0), "pressure": 1}]),
+                                         "b": cube(10, 10, -1, 11, x0=10.01, fixes=[{"select": Z(-1.0)}])},
+                              "contacts": [{"a": "a", "select_a": Z(0.0), "rigid": {"plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}}}]})[0].collisions()
+    deep, _, text = run(0.05)
+    assert deep == pytest.approx(0.04, rel=0.02) and "goes" in text
+    assert run(0.005)[2] == ""
+
+
+def test_closed_fraction_counts_the_whole_selected_face():
+    """a 20 mm pad on a 12 mm seat reported 100 % closed, because the other 8 mm lay beyond the search distance."""
+    seat = block(20, 10, 0, 8) + block(12, 10, 0, 10)
+    s = {"bodies": {"pad": cube(20, 10, 10, 18, h=4, loads=[{"select": Z(18.0), "force": [0, 0, -1000]}],
+                                fixes=[{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xy"]),
+                    "seat": {**cube(1, 1, 0, 1, h=4), "geometry": seat, "fixes": [{"select": Z(0.0)}]}},
+         "contacts": [{"a": "pad", "select_a": Z(10.0), "b": "seat", "select_b": {"box": [[0, 0, 7.9], [20, 10, 10.1]]}, "must_stay_closed": 0.9}]}
+    c = SC.solve_spec(s)[1]["contacts"][0]
+    assert c["closed_fraction_of"] == "pad" and c["selected_area_mm2"] == pytest.approx(200) and c["closed_fraction"] <= 0.61
+
+
+def test_same_contact_listed_twice_is_refused():
+    s = two_blocks([{"select": Z(18.0), "pressure": 100.0}])
+    c = s["contacts"][0]
+    for twin in ({**c}, {"a": c["b"], "select_a": c["select_b"], "b": c["a"], "select_b": c["select_a"], "slave": "b"}):
+        with pytest.raises(BadJob, match="list each contact once"):
+            SC.contact_check({**s, "contacts": [c, {**twin, "name": "again"}]})
+    rigid = {"a": "top", "select_a": Z(10.0), "rigid": {"plane": {"point": [0, 0, 10], "normal": [0, 0, 1]}}}
+    one = {"min_factor_of_safety": 1, "bodies": {"top": {**s["bodies"]["top"], "yield_mpa": 250}}, "contacts": [rigid, {**rigid, "friction": 0.0}]}
+    with pytest.raises(BadJob, match="list each contact once"):
+        SC.contact_check(one)
+
+
+def test_second_mesh_must_be_finer_and_strain_small():
+    def one(maxh, E, mesh=None):
+        b = cube(10, 10, 0, 10, h=maxh, loads=[{"select": Z(10.0), "pressure": 10}])
+        b["E_mpa"] = E
+        if mesh:
+            b.pop("geometry")
+            b["mesh"] = mesh
+        return SC.contact_check({"min_factor_of_safety": 1, "bodies": {"a": b}, "contacts": [
+            {"a": "a", "select_a": Z(0.0), "rigid": {"plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}}}]})
+    same = SC.mesh_body({"box": [[0, 0, 0], [10, 10, 10]]}, 5)
+    res = one(5, 2e5, lambda scale: same)
+    assert [r["pass"] for r in res["rows"]].count(False) == 1 and not rows_with(res, "second mesh has 1.00x")[0]["pass"]
+    assert one(5, 2e5)["pass"]
+    res = one(5, 100.0)  # 10 MPa on E = 100 MPa: 10 % strain
+    assert not rows_with(res, "largest strain")[0]["pass"] and rows_with(res, "largest strain")[0]["value"] == pytest.approx(0.1, rel=1e-3)
+
+
+def test_bonded_solids_and_curved_faces(tmp_path):
+    two = bd.Compound([bd.Box(5, 5, 5), bd.Pos(5, 0, 0) * bd.Box(5, 5, 5)])
+    bd.export_step(two, str(tmp_path / "two.step"))
+    s = {"min_factor_of_safety": 1, "bodies": {"a": {**cube(1, 1, 0, 1), "geometry": "two.step", "loads": [{"select": Z(2.5), "pressure": 1}]}},
+         "contacts": [{"a": "a", "select_a": Z(-2.5), "rigid": {"plane": {"point": [0, 0, -2.5], "normal": [0, 0, 1]}}}]}
+    with pytest.raises(BadJob, match="bonded"):
+        SC.contact_check(s, str(tmp_path))
+    s["bodies"]["a"]["bonded"] = True
+    assert SC.contact_check(s, str(tmp_path))["pass"]
+    rod = {"cylinder": {"base": [0, 0, 0], "radius": 5, "height": 10}}
+    assert len(SC.mesh_body(rod, 20, scale=0.5)["tets"]) > 1.5 * len(SC.mesh_body(rod, 20)["tets"])  # finer at curved faces, maxh alone would not do it
+
+
+def test_shrink_fit_hint_and_lame():
+    """0.01 mm interference, shaft r 10 in a 10/20 hub, plane stress: p = E d (c^2 - b^2) / (2 b c^2) = 75 MPa (Lame, same material). Without the exact
+    surfaces the chords of the two meshes clash: refused, with a hint."""
+    fix = [{"select": {"plane": a, "at": 0.0}, "dofs": a} for a in "xyz"]
+    on = lambda x, y, z: np.abs(np.hypot(x, y) - 10) < 1e-3  # noqa: E731
+    cyl = {"cylinder": {"point": [0, 0, 0], "axis": [0, 0, 1], "radius": 10}}
+    from netgen.occ import Axes, Box, Cylinder, Pnt, Vec
+    q, rod = Box(Pnt(0, 0, 0), Pnt(50, 50, 5)), lambda r: Cylinder(Axes(Pnt(0, 0, 0), Vec(0, 0, 1)), r, 5)  # noqa: E731
+    s = {"min_factor_of_safety": 1, "bodies": {n: {**cube(1, 1, 0, 1, h=3), "yield_mpa": 900, "geometry": g, "fixes": fix} for n, g in (
+        ("shaft", rod(10) * q), ("hub", (rod(20) - rod(10)) * q))},
+        "contacts": [{"a": "shaft", "select_a": on, "b": "hub", "select_b": on, "clearance_mm": -0.01}]}
+    res = SC.contact_check(s)
+    assert not res["pass"] and "surface_a" in rows_with(res, "refining the mesh")[0]["text"]
+    s["contacts"][0].update(surface_a=cyl, surface_b=cyl)
+    res = SC.contact_check(s)
+    c = res["result"]["fine"]["contacts"][0]
+    assert res["pass"] and abs(c["normal_force_n"] / c["facing_area_mm2"] / 75 - 1) < 0.01, [r["text"] for r in res["rows"]]

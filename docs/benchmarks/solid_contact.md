@@ -3,7 +3,7 @@
 `phlasma.cad.solid_contact`: each body its own Netgen mesh of 10-node tetrahedra, joined by segment-to-segment mortar contact with a
 continuous piecewise-linear pressure on the slave face, solved by a primal-dual active set. No penalty stiffness. Small displacement,
 small sliding, frictionless or Coulomb. Numbers come from `tests/test_solid_contact.py` unless marked (not in the test); 1 Jan 2027,
-Python 3.13; the whole test file (23 tests) took 46-48 s on a 4-core machine shared with other jobs (load 3-4).
+Python 3.13; the whole test file (32 tests) took 47-50 s on a 4-core machine shared with other jobs (load 3-4).
 
 ## Summary
 
@@ -146,9 +146,29 @@ change, so a job with a fixed `mesh` is refused. The old verb limited overlap to
 
 ## What the check refuses
 
-Solved on two meshes, finer one judged. It fails on: no convergence, a body that slides or lifts off, force or complementarity error above 1e-6, too much pointwise
-overlap, fewer than 10 nodes carrying pressure on a partly closed face, mesh change above 5 %. The node count matters: with 2-3 mm
-elements on a 0.5 mm Hertz patch BOTH meshes missed the contact and agreed on zero pressure, and an earlier version passed that part.
+Solved on two meshes. A limit is judged on the finer value moved to the unsafe side by the change between the meshes; the row gives both numbers.
+Comparisons with published numbers above use the raw value. The check fails on:
+
+| what | limit | whose number |
+|---|---|---|
+| no convergence, a body that slides or lifts off, force or complementarity error | 1e-6 relative | mine |
+| too few nodes carrying pressure on a partly closed face | 10 | mine, from the Hertz runs |
+| overlap between the surfaces | see below | mine |
+| loaded faces that slide past each other | 5 % of the patch length along the slide | mine |
+| closed fraction, where one is asked for | of the WHOLE face `select_a`; area with no partner within `search_mm` counts as open | |
+| gap change larger than `search_mm` | `search_mm` | |
+| bodies that end up inside each other away from a declared contact | 1e-5 of the body size, or the pair's overlap limit | mine |
+| strain / rotation | 0.05 / 0.1 rad | mine |
+| change between the two meshes | 5 % (a spec may set up to 50 %) | lane brief |
+| second mesh not really finer | 1.3x the unknowns in every body, contact facets 1.05x smaller | reviewer / mine |
+
+It refuses to run (BadJob) on an unknown or misspelt key at any level, no requirement at all, the same contact listed twice, `refine_factor` below 1.2, and
+a file with several solids that is not marked `"bonded": true`.
+
+The node count matters: with 2-3 mm elements on a 0.5 mm Hertz patch BOTH meshes missed the contact and agreed on zero pressure, and an earlier
+version passed that part. An independent reviewer then got more bad parts through (1 Jan 2027): a block slid 12 mm off a 10 mm support, a cantilever
+tip pushed 2 mm into a ledge outside the search distance, a pad hanging half off its support and called closed, a misspelt limit that was never
+checked, and `refine_factor` 1.0001. Each now fails or is refused, and each has a test.
 
 **Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
 d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
@@ -160,14 +180,19 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 | closed clamped faces | 0.01 | accepted |
 | NAFEMS roller, 1.0 / 0.25 mm | 0.09 / 0.04 | accepted |
 | Hertz balls, size 0.5 a to 0.12 a | 0.10-0.20 | accepted here; the coarse ones fail on node count or mesh change |
-| jaw in `examples/cad/solid_checks` | 0.16 | accepted (4.5e-6 mm against 7.1e-6) |
+| jaw in `examples/cad/solid_checks` | 0.17 | accepted (4.5e-6 mm against 6.6e-6) |
 | punch, edge size 1.0 / 0.25 mm | 0.83 / 0.06 | rejected / accepted |
 | contact missed by the mesh | no pressure, so no allowance | rejected |
 
 ## Known limits
 
 - Small displacement and small sliding; the gap and partner facets come from the unloaded shape. No self-contact. Linear elastic.
-- Straight-sided tets. Curved contact faces need `surface_a` / `surface_b`, which covers spheres and cylinders only.
+- The sliding, strain and rotation rows refuse what this method cannot answer; they do not correct for it. Nothing is searched again after the parts move.
+- The undeclared-overlap row tests mesh nodes only, so a feature that passes between nodes can be missed. It sees overlap, not touching.
+- Straight-sided tets. Curved contact faces need `surface_a` / `surface_b`, which covers spheres and cylinders only. Without them an uneven curved
+  contact usually fails the mesh-change row, which then names these keys.
+- Stress away from the contact, at small holes and fillets, is only as good as the flat-sided mesh there. Netgen's curvature rule is tightened along with
+  the size on the second mesh, so the mesh-change row can see a coarse hole. That is a warning, not a cure: use `refine_at`.
 - Sharp punch edges have infinite pressure in theory: a pressure limit there fails the mesh-change row, which is the right answer.
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
 - With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
