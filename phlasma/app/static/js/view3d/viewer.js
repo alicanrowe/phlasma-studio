@@ -170,7 +170,7 @@ export class Viewer {
 
   /** stress on one part, its unbent outline kept as a faint line, the parts round it see-through */
   async showStress(sim, url, pose, { parts = null } = {}) {
-    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !(p.context && !p.shown));
+    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !p.context);
     const [geos, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
     if (n !== this.seq) return false;
     if (!geos) return null;
@@ -209,7 +209,7 @@ export class Viewer {
   }
   /** where a hit on the bent shape sits in its triangle, and the same place on the part as it was made */
   _pickAt(hit, g) {
-    const geo = hit.object.geometry, P = geo.getAttribute('position'), S = geo.userData.from.getAttribute('position'), i = hit.face.a, V = (a, k) => new Vector3().fromBufferAttribute(a, i + k), A = V(P, 0), B = V(P, 1), C = V(P, 2), q = hit.object.worldToLocal(hit.point.clone()), all = B.clone().sub(A).cross(C.clone().sub(A)).length() || 1;
+    const geo = hit.object.geometry, P = geo.getAttribute('position'), S = geo.userData.from.getAttribute('position'), i = hit.face.a, V = (a, k) => new Vector3().fromBufferAttribute(a, i + k), A = V(P, 0), B = V(P, 1), C = V(P, 2), q = hit.point.clone().applyMatrix4(hit.object.matrixWorld.clone().invert()), all = B.clone().sub(A).cross(C.clone().sub(A)).length() || 1;
     const a = B.clone().sub(q).cross(C.clone().sub(q)).length() / all, b = C.clone().sub(q).cross(A.clone().sub(q)).length() / all, c = Math.max(0, 1 - a - b), m = g.children.find((x) => x.isMesh);
     return { w: [a, b, c], at: V(S, 0).multiplyScalar(a).add(V(S, 1).multiplyScalar(b)).add(V(S, 2).multiplyScalar(c)).applyMatrix4(m.matrixWorld).toArray() };
   }

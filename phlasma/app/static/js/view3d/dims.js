@@ -75,6 +75,7 @@ export class Dims {
       return out;
     }
     for (const r of [0, 18, 40, 70, 110, 160]) for (const t of [0.5, 0.32, 0.68, 0.14, 0.86]) out.push([A[0] + dx * t + nx * (reach + r), A[1] + dy * t + ny * (reach + r), A[0] + dx * t, A[1] + dy * t, r]);
+    for (const r of [0, 18, 40]) for (const t of [0.3, 0.7]) { const e = (t < 0.5 ? -1 : 1) * Math.sign(dx || 1) * (w / 2 - 6); if (Math.abs(ny) > 0.7) out.push([A[0] + dx * t + nx * (reach + r) + e, A[1] + dy * t + ny * (reach + r), A[0] + dx * t, A[1] + dy * t, r]); } // over the line but hanging out to one side
     const ex = Math.abs(ux) * (w / 2) + Math.abs(uy) * (hh / 2); for (const k of [14, 34, 62]) for (const [e, s] of [[B, 1], [A, -1]]) out.push([e[0] + s * ux * (ex + k), e[1] + s * uy * (ex + k), e[0], e[1], k]); // in line with it, past an end
     for (const r of [0, 20, 50]) out.push([m[0] - nx * (reach + r), m[1] - ny * (reach + r), m[0], m[1], r]);
     for (const k of [70, 120, 180]) for (let a = 0; a < 8; a++) { const x = Math.cos(a * Math.PI / 4), y = Math.sin(a * Math.PI / 4); out.push([m[0] + x * (w / 2 + k), m[1] + y * (hh / 2 + k), m[0], m[1], k]); }
@@ -89,14 +90,17 @@ export class Dims {
       const g = geo.get(it), spots = this.spots(it, v, g), ok = !(g.a[2] > 1 || g.b[2] > 1); let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
         const p = spots[k], q = boxAt(p[0], p[1], it); if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > low || taken.some((z) => hit(q, z))) continue;
-        let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost) continue; // shortest way from the line to the words
+        let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost || (it.pr === 2 && Math.hypot(p[0] - p[2], Math.max(0, Math.abs(p[1] - p[3]) - it.hh)) > 130 + it.w / 2)) continue; // shortest way from the line to the words
         for (const poly of all) if (c < cost && over(q, poly)) c += 400; if (c >= cost) continue;
-        for (const o of this.items) { const l = geo.get(o); if (!l.cloth && l.off && (crosses(q, l.a, l.A) || crosses(q, l.b, l.B))) c += 45; if (o !== it && !l.cloth && crosses(q, l.A, l.B)) c += 120; else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
+        // on another size's line is bad, and right beside one is nearly as bad: it would be read as that size
+        for (const o of this.items) { const l = geo.get(o); if (!l.cloth && l.off && (crosses(q, l.a, l.A) || crosses(q, l.b, l.B))) c += 45; if (o !== it && !l.cloth && crosses(q, l.A, l.B)) c += 120; else if (o !== it && !l.cloth) { const e = (u) => Math.hypot(Math.max(q[0] - u[0], 0, u[0] - q[2]), Math.max(q[1] - u[1], 0, u[1] - q[3])), n = Math.min(e(l.m), e(l.A), e(l.B)); if (n < 20 && n < e([p[2], p[3]]) + 1) c += 70; } else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
+        if (c < cost && p[4] > 12 && !g.cloth) for (const o of this.items) { const l = geo.get(o); if (o !== it && !l.cloth && cuts([p[2], p[3]], [p[0], p[1]], l.A, l.B)) c += 60; }
         if (c < cost && p[4] > 12 && taken.some((z) => crosses(z, [p[2], p[3]], [p[0], p[1]]))) c += 150;
         if (c < cost) { cost = c; best = { p, q, k }; }
       }
       // every place by the line is taken or on the part: the nearest clear patch of black, if there is one
-      if (ok && (!best || cost > 380)) { const [p] = spots; let far = 1e9, got = null; for (let y = it.hh / 2 + 6; y < low - it.hh / 2; y += 14) for (let x = it.w / 2 + 8; x <= v.w - it.w / 2 - 8; x += 18) { const d = Math.hypot(x - p[2], y - p[3]); if (d >= far) continue; const q = boxAt(x, y, it); if (taken.some((z) => hit(q, z)) || all.some((o) => over(q, o))) continue; far = d; got = { p: [x, y, p[2], p[3], 99], q, k: -2 }; } if (got && far < 420) best = got; else if (best && it.pr === 2) best = null; }
+      if (ok && (!best || cost > 380)) { const [p] = spots; let far = 1e9, got = null; for (let y = it.hh / 2 + 6; y < low - it.hh / 2; y += 14) for (let x = it.w / 2 + 8; x <= v.w - it.w / 2 - 8; x += 18) { const d = Math.hypot(x - p[2], y - p[3]); if (d >= far) continue; const q = boxAt(x, y, it); if (taken.some((z) => hit(q, z)) || all.some((o) => over(q, o))) continue; far = d; got = { p: [x, y, p[2], p[3], 99], q, k: -2 }; } if (got && far < (it.pr === 2 ? 130 : 420)) best = got; else if (best && it.pr === 2) best = null; }
+      if (best && best.k >= 0 && it.pr === 2 && cost > 140) best = null; // a size nobody can change is left out rather than tangled
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(v.w - it.w / 2 - 8, Math.max(it.w / 2 + 8, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(it.hh / 2 + 6, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
       it.g.classList.toggle('behind', cloth && !g.cloth && v.hidden(it.d.a) && v.hidden(it.d.b));
@@ -119,6 +123,8 @@ export class Dims {
   }
 }
 
+/** do two straight lines cross, or come within a few pixels of it */
+function cuts(a, b, c, d) { const e = 5 / (Math.hypot(d[0] - c[0], d[1] - c[1]) || 1), C = [c[0] - (d[0] - c[0]) * e, c[1] - (d[1] - c[1]) * e], D = [d[0] + (d[0] - c[0]) * e, d[1] + (d[1] - c[1]) * e], s = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return s(a, b, C) * s(a, b, D) < 0 && s(C, D, a) * s(C, D, b) < 0; }
 /** does a straight line pass through the box */
 function crosses(q, a, b) { for (let k = 0; k <= 16; k++) { const x = a[0] + ((b[0] - a[0]) * k) / 16, y = a[1] + ((b[1] - a[1]) * k) / 16; if (x > q[0] - 3 && x < q[2] + 3 && y > q[1] - 3 && y < q[3] + 3) return true; } return false; }
 /** does the box touch a convex outline (separating lines) */

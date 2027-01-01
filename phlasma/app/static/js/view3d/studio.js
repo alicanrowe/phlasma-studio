@@ -79,7 +79,7 @@ const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec =
 const FINISH = {
   plate: { mode: 1, flat: 0.27, side: 0.42, lay: 0.36, mark: 0.085 },     // brushed along the sheet, its edge cut by a waterjet
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
-  ground: { mode: 2, flat: 0.25, side: 0.27, lay: 0.50, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
+  ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
   drawn: { mode: 3, flat: 0.24, side: 0.24, lay: 0.50, mark: 0.10 },     // wire and bar pulled through a die
   blackoxide: { mode: 2, flat: 0.40, side: 0.38, lay: 0.25, mark: 0.08, color: [0.055, 0.056, 0.060] },
@@ -97,7 +97,7 @@ export function finishOf(part, box, geos = []) {
   const e = [0, 1, 2].map((k) => box.max.getComponent(k) - box.min.getComponent(k)), c = [0, 1, 2].map((k) => (box.max.getComponent(k) + box.min.getComponent(k)) / 2), near = (a, b) => Math.abs(a - b) < 0.03 * Math.max(a, b);
   const order = [0, 1, 2].sort((a, b) => e[a] - e[b]), pair = near(e[0], e[1]) ? 2 : near(e[0], e[2]) ? 1 : near(e[1], e[2]) ? 0 : -1;
   const round = pair >= 0 && isRound(geos, pair, c, e);
-  const id = FINISH[part?.finish] ? part.finish : BY_MATERIAL[part?.material?.id] || (round ? 'turned' : 'plate');
+  const id = part?.material?.id === 'music_wire' ? 'drawn' : FINISH[part?.finish] ? part.finish : BY_MATERIAL[part?.material?.id] || (round ? 'turned' : 'plate');
   const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
@@ -115,7 +115,7 @@ export function surface(m, cloth = false, fin = null) {
   mat.roughness = fin.flat;
   const lay = fin.lay > 0;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.42 / (fin.size || 1e9) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) } };
   mat.userData.grain = u.uGrain;
   mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
