@@ -94,7 +94,7 @@ def serve():
                 run = run_verb(t["_m"], t["_v"], t["_fn"], a.get("job") or {}, out, echo=False, **(a.get("opts") or {}))
                 run["out"] = out
                 res = {"content": [{"type": "text", "text": json.dumps({**_summary(run), "run": run}, default=str)}],
-                       "isError": run.get("status") not in ("ok",)}
+                       "isError": run.get("status") not in ("ok", "not_fully_checked")}
         elif rid is None:  # notification
             continue
         else:
