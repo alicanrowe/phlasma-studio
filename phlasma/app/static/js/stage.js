@@ -353,7 +353,7 @@ export class Stage {
     if (!this.gl) return;
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
-    this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
+    this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
     this.dims.set(this.local(this.view, p.dims, false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
     this.caption('', 'A first shape. Only the sizes you asked for are settled.');
   }
@@ -361,7 +361,15 @@ export class Stage {
   trial(sizes) {
     if (!this.gl) return;
     this.canvas.style.visibility = ''; this.mode = 'trial'; this.dims.hide(true);
-    if (this.v.showFrame(sizes)) { this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor('clamp', this.v.ext), false); }
+    const misty = this.misty; this.misty = false; if (misty) this.caption('', ''); const fresh = this.v.showFrame(sizes), view = viewFor('clamp', this.v.ext); this.v.floor.group.visible = true;
+    if (fresh && !misty) { this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], view, false); } else if (!this.v.framed) this.v.fit([], view, true, { keep: true }); // each size it tries keeps its whole outline in the picture
+  }
+  /** the first seconds of a part nobody has made before: a faint shape of its kind, at once. near: an earlier one to borrow, when there is one */
+  async wait(verb, inputs, near, still) {
+    if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
+    if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
+    if (!near) return; const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
+    const ok = await this.v.showParts(w.parts, w.joints, (p) => api.file(w.id, p)); if (!ok) return; if (!still() || this.mode === 'part') return; put(); say(false);
   }
   light(keys) { this.lit = keys; if (this.gl) this.dims.light(keys); }
 }

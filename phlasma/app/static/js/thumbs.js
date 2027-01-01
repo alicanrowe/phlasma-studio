@@ -37,6 +37,7 @@ async function pump() {
 }
 /** calls back with a picture's address, or null when there is none to take. saved: the server has one already */
 export function picture(id, done, saved = false) {
-  if (mem.has(id)) return done(mem.get(id)); if (off || !webglWorks()) return done(null);
+  if (mem.has(id)) return done(mem.get(id)); if (saved && shelf) { mem.set(id, thumb(id)); return done(thumb(id)); } // one that is kept already is only an address: all of them load at once
+  if (off || !webglWorks()) return done(null);
   if (want.has(id)) { want.get(id).push(done); return; } want.set(id, [done]); has.set(id, saved); line.push(id); pump();
 }

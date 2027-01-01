@@ -17,8 +17,9 @@ const wrap = (text, px, lim) => { const out = []; for (const w of text.split(' '
 
 export function chart(sim, W, H) {
   const F = Math.max(13, parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.87), lh = F * 1.25, X = sim.x.values, [x0, x1] = sim.range.x, all = sim.series.flatMap((q) => q.values).filter((v) => v != null && isFinite(v)), lim = sim.limit?.value;
-  // a need far below what there is would lie on the floor of an even scale: then each step up is ten times the one below
-  const log = sim.y.scale === 'log' || (sim.y.scale !== 'linear' && lim > 0 && all.length && Math.min(...all) > 0 && Math.max(...all) > 12 * lim && lim < 0.1 * sim.range.y[1]), y0 = log ? 10 ** Math.floor(Math.log10(Math.min(lim, ...all) * 0.999)) : sim.range.y[0], y1 = log ? 10 ** Math.ceil(Math.log10(Math.max(...all, lim) * 1.001)) : sim.range.y[1], f = log ? Math.log10 : (v) => v;
+  // a need far below what there is would lie on the floor of the scale and say nothing: two plain bars say it at a glance
+  if (sim.point && sim.y.scale !== 'log' && lim > 0 && sim.limit.good === 'above' && sim.point.y > 8 * lim) return bars(sim, W, F);
+  const log = sim.y.scale === 'log', y0 = log ? 10 ** Math.floor(Math.log10(Math.min(lim, ...all) * 0.999)) : sim.range.y[0], y1 = log ? 10 ** Math.ceil(Math.log10(Math.max(...all, lim) * 1.001)) : sim.range.y[1], f = log ? Math.log10 : (v) => v;
   const alone = sim.series.length === 1 && (sim.series[0].label === sim.y.label || !sim.series[0].label), ends = []; // said once, on the axis
   sim.series.forEach((q, n) => { if (!alone) { let k = q.values.length - 1; while (k > 0 && (q.values[k] == null || !isFinite(q.values[k]))) k--; ends.push({ text: regroup(q.label), v: q.values[k], x: X[k], cls: `name n${n % 4}` }); } });
   if (sim.limit) ends.push({ text: regroup(sim.limit.label), v: lim, x: x1, cls: 'name lim' });
@@ -51,6 +52,16 @@ export function chart(sim, W, H) {
     read.setAttribute('x', Math.max(L, Math.min(px(X[i]) + 8, W - wide(read.textContent, F) - 8))); svg.classList.add('reading');
   });
   svg.addEventListener('pointerleave', () => svg.classList.remove('reading'));
+  return svg;
+}
+
+/** what there is over what is needed, at one even scale that starts at nothing */
+function bars(sim, W, F) {
+  const P = sim.point, lim = sim.limit.value, at = (q) => q.values[sim.x.values.reduce((b, x, k) => (Math.abs(x - P.x) < Math.abs(sim.x.values[b] - P.x) ? k : b), 0)], big = F * 1.9, full = Math.min(W, 760), gap = F * 5.4, least = sim.series.slice(1).map((q) => [q.label, at(q)]).filter(([, v]) => v > 0);
+  const rows = [[sim.series[0].label || sim.y.label, P.y, 'has'], ...least.map(([l, v]) => [l, v, 'needs']), [sim.limit.label, lim, 'needs']], said = /([\d.,]+)× what it needs/.exec(P.label || '')?.[1], times = P.y / (least[0]?.[1] || lim), H = big * 2.2 + gap * rows.length, head = `${said || (times >= 10 ? num(Math.round(times)) : num(Number(times.toPrecision(2))))}× what ${least.length ? 'it needs' : 'is needed, margin included'}`;
+  const svg = s('svg', { class: 'chart plain', viewBox: `0 0 ${full} ${H}`, width: full, height: H, style: `font-size:${F}px`, role: 'img', 'aria-label': `${sim.title}. ${head}.` });
+  svg.append(s('text', { x: 0, y: big, class: 'point-name', style: `font-size:${big}px` }, head), s('text', { x: 0, y: big + F * 1.7, class: 'axis' }, `${sim.x.label ? `${sim.x.label}: ` : 'At '}${withU(P.x, sim.x.unit)}`));
+  rows.forEach(([label, v, cls], n) => { const y = big * 2.2 + F * 2.2 + n * gap; svg.append(s('text', { x: 0, y, class: 'name n0' }, regroup(label)), s('text', { x: full, y, class: 'point-name', 'text-anchor': 'end' }, withU(v, sim.y.unit)), s('rect', { x: 0, y: y + F * 0.8, width: Math.max(2, (full * v) / P.y), height: 6, fill: cls === 'has' ? '#fff' : '#b5b5b5' })); });
   return svg;
 }
 

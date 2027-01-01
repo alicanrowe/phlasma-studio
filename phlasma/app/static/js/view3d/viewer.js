@@ -220,16 +220,19 @@ export class Viewer {
     for (const [id, gs, m] of [['stand-cap', [cap, knob], wood], ['stand-post', [post], steel], ['stand-base', [base], iron]]) { const g = this.add(id, gs, m, null, { edges: 0 }); g.userData.body = true; g.children.forEach((q) => { q.userData.own = true; }); }
   }
 
+  /** everything on show as a faint shape: this is roughly what is coming, and nothing about it is settled */
+  mist() { for (const g of this.parts.values()) { for (const x of [...g.children]) if (x.userData.edge || x.isLineSegments) g.remove(x); g.userData.context = true; this.faint(g, 0.035, 0.5); } this.floor.group.visible = false; this.solid = false; this.frameKey = null; this.draw(); }
   /** a clamp frame at the sizes the search is trying right now, so the search can be watched */
   showFrame({ O, T, a, t, d }) {
     const key = [O, T, a, t, d].join(); if (key === this.frameKey && this.parts.has('trial')) return;
     this.seq++; const fresh = !this.parts.has('trial'); this.clear(); this.frameKey = key; this.spread = null;
-    const W = T + 2 * a, H = O + 2 * a, s = new Shape(); s.moveTo(0, 0); for (const [x, y] of [[W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]) s.lineTo(x, y); s.closePath();
+    const W = T + 2 * a, H = O + 2 * a, s = new Shape(); P = [[0, 0], [W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]; // corners rounded as the finished frame's are
+    P.forEach((p, k) => { const q = P[(k + 7) % 8], n = P[(k + 1) % 8], to = (o) => { const l = Math.hypot(o[0] - p[0], o[1] - p[1]), R = Math.min(l / 2, a * 0.42); return [p[0] + ((o[0] - p[0]) * R) / l, p[1] + ((o[1] - p[1]) * R) / l]; }, u = to(q), w = to(n), c = (i, j) => p[i] + (j[i] - p[i]) * 0.448; if (k) s.lineTo(...u); else s.moveTo(...u); s.bezierCurveTo(c(0, u), c(1, u), c(0, w), c(1, w), ...w); }); s.closePath();
     const own = (id, geos, part) => this.add(id, geos, surface(part.material, false, finishOf(part, boxOf(geos), geos)), null).children.forEach((x) => { x.userData.own = true; });
-    own('trial', [new ExtrudeGeometry(s, { depth: t, bevelEnabled: false })], { finish: 'plate', grain: [0, 1, 0], material: { color: [0.78, 0.79, 0.8], metalness: 1 } });
+    own('trial', [new ExtrudeGeometry(s, { depth: t, bevelEnabled: false, curveSegments: 20 })], { finish: 'plate', grain: [0, 1, 0], material: { color: [0.78, 0.79, 0.8], metalness: 1 } });
     const D = d || Math.max(6, a * 0.28), y0 = a + O, top = y0 + O + a + 25, rod = (r, L, y, X = a + T, ax = 0) => { const g = new CylinderGeometry(r, r, L, 48); if (ax) g.rotateZ(Math.PI / 2); g.translate(X, y, t / 2); return g; };
     own('trial-screw', [rod(D / 2, top - y0, (top + y0) / 2)], { finish: 'blackoxide', material: {} }); const L = D * 12, ball = (x) => { const g = new SphereGeometry(D * 0.62, 32, 20); g.translate(x, top + D * 1.2, t / 2); return g; };
-    own('trial-bar', [rod(D * 1.05, D * 2.4, top + D * 1.2), rod(D * 0.36, L, top + D * 1.2, a + T, 1), ball(a + T - L / 2), ball(a + T + L / 2), rod(D * 1.15, D * 0.6, y0 - D * 0.3)], { finish: 'zinc', material: {} });
+    own('trial-bar', [rod(D * 1.05, D * 2.4, top + D * 1.2), rod(D * 0.36, L, top + D * 1.2, a + T, 1), rod(D * 1.15, D * 0.6, y0 - D * 0.3)], { finish: 'zinc', material: {} }); own('trial-balls', [ball(a + T - L / 2), ball(a + T + L / 2)], { finish: 'painted', material: {} });
     this.clearGhost(); this.solid = false; this.move(); this.measure(); if (fresh) return true; this.draw();
   }
 
