@@ -39,7 +39,7 @@ export function chart(sim, W, H) {
   for (const e of ends) { const at = px(e.x), x = W - R + 12, mid = e.y + e.h / 2; if (Math.abs(mid - py(e.v)) > 5 || at < W - R - 3) svg.append(s('path', { class: 'tie', d: `M${at + 3} ${py(e.v)}L${x - 4} ${mid}` })); e.lines.forEach((l, k) => svg.append(t(x, e.y + lh * k + F * 0.98, l, e.cls))); }
   if (sim.point) {
     const P = sim.point, cx = px(P.x), cy = py(P.y), text = regroup(P.label), w = wide(text, F, true), g = 12; // beside its dot, on whichever side is clear of the lines
-    const spots = [[cx - g - w, cy - g], [cx + g, cy - g], [cx + g, cy + g + F * 0.8], [cx - g - w, cy + g + F * 0.8], [cx - w / 2, cy - g - 6], [cx - w / 2, cy + g + F + 6]];
+    const spots = [[cx - g - w, cy - g], [cx + g, cy - g], [cx + g, cy + g + F * 0.8], [cx - g - w, cy + g + F * 0.8], [cx - w / 2, cy - g - 6], [cx - w / 2, cy + g + F + 6], ...[6, 20, 36].flatMap((d) => [[Math.max(L + 6, cx - w / 2), cy + g + F + d], [Math.max(L + 6, cx - w / 2), cy - g - d]])];
     const clash = ([x, b]) => { const q = [x - 4, b - F - 2, x + w + 4, b + 5]; let n = q[0] < L || q[2] > W - R || q[1] < T - lh ? 400 : 0; if (sim.limit && py(lim) > q[1] && py(lim) < q[3]) n += 30; for (const o of sim.series) for (let i = 1; i < X.length; i++) { const a = o.values[i - 1], c = o.values[i]; if (a == null || c == null) continue; for (let k = 0; k <= 8; k++) { const u = px(X[i - 1] + ((X[i] - X[i - 1]) * k) / 8), v = py(a + ((c - a) * k) / 8); if (u > q[0] && u < q[2] && v > q[1] && v < q[3]) n++; } } return n; };
     const [x, b] = spots.map((p, k) => [p, clash(p) + k * 0.1]).sort((a, c) => a[1] - c[1])[0][0]; svg.append(s('circle', { class: 'point', cx, cy, r: 5 }), t(x, b, text, 'point-name'));
   }

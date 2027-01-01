@@ -47,7 +47,8 @@ export function hints() {
   const hide = () => { clearTimeout(t); on = null; if (tip.matches(':popover-open')) tip.hidePopover(); };
   addEventListener('pointerover', (e) => {
     const el = e.pointerType !== 'touch' && e.target.closest?.('[data-hint]'); if (el === on) return; hide(); if (!el?.dataset.hint) return; on = el;
-    t = setTimeout(() => { if (!el.isConnected || e.buttons || document.querySelector('.peek:popover-open') || document.activeElement?.closest('[data-hint]') === el) return; tip.textContent = el.dataset.hint; tip.showPopover(); const r = el.getBoundingClientRect(); Object.assign(tip.style, { left: `${Math.max(12, Math.min(innerWidth - tip.offsetWidth - 12, r.left))}px`, top: `${r.bottom + 8 + tip.offsetHeight < innerHeight ? r.bottom + 8 : r.top - tip.offsetHeight - 8}px` }); }, 350);
+    const said = el.dataset.hint; t = setTimeout(() => { if (!el.isConnected || el.dataset.hint !== said || e.buttons || document.querySelector('.peek:popover-open') || document.activeElement?.closest('[data-hint]') === el) return; tip.textContent = el.dataset.hint; tip.showPopover(); const r = el.getBoundingClientRect(); Object.assign(tip.style, { left: `${Math.max(12, Math.min(innerWidth - tip.offsetWidth - 12, r.left))}px`, top: `${r.bottom + 8 + tip.offsetHeight < innerHeight ? r.bottom + 8 : r.top - tip.offsetHeight - 8}px` }); }, 350);
   });
-  addEventListener('pointerdown', hide, true); addEventListener('keydown', hide, true); addEventListener('scroll', hide, true);
+  addEventListener('pointerdown', hide, true); addEventListener('keydown', hide, true); addEventListener('scroll', hide, true); addEventListener('popstate', hide);
+  new MutationObserver(() => { if (on && (!on.isConnected || tip.textContent !== on.dataset.hint) && tip.matches(':popover-open')) hide(); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hint'] });
 }
