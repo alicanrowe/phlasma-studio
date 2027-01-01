@@ -14,7 +14,12 @@ import warp as wp
 from .layer_order import k_order
 
 
-def shoot(P, N, A, B, C, reach):
+def shoot(P, N, A, B, C, reach, chunk=256):
+    """_shoot, `chunk` lines at a time: every line is tried on every triangle, which for a fine mesh would not fit in memory at once."""
+    return tuple(np.concatenate(q) for q in zip(*(_shoot(P[i:i + chunk], N[i:i + chunk], A, B, C, reach) for i in range(0, max(len(P), 1), chunk))))
+
+
+def _shoot(P, N, A, B, C, reach):
     """For each line P + s N, |s| <= reach: the outermost triangle it meets (-1 if none) and the barycentric weights."""
     e1, e2 = B - A, C - A
     h = np.cross(N[:, None], e2[None])
