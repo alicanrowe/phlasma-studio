@@ -32,6 +32,7 @@ export function chart(sim, W, H) {
   svg.append(t(0, F, `${sim.y.label}${sim.y.unit && sim.y.unit !== 'x' ? `, ${sim.y.unit}` : ''}${log ? '. Each line is ten times the one below' : ''}`, 'axis'), t(W - R, H - 6, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
   if (sim.limit) svg.append(s('path', { class: 'limit', d: `M${L} ${py(lim)}H${W - R}` }));
   sim.series.forEach((q, n) => { let d = '', pen = 'M'; q.values.forEach((v, i) => { if (v == null || !isFinite(v)) { pen = 'M'; return; } d += `${pen}${px(X[i]).toFixed(1)} ${py(v).toFixed(1)}`; pen = 'L'; }); svg.append(s('path', { class: `series s${n % 4}`, d })); });
+  for (const e of ends.filter((q) => px(q.x) < W - R - 60)) { ends.splice(ends.indexOf(e), 1); e.lines = [e.text]; svg.append(t(px(e.x) + 8, py(e.v) + F * 1.15, e.text, e.cls)); } // a line that stops early is named where it stops
   // names stand at the end of their lines, pushed apart where two lines end close together
   ends.sort((a, b) => py(a.v) - py(b.v)); let y = T - lh; for (const e of ends) { e.y = Math.max(y, py(e.v) - e.h / 2); y = e.y + e.h + 4; }
   y = H - B + lh * 0.6; for (const e of [...ends].reverse()) { e.y = Math.min(e.y, y - e.h); y = e.y - 4; }

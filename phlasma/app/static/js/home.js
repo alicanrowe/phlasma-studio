@@ -33,7 +33,7 @@ export class Home {
   }
   hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, n ? h('b', { text: `Phlasma makes ${count(n)} kinds of part so far, shown below. ` }) : null, 'Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.'); }
   size() { this.ta.style.height = 'auto'; this.ta.style.height = `${this.ta.scrollHeight}px`; }
-  catalog(cat) { this.cat = cat; const n = count(cat.length); this.ex.textContent = `${n.charAt(0).toUpperCase()}${n.slice(1)} kinds of part so far. Open one to start from it.`; if (!this.ta.value.trim()) this.got.replaceChildren(this.hint()); this.examples(); }
+  catalog(cat) { this.cat = cat; this.ex.textContent = 'Open one to start from it'; if (!this.ta.value.trim()) this.got.replaceChildren(this.hint()); this.examples(); }
   /** what this computer can't do yet, said once */
   lacks(list) { this.foot.hidden = !list?.length; this.foot.textContent = (list || []).join(' '); }
   /** an example that has already been made opens finished; one that hasn't is made */

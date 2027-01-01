@@ -153,9 +153,11 @@ function sizeBox(d, el) {
     if (e.newState !== 'closed') return; b.remove(); el.classList.remove('editing'); if (box === b) box = null;
     if (!done && typing) { const j = judge(q, inp.value); if (j.msg && !j.empty) { if (i) sentence.reject(i.key, inp.value, j.msg); else set({ note: `${d.label} is still ${withUnit(d.value, d.unit)}. ${j.msg}` }); } } leader();
   });
-  const r = el.getBoundingClientRect(), S = stage.main.getBoundingClientRect(), R = Math.min(innerWidth, S.right) - 12; b.showPopover(); leader(); const w = b.offsetWidth, tall = b.offsetHeight; // beside the label, so the line it measures stays in sight, and always inside the stage
-  const spots = [[r.right + 14, r.top - 20], [r.left - w - 14, r.top - 20], [(r.left + r.right - w) / 2, r.bottom + 12], [(r.left + r.right - w) / 2, r.top - tall - 12]], ok = ([x, y]) => x >= S.left + 12 && x + w <= R && y >= 12 && y + tall <= innerHeight - 12, [x, y] = spots.find(ok) || spots[0];
-  Object.assign(b.style, { left: `${Math.max(12, Math.min(R - w, x))}px`, top: `${Math.max(12, Math.min(innerHeight - tall - 12, y))}px` }); inp.select(); inp.focus();
+  const r = el.getBoundingClientRect(), S = stage.main.getBoundingClientRect(), R = Math.min(innerWidth, S.right) - 12; b.showPopover(); leader(); const w = b.offsetWidth, tall = b.offsetHeight; // beside the label and always inside the stage, never over the checks
+  const P = stage.partBox(), lo = S.left + 12, hit = (a, c) => Math.max(0, Math.min(a[2], c[2]) - Math.max(a[0], c[0])) * Math.max(0, Math.min(a[3], c[3]) - Math.max(a[1], c[1]));
+  const fit = ([x, y]) => [Math.max(lo, Math.min(R - w, x)), Math.max(12, Math.min(S.bottom - tall + 8, y))], spots = [[r.right + 14, r.top - 20], [r.left - w - 14, r.top - 20], [r.left, r.bottom + 12], [r.left, r.top - tall - 12], [R - w, r.bottom + 12], [R - w, r.top - tall - 12]].map(fit);
+  const [x, y] = spots.map(([a, c], n) => [a, c, 4 * hit([a, c, a + w, c + tall], [r.left - 4, r.top - 4, r.right + 4, r.bottom + 4]) + (P ? hit([a, c, a + w, c + tall], P) : 0) + n * 300]).sort((a, c) => a[2] - c[2])[0]; // where it hides the least of the part
+  const floor = () => { b.style.top = `${Math.max(12, Math.min(S.bottom - b.offsetHeight + 8, y))}px`; }; b.style.left = `${x}px`; floor(); new ResizeObserver(floor).observe(b); inp.select(); inp.focus();
 }
 
 // ---- a change said in words: it's staged like any other, so the shape shows it before anything runs
@@ -270,7 +272,7 @@ function trial(d, inputs) {
 // ---- two versions against each other
 async function compare(id) {
   const now = get().view, other = await api.view(id).catch(() => null); if (!other || !now || get().view !== now) return;
-  const l = familyOf(get().runs, now.id), name = (v) => `Version ${l.findIndex((x) => x.id === v.id) + 1}`, says = (v) => versionName(l.find((x) => x.id === v.id) || v), older = other.created < now.created ? [other, now] : [now, other];
+  const l = familyOf(get().runs, now.id), name = (v) => `Version ${l.findIndex((x) => x.id === v.id) + 1}`, says = (v) => versionName(l.find((x) => x.id === v.id) || v).replace(/^First version$/, 'The first one'), older = other.created < now.created ? [other, now] : [now, other];
   stage.cmpNames = older.map(name); set({ cmp: { a: older[0], b: older[1], names: older.map(name), says: older.map(says), how: get().cmp?.how || 'over' }, sel: null }); roll.scrollTop = 0; await stage.compare(older[0], older[1], get().cmp.how);
 }
 function how(k) { const c = get().cmp; set({ cmp: { ...c, how: k } }); stage.compare(c.a, c.b, k); }
@@ -382,16 +384,17 @@ function finished(s) {
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
-  if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Get the report' }), h('button', { type: 'button', class: 'link', onclick: () => files.open(v), text: 'Other files' }));
+  if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Get the report' }));
   else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v), text: 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = fam.findIndex((r) => r.id === v.id);
   if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, v.id) }, `Version ${at + 1} of ${fam.length}`));
+  if (report) acts.push(h('button', { type: 'button', class: 'link', onclick: () => files.open(v), text: 'Files' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
   panel.replaceChildren(...kids);
   const ch = changes(prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
 
   const mats = new Map(); for (const p of v.parts || []) if (!p.context && p.shown !== 'context' && p.material?.label) mats.set(p.material.label, [...(mats.get(p.material.label) || []), low(partName(p.name))]);
-  const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? [...mats.keys()].join(', ') : [...mats].map(([m, names]) => (mats.size === 1 ? m.charAt(0).toUpperCase() + m.slice(1) : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
+  const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? `Materials: ${[...mats.keys()].join(', ')}` : [...mats].map(([m, names]) => (mats.size === 1 ? `Made of ${m}` : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
   about.replaceChildren(...[v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: own })) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null, h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Made'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
     v.record?.limits?.length ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), h('ul', { class: 'notes' }, v.record.limits.map((x) => h('li', { text: uncovered(x) })))) : null].filter(Boolean));

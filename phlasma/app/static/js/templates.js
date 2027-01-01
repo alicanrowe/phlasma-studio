@@ -55,8 +55,12 @@ export function compose(verb, title, inputs) {
 
 /** leave out the clauses whose input this version of the catalog doesn't have */
 function drop(toks, by) {
-  const out = [];
-  for (const t of toks) { if (t.key && !by.has(t.key)) { out.pop(); continue; } out.push(out.length || !t.text ? t : { text: t.text.replace(/^[\s,]*(?:and\s)?(.)/, (_, c) => c.toUpperCase()) }); }
+  const out = []; let gone = false;
+  for (const t of toks.map((x) => ({ ...x }))) {
+    if (t.key && !by.has(t.key)) { const l = out.at(-1); if (l?.text) { l.text = l.text.includes(',') ? l.text.slice(0, l.text.lastIndexOf(',')) : ''; if (!l.text) out.pop(); } gone = true; continue; }
+    if (gone && t.text) { const n = t.text.indexOf(','); t.text = n < 0 ? '' : t.text.slice(n); gone = false; if (!t.text) continue; } // the rest of a clause goes with its quantity
+    out.push(out.length || !t.text ? t : { text: t.text.replace(/^[\s,]*(?:and\s)?(.)/, (_, c) => c.toUpperCase()) });
+  }
   return out;
 }
 

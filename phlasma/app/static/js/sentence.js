@@ -74,7 +74,7 @@ export class Sentence {
     b.fit = h('span', { class: 'fit' }, b.input);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
     b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit); b.el.dataset.hint = means(i, i.value);
-    b.el.addEventListener('click', (e) => { if (performance.now() - (this.dragged || 0) < 80) e.preventDefault(); }); // letting go of a drag isn't a click
+    b.el.addEventListener('click', (e) => { if (performance.now() - (this.dragged || 0) < 80) { e.preventDefault(); return; } if (i.type !== 'choice' && e.target !== b.input && !b.typing) setTimeout(() => document.activeElement === b.input && b.input.select(), 0); }); // letting go of a drag isn't a click
     this.boxes.set(i.key, b);
     return h('span', { class: 'hold' }, b.el, stop);
   }
@@ -88,7 +88,7 @@ export class Sentence {
     if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
-    b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
+    b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
     b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : exact(shown(i, was))) : '';
