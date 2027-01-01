@@ -147,7 +147,7 @@ def _emit(P, p, cid, why, profile, walls, flat=False, extra=(), layer=None):
                 f["axis"] = ("+" if f["axis"][0] == "-" else "-") + f["axis"][1]
             feats.append(f)
     feats += st.cuts("L", layer=layer)
-    flat = flat and not P["cham"] and not any(it.get("depth") and it["depth"] != P["L"] or it.get("head_h") or it["kind"] == "boss" or it.get("tapped") and len(st.holes) < 2 for it in st.items)
+    flat = flat and not P["cham"] and not any(it.get("depth") and it["depth"] != P["L"] or it.get("head_h") or it["kind"] == "boss" for it in st.items) and not any(h.get("stacked") for h in st.holes)
     for n, kb in enumerate(ask.spec.get("keepouts") or []):        # a turned part cannot be notched, so a keep-out must miss it or the judge fails it
         ask.assume(f"keepout_{n}", "checked by the judge", "the turned outline is not cut around it")
     return S.candidate(cid, NAME, why, p, feats, st.faces("L"), walls, {"normal": F.n, "thickness": "L"} if flat else None, ask, extra)
