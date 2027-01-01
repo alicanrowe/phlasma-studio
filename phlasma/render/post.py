@@ -61,11 +61,23 @@ def tonemap(x, exposure=1.0, contrast=1.0):
     return y
 
 
-def finish(res, exposure=1.0, denoise=True, ground=GROUND_HEX, contrast=1.0, iters=5, albedo_edge=None):
+# display values Blender 5.3.1 gives grey at 0.18 * 2^ev, ev = -10 .. 6 (measured through bpy, 1 Jan 2027)
+AGX = (0.0, 0.0002, 0.0016, 0.0059, 0.0163, 0.0402, 0.0805, 0.1357, 0.2126, 0.3204, 0.4613, 0.6055, 0.7242, 0.8162, 0.8863,
+       0.9404, 0.9824)
+
+
+def agx(x, exposure=1.0):
+    """Blender's "AgX - Base Contrast" grey curve, applied per channel: matches core.render on near-neutral black goods
+    (no gamut inset, so saturated brights keep more colour). Scene-linear in, display-linear out."""
+    ev = np.log2(np.maximum(x * exposure, 1e-9) / 0.18)
+    return srgb_to_lin(np.interp(ev, np.arange(-10, 7), AGX))
+
+
+def finish(res, exposure=1.0, denoise=True, ground=GROUND_HEX, contrast=1.0, iters=5, albedo_edge=None, tone="aces"):
     rgb = res["rgb"]
     if denoise:
         rgb = atrous(rgb, res["albedo"], res["normal"], res["depth"], res["alpha"], iters=iters, s_a=albedo_edge)
-    disp = tonemap(rgb, exposure, contrast)
+    disp = agx(rgb, exposure) if tone == "agx" else tonemap(rgb, exposure, contrast)
     a = np.clip(res["alpha"], 0, 1)[..., None]
     g = hex_rgb(ground)
     # radiance is premultiplied by coverage already (misses are black), so composite = disp + (1-a)*ground, in display space
