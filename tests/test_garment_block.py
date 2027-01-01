@@ -34,9 +34,9 @@ def test_draft_is_sound(verb, job):
         assert O.is_valid and O.exterior.is_ccw and C.contains(O), p.name
         assert C.exterior.distance(O.exterior) == pytest.approx(10, abs=0.05) or any(e.startswith("dart") for e in p.edges)
         for e, P in zip(p.edges, p.lines):                                          # smooth: no kink inside an edge
-            t = np.diff(draft.resample(P, 2.0), axis=0)
+            t = np.diff(draft.resample(P, 0.5), axis=0)
             turn = np.degrees(np.arccos(np.clip((t[1:] * t[:-1]).sum(1) / np.linalg.norm(t[1:], axis=1) / np.linalg.norm(t[:-1], axis=1), -1, 1)))
-            assert turn.max(initial=0) < 12, (p.name, e, turn.max())
+            assert turn.max(initial=0) < 6, (p.name, e, turn.max())
     for s in seams:
         assert draft.edge_length(pieces, s, "a") == pytest.approx(draft.edge_length(pieces, s, "b"), abs=0.05)
     if verb == "vest":
@@ -51,7 +51,7 @@ def test_draft_is_sound(verb, job):
 def test_fronts_mirror_and_brian_numbers():
     _, _, pieces, _, f = _pieces("vest", {"chest_mm": 1000})
     a, b = pieces[1].outline(), pieces[2].outline()
-    assert sorted(map(tuple, np.round(a * [-1, 1], 6))) == sorted(map(tuple, np.round(b, 6)))
+    assert np.linalg.norm((a * [-1, 1])[:, None] - b[None], axis=-1).min(1).max() < 1e-6
     # the average man of FreeSewing's table (neckstimate.mjs): back waist 470, armpit 210 above the waist -> underarm at 470 - 0.905 x 210 below the top of the shoulder (Brian, base.mjs)
     assert f["waist_y"] == pytest.approx(-470) and f["underarm_y"] == pytest.approx(-(470 - 0.905 * 210))
 

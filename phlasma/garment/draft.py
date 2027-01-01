@@ -20,7 +20,7 @@ import numpy as np
 from . import form as F
 
 
-def bez(p0, p1, p2, p3, n=40):
+def bez(p0, p1, p2, p3, n=80):
     t = np.linspace(0, 1, n)[:, None]
     p0, p1, p2, p3 = (np.asarray(p, float) for p in (p0, p1, p2, p3))
     return (1 - t) ** 3 * p0 + 3 * (1 - t) ** 2 * t * p1 + 3 * (1 - t) * t * t * p2 + t ** 3 * p3
@@ -157,7 +157,7 @@ def vest(m):
         dart = 0.0
     leg = leg + np.c_[np.zeros(len(leg)), np.where(np.arange(len(leg)) == 0, hem(dc - dart, dc - dart)[0, 1] - hem_y, 0.0)]
     leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
-    hemline = [("hem_f", chain(hem(0.0, dc - dart)[:-1], leg[:1])), ("dart_f", leg), ("dart_s", leg2), ("hem_s", chain(leg2[-1:], hem(dc + dart, hipq)[1:]))] if dart else [("hem", hem(0.0, hipq))]
+    hemline = [("hem_f", np.vstack([hem(0.0, dc - dart)[:-1], leg[:1]])), ("dart_f", leg), ("dart_s", leg2), ("hem_s", chain(leg2[-1:], hem(dc + dart, hipq)[1:]))] if dart else [("hem", hem(0.0, hipq))]
     fr = Piece("front right", [*hemline, ("side", s), ("armhole", af), ("shoulder", np.array([tip_i, hps_i])), ("neck", fn[::-1]), ("front", np.array([cf, [0.0, hem_y - fall]]))],
                [[quarter * 0.5, hem_y + 80], [quarter * 0.5, under_y - 20]], [("side", wl)])
     flp = mirrored(fr, "front left")
