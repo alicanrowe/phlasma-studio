@@ -122,7 +122,7 @@ def test_progress_reads_as_plain_english():
     assert (e["stage"], e["pct"], e["detail"]) == ("Trying frame sizes", 25, "43 tried, lightest passing 262 g")
     assert e["best"] == {"set": {"a_mm": 23.0, "t_mm": 12.5}, "mass_g": 262.0} and e["current"]["passes"] is False
     assert p.feed(json.dumps({"ev": "verify_stage", "stage": "clash"}))["stage"] == "Checking collisions through the travel"
-    assert p.feed(json.dumps({"ev": "verify_stage", "stage": "seal", "rows": 17}))["stage"] == "Sealing the record"
+    assert p.feed(json.dumps({"ev": "verify_stage", "stage": "seal", "rows": 17}))["stage"] == "Writing up the checks"
     assert p.feed("not json") is None and p.feed('{"ev": "sketch"}') is None
 
 
