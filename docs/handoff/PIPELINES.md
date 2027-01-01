@@ -84,6 +84,8 @@ Measurements in mm -> a tailor's form of that size (`form.py`) -> drafted pieces
 the same three limits as section 5 -> fit, length, hide width and rest checks measured on the draped cloth -> `pattern.dxf` (1:1 mm; CUT, STITCH, GRAIN,
 NOTCH, TEXT), `pattern.svg`, `garment.glb`. `live/` holds the frames the window plays while it drapes. An edit with the same cut starts from its parent's
 `state.npz` (`_parent` in the job; the app fills it in). Only public drafting rules: no house pattern is in or behind these blocks.
+Measured on 4 CPU cores at h = 0.012: vests 19 to 30 s, skirts 20 to 52 s (a large flared one takes longest to hang still); a vest at h = 0.008
+36 s instead of 22 s. A warm edit of a vest took 15 s and ended within 2.6 mm of a run from scratch.
 
 ## 7. Optimizer (PR 25, open)
 `phlasma optimize check_spec <spec.json>` and `phlasma optimize search <study.json> --out <dir>`: Optuna search over a
