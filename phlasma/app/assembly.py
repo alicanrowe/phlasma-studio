@@ -316,12 +316,13 @@ def spur_gear(job, s, man, get):
         w = W[name]
         if w["kind"] != "bore":
             continue
+        # the shaft's end stands just past the gear, its key seat open at that end and the key level with the gear's face: the keyway, the key and the seat are all in sight
         r, k, over = w["shaft_mm"] / 2, w["key"], 1.2 * w["shaft_mm"]
         up = F + w["hub_l"]
-        c = 0.06 * r
-        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, up + 2 * over, over, up), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        lo = up - k["L"]
+        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + 0.15 * r, over + lo - 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
         y = r + k["t2"] - 0.1 - k["h"]                                                            # the key stands 0.1 mm clear of the top of its seat
-        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], up / 2 - k["L"] / 2, up / 2 + k["L"] / 2, min(c, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="zinc", grain=[0, 0, 1]))
         turn += [rides(f"{name}_{q}_turn", f"{name}_{q}", turn[p]) for q in ("shaft", "key")]
     return parts, turn
 
@@ -364,29 +365,30 @@ def well(loop, z0, z1):
     return H._face(V, np.concatenate([np.c_[i, i + 2 * k, i + 3 * k], np.c_[i, i + 3 * k, i + k]]), N)
 
 
-def keyed_bar(r, k, length, z0, up):
-    """a shaft from z = 0 with the seat for its key cut in, the key centred on a hub that runs from z0 to z0 + up"""
+def keyed_bar(r, k, length, lo):
+    """a shaft from z = 0, its key's seat cut from z = lo out through the far end, both ends chamfered"""
     import numpy as np
-    b, c, mid = k["b"] / 2, 0.06 * r, z0 + up / 2
-    lo, hi, floor = mid - k["L"] / 2 - 0.1, mid + k["L"] / 2 + 0.1, r + k["t2"] - 0.1 - k["h"] - 0.02
-    b += 0.02
-    a = math.asin(b / r)
-    arc = np.linspace(math.pi / 2 + a, 2.5 * math.pi - a, 73)
-    open_ = np.c_[r * np.cos(arc), r * np.sin(arc)]
+    b, c, floor = k["b"] / 2 + 0.02, 0.06 * r, r + k["t2"] - 0.1 - k["h"] - 0.02
+    a, a2, R = math.asin(b / r), math.asin(b / (r - c)), r - c
+    arc = lambda q, r_: r_ * np.c_[np.cos(np.linspace(math.pi / 2 + q, 2.5 * math.pi - q, 73)), np.sin(np.linspace(math.pi / 2 + q, 2.5 * math.pi - q, 73))]
     top = np.linspace(math.pi / 2 - a, math.pi / 2 + a, 9)
     cap = np.c_[r * np.cos(top), r * np.sin(top)]
-    whole = np.r_[open_, cap[1:-1]]
-    seat = np.r_[open_, [[b, floor], [-b, floor]]]
-
+    body, end, ground = arc(a, r), arc(a2, R), [[b, floor], [-b, floor]]
+    whole, seat = np.r_[body, cap[1:-1]], np.r_[body, ground]
     wall = lambda loop, z0, z1: well(loop[::-1], z0, z1)                                       # a hole's wall, turned inside out: the outside of a bar
     face = lambda loop, z, nz: H.flat([loop], (0, 0, nz), lambda q: np.c_[q, np.full(len(q), z)])
-    plug = np.r_[[[-b, floor], [b, floor]], cap]
-    tip = whole * (1 - c / r)
-    k = len(whole)
-    i = np.arange(k)
-    cone = [H._face(np.r_[np.c_[p, np.full(k, z0)], np.c_[q, np.full(k, z1)]], np.r_[np.c_[i, np.roll(i, -1), k + np.roll(i, -1)], np.c_[i, k + np.roll(i, -1), k + i]], np.tile(np.c_[whole / r, np.full(k, nz)] / math.hypot(1, nz), (2, 1)))
-            for p, q, z0, z1, nz in ((tip, whole, 0.0, c, -1.0), (whole, tip, length - c, length, 1.0))]
-    return H.join(wall(whole, c, lo), wall(seat, lo, hi), wall(whole, hi, length - c), face(plug, lo, 1), face(plug, hi, -1), *cone, face(tip, 0, -1), face(tip, length, 1))
+
+    def cone(p, q, z0, z1, nz, close):                                                         # p at z0 to q at z1
+        n = len(p)
+        i = np.arange(n if close else n - 1)
+        j = (i + 1) % n
+        out = np.c_[p / np.linalg.norm(p, axis=1)[:, None], np.full(n, nz)] / math.sqrt(2)
+        return H._face(np.r_[np.c_[p, np.full(n, z0)], np.c_[q, np.full(n, z1)]], np.r_[np.c_[i, j, n + j], np.c_[i, n + j, n + i]], np.r_[out, out])
+    z, y0, y1 = length - c, float(body[-1][1]), float(end[-1][1])                              # the last of the seat, where the chamfer cuts its sides
+    side = lambda x, nx: H._face(np.array([[x, y0, z], [x, y1, length], [x, floor, length], [x, floor, z]], float), np.array([[0, 1, 2], [0, 2, 3]] if nx < 0 else [[0, 2, 1], [0, 3, 2]]), np.tile([float(nx), 0, 0], (4, 1)))
+    sill = H._face(np.array([[-b, floor, z], [b, floor, z], [b, floor, length], [-b, floor, length]], float), np.array([[0, 2, 1], [0, 3, 2]]), np.tile([0, 1.0, 0], (4, 1)))
+    return H.join(wall(whole, c, lo), wall(seat, lo, z), face(np.r_[ground[::-1], cap], lo, 1), cone(whole * (1 - c / r), whole, 0.0, c, -1.0, True), cone(body, end, z, length, 1.0, False),
+                  side(b, -1), side(-b, 1), sill, face(whole * (1 - c / r), 0, -1), face(np.r_[end, ground], length, 1))
 
 
 def pressure_vessel(job, s, man, get):

@@ -67,8 +67,8 @@ def _axis(a, run, across, plate, t_low, t_up, motor, size):
     axis = packer + PILLOW["h"]
     bite = thread - 0.3
     got = None
-    for s in range(max(8, math.ceil(axis + COLLAR["sweep"] / 2 + CLEARANCE - H)), 60):          # the lowest spacer a common screw length fits
-        got = next(((s, n, round(t_up + s - n + bite, 2)) for n in LENGTHS[3] if 3.4 <= t_up + s - n + bite <= t_up - 4), None)
+    for s in range(max(8, math.ceil(axis + COLLAR["sweep"] / 2 + CLEARANCE - H)), 60):          # the lowest spacer that puts a common screw's head just under the plate's top
+        got = next(((s, n, round(t_up + s - n + bite, 2)) for n in LENGTHS[3] if 3.4 <= t_up + s - n + bite <= 4.5), None)
         if got:
             break
     spacer, block_screw, sink = got
@@ -372,7 +372,7 @@ def weight_kg(a, g, moves):
 
 
 # ---- does anything touch
-LIMIT = 1.0          # mm3 two parts may share: what round things drawn with flat sides cost
+LIMIT = 0.1          # mm3 two parts may share: what round things drawn with flat sides cost
 
 
 def _man(m):

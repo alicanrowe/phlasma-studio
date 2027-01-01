@@ -44,11 +44,13 @@ def clamp(job, s, n, parts):
 
 
 def stage(job, s, n, parts):
+    from ..cad.stage_parts import BAR
     bw, bd, bt, yd, yt, xw, xt, tx, ty = (float(n[k]) for k in ("bw", "bd", "bt", "yd", "yt", "xw", "xt", "tx", "ty"))
     g, top = span(bw, bd), bt + yt + xt + float(n.get("rise_x", 0)) + float(n.get("rise_y", 0))
+    foot = BAR[1] if any(p["id"] == "base_bars" for p in parts) else 0.0          # the bars under the base
     dims = [dim("x_travel", "X travel", tx, (-tx / 2, -bd / 2, bt), (tx / 2, -bd / 2, bt), (0, -g, 0), "x_travel_mm"), dim("y_travel", "Y travel", ty, (bw / 2, -ty / 2, bt), (bw / 2, ty / 2, bt), (g, 0, 0), "y_travel_mm"),
             dim("width", "Width", bw, (-bw / 2, -bd / 2, 0), (bw / 2, -bd / 2, 0), (0, -2.2 * g, 0)), dim("depth", "Depth", bd, (bw / 2, -bd / 2, 0), (bw / 2, bd / 2, 0), (2.2 * g, 0, 0)),
-            dim("height", "Height", top, (-bw / 2, -bd / 2, 0), (-bw / 2, -bd / 2, top), (-g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
+            dim("height", "Height", top + foot, (-bw / 2, -bd / 2, -foot), (-bw / 2, -bd / 2, top), (-g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
     out = []
     c = s.get("chosen") or {}
     for ax in ("x", "y"):
@@ -230,8 +232,15 @@ def _spur_gear_places(job, s, n, P):
     (d1, d2), C, F, m = s["pitch_diameters_mm"], float(s["centre_distance_mm"]), float(s["face_width_mm"]), float(s["module_mm"])
     mesh, small, big = _p("pinion", d1 / 2, 0, F), _p("pinion", 0, -d1 / 2, F), _p("gear", C, -d2 / 2, F)
     face = _p("gear", C, -d2 / 2 - m, F / 2)
+
+    def seat(k, c, out, past):                                  # on the shaft's end, or on the key beside it
+        w = (s.get("wheels") or {}).get(k) or {}
+        if f"{k}_key" not in P:
+            return small if k == "pinion" else big
+        r, turn = w["shaft_mm"] / 2, 0.0 if k == "pinion" else math.pi - math.pi / int(s["gear_teeth"])
+        return _p(f"{k}_key" if out else f"{k}_shaft", c - out * r * math.sin(turn), out * r * math.cos(turn), F + w["hub_l"] + past * r)
     return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
-            **{f"{k.capitalize()} {q}": p for k, c, r, w in (("pinion", 0.0, 0.5 * d1, small), ("gear", C, 0.5 * d2, big)) for q, p in (("shaft is strong enough", _p(f"{k}_shaft", c, 0, 1.6 * F) if f"{k}_shaft" in P else w), ("key holds", _p(f"{k}_key", c, 0.25 * r, F) if f"{k}_key" in P else w), ("has enough metal under its teeth", w))},
+            **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.15)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
             "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
 
 

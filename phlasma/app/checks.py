@@ -180,13 +180,15 @@ def _from_formula(verb, text, man, design):
 
 
 def _restate(verb, text, row, summary):
-    """a ratio that is infinite when the part is perfect, as the quantity it is a ratio of"""
+    """a ratio that is infinite when the part is perfect, as the quantity it is a ratio of; a count of everything over everything, as yes or no"""
     if verb == "spur_gear" and re.search("do not overlap", text) and "mesh_overlap_fraction" in summary:
         from ..cad.spur_gear import OVERLAP_LIMIT
         row.update(value=100 * summary["mesh_overlap_fraction"], limit=100 * OVERLAP_LIMIT, op="<=", unit="% of a tooth")
     elif verb == "spur_gear" and re.search("tooth ratio", text) and "ratio" in summary:
         want = float(summary["requirements"]["ratio"])
         row.update(value=100 * abs(summary["ratio"] - want) / want, limit=100 * float(summary["requirements"].get("ratio_tolerance", 0.03)), op="<=", unit="% off")
+    elif verb == "stage" and re.search("every screw has its hole", text):          # screws in their holes over all screws: yes or no, not a strength
+        return row.update(unit="", yes_no=True)
     else:
         return
     row["margin"] = round(row["limit"] / row["value"], 3) if row["value"] else None
