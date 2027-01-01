@@ -1,16 +1,1 @@
-{
- "stinger_r14": {
-  "since": "1 Jan 2027, found by the tighter checks of the break-it benchmark; to be fixed in the design by the Stinger recheck, not here",
-  "failed_rows": {
-   "The electronics pass their 12 checks (pins, power, drivers, fuses, wires)": "all five axes starting together draw 6.63 A from a 6.5 A supply",
-   "Winding of 17HS19-2004S1 at 1.8 A, the highest current its drives use (the manifest checks 1.4 A): 133.4 C": "limit 130 C"
-  },
-  "numbers": {
-   "all_rows_verified": false,
-   "drive_margins": {"pitch": 2.01, "zcar": 1.74, "xstage_F1800": 4.94, "ystage_stroke": 3.13, "geneva_crank": 11.04},
-   "maintenance_items": ["zcar"]
-  },
-  "why_numbers_moved": "acceleration torque is now compared with the pull-out torque at the top of the ramp instead of at standstill; every margin is still above the required 1.5",
-  "electrical": {"power": ["5 axes starting together draw 6.63 A from a 6.5 A supply"]}
- }
-}
+{}

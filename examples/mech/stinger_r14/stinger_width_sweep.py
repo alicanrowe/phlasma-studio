@@ -1,4 +1,4 @@
-"""Stinger r14: which chisel widths pass the drive and holding rows if only the hone force changes with blade width?
+"""Stinger r15: which chisel widths pass the drive and holding rows if only the hone force changes with blade width?
 Run from this folder:  PYTHONPATH=<repo> python stinger_width_sweep.py   (writes reports/width_sweep.json and reports/width_sweep.md)
 ASSUMED, not known: the hone normal force scales with blade width (STAGE_LOADS.md gives 30 N for the 1 in chisel only), and stone friction scales with it (mu itself is an assumed 0.2 to 0.5).
 NOT re-checked: the drum chamber bore, the guide wedge, the jaw, chisel mass and centre of mass (all kept at the 1 in values), so a wider chisel that passes here may still not fit the machine.
@@ -40,7 +40,7 @@ def main():
     os.makedirs(os.path.join(HERE, "reports"), exist_ok=True)
     json.dump(res, open(os.path.join(HERE, "reports", "width_sweep.json"), "w"), indent=1)
     with open(os.path.join(HERE, "reports", "width_sweep.md"), "w") as f:
-        f.write("# Stinger r14: chisel width sweep (simulation only, nothing built)\n\nOnly the hone force (30 N per inch of width) and the stone friction force scale with width. Chamber bore, wedge, jaw and chisel mass are NOT re-checked.\n\n| Width (in) | Hone force (N) | Rows failing |\n|---|---|---|\n")
+        f.write("# Stinger r15: chisel width sweep (simulation only, nothing built)\n\nOnly the hone force (30 N per inch of width) and the stone friction force scale with width. Chamber bore, wedge, jaw and chisel mass are NOT re-checked.\n\n| Width (in) | Hone force (N) | Rows failing |\n|---|---|---|\n")
         for r in res:
             f.write(f"| {r['width_in']} | {r['hone_force_n']:.1f} | {len(r['failing'])} of {r['rows']}" + (": " + "; ".join(f"{t[:60]} ({v['value']} vs {v['limit']})" for t, v in r['failing'].items()) if r["failing"] else "") + " |\n")
     return res

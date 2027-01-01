@@ -90,6 +90,7 @@ The independent formulas share the repo's data tables (materials, motor chart, g
   (2) The 17HS19 runs at 1.8 A in the Y and Z drives but its winding is checked at 1.4 A; at 1.8 A it reaches 133.4 C against 130 C.
   (3) Margins move with the ramp check: X stage 5.22 -> 4.94 (outside the 3 % band of the baseline), pitch 2.05 -> 2.01; all still above 1.5.
   Its `purchasable` check is left open by the manifest and fails; the record now says so.
+  Closed in the design on 1 Jan 2027 (r15): 1.7 A on Y and Z, a 7.8 A supply, and a baseline from the r15 masses.
 - K mold: not run, its STL set is not on this VM.
 
 ## Not covered

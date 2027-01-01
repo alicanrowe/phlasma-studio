@@ -1,10 +1,10 @@
 """Stinger r14 motion model: the joints that decide whether the machine can reach its poses, as a Mech with limits.
 
-  ystage   prismatic y   table y = 120 + q, so q -310..5 (table y -190..125: flatten reaches -188.7, hone +104, swing 120 = home)
+  ystage   prismatic y   table y = 120 + q, so q -310..2 (table y -190..122, the limits in printer.cfg; swing 120 = home)
   xstage   prismatic x   +-111 mm       (hone sx +-111)
   bed      prismatic -z  0..8 mm        the spring-floated stone bed; 4 springs, 16 mm installed length, solid at about 6 mm, so 8 mm is the
                                         most that leaves 2 mm of margin (sim/v2_report.json 4_bed_springs); hone uses 4 mm
-  zcar     prismatic z   trunnion height = 410 + q, so q -120..+30 (290..440); home = swing height 410 (hone 329.15, back 427.3, flatten 354.2)
+  zcar     prismatic z   trunnion height = 410 + q, so q -98..+26 (312..436, printer.cfg); home = swing height 410 (hone 329.15, back 427.3, flatten 354.2)
   pitch    revolute      -90..+30 deg   nose down positive (flatten -90, back 0, hone 25, micro 30); the driver here, because the
                                         mate solver steps joints 5 degrees at a time and the worm turns 4,800 degrees over that range
   worm     continuous    mimic of pitch x 40: the NMRVS30 40:1 input, so one pitch degree is 40 degrees of the worm (limits are the pitch's)
@@ -60,7 +60,7 @@ def build(p=None):
           material="aluminium")
     # ---- table: Y plate, X plate, floating bed with three stones
     m.add("yplate", shape=_box(-200, 200, -80, 80, 74.35, 80.7), material="aluminium", process="plate_cut")
-    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, SY_SWING, 0), axis=(0, 1, 0), limits=(-190.0 - SY_SWING, 125.0 - SY_SWING), home=0.0)
+    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, SY_SWING, 0), axis=(0, 1, 0), limits=(-190.0 - SY_SWING, 122.0 - SY_SWING), home=0.0)
     m.add("xplate", shape=_box(-160, 160, -85, 85, 128.7, 135.05), material="aluminium", process="plate_cut")
     m.joint("xstage", "prismatic", "yplate", "xplate", origin=T(0, 0, 0), axis=(1, 0, 0), limits=(-111.0, 111.0), home=0.0)
     m.add("bed", shape=_box(-150, 150, -105, 105, Z_BED0, Z_BED0 + 6.35), material="aluminium", process="plate_cut")
@@ -73,7 +73,7 @@ def build(p=None):
         m.allow("base", nm, why="stages ride on rails above the base (proxy: no rails modelled)")
     # ---- Z carriage and yoke
     m.add("zcar", shape=_box(-150, 150, -345.0, -330.0, TZ_HOME - 100, TZ_HOME + 100), material="aluminium")
-    m.joint("zcar", "prismatic", "base", "zcar", origin=T(0, 0, Z_SWING - TZ_HOME), axis=(0, 0, 1), limits=(290.0 - Z_SWING, 440.0 - Z_SWING), home=0.0)
+    m.joint("zcar", "prismatic", "base", "zcar", origin=T(0, 0, Z_SWING - TZ_HOME), axis=(0, 0, 1), limits=(312.0 - Z_SWING, 436.0 - Z_SWING), home=0.0)
     m.add("yoke", shape=_box(134.0, 146.7, -330.0, T_Y + 30, TZ_HOME - 50, TZ_HOME + 50) + _box(-146.7, -134.0, -330.0, T_Y + 30, TZ_HOME - 50, TZ_HOME + 50),
           material="aluminium")      # two arms from the carriage plate forward to the trunnion bearings; nothing below the trunnion, the drum swings through
     m.fixed("yoke_mount", "zcar", "yoke")
@@ -121,7 +121,7 @@ def build(p=None):
     m.expect("pitch_poses_reachable", poses_reachable)
 
     def bed_spring(mm):
-        k, P0, Wt = 1.56, 23.3, 8.98 * 9.81
+        k, P0, Wt = 1.6, 1.6 * (32.0 - 16.0), 10.0 * 9.81      # BOM spring (free 32 mm, 1.6 N/mm) in the 16 mm gap; floating bed 9.55 kg (tools/cad_masses.py) + 0.45 kg water
         f = lambda d: 4 * (P0 + k * d) - Wt
         lo, hi = mm.joints["bed"].limits
         solid_margin = 16.0 - hi - 6.0

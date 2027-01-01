@@ -1,4 +1,21 @@
-# STINGER r14 pitch drive: holding torque from the real CAD (12 Dec 2026)
+# STINGER r15 pitch and Z holding loads from the CAD (1 Jan 2027)
+Job `stinger_r14_holding_cad.job.json`, report `reports/stinger_r14_holding_cad.json` (`phlasma cad mech_mates`, virtual work on the mate model). Simulation only.
+
+| Input | r15 value |
+|---|---|
+| Mass on the pitch axis | 16.03 kg: six chisels, printed PETG cap 0.12 kg, steel core 3.26, laminations 2.87, DMT plate 1.91 |
+| Its centre of mass at the hone pose | world y -161.90, z 339.21: 8.2 mm behind and 10.1 mm above the trunnion axis |
+| Rest of the load on the Z nut | 6.32 kg: yoke, reducer and NEMA 23 (1.2 kg each, ASSUMED), carriage plate, load cell, nut block. No gas spring |
+| Chisel tip at the hone pose | y 24.0, z 182.29, 177.7 mm in front of the trunnion axis; 30 N up |
+
+Pitch joint at the hone pose: **6.6 N m** (5.3 from the hone force, 1.3 from the weight), worst **7.6 N m** at pitch 15 in the 15 to 30 sweep. Against the 17 N m NMRVS30 rating: **2.2x**. With the acceleration of the move 7.66 N m.
+
+Z stage: **189 N** while honing (219 N of weight less 30 N), **219 N** free, 221 N while it accelerates upwards. The recorded r14 value was 120 N, without the yoke and reducer. Power off, the screw holds at nut friction 0.10; at 0.08 about 6 N mm tries to run it down, which the motor's detent should hold (not measured).
+
+Still assumed: worm efficiency (0.60 running, 0.35 starting, from a Motovario table for the same frame), the 45 % printed-part factor, reducer and motor mass.
+
+---
+## r14 record (12 Dec 2026, superseded numbers)
 Job `stinger_r14_holding_cad.job.json`, report `reports/stinger_r14_holding_cad.json` (mate-model virtual work, same verb as `stinger_r14_holding.job.json` from PR 139). It replaces three assumptions of that first run with values read from the r13/r14 solids in the private CAD repo:
 
 | Input | First run (proxies) | Real CAD |

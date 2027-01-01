@@ -94,14 +94,14 @@
    {
     "net": "V24_SW",
     "load": "M_Y on U1.M1",
-    "typ_a": 0.432,
-    "peak_a": 1.08
+    "typ_a": 0.385,
+    "peak_a": 0.963
    },
    {
     "net": "V24_SW",
     "load": "M_Z on U1.M2",
-    "typ_a": 0.432,
-    "peak_a": 1.08
+    "typ_a": 0.385,
+    "peak_a": 0.963
    },
    {
     "net": "V24_SW",
@@ -118,16 +118,16 @@
   ],
   "nets": {
    "V24": {
-    "typ_a": 4.349,
-    "peak_a": 8.243
+    "typ_a": 4.256,
+    "peak_a": 8.01
    },
    "V24_ESTOP": {
     "typ_a": 0.1,
     "peak_a": 0.15
    },
    "V24_SW": {
-    "typ_a": 3.767,
-    "peak_a": 6.767
+    "typ_a": 3.674,
+    "peak_a": 6.534
    },
    "V24_PI": {
     "typ_a": 0.29,
@@ -140,14 +140,14 @@
   },
   "psu": {
    "ref": "PSU",
-   "max_a": 6.3,
-   "typ_a": 4.35,
-   "peak_sum_a": 8.24,
-   "typ_pct": 69,
-   "peak_pct": 131,
+   "max_a": 7.8,
+   "typ_a": 4.26,
+   "peak_sum_a": 8.01,
+   "typ_pct": 55,
+   "peak_pct": 103,
    "margin_rule": 0.8,
-   "watts_typ": 104.4,
-   "ac_a_115": 0.98
+   "watts_typ": 102.1,
+   "ac_a_115": 0.95
   }
  },
  "lengths": {

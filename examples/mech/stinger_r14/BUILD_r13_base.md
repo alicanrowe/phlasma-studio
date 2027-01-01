@@ -51,7 +51,7 @@ multimeter, a soldering iron, crimpers for JST-XH and Dupont, Loctite 243, and S
    nozzles plus the rinse and air jets on the manifold.
 7. **Tower.** Bolt the uprights, cross plate, gussets and top plate. Square the cross plate to the base with the
    machinist's square to within 0.05 mm over its height. Fit the Z rails, then the carriage plate, the Z motor and
-   screw, the nut block, and the gas strut under the nut block.
+   screw and the nut block. There is no gas strut (r15).
 8. **Load cell.** Mount the cell between the Z tongue (carriage side) and the nut block (screw side), with the
    arrow pointing down. Nothing else may connect the carriage to the screw, or the cell reads wrong.
 9. **Yoke.** Bolt the yoke beam and the two arms to the carriage, then press the 6201 bearings into the arms.
@@ -74,8 +74,8 @@ multimeter, a soldering iron, crimpers for JST-XH and Dupont, Loctite 243, and S
 | Function | Octopus port | Klipper name | Notes |
 |---|---|---|---|
 | X stone shift, NEMA 17 + Tr8x2 | MOTOR_0 | stepper_x | TMC2209 UART, 1.2 A |
-| Y stroke, NEMA 17 + GT2 | MOTOR_1 | stepper_y | 1.4 A, spreadCycle |
-| Z carriage, NEMA 17 + Tr8x2 | MOTOR_2 | stepper_z | 1.4 A |
+| Y stroke, NEMA 17 + GT2 | MOTOR_1 | stepper_y | 1.7 A, spreadCycle |
+| Z carriage, NEMA 17 + Tr8x2 | MOTOR_2 | stepper_z | 1.7 A |
 | Pitch, NEMA 23 on the NMRVS30 40:1 | MOTOR_3 | manual_stepper pitch | 23HS30-2804S, 1.5 A. Heatsink on this driver and the driver fan running |
 | Geneva crank, NEMA 17 | MOTOR_4 | manual_stepper geneva | 17HS15-1684S-PG5, 1.2 A |
 | X / Y / Z end stops | DIAG0 / DIAG1 / DIAG2 (PG6 / PG9 / PG10) | | microswitches, NC |
@@ -91,7 +91,7 @@ multimeter, a soldering iron, crimpers for JST-XH and Dupont, Loctite 243, and S
 | Before power | | | read the fitted F1 and F3 fuse labels; set the pull-up check on the AS5600 board |
 | Camera Module 3 | Pi 5 CAM0 | Picamera2 | 300 mm FPC |
 | Octopus ↔ Pi | USB-C | /dev/serial/by-id/... | |
-| 24 V | Mean Well LRS-150-24 → Octopus power in and motor power in | | 6.5 A max. The pumps and motors draw about 4 A peak |
+| 24 V | Mean Well HLG-185H-24A → Octopus power in and motor power in | | 7.8 A max; typical 4.3 A, five axes starting together 6.3 A |
 | Pi 4 power | 24 V → 5.1 V 5 A buck → USB-C | | |
 
 ## 5. Software

@@ -1,20 +1,21 @@
-# Stinger r14b: drive margin sensitivity to assumed inputs (simulation only, one change at a time)
+# Stinger r15: drive margin sensitivity to assumed inputs (simulation only, one change at a time)
 
 Requirement is 1.5x. Values under 1.5 are marked **LOW**.
 
-| Case | geneva_crank: the motor (17HS15-1684S-PG5) deliv | pitch: the motor (23HS30-2804S) delivers at leas | xstage_F1800: the motor (17HS19-2004S1) delivers | ystage_stroke: the motor (17HS19-2004S1) deliver | zcar: the motor (17HS19-2004S1) delivers at leas |
+| Case | geneva_crank | pitch | xstage_F1800 | ystage_stroke | zcar |
 |---|---|---|---|---|---|
-| baseline | 11.04 | 2.13 | 5.22 | 1.59 | 1.75 |
-| worm efficiency 0.50 / 0.25 | 11.04 | 1.52 | 5.22 | 1.59 | 1.75 |
-| worm efficiency 0.70 / 0.45 | 11.04 | 2.73 | 5.22 | 1.59 | 1.75 |
-| all moving masses +15 % | 9.6 | 2.12 | 5.03 | 1.51 | 1.75 |
-| all moving masses -15 % | 12.99 | 2.13 | 5.43 | 1.68 | 1.76 |
-| Z and X screw friction 0.20 (worn nut) | 11.04 | 2.13 | 5.0 | 1.59 | 1.51 |
-| Y stroke friction x2 (12 to 30 N) | 11.04 | 2.13 | 5.22 | **LOW** 0.99 | 1.75 |
-| Y belt efficiency 0.90 | 11.04 | 2.13 | 5.22 | **LOW** 1.49 | 1.75 |
-| pitch motor current 1.2 A (thermal derate) | 11.04 | 1.7 | 5.22 | 1.59 | 1.75 |
-| Z motor current 1.5 A (thermal derate) | 11.04 | 2.13 | 5.22 | 1.59 | **LOW** 1.46 |
-| Y friction x2, Y motor 1.8 A | 11.04 | 2.13 | 5.22 | **LOW** 1.28 | 1.75 |
-| Y friction x2, Y motor 1.8 A, stroke 40 mm/s | 11.04 | 2.13 | 5.22 | **LOW** 1.28 | 1.75 |
-| Y friction x2, Y motor 1.8 A, stroke 40 mm/s, accel 400 | 11.04 | 2.13 | 5.22 | **LOW** 1.44 | 1.75 |
-| Y 1.8 A, belt eff 0.90, stroke 40 mm/s | 11.04 | 2.13 | 5.22 | 1.92 | 1.75 |
+| baseline | 45.88 | 1.67 | 4.76 | 2.83 | 1.53 |
+| worm efficiency 0.50 / 0.25 | 45.88 | **LOW** 1.20 | 4.76 | 2.83 | 1.53 |
+| worm efficiency 0.70 / 0.45 | 45.88 | 2.15 | 4.76 | 2.83 | 1.53 |
+| all moving masses +15 % | 39.90 | 1.62 | 4.56 | 2.72 | **LOW** 1.34 |
+| all moving masses +5 % | 43.70 | 1.66 | 4.69 | 2.79 | **LOW** 1.46 |
+| all moving masses -15 % | 53.98 | 1.73 | 4.98 | 2.96 | 1.80 |
+| Z and X screw friction 0.20 (worn nut) | 45.88 | 1.67 | 4.54 | 2.83 | **LOW** 1.32 |
+| Y stroke friction x2 (12 to 30 N) | 45.88 | 1.67 | 4.76 | 1.66 | 1.53 |
+| Y belt efficiency 0.90 | 45.88 | 1.67 | 4.76 | 2.66 | 1.53 |
+| pitch motor current 1.2 A (thermal derate) | 45.88 | **LOW** 1.34 | 4.76 | 2.83 | 1.53 |
+| Z motor current 1.5 A (thermal derate) | 45.88 | 1.67 | 4.76 | 2.83 | **LOW** 1.35 |
+| Y motor current 1.5 A (thermal derate) | 45.88 | 1.67 | 4.76 | 2.50 | 1.53 |
+| Y friction x2, belt efficiency 0.90 | 45.88 | 1.67 | 4.76 | 1.55 | 1.53 |
+| no chisels in the drum | 45.88 | 1.53 | 4.76 | 2.83 | 1.61 |
+| no chisels, worm efficiency 0.50 / 0.25 | 45.88 | **LOW** 1.09 | 4.76 | 2.83 | 1.61 |

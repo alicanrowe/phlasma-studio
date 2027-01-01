@@ -11,14 +11,15 @@ IN=25.4
 SRC,OUT=os.sys.argv[1],os.sys.argv[2]
 for d in ('scs','jigs','laser'): os.makedirs(f'{OUT}/{d}',exist_ok=True)
 def outline(m):
+    # 3 decimals: at 2 the ends of a short line and its neighbouring arc can round apart, the outline does not close and the largest inner loop is taken for it
     segs=[]
     for e in m:
         k=e.dxftype()
-        if k=='LINE': segs.append(LineString([(round(e.dxf.start.x,2),round(e.dxf.start.y,2)),(round(e.dxf.end.x,2),round(e.dxf.end.y,2))]))
+        if k=='LINE': segs.append(LineString([(round(e.dxf.start.x,3),round(e.dxf.start.y,3)),(round(e.dxf.end.x,3),round(e.dxf.end.y,3))]))
         elif k=='ARC':
             c=e.dxf.center;r=e.dxf.radius;a0=math.radians(e.dxf.start_angle);a1=math.radians(e.dxf.end_angle)
             if a1<a0:a1+=2*math.pi
-            n=max(8,int((a1-a0)*r/0.4));pts=[(round(c.x+r*math.cos(a0+(a1-a0)*i/n),2),round(c.y+r*math.sin(a0+(a1-a0)*i/n),2)) for i in range(n+1)]
+            n=max(8,int((a1-a0)*r/0.4));pts=[(round(c.x+r*math.cos(a0+(a1-a0)*i/n),3),round(c.y+r*math.sin(a0+(a1-a0)*i/n),3)) for i in range(n+1)]
             segs.append(LineString(pts))
     ps=list(polygonize(unary_union(segs)))
     return max(ps,key=lambda p:p.area) if ps else None

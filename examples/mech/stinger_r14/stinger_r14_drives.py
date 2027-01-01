@@ -1,4 +1,5 @@
 """Every driven joint of the Stinger r14 against its motor's vendor pull-out curve at the speed the firmware actually commands. Simulation only.
+SUPERSEDED: a 12 Dec run with r14 masses and currents, kept for its sources. The drives that count are stages.drives of stinger_r14.verify.json.
 Run from this folder:  python stinger_r14_drives.py [out.json]
 Loads: the Stinger thread's CAD figures (15.91 kg at the real CoM, 30 N hone force at the real tip; see HOLDING_TORQUE.md), proxy-shape masses for the
 stages (stinger_r14_motion.py). Vendor data and the sources are in phlasma/cad/vendor.py. Assumed inputs are listed in the report under "assumptions"."""

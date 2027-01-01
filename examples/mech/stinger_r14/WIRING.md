@@ -24,7 +24,7 @@ Pins are those in `firmware/printer.cfg`; `tests/test_stinger_firmware.py` fails
 
 **Camera node (on the bridge, its own 5 V buck):** ring data GPIO18 through a 74AHCT125, servo GPIO13. Nothing of the camera is wired to the Octopus. See `NODE_WIRING.md`.
 
-**Power.** Mean Well HLG-150H-24A (24 V, 6.3 A). From its output:
+**Power.** Mean Well HLG-185H-24A (24 V, 7.8 A). From its output:
 - through the e-stop contactor to the Octopus motor and logic inputs (pumps and fan hang on those);
 - before the contactor, 2 A fuse, to the Pi 4 regulator (Pololu D24V50F5, 5 V 5 A). Its 5 V and GND go to the Pi's GPIO header, pins 2 and 4 (5 V) and 6 (GND): no USB-C plug fits beside the Pi;
 - before the contactor, 2 A fuse, to the camera node's regulator (a second D24V50F5). Both fuses sit at the supply end of their wire.

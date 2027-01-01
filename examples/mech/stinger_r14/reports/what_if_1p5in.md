@@ -10,14 +10,12 @@ Simulation only; nothing built.
 
 ## Requirements that moved
 
-- pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 2.13 x margin -> failed 1.43 x margin (limit 1.5)
-- ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 1.59 x margin -> failed 1.22 x margin (limit 1.5)
-- zcar: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 1.59 x margin -> verified_imported 1.74 x margin (limit 1.5)
+- pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 1.67 x margin -> failed 1.20 x margin (limit 1.5)
+- ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 2.83 x margin -> verified_imported 2.09 x margin (limit 1.5)
 
 ## Newly failing
 
 - pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed
-- ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed
 
 ## Regenerated parts
 
@@ -25,7 +23,7 @@ Simulation only; nothing built.
 - jaw_volume_mm3: 2114.2 -> 2195.4
 - volume_mm3: 170711.7 -> 165696.4
 - wall_beside_jaw_mm: 8.54 -> 2.19
-- checks: jaw_side_wall_at_least_1p5_mm=pass, wedge_is_one_solid=pass, jaw_is_one_solid=pass, jaw_clears_slot=pass
+- checks: jaw_side_wall_at_least_1p5_mm=pass, wedge_is_one_solid=pass, jaw_is_one_solid=pass, jaw_clears_slot=pass, blade_fits_slot=pass, plunger_bore_under_blade=pass
 
 ## Taken as given (the tool cannot know these)
 
