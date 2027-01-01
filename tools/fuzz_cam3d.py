@@ -255,7 +255,7 @@ class Control:
                 self.spin = None
             elif v in (2, 30):
                 self.ended = True
-            elif v not in (8, 9, 140):
+            elif v not in (0, 1, 8, 9, 140):
                 self.bad(f"M{v}")
         if 140 in m:
             if ax:

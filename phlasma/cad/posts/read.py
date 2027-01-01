@@ -723,6 +723,9 @@ def read_marlin(text, cid, home_z, peck_clear):
             if not re.fullmatch(r"[A-Z][-+]?(\d+\.?\d*|\.\d+)?", x):
                 st.err(f"cannot read parameter {x!r}")
                 continue
+            if len(x) == 1 and op in ("G0", "G1", "G2", "G3"):
+                st.err(f"word {x} has no number")
+                continue
             par[x[0]] = float(x[1:]) if len(x) > 1 else 0.0
         if op in ("G0", "G1", "G2", "G3"):
             if "F" in par:

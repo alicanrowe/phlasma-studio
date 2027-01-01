@@ -18,12 +18,12 @@ Limits
 - The target is known at its pixel centres, so steep walls keep up to about two pixels more stock than `leave`.
 - Nothing outside the target's grid exists for the planner: no vise, clamps or table. Moves run up to about r + 2 mm outside the block.
 - Engagement is the in-plane angle on the front half of the cutter, not a force. Flat cutters: exact at the tip level. Bull and ball: held at the heights
-  from `cusp` up, RING (0.15 mm) apart or less. Limit 80 deg, 280 random parts replayed in between (tools/fuzz_cam3d.py engage): 17 went over 84 deg, 5 over 90,
-  worst 108, for under 0.8 % of the path. At 0.6 mm apart it had been 20 of 58 parts and up to 134 deg. Below `cusp` nothing is held: ridges of that height stay.
+  from `cusp` up, RING (0.15 mm) apart or less, so a thin web in between can still exceed the limit for a moment. Limit 80 deg, 101 random parts, most of them
+  with rounded cutters, replayed in between (tools/fuzz_cam3d.py engage --n 110 --seed 34 --kinds flat,bull,ball): 9 went over 84 deg, 4 over 90, worst 96;
+  with heights 0.6 mm apart it was 29, 21 and 116. (Worst seen in any seed: 108 now, 134 before.) Below `cusp` nothing is held: ridges of that height stay.
 - Entry moves (helix, ramp, slot) exceed the limit by nature and carry their own tags. Helix, ramp and slot assume a cutter that may ramp at ramp_deg;
   there is no model of a dead centre, and no straight plunge is ever planned into material: a pocket too small to ramp into is left and reported.
-  Starts are refused where a sliver may stand between the pixel centres (357 random parts with flat cutters, 0.06 mm replay: no
-  descent into stock left; with a ball one of 90 still went 0.012 mm into a ridge).
+  A sliver thinner than a pixel can still stand under the rim where the cutter comes down: 2 of 318 random parts (seeds 32 to 34), once 0.2 mm high, once 0.004.
 - A shank as wide as the cutter keeps body_clear off everything higher than the flutes: walls taller than flute_len are not finished in this operation.
 - A wall thinner than a planner pixel can fall between the samples of the target and be cut: choose the pixel under the thinnest wall.
 - Wall skins thinner than a pixel can stay from an earlier tool and be cut later over more than one stepdown.
@@ -528,10 +528,16 @@ class _Rough:
             _ring_free(q[0], q[1], self.B0, self.Ds, self.Ns, self.rr, self.rho, self.g)
 
     def _crumb(self, q, z):
-        """stock over z on a pixel well inside the cutter at q that was never cut whole: a sliver may stand between the pixel centres"""
+        """stock over z on a pixel well inside the cutter at q that was never cut whole (a sliver may stand between the pixel centres), or the corner of
+        an untouched pixel under its rim"""
         rho = np.hypot(self.X - q[0], self.Y - q[1])
         m = rho <= self.tool.r - 0.75 * self.px
-        return bool((self.Hc[m] > z + self.tool.profile(rho[m]) + 1e-6).any())
+        if (self.Hc[m] > z + self.tool.profile(rho[m]) + 1e-6).any():
+            return True
+        h = 0.5 * self.px                                           # a pixel this level has not touched is solid to its corners
+        rho = np.hypot(np.maximum(np.abs(self.X - q[0]) - h, 0.0), np.maximum(np.abs(self.Y - q[1]) - h, 0.0))
+        m = (rho < self.tool.r - 0.02) & (self.D - self.rho[0] > 1.5 * h)
+        return bool((self.H[m] > z + self.tool.profile(rho[m]) + 1e-6).any())
 
     def _ridge(self, q, z, tol, side):
         """stock higher than tol into the cutter at q, z, with the cutter grown sideways by `side`"""
@@ -789,7 +795,7 @@ class _Rough:
         over -= z + ap + cusp + 0.02                                # more than a stepdown of stock under the cutter: a level above could not finish
         body = np.full(self.H.shape, -BIG)
         for zl, R, _ in t.body():
-            m = self.H > z + zl + 1e-6
+            m = self.Hc > z + zl + 1e-6                             # Hc: a sliver between two passes, thinner than a pixel, still stands in a holder's way
             if m.any():
                 # a shank as wide as the cutter rubs on a wall taller than the flutes: it needs the same clearance as a holder; a relieved one may pass the wall
                 body = np.maximum(body, (R + self.o["body_clear"] if R > t.r - px else min(R + self.o["body_clear"], t.r - px)) + _sdf(m, px))

@@ -157,8 +157,8 @@ def same_program(prog, files, controller, tol=2e-3, max_problems=20):
         n = 0
         while True:                                                       # a full turn is written as two arcs, a flat one as a line, a tiny one not at all
             q = got[k] if k < len(got) else None
-            if q is None or (small and math.dist(q[1]["end"], p["end"]) > tol):
-                break
+            if q is None or (small and (math.dist(q[1]["end"], p["end"]) > tol or q[1]["type"] != p["type"] or (p["feed"] and abs(q[1]["feed"] - p["feed"]) > 0.051))):
+                break                                                     # a step under the number grid that was left out; the move here belongs to a later one
             m, done = q[1], math.dist(q[1]["end"], p["end"]) <= tol
             if m["type"] != p["type"] and not (p["type"] == "arc" and m["type"] == "line" and done):
                 break
@@ -203,12 +203,12 @@ def _plain(prog, clear, safe_z):
     tool, rpm, pos = None, None, None
     for m in prog.moves:
         if m["type"] == "tool":
-            tool, rpm = m["tool"], m["rpm"]
+            tool, rpm, pos = m["tool"], m["rpm"], None                  # the approach goes straight to the first hole
         elif m["type"] != "cycle":
             pos = m["end"]
             yield dict(m, tool=tool, rpm=rpm)
         else:
-            z0 = pos[2] if pos else safe_z
+            z0 = pos[2] if pos else max(safe_z, m["r"])
             pos = pos or (*m["points"][0], z0)
             for x, y in m["points"]:
                 seq, d = [("rapid", z0), ("rapid", m["r"])], m["r"]

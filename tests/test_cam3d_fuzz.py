@@ -2,6 +2,7 @@
 point samples, random parts through the planners. Simulation only, nothing run on a machine."""
 import math
 import pathlib
+import re
 import sys
 
 import numpy as np
@@ -69,6 +70,12 @@ def test_program_end_in_the_middle(base):
         assert Z.judged(post(base, cid, lambda t: t.replace(tag, m, 1)), cid, base)[0]
 
 
+def test_a_word_cut_off_before_its_number():
+    for cid in ("marlin", "linuxcnc", "haas", "siemens", "heidenhain"):
+        line = {"heidenhain": "9 L X+1 Y F100", "siemens": "G1 X1 Y F100"}.get(cid, "G1 X1. Y F100.")
+        assert any("number" in e or "cannot read" in e for e in P.read_back(f"G90 \n{line}\n", cid)["errors"]), cid
+
+
 def test_wrong_feed_needs_the_plan(base):
     """a feed is not a geometry error: the replay passes it, same_program does not"""
     f = post(base, "linuxcnc", lambda t: t.replace("F954.9", "F9549", 1))
@@ -77,6 +84,29 @@ def test_wrong_feed_needs_the_plan(base):
     assert bad and bad[0]["code"] == "not_the_plan" and "9549" in bad[0]["msg"]
     f = post(base, "linuxcnc", lambda t: "\n".join(t.splitlines()[:-400]))
     assert "missing" in P.same_program(base["pl"]["prog"], f, "linuxcnc")[-1]["msg"]
+
+
+def test_same_program_with_cycles_helices_and_tiny_steps():
+    """what the writers change on purpose is no difference: cycles, full turns in halves, steps under the number grid; a hole moved by 0.01 mm is one"""
+    p = cam.Program(safe_z=6.0)
+    p.use(K.Tool3(1, 3.0, 2, "flat", 150.0, 0.03))
+    p.rapid(3.0, 0.0)
+    p.rapid(z=0.5)
+    p.line(3.0, 0.0, 0.0, 100.0)
+    p.arc(3.0, 0.0, -0.5, 0.0, 0.0, True, 150.0)
+    p.arc(3.0, 0.0, -0.5, 0.0, 0.0, False, 300.0)
+    p.line(3.00001, 0.0, -0.5, 777.0)
+    p.line(6.0, 0.0, -0.5, 300.0)
+    p.rapid(z=6.0)
+    for tid, q in ((2, 1.0), (3, None)):
+        d = cam.Tool(tid, 2.0, 2, "drill", 60.0, fn_mm=0.05)
+        cam.drill(p, d, [(-4.0, 2.0), (4.0, 2.0)], -4.0, peck=q)
+    for cid in P.CONTROLLERS:
+        f = P.post_files(p, cid)
+        assert P.same_program(p, f, cid) == [], cid
+        k = list(f)[-1]
+        new = {**f, k: re.sub(r"X(\+?)4\.?(?=\s)", r"X\g<1>4.01", f[k])}
+        assert new != f and P.same_program(p, new, cid), cid
 
 
 # ---------------------------------------------------------------- approach and machine-zero moves
