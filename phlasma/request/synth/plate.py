@@ -35,7 +35,7 @@ def plan(spec):
     st = S.Stack(ask, "a flat plate", THICK)
     F, wall = st.frame, ask.wall
     for it in st.items:
-        if it["kind"] == "cavity" and "w" in it and not (st.t_pin and it["depth"] and it["depth"] >= st.t_pin - S.EPS):
+        if it["kind"] == "cavity" and "w" in it and it["depth"] and not (st.t_pin and it["depth"] >= st.t_pin - S.EPS):
             raise No(f"{it['id']} is a rectangular pocket with a floor; the box family makes those")
         if it["kind"] == "bolt_pattern" and it["i"].get("hole") == "tapped" and ask.process == "laser":
             ask.assume(f"{it['id']}.thread", "cut after laser cutting", "a laser cuts the tap drill hole, the thread is a second step")
@@ -167,7 +167,7 @@ def _finish(P, feats, p, cid, why, t="t", flat=True, walls=("t",), box=None, ext
     feats += st.cuts(t, lambda h: at.get(id(h), t))
     u0, v0, W, H = box
     feats += S.keepout_cuts(ask, F, u0, v0, S.add(u0, W), S.add(v0, H), t, st.regions)
-    if any(it.get("depth") and it["kind"] != "cavity" or it["kind"] == "cavity" and it["depth"] != st.t_pin or it.get("head_h") for it in st.items):
+    if any(it.get("depth") and it["kind"] != "cavity" or it["kind"] == "cavity" and it["depth"] not in (None, st.t_pin) or it.get("head_h") for it in st.items):
         flat = False
     return S.candidate(cid, NAME, why, p, feats, st.faces(t, top), walls, {"normal": F.n, "thickness": "t"} if flat else None, ask, extra)
 
