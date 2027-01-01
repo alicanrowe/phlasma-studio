@@ -86,6 +86,41 @@ def test_blind_and_countersunk_holes_are_told_apart(tmp_path):
     assert n(n=2) and n(n=1, through=True) and n(n=1, through=False) and n(n=1, csk=True) and n(n=1, depth=[5.9, 6.1]) and not n(n=2, csk=True)
 
 
+def edged(p, kind, r):
+    return p.fillet(r, p.edges()) if kind == "fillet" else p.chamfer(r, None, p.edges())
+
+
+@pytest.mark.parametrize("kind", ["fillet", "chamfer"])
+def test_small_edge_finish_changes_no_length_or_depth(tmp_path, kind):
+    """a headed pin with a blind hole: 25 dia x 6 head, 18 dia x 24 shank, hole 8 x 12 deep; 0.8 mm on every edge, inside corners too"""
+    pin = lambda shank=24, deep=12: (cyl(25, 6, (0, 0, 3)) + cyl(18, 6 + shank, (0, 0, 3 + shank / 2)) - cyl(8, deep, (0, 0, 6 + shank - deep / 2))).solid()
+    want = [{"k": "boss", "d": [17.9, 18.1], "len": [23.9, 24.1]}, {"k": "boss", "d": [24.9, 25.1], "len": [5.9, 6.1]}, {"k": "holes", "d": [7.9, 8.1], "n": 1, "depth": [11.9, 12.1]}]
+    got = lambda p, n: failed(S.score(entry(*want), put(tmp_path / n, p)))
+    assert got(pin(), "sharp") == [] and got(edged(pin(), kind, 0.8), "edged") == []
+    assert got(edged(pin(shank=23.5), kind, 0.8), "short") == ["boss"] and got(edged(pin(deep=11), kind, 0.8), "shallow") == ["holes"]
+    p = pin()
+    neck = [e for e in p.edges() if abs(e.center().Z - 6) < 1e-6 and abs(e.length - 18 * math.pi) < 0.1]
+    assert got(p.fillet(3, neck), "big") == ["boss"]   # 3 mm is a shape, not edge finish
+
+
+def test_edge_finish_is_no_countersink_and_no_slope(tmp_path):
+    p = edged(Box(40, 30, 10) - cyl(5, 50), "chamfer", 0.5)
+    q = S.Part(put(tmp_path / "a", p.solid()) / "part.step")
+    assert not S.check(q, {"k": "holes", "d": [4.9, 5.1], "n": 1, "csk": True}, None)[0] and not S.check(q, {"k": "plane_angle", "deg": 45}, None)[0]
+    thin = Box(40, 30, 1.6) - Pos(0, 0, 0.1) * Cone(2.5, 3.9, 1.4) - Pos(0, 0, -0.7) * Cone(2.7, 2.5, 0.2)   # the chamfer has eaten the straight part of the hole
+    q = S.Part(put(tmp_path / "b", thin) / "part.step")
+    assert S.check(q, {"k": "holes", "d": [4.9, 5.1], "n": 1, "csk": True}, None)[0], [h["d"] for h in q.holes]
+
+
+def test_rounded_sharp_tip_keeps_its_size_but_a_short_part_does_not(tmp_path):
+    from build123d import Polyline, extrude, make_face
+    tri = lambda a: extrude(make_face(Polyline((0, 0), (a, 0), (0, a), close=True)), 4).solid()
+    f = {"k": "bbox", "dims": [90, 90, 4]}
+    ok = lambda p, n: S.check(S.Part(put(tmp_path / n, p) / "part.step"), f, None)[0]
+    assert ok(tri(90), "a") and ok(edged(tri(90), "fillet", 0.5), "b") and not ok(tri(89.2), "c") and not ok(edged(tri(88), "fillet", 0.5), "d")
+    assert not ok(edged((Box(89.2, 89.2, 4)).solid(), "fillet", 0.5), "e")
+
+
 def test_patterns(tmp_path):
     ring = [(20 * math.cos(k * math.pi / 3), 20 * math.sin(k * math.pi / 3)) for k in range(6)]
     f = lambda d, pts, **k: S.check(S.Part(put(tmp_path, drilled(Box(120, 120, 4), d, pts)) / "part.step"), {"k": "pattern", "d": [4, 6], **k}, None)[0]

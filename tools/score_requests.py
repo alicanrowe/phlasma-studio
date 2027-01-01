@@ -16,6 +16,8 @@ snapped to the part's flat faces), not by phlasma's solvers. Taken from the tool
 Outcomes: correct_part, wrong_part (claimed verified, a fact fails: the worst kind), correct_refusal, missed (refused or failed something satisfiable),
 false_accept (verified something impossible or vague), crash, timeout.
 
+Small fillets and chamfers (BLEND) change no measured length or depth.
+
 Facts ("k" names the measurement; ranges are [lo, hi], null = open; lengths mm; a selector is a diameter range or {"boss":r} / {"arc":r} / {"slot":width range}):
   holes d n through depth csk      full round concave cylinders; coaxial ones of one diameter count once
   boss d n len                     full round convex cylinders; separate lengths on one axis count separately
@@ -50,6 +52,7 @@ MATERIALS = {
     "nylon": (r"nylon|\bpa[-_ ]?(6|11|12|66)", "nylon pa12 pa6 pa66", 45, 1700, 1100), "acetal": (r"acetal|delrin|\bpom", "delrin acetal pom", 65, 2900, 1410),
     "acrylic": (r"acryl|pmma|plexi", "acryl pmma", 65, 3000, 1190), "cfrp": (r"carbon.?fib|cfrp", "carbon cfrp", 400, 50000, 1600)}
 SF_BAND, DEFL_BAND = 0.85, 1.25   # MY CHOICE: the coarse check must miss the limit by this much before the part is called wrong; inside the band it is "marginal"
+BLEND, BLEND_SHARE = 1.0, 0.1   # MY CHOICE: a fillet or chamfer up to 1 mm, or up to this share of the cylinder it ends, is edge finish and not a change of size
 CELLS = 25000   # bricks in the check model, about; MY CHOICE: a few seconds a solve
 
 
@@ -97,7 +100,7 @@ class Part:
         BRepGProp.VolumeProperties_s(shape, g)
         self.volume = abs(g.Mass())
         BRepMesh_IncrementalMesh(shape, 0.02, False, 0.15, False)
-        self.planes, cyl, self.cones, T = [], [], [], []
+        self.planes, cyl, self.cones, self.curved, T = [], [], [], [], []
         as_face = getattr(TopoDS, "Face_s", None) or TopoDS.Face   # OCCT 7 / OCCT 8 bindings
         ex = TopExp_Explorer(shape, TopAbs_FACE)
         while ex.More():
@@ -105,7 +108,9 @@ class Part:
             ex.Next()
         self.tri = np.concatenate(T)
         self.pts = self.tri.reshape(-1, 3)
-        self.holes, self.arcs, self.bosses, self.rounds = self._cylinders(cyl)
+        self.holes, self.arcs, self.bosses, self.rounds = self._cylinders(cyl, self.curved)
+        self._bare_countersinks()
+        self._soft(cyl)
 
     def _face(self, f, cyl, T):
         from OCP.BRep import BRep_Tool
@@ -130,14 +135,17 @@ class Part:
         area = np.linalg.norm(n, axis=1) / 2
         if kind == "Plane":
             self.planes.append({"n": unit(n.sum(0)), "p": t[0, 0], "area": area.sum(), "tri": t, "ta": area})
-        elif kind in ("Cylinder", "Cone"):
+        elif kind != "Cylinder":
+            self.curved.append(t.reshape(-1, 3))
+        if kind in ("Cylinder", "Cone"):
             q = s.Cylinder() if kind == "Cylinder" else s.Cone()
             a, o = np.array(xyz(q.Axis().Direction())), np.array(xyz(q.Axis().Location()))
             c = t.mean(1) - o
             rad = c - np.outer(c @ a, a)
             convex = float((n * rad).sum()) > 0
             if kind == "Cone":
-                self.cones.append({"a": canon(a), "o": o, "convex": convex, "deg": 2 * abs(math.degrees(q.SemiAngle()))})
+                self.cones.append({"a": canon(a), "o": o, "convex": convex, "deg": 2 * abs(math.degrees(q.SemiAngle())),
+                                   "r": self._span(np.linalg.norm(np.cross(t.reshape(-1, 3) - o, a), axis=1)), "iv": self._span(t.reshape(-1, 3) @ canon(a))})
                 return
             x, y = np.array(xyz(q.XAxis().Direction())), np.array(xyz(q.YAxis().Direction()))
             u0, u1, *_ = BRepTools.UVBounds_s(f)
@@ -147,10 +155,30 @@ class Part:
             d = np.outer(np.cos(th), x) + np.outer(np.sin(th), y)
             bins = set(np.floor((np.degrees(np.arctan2(d @ e2, d @ e1)) % 360) / 5).astype(int) % 72)
             h = t.reshape(-1, 3) @ w
-            cyl.append({"a": w, "o": o - (o @ w) * w, "d": 2 * q.Radius(), "convex": convex, "bins": bins, "iv": [h.min(), h.max()]})
+            cyl.append({"a": w, "o": o - (o @ w) * w, "d": 2 * q.Radius(), "convex": convex, "bins": bins, "iv": [h.min(), h.max()], "pts": t.reshape(-1, 3)})
 
     @staticmethod
-    def _cylinders(cyl):
+    def _span(x):
+        return [float(x.min()), float(x.max())]
+
+    @staticmethod
+    def _past_blends(g, iv, curved):
+        """the length of a cylinder up to the faces beyond the small fillets and chamfers at its ends"""
+        r, lo, hi = g["d"] / 2, *iv
+        size = 1.02 * max(BLEND, BLEND_SHARE * min(g["d"], hi - lo))
+        for P in curved:
+            t, q = P @ g["a"], np.linalg.norm(np.cross(P - g["o"], g["a"]), axis=1)
+            # it starts on the cylinder's rim, stays small, and is no drill point (those run to the axis)
+            if np.ptp(t) > size or q.min() < max(0.3 * r, r - size) or q.max() > r + size or min(abs(q.min() - r), abs(q.max() - r)) > 0.03:
+                continue
+            if abs(t.max() - iv[0]) < 0.03:
+                lo = min(lo, t.min())
+            if abs(t.min() - iv[1]) < 0.03:
+                hi = max(hi, t.max())
+        return [lo, hi]
+
+    @staticmethod
+    def _cylinders(cyl, curved=()):
         groups = []
         for c in cyl:
             for g in groups:
@@ -168,10 +196,41 @@ class Part:
                     iv[-1][1] = max(iv[-1][1], b)
                 else:
                     iv.append([a, b])
+            iv = [Part._past_blends(g, x, curved) for x in iv]
             g["ivs"], g["iv"] = iv, [iv[0][0], iv[-1][1]]
             full = len(g["bins"]) >= 66   # 330 deg
             (out[2 if g["convex"] else 0] if full else out[3 if g["convex"] else 1]).append(g)
         return out
+
+    def _bare_countersinks(self):
+        """a hole whose short straight part is used up by its countersink and edge finish still is a hole, as wide as its narrowest place"""
+        for c in self.cones:
+            o = c["o"] - (c["o"] @ c["a"]) * c["a"]
+            if c["convex"] or any(abs(h["a"] @ c["a"]) > 1 - 1e-6 and np.linalg.norm(h["o"] - o) < 0.05 for h in self.holes + self.arcs):
+                continue
+            near = [(np.linalg.norm(np.cross(P - o, c["a"]), axis=1), P @ c["a"]) for P in self.curved]
+            near = [(q, t) for q, t in near if q.max() < c["r"][1] + 1.5 * BLEND and np.ptp(q) < 0.9 * q.max() and t.min() < c["iv"][1] + 0.03 and t.max() > c["iv"][0] - 0.03]
+            lo = min(q.min() for q, _ in near) if near else 0
+            if lo > 0.3:   # a drill point runs to the axis
+                iv = [min(t.min() for _, t in near), max(t.max() for _, t in near)]
+                self.holes.append({"a": c["a"], "o": o, "d": 2 * lo, "convex": False, "bins": set(range(72)), "ivs": [iv], "iv": iv})
+
+    def _soft(self, cyl):
+        """faces that are edge finish, and the curved faces that are not (for sizes measured to a rounded tip)"""
+        flat = [p["tri"].reshape(-1, 3) for p in self.planes if min(np.ptp(p["tri"].reshape(-1, 3) @ e) for e in self._in_plane(p)) <= 1.5 * BLEND]
+        small = [c["pts"] for c in cyl if c["convex"] and c["d"] <= 2.04 * BLEND and len(c["bins"]) < 66]
+        big = [c["pts"] for c in cyl if c["convex"] and not (c["d"] <= 2.04 * BLEND and len(c["bins"]) < 66)]
+        none = [np.empty((0, 3))]
+        self.soft, self.round = np.concatenate(flat + small + none), np.concatenate(big + none)
+
+    def tips(self, e):
+        """how many ends of the part in direction e are sharp tips that were rounded or cut by edge finish, so that up to BLEND is missing there"""
+        n = 0
+        for d in (e, -e):
+            top = (self.pts @ d).max() - 0.01
+            held = any(p["n"] @ d > 1 - 1e-6 and p["p"] @ d > top for p in self.planes) or (len(self.round) and (self.round @ d).max() > top)
+            n += bool(not held and len(self.soft) and (self.soft @ d).max() > top)
+        return n
 
     # lines through the part: crossings of the mesh, sorted, per line
     def cross(self, uv, axis, e1, e2):
@@ -362,7 +421,8 @@ def check(part, f, mat):
                 for h in hs:
                     e1, e2 = perp(h["a"])
                     solid = bool(part.cross(np.array([[h["o"] @ e1 + 1e-4, h["o"] @ e2 + 2e-4]]), h["a"], e1, e2)[0])
-                    csk = any(not c["convex"] and abs(c["a"] @ h["a"]) > 1 - 1e-6 and np.linalg.norm(np.cross(c["o"] - h["o"], h["a"])) < 0.05 and 60 <= c["deg"] <= 130 for c in part.cones)
+                    csk = any(not c["convex"] and abs(c["a"] @ h["a"]) > 1 - 1e-6 and np.linalg.norm(np.cross(c["o"] - h["o"], h["a"])) < 0.05 and 60 <= c["deg"] <= 130
+                              and max(q["r"][1] for q in part.cones if np.linalg.norm(np.cross(q["o"] - h["o"], h["a"])) < 0.05) - h["d"] / 2 > max(0.6, 0.2 * h["d"]) for c in part.cones)   # a broken edge is no countersink
                     if (f.get("through") is None or solid != f["through"]) and (not f.get("csk") or csk):
                         keep.append(h)
                 hs = keep
@@ -412,8 +472,9 @@ def check(part, f, mat):
         for F in part.frames():
             s = np.ptp(part.pts @ F.T, axis=0)
             seen = s if seen is None else seen
+            short = [BLEND * part.tips(e) for e in F]
             for d in itertools.permutations(f["dims"]):
-                if all(w is None or (within(x, w, 0.05) if isinstance(w, list) else abs(x - w) <= f.get("tol", 0.3)) for x, w in zip(s, d)):
+                if all(w is None or (within(x, [None, w[1]], 0.05) and within(x + m, [w[0], None], 0.05) if isinstance(w, list) else -f.get("tol", 0.3) - m <= x - w <= f.get("tol", 0.3)) for x, w, m in zip(s, d, short)):
                     return True, f"{np.round(s, 2).tolist()}"
         return False, f"{np.round(seen, 2).tolist()}"
     if k == "extent_along":
@@ -439,7 +500,7 @@ def check(part, f, mat):
         g = [h for h in part.rounds if within(h["d"] / 2, f["r"], 0.005)]
         return len(g) >= f["n"], f"{len(g)} rounded corners, radii {sorted({round(h['d'] / 2, 2) for h in part.rounds})[:8]}"
     if k == "plane_angle":
-        ps, seen = [p for p in part.planes if p["area"] > 1], set()
+        ps, seen = [p for p in part.planes if p["area"] > 1 and min(np.ptp(p["tri"].reshape(-1, 3) @ e) for e in part._in_plane(p)) > 1.5 * BLEND], set()   # chamfers do not count
         for p, q in itertools.combinations(ps, 2):
             a = math.degrees(math.acos(min(1, abs(p["n"] @ q["n"]))))
             seen.add(round(a, 1))
