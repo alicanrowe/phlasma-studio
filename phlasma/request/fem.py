@@ -254,7 +254,7 @@ class Fem:
                 B[c::3, c] = 1.0
             for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
                 B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=500)
+            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu")
             X = np.column_stack([ml.solve(f, tol=1e-7, accel="cg", maxiter=400) for f in F.T])
             self.solver = "pyamg SA + CG"
         res = np.abs(A @ X - F).max() / max(np.abs(F).max(), 1e-30)

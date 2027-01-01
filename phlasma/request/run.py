@@ -24,10 +24,11 @@ from ..core.jobs import BadJob
 
 LABEL = "simulation only, nothing built"
 # the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
-BUDGET = 72              # coarse judge calls over all topologies, screening included
+BUDGET = 54              # coarse judge calls over all topologies, screening included
 SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its range, then at the high or the low fraction
 KEEP = 3                 # topologies that get search budget
 SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
+GIVE_UP = 2.0            # a topology whose first passing designs weigh this many times the best part so far is dropped (the searches measured here took 0.5 to 0.8 off a first design)
 GLOBAL_PART = 0.4        # of a topology's budget for optimize2, the rest for the pattern search
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
@@ -83,13 +84,15 @@ class Judge:
 
     def __init__(self, fn, log, isolate=True, mass=None):
         self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
-        self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0}
+        self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
 
     def __call__(self, spec, cand, params, level="coarse"):
         key = hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
         if key not in self.cache:
             self.calls[level] += 1
+            t0 = time.time()
             r = _clean(self._run(level, _judge_call, self.fn, spec, cand, params, level))
+            self.calls[level + "_s"] = round(self.calls[level + "_s"] + time.time() - t0, 1)
             if "error" in r:
                 self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
             self.cache[key] = r
@@ -236,7 +239,7 @@ def contradictions(spec):
             if all(v is not None for v in p) and all(k["min"][i] + 1e-9 < p[i] < k["max"][i] - 1e-9 for i in range(3)):
                 out.append(f"{itf['id']}: its position {p} is inside a keep-out")
     for a in AX:
-        if a in top and len(span[a]) > 1 and max(span[a]) - min(span[a]) > top[a] + 1e-6:
+        if a in top and len(span[a]) > 1 and not any(f" along {a} but" in x for x in out) and max(span[a]) - min(span[a]) > top[a] + 1e-6:
             out.append(f"the stated positions span {max(span[a]) - min(span[a]):g} mm along {a} but the part may be only {top[a]:g} mm there")
     lim = spec.get("limits") or {}
     for d in spec.get("stated_dims") or []:
@@ -380,7 +383,7 @@ class Topology:
             u = (min(ok) + max(no or [0.0])) / 2
             at[u] = self.ev(self.point(u))
 
-    def search(self, budget, seed):
+    def search(self, budget, seed, beat=math.inf):
         """optimize2 over the grid, then a pattern search from its best design; `budget` counts new judge calls"""
         if not self.space:
             return
@@ -388,6 +391,10 @@ class Topology:
         start = len(self.seen)
         self.stop_at = start + budget
         self.diagonal()
+        r, m = self.rank(self.best())
+        if r == 0 and m > GIVE_UP * beat:
+            self.why = f"not searched further: {m:.4g} g after its first designs, against {beat:.4g} g for the best part by then"
+            return
         size = math.prod(s.get("_bins") or 10 ** 6 for s in self.space.specs)
 
         def fn(free):
@@ -475,13 +482,15 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
         tops.append(t)
     tops.sort(key=lambda t: (t.rank(t.best()), t.cand["id"]))
     left = max(0, budget - sum(len(t.seen) for t in tops))
-    share = SHARE[:min(keep, len(tops))]
+    share, beat = SHARE[:min(keep, len(tops))], math.inf
     for i, t in enumerate(tops):
         if i >= len(share):
             t.why = "not searched further: screening ranked it behind the topologies that were"
             continue
-        t.search(int(left * share[i] / sum(share)), seed)
+        t.search(int(left * share[i] / sum(share)), seed, beat)
         b = t.best()
+        if t.rank(b)[0] == 0:
+            beat = min(beat, b["mass_g"])
         log("searched", candidate=t.cand["id"], judged=len(t.seen), best=t.rank(b), params=b["params"], error=b.get("error"))
     return tops
 
@@ -836,7 +845,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         return
     from . import files as F
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win))
-    doc["assumed"] += [a for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
+    doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
     except Exception as e:  # noqa: BLE001 - a part whose files cannot be written or do not match the judged part is not delivered
@@ -849,6 +858,20 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc.update(status="failed", reason="the written files do not match the judged part: " + "; ".join(_say(r) for r in bad) if bad else f"the evidence record was not accepted: {extra['record_why']}")
         return
     doc.update(status="verified", reason=None)
+
+
+def _valued(a, cand, params):
+    """an assumed value given as an expression of the design's parameters, as the number it came out at"""
+    from ..cad.design import _num
+    if not isinstance(a.get("value"), str):
+        return a
+    try:
+        P = {}
+        for k, v in {**cand["design"].get("params", {}), **params}.items():
+            P[k] = _num(v, {**P, "pi": math.pi})
+        return {**a, "value": round(_num(a["value"], {**P, "pi": math.pi}), 4)}
+    except Exception:  # noqa: BLE001 - plain text, not an expression
+        return a
 
 
 def summaries(tops, win):

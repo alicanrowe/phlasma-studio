@@ -219,16 +219,46 @@ def make(spec):
 
 
 def _skeleton(P, feats, cid, web, corner):
-    """rim + ribs through every interior interface, over a thin web (pocketed) or over nothing (frame)"""
+    """rim + ribs through every interior interface, over a thin web (pocketed) or over nothing (frame). The material between them is taken out cell by
+    cell; each cell is convex, rounded to the cutter, and cut across where the seat of a hole, peg or contact face stands in its corner."""
     st, ask, F = P["st"], P["ask"], P["st"].frame
-    cu, cv = P["ctr"]
+    c0 = P["ctr"]
     need = [P["size"][j].get("eq", max(P["ext"][j + 2] - P["ext"][j], P["size"][j].get("min", 0.0))) for j in (0, 1)]
-    rt = S.TOOL_R if ask.process == "cnc" or ask.process is None else 1.0
+    rt = max(S.TOOL_R, (st.t_pin or 12.0) / 11.5) if ask.process in ("cnc", None) else 1.0
     b_lo, b_hi = max(ask.wall, 2.0), 0.3 * min(need)
     if P["rim"]:
         b_lo = b_hi = P["rim"]
     if min(need) - 2 * b_hi < 2 * rt + 2 or b_hi < b_lo - S.EPS:
         return None
+    # the pocket opens on the face with less on it; what stands on that face keeps its footing
+    far = sum(not it["same"] and it["kind"] in ("pad", "boss") for it in st.items)
+    near = sum(it["same"] and it["kind"] in ("pad", "boss") for it in st.items)
+    opens_far = far <= near
+    kind = {it["id"]: it for it in st.items}
+    seats, lines, rimmed = [], [set(), set()], [{-1: set(), 1: set()}, {-1: set(), 1: set()}]      # ribs; and the seats that hang on the rim instead
+    for g in st.regions:
+        it = kind[g["id"]]
+        covered = web and it["kind"] == "pad" and it["same"] == opens_far          # the web itself carries a face on the closed side
+        seats.append((g["c"], None if covered else g["half"] if "half" in g else g[P["key"]]))
+        for j in (0, 1):
+            x = round(g["c"][j], 4)
+            if abs(x - c0[j]) < need[j] / 2 - b_lo - 2 * rt - 4.0:
+                lines[j].add(x)
+            else:                                                                  # no room for a pocket between it and the rim
+                rimmed[j][1 if x > c0[j] else -1].add(x)
+    for j in (0, 1):
+        if not any(abs(x - c0[j]) < need[j] / 2 - b_hi - rt for x in lines[j]):
+            lines[j].add(round(c0[j], 4))                                          # nothing inside: one bar through the middle
+    if len(lines[0]) + len(lines[1]) > 10:                                         # more ribs than pocket
+        return None
+    L = [sorted(x) for x in lines]
+    for c, s in seats:                                                             # a seat that reaches over the next rib would be cut by the cell behind it
+        if s is None:
+            continue
+        h = s if isinstance(s, (list, tuple)) else [s, s]
+        for j in (0, 1):
+            if any(1e-3 < abs(x - c[j]) < h[j] - 1.0 for x in L[j]):
+                return None
     p = _base(P, cid)
     for j, n in ((0, "W"), (1, "H")):           # the corner seats have to stay on the rim, so the outline stays at what the interfaces need
         p.free.pop(n, None)
@@ -247,38 +277,46 @@ def _skeleton(P, feats, cid, web, corner):
         p.pin("rib", P["rib_t"])
     else:
         p.range("rib", max(ask.wall, 1.5), max(ask.wall, 1.5, 0.12 * min(need)) + 2.0)
-    # the pocket opens on the face with less on it; pads and hole seats on that face are filled back in
-    far = sum(not it["same"] and it["kind"] in ("pad", "boss") for it in st.items)
-    near = sum(it["same"] and it["kind"] in ("pad", "boss") for it in st.items)
-    opens_far = far <= near or not web
+    r = p.pin("cut_r", rt if st.t_pin or rt < S.TOOL_R else f"max({rt!r}, t / 11.5)")
     q0, dep = ("web" if opens_far else 0.0, "t - web") if web else (0.0, "t")
-    feats.append(F.rrect("pocket", cu, cv, "W - 2 * rim", "H - 2 * rim", rt, q0, dep, "cut"))
-    ask_assumed = [{"key": f"{cid}.pocket", "value": "opens on the face away from the mounting" if opens_far else "opens on the mounting face", "why": "the part is hollowed to save mass; the request does not forbid it"}] if web else \
+    edges = []                                                                     # [(seat lines at the near side, near side, seat lines at the far side, far side)] of the gaps between ribs
+    for j in (0, 1):
+        lo, hi = c0[j] - need[j] / 2, c0[j] + need[j] / 2
+        e = [(rimmed[j][-1], S.add(lo, "rim"))] + [x for v in L[j] for x in (({v}, S.sub(v, "rib / 2")), ({v}, S.add(v, "rib / 2")))] + [(rimmed[j][1], S.sub(hi, "rim"))]
+        gaps = []
+        for n in range(0, len(e), 2):
+            (la, a), (lb, b) = e[n], e[n + 1]
+            # a rib that lies partly in the rim: the gap starts where the further of the two ends
+            gaps.append((la, S.emax(a, S.add(lo, "rim")), lb, S.emin(b, S.sub(hi, "rim"))))
+        edges.append(gaps)
+    n = 0
+    for ua, u0, ub, u1 in edges[0]:
+        for va, v0, vb, v1 in edges[1]:
+            at, clip = {}, {}
+            for (c, s) in seats:
+                if s is None:
+                    continue
+                for a, lu in ((0, ua), (1, ub)):
+                    for b, lv in ((0, va), (1, vb)):
+                        if round(c[0], 4) in lu and round(c[1], 4) in lv:
+                            k = S.reach(s, r)
+                            if (a, b) in at:                                       # two seats in one corner: the cut clears both
+                                o = at[(a, b)]
+                                k, c = S.emax(o[2], S.add(k, (1, -1)[a] * (c[0] - o[0]) + (1, -1)[b] * (c[1] - o[1]))), o[:2]
+                            at[(a, b)] = (c[0], c[1], k)
+            # left out when it is too small for the cutter, or when the cuts across its corners meet
+            size = [S.sub(u1, u0), S.sub(v1, v0)]
+            room = [S.sub(x, f"2 * {r} + 1.0") for x in size]
+            for (a, b), (su, sv, k) in at.items():
+                hu = S.sub(S.add(u0, r), su) if a == 0 else S.sub(su, S.sub(u1, r))
+                hv = S.sub(S.add(v0, r), sv) if b == 0 else S.sub(sv, S.sub(v1, r))
+                clip[(a, b)] = (S.emax(0.0, S.sub(S.sub(k, hv), hu)),) * 2                     # a 45 degree cut takes the same off both sides
+            for s1, s2, j in (((0, 0), (1, 0), 0), ((0, 1), (1, 1), 0), ((0, 0), (0, 1), 1), ((1, 0), (1, 1), 1)):
+                room.append(S.sub(S.sub(room[j], clip.get(s1, (0.0,))[0]), clip.get(s2, (0.0,))[0]))
+            feats.append(F.hull(f"cell_{n}", S.cell((u0, v0), (u1, v1), r, at), q0, dep, "cut", skip_if=S.emin(*room)))
+            n += 1
+    note = [{"key": f"{cid}.pocket", "value": "opens on the face away from the mounting" if opens_far else "opens on the mounting face", "why": "the part is hollowed to save mass; the request does not forbid it"}] if web else \
         [{"key": f"{cid}.windows", "value": "open windows through the plate", "why": "offered because the request does not say that the plate has to cover anything"}]
-    lines, n = {0: set(), 1: set()}, 0
-    for g in st.regions:
-        half = g["half"] if "half" in g else [g[P["key"]]] * 2
-        inside = [abs(g["c"][j] - (cu, cv)[j]) < need[j] / 2 - half[j] - 1.0 for j in (0, 1)]
-        if g["hole"] and "open" in g:            # a wall round each slot or window
-            feats.append(F.box(f"seat_{n}", g["c"][0] - half[0], g["c"][1] - half[1], 2 * half[0], 2 * half[1], 0.0, "t", allow_overlap=True))
-        elif "half" in g:
-            feats.append(F.box(f"seat_{n}", g["c"][0] - half[0], g["c"][1] - half[1], 2 * half[0], 2 * half[1], 0.0, "t", allow_overlap=True))
-        else:
-            feats.append(F.cyl(f"seat_{n}", *g["c"], 2 * half[0] - 0.02, 0.0, "t", allow_overlap=True))    # 0.02 mm under the outline, so a seat never lies tangent to it
-        n += 1
-        if all(inside):
-            lines[0].add(round(g["c"][1], 4))
-            lines[1].add(round(g["c"][0], 4))
-    if not lines[0]:                              # nothing inside: one bar each way through the middle
-        lines = {0: {round(cv, 4)}, 1: {round(cu, 4)}}
-    if len(lines[0]) + len(lines[1]) > 8:         # more ribs than pocket
-        return None
-    for c in sorted(lines[0]):
-        feats.append(F.box(f"rib_{n}", S.sub(cu, "W / 2 - rim / 2"), S.sub(c, "rib / 2"), "W - rim", "rib", 0.0, "t", allow_overlap=True))
-        n += 1
-    for c in sorted(lines[1]):
-        feats.append(F.box(f"rib_{n}", S.sub(c, "rib / 2"), S.sub(cv, "H / 2 - rim / 2"), "rib", "H - rim", 0.0, "t", allow_overlap=True))
-        n += 1
     why = "thin web stiffened by a rim and ribs through each interface: most bending stiffness per gram when the load is square to the plate" if web else \
         "rim and bars with open windows, one thickness: light and still a flat cut"
-    return _finish(P, feats, p, cid, why, flat=not web and not P["cham"], walls=("rim", "rib") + (("web",) if web else ("t",)), box=(*corner, "W", "H"), extra=ask_assumed)
+    return _finish(P, feats, p, cid, why, flat=not web and not P["cham"], walls=("rim", "rib") + (("web",) if web else ("t",)), box=(*corner, "W", "H"), extra=note)
