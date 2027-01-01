@@ -35,6 +35,8 @@ def _free_runs(M, sewn):
     """the outline's stretches that are sewn to nothing, each in order, joined across corners; whole outline: closed"""
     L = M["piece"].lines
     free = [k not in sewn for k in range(len(L))]
+    if not any(free):
+        return []
     if all(free):
         return [np.vstack([l[:-1] for l in L] + [L[0][:1]])]
     k0, runs = free.index(False), []
@@ -56,19 +58,22 @@ def _edges(sk, meshes, seams, fin, color, stitch, zips, thick, cover):
         zp = [shapely.LineString(_path(M, q)) for p, side, q in zips if p == _base(M) and side in (None, M["piece"].spec.get("side"))]
         clear = lambda q: np.all([shapely.distance(shapely.points(q), z) > 0.011 for z in zp], axis=0) if zp else np.ones(len(q), bool)
         w = e.get("bead", 0) / 1000
-        for k, run in enumerate(_free_runs(M, S[i])):
-            open_ = cover.open(i)
-            ok = lambda q: clear(q) & open_(q)  # a zip set at the edge is the edge's finish there; under a patch nothing shows
-            for part in _stretches(run, ok) if w else ():
-                out += trims.bead_items(sk.surf, i, ring, part, w, e.get("height", 0.8) / 1000, bool(e.get("bound")), thick,
-                                        color, f"bead_{M['name']}_{k}")
+        back = set(M["piece"].spec.get("under_lines") or ())  # edges beyond a fold, where the inner face shows
+        faces = [(sk.surf, back), (sk.under, set(range(len(M["piece"].lines))) - back)] if back else [(sk.surf, back)]
+        for face, skip in faces:
+            for k, run in enumerate(_free_runs(M, set(S[i]) | skip)):
+                open_ = cover.open(i)
+                ok = lambda q: clear(q) & open_(q)  # a zip set at the edge is the edge's finish there; under a patch nothing shows
+                for part in _stretches(run, ok) if w else ():
+                    out += trims.bead_items(face, i, ring, part, w, e.get("height", 0.8) / 1000, bool(e.get("bound")), thick,
+                                            color, f"bead_{M['name']}_{'u' if face == sk.under else ''}{k}")
         if stitch is not None:
             for l in range(len(M["piece"].lines)):
                 for d in e.get("rows", ()) if not S[i].get(l) else ():
                     path = sk.edge_uv(i, l, d / 1000)
                     path = _longest(path, clear)[0] if len(path) > 1 else path
                     if len(path) > 1:
-                        out += trims.stitch_items(sk.surf, i, path, rows=(0.0,), color=stitch, r=r, name=f"edgestitch_{M['name']}_{l}_{d}")
+                        out += trims.stitch_items(sk.under if l in back else sk.surf, i, path, rows=(0.0,), color=stitch, r=r, name=f"edgestitch_{M['name']}_{l}_{d}")
     return out
 
 
@@ -109,6 +114,11 @@ def _box(path, w, end):
 
 def _path(M, pts):
     return np.asarray(pts, float) / 1000.0 * ([-1.0, 1.0] if M["piece"].spec.get("side") == "R" else [1.0, 1.0])
+
+
+def _face(sk, d):
+    """job key "face": "under" puts a line or a part on the inner face: a lapel cut in one with its front shows that side"""
+    return sk.under if d.get("face") == "under" else sk.surf
 
 
 def _on(meshes, d):
@@ -194,7 +204,8 @@ class _Cover:
 def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=None, tmat=None, rgb=tuple, h=0.003, log=None):
     """-> (items, Skin). stitch: thread colour or None. rgb: '#hex' or tuple -> linear.
     job["finish"] (all sizes mm): {"stitch": "#hex", "thread_r": 0.32, "edges": {base: {"bead": 4.5, "height": 0.8, "bound": false,
-    "rows": [6.5, 10]}}}: rolled (or bound) edges on the free edges of those pieces, with stitch rows at those insets."""
+    "rows": [6.5, 10]}}}: rolled (or bound) edges on the free edges of those pieces, with stitch rows at those insets.
+    A piece that folds over (front and lapel in one) lists the outline lines beyond its fold in spec "under_lines"."""
     fin = job.get("finish") or {}
     own, r = tuple(fin.get("edges") or ()), fin.get("thread_r", 0.32) / 1000
     if stitch is None and fin.get("stitch"):
@@ -228,9 +239,9 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
             sewn = str(ln.get("name", "")).startswith("stitch")  # named as stitching: never a pocket mouth
             if len(pts) == 2 and len(rows) == 2 and not on_zip and not sewn:  # a slit with a row each side: a pocket mouth
                 if M["piece"].spec.get("side") not in strips:    # unless the job already has real welt pieces over it
-                    extra += trims.welt_items(sk.surf, i, uv, color=tuple(color), stitch=stitch, zip_pull=ln.get("pull"), name=f"welt{k}_{M['name']}")
+                    extra += trims.welt_items(_face(sk, ln), i, uv, color=tuple(color), stitch=stitch, zip_pull=ln.get("pull"), name=f"welt{k}_{M['name']}")
             elif stitch is not None and not on_zip and not (ln["piece"] in own and _at_edge(M, uv)):
-                extra += trims.stitch_items(sk.surf, i, uv, rows=rows, color=stitch, r=r, name=f"lstitch{k}_{M['name']}")
+                extra += trims.stitch_items(_face(sk, ln), i, uv, rows=rows, color=stitch, r=r, name=f"lstitch{k}_{M['name']}")
     for k, hw in enumerate(job.get("hardware") or []):
         metal = rgb(hw.get("metal", "#b9b6ae"))
         for i, M in _on(ms, hw):
@@ -238,10 +249,10 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
             nm = f"{hw['kind']}{k}_{M['name']}"
             if hw["kind"] == "snap":
                 for q in uv:
-                    j, v = cover.top(i, q)
-                    extra += trims.snap_items(sk.surf, j, v[None], r=hw.get("r", 0.0062), color=metal, name=nm)
+                    j, v = (i, q) if hw.get("face") == "under" else cover.top(i, q)
+                    extra += trims.snap_items(_face(sk, hw), j, v[None], r=hw.get("r", 0.0062), color=metal, name=nm)
             elif hw["kind"] == "zip":
-                uv, a0, a1 = _longest(uv, cover.open(i))
+                uv, a0, a1 = (uv, True, True) if hw.get("face") == "under" else _longest(uv, cover.open(i))
                 if len(uv) < 2:
                     continue
                 pull = hw.get("pull", "start")
@@ -250,17 +261,17 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
                 bottom = hw.get("bottom") if a0 and a1 else "none"
                 L = float(np.linalg.norm(np.diff(uv, axis=0), axis=1).sum())
                 size = int(hw.get("size", 8 if L > 0.3 else 5))
-                extra += trims.zip_items(sk.surf, i, uv, metal, pull=pull, size=size, rows=hw.get("rows", "both"),
+                extra += trims.zip_items(_face(sk, hw), i, uv, metal, pull=pull, size=size, rows=hw.get("rows", "both"),
                                          bottom=bottom, name=nm)
                 n = boxed.get((hw["piece"], str(hw.get("name"))), 0)
                 if stitch is not None and n:
                     for q in range(n):
                         w = 0.95 * trims.ZIP[size][0] + 0.003 + 0.0035 * q
-                        extra += trims.stitch_items(sk.surf, i, _box(uv, w, 0.004 + 0.0035 * q), rows=(0.0,), color=stitch, r=r,
+                        extra += trims.stitch_items(_face(sk, hw), i, _box(uv, w, 0.004 + 0.0035 * q), rows=(0.0,), color=stitch, r=r,
                                                     name=f"{nm}_stitch{q}")
                 elif stitch is not None:
                     w = 0.95 * trims.ZIP[size][0] + 0.002
-                    extra += trims.stitch_items(sk.surf, i, uv, rows=(w, -w), color=stitch, r=r, name=nm + "_stitch")
+                    extra += trims.stitch_items(_face(sk, hw), i, uv, rows=(w, -w), color=stitch, r=r, name=nm + "_stitch")
     for it in extra:
         it["frame"] = False
     return items + extra, sk

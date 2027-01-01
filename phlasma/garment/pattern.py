@@ -175,3 +175,24 @@ def _span(M, line, f0, f1):
     if f0 > f1:
         ids = ids[::-1]
     return ids
+
+
+def adopt(G, state):
+    """Give built meshes the inner points a saved drape had (garment_state.npz). A mesher on another machine can place a few
+    inner points differently, and then the drape has no home; the outlines must agree, or it is another pattern."""
+    uv, tris, piece = np.asarray(state["uv"]), np.asarray(state["tris"]), np.asarray(state["piece"])
+    off, new = 0, []
+    for i, M in enumerate(G["meshes"]):
+        n = int((piece == i).sum())
+        q = uv[off:off + n]
+        if n < M["nb"] or not (piece[off:off + n] == i).all() or np.abs(q[:M["nb"]] - M["uv"][:M["nb"]]).max() > 1e-5:
+            raise ValueError(f"the saved drape was made from another pattern or mesh size: the outline of {M['name']} differs")
+        t = tris[piece[tris[:, 0]] == i]
+        new.append(dict(uv=q, tris=t - off, offset=off))
+        off += n
+    if off != len(uv):
+        raise ValueError("the saved drape has more pieces than this job")
+    for M, d in zip(G["meshes"], new):
+        M.update(d)
+    G["pairs"] = np.asarray(state["pairs"])
+    return G
