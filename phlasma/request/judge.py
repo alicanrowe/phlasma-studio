@@ -65,6 +65,7 @@ CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change bet
 CORNER = 0.25
 WALL, WALL_CELLS, WALL_K = -1, 40, 10.0                     # the wall behind a bolted part, N/mm3: a softwood stud, about 0.5 GPa across the grain and 50 mm deep. MY CHOICE, on the soft side: masonry, steel and aluminium help more
 REST_CELLS = 40
+DRIFT = 0.01                                                # share of the load the weak springs may carry. MY CHOICE
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
@@ -694,7 +695,7 @@ def _zones(M, W, found, fixed, loads, tw):
     return Z, len(sharp)
 
 
-def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0):
+def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
     from . import fem as F
     t0 = time.time()
     h = F.mesh_size(M.volume, M.area, target[0])
@@ -718,13 +719,14 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0):
             half, t = math.radians(c["arc_deg"] / 2), np.cross(c["axis"], c["mid"])
             near += [(c["at"] + c["axis"] * z + c["d"] / 2 * (math.cos(a) * c["mid"] + math.sin(a) * t), e)
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
-    for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again
-        m = F.mesh_part(src, h, max(0.4, target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
+    for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again. Curvature safety stays at 0.7 or more: at 0.4 Netgen crashed or hung on a pocketed plate
+        m = F.mesh_part(src, h, max(min(0.7, target[1]), target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
         over = len(m["tets"]) / (1.5 * target[0])
         if over < OVER / 1.5:
             break
         ease *= over
     f = F.Fem(m)
+    f.stalled = stalled
     t1 = time.time()
     R, slack = _Parts(f, M, W, found), []
     for iid in fixed:
@@ -754,6 +756,9 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0):
             f.wall(n, float(w["at"] @ n), lambda x: np.all([np.linalg.norm(np.cross(x - a, n), axis=1) >= R_ for a, R_ in cs], axis=0), WALL_K, (iid, WALL), WALL_CELLS)
     vecs = [sum(R.load(L) for L in ls) for ls in cases.values()]
     U = f.solve(mat["E"], mat["nu"], vecs)
+    if slack and not firm and max(_drift(f, u, ci, ls, ap) for ci, (u, ls, ap) in enumerate(zip(U, cases.values(), f.applied))) > DRIFT:
+        f.springs = [(r, k * 1e-2, n) if n[0] == "drift" else (r, k, n) for r, k, n in f.springs]
+        U = f.solve(mat["E"], mat["nu"], vecs)               # on a very soft part the weak springs themselves carry something: weaker ones then carry less. A load with nowhere to go stays
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
     inz = lambda p: np.any([z(p) for z in Z], axis=0) if Z else np.zeros(len(p), bool)
     out = inz(f.p)
@@ -777,16 +782,21 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0):
             if b[j] > peak:
                 peak, where = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]])
         rc = f.reactions(u, ci)
-        size = sum(np.linalg.norm(L.get("force_n") or 0) for L in cases[name]) or float(np.linalg.norm(ap))
-        for (iid, _), F_, _, _ in rc:
-            if iid == "drift" and np.linalg.norm(F_) > 0.01 * max(size, 1e-9):
-                raise ValueError(f"the part only rests on its supports and nothing stops it from sliding, tipping or lifting off: {np.linalg.norm(F_):.3g} N of the load has nowhere to go")
+        lost = _drift(f, u, ci, cases[name], ap)
+        if lost > DRIFT:
+            raise ValueError(f"the part only rests on its supports and nothing stops it from sliding, tipping or lifting off: {100 * lost:.3g} % of the load has nowhere to go")
         res[name] = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
                      "deflection_mm": float(d.max()), "deflection_at": f.X[int(d.argmax())].tolist(), "reactions": rc, "applied_n": ap.tolist(),
                      "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
     sec = {n: _section_props(r, W[n[0]], found[n[0]]) for r, _, n in f.springs if n[0] in W and (W[n[0]]["kind"] == "pad" or _flat_clamp(W[n[0]], found[n[0]]))}
-    return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "sharp_inside_edges": nsharp,
+    return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "cg_stalled": f.stalled, "sharp_inside_edges": nsharp,
                  "nodes_left_out": int(out.sum()), "local_sizes_x": round(ease ** 0.5, 3)}, sec
+
+
+def _drift(f, u, ci, ls, ap):
+    """share of a load case that the weak springs of a part that only rests have to carry"""
+    size = sum(np.linalg.norm(L.get("force_n") or 0) for L in ls) or float(np.linalg.norm(ap))
+    return max((float(np.linalg.norm(F)) for (iid, _), F, _, _ in f.reactions(u, ci) if iid == "drift"), default=0.0) / max(size, 1e-9)
 
 
 def _flat_clamp(w, got):
@@ -1001,7 +1011,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
 def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail):
     runs = []
     for target in MESH[level]:
-        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, runs[-1][1]["local_sizes_x"] ** 2 if runs else 1.0)
+        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]) if runs else ()))
         runs.append((res, info, sec))
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k != "reactions"} for c, r in res.items()},

@@ -23,11 +23,14 @@ from scipy.sparse.linalg import splu
 from ..cad import solid_fea as S
 
 DIRECT_MAX = 16000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 1 Jan 2027
+THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
 # Seconds, 1 thread, shared machine: CG | SuperLU MMD_AT_PLUS_A | COLAMD. Neither always wins: the bulkier the part, the more a factorisation fills in; the thinner it is, the worse CG converges
 #   dev01 L bracket, no ribs   26 k    2.1 |  2.8 |  6.7        51 k   4.3 | 51 | 27
 #   dev08 link                 30 k    1.8 | 13.5 | 11.5        59 k   3.7
+#   the L bracket at 1.5 mm    34 k   11.7 | 1.8 | 4.7         70 k   46 | 9.8 | 12.1        (every round of the wall contact costs CG a new solve)
+#   the same with a thin rib   31 k   13.2 | 1.4 | 2.7         73 k   64 | 5.9 | 14.6
 #   1200 x 300 x 3 mm shelf    24 k   stalled | 1.3 | 1.5       55 k   stalled (400 steps, 39 s) | 4.8 | 8.7
 
 
@@ -194,7 +197,11 @@ class Fem:
         self.sign = np.where(np.einsum("ij,ij->i", nr, q[:, 0] - c) > 0, 1.0, -1.0)
         self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
         self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
-        self.springs, self.patches, self.pushes = [], [], []
+        self.springs, self.patches, self.pushes, self.stalled = [], [], [], False
+
+    def surface_share(self):
+        """share of the nodes that lie on the surface: near 1 in a part one element thick, whose stiffness matrix is almost that of a flat net and factorises with little fill"""
+        return len(np.unique(self.fn)) / self.nn
 
     # ------------------------------------------------------------ regions
     def flat(self, n, w, mask=None, tol=0.02):
@@ -318,15 +325,18 @@ class Fem:
         C, kp = (np.column_stack([p[0] for p in self.patches]), np.array([p[1] for p in self.patches])) if self.patches else (np.zeros((n, 0)), np.zeros(0))
         nc, m, self.pushes = F.shape[1], len(kp), [np.zeros(len(kp))] * F.shape[1]
         U = None
-        if n > DIRECT_MAX:
+        if n > (DIRECT_LAST if self.stalled or self.surface_share() > THIN else DIRECT_MAX):
             try:
                 U = self._iterate(A, F, C, kp, CG_MAX if n <= DIRECT_LAST else CG_MORE)
             except Stalled as e:
+                self.stalled = True                          # the next solve on this part, and its finer mesh, go straight to the factorisation
                 if n > DIRECT_LAST:
                     raise ValueError(f"the FEA solve did not converge ({e}), and {n} unknowns are too many for the direct solve") from None
         if U is None:
-            X = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve(np.column_stack([F, C]))
-            self.solver = "SuperLU" if n <= DIRECT_MAX else "SuperLU, CG stalled"
+            lu, B = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), np.column_stack([F, C])
+            X = lu.solve(B)
+            X += lu.solve(B - A @ X)                         # one step of iterative refinement: thin parts on weak springs are badly conditioned
+            self.solver = "SuperLU, CG stalled" if self.stalled else "SuperLU"
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
             if m:                                            # push = k max(0, movement into the wall): a small quadratic programme over the patches, solved exactly (non-negative least squares)
                 S_ = C.T @ XC
