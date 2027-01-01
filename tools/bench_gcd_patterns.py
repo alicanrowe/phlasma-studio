@@ -1,4 +1,4 @@
-"""Pattern-side checks of tools/garment_truth_check.py on real sewing patterns: GarmentCodeData v2 (Korosteleva et al., ECCV 2024, CC BY 4.0,
+"""Pattern-side checks of phlasma/garment/truth_check.py on real sewing patterns: GarmentCodeData v2 (Korosteleva et al., ECCV 2024, CC BY 4.0,
 https://doi.org/10.3929/ethz-b-000690432; 368 GB in all, so only the head of batch 0 is streamed). Nothing of it is stored in this repo.
 
 Fetch (share token is the public one in the record's ethz.libdrive.url field):
@@ -19,7 +19,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tools import garment_truth_check as G  # noqa: E402
+from phlasma.garment import truth_check as G  # noqa: E402
 
 
 def curve(a, b, c, n=12):

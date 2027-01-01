@@ -542,8 +542,15 @@ def drape(job, out, log, **opts):
             log("pose", step=i, angle=round(float(a), 1))
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
+    # The settled check compares the cloth's mean place over two halves of the last 0.25 s, so a bounded buzz of a millimetre or two is not read as travel.
+    n_half = min(n_settle // 2, max(1, int(0.125 / dt)))
+    half, n_in = [0.0, 0.0], [0, 0]
     for i in range(i0 if ph0 == 2 else 0, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
+        q = n_settle - 1 - i
+        if q < 2 * n_half and q % max(1, n_half // 10) == 0:
+            k = int(q < n_half)
+            half[k], n_in[k] = half[k] + cl.positions(), n_in[k] + 1
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
     if dev.startswith("cuda") if isinstance(dev, str) else False:
@@ -563,6 +570,19 @@ def drape(job, out, log, **opts):
     if getattr(cl, "order", None) is not None:
         ws = cl.order.wrong_side() * 100
         checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
+    from . import truth_check  # right garment, worn, at rest, nothing torn or through anything: job["spec"] says what was asked for
+    move, over = None, None
+    if all(n_in):
+        move, over = half[1] / n_in[1] - half[0] / n_in[0], n_half * dt
+    elif n_sew + n_pose and not n_settle:  # no settle phase to look at: the final velocity
+        move, over = cl.v.numpy().astype(float) * dt, dt
+    more, unseen = truth_check.for_drape(job, dict(X=Xf, uv=uv, tris=tris, piece=pid, pairs=G["pairs"]), (bVp[:n_body], bF), None if move is None else Xf + move, over,
+                                         None if o.get("from_state") else n_sew + n_pose + n_settle, depth=cl.depth)
+    for k, old in (("seam_gap", "seams_closed"), ("penetration", "no_penetration"), ("stretch", "stretch")):  # the same quantity: one check, both verdicts
+        v = more.pop(k, None)
+        if v is not None:
+            checks[old] = {**v, **checks[old], "pass": bool(v["pass"] and checks[old]["pass"])}
+    checks.update(more)
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
@@ -1014,13 +1034,13 @@ def drape(job, out, log, **opts):
             with open(o["items_dump"], "wb") as fh:
                 pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
         if o.get("items_only"):
-            return {"outputs": files, "checks": checks, "metrics": {}, "seams": G["seam_report"]}
+            return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {}, "seams": G["seam_report"]}
         imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"],
                             target=tgt, height=hgt, device=None if dev != "cpu" else "cpu", log=log,
                             floor=o.get("frame", "garment") == "full", ground=o.get("ground", "#000000"))
         files["views"] = [os.path.basename(p) for p in imgs]
         T["render"] = time.time() - t
-    return {"outputs": files, "checks": checks, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
+    return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
             "steps": n_sew + n_pose + n_settle}, "seams": G["seam_report"]}
 
