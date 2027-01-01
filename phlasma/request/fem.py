@@ -11,7 +11,8 @@ Loads: `wrench` spreads a total force and moment as the traction t = a + b x (r 
 that faces the force (the usual pin-load distribution; ANSYS's Bearing Load does the same), scaled to the exact force; `pressure` is a uniform normal pressure.
 
 Assembly is a closed-form sum over barycentric gradients (straight-sided P2), checked against scikit-fem's in the tests. Factorisation: SuperLU with the MMD_AT_PLUS_A ordering in
-symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it."""
+symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it. Since 2027-01-01 chol.py does it in dense blocks instead, with the same
+figures to the last digit shown (57 k unknowns and 48 right-hand sides: 3.3 s against 9.4 s with SuperLU, CPU seconds), and SuperLU is what it falls back on."""
 import itertools
 import math
 
@@ -21,8 +22,9 @@ from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
+from .chol import Chol
 
-DIRECT_MAX = 16000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 1 Jan 2027
+DIRECT_MAX = 75000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 2027-01-01: with the block Cholesky of chol.py a bulky pillow block of 47 k took 7 s against 11 s for CG, 29 k 4 s against 9 s
 THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
@@ -357,10 +359,14 @@ class Fem:
                 if n > DIRECT_LAST:
                     raise ValueError(f"the FEA solve did not converge ({e}), and {n} unknowns are too many for the direct solve") from None
         if U is None:
-            lu, B = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), np.column_stack([F, C])
+            B = np.column_stack([F, C])
+            try:
+                lu, how = Chol(A, self.X), "block Cholesky"
+            except np.linalg.LinAlgError:
+                lu, how = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), "SuperLU"
             X = lu.solve(B)
             X += lu.solve(B - A @ X)                         # one step of iterative refinement: thin parts on weak springs are badly conditioned
-            self.solver = "SuperLU, CG stalled" if self.stalled else "SuperLU"
+            self.solver = how + (", CG stalled" if self.stalled else "")
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
             if m:                                            # push = k max(0, movement into the wall): a small quadratic programme over the patches, solved exactly (non-negative least squares)
                 S_ = C.T @ XC
