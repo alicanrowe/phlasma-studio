@@ -58,7 +58,7 @@ class Chol:
     def __init__(self, A, X):
         n = A.shape[0]
         A = A.tocsr()
-        G = csr_matrix((np.ones(len(A.indices), np.int8), A.indices // 3, A.indptr), shape=(n, n // 3))[::3]          # the nodes' own graph: any of its three rows tells it
+        G = csr_matrix((np.ones(len(A.indices), bool), A.indices // 3, A.indptr[::3].copy()), shape=(n // 3, n // 3))          # the nodes' own graph, from all three rows of each: a support that holds one direction only ties nodes together in that row alone
         G.sum_duplicates()
         tree = _dissect(G.indptr, G.indices, np.asarray(X))
         p = np.concatenate([a for a, _ in tree])

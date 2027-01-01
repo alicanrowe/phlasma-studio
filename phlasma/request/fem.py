@@ -362,9 +362,12 @@ class Fem:
             B = np.column_stack([F, C])
             try:
                 lu, how = Chol(A, self.X), "block Cholesky"
+                X = lu.solve(B)
+                if not np.abs(B - A @ X).max() < 1e-6 * max(np.abs(B).max(), 1e-30):
+                    raise np.linalg.LinAlgError("the block solve left a residual")
             except np.linalg.LinAlgError:
                 lu, how = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), "SuperLU"
-            X = lu.solve(B)
+                X = lu.solve(B)
             X += lu.solve(B - A @ X)                         # one step of iterative refinement: thin parts on weak springs are badly conditioned
             self.solver = how + (", CG stalled" if self.stalled else "")
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
