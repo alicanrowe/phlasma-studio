@@ -486,7 +486,9 @@ class Cloth:
                 wp.launch(k_add, n, [self.x, self.db], device=self.dev)
             wp.launch(k_body, n, [self.x, self.xp, self.w, self.mesh.id, thick, mu_it, self.hit, free], device=self.dev)
 
-        order = getattr(self, "order", None)  # stated layer order (layer_order.py, layer_contact.py)
+        # after self collision: patches held at their exact pattern point (patch_glue.py), then the stated layer order
+        # (layer_order.py, layer_contact.py)
+        hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
         frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide)
         seg = []
@@ -497,9 +499,10 @@ class Cloth:
                 if not nat:
                     self.grid.build(self.x, self_r)
                 seg = ["self"]
-            if order is not None:  # never recorded: layer_contact finds its pairs again on the host every so often
+            if hooks:  # never recorded: layer_contact finds its pairs again on the host every so often
                 self._run(seg, ops, frozen)
-                order.project()
+                for h in hooks:
+                    h.project()
                 seg = []
             seg.append("last" if it == iters - 1 else "body")
         self._run(seg, ops, frozen)

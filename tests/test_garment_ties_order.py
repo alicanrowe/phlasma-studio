@@ -64,6 +64,11 @@ def test_swapped_sheets_are_put_back_in_order():
             cl.step(1 / 480, 4, g=0.0)
         cl.order = keep
         assert (cl.order.wrong_side() == 0) == use
+    cl.x.assign(swapped)
+    for _ in range(50):
+        cl.order.project()
+    m = 1 / cl.w.numpy()[:, None]
+    assert np.abs(((cl.positions() - swapped) * m).sum(0) / m.sum()).max() < 1e-6     # sorting the layers does not move the garment as a whole
     with pytest.raises(ValueError):
         LayerOrder(cl, G["meshes"], [["under", "nope"]], X)
 
