@@ -37,6 +37,10 @@ def _quantities(t):
 
 
 def parse(text):
+    from .garment_cues import parse as garment
+    g = garment(text)
+    if g:
+        return g
     try:
         from ..request.parse import parse as real
     except ImportError:

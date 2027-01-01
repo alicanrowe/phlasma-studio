@@ -107,14 +107,16 @@ def measure_skirt(job):
 
 
 # ---- warm start ------------------------------------------------------------------------------------------------------------------------------
-def _save_state(path, G, X, h):
-    np.savez_compressed(path, X=X, h=h, pairs=G["pairs"], names=[M["name"] for M in G["meshes"]], edges=["|".join(M["piece"].spec["edges"]) for M in G["meshes"]], n=[len(M["uv"]) for M in G["meshes"]], nb=[M["nb"] for M in G["meshes"]],
+def _save_state(path, G, X, h, what):
+    """what: text naming the body and cloth, so a run that changes neither (a colour, a seam allowance) knows it is already hanging"""
+    np.savez_compressed(path, X=X, h=h, what=what, pairs=G["pairs"], names=[M["name"] for M in G["meshes"]], edges=["|".join(M["piece"].spec["edges"]) for M in G["meshes"]], n=[len(M["uv"]) for M in G["meshes"]], nb=[M["nb"] for M in G["meshes"]],
                         uv=np.vstack([M["uv"] for M in G["meshes"]]), tris=np.vstack([M["tris"] for M in G["meshes"]]), nt=[len(M["tris"]) for M in G["meshes"]], seq=np.vstack([np.array(M["seq"], float) for M in G["meshes"]]))
 
 
 def morph(path, job, h):
     """the mesh of an earlier run moved onto new outlines: every outline point keeps its place along its edge, the inside follows by solving Laplace's
-    equation for the displacement. -> (pattern.build-like dict, earlier end positions), or None when the cut is not the same one or a triangle suffers"""
+    equation for the displacement. -> (pattern.build-like dict, earlier end positions,
+    what it was draped on, furthest any pattern point moved in metres), or None when the cut is not the same one or a triangle suffers"""
     from scipy import sparse
     from scipy.sparse.linalg import spsolve
 
@@ -150,7 +152,7 @@ def morph(path, job, h):
         meshes.append(dict(name=p.name, piece=p, uv=new, tris=tr, nb=int(nb), seq=seq, offset=int(o)))
         o, ot, ob = o + n, ot + nt, ob + nb
     rep = [dict(a=P[s["a"]].name, b=P[s["b"]].name, La_mm=round(abs(s["a1"] - s["a0"]) * P[s["a"]].line_len(s["la"]) * 1000, 1), Lb_mm=round(abs(s["b1"] - s["b0"]) * P[s["b"]].line_len(s["lb"]) * 1000, 1), kind=s["kind"]) for s in job["seams"]]
-    return dict(meshes=meshes, pairs=d["pairs"], seam_report=rep), d["X"]
+    return dict(meshes=meshes, pairs=d["pairs"], seam_report=rep), d["X"], str(d["what"]), max(float(np.abs(M["uv"] - d["uv"][M["offset"]:M["offset"] + len(M["uv"])]).max()) for M in meshes)
 
 
 def _clear(X, body, gap):
@@ -293,20 +295,22 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     G = warm[0] if warm else pattern.build(sew, h=o["h"], log=log)
     skin = K.Skin(G["meshes"], G["pairs"], seams, M["t_mm"] / 1000.0, o["h"])
     w = K.Live(live, log, skin, "out/live/body.glb", every=12)
-    kw = {k: v for k, v in o.items() if k not in ("material",)}
+    kw = dict(o)
+    what = json.dumps([body_spec, mat], sort_keys=True)
     if mat == "leather":
         g = cowhide_G_band(M["t_mm"])["G_mid"]
         kw = {"bend_G": g, "bend_seam_flat": g, **kw}
     if warm:
-        kw.update(start_X=_clear(warm[1], body, o["thick"]), sew_s=0.0, settle_s=0.8)
-        log("warm_start", particles=len(warm[1]))
+        same = warm[2] == what and warm[3] < 1e-7
+        kw.update(start_X=warm[1] if same else _clear(warm[1], body, o["thick"]), sew_s=0.0, settle_s=0.1 if same else o["settle_s"] + 0.2)
+        log("warm_start", particles=len(warm[1]), same=same)
     try:
         r = D.drape(sew, os.path.join(out, "drape"), log, **{**kw, "density": M["density"], "body": body_spec, "built": G, "watch": w})
     finally:
         mq.use_body(None)
     X = np.load(os.path.join(out, "drape", "garment_state.npz"))["X"]
     log("progress", stage="Measuring the drape", pct=97, detail="")
-    _save_state(os.path.join(out, "state.npz"), G, X, o["h"])
+    _save_state(os.path.join(out, "state.npz"), G, X, o["h"], what)
     P, N = skin.surface(X)
     K.write_glb(os.path.join(live, "cloth.glb"), (P + N * skin.t / 2) * 1000.0, skin.faces(), N, skin.uv * 1000.0)
 

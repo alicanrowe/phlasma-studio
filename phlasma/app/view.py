@@ -117,6 +117,9 @@ def build(root):
     run = _read(os.path.join(out, "run.json"), {"status": "error", "error": "no run.json"})
     run["_job"] = a["job"]
     os.makedirs(os.path.join(root, "view"), exist_ok=True)
+    if a["verb"] in ("vest", "skirt"):
+        from . import garment_view
+        return garment_view.build(root, a, run)
     spec = catalog.CATALOG.get(a["verb"], {})
     summary = _read(os.path.join(out, a["verb"] + ".json"), {})
     checks, record = _checks(out)

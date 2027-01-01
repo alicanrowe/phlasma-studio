@@ -194,6 +194,9 @@ class Handler(BaseHTTPRequestHandler):
                 pos += len(whole)
                 for line in whole.decode(errors="replace").splitlines():
                     self._ev("log", line)
+                    if line.find('"ev": "drape_start"') > 0 or line.find('"ev": "frame"') > 0 or line.find('"ev": "progress"') > 0:  # the live drape (garment/skin.py)
+                        r = json.loads(line)
+                        self._ev(r.pop("ev"), r)
                     last = time.time()
             if state not in runs.LIVE:
                 return self._ev("done", i)

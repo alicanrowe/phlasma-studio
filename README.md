@@ -26,7 +26,7 @@ flowchart LR
 | Evidence and seal | `phlasma/assure` | Evidence record, seal, verify, report, SBOM, licence policy. |
 | Verifier | `rust/phlasma-verify` | Static binary, no Python, same findings as the Python verifier (parity tested). |
 
-Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
+Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA; `vest` and `skirt` draft, drape and cut from body measurements), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **The rule.** A language model may only read the input sentence. Every judgement is a named deterministic algorithm with a reference and a validation (a textbook case or published data). Where there is no validation the table says "none yet" and the record lists the question as open. See [docs/ALGORITHMS.md](docs/ALGORITHMS.md) and [docs/handoff/JUDGING.md](docs/handoff/JUDGING.md).
 
