@@ -173,17 +173,9 @@ def test_shank_stays_off_walls_taller_than_the_flutes(tmp_path):
     assert rep["checks"]["shank"] == "FAIL"
 
 
-def _load_rough_tests():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("cam_rough_replay", pathlib.Path(__file__).with_name("test_cam_rough.py"))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
 def _engaged(prog, tool, box, top, heights):
     """largest engagement of the roughing moves at each height above the tip, by the replay of tests/test_cam_rough.py"""
-    TR = _load_rough_tests()
+    from . import test_cam_rough as TR                                                          # by its own name: numba's cache cannot reload a module it cannot import
     x0, y0, nx, ny = K.grid_for(box, TR.FINE)
     pts, kind, tag = TR.samples(prog.moves)
     on, out = (kind == 1) & np.isin(tag, ("rough", "rough_wall", "rough_link")), []
