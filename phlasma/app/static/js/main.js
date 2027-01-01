@@ -259,6 +259,7 @@ function follow(info, inputs, body) {
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
     progress: mine((d) => { if (d.current || d.best) trial(d, inputs); const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const at_ = l.steps.at(-1), now = performance.now(); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: at_?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
+    shape: mine((d) => soFar(d, info, inputs)),
     drape_start: mine((d) => { if (!get().live.watch) patch({ watch: true }); stage.liveStart(d, (p) => api.file(info.id, p)); }), frame: mine((d) => stage.liveFrame(d, (p) => api.file(info.id, p))),
     done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800), gone: mine(() => patch({ gone: true })), back: mine(() => get().live.gone && patch({ gone: false })),
   });
@@ -273,10 +274,18 @@ async function ahead(info, base, job) {
 }
 const nameOf = (v) => `Version ${v.version || Math.max(0, familyOf(get().runs, v.id).findIndex((r) => r.id === v.id)) + 1}`;
 
+/** a made part's search draws its best design so far; a heavier or failing one never comes after a lighter one that holds */
+async function soFar(d, info, inputs) {
+  const still = () => get().live?.id === info.id && !get().view; if (!d.parts?.length || !still()) return;
+  const g = d.mass_g, w = g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g >= 10 ? Math.round(g) : g.toFixed(1)} g`;
+  set({ live: { ...get().live, watch: true, early: true } });
+  await stage.early(d, { id: info.id, verb: info.verb, module: info.module, inputs, parts: d.parts }, still, d.passes ? `The best so far, ${w}. It passes the quick check, and a lighter one may still turn up.` : 'The first shape tried. It doesn’t hold yet.');
+}
+
 /** with an earlier part of the same kind to build from, the new shape can be seen long before it is checked */
 async function shapeFirst(info, body) {
   const base = get().runs.find((r) => r.verb === info.verb && r.id !== info.id && ['verified', 'failed'].includes(r.status)), still = () => get().live?.id === info.id && !get().view && (!get().live.watch || get().live.early);
-  if (!base || !body || info.verb === 'clamp') return; // a clamp's own size search is shown instead
+  if (!base || !body || ['clamp', 'make'].includes(info.verb)) return; // a clamp's own size search is shown instead
   try {
     const [v, p] = await Promise.all([api.view(base.id), api.preview({ verb: info.verb, job: body.job, base: base.id })]);
     if (!p.parts?.length || !v.parts?.length || !still()) return;
@@ -370,7 +379,7 @@ function leader() {
   line.classList.toggle('fail', c.status === 'fail'); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
 }
 
-const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes one to five minutes, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
+const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes about a minute, or a few on a busy computer, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
 let tick = 0, clock, bar, runBox;
 function running(l, base, n) {
   const key = l.id;

@@ -114,7 +114,11 @@ def parse(text):
             real = make_spec.unread(r, text)
     except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
-    return mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real["say"] or mine["refused"], "make")
+    out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real["say"] or mine["refused"], "make")
+    if out.get("refused"):
+        from . import make_spec
+        out["near"] = make_spec.near(text)
+    return out
 
 
 OTHER_KIND = re.compile(r"not other kinds|not a theatre")

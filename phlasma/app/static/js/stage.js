@@ -371,13 +371,13 @@ export class Stage {
   }
 
   /** the shape a new request will have, drawn while its checks are still running */
-  async early(p, base, still) {
+  async early(p, base, still, words) {
     if (!this.gl) return;
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
     this.first.hidden = true; this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
     this.dims.set(this.local(this.view, p.dims, false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
-    this.caption('', 'A first shape. Only the sizes you asked for are settled.');
+    this.caption('', words || 'A first shape. Only the sizes you asked for are settled.');
   }
   /** the frame the search is trying, drawn from the sizes it reports */
   trial(sizes) {

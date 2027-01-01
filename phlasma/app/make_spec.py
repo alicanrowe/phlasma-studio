@@ -49,6 +49,8 @@ def _nice(s):
 
 def title(spec):
     n = _nice((spec or {}).get("name") or "part")
+    if n == "Bracket" and re.search(r"\bT[- ]?(?:shaped? )?bracket\b", str((spec or {}).get("text") or "")):
+        n = "T bracket"
     n = re.sub(r"^Mount (?=plate|bracket|block)", "Mounting ", n)
     motor = re.search(r"\bnema[ -]?(\d+)\b", str((spec or {}).get("text") or ""), re.I)
     if motor and "nema" not in n.lower():
@@ -651,11 +653,29 @@ def reading(r, text):
 def _unlike(spec, text):
     """a shape that was named but would not come out: said before anything is made, so that a plain block is never handed over under its name"""
     m = re.search(r"\b([TZ])[- ]?(?:shaped? |section )?(bracket|plate|profile|beam|section|bar)\b", text or "")
-    if m:
-        return f"I can\u2019t make a {m[1]} {m[2]} yet. I can make an L bracket, a flat plate or a U channel."
+    if m and m[1] == "T":
+        from ..request.synth import tee
+        no = tee.match({**spec, "text": text}) if m[2] in ("bracket", "plate") else "only T brackets are made here"
+        if no or not tee.make(spec):
+            return "I can make a T bracket that screws to a wall, with its shelf between the screws. Say what it holds and how far from the wall, like \u201ca T bracket that holds 200 N at 60 mm from the wall, two M6 screws\u201d."
+    elif m:
+        return f"I can\u2019t make a {m[1]} {m[2]} yet. I can make an L bracket, a T bracket, a flat plate or a U channel."
     if "channel" in str(spec.get("name") or "").lower() and not spec.get("loads") and any(a not in (spec.get("size_mm") or {}) for a in "xyz"):
         return "How high and how long is the channel, and how thick are its walls? For example \u201c50 mm wide, 30 mm high, 3 mm wall, 100 mm long\u201d."
     return None
+
+
+NEAR = [(r"hook|hang", ["A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws", "An L bracket in 6061 that holds 100 N at 40 mm from the wall, two M5 screws"]),
+        (r"\b[TZ][- ]?(?:shaped? )?(?:bracket|plate)|shel(?:f|ves)|bracket|brace|angle", ["An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts", "A steel T bracket that holds 200 N at 60 mm from the wall, two M6 screws"]),
+        (r"pipe|tube|rod|rail|pole|bar\b|cable|broom|handle", ["A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N", "A PLA holder for a 32 mm tube, two M4 screws"]),
+        (r"box|case|tray|enclosure|bin|drawer|planter|pot\b", ["A PLA box 100 by 60 by 40 mm with 2 mm walls"]),
+        (r"plate|strip|cover|lid|panel|sign|washer|strap", ["A steel plate 200 by 60 mm, 6 mm thick, with one M8 hole at each end", "A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart"]),
+        (r"motor|stepper|nema", ["A NEMA 17 motor mounting plate in aluminium, 5 mm thick"]), (r"spacer|standoff|bush|sleeve|ring|collar", ["An aluminium spacer 20 mm outside, 8 mm bore, 30 mm long"])]
+
+
+def near(text):
+    """up to three requests that do work and are close to this one, for the window to offer as links; [] when nothing is close"""
+    return list(dict.fromkeys(x for pat, xs in NEAR if re.search(pat, str(text or ""), re.I) for x in xs))[:3]
 
 
 def unread(r, text):

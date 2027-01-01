@@ -42,7 +42,7 @@ def test_a_known_kind_keeps_the_first_say_and_a_bracket_for_a_motor_is_not_a_cla
     assert parse.parse(BRACKET)["title"] == "L bracket" and catalog.CATALOG["make"]["free"]
 
 
-@pytest.mark.parametrize("text, word", [("a steel T bracket that holds 100 N at 50 mm from the wall, two M6 bolts", "T bracket"), ("A steel U channel 50 mm wide", "how thick are its walls"), ("an aluminium hinge 60 by 40 mm", "more than one"), ("a brass doorknob 50 mm wide", "doorknob")])
+@pytest.mark.parametrize("text, word", [("a steel Z bracket that holds 100 N at 50 mm from the wall, two M6 bolts", "Z"), ("A steel U channel 50 mm wide", "how thick are its walls"), ("an aluminium hinge 60 by 40 mm", "more than one"), ("a brass doorknob 50 mm wide", "doorknob")])
 def test_a_shape_that_would_not_come_out_is_refused_before_anything_is_made(text, word):
     r = parse.parse(text)
     assert r["verb"] is None and word in r["refused"] and "_" not in r["refused"]
@@ -166,7 +166,7 @@ def test_a_corner_the_quick_mesh_reads_low_is_rounded_more_and_the_limits_stay()
         m = (1 + 0.15 * r) * (1 if not final else 0.95 if r >= 3 else 0.7)
         tried.extend([r] if final else [])
         return {"rows": [{"name": "strength (main)", "ok": m >= 1, "value": m, "limit": 1.0, "op": ">=", "unit": "x", "margin": m, "required": 1.0}], "mass_g": 50.0 + r, "solid": None, "detail": {}}
-    judge.late = lambda: False
+    judge = R.Judge(judge, lambda *a, **k: None, isolate=False)
     t = R.Topology({"id": "a", "free": {"r": [1.0, 6.0]}, "design": {}}, spec, judge, lambda *a, **k: None)
     for r in (1.0, 2.0, 3.0, 4.0, 6.0):
         t.ev({"r": r})
@@ -204,6 +204,38 @@ def test_an_outside_reader_is_off_until_it_is_named(monkeypatch):
     assert reader.command() == []
     monkeypatch.setenv(reader.ENV, "some-model -p")
     assert reader.command() == ["some-model", "-p"]
+
+
+def test_the_routers_own_machine_can_be_the_reader(monkeypatch):
+    """only a backend on one's own machines, only when no command is named; its silence is a connection problem, never a verdict on the request"""
+    from phlasma.router import config, part_reader
+    monkeypatch.delenv(reader.ENV, raising=False)
+    B = {"spark": {"kind": "openai", "base_url": "http://127.0.0.1:1/v1", "model": "m", "local": True}, "haiku": {"kind": "anthropic", "model": "h"}}
+    monkeypatch.setattr(config.Config, "load", lambda self: {"backends": B})
+    assert reader.backend() == "spark" and reader.there()
+    monkeypatch.setattr(part_reader, "read", lambda text, bid: (_ for _ in ()).throw(part_reader.NotReady("down")))
+    r = reader.read(TEXT)
+    assert r["verb"] is None and "connection" in r["refused"]
+    B["spark"]["base_url"] = ""
+    assert reader.backend() is None and not reader.there()
+
+
+@pytest.mark.parametrize("text", [x for _, xs in make_spec.NEAR for x in xs])
+def test_every_request_offered_as_close_is_read(text):
+    r = parse.parse(text)
+    assert r["verb"] == "make" and not r["missing"] and not r["refused"]
+
+
+def test_a_t_bracket_and_a_hole_at_each_end():
+    from phlasma.request import synth
+    from phlasma.request.run import defaults, named_shape
+    r = parse.parse("a steel T bracket that holds 100 N at 50 mm from the wall, two M6 bolts")
+    spec = defaults(r["job"]["spec"])
+    got, _, what = named_shape(spec, synth.candidates(spec))
+    assert r["title"] == "T bracket" and [c["id"] for c in got] == ["tee_plain"] and what == "a T bracket"
+    assert "tee_plain" not in {c["id"] for c in synth.candidates({**spec, "text": "a steel L bracket"})}
+    v = now(parse.parse("a steel plate 200 by 60 by 6 mm with one hole at each end for M8")["job"])
+    assert v["i0_screw"] == "M8" and v["i0_count"] == 2 and v["i0_dx"] == 168
 
 
 def test_an_outside_reader_is_asked_twice_and_its_facts_never_see_the_spec(tmp_path, monkeypatch):
