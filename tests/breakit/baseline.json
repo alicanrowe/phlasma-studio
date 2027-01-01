@@ -386,6 +386,249 @@
   "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
   "commit": "c8c2606"
  },
+ "cadtests/arc-crosses-outline": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/arc-outline-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/arc-wrong-way": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/chamfer-hole-rim-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/chamfer-no-such-line": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/clockwise-outline-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['stands on the sketch']",
+  "commit": "789358e"
+ },
+ "cadtests/clockwise-pocket-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['volume', 'floor']",
+  "commit": "789358e"
+ },
+ "cadtests/draft-closes": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/draft-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/draft-pocket-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'dict'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/fillet-edge-gone": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'list'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/fillet-one-edge-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'list'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/fillet-too-big": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'list'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/loft-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/loft-twisted": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/oblique-hole-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'dict'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/revolve-arc-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/revolve-crosses-axis": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tilted-sketch-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'dict'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tilted-x-not-in-plane": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'dict'\")",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-10x-thick": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-boss-half": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-hole-12pct": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-hole-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-hole-off": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-right-good": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "a5b2e11"
+ },
+ "cadtests/tiny-row-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "a5b2e11"
+ },
  "fab/bd-4130-too-wide": {
   "area": "buildable",
   "truth": "bad",
