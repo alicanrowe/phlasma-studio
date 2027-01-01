@@ -18,7 +18,7 @@ css.replaceSync(`
 .dim-labels .dim.live:hover b,.dim-labels .dim.lit b{color:#fff}.dim-labels .dim.lit s,.dim-labels .dim.live:hover s{color:#a8a8a8}
 .dim-labels .dim.editing{visibility:hidden!important}
 .dim-lines,.dim-labels{transition:opacity .16s}.dim-lines.away,.dim-labels.away{opacity:0;transition-duration:.08s}
-.stage.has-say .caption>*{background:#000;box-shadow:0 0 14px 12px #000}
+.stage .shade{position:absolute;left:0;top:0;background:#000;box-shadow:0 0 34px 26px #000;border-radius:2px;pointer-events:none}
 .pin{display:none}
 @media (prefers-reduced-motion:reduce){.dim-labels .dim.slid{transition:none}}
 `);

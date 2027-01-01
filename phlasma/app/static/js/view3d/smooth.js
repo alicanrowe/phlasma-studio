@@ -1,6 +1,6 @@
 // Stress between the solved points. A straight blend across each triangle makes contours break at every edge of the mesh; a cubic patch through
 // the same values, with slopes that agree between neighbours, does not. It never goes above or below the values of the triangle's own corners.
-import { BufferAttribute, BufferGeometry, Vector3 } from '/vendor/three.module.js';
+import { BufferAttribute, BufferGeometry, Triangle, Vector3 } from '/vendor/three.module.js';
 
 /** geometry with a patch per triangle: corner c0, edge points c1 (b210 b021 b102) and c2 (b120 b012 b201), middle c3 */
 export function smoothStress(geo) {
@@ -22,6 +22,41 @@ export function smoothStress(geo) {
   }
   for (const [k, a, s] of [['position', pos, 3], ['normal', nor, 3], ['_disp', dis, 3], ['_bary', bar, 3], ['_c0', c0, 3], ['_c1', c1, 3], ['_c2', c2, 3], ['_c3', c3, 1]]) out.setAttribute(k, new BufferAttribute(a, s));
   return (geo.userData.patch = out);
+}
+/** The mesh the stress was solved on has flat facets round every corner. Here its triangles are split there and laid onto the finer mesh the part itself is
+ *  drawn with, and take their shading from it. The solved values are not touched: each small piece keeps its place inside the triangle it came from. */
+export function onto(fine, shapes, cuts = 4) {
+  if (fine.userData.onto || !shapes?.length) return fine.userData.onto || fine;
+  const P = fine.getAttribute('position').array, N0 = fine.getAttribute('normal').array, D = fine.getAttribute('_disp').array, n = P.length / 9, box = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+  for (let i = 0; i < P.length; i++) { const k = i % 3; box[k] = Math.min(box[k], P[i]); box[k + 3] = Math.max(box[k + 3], P[i]); }
+  const cell = Math.max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 36 || 1, grid = new Map(), tris = [], key = (x, y, z) => `${x},${y},${z}`, g = (x) => Math.floor(x / cell);
+  const put = (map, lo, hi, v, far = null) => { for (let x = g(lo[0]); x <= g(hi[0]); x++) for (let y = g(lo[1]); y <= g(hi[1]); y++) for (let z = g(lo[2]); z <= g(hi[2]); z++) { if (far && far(x, y, z)) continue; const k = key(x, y, z); let l = map.get(k); if (!l) map.set(k, (l = [])); l.push(v); } };
+  for (const q of shapes) {
+    const a = q.getAttribute('position'), nn = q.getAttribute('normal'), ix = q.index?.array, m = ix ? ix.length : a.count;
+    for (let t = 0; t < m; t += 3) { const id = [0, 1, 2].map((k) => (ix ? ix[t + k] : t + k)), v = id.map((i) => new Vector3().fromBufferAttribute(a, i)), tr = new Triangle(...v), f = tr.getNormal(new Vector3()); if (!f.lengthSq()) continue; const lo = [0, 1, 2].map((k) => Math.min(...v.map((p) => p.getComponent(k)))), hi = [0, 1, 2].map((k) => Math.max(...v.map((p) => p.getComponent(k)))); put(grid, lo, hi, tris.push({ tr, f, n: id.map((i) => new Vector3().fromBufferAttribute(nn, i)) }) - 1, (x, y, z) => Math.abs(f.x * (x + 0.5) * cell + f.y * (y + 0.5) * cell + f.z * (z + 0.5) * cell - f.dot(v[0])) > cell * 0.87); }
+  }
+  const near = (map, c, f) => { let best = null; const seen = new Set(), [x, y, z] = c.map(g); for (let R = 0; R <= 1 && !(best && best.d < (cell * 0.5) ** 2 && R); R++) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) { if (R && Math.max(Math.abs(i), Math.abs(j), Math.abs(k)) < R) continue; for (const v of map.get(key(x + i, y + j, z + k)) || []) { if (seen.has(v)) continue; seen.add(v); const q = f(v); if (q && (!best || q.d < best.d)) best = q; } } return best; };
+  const c0 = new Vector3(), at = new Vector3(), face = (c, want) => near(grid, c, (i) => { const t = tris[i]; if (want && t.f.dot(want) < 0.72) return null; t.tr.closestPointToPoint(c0.set(...c), at); return { d: at.distanceToSquared(c0), p: at.toArray(), t }; });
+  const V = (t, k) => [P[9 * t + 3 * k], P[9 * t + 3 * k + 1], P[9 * t + 3 * k + 2]], id = (p) => p.map((x) => Math.round(x * 1e3)).join(), fn = [], edges = new Map();
+  for (let t = 0; t < n; t++) { const [a, b, c] = [0, 1, 2].map((k) => new Vector3(...V(t, k))); fn.push(b.sub(a).cross(c.sub(a)).normalize()); const v = [0, 1, 2].map((k) => id(V(t, k))); for (let k = 0; k < 3; k++) { const x = v[k], y = v[(k + 1) % 3], e = x < y ? `${x}|${y}` : `${y}|${x}`; (edges.get(e) || edges.set(e, { t: [] }).get(e)).t.push(t); } }
+  // a point on an edge goes where the surface really runs. Both triangles get the same answer
+  const lay = (c, len) => { const q = face(c, null); return q && q.d < (len * 0.3) ** 2 ? q.p : c; };
+  // the sharp rims: a smooth curve through the solved points, whichever small broken edge the part is drawn with
+  const sharp = (e) => e.t.length < 2 || fn[e.t[0]].dot(fn[e.t[1]]) < 0.88, where = new Map(), rim = new Map(); for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) where.set(id(V(t, k)), V(t, k)); for (const [k, e] of edges) if (sharp(e)) { const [x, y] = k.split('|'); for (const [u, w] of [[x, y], [y, x]]) (rim.get(u) || rim.set(u, []).get(u)).push(w); }
+  const sub = (a, b) => new Vector3(...a).sub(new Vector3(...b)), run = (a, b) => { const k = id(a), to = sub(b, a), l = rim.get(k); if (l?.length !== 2) return to; const o = where.get(l[0] === id(b) ? l[1] : l[0]), back = sub(a, o); if (to.angleTo(back) > 0.7) return to; const t = to.clone().normalize().multiplyScalar(back.length()).add(back.clone().normalize().multiplyScalar(to.length())).normalize(); return t.multiplyScalar(to.length() / Math.cos(to.angleTo(t) / 2) ** 2); }; // the turn is shared out by length, as on a circle
+  const bend = (a, b, e) => {
+    if (e.pts) return e.from === id(a) ? e.pts : [...e.pts].reverse(); const len = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), rimmed = sharp(e), ta = rimmed && run(a, b), tb = rimmed && run(b, a).negate();
+    const at = (u) => { const p = a.map((x, k) => x + (b[k] - x) * u); if (!rimmed) return lay(p, len); const h = [2 * u ** 3 - 3 * u * u + 1, u ** 3 - 2 * u * u + u, 3 * u * u - 2 * u ** 3, u ** 3 - u * u]; return a.map((x, k) => h[0] * x + h[1] * ta.getComponent(k) + h[2] * b[k] + h[3] * tb.getComponent(k)); };
+    const m = at(0.5); e.from = id(a); e.curved = Math.hypot(...m.map((x, k) => x - (a[k] + b[k]) / 2)) > len * 0.004; e.pts = Array.from({ length: cuts + 1 }, (_, i) => (!i ? a : i === cuts ? b : e.curved ? at(i / cuts) : a.map((x, k) => x + ((b[k] - x) * i) / cuts))); return e.pts;
+  };
+  const out = { position: [], normal: [], _disp: [], _bary: [], _c0: [], _c1: [], _c2: [], _c3: [] }, same = ['_c0', '_c1', '_c2', '_c3'].map((k) => [k, fine.getAttribute(k).array, k === '_c3' ? 1 : 3]), shade = new Map(), nor = (p, t) => { const f = fn[t], k = `${id(p)}|${f.toArray().map((x) => Math.round(x * 4))}`; let v = shade.get(k); if (v) return v; const q = face(p, f); if (q && q.d < cell * cell) { const b = q.t.tr.getBarycoord(at.set(...q.p), new Vector3()); v = b ? q.t.n[0].clone().multiplyScalar(b.x).addScaledVector(q.t.n[1], b.y).addScaledVector(q.t.n[2], b.z).normalize().toArray() : f.toArray(); } else v = f.toArray(); shade.set(k, v); return v; };
+  const emit = (t, p, w) => { out.position.push(...p); out.normal.push(...nor(p, t)); out._bary.push(...w); for (let k = 0; k < 3; k++) out._disp.push(w[0] * D[9 * t + k] + w[1] * D[9 * t + 3 + k] + w[2] * D[9 * t + 6 + k]); for (const [k, a, s] of same) for (let j = 0; j < s; j++) out[k].push(a[3 * t * s + j]); };
+  for (let t = 0; t < n; t++) {
+    const v = [0, 1, 2].map((k) => V(t, k)), E = [0, 1, 2].map((k) => { const x = id(v[k]), y = id(v[(k + 1) % 3]); return edges.get(x < y ? `${x}|${y}` : `${y}|${x}`); }), S = [0, 1, 2].map((k) => bend(v[k], v[(k + 1) % 3], E[k])); if (!E.some((e) => e.curved)) { [0, 1, 2].forEach((k) => emit(t, v[k], [0, 1, 2].map((j) => +(j === k)))); continue; }
+    const len = Math.hypot(...v[0].map((x, k) => x - v[1][k])), pt = (i, j) => { const l = cuts - i - j; if (!j) return S[0][i]; if (!l) return S[1][j]; if (!i) return S[2][cuts - j]; const p = v[0].map((x, k) => (x * l + v[1][k] * i + v[2][k] * j) / cuts), q = face(p, fn[t]); return q && q.d < (len * 0.3) ** 2 ? q.p : p; }, w = (i, j) => [(cuts - i - j) / cuts, i / cuts, j / cuts], G = Array.from({ length: cuts + 1 }, (_, i) => Array.from({ length: cuts + 1 - i }, (_, j) => pt(i, j)));
+    for (let i = 0; i < cuts; i++) for (let j = 0; i + j < cuts; j++) { for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1]]) emit(t, G[a][b], w(a, b)); if (i + j < cuts - 1) for (const [a, b] of [[i + 1, j], [i + 1, j + 1], [i, j + 1]]) emit(t, G[a][b], w(a, b)); }
+  }
+  const o = new BufferGeometry(); for (const k in out) o.setAttribute(k, new BufferAttribute(new Float32Array(out[k]), k === '_c3' ? 1 : 3)); return (fine.userData.onto = o);
 }
 /** the value inside triangle i (its first vertex), at weights w: the same sum the picture is painted with */
 export function smoothAt(geo, i, [x, y, z]) {

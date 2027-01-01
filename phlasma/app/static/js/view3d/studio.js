@@ -244,7 +244,7 @@ export const EDGE_ROT = { value: 0 };
 
 /** stress painted on the part: uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
 export function stressSurface(top, yieldMpa) {
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.72, roughness: 0.34, clearcoat: 0.3, clearcoatRoughness: 0.3 });
+  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.46, specularIntensity: 0.55 });
   const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: yieldMpa || 1e9 }, uTop: { value: top } };
   mat.userData.u = u;
   mat.onBeforeCompile = (sh) => {
@@ -255,19 +255,23 @@ export function stressSurface(top, yieldMpa) {
 ${RAMP_GLSL}`)
       .replace('#include <color_fragment>', `vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.72;`)
+        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.5;`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''))
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.52;');
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 1.05;');
   };
   return mat;
 }
-const RAMP = ['#5c5d60', '#6e5a4b', '#9c6a3a', '#d6953a', '#f8dc86'], PAST = '#ff2f1f';
+/** Bare steel, then pale, then warm: lightness carries the low half, so a part that is well inside its limit still shows where it works hardest,
+ *  and colour only comes in on the way to the limit. Past it, one red. */
+const RAMP = ['#454a51', '#80858b', '#cdccc6', '#f7e1a8', '#f6ae45', '#ec6f1c'], PAST = '#ff2418';
+/** how much of the scale is used when it is spread over a part that stays within its limit: none of the warning colours */
+export const CALM = 0.6;
 function glsl(h) { return `vec3(${[1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(',')})`; }
 const RAMP_GLSL = `
       vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
       vec3 ramp(float t){ t = clamp(t, 0.0, 1.0) * ${(RAMP.length - 1).toFixed(1)}; ${RAMP.slice(0, -1).map((c, i) => `if (t < ${i + 1}.0) return lin(mix(${glsl(c)}, ${glsl(RAMP[i + 1])}, t - ${i}.0));`).join(' ')} return lin(${glsl(RAMP[RAMP.length - 1])}); }`;
-/** the same scale for the page: grey to straw, and one red for anything past the point where it bends for good */
-export const rampCSS = (yieldAt) => { const end = yieldAt > 0 && yieldAt < 1 ? yieldAt : 1, stops = RAMP.map((c, i) => `${c} ${((100 * end * i) / (RAMP.length - 1)).toFixed(1)}%`); if (end < 1) stops.push(`${PAST} ${(100 * end).toFixed(1)}%`, `${PAST} 100%`); return `linear-gradient(90deg,${stops.join(',')})`; };
+/** the same scale for the page, and one red for anything past the point where it bends for good. part: how much of it is used */
+export const rampCSS = (yieldAt, part = 1) => { const end = yieldAt > 0 && yieldAt < 1 ? yieldAt : 1, stops = RAMP.map((c, i) => `${c} ${((100 * end * i) / (RAMP.length - 1) / part).toFixed(1)}%`); if (end < 1) stops.push(`${PAST} ${(100 * end).toFixed(1)}%`, `${PAST} 100%`); return `linear-gradient(90deg,${stops.join(',')})`; };
 export const RAMP_CSS = rampCSS();
 
 /** a dark matte floor that fades to pure black, holding the shadow the parts press into it */

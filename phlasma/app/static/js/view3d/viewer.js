@@ -5,9 +5,9 @@ import {
 import { loadGLB } from './glb.js';
 import { bevels, creases } from './edges.js';
 import { Orbit } from './orbit.js';
-import { bentCopy, smoothAt, smoothStress } from './smooth.js';
+import { bentCopy, onto, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
-import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, rampCSS, mask, outline, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
+import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
 /** the metal or cloth itself, not the light on its edges */
 const solid = (x) => x.isMesh && !x.userData.edge;
@@ -236,7 +236,7 @@ export class Viewer {
   /** stress on one part, its unbent outline kept as a faint line, the parts round it see-through */
   async showStress(sim, url, pose, { parts = null } = {}) {
     const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !p.context);
-    const [geos, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
+    const self = (parts || []).find((p) => p.id === sim.part), [geos, shape, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), self?.glb ? loadGLB(url(self.glb)).catch(() => null) : null, ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
     if (n !== this.seq) return false;
     if (!geos) return null;
     this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
@@ -246,26 +246,27 @@ export class Viewer {
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
       if (!g.getAttribute('_disp')) g.setAttribute('_disp', new BufferAttribute(new Float32Array(c * 3), 3));
     }
-    const grp = this.add(sim.part || 'part', geos.map(smoothStress), mat, pose, { edges: 0 });
+    const grp = this.add(sim.part || 'part', geos.map((g) => onto(smoothStress(g), shape)), mat, pose, { edges: 0 });
     grp.children.forEach((x) => { if (solid(x)) { x.castShadow = false; x.receiveShadow = false; } });
+    this.floor.group.visible = false; // it bends out of its place, so nothing stands under it to catch a shadow or cut it off
     this.stress = mat.userData.u; this.move(); this.measure(); // framed on the part under load, not on what stands beside it
-    near.forEach((p, i) => { if (!rest[i]) return; const g = this.add(p.id, rest[i], veil(), p.pose, { edges: 0 }); g.userData.context = true; this.faint(g, 0.03, 0.30); });
-    for (const q of geos) { const e = (q.userData.edges ||= creases(q, 28)); if (e.getAttribute('position').count > 1200) continue; const l = new LineSegments(e, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.26, depthWrite: false })); l.renderOrder = 5; grp.add(l); } // where it stood before it bent
+    near.forEach((p, i) => { if (!rest[i]) return; const g = this.add(p.id, rest[i], veil(), p.pose, { edges: 0 }); g.userData.context = true; this.faint(g, 0.016, 0.2); });
+    for (const q of shape || geos) { const e = (q.userData.edges ||= creases(q, 28)); if (e.getAttribute('position').count > 1200) continue; const l = new LineSegments(e, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false })); l.renderOrder = 5; grp.add(l); } // where it stood before it bent
     let peak = 0; for (const q of geos) { const a = q.getAttribute('_von_mises').array; for (let i = 0; i < a.length; i++) if (a[i] > peak) peak = a[i]; } this.clipped = peak > sim.max_mpa * 1.02;
     this.move(); this.root.updateMatrixWorld(true);
     this.bend = sim.max_disp_mm > 0 ? Math.min(2000, (this.size * 0.045) / sim.max_disp_mm) : 0;
     this.bend = this.bend > 10 ? Math.round(this.bend / 5) * 5 : Math.max(1, Math.round(this.bend)); this.stress.uBend.value = sim.max_disp_mm > 0 ? this.bend : 0;
-    this.stressScale(this.scale); this.arrows(sim, pose);
+    this.most = Math.max(1, ...(sim.cases || []).map((c) => c.scale || 1)); this.stressScale(this.scale); this.arrows(sim, pose);
     return true;
   }
-  /** 'yield': the same colours on every part, straw at the point where it bends for good. 'part': spread over what this part sees. */
+  /** 'yield': the same colours on every part, warm only near the point where it bends for good. 'part': the calm half of them spread over what this part sees. */
   stressScale(kind) {
     const s = this.sim, y = s?.yield_mpa; this.scale = kind; if (!this.stress) return;
-    this.scaleLow = !!y && s.max_mpa < 0.08 * y; if (kind === 'auto') kind = this.scaleLow ? 'part' : 'yield'; else this.scaleLow = false; this.scaleKind = kind;
-    const own = kind === 'part' || !y; this.scaleTop = own ? s.max_mpa : Math.max(y * 1.25, Math.min(s.max_mpa, y * 2)); this.yieldAt = y && y < this.scaleTop ? y / this.scaleTop : null;
-    this.stress.uSpan.value = own ? Math.min(s.max_mpa, y || 1e9) : y; this.draw();
+    this.scaleLow = !!y && s.max_mpa < 0.05 * y; if (kind === 'auto') kind = y ? 'yield' : 'part'; this.scaleKind = kind;
+    const own = kind === 'part' || !y; this.scaleTop = own ? s.max_mpa : Math.max(y * 1.25, Math.min(s.max_mpa, y * 2)); this.yieldAt = y && y < this.scaleTop ? y / this.scaleTop : null; this.calmTop = own && !(y && s.max_mpa > y);
+    this.stress.uSpan.value = this.calmTop ? s.max_mpa / CALM : own ? y : y; this.draw();
   }
-  rampCSS() { return rampCSS(this.yieldAt); }
+  rampCSS() { return rampCSS(this.yieldAt, this.calmTop ? CALM : 1); }
   /** the stress under a point of the picture (canvas pixels), or null off the part */
   stressAt(x, y) {
     const g = this.stress && this.parts.get(this.sim.part || 'part'); if (!g) return null;
@@ -273,7 +274,7 @@ export class Viewer {
     const u = this.stress, k = u.uBend.value * u.uLoad.value; let hit = null, geo = null;
     for (const m of g.children) if (solid(m)) { const q = bentCopy(m.geometry, k); (this._pick ||= new Mesh(undefined, new MeshBasicMaterial())).geometry = q; this._pick.matrixWorld.copy(m.matrixWorld); const h = ray.intersectObject(this._pick, false)[0]; if (h && (!hit || h.distance < hit.distance)) { hit = h; geo = m.geometry; } } // the bent shape, as it is drawn
     if (!hit) return null; const f = hit.face.a, p = this._pickAt(hit, g);
-    const raw = smoothAt(geo, f, p.w), cap = this.sim.max_mpa; return { mpa: Math.min(raw, cap) * u.uLoad.value, at: p.at, clipped: raw > cap * 1.02 };
+    const Bw = geo.getAttribute('_bary'), w3 = [0, 1, 2].map((k) => p.w[0] * Bw.getComponent(f, k) + p.w[1] * Bw.getComponent(f + 1, k) + p.w[2] * Bw.getComponent(f + 2, k)), raw = smoothAt(geo, f, w3), cap = this.sim.max_mpa; return { mpa: Math.min(raw, cap) * u.uLoad.value, at: p.at, clipped: raw > cap * 1.02 };
   }
   /** where a hit on the bent shape sits in its triangle, and the same place on the part as it was made */
   _pickAt(hit, g) {
@@ -283,23 +284,28 @@ export class Viewer {
   }
   /** loads as arrows with a real length, holds as small rings. Labels hang on viewer.loads. */
   arrows(sim, pose) {
-    this.wipe('arrows'); const g = new Group(), M = pose ? new Matrix4().set(...pose) : new Matrix4(), L = this.size * 0.17, r = this.size * 0.0042; g.name = 'arrows'; this.loads = [];
+    this.wipe('arrows'); const g = new Group(), M = pose ? new Matrix4().set(...pose) : new Matrix4(), L = this.size * 0.15, r = this.size * 0.0021; g.name = 'arrows'; this.loads = [];
     let own = g; const mat = new MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, toneMapped: false }), put = (geo, at, dir) => { const m = new Mesh(geo, mat); m.position.copy(at); if (dir) m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), dir); m.renderOrder = 9; own.add(m); return m; };
     const skin = this.parts.get(sim.part || 'part')?.children.filter((m) => solid(m)).map((m) => m.geometry) || [], moves = (p) => { let d0 = Infinity, u = [0, 0, 0]; for (const q of skin) { const a = q.getAttribute('position').array, d = q.getAttribute('_disp'); for (let i = 0; i < a.length; i += 3) { const e = (a[i] - p[0]) ** 2 + (a[i + 1] - p[1]) ** 2 + (a[i + 2] - p[2]) ** 2; if (e < d0) { d0 = e; u = [d.getX(i / 3), d.getY(i / 3), d.getZ(i / 3)]; } } } const w = new Vector3(...u), len = w.length(); return len ? w.transformDirection(M).multiplyScalar(len).toArray() : [0, 0, 0]; };
     const begin = (l) => { own = new Group(); g.add(own); return { g: own, u: moves(l.at) }; };
-    const arrow = (tip, dir, len, k = 1) => { const head = Math.min(len * 0.24, r * 9); put(new CylinderGeometry(r * k, r * k, len - head, 12), tip.clone().addScaledVector(dir, -(len + head) / 2), dir); put(new ConeGeometry(head * 0.3, head, 20), tip.clone().addScaledVector(dir, -head / 2), dir); return tip.clone().addScaledVector(dir, -len); };
+    const arrow = (tip, dir, len, k = 1) => { const head = Math.min(len * 0.3, r * 13); put(new CylinderGeometry(r * k, r * k, len - head, 12), tip.clone().addScaledVector(dir, -(len + head) / 2), dir); put(new ConeGeometry(head * 0.22, head, 20), tip.clone().addScaledVector(dir, -head / 2), dir); return tip.clone().addScaledVector(dir, -len); };
     for (const l of sim.loads || []) {
       const mine = begin(l);
       const at = new Vector3(...l.at).applyMatrix4(M), d = new Vector3(...(l.vec || [0, 0, 0])).transformDirection(M); let hang = at;
       if (l.kind === 'torque' && d.lengthSq()) { const R = this.size * 0.075, ring = new TorusGeometry(R, r, 8, 48, Math.PI * 1.5), m = put(ring, at); m.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), d); const e = new Vector3(0, -R, 0).applyQuaternion(m.quaternion).add(at), t = new Vector3(1, 0, 0).applyQuaternion(m.quaternion); put(new ConeGeometry(R * 0.2, R * 0.5, 20), e.clone().addScaledVector(t, R * 0.2), t); hang = new Vector3(-R, 0, 0).applyQuaternion(m.quaternion).add(at); }
       else if (l.kind === 'pressure' && d.lengthSq()) { // a row of short arrows pushing on the face
-        const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.042, n = 4, len = L * 0.5, tails = []; for (let k = -n; k <= n; k++) tails.push(arrow(at.clone().addScaledVector(side, k * gap), d, len, 0.7));
-        put(new CylinderGeometry(r * 0.7, r * 0.7, 2 * n * gap, 12), tails[n].clone(), side); hang = tails[n].clone().addScaledVector(d, -this.size * 0.035); // clear of the line that joins them
+        const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.05, n = 3, len = L * 0.5, tails = []; for (let k = -n; k <= n; k++) tails.push(arrow(at.clone().addScaledVector(side, k * gap), d, len, 0.8)); hang = tails[n].clone();
       } else if (d.lengthSq()) hang = arrow(at, d, L);
       this.loads.push({ ...mine, text: l.label, kind: 'load', from: hang.toArray(), at: hang.toArray(), dir: d.lengthSq() ? d.toArray() : null });
     }
-    for (const l of sim.fixed || []) { const mine = begin(l), at = new Vector3(...l.at).applyMatrix4(M); put(new SphereGeometry(r * 2.2, 20, 14), at); this.loads.push({ ...mine, text: l.label, kind: 'fixed', from: at.toArray(), at: at.toArray(), dir: null }); }
+    for (const l of sim.fixed || []) { const mine = begin(l), at = new Vector3(...l.at).applyMatrix4(M); put(new SphereGeometry(r * 2.6, 20, 14), at); this.loads.push({ ...mine, text: l.label, kind: 'fixed', from: at.toArray(), at: at.toArray(), dir: null }); }
+    if (sim.max_mpa > 0) { const q = this.worst(sim); if (q) { const mine = begin({ at: q }), at = new Vector3(...q).applyMatrix4(M); put(new SphereGeometry(r * 2.6, 20, 14), at); this.loads.push({ ...mine, text: '', kind: 'peak', from: at.toArray(), at: at.toArray(), dir: null }); } }
     this.extra.add(g); this.sway(this.stress?.uLoad.value ?? 1);
+  }
+  /** the place of the figure the page quotes: where the run says it is, or else the hottest solved point that isn't a sharp corner */
+  worst(sim) {
+    if (sim.peak_at && !this.clipped) return sim.peak_at; let top = -1, at = null;
+    for (const m of this.parts.get(sim.part || 'part')?.children.filter(solid) || []) { const g = m.geometry, c = ['_c0', '_bary', 'position'].map((k) => g.getAttribute(k).array); for (let i = 0; i < c[0].length; i += 3) { const k = [0, 1, 2].find((j) => c[1][i + j] > 0.999); if (k == null) continue; const v = c[0][i + k]; if (v > top && v <= sim.max_mpa * 1.02) { top = v; at = [c[2][i], c[2][i + 1], c[2][i + 2]]; } } } return at;
   }
   /** where each label hangs, in pixels: on the tail of its arrow, on the side away from the head */
   hang() { for (const l of this.loads) { const p = this.project(l.at); l.x = p[0]; l.y = p[1]; l.visible = p.visible; if (l.dir) { const q = this.project(l.at.map((x, k) => x + l.dir[k] * this.size * 0.1)), dx = p[0] - q[0], dy = p[1] - q[1]; l.side = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom'; } else l.side = 'right'; } }
@@ -452,6 +458,7 @@ export class Viewer {
     const { points = [], travel = false } = this.wants || {}, put = [], add = (p) => put.push(p.x, p.y, p.z); this.seen = null;
     for (const p of points) add(new Vector3(...p).applyMatrix4(this.root.matrix));
     for (const [id, l] of this.hull) if (!(this.stress && this.parts.get(id)?.userData.context)) l.forEach(add);
+    if (this.stress) for (const m of this.parts.get(this.sim.part || 'part')?.children.filter(solid) || []) { const a = m.geometry.getAttribute('position').array, d = m.geometry.getAttribute('_disp').array, b = this.stress.uBend.value * this.most, step = 3 * Math.max(1, Math.round(a.length / 3 / 400)); for (let i = 0; i < a.length; i += step) add(new Vector3(a[i] + d[i] * b, a[i + 1] + d[i + 1] * b, a[i + 2] + d[i + 2] * b).applyMatrix4(m.matrixWorld)); } // and where it bends to
     if (travel && this.joints.length) { const was = { ...this.values }; for (const j of this.joints.filter((j) => !j.ratio_of)) for (const v of [j.min, j.max]) { this.values[j.id] = v; this.move(); this.root.updateMatrixWorld(true); [...this.corners().values()].flat().forEach(add); this.values[j.id] = was[j.id]; } this.values = was; this.move(); this.root.updateMatrixWorld(true); }
     this.cloud = new Float64Array(put);
   }

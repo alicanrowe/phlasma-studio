@@ -168,9 +168,9 @@ function leave(o, e, polys) { let t = 0; for (let k = 20; k >= 0; k--) { const q
 /** do two straight lines cross, or come within a few pixels of it */
 function cuts(a, b, c, d) { const e = 5 / (Math.hypot(d[0] - c[0], d[1] - c[1]) || 1), C = [c[0] - (d[0] - c[0]) * e, c[1] - (d[1] - c[1]) * e], D = [d[0] + (d[0] - c[0]) * e, d[1] + (d[1] - c[1]) * e], s = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return s(a, b, C) * s(a, b, D) < 0 && s(C, D, a) * s(C, D, b) < 0; }
 /** does a straight line pass through the box */
-function crosses(q, a, b) { for (let k = 0; k <= 16; k++) { const x = a[0] + ((b[0] - a[0]) * k) / 16, y = a[1] + ((b[1] - a[1]) * k) / 16; if (x > q[0] - 3 && x < q[2] + 3 && y > q[1] - 3 && y < q[3] + 3) return true; } return false; }
+export function crosses(q, a, b) { for (let k = 0; k <= 16; k++) { const x = a[0] + ((b[0] - a[0]) * k) / 16, y = a[1] + ((b[1] - a[1]) * k) / 16; if (x > q[0] - 3 && x < q[2] + 3 && y > q[1] - 3 && y < q[3] + 3) return true; } return false; }
 /** does the box touch a convex outline (separating lines) */
-function over(q, P) {
+export function over(q, P) {
   const g = 4, c = [[q[0] - g, q[1] - g], [q[2] + g, q[1] - g], [q[2] + g, q[3] + g], [q[0] - g, q[3] + g]]; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of P) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
   if (c[1][0] < x0 || c[0][0] > x1 || c[2][1] < y0 || c[0][1] > y1) return false;
   for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], nx = b[1] - a[1], ny = a[0] - b[0]; if (c.every((p) => (p[0] - a[0]) * nx + (p[1] - a[1]) * ny > 0)) return false; }
