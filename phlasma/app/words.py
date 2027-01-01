@@ -182,7 +182,7 @@ def fixed(job, unit=None):
 
 
 FULL = ("clamp", "stage", "spring", "shaft_bearing", "screw_jack", "spur_gear", "pressure_vessel", "shaft_key")          # the kinds whose checks are all named in checks.ROWS
-FRAME = ("Back of the frame holds the load", "Top arm holds the load", "Back of the frame survives over-tightening", "Top arm survives over-tightening", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
+FRAME = ("Frame survives repeated use", "Back of the frame holds the load", "Top arm holds the load", "Back of the frame survives over-tightening", "Top arm survives over-tightening", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
 THICK = ("Enough metal beside the screw hole",)                 # only the plate's thickness moves it
 WIDE = ("Frame threads don't strip", "Screw reaches the full opening")          # only the frame's width does
 
@@ -380,12 +380,12 @@ REFUSE = {  # verb -> [(words in the engine's own message, (job, match, say) -> 
     "spring": [(r"no music-wire spring", lambda j, m, say: (f"No spring that fits inside {say('max_od_mm')} pushes {say('force_n')} at {say('deflection_mm')} without the wire giving way or the spring bowing sideways.", ["max_od_mm", "force_n", "deflection_mm"], None))],
     "shaft_bearing": [(r"no listed bearing", lambda j, m, say: (f"None of the bearings here, 10 to 20 mm bore, lasts {say('required_life_h')} under {say('radial_load_n')} at {say('rpm')}.", ["required_life_h", "radial_load_n", "rpm"], None)),
                       (r"but no shaft the size", lambda j, m, say: (f"The bearings would last, but a shaft thin enough to fit them bends too much under {say('radial_load_n')} across {say('span_mm')}.", ["radial_load_n", "span_mm"], None))],
-    "screw_jack": [(r"no listed screw", lambda j, m, say: (f"No screw in the list, 10 to 24 mm across, pushes {say('load_n')} over {say('stroke_mm')} without bowing, and stays put when the power is off.", ["load_n", "stroke_mm"], None)),
+    "screw_jack": [(r"would whip", lambda j, m, say: (f"Every screw that is strong enough would spin so fast for {say('speed_mm_s')} that it whips like a skipping rope over {say('stroke_mm')}.", ["speed_mm_s", "stroke_mm"], None)), (r"no listed screw", lambda j, m, say: (f"No screw in the list, 10 to 24 mm across, pushes {say('load_n')} over {say('stroke_mm')} without bowing, and stays put when the power is off.", ["load_n", "stroke_mm"], None)),
                    (r"no listed motor", _jack)],
-    "spur_gear": [(r"no module up to", _gear)],
+    "spur_gear": [(r"even the smallest pinion runs at (\S+) m/s", lambda j, m, say: (f"At {say('pinion_rpm')} even the smallest gear here passes its teeth at {m[1]} m/s, which is too fast for teeth cut this way.", ["pinion_rpm"], None)), (r"no module up to", _gear)],
     "pressure_vessel": [(r"no wall within", lambda j, m, say: (f"No sensible wall holds {say('pressure_mpa')} in a {say('inner_diameter_mm')} bore in this material.", ["pressure_mpa", "inner_diameter_mm", "material"], None)),
                         (r"no bolt count", lambda j, m, say: (f"Even 32 bolts can't hold the caps on at {say('pressure_mpa')} across a {say('inner_diameter_mm')} bore.", ["pressure_mpa", "inner_diameter_mm"], None))],
-    "shaft_key": [(r"no key of (\S+) x (\S+) mm", lambda j, m, say: (f"The key that fits a {say('shaft_diameter_mm')} shaft is {m[1]} by {m[2]} mm, and even as long as the {say('hub_length_mm')} hub it can't carry {say('torque_nm')}.", ["torque_nm", "hub_length_mm", "shaft_diameter_mm"], None)),
+    "shaft_key": [(r"twists a (\S+) mm shaft", lambda j, m, say: (f"{say('torque_nm')} would twist a {say('shaft_diameter_mm')} shaft out of shape before the key gave way.", ["torque_nm", "shaft_diameter_mm", "safety_factor"], None)), (r"no key of (\S+) x (\S+) mm", lambda j, m, say: (f"The key that fits a {say('shaft_diameter_mm')} shaft is {m[1]} by {m[2]} mm, and even as long as the {say('hub_length_mm')} hub it can't carry {say('torque_nm')}.", ["torque_nm", "hub_length_mm", "shaft_diameter_mm"], None)),
                   (r"no key size listed", lambda j, m, say: (f"The key standard has no size for a {say('shaft_diameter_mm')} shaft. It covers shafts over 6 and up to 58 mm.", ["shaft_diameter_mm"], None))],
     "vest": [(r"close at the waist", lambda j, m, say: (None, ["waist_mm", "chest_mm", "ease_mm"], None)), (r"no hip panel", lambda j, m, say: (None, ["hip_mm", "chest_mm"], None)), (r"cm shoulder", lambda j, m, say: (None, ["shoulder_mm", "chest_mm"], None)),
              (r"^too short", lambda j, m, say: (None, ["length_mm"], None)), (r"neckline would run", lambda j, m, say: (None, ["neck_drop_mm", "length_mm"], None))],

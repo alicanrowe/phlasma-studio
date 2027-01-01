@@ -225,7 +225,7 @@ def _screw_jack_places(job, s, n, P):
     low = SJ.END + k["length"]
     m = MOTORS.get(s["motor"])
     motor = _p("motor", 0, -m["frame_mm"] / 2, -m["body_mm"] / 2) if m and "motor" in P else _p("screw", 0, 0, 0)
-    return {"Screw is strong enough": _p("screw", 0, -d / 2, low + 0.15 * L), "Screw doesn't buckle": _p("screw", 0, -d / 2, low + 0.55 * L), "Motor is strong enough": motor, "Holds the load with the power off": _p("nut", 0, -k["body"] / 2, low - 0.6 * k["length"])}
+    return {"Screw is strong enough": _p("screw", 0, -d / 2, low + 0.15 * L), "Screw doesn't buckle": _p("screw", 0, -d / 2, low + 0.55 * L), "Screw turns without whipping": _p("screw", 0, -d / 2, low + 0.55 * L), "Motor is strong enough": motor, "Holds the load with the power off": _p("nut", 0, -k["body"] / 2, low - 0.6 * k["length"])}
 
 
 def _spur_gear_places(job, s, n, P):
@@ -239,7 +239,7 @@ def _spur_gear_places(job, s, n, P):
             return small if k == "pinion" else big
         r, turn = w["shaft_mm"] / 2, 0.0 if k == "pinion" else math.pi - math.pi / int(s["gear_teeth"])
         return _p(f"{k}_key" if out else f"{k}_shaft", c - out * r * math.sin(turn), out * r * math.cos(turn), F + w["hub_l"] + past * r)
-    return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
+    return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth aren't too fast": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
             **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.9)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
             "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
 
@@ -255,7 +255,7 @@ def _pressure_vessel_places(job, s, n, P):
 
 def _shaft_key_places(job, s, n, P):
     d, b, h, L = float(job["shaft_diameter_mm"]), float(s["key_width_mm"]), float(s["key_height_mm"]), float(s["key_length_mm"])
-    return {"Key doesn't shear": _p("key", 0, -b / 2, d / 2), "Key sides don't crush": _p("key", L / 4, -b / 2, d / 2 + h / 4), "Key fits in the hub": _p("key", L / 2, 0, d / 2 + h / 4)}
+    return {"Key doesn't shear": _p("key", 0, -b / 2, d / 2), "Key sides don't crush": _p("key", L / 4, -b / 2, d / 2 + h / 4), "Key fits in the hub": _p("key", L / 2, 0, d / 2 + h / 4), "Shaft holds the twist": _p("shaft" if "shaft" in P else "key", -L / 2, -d / 2, 0) if "shaft" in P else _p("key", -L / 2, 0, d / 2)}
 
 
 PLACES = {"clamp": _clamp_places, "stage": _stage_places, "spring": _spring_places, "shaft_bearing": _shaft_bearing_places, "screw_jack": _screw_jack_places, "spur_gear": _spur_gear_places, "pressure_vessel": _pressure_vessel_places, "shaft_key": _shaft_key_places}
