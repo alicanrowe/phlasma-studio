@@ -112,6 +112,11 @@ class ClothContact:
         e = np.vstack([self.T[:, [0, 1]], self.T[:, [1, 2]], self.T[:, [2, 0]]])
         self.near = sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(cl.n, cl.n)).tocsr()
         self.near = ((self.near + self.near.T) > 0).astype(float)
+        # the first row beside a seam folds with it, and the side of a triangle one row away on the other sheet says nothing there
+        self.root = cl.root.numpy()
+        near = self.near.tocoo()
+        sewn = np.bincount(self.root, minlength=cl.n)[self.root[near.col]] > 1
+        self.beside = np.unique(near.row[sewn].astype(np.int64) * cl.n + self.root[near.col[sewn]])
         self.room = 0
         self.keys, self.sgn = np.zeros(0, np.int64), np.zeros(0)  # sorted vertex * P + piece, and the side each was first seen on
         self.at = self.last = None
@@ -143,6 +148,9 @@ class ClothContact:
         v, f = self.pv.numpy()[:self.n], self.pt.numpy()[:self.n]
         o = np.lexsort((f, v))  # the order of a parallel search is arbitrary
         v, t = v[o], self.T[f[o]]
+        k = np.isin(v[:, None].astype(np.int64) * self.cl.n + self.root[t], self.beside).any(1)
+        v, t = v[~k], t[~k]
+        self.n = len(v)
         A = X[t[:, 0]]
         N = np.cross(X[t[:, 1]] - A, X[t[:, 2]] - A)
         h = ((X[v] - A) * N).sum(1) / np.maximum(np.linalg.norm(N, axis=1), 1e-20)

@@ -77,15 +77,16 @@ def test_a_vertex_already_through_is_brought_back():
     assert (_height(cl.positions(), m) > 0).all()
 
 
-@pytest.mark.parametrize("graph", [True, False])
-def test_recorded_steps_do_not_change_contact(graph):
-    if graph and tuple(int(v) for v in wp.__version__.split(".")[:2]) < (1, 20):
+def test_recorded_steps_do_not_change_contact():
+    if tuple(int(v) for v in wp.__version__.split(".")[:2]) < (1, 20):
         pytest.skip("CPU graph replay as used here was checked on Warp 1.20 only")
     X = {}
-    for g in (graph, False):
+    for g in (True, False):
         cl, m = _fall(True, 1)
         cl.graph, cl.native = g, False
         for _ in range(70):
             cl.step(1 / 480, 8, self_r=0.004)
         X[g] = cl.positions()
-    np.testing.assert_allclose(X[graph], X[False], atol=2e-5, rtol=0)
+        assert any(v is not None for v in cl._graphs.values()) == g  # really replayed
+        assert cl.contact.n > 0
+    np.testing.assert_allclose(X[True], X[False], atol=2e-6, rtol=0)
