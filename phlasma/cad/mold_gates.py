@@ -14,7 +14,8 @@ Simulation only, nothing built.
 
 job keys read here (all optional; leaving one out makes the matching gate fail when it applies):
   "joints": [{"a": regex, "b": regex, "how": "clamp" | "reason", "why": text, "force_n"?: N per clamp, "count"?: n}]
-  "bolt_rules": [{"pair": regex on "A1/B1", "head_on"?: regex, "head_washers"?: 1, "washer_od_mm"?: 15.9, "without"?: regex of parts not there yet, "step"?: text}]
+  "bolt_rules": [{"pair": regex on "A1/B1", "head_on"?: regex, "head_washers"?: 1, "washer_od_mm"?: 15.9, "len_mm"?: own length,
+                 "nut"?: "pocket" (bare nut in a hex pocket: no washer, no wrench; fit, hold and way in are measured), "without"?: regex of parts not there yet, "step"?: text}]
   "clearance": {"side_mm": 0.1}
   "pull_features": {regex: {"count": n, "rated_n": N each, "basis": where the rating comes from, "through_holes"?: n}}
   "puller": {"capacity_n": N, "basis": text}          "demold_order": [part codes, first out first]
@@ -28,7 +29,7 @@ import numpy as np
 
 # 1/4-20 set. Widths across corners and heights: the largest values kbolts measured against (ASME B18.2.1 / B18.2.2, not re-read here: ASSUMED, measure on arrival).
 BOLT = {"d_mm": 6.35, "len_mm": 25.4, "head_mm": 4.2, "nut_mm": 5.8, "corners_mm": 12.83, "washer_mm": 1.6, "washer_od_mm": 15.9, "lock_mm": 1.6, "pitch_mm": 1.27,
-        "threads_past": 2, "hole_mm": [6.4, 8.0], "socket_od_mm": 15.8, "socket_mm": 30.0, "wrench_mm": 5.5, "swing_deg": 30}
+        "threads_past": 2, "hole_mm": [6.4, 8.0], "af_mm": 11.11, "socket_od_mm": 15.8, "socket_mm": 30.0, "wrench_mm": 5.5, "swing_deg": 30}
 MIN_PAIR_CM2 = 20.0
 SIDE_CLEARANCE = 0.1           # MY CHOICE, mm per seam: about half the usual +-0.2 mm FDM face error; a job may ask for more
 HAND_PULL_N = 200.0            # ASSUMED: one person pulling through an opening; above it a named puller is needed
@@ -102,12 +103,31 @@ def _thickness(m, c, n, r):
     """flange depth from the seam to its back along n, on a ring of radius r: (median, spread)"""
     u, v = _frame(n)
     t = np.arange(0, 2 * math.pi, math.pi / 8)
-    o = c + r * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * v) + n * 0.7
+    s0 = 1.5                                           # start well inside: a seam face that leans 5 degrees is 0.7 mm off at the rim of a washer
+    o = c + r * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * v) + n * s0
     loc, ri, _ = m.ray.intersects_location(o, np.tile(n, (len(o), 1)), multiple_hits=False)
     if len(ri) < 12:
         return None, None
-    d = ((loc - o[ri]) @ n) + 0.7
+    d = ((loc - o[ri]) @ n) + s0
     return float(np.median(d)), float(np.ptp(d))
+
+
+def _hole_axis(parts, a, b, x, n, r0):
+    """axis of the hole through both flanges near x, from the normals of its own wall: a seam face may lean (tapered keys), the hole does not follow it"""
+    N, W = [], []
+    for k in (a, b):
+        m = parts[k]
+        d = m.triangles_center - x
+        t = d @ n
+        near = (np.abs(t) < 9) & (np.linalg.norm(d - np.outer(t, n), axis=1) < r0 + 1.5) & (np.abs(m.face_normals @ n) < 0.3)
+        N.append(m.face_normals[near])
+        W.append(m.area_faces[near])
+    N, W = np.vstack(N), np.concatenate(W)
+    if len(N) < 12:
+        return n
+    w, V = np.linalg.eigh((N * W[:, None]).T @ N / W.sum())
+    A = V[:, 0] * np.sign(V[:, 0] @ n)
+    return A if w[0] < 2e-3 and w[1] > 0.1 and A @ n > 0.98 else n
 
 
 def find_bolts(parts, cons, bolt):
@@ -123,7 +143,8 @@ def find_bolts(parts, cons, bolt):
                     x = p + n * 1.2
                     if np.linalg.norm(d - n * (d @ n)) < 1.0 and not any(np.linalg.norm(x - y) < 2 for y in seen):
                         seen.append(x)
-                        out.append({"pair": f"{code(c['a'])}/{code(c['b'])}", "a": c["a"], "b": c["b"], "at": x, "axis": n})
+                        A_ = _hole_axis(parts, c["a"], c["b"], x, n, bolt["hole_mm"][1] / 2)
+                        out.append({"pair": f"{code(c['a'])}/{code(c['b'])}", "a": c["a"], "b": c["b"], "at": x, "axis": A_})
     return out
 
 
@@ -213,6 +234,34 @@ def _end(room, names, o, A, bolt, kind, nw, tail, wod):
     return bad
 
 
+def _hex(o, A, af, h, turn):
+    """hex prism of `af` across flats from o along A"""
+    import manifold3d as mf
+    u, v = _frame(A)
+    w = np.cross(A, u)
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    return mf.Manifold.cylinder(float(h), af / math.sqrt(3), af / math.sqrt(3), 6).transform(np.column_stack([c * u + s * w, -s * u + c * w, A, o]))
+
+
+def _pocket_end(room, names, own, o, A, bolt, tail):
+    """a bare nut in a hex pocket of its own piece. o: centre of the pocket floor, A: outward. Measured: the nut fits, cannot turn, and has a straight way in."""
+    af, h = bolt["af_mm"], bolt["nut_mm"]
+    fit = next((t for t in range(0, 60, 5) if not room.hits(_hex(o + A * 0.05, A, af, h, t), names)), None)
+    if fit is None:
+        return [f"the nut does not fit its pocket in {code(own)}"], 0
+    bad = []
+    rim = next((z for z in np.arange(0.1, 15, 0.2) if (_hex(o + A * z, A, af, 0.2, fit + 30) ^ room.M[own]).volume() < 0.2), 15.0)       # first height where the nut turns free
+    if rim < 3.0:
+        bad.append(f"nothing stops the nut from turning in {code(own)} ({rim:.1f} mm of hex, 3 wanted)")
+    if room.hits(_hex(o + A * 0.05, A, af, rim + h, fit), names):
+        bad.append(f"the nut has no straight way into its pocket in {code(own)} (rim {rim:.1f} mm)")
+    if room.hits(_cyl(o + A * 0.1, A, bolt["d_mm"] / 2, tail), names):
+        bad.append("bolt tail hits " + str(room.hits(_cyl(o + A * 0.1, A, bolt["d_mm"] / 2, tail), names)))
+    if room.cast_at is not None and room.cast_at(o + A * 2.0):
+        bad.append("nut pocket sits in the concrete")
+    return bad, fit
+
+
 def bolt_room(parts, bolts, bolt, rules=(), cast_at=None):
     """fills each bolt with grip, head_on, problems. rules: see job bolt_rules."""
     room = _Room(parts, cast_at)
@@ -222,37 +271,49 @@ def bolt_room(parts, bolts, bolt, rules=(), cast_at=None):
             if re.search(r["pair"], b["pair"]) or re.search(r["pair"], "/".join(b["pair"].split("/")[::-1])):
                 R.update(r)
         wod, hw = float(R.get("washer_od_mm", bolt["washer_od_mm"])), int(R.get("head_washers", 1))
+        B = {**bolt, **({"len_mm": float(R["len_mm"])} if "len_mm" in R else {})}
+        pocket = R.get("nut") == "pocket"
         n, c = b["axis"], b["at"]
-        ta, sa = _thickness(parts[b["a"]], c, -n, wod / 2)
-        tb, sb = _thickness(parts[b["b"]], c, n, wod / 2)
-        b.update({"head_washers": hw, "washer_od_mm": wod, "ways": [], "problems": []})
+        T = {}                                              # seat of a washer on each flange back, and of a bare nut
+        for k, A in (("a", -n), ("b", n)):
+            T[k, "head"] = _thickness(parts[b[k]], c, A, wod / 2)
+            T[k, "nut"] = _thickness(parts[b[k]], c, A, 4.9) if pocket else T[k, "head"]
+        b.update({"head_washers": hw, "washer_od_mm": wod, "len_mm": B["len_mm"], "nut": "pocket" if pocket else "washers", "ways": [], "problems": []})
         if R.get("without"):
             b["without"], b["step"] = R["without"], R.get("step", "")
-        if ta is None or tb is None:
-            b["problems"] = ["no flat back for the washer"]
-            continue
-        b["grip_mm"] = round(ta + tb, 2)
-        if max(sa, sb) > 0.6:
-            b["problems"] = [f"washer seat is not flat ({max(sa, sb):.1f} mm)"]
-            continue
-        need = ta + tb + (hw + 1) * bolt["washer_mm"] + bolt["lock_mm"] + bolt["nut_mm"] + bolt["threads_past"] * bolt["pitch_mm"]
-        if need > bolt["len_mm"] + 1e-6:
-            b["problems"] = [f"bolt {bolt['len_mm']} mm is shorter than its stack {need:.1f} mm"]
-            continue
-        tail = bolt["len_mm"] - ta - tb - hw * bolt["washer_mm"]
         names = room.near(c, 150.0, R.get("without"))
         why = []
-        for head, oh, ah, on in ((b["a"], c - n * ta, -n, c + n * tb), (b["b"], c + n * tb, n, c - n * ta)):
+        for hk, nk, ah in (("a", "b", -n), ("b", "a", n)):
+            head, nut = b[hk], b[nk]
             if R.get("head_on") and not re.search(R["head_on"], code(head)):
                 continue
-            p = _end(room, names, oh, ah, bolt, "head", hw, tail, wod) + _end(room, names, on, -ah, bolt, "nut", 1, tail, wod)
+            (th, sh), (tn, sn) = T[hk, "head"], T[nk, "nut"]
+            if th is None or tn is None:
+                why.append(f"head on {code(head)}: no flat back for the washer")
+                continue
+            if sh > 0.6 or sn > 0.6:
+                why.append(f"head on {code(head)}: washer seat is not flat ({max(sh, sn):.1f} mm)")
+                continue
+            under_nut = 0.0 if pocket else B["washer_mm"] + B["lock_mm"]
+            need = th + tn + hw * B["washer_mm"] + under_nut + B["nut_mm"] + B["threads_past"] * B["pitch_mm"]
+            if need > B["len_mm"] + 1e-6:
+                why.append(f"head on {code(head)}: bolt {B['len_mm']} mm is shorter than its stack {need:.1f} mm")
+                continue
+            tail = B["len_mm"] - th - tn - hw * B["washer_mm"]
+            oh, on = c + ah * th, c - ah * tn
+            p, turn = _end(room, names, oh, ah, B, "head", hw, tail, wod), 0
+            if pocket:
+                q, turn = _pocket_end(room, names, nut, on, -ah, B, tail)
+                p += q
+            else:
+                p += _end(room, names, on, -ah, B, "nut", 1, tail, wod)
             if p:
                 why.append(f"head on {code(head)}: " + "; ".join(p))
             else:
-                w = hw * bolt["washer_mm"]
-                body = _cyl(oh, ah, wod / 2, w) + _cyl(oh + ah * w, ah, bolt["corners_mm"] / 2, bolt["head_mm"]) \
-                    + _cyl(on, -ah, bolt["corners_mm"] / 2, bolt["washer_mm"] + bolt["lock_mm"] + bolt["nut_mm"]) + _cyl(on, -ah, bolt["d_mm"] / 2, tail)
-                b["ways"].append((code(head), body))
+                w = hw * B["washer_mm"]
+                nutb = _hex(on, -ah, B["af_mm"], B["nut_mm"], turn) if pocket else _cyl(on, -ah, B["corners_mm"] / 2, B["washer_mm"] + B["lock_mm"] + B["nut_mm"]) + _cyl(on, -ah, wod / 2, B["washer_mm"])
+                body = _cyl(oh, ah, wod / 2, w) + _cyl(oh + ah * w, ah, B["corners_mm"] / 2, B["head_mm"]) + nutb + _cyl(on, -ah, B["d_mm"] / 2, tail)
+                b["ways"].append((code(head), body, {"grip_mm": round(th + tn, 2), "head_back_mm": round(th, 2), "nut_seat_mm": round(tn, 2), "tail_mm": round(tail, 2), "spare_mm": round(B["len_mm"] - need, 2), "nut_turn_deg": turn}))
         if not b["ways"]:
             b["problems"] = why or ["head_on names neither piece"]
     _choose_sides(bolts)
@@ -304,6 +365,7 @@ def _choose_sides(bolts):
                 bolts[comp[0]]["problems"] = ["no choice of head sides in this group is free of overlaps"]
     for i, x in pick.items():
         bolts[i]["head_on"] = bolts[i]["ways"][x][0]
+        bolts[i].update(bolts[i]["ways"][x][2])
         bolts[i]["either_way"] = len(bolts[i]["ways"]) == 2 and not any(clash(i, 1 - x, j, pick[j]) for j in nb[i] if j in pick)
 
 
@@ -392,6 +454,34 @@ def joint_balance(names, cons, bolts, force, moment, clamps=(), ztol=2.0):
 def washer_area(W):
     hole = math.pi / 4 * W["id_mm"] ** 2
     return (W["l_mm"] * W["w_mm"] if "l_mm" in W else math.pi / 4 * W["od_mm"] ** 2) - hole
+
+
+def _inside(p, loop):
+    """point in polygon, by crossings"""
+    x, z, x1, z1 = loop[:-1, 0], loop[:-1, 1], loop[1:, 0], loop[1:, 1]
+    k = (z > p[1]) != (z1 > p[1])
+    return int((x[k] + (p[1] - z[k]) * (x1[k] - x[k]) / (z1[k] - z[k]) > p[0]).sum() % 2)
+
+
+def beam_section(mesh, at=0.0):
+    """second moment (mm4) and section modulus (mm3) of a bridge for vertical load, measured on its own cross-section at x = at (beam along x)"""
+    s = mesh.section(plane_origin=[at, 0, 0], plane_normal=[1.0, 0, 0])
+    if s is None:
+        return None
+    A = Q = J = 0.0
+    lo, hi = float(s.vertices[:, 2].min()), float(s.vertices[:, 2].max())
+    loops = [np.asarray(d)[:, 1:] for d in s.discrete]
+    for i, c in enumerate(loops):
+        x, z = c[:-1, 0], c[:-1, 1]
+        x1, z1 = c[1:, 0], c[1:, 1]
+        k = x * z1 - x1 * z
+        a, q, j = k.sum() / 2, ((z + z1) * k).sum() / 6, ((z * z + z * z1 + z1 * z1) * k).sum() / 12
+        hole = sum(_inside(c[0], o) for n, o in enumerate(loops) if n != i) % 2          # inside an odd number of other loops: a hollow
+        sg = (-1 if hole else 1) * (1 if a > 0 else -1)
+        A, Q, J = A + sg * a, Q + sg * q, J + sg * j
+    zc = Q / A
+    I = J - A * zc * zc
+    return {"area_mm2": A, "I_mm4": I, "S_mm3": I / max(hi - zc, zc - lo)}
 
 
 def rod_stack(parts, rod, R):
@@ -595,5 +685,5 @@ def joint_gates(job, parts, names, core, force, moment, P, flag, cast_at=None):
             flag("joint_lift", w, f"clamps loaded to {max(r['clamp_over'])} N, over their rating")
     rep = {"pairs": pairs, "joints": rows, "declared": [{**s, "pairs_covered": u} for s, u in zip(say, used)],
            "bolts": [{k: (np.round(v, 1).tolist() if isinstance(v, np.ndarray) else v) for k, v in b.items() if k not in ("ways", "a", "b")} for b in bolts],
-           "hardware": {"bolts": len(bolts), "nuts": len(bolts), "lock_washers": len(bolts), "flat_washers": sum(b["head_washers"] + 1 for b in bolts)}}
+           "hardware": {"bolts": len(bolts), "nuts": len(bolts), "lock_washers": len(bolts), "flat_washers": sum(b["head_washers"] + (b.get("nut") != "pocket") for b in bolts)}}
     return rep, cons, bolts
