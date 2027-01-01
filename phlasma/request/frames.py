@@ -134,6 +134,9 @@ class Frame:
             return None
         if f.get("depth"):
             p.unsupported.append(f"threaded hole depth {g(f['depth'])} mm")
+        if n is None and pat and pat["k"] == "grid":
+            n = pat["nu"] * pat["nv"]
+            p.derive(key + ".count", n, f"{pat['nu']}*{pat['nv']}", "holes in the grid")
         if n is None:
             if f.get("corners") or pat and pat["k"] == "rect":
                 n = 4
@@ -163,6 +166,7 @@ class Frame:
                 p.unsupported.append(f"{n} holes in a {pat['nu']} x {pat['nv']} grid")
             k.update(layout="points", points=pts, count=len(pts))
             p.assume(key + ".points", pts, "the grid is centred on the part")
+            p.assume("context.grid", [pat["nu"], pat["nv"], pat["d"]], "rows, columns and pitch of the hole grid")
         elif pat and pat["k"] == "bcd":
             k.update(layout="circle", bcd_mm=pat["d"])
         elif pat and pat["k"] == "rect":
@@ -336,10 +340,13 @@ def mount_of(fr, default):
     m = fr.p.find("mount")
     for x in m:
         x.used = True
+    if not m:
+        w = next((w for w in ("ceiling", "wall", "table", "bench", "floor") if re.search(rf"\b{w}\b", fr.p.head["word"])), None)
+        m = [{"side": w if w in ("ceiling", "wall") else "floor", "word": w}] if w else m
     if not m:          # "80 mm above the table" also says what it stands on
         for x in fr.p.facts:
-            if x["t"] == "dist" and x["ref"] in ("wall", "table", "bench", "floor", "ceiling", "desk"):
-                m = [{"side": {"wall": "wall", "ceiling": "ceiling"}.get(x["ref"], "floor"), "word": x["ref"]}]
+            if x["t"] == "dist" and (x["ref"] in ("wall", "table", "bench", "floor", "ground", "ceiling", "desk") or x["above"] or x["below"]):
+                m = [{"side": "ceiling" if x["ref"] == "ceiling" or x["below"] else "wall" if x["ref"] == "wall" else "floor", "word": x["ref"]}]
     if any(x["side"] == "wall" for x in m):          # "the side of a machine ... on the machine side"
         up = {x["word"] for x in m if x["side"] == "wall"}
         m = [x for x in m if x["side"] == "wall" or x["word"] not in up]
@@ -615,6 +622,10 @@ def spacer(fr):
     if idd:
         fr.bore(idd, "bore", "mate", "+z", [0, 0, None], fit="clearance")
     for i, h in enumerate(hs):
+        if (h.get("n") or 1) > 1 and not h.get("ends"):
+            X, Y = (fr.size.get(a, {}).get("eq") for a in "xy")
+            fr.bolts(h, f"holes{i + 1}", "mate", "+z", [0, 0, None], host=(X, Y) if X and Y and not od else None, bcd=(X, idd["d"] if idd else None) if od and X else None)
+            continue
         if h.get("n") in (None, 1) or h.get("ends"):
             h["n"], h["ends"] = 1, None
             fr.bolts(h, "bore" if not idd and not i else f"hole{i + 1}", "mate", "+z", [0, 0, None])
@@ -826,10 +837,10 @@ def bracket(fr):
     second = next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
     main = both or next((h for h in hs if h is not second), None)
     ld = p.find("load")
-    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "length", "depth", of=(None, "arm"))
+    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "depth", *(() if R and H else ("length",)), of=(None, "arm"))
     if arm and R is None:
         R = arm["v"]
-    w = fr.dim("width", of=(None, "arm", "plate", "leg"))
+    w = fr.dim("width", of=(None, "arm", "plate", "leg")) or (fr.dim("length") if R and H else None)          # an angle 50 x 50, 80 long
     h = fr.dim("height", of=(None, "plate"))
     t = fr.dim("thickness", of=(None, "plate", "leg", "arm"))
     fr.outer()
