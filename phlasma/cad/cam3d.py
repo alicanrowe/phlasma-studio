@@ -4,7 +4,7 @@ or stock left over the limit. Simulation only: nothing here has been run on any 
 
 Job: {"mesh": "part.stl" | "part.step" (facets within "step_tol_mm", default 0.005) | "demo": "dome" | "pebble", "rotate": [[axis, deg], ...],
 "stock": {"margin_mm", "top_mm"}, "floor_mm": tip floor (default: the part's underside), "controller", "tools": [Tool3 fields, drills also point_deg],
-"ops": [{"op": "rough" | "finish" | "raster" | "waterline" | "rest" | "pencil" | "drill", "tool", ...planner options}], "sim": {"px_mm", "gouge_tol_mm",
+"ops": [{"op": "rough" | "finish" | "raster" | "waterline" | "rest" | "pencil" | "drill" | "bore", "tool", ...planner options}], "sim": {"px_mm", "gouge_tol_mm",
 "leftover_limit_mm", "unreachable": "fail" | "report"}, "limits", "fixtures", "post": {...}}.
 The part is moved so that its XY centre is X0 Y0 and its highest point is Z0. Several "rough" ops: each later one is rest roughing on what is left.
 Facets that face down cannot be cut from above: they fail the job unless "other_side" is true (another setup makes them), and then they are listed.
@@ -20,7 +20,15 @@ Two sides: "setups": [{"ops": ..., "floor_mm": ...}, {"flip": "x" | "y", "ops": 
 margin_mm wider, top_mm higher and "bottom_mm" lower than the part. Setup 2 turns the part exactly 180 deg about X or Y and starts from the block that the
 replay of setup 1's code left; every setup has its own Z0 = the highest point of the part. Gouges, collisions and travel are judged per setup, leftover on the
 finished part from both sides, and every column round the part must be cut through. Assumed, not modelled: no error when the part is turned over, and
-something that holds it. More setups, other angles and faces that only a side setup sees are refused or fail (cam3d_parts.hidden_area)."""
+something that holds it. Faces that only a side setup sees fail the job (cam3d_parts.hidden_area).
+
+Any angles: "setups": [{"up": [x, y, z], "ops": ..., ...}, ...], 1 to 6, cut in that order. up: the direction of the part, in its pose after "rotate" (part frame: XY
+centre 0, top Z0), that points to the spindle; "spin_deg" turns the work about it. Every setup has its zero at the XY middle and highest point of the part as it stands
+there (the report gives that point and the axes in the part frame), and starts from the stock that the replayed code of all earlier setups left. Default floor: the
+part's lowest point there; "breakout_mm" puts it that much lower. "region" (cam3d_setups.region; setup or op): the cutter's edge stays inside that polygon; without it
+a setup works on everything it sees. Holes of drill and bore may be [x, y, z] in the part frame. stock.margin_mm may be [x, y]. Gouge and leftover are judged once, on the
+part that all setups leave (cam3d_setups.judge_all); collisions per setup, on the stock that is there. "hold_min_mm" (0.5): after every setup but the last the part must
+still be joined to raw faces of the block by material this thick; the report says which faces. "features": [{"name", "box"}] names leftover by place."""
 from __future__ import annotations
 
 import dataclasses
@@ -32,7 +40,7 @@ import os
 import numpy as np
 
 from ..core.jobs import BadJob
-from . import cam3d_parts as Q, cam_finish as F, cam_posts as P, cam_sim3d as J
+from . import cam3d_parts as Q, cam3d_setups as S3, cam_finish as F, cam_posts as P, cam_sim3d as J
 from .cam import Program, cycle_time
 from .cam3d_core import NOTE, HeightField, Tool3, cl_surface, demo_dome, grid_for, height_field, undercut_area
 from .cam_rough import rough, tip_region
@@ -197,11 +205,11 @@ def _with_tools(prog, k0, tid):
     return out, tid
 
 
-def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, rounds=2):
+def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, rounds=2, only=None):
     """After the finishing ops: replay the plan so far, take the stock over the limit that one of the job's milling cutters can still get at (exact reach by
     drop-cutter, not the judge's pixel estimate), and send that cutter there. Causes it is for: places that stock kept the shank or holder away from before, the
     fillet that a ball leaves beside a wall and a flat end mill of the job takes out, creases and ledges between two raster lines or two waterlines. The cutters
-    of the finishing ops go first. Drill cycles are not replayed here: they only take more away. -> stats"""
+    of the finishing ops go first. only: polygon, no cutter edge leaves it. Drill cycles are not replayed here: they only take more away. -> stats"""
     lim = float(job.get("sim", {}).get("leftover_limit_mm", 0.05))
     opt = {o["tool"]: {k: o[k] for k in ("feed", "plunge") if k in o} for o in job["ops"] if o["op"] != "drill"}
     last = [o["tool"] for o in job["ops"] if o["op"] in PLAN]
@@ -228,7 +236,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         """pixels with stock over the limit, without the inside of areas that the judge's (generous) reach test on its own pixels gives up"""
         from scipy.ndimage import minimum_filter
         c = sim if n3 == 1 else dataclasses.replace(sim, hf=HeightField(hf.x0, hf.y0, px, hf.z[1::3, 1::3]), target=rough_target, last=sim.last[1::3, 1::3])
-        m = J.verdict(c, leftover_limit=lim, unreachable="report")["_maps"]
+        m = J.verdict(c, leftover_limit=lim, unreachable="report", region=None if only is None else inside(c.hf))["_maps"]
         if n3 == 1:
             return m["left"] & ~m["stuck"]
         on = (hf.z - target.T > lim) & ~minimum_filter(m["stuck"], 3).repeat(3, 0).repeat(3, 1)
@@ -236,6 +244,9 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
             d = hf.z[on] - target.T[on]
             on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), d)[0] > lim
         return on
+    def inside(h):
+        import shapely
+        return shapely.contains_xy(only, *np.meshgrid(h.xc, h.yc))
     X, Y = np.meshgrid(hf.xc, hf.yc)
     near = J._Near(target, hf)
     replayed()
@@ -259,11 +270,22 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 if len(k):
                     z[k] = np.maximum(w[k], np.minimum(z[k], F.highest(hf, p[k], tool.r + max(px, 0.05) + 0.71 * hf.px + 0.005) - tool.flute_len))
                 return z
+            lifted = lift and clear
+            if only is not None:
+                import shapely
+                free = _centres(only, tool)
+                shapely.prepare(free)
+                if free.is_empty:
+                    continue
+
+                def lifted(p, lo=lift and clear):
+                    """outside the region: higher than all stock"""
+                    return np.where(shapely.contains_xy(free, p[:, 0], p[:, 1]), lo(p) if lo else -1e5, top + 1.0)
 
             def off(k, z):
                 q = np.clip(z, zt[k], 1e6)
                 return near(np.column_stack([P[k], q]), q - zt[k] + 1e-9)[0]
-            C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, lift and clear)
+            C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, lifted)
             if not len(C):
                 idle[t] = len(prog.moves)
                 continue
@@ -273,7 +295,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 i, j = int((p[0] - hf.x0) / hf.px), int((p[1] - hf.y0) / hf.px)
                 w = hf.z[max(0, j - n):max(0, j + n + 1), max(0, i - n):max(0, i + n + 1)]
                 return float(w.max()) if w.size else floor
-            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lift and clear, **opt.get(t, {}))
+            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lifted, **opt.get(t, {}))
             stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01).sum()) * hf.px ** 2, 3), **st})
             replayed()
             did = True
@@ -282,19 +304,40 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
     return stats
 
 
-def plan(job, stock=None):
-    """-> dict(prog, tools, mesh, target (triangles incl. the floor round the part), box, stats, ...). stock: HeightField of an earlier setup, else a block"""
+def _union(polys):
+    """all regions together; None (everywhere) if one of them is"""
+    import shapely
+    polys = list(polys)
+    return None if any(p is None for p in polys) else shapely.union_all(polys)
+
+
+def _centres(region, tool):
+    """where the axis may go so that the cutter stays in the region (0.02 mm over, so that a wall on its edge is touched)"""
+    return region.buffer(0.02 - tool.r, quad_segs=32)
+
+
+def plan(job, stock=None, pose=None):
+    """-> dict(prog, tools, mesh, target (triangles incl. the floor round the part), box, stats, ...). stock: HeightField of an earlier setup, else a block.
+    pose: cam3d_setups.Setup; then stock is given, and everything is planned in that setup's frame"""
     tri, mesh = load_part(job)
+    part = mesh
+    if pose is not None:
+        mesh = part.copy()
+        mesh.vertices = pose.to_setup(part.vertices)
+        tri = np.ascontiguousarray(mesh.triangles, float)
     tools, points = _tools(job)
     st = job.get("stock", {})
     (x0, y0, z0), (x1, y1, _) = mesh.bounds
-    m, top = float(st.get("margin_mm", 0.0)), float(st.get("top_mm", 1.0))
-    low = z0 - float(st.get("bottom_mm", 0.0))
-    floor = float(job["floor_mm"]) if "floor_mm" in job else float(z0)
+    if pose is None:
+        m, top = float(st.get("margin_mm", 0.0)), float(st.get("top_mm", 1.0))
+        low = z0 - float(st.get("bottom_mm", 0.0))
+    else:
+        top, low = float(stock.z.max()), float(job["_low"])
+    floor = float(job["floor_mm"]) if "floor_mm" in job else float(z0) - float(job.get("breakout_mm", 0.0))
     if floor < low - 1e-9:
         raise BadJob(f"cam3d: floor_mm {floor} is under the part's underside {low:.3f}; the stock ends there")
     px = float(job.get("sim", {}).get("px_mm", 0.1))
-    bx = (x0 - m, y0 - m, x1 + m, y1 + m)
+    bx = (x0 - m, y0 - m, x1 + m, y1 + m) if pose is None else (stock.x0, stock.y0, stock.x0 + stock.z.shape[1] * px, stock.y0 + stock.z.shape[0] * px)
     if job.get("_two"):                                              # whole pixels, symmetric: turning the block over maps pixel centres onto pixel centres
         w, h = [0.5 * px * math.ceil((b - a) / px - 1e-6) for a, b in ((bx[0], bx[2]), (bx[1], bx[3]))]
         bx = (-w, -h, w, h)
@@ -311,34 +354,60 @@ def plan(job, stock=None):
         over[k] = worst + 1.0
     need = max([0.0] + [float(op.get("stock", over[k])) for k, op in enumerate(job["ops"]) if op["op"] in PLAN])
     prog = Program(safe_z=math.ceil(1e3 * (top + max(float(job.get("safe_above_stock_mm", 5.0)), need + 1.0)) - 1e-6) / 1e3)      # a height G-code can write
-    left, hf, stats = None, None, []
+    left, hf0, stats = None, None, []
+    holes = Q.find_holes(mesh) if pose is not None and any("holes" in (q.get("region") or {}) for q in (job, *job["ops"])) else ()
+
+    def area(op):
+        """polygon the cutter must stay in, or None"""
+        q = op.get("region", job.get("region"))
+        if q is not None and pose is None:
+            raise BadJob('cam3d: region needs setups given by "up"')
+        try:
+            return S3.region(q, part, pose, holes)
+        except ValueError as e:
+            raise BadJob(f"cam3d: {e}") from None
+
+    def top_at(x, y, r):
+        q = [F.highest(h, np.array([[x, y]], float), r + h.px)[0] for h in (left, stock) if h is not None]
+        return max(min(q), floor)                                   # neither is too low: the lower one is nearer
+    places = {"pose": pose, "top_at": top_at} if pose is not None else {}
     mesh3 = F.Mesh(full)
     auto = [op for op in job["ops"] if op["op"] in PLAN]             # clean up after a whole-part finish, not when the job keeps stock or a part of the area back
     clean = job.get("cleanup", any(op["op"] == "finish" for op in auto) and not any(k in op for op in auto for k in ("leave", "boundary", "z_floor", "z_top", "z_bottom")))
     for k, op in enumerate(job["ops"]):
         if op.get("tool") not in tools:
             raise BadJob(f"cam3d: op {op.get('op')} names tool {op.get('tool')}, which is not in tools")
-        t = tools[op["tool"]]
+        t, only, op = tools[op["tool"]], area(op), {q: v for q, v in op.items() if q != "region"}
         if (t.kind == "drill") != (op["op"] == "drill"):
             raise BadJob(f"cam3d: op {op['op']} with tool {t.id}, a {t.kind} tool")
         prog.use(t)
         if op["op"] == "rough":
-            if hf is None:
-                hf = _top_field(full, bx, ppx, floor)
+            if hf0 is None:
+                hf0 = _top_field(full, bx, ppx, floor)
                 if stock is not None:
-                    left = _on_grid(stock, hf)
-                    left = hf.like(np.maximum(left.z, floor))
+                    left = _on_grid(stock, hf0)
+                    left = hf0.like(np.minimum(np.maximum(left.z, floor), top))
+            hf = hf0
+            if only is not None:                                    # outside the region the stock itself is the surface to keep off
+                import shapely
+                hf = hf0.like(np.where(shapely.contains_xy(only, *np.meshgrid(hf0.xc, hf0.yc)), hf0.z, np.maximum(hf0.z, top if left is None else left.z)))
             r = rough(prog, hf, top, t, **{"stock": left, "z_floor": floor, **_opts(rough, op, {"prog", "target", "stock_top", "tool"})})
             left = r["stock_after"]
             stats.append({"op": "rough", "tool": t.id, **{k: v for k, v in r.items() if k not in ("stock_after", "machinable")}})
         elif op["op"] == "drill":
-            stats.append({"op": "drill", "tool": t.id, **Q.drill_op(prog, t, op, points[t.id], mesh, top, low)})
+            stats.append({"op": "drill", "tool": t.id, **Q.drill_op(prog, t, op, points[t.id], mesh, top, low, **places)})
+        elif op["op"] == "bore":
+            stats.append({"op": "bore", "tool": t.id, **Q.bore_op(prog, t, op, mesh, top, low, **places)})
         elif op["op"] in PLAN:
             fn = PLAN[op["op"]]
             kw = _opts(fn, op, {"prog", "tri", "tool", "prev_tool"})
             if op.get("prev_tool") is not None:
                 kw["prev_tool"] = tools[op["prev_tool"]]
-            blocked = 0.0
+            blocked, inner = 0.0, None
+            if only is not None:
+                inner = _centres(only, t)
+                if inner.is_empty or "boundary" in kw:
+                    raise BadJob(f"cam3d: op {op['op']}: tool {t.id} does not fit into the region" if inner.is_empty else "cam3d: give region or boundary, not both")
             if "boundary" not in kw:
                 lv = float(kw.get("leave", 0.0))
                 ok, blocked, _ = _holder_region(mesh3, t, left if left is not None else stock, top, bx, ppx, floor, lv, px)
@@ -353,6 +422,8 @@ def plan(job, stock=None):
                     stats.append({"op": "rough", "tool": t.id, "added": f"{blocked:.1f} mm2 were out of reach of the next op", **{q: v for q, v in r.items() if q not in ("stock_after", "machinable")}})
                     prog.rapid(z=prog.safe_z)
                     ok, blocked, _ = _holder_region(mesh3, t, left, top, bx, ppx, floor, lv, px)
+                if inner is not None:
+                    ok = inner if ok is None else ok.intersection(inner)
                 if ok is not None:
                     if ok.is_empty:
                         stats.append({"op": op["op"], "tool": t.id, "skipped": "shank or holder would hit stock everywhere", "holder_blocked_mm2": round(blocked, 1)})
@@ -360,10 +431,10 @@ def plan(job, stock=None):
                     kw.update(boundary=ok, overrun=0.0)
             stats.append({"op": op["op"], "tool": t.id, "holder_blocked_mm2": round(blocked, 1), **(fn(prog, mesh3, t, **{"z_floor": floor, "stock": over[k], **kw}) or {})})
         else:
-            raise BadJob(f"cam3d: unknown op {op['op']}; have rough, drill, {', '.join(PLAN)}")
+            raise BadJob(f"cam3d: unknown op {op['op']}; have rough, drill, bore, {', '.join(PLAN)}")
         prog.rapid(z=prog.safe_z)
     if clean:
-        stats.append(_cleanup(job, prog, tools, mesh3, full, bx, low, top, floor, px, ppx, stock))
+        stats.append(_cleanup(job, prog, tools, mesh3, full, bx, low, top, floor, px, ppx, stock, only=area({}) if job.get("region") or not any("region" in o for o in job["ops"]) else _union(area(o) for o in job["ops"])))
     return {"prog": prog, "tools": tools, "points": points, "mesh": mesh, "target": full, "box": (bx[0], bx[1], float(low), bx[2], bx[3], top), "floor": floor,
             "stats": stats, "px": px, "stock": stock}
 
@@ -430,7 +501,7 @@ def _checks(rep):
 
 
 def _toolrow(pl):
-    return {k: {**vars(t), "rpm": round(t.rpm), **({"point_deg": pl["points"][k]} if k in pl["points"] else {})} for k, t in pl["tools"].items()}
+    return {k: {**vars(t), **_stickout(t), "rpm": round(t.rpm), **({"point_deg": pl["points"][k]} if k in pl["points"] else {})} for k, t in pl["tools"].items()}
 
 
 def _write(out, outs, full):
@@ -442,7 +513,7 @@ def _write(out, outs, full):
 def two_sides(job, cid, out, log):
     """both setups of a job: plan 1, post, replay, turn the block that is left over, plan 2 on it, post, replay, then judge the finished part from both sides"""
     S = job["setups"]
-    flip = S[1].get("flip") if len(S) == 2 else None
+    flip = S[1].get("flip") if len(S) == 2 else None                   # job["setups"] by "up" go to many_setups
     if flip not in ("x", "y") or "flip" in S[0]:
         raise BadJob('cam3d: setups are [{"ops": ...}, {"flip": "x" or "y", "ops": ...}]: two, the second turned 180 deg; other setups cannot be judged')
     own = {"ops", "floor_mm", "limits", "fixtures", "table_z", "flip"}
@@ -478,8 +549,97 @@ def two_sides(job, cid, out, log):
     return outs, checks, plans, reps, moves, volume
 
 
+EVENTS = ("rapid", "shank", "holder", "centre_plunge", "flute", "toolchange", "limits", "table", "fixture")
+
+
+def pose_of(s, mesh):
+    """Setup of one entry of job["setups"]"""
+    try:
+        return S3.on_part(S3.orient(s["up"], float(s.get("spin_deg", 0.0))), mesh)
+    except ValueError as e:
+        raise BadJob(f"cam3d: {e}") from None
+
+
+def block_of(job, mesh):
+    """(x0, y0, z0, x1, y1, z1) of the raw block, part frame"""
+    st = job.get("stock", {})
+    m = np.broadcast_to(np.asarray(st.get("margin_mm", 0.0), float), (2,))
+    return (*(mesh.bounds[0][:2] - m).tolist(), float(mesh.bounds[0][2]) - float(st.get("bottom_mm", 0.0)), *(mesh.bounds[1][:2] + m).tolist(),
+            float(mesh.bounds[1][2]) + float(st.get("top_mm", 1.0)))
+
+
+def setup_checks(sim, rules):
+    """collisions, travel and program faults of one replay; gouge and leftover are for the finished part"""
+    out = {"program": {"pass": not sim.errors, **({"errors": sim.errors[:10]} if sim.errors else {})}, "controller_rules": {"pass": not rules, "problems": rules[:10]}}
+    for n in EVENTS:
+        ev = [e for e in sim.events if e["check"] == n]
+        out[n] = {"pass": not ev, **({"count": len(ev), "worst": max(ev, key=lambda e: e["depth_mm"])} if ev else {})}
+    return out
+
+
+def many_setups(job, cid, out, log):
+    """setups at any angle, in their order: stock that is there -> plan -> post -> replay on that stock -> removal of the posted text; then the finished part"""
+    S = job["setups"]
+    own = {"ops", "up", "spin_deg", "floor_mm", "breakout_mm", "region", "limits", "fixtures", "table_z", "cleanup", "name"}
+    if not 1 <= len(S) <= 6:
+        raise BadJob("cam3d: 1 to 6 setups")
+    for k, s in enumerate(S):
+        if set(s) - own or not s.get("ops") or "up" not in s:
+            raise BadJob(f"cam3d: setup {k + 1} needs up and ops and takes {sorted(own)}; not {sorted(set(s) - own)}")
+    base = {k: v for k, v in job.items() if k not in ("setups", "floor_mm", "region", "limits", "fixtures", "table_z")}
+    sm = job.get("sim", {})
+    px, tol, lim = float(sm.get("px_mm", 0.1)), float(sm.get("gouge_tol_mm", 0.02)), float(sm.get("leftover_limit_mm", 0.05))
+    mesh = load_part(job)[1]
+    block, hold = block_of(job, mesh), float(job.get("hold_min_mm", 0.5))
+    outs, checks, done, rows, moves, pl = {}, {}, [], [], [], None
+    for k, s in enumerate(S):
+        pose = pose_of(s, mesh)
+        try:
+            stock = S3.stock_top(pose, done, block, px)
+        except ValueError as e:
+            raise BadJob(f"cam3d: {e}") from None
+        j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
+        pl = plan(j, stock, pose)
+        log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
+        x, y, z = pose.origin
+        opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
+        sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
+        done.append((pose, S3.swept(mv, pl["tools"], pl["points"], pose, block, px)))
+        ch = setup_checks(sim, rules)
+        last = k == len(S) - 1
+        held = S3.holding(mesh, block, done, hold)
+        if not last:
+            ch["still_held"] = held
+        checks.update({f"setup{k + 1}_{n}": c for n, c in ch.items()})
+        rows.append({**({"name": s["name"]} if "name" in s else {}), "pose": pose.about(), "stock": _size(pl["box"]), "floor_z": round(pl["floor"], 4), "ops": pl["stats"],
+                     "removed_mm3": round(float(sim.vol.sum()), 1), "holds_part_after": held, "reach": _reach(pl, mv), "notes": sim.notes})
+        moves.append(mv)
+        log("cam3d_setup_done", setup=k + 1, ok=all(c["pass"] for c in ch.values()))
+    v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"])
+    for k, m in enumerate(v.pop("_maps")):
+        outs[f"deviation_{k + 1}_png"] = S3.picture(m, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
+    checks["gouge"] = {"pass": not v["gouge"]["islands"], "depth_mm": v["gouge"]["depth_mm"]}
+    checks["leftover"] = {"pass": not v["leftover"]["islands"], "depth_mm": v["leftover"]["depth_mm"], "islands": v["leftover"]["count"],
+                          "named": {q["name"]: q["depth_mm"] for q in v["leftover"]["islands"] if "name" in q}}
+    return outs, checks, pl, rows, v, moves
+
+
+def _reach(pl, moves):
+    """per tool that cuts: how far its tip goes below the highest stock of the setup, and its stickout, in diameters"""
+    top, low = pl["box"][5], {}
+    for m in moves:
+        if m["type"] != "rapid" and m.get("tool") in pl["tools"]:
+            low[m["tool"]] = min(low.get(m["tool"], 1e9), m["end"][2])
+    return {t: {"d_mm": pl["tools"][t].d, "tip_below_stock_top_mm": round(top - z, 2), **_stickout(pl["tools"][t])} for t, z in low.items()}
+
+
+def _stickout(t):
+    L = min([float(h[0]) for h in t.holder], default=t.flute_len)
+    return {"stickout_mm": L, "stickout_over_d": round(L / t.d, 1)}
+
+
 def cam3d(job, out, log, **opts):
-    """verb: mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)"""
+    """verb: mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill | bore), one to six setups at any angle -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)"""
     if not job.get("ops"):
         job = {**demo_job(), **{k: v for k, v in job.items() if v is not True}}
     cid = job.get("controller", "grbl")
@@ -491,7 +651,14 @@ def cam3d(job, out, log, **opts):
     full = {"note": NOTE, "controller": cid, "assumed_inputs": job.get("assumed_inputs", "")}
     if str(job.get("mesh", "")).lower().endswith((".step", ".stp")):
         full["step_tol_mm"] = float(job.get("step_tol_mm", 0.005))                # measured and held by load_step
-    if job.get("setups"):
+    if job.get("setups") and any("up" in s for s in job["setups"]):
+        outs, checks, pl, rows, v, moves = many_setups(job, cid, out, log)
+        cts = [cycle_time({"moves": m}, acc, rap) for m in moves]
+        full.update(setups=[{**r, "cycle_time": c} for r, c in zip(rows, cts)], finished_part=v, tools=_toolrow(pl),
+                    handling="time to set the part up again is not in the cycle time; no error between setups is assumed")
+        reps = [{"deviation": {"worst_below_mm": v["worst_below"]["mm"], "worst_above_mm": max(v["worst_above"]["mm"], v["leftover"]["depth_mm"])}}]
+        n, secs = sum(map(len, moves)), sum(c["junction_s"] for c in cts)
+    elif job.get("setups"):
         outs, checks, plans, reps, moves, volume = two_sides(job, cid, out, log)
         cts = [cycle_time({"moves": m}, acc, rap) for m in moves]
         full.update(setups=[{"stock": _size(p["box"]), "ops": p["stats"], "judge": r, "cycle_time": c} for p, r, c in zip(plans, reps, cts)],
