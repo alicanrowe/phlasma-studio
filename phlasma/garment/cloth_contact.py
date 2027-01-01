@@ -10,10 +10,11 @@ current position, so a vertex that is pushed through is brought back).
 Pairs are found by a box search in the cloth's own triangle tree. They are found again before any vertex can have moved far enough
 for a pair that is not on the list to touch, so none is missed between searches. Not covered: a piece through itself, and two
 edges that cross with no vertex near (the run's pieces_crossing check still counts those). Pairs of pieces with a stated
-order or cover are left to those rules.
+order get the gap `near`, smaller than that rule's own; covered pairs (a collar swinging down) change sides on purpose and are left out.
 """
 import numpy as np
 import warp as wp
+from scipy import sparse
 
 from .layer_order import k_move
 
@@ -62,11 +63,11 @@ def height(x: wp.array(dtype=wp.vec3), i: int, t: wp.vec3i):
 
 
 @wp.kernel
-def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i), s: wp.array(dtype=float), gap: float,
+def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i), s: wp.array(dtype=float), gap: wp.array(dtype=float),
             cnt: wp.array(dtype=float)):
     k = wp.tid()
     h = height(x, v[k], t[k])
-    if h[3] * s[k] >= gap or wp.min(wp.min(h[0], h[1]), h[2]) < -TOL:
+    if h[3] * s[k] >= gap[k] or wp.min(wp.min(h[0], h[1]), h[2]) < -TOL:
         return
     wp.atomic_add(cnt, v[k], 1.0)
     for j in range(3):
@@ -75,17 +76,17 @@ def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtyp
 
 @wp.kernel
 def k_push(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i), s: wp.array(dtype=float),
-           gap: float, cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
+           gap: wp.array(dtype=float), cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
     """Both sides of a pair take the same share, as in layer_order.k_order, so a push never moves the garment as a whole."""
     k = wp.tid()
     i, f = v[k], t[k]
     h = height(x, i, f)
-    if h[3] * s[k] >= gap or wp.min(wp.min(h[0], h[1]), h[2]) < -TOL:
+    if h[3] * s[k] >= gap[k] or wp.min(wp.min(h[0], h[1]), h[2]) < -TOL:
         return
     d = w[i] + w[f[0]] * h[0] * h[0] + w[f[1]] * h[1] * h[1] + w[f[2]] * h[2] * h[2]
     if d <= 0.0:
         return
-    m = (gap - h[3] * s[k]) / (d * wp.max(wp.max(cnt[i], cnt[f[0]]), wp.max(cnt[f[1]], cnt[f[2]])))
+    m = (gap[k] - h[3] * s[k]) / (d * wp.max(wp.max(cnt[i], cnt[f[0]]), wp.max(cnt[f[1]], cnt[f[2]])))
     n = wp.normalize(wp.cross(x[f[1]] - x[f[0]], x[f[2]] - x[f[0]])) * s[k]
     wp.atomic_add(dx, i, n * (m * w[i]))
     for j in range(3):
@@ -93,18 +94,24 @@ def k_push(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dty
 
 
 class ClothContact:
-    def __init__(self, cl, tris, piece, skip=(), gap=0.003, reach=0.01):
-        """skip: pairs of piece numbers that other rules hold. gap, reach in m."""
+    def __init__(self, cl, tris, piece, skip=(), gap=0.003, reach=0.01, held=(), near=0.0015):
+        """skip: pairs of piece numbers left alone. held: pairs that other rules space, kept `near` apart here. gap, reach, near in m."""
         self.cl, self.gap, self.reach, self.n, self.searches = cl, float(gap), float(reach), 0, 0
         self.T, self.pid = np.asarray(tris, np.int32), np.asarray(piece, int)
         P = self.P = int(self.pid.max()) + 1
         S = np.eye(P, dtype=np.int32)
         for a, b in skip:
             S[a, b] = S[b, a] = 1
+        self.gaps = np.full((P, P), self.gap, np.float32)
+        for a, b in held:
+            self.gaps[a, b] = self.gaps[b, a] = near
         d = cl.dev
         self.tri, self.skip = wp.array(self.T, dtype=wp.vec3i, device=d), wp.array(S, dtype=int, device=d)
         self.pts = wp.clone(cl.x)
         self.mesh = wp.Mesh(self.pts, wp.array(self.T.ravel(), dtype=int, device=d))
+        e = np.vstack([self.T[:, [0, 1]], self.T[:, [1, 2]], self.T[:, [2, 0]]])
+        self.near = sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(cl.n, cl.n)).tocsr()
+        self.near = ((self.near + self.near.T) > 0).astype(float)
         self.room = 0
         self.keys, self.sgn = np.zeros(0, np.int64), np.zeros(0)  # sorted vertex * P + piece, and the side each was first seen on
         self.at = self.last = None
@@ -143,18 +150,35 @@ class ClothContact:
         by = np.lexsort((np.abs(h), key))
         keys, first = np.unique(key[by], return_index=True)
         now = np.where(h[by][first] >= 0, 1.0, -1.0)  # the side of the nearest triangle of that piece ...
+        new = np.ones(len(keys), bool)
         if len(self.keys):
             k = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
-            now = np.where(self.keys[k] == keys, self.sgn[k], now)  # ... unless it is already known
+            new = self.keys[k] != keys
+            now = np.where(new, now, self.sgn[k])  # ... unless it is already known
+        now = self.vote(keys, now, new)
         self.keys, self.sgn = keys, now
         s = now[np.searchsorted(keys, key)]
         if self.n:
             self.v, self.t = wp.array(v, dtype=int, device=d), wp.array(t, dtype=wp.vec3i, device=d)
             self.s = wp.array(s.astype(np.float32), dtype=float, device=d)
+            self.g = wp.array(self.gaps[self.pid[v], self.pid[t[:, 0]]], dtype=float, device=d)
+
+    def vote(self, keys, side, new):
+        """A vertex seen for the first time takes the side most of its mesh neighbours are on, so one that is already poking through (pieces
+        are laid out before contact starts) is brought back to the others instead of being held where it is."""
+        v, p = keys // self.P, keys % self.P
+        for _ in range(4):
+            S = sparse.csr_matrix((side, (v, p)), shape=(self.cl.n, self.P))
+            total = side + np.asarray((self.near @ S)[v, p]).ravel()
+            out = np.where(new & (total * side < 0), -side, side)
+            if (out == side).all():
+                break
+            side = out
+        return side
 
     def project(self):
         if self.n:
             c = self.cl
-            wp.launch(k_count, self.n, [c.x, self.v, self.t, self.s, self.gap, c.cnt], device=c.dev)
-            wp.launch(k_push, self.n, [c.x, c.w, self.v, self.t, self.s, self.gap, c.cnt, c.dx], device=c.dev)
+            wp.launch(k_count, self.n, [c.x, self.v, self.t, self.s, self.g, c.cnt], device=c.dev)
+            wp.launch(k_push, self.n, [c.x, c.w, self.v, self.t, self.s, self.g, c.cnt, c.dx], device=c.dev)
             wp.launch(k_move, c.n, [c.x, c.dx, c.cnt], device=c.dev)

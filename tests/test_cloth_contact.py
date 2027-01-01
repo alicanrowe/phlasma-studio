@@ -63,3 +63,15 @@ def test_skipped_pairs_are_left_alone():
     off = ClothContact(cl, cl.contact.T, cl.contact.pid, skip=[(0, 1)])
     off.begin()
     assert off.n == 0
+
+
+def test_a_vertex_already_through_is_brought_back():
+    cl, m = _fall(True, 1, 0.005)
+    x = cl.x.numpy().copy()
+    i = m + 40  # the middle of the small sheet
+    x[i, 2] = x[:m, 2].min() - 0.002
+    cl.x.assign(x), cl.xp.assign(x), cl.v.zero_()
+    cl.contact = ClothContact(cl, cl.contact.T, cl.contact.pid)
+    for _ in range(20):
+        cl.step(1 / 480, 8, self_r=1e-5)
+    assert (_height(cl.positions(), m) > 0).all()
