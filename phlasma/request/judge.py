@@ -12,19 +12,25 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
   bolt pattern, fixed   Each screw clamps a washer-sized ring of the contact face: outside diameter ISO 7089 (2 d where the table stops), inside the hole. The ring is held by springs in all three
                         directions whose total stiffness is the clamped members' of Shigley eq. 8-20 (30 degree frusta, as in lifecycle.bolted_joint), grip = twice the local thickness: the part and an
                         equal wall of the same material. The springs (and a load's traction) fall to nothing at the washer's rim as 1 - (r / R)^2, MY CHOICE: a clamp's pressure does fade outwards, and a
-                        step there would be a singularity of its own. Outside the rings the wall is assumed to give NO help (no contact), which makes the part look softer and more stressed than it is.
+                        step there would be a singularity of its own. 
+                        Outside the rings the wall pushes back where the part is pressed into it and lets go where the part lifts (no friction): WALL_CELLS patches of the contact face on springs of
+                        WALL_K, solved exactly. Against cad/solid_contact.py's mortar contact the push is 2 % low and the give 1 % high (tests). The wall is taken flat and as large as the face. It is
+                        as soft as softwood: a harder one gives less movement (7 % less on a 60 mm aluminium bracket) but up to 10 % more pull on screws set one above the other.
   bolt pattern, loaded  The force and its moment about the pattern's centre act on the same rings as one linear traction field with exactly that resultant.
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
   pad                   Load: linear traction over the stated outline with exactly the asked resultant at the pad's centre. Fixed: the outline is held almost rigidly (a glued or welded face).
   slot, window          Sideways force on the wall that faces it; force along the normal on a ring half a slot width wide around it. Fixed: that ring is held.
+  region                Clamped: the surface inside the box is held almost rigidly, all directions. Supported: that surface can only push along the normal, in REST_CELLS patches, and may lift or turn on
+                        its edge. A part that only rests is refused when a load would slide, tip or lift it. Load: linear traction over the surface with the asked resultant at the box's centre (or `at`).
   cavity                Without a floor (an opening as deep as the plate is thick): as a window. Otherwise force along the normal on the floor; sideways on the wall that faces it; pressure on floor and walls.
   `mate` and `free` interfaces carry nothing.
-Not modelled: contact, friction slip, preload stress, self weight (reported in detail when it exceeds 5 % of the load), buckling, fatigue, impact, creep.
+Not modelled: friction, contact other than the wall's, preload stress, self weight (reported in detail when it exceeds 5 % of the load), buckling, fatigue, impact, creep.
 
 STRESS NEAR AN IDEALISED SUPPORT. The FEA number there depends on the idealisation, not on the part. These zones are left out of the strength row and the raw maximum is reported beside it in `detail`:
   under a washer        radius of the washer, through the local thickness     -> covered by the rows "bolt bearing", "bolt tear-out", "head pull-through" and "screw strength"
   a fixed pad           within 10 % of sqrt(its area) of the face             -> covered by "strength at the fixed face": N/A + M c/I + 1.5 V/A on the face's own section, from the FEA reactions
+  a clamped region      as a fixed pad when it is a flat face; otherwise nothing is left out, and the rim's peak counts
   a fixed bore or boss  within 10 % of its diameter of the wall               -> covered by "bearing" (force / (d L))
   a sharp inside corner within CORNER of the local wall, 0.5 to 2 mm          -> NOT covered by a hand row. An elastic sharp corner has no finite stress; for a ductile metal under a steady load it
                         yields locally and sheds the peak. For brittle or repeatedly loaded parts it matters: give the corner a radius. `detail` counts these edges.
@@ -56,6 +62,9 @@ SKIP_BELOW = 0.8          # geometry margin under which the FEA is skipped. MY C
 MESH = {"coarse": ((1300, 0.7, None, 2.5, 220, 0.7),), "final": ((3000, 1.5, 0.35, 3.5, 600, 0.35), (7000, 2.3, 0.22, 5.0, 1500, 0.35))}
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
+WALL, WALL_CELLS, WALL_K = -1, 40, 10.0                     # the wall behind a bolted part, N/mm3: a softwood stud, about 0.5 GPa across the grain and 50 mm deep. MY CHOICE, on the soft side: masonry, steel and aluminium help more
+REST_CELLS = 40
+WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
 
@@ -102,7 +111,7 @@ def _val(v, P):
     return v
 
 
-_WORDS = ("id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along")
+_WORDS = ("id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint")
 
 
 def wanted(spec, cand, P):
@@ -110,11 +119,15 @@ def wanted(spec, cand, P):
     out = {}
     for s in spec["interfaces"]:
         c = {k: v if k in _WORDS else _val(v, P) for k, v in (cand.get("interfaces", {}).get(s["id"]) or {}).items()}
-        w = {**c, **{k: v for k, v in s.items() if v is not None}}
+        w = {**c, **{k: v if k in _WORDS else _val(v, P) for k, v in s.items() if v is not None}}
         at = [a if a is not None else b for a, b in zip(s.get("at") or [None] * 3, c.get("at") or [None] * 3)]
+        if s["kind"] == "region":                                # the contract lets every value be an expression over the spec's dims; a null side is open
+            lo, hi = ([(-1e6 if k == "min" else 1e6) if x is None else float(x) for x in _val(s.get(k) or [None] * 3, P)] for k in ("min", "max"))
+            w["lo"], w["hi"] = np.minimum(lo, hi), np.maximum(lo, hi)
+            at = [(a + b) / 2 if x is None else x for x, a, b in zip(at, w["lo"], w["hi"])]
         if any(a is None for a in at):
             raise ValueError(f"interface {s['id']}: no position ('at') from the request or the candidate")
-        w["at"], w["n"] = np.array(at, float), normal(w["normal"])
+        w["at"], w["n"] = np.array(_val(at, P), float), normal(w["normal"])
         out[s["id"]] = w
     return out
 
@@ -312,7 +325,40 @@ def _window(M, w, iid):
     return rows, r
 
 
-_KIND = {"bolt_pattern": _bolts, "bore": _bore, "boss": _boss, "pad": _pad, "slot": _slot, "window": _window, "cavity": _cavity}
+def _region_face(w):
+    """True when the region's box is flat along its normal: then only faces that look that way are meant"""
+    k = int(np.argmax(np.abs(w["n"])))
+    return w["hi"][k] - w["lo"][k] <= 2 * TOL
+
+
+def _inside(w, grow=0.0):
+    return lambda x: ((x >= w["lo"] - TOL - grow) & (x <= w["hi"] + TOL + grow)).all(1)
+
+
+def _region(M, w, iid):
+    """the surface inside a box: its area, cut out of the part's own faces"""
+    from build123d import Align, Box, Pos
+    lo, hi = np.maximum(w["lo"] - TOL, M.bbox[0] - 1), np.minimum(w["hi"] + TOL, M.bbox[1] + 1)
+    area, polys, flat = 0.0, [], True
+    if (hi > lo).all():
+        cutter = Pos(*lo) * Box(*(hi - lo), align=(Align.MIN,) * 3)
+        for f in M.faces:
+            b = f.bounding_box()
+            if (np.array([*b.min]) > hi).any() or (np.array([*b.max]) < lo).any():
+                continue
+            n = f.normal_at(f.center()) if f.geom_type.name == "PLANE" else None
+            n = None if n is None else np.array([*n])
+            if _region_face(w) and (n is None or n @ w["n"] < 0.7):
+                continue
+            g = f & cutter
+            a = sum(x.area for x in g.faces()) if g is not None else 0.0
+            if a > 1e-3:
+                area += a
+                flat &= n is not None and n @ w["n"] > 1 - 1e-6
+    return [row(f"{iid}: surface in the region", area, 1.0, ">=", "mm2", "stated", "area of the part's surface inside the region's box; 1 mm2 at least, MY CHOICE", "", "Is there material where it is held or loaded?")], {"area": area, "flat": bool(flat and area > 0)}
+
+
+_KIND = {"region": _region, "bolt_pattern": _bolts, "bore": _bore, "boss": _boss, "pad": _pad, "slot": _slot, "window": _window, "cavity": _cavity}
 
 
 # ---------------------------------------------------------------- sizes, stated dims, features, keep-outs
@@ -555,6 +601,8 @@ class _Parts:
         k = w["kind"]
         if k == "bolt_pattern":
             return _join([self.ring(w, h)[0] for h in got])
+        if k == "region":
+            return f.where(_inside(w), (lambda N: N @ n > 0.7) if _region_face(w) else (lambda N: N @ n > 0.3) if w.get("restraint") == "supported" else None)
         if k == "pad":
             sh = _pad_shape(w)
             sh = got["outline"] if sh is None else sh
@@ -597,7 +645,7 @@ class _Parts:
         F, Mo = np.array(L.get("force_n") or (0, 0, 0), float), np.array(L.get("moment_nmm") or (0, 0, 0), float)
         ax = n * (F @ n)
         side = F - ax
-        if k in ("bolt_pattern", "pad"):
+        if k in ("bolt_pattern", "pad", "region"):
             return f.wrench(self.whole(iid), F, Mo, about=w["at"])
         out = np.zeros(3 * f.nn)
         if np.linalg.norm(side) > 1e-9:
@@ -626,6 +674,10 @@ def _zones(M, W, found, fixed, loads, tw):
             for h in got:
                 R = washer_d(w, h["d"]) / 2 + 1e-6
                 Z.append(lambda p, h=h, R=R: (np.linalg.norm(np.cross(p - h["at"], h["axis"]), axis=1) <= R) & (p @ h["axis"] > h["lo"] - 0.1) & (p @ h["axis"] < h["hi"] + 0.1))
+        elif iid in fixed and w["kind"] == "region":
+            if _flat_clamp(w, got):
+                e = 0.1 * math.sqrt(got["area"])
+                Z.append(lambda p, w=w, e=e: (np.abs(p @ w["n"] - w["at"] @ w["n"]) <= e) & _inside(w, e)(p))
         elif iid in fixed and w["kind"] == "pad":
             e = 0.1 * math.sqrt(got["outline"].area if _pad_shape(w) is None else _pad_shape(w).area)
             Z.append(lambda p, w=w, e=e: np.abs(p @ w["n"] - w["at"] @ w["n"]) <= e)
@@ -667,7 +719,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
     f = F.Fem(F.mesh_part(src, h, target[1], target[5], near))
     t1 = time.time()
-    R = _Parts(f, M, W, found)
+    R, slack = _Parts(f, M, W, found), []
     for iid in fixed:
         w = W[iid]
         if w["kind"] == "bolt_pattern":
@@ -678,7 +730,21 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
             r = R.whole(iid)
             if not len(r.w):
                 raise ValueError(f"{iid}: nothing to hold on that face")
-            f.support(r, mat["E"] / (0.01 * math.sqrt(r.area)), (iid, 0))
+            k = mat["E"] / (0.01 * math.sqrt(r.area))
+            if w["kind"] == "region" and w.get("restraint") == "supported":
+                f.push(r, k, (iid, 0), REST_CELLS, w["n"])       # it can lift and it can turn on its support's edge: held both ways, a wide support would act as a clamp
+                slack.append(r)
+            else:
+                f.support(r, k, (iid, 0))
+    firm = len(slack) < len(fixed)
+    if slack and not firm:                                   # resting only: weak springs in every direction stop it from drifting, and what they carry is checked below
+        for r in slack:
+            f.support(r, WEAK * mat["E"] / (0.01 * math.sqrt(r.area)), ("drift", 0))
+    for iid in fixed:
+        w = W[iid]
+        if w["kind"] == "bolt_pattern":                      # the wall behind the part: pushes, never pulls. The washers' rings are left to the clamp
+            n, cs = w["n"], [(hl["at"], washer_d(w, hl["d"]) / 2) for hl in found[iid]]
+            f.wall(n, float(w["at"] @ n), lambda x: np.all([np.linalg.norm(np.cross(x - a, n), axis=1) >= R_ for a, R_ in cs], axis=0), WALL_K, (iid, WALL), WALL_CELLS)
     vecs = [sum(R.load(L) for L in ls) for ls in cases.values()]
     U = f.solve(mat["E"], mat["nu"], vecs)
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
@@ -693,7 +759,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
         q = inz(f.p[ei] + m[:, None] * (f.p[eo] - f.p[ei]))
         lo, hi = np.where(q, m, lo), np.where(q, hi, m)
     res = {}
-    for name, u, ap in zip(cases, U, f.applied):
+    for ci, (name, u, ap) in enumerate(zip(cases, U, f.applied)):
         vm, raw = f.von_mises(u)
         keep = np.where(out, 0.0, vm)
         i, d = int(keep.argmax()), np.linalg.norm(u, axis=1)
@@ -703,13 +769,21 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
             j = int(b.argmax())
             if b[j] > peak:
                 peak, where = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]])
-        rc = f.reactions(u)
+        rc = f.reactions(u, ci)
+        size = sum(np.linalg.norm(L.get("force_n") or 0) for L in cases[name]) or float(np.linalg.norm(ap))
+        for (iid, _), F_, _, _ in rc:
+            if iid == "drift" and np.linalg.norm(F_) > 0.01 * max(size, 1e-9):
+                raise ValueError(f"the part only rests on its supports and nothing stops it from sliding, tipping or lifting off: {np.linalg.norm(F_):.3g} N of the load has nowhere to go")
         res[name] = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
                      "deflection_mm": float(d.max()), "deflection_at": f.X[int(d.argmax())].tolist(), "reactions": rc, "applied_n": ap.tolist(),
                      "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
-    sec = {n: _section_props(r, W[n[0]], found[n[0]]) for r, _, n in f.springs if W[n[0]]["kind"] == "pad"}
+    sec = {n: _section_props(r, W[n[0]], found[n[0]]) for r, _, n in f.springs if n[0] in W and (W[n[0]]["kind"] == "pad" or _flat_clamp(W[n[0]], found[n[0]]))}
     return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "sharp_inside_edges": nsharp,
                  "nodes_left_out": int(out.sum())}, sec
+
+
+def _flat_clamp(w, got):
+    return w["kind"] == "region" and w.get("restraint") != "supported" and bool(got and got["flat"]) and _region_face(w)
 
 
 def _section_props(r, w, got):
@@ -717,6 +791,9 @@ def _section_props(r, w, got):
     c, n = r.centroid(), w["n"]
     u, v = basis(n)
     a, b = (r.x - c) @ u, (r.x - c) @ v
+    if w["kind"] == "region":                                # the outermost points of the held surface, a little inside its true edge: 48 points a triangle
+        x0, x1, y0, y1 = float((r.x @ u).min()), float((r.x @ u).max()), float((r.x @ v).min()), float((r.x @ v).max())
+        return {"n": n, "A": r.area, "Iu": float((r.w * b * b).sum()), "Iv": float((r.w * a * a).sum()), "cu": 1.04 * max(x1 - c @ u, c @ u - x0), "cv": 1.04 * max(y1 - c @ v, c @ v - y0)}
     sh = _pad_shape(w)
     x0, y0, x1, y1 = (got["face"] if sh is None else got["face"].intersection(sh)).bounds
     return {"n": n, "A": r.area, "Iu": float((r.w * b * b).sum()), "Iv": float((r.w * a * a).sum()), "cu": float(max(x1 - c @ u, c @ u - x0)), "cv": float(max(y1 - c @ v, c @ v - y0))}
@@ -728,7 +805,7 @@ def _joint_loads(W, found, fixed, cases, res):
     out = []
     for case, ls in cases.items():
         for (iid, i), F, Mo, _ in res[case]["reactions"]:
-            if W[iid]["kind"] in ("bolt_pattern", "bore"):
+            if iid in W and i != WALL and W[iid]["kind"] in ("bolt_pattern", "bore"):
                 out.append((iid, i, case, F, Mo))
         for L in ls:
             w = W[L["on"]]
@@ -811,7 +888,7 @@ def _names(W, fixed, cases, lim, level):
             out += [(f"{iid}: {x}", "x", None, ">=") for x in ("bolt bearing", "bolt tear-out", "head pull-through") + (("screw strength",) if W[iid].get("screw") else ())]
         elif k == "bore":
             out += [(f"{iid}: {x}", "x", None, ">=") for x in ("bore bearing", "bore tear-out")]
-        elif k == "pad" and iid in fixed:
+        elif (k == "pad" or k == "region" and _region_face(W[iid]) and W[iid].get("restraint") != "supported") and iid in fixed:
             out.append((f"{iid}: strength at the fixed face", "x", None, ">="))
     return out
 
@@ -888,7 +965,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         detail["material"]["layer_knockdown"] = mat["layer_knockdown"]
     _advice(M, W, found, mat, cases, fixed, rows, warn)
     base = (f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the grain" if mat["family"] == "wood" else "")
-            + "); steady load, no self weight, no wall contact beyond the washers" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
+            + "); steady load, no self weight; the wall behind a bolted face is flat, covers the whole face and only pushes, as soft as softwood" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
     worst = min((r["margin"] for r in gate), default=1.0)
     if cases:
         skip = None
@@ -921,7 +998,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         runs.append((res, info, sec))
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k != "reactions"} for c, r in res.items()},
-                     "reactions": {c: [{"at": n[0], "n": n[1] + 1, "force_n": np.round(F, 3).tolist(), "moment_nmm": np.round(Mo, 2).tolist()} for n, F, Mo, _ in r["reactions"]] for c, r in res.items()}}
+                     "reactions": {c: [{"at": n[0], "n": n[1] + 1 if n[1] != WALL else "wall", "force_n": np.round(F, 3).tolist(), "moment_nmm": np.round(Mo, 2).tolist()} for n, F, Mo, _ in r["reactions"]] for c, r in res.items()}}
     rows = []
     for c, r in res.items():
         s = r["von_mises_mpa"]
