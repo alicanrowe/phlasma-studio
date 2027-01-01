@@ -76,7 +76,7 @@ export function unitText(input) {
 
 export function choiceLabel(input, v) {
   const t = (input.choices || []).find((c) => c.value === v)?.label ?? String(v ?? 'not said');
-  return input.key === 'material' ? t : low(t); // a material's name keeps its capital
+  return input.key === 'material' && !/^(Leather|Cotton)/.test(t) ? t : low(t); // a trade name keeps its capital
 }
 
 /** the sentence as plain text, kept as the request of an edited run */
