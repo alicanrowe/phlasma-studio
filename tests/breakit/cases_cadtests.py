@@ -4,7 +4,7 @@ Good cases are parts PHLASMA must make: the job states the volume worked out by 
 no such part (an arc that turns the wrong way, an edge that is gone, a draft that closes the outline, a loft that twists) or finished parts that miss a stated dimension by far more than 1 %,
 but by less than part_check's default tolerances in mm.
 Corrected after the freeze: five good jobs (tiny-hole, oblique-hole, revolve-arc, chamfer-hole-rim, tiny-row) did not state their own hole, which part_check rightly refuses. They were refused before
-that point at the freeze (no such feature), so their frozen verdicts are the same either way."""
+that point at the freeze (no such feature, or the rounding), so their frozen verdicts are the same either way."""
 import math
 
 import build123d as bd
