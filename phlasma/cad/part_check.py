@@ -50,6 +50,19 @@ def _canon(d):
     return d if d[int(np.argmax(np.abs(d) > 0.7071 * np.abs(d).max()))] > 0 else -d
 
 
+class _Hole(dict):
+    """a hole row whose ends, through, depth_mm and opens are worked out when first read"""
+    def __init__(self, row, ends):
+        super().__init__(row)
+        self._ends = ends
+
+    def __missing__(self, k):
+        if k not in ("ends", "through", "depth_mm", "opens"):
+            raise KeyError(k)
+        self.update(self._ends())
+        return self[k]
+
+
 class Inside:
     """point-in-solid on the exact B-rep"""
     def __init__(self, shape):
@@ -169,6 +182,24 @@ def measure(shape):
         out += [b["face"] for b in blends if b["kind"] == "torus" and coax(b, g) and min(abs(float(b["c"] @ g["d"]) - e) for e in g["t"]) < b["r"] + 1e-2]
         return out
 
+    def ends_of(g):
+        """through or blind, depth and the way it opens: point tests on the solid, run only for the holes that are asked about"""
+        t0, t1 = g["t"]
+        e0, e1 = _end(inside, g["p"] + g["d"] * t0, -g["d"], g["r"]), _end(inside, g["p"] + g["d"] * t1, g["d"], g["r"])
+        depth = t1 - t0
+        for c in cones:                      # a countersink or chamfer at the mouth counts in the depth, as it is dimensioned; a drill point does not
+            if c["concave"] and coax(c, g):
+                (a0, r0), (a1, r1) = c["ends"]
+                if (abs(a0 - t1) < 1e-2 and abs(r0 - g["r"]) < 1e-2 and r1 > r0 and e1[0] == "open") or (abs(a1 - t0) < 1e-2 and abs(r1 - g["r"]) < 1e-2 and r0 > r1 and e0[0] == "open"):
+                    depth += a1 - a0
+        for b in blends:                     # a fillet round the flat floor of a blind bore: the floor is the depth
+            if b["kind"] == "torus" and b["concave"] and coax(b, g):
+                h = float(b["c"] @ g["d"])
+                if (abs(h - t0) < 1e-2 and e0[0] == "bottom") or (abs(h - t1) < 1e-2 and e1[0] == "bottom"):
+                    depth += b["r"]
+        return dict(ends=(e0[0], e1[0]), through=e0[0] == e1[0] == "open", depth_mm=depth,
+                   opens=g["d"] if (e1[0] == "open" and e0[0] != "open") else -g["d"] if (e0[0] == "open" and e1[0] != "open") else None)
+
     holes, bosses, partial = [], [], []
     for g in groups:
         full = len(g["bins"]) >= 71
@@ -182,20 +213,7 @@ def measure(shape):
         if not g["concave"]:
             bosses.append(row)
             continue
-        e0, e1 = _end(inside, g["p"] + g["d"] * t0, -g["d"], g["r"]), _end(inside, g["p"] + g["d"] * t1, g["d"], g["r"])
-        depth = t1 - t0
-        for c in cones:                      # a countersink or chamfer at the mouth counts in the depth, as it is dimensioned; a drill point does not
-            if c["concave"] and coax(c, g):
-                (a0, r0), (a1, r1) = c["ends"]
-                if (abs(a0 - t1) < 1e-2 and abs(r0 - g["r"]) < 1e-2 and r1 > r0 and e1[0] == "open") or (abs(a1 - t0) < 1e-2 and abs(r1 - g["r"]) < 1e-2 and r0 > r1 and e0[0] == "open"):
-                    depth += a1 - a0
-        for b in blends:                     # a fillet round the flat floor of a blind bore: the floor is the depth
-            if b["kind"] == "torus" and b["concave"] and coax(b, g):
-                h = float(b["c"] @ g["d"])
-                if (abs(h - t0) < 1e-2 and e0[0] == "bottom") or (abs(h - t1) < 1e-2 and e1[0] == "bottom"):
-                    depth += b["r"]
-        row.update(ends=(e0[0], e1[0]), through=e0[0] == e1[0] == "open", depth_mm=depth,
-                   opens=g["d"] if (e1[0] == "open" and e0[0] != "open") else -g["d"] if (e0[0] == "open" and e1[0] != "open") else None)
+        row = _Hole(row, lambda g=g: ends_of(g))
         holes.append(row)
 
     slots, used = [], set()
@@ -263,7 +281,7 @@ def _say(f):
     """one measured feature in words, for a report"""
     w = [f"dia {f['d_mm']:.3f}" if "d_mm" in f else f"slot {f['width_mm']:.3f} x {f['length_mm']:.3f}", "axis " + str([round(float(x), 4) + 0.0 for x in f["axis"]]),
          "at " + str([round(float(x), 3) + 0.0 for x in f["point"]])]
-    if "depth_mm" in f:
+    if isinstance(f, _Hole) or "depth_mm" in f:
         w.append("through" if f["through"] else f"depth {f['depth_mm']:.3f}")
     return " ".join(w)
 
@@ -295,7 +313,7 @@ def _bad_ends(q, f, tol):
     if "width_mm" in q and "depth_mm" in q and abs(f["depth_mm"] - q["depth_mm"]) > tol:
         out.append(f"depth {f['depth_mm']:.3f}")
     if "opens" in q:
-        o = f.get("opens")
+        o = f["opens"] if isinstance(f, _Hole) else None
         if o is None or o @ _dir(q["opens"], "opens") < math.cos(math.radians(ANG)):
             out.append("opens " + ("both ways or neither" if o is None else str([round(float(x), 3) + 0.0 for x in o])))
     return out
@@ -397,8 +415,16 @@ def _one(q, shape, m, found):
     raise AssertionError(t)
 
 
-def check(shape, requirements, log=None):
-    """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}"""
+def _same(f, g):
+    """one feature before and after an edit"""
+    w = "d_mm" if "d_mm" in f else "length_mm"
+    return abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(np.cross(f["axis"], g["axis"])) < 1e-4 and np.linalg.norm(f["point"] - g["point"]) < 1e-2 and abs(f["t"][0] - g["t"][0]) < 1e-2 if "t" in f \
+        else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
+
+
+def check(shape, requirements, known=None):
+    """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
+    known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
     if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
         raise BadJob("requirements must be a list of at least one stated requirement: with none, nothing would be checked")
     qs, ids = [], set()
@@ -429,7 +455,8 @@ def check(shape, requirements, log=None):
         found[q["id"]] = feats
         claimed |= {n for f in feats for n in f["faces"] + f.get("dress", [])}
         checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got}
-    extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k] if not set(f["faces"]) & claimed]
+    extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
+             if not set(f["faces"]) & claimed and not any(_same(f, g) for g in (known or {}).get(k, []))]
     if m["bodies"] > 1 and not any(q.get("type") == "bodies" for q in qs):
         extra.append(f"{m['bodies']} separate bodies")
     checks["unstated_features"] = {"pass": not extra, "found": extra[:40], "count": len(extra)}
@@ -438,8 +465,8 @@ def check(shape, requirements, log=None):
         lo, hi = m["bbox"]
         claimed |= {p["face"] for p in m["planes"] for a in range(3) if abs(abs(p["n"][a]) - 1) < 1e-6 and abs(p["c"][a] - (hi if p["n"][a] > 0 else lo)[a]) < 1e-3}
     loose = m["faces"] - len(claimed)
-    checks["coverage"] = {"pass": loose == 0 or "volume" in kinds, "faces": m["faces"], "faces_no_requirement_explains": loose,
-                          "why": None if loose == 0 else "bounded only by the stated volume" if "volume" in kinds else
+    checks["coverage"] = {"pass": loose == 0 or "volume" in kinds or known is not None, "faces": m["faces"], "faces_no_requirement_explains": loose,
+                          "why": None if loose == 0 else "an edit: compared with the input by unchanged_elsewhere" if known is not None else "bounded only by the stated volume" if "volume" in kinds else
                           "these faces could be anything: state the volume, or the planes, radii and slots they belong to"}
     lo, hi = m["bbox"]
     return {"checks": checks, "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
