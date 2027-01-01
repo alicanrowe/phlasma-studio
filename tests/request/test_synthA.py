@@ -176,6 +176,9 @@ def test_loads_bring_more_topologies_and_a_fully_stated_part_has_one(made):
     assert ids["motor_plate"] == ["plate_solid"] and ids["tube"] == ["round_straight"] and ids["laser_link"] == ["link_solid"]
     assert ids["adapter_loaded"] == ["plate_solid", "plate_hull", "plate_pocketed", "plate_frame"]
     assert ids["lever"] == ["link_solid", "link_waisted", "link_ibeam", "link_slotted"]
+    adapter = CASES["adapter_loaded"][1]
+    for change in (dict(size_mm=eq(z=8)), dict(loads=[])):          # a stated thickness, or nothing to carry: no pocket is milled in
+        assert "plate_pocketed" not in [c["id"] for c in plate.make(schema.validate({**adapter, **change}))]
     assert ids["spool"] == ["round_straight", "round_spool"] and "round_tapered" in ids["flanged_bush"]
 
 
