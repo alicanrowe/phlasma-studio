@@ -1,6 +1,6 @@
 """request/judge.py, measure.py, fem.py and matdb.py against closed forms and hand-made feature trees.
 
-Closed forms and the errors seen on 1 Jan 2027 (coarse mesh unless said): printed by `python tests/request/test_judge.py`, pinned below with the tolerances written there."""
+`python tests/request/test_judge.py` prints the errors against the closed forms at both levels; judge.py's docstring holds those seen on 1 Jan 2027."""
 import math
 import time
 
@@ -264,6 +264,23 @@ def test_sheet_rules():
     assert bad(J.judge_solid(good, {**s, "material": "6061_T6"}, cand([]), {})) == {"make (bend radius)"}
     sharp = (Pos(25, 15, 1) * Box(50, 30, t) + Pos(1, 15, 15) * Box(t, 30, 30)).solid()
     assert "make (bend radius)" in bad(J.judge_solid(sharp, s, cand([]), {}))
+
+
+def test_a_flat_perforated_sheet_is_one_thickness_and_a_step_is_not():
+    s = spec([], process="sheet", material="5052_H32")
+    flat = [box("b", [0, 0, 0], [70, 35, 3]), box("w", [15, 7, 0], [40, 21, 3], "cut")]
+    assert bad(J.judge(s, cand(flat))) == set()
+    assert "make (one thickness)" in bad(J.judge(s, cand(flat + [box("s", [0, 0, 3], [12, 35, 3])])))
+
+
+def test_an_opening_is_a_cavity_as_deep_as_the_plate():
+    cav = {"id": "w", "role": "mate", "kind": "cavity", "normal": "+z", "at": [0, 0, 3], "w_mm": 40.5, "l_mm": 20.5, "depth_mm": 3.0}
+    own = lambda r: {x for x in bad(r) if x.startswith("w:")}                                      # its corners are sharp, which the cnc rule rightly fails
+    part = lambda t, z: cand([box("b", [-35, -17.5, 3 - t], [70, 35, t]), box("w", [-20.25, -10.25, z], [40.5, 20.5, 3 - z], "cut")])
+    assert own(J.judge(spec([cav]), part(3, 0))) == set()                                          # right through 3 mm
+    assert own(J.judge(spec([cav]), part(6, 0))) == set()                                          # a 3 mm pocket in 6 mm
+    assert own(J.judge(spec([cav]), part(6, -3))) == {"w: cavity depth error"}                       # right through 6 mm is not 3 mm deep
+    assert own(J.judge(spec([{**cav, "w_mm": 41.0}]), part(3, 0))) == {"w: cavity width error"}
 
 
 def test_every_material_has_what_the_judge_needs():

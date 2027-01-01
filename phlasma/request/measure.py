@@ -304,18 +304,28 @@ class Measured:
         return {"w": w, "l": l, "through": not math.isfinite(d[0]), "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v)), "closed": g["closed"]}
 
     def cavity_at(self, n, centre):
-        """{"u", "v", "d" (round), "depth", "off_mm"} of the pocket whose open side is the face with normal n at `centre`, or None"""
+        """{"u", "v", "d" (round), "depth", "off_mm", "through"} of the pocket whose open side is the face with normal n at `centre`, or None. An opening without a floor is as deep as the
+        material around it is thick (schema.py counts it as a cavity)."""
         n, centre = np.asarray(n, float), np.asarray(centre, float)
         u, v = basis(n)
         d, N = self.rays([centre + n * 0.01 + a * u + b * v for a, b in ((0, 0), (0.7, 0.4), (-0.6, 0.5), (0.3, -0.8), (-0.5, -0.5))], [-n] * 5)
         hit = np.isfinite(d) & (N @ n > 0.99)
+        through = not np.isfinite(d).any()
+        if through:
+            g = self.gap_at(n, float(centre @ n) - 0.05, centre)
+            if g is None or g["void"] is None:
+                return None
+            rim = g["void"].buffer(0.2).exterior             # straight down through the metal, 0.2 mm outside the opening
+            d, _ = self.rays([q.x * u + q.y * v + n * (centre @ n - 0.01) for q in (rim.interpolate(i / 16, normalized=True) for i in range(16))], [-n] * 16)
+            hit = np.isfinite(d)
+            d = d + 0.02
         if not hit.any() or d[hit].min() < 0.05:
             return None
         depth = float(np.median(d[hit])) - 0.01
         g = self.gap_at(n, float(centre @ n) - depth / 2, centre)
         if g is None:
             return None
-        return {"u": g["u"], "v": g["v"], "d": g["round"], "depth": depth, "closed": g["closed"], "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v))}
+        return {"u": g["u"], "v": g["v"], "d": g["round"], "depth": depth, "through": through, "closed": g["closed"], "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v))}
 
     # ------------------------------------------------------------ walls
     def walls(self):
