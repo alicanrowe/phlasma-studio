@@ -414,9 +414,10 @@ def test_the_facts_reader_learns_nothing_of_the_other_reading():
 
 
 def test_a_load_onto_the_ground_behind_the_bolts_is_said():
-    s = lambda f, n="-z": {"interfaces": [{"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": n}], "loads": [{"on": "p", "force_n": f}]}
+    s = lambda f, n="-z", backed=True: {"interfaces": [{"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": n, "backed": backed}], "loads": [{"on": "p", "force_n": f}]}
     assert "stands clear on its bolts" in R._on_ground(s([0, 0, -490]))[0]
     assert R._on_ground(s([0, 0, 490])) == [] and R._on_ground(s([0, 0, -490], "-y")) == []      # a pull off the ceiling, a shelf on a wall
+    assert R._on_ground(s([0, 0, -490], backed=None)) == [] and R._on_ground(s([0, 0, -490], backed=False)) == []        # the judge counted on no ground there, and says so itself
 
 
 def test_the_process_said_is_the_one_judged():

@@ -1159,12 +1159,12 @@ def _warned(doc, res):
 
 
 def _on_ground(spec):
-    """the judge puts a flat wall behind the whole of a bolted face. A load that presses the part into that wall goes straight through to it, so strength and sag look far better than for a
+    """a face the request calls `backed` has a flat wall behind the whole of it. A load that presses the part into that wall goes straight through to it, so strength and sag look far better than for a
     part that stands clear on its bolts. Half the force along the normal: MY CHOICE"""
     out = []
     for i in spec.get("interfaces") or []:
         n = str(i.get("normal") or "")
-        if i.get("role") != "fixed" or i.get("kind") != "bolt_pattern" or not re.fullmatch(r"[+-][xyz]", n):
+        if i.get("backed") is not True or i.get("role") != "fixed" or i.get("kind") != "bolt_pattern" or not re.fullmatch(r"[+-][xyz]", n):
             continue
         k, sg = "xyz".index(n[1]), 1 if n[0] == "+" else -1
         for L in spec.get("loads") or []:
