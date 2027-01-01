@@ -16,6 +16,7 @@ def margins(mass, cg_y, cg_z, rg):
     out = {}
     for name in ("pitch", "zcar"):
         spec, loads = copy.deepcopy(DRV[name]), copy.deepcopy(man["loads"])
+        spec.pop("uncertainty", None)
         spec["lumped"][0].update(mass_kg=mass, world_point=[0.0, cg_y, cg_z], rg_mm=rg)
         for l in [loads[0]] + spec.get("loads", [])[:1]:          # the Z drive has its own copy of the weight
             l["world_point"] = [0.0, cg_y, cg_z]; l["force"][2] = -mass * 9.80665

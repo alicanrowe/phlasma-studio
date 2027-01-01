@@ -22,6 +22,8 @@ MATERIALS = {
 MOTORS = {
     "17HS19-2004S1": {"phase_resistance_ohm": 1.6, "resistance_tol": 0.10, "insulation_class_c": 130.0, "frame_mm": 42.0, "body_mm": 48.0,
                       "source": "omc-stepperonline.com 17HS19-2004S1 page: Phase Resistance 1.6 ohm, Insulation Class B 130 C; 42 x 48 mm frame as in the listing title"},
+    "17HS24-2104S": {"phase_resistance_ohm": 1.6, "resistance_tol": 0.10, "insulation_class_c": 130.0, "frame_mm": 42.0, "body_mm": 60.0,
+                     "source": "17HS24-2104S_Full_Datasheet.pdf (files.omc-stepperonline.com, 30 Sep 2026, read 1 Jan 2027): 1.60 ohm +-10 %, class B 130 C, body 60 mm max, 0.50 kg"},
     "23HS30-2804S": {"phase_resistance_ohm": 1.17, "resistance_tol": 0.10, "insulation_class_c": 130.0, "frame_mm": 57.0, "body_mm": 76.5,
                      "source": "omc-stepperonline.com 23HS30-2804S page: Phase Resistance 1.17 ohm +-10 %, Insulation Class B 130 C, body length 76.5 mm"},
     "17HS15-1684S-PG5": {"phase_resistance_ohm": 1.6, "resistance_tol": 0.10, "insulation_class_c": 130.0, "frame_mm": 42.0, "body_mm": 38.0,

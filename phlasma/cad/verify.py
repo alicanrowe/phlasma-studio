@@ -43,7 +43,7 @@ KEYS = {
     "clash": _T("n open fits function allow"),
     "mates": _T("n mobility sweep tolerance_mm tolerance_deg at step_at"),
     "statics": _T("n loads at load_sweep ratings margin dynamics"),
-    "drives": _T("name joint profile loads self_weight parts lumped at n nodes motor rotor_inertia_gcm2 transmission bearings margin maintenance"),
+    "drives": _T("name joint profile loads self_weight parts lumped at n nodes motor rotor_inertia_gcm2 transmission bearings margin maintenance uncertainty"),
     "tolerance": _T("name links limit min_gap max_gap at tol n points limits"),
     "electrical": _T("job"),
     "section": _T("name part axis at load_n arm_mm bend_about axial material required_n column_k"),
@@ -57,6 +57,7 @@ KEYS = {
     "run": _T("name module verb job set open method assumes"),
 }
 SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "function"): _T("name kind at part from to axis expect"), ("clash", "allow"): _T("a b max_mm3"),
+       ("drives", "uncertainty"): _T("mass mu efficiency extra_force motor_torque samples seed min_probability"),
        ("drives", "motor"): _T("name current_a"), ("drives", "profile"): _T("from to accel vmax"),
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),
@@ -583,10 +584,17 @@ def verify(job, out, log, **opts):
             r = _closed("drives", lambda s_: DR.check_drive(mech, s_, shared_loads), spec)
             r["seconds"] = round(time.time() - ts, 2)
             results.append(r)
+            pr = r.get("probability")
+            if pr:            # the nominal margin decides pass or fail; how often it holds over the stated ranges is written beside it, and a poor share is a warning in the record itself
+                odds = f" Over the stated input ranges {pr['p_required']:.0%} of {pr['samples']} samples keep {pr['required_margin']:g}x and {pr['p_no_stall']:.1%} never stall."
+            else:
+                odds = " NOMINAL ONLY: no input ranges were given (drives 'uncertainty'), so how likely this margin is was not worked out."
+            if r.get("warning"):
+                log("verify_warning", warning=r["warning"])
             _row(rows, f"{r['name']}: the motor ({r.get('motor', '?')}) delivers at least {r.get('required_margin', 1.5)} times the torque the move needs, at the commanded speed",
-                 f"Is the {r['name']} motor strong enough for its move at the speed it is told to run?", bool(r["pass"]), "work/drives.json (this run)",
+                 f"Is the {r['name']} motor strong enough for its move at the speed it is told to run?" + (f" WARNING: {r['warning']}" if r.get("warning") else ""), bool(r["pass"]), "work/drives.json (this run)",
                  "reflected inertia + load + friction over the commanded profile, against the vendor's own speed-torque chart (scaled linearly to the run current)",
-                 "run-current scaling of the chart, proxy masses and the friction inputs in the manifest" + _assumed("drives", spec),
+                 "run-current scaling of the chart, proxy masses and the friction inputs in the manifest" + _assumed("drives", spec) + "." + odds,
                  value=float(r.get("margin_exact", r["margin"])), limit=float(r.get("required_margin", 1.5)), op=">=", unit="x margin")
         _dump(os.path.join(work, "drives.json"), results)
         files.append("drives.json")
@@ -861,11 +869,15 @@ def verify(job, out, log, **opts):
     r1 = run_verb("assure", "report", Av.report, {"record": sealed, "base": work, "_dir": out}, os.path.join(out, "report"), echo=False)
     from .explain import explain_record
     md = explain_record(rec)
-    items = [m for r in (json.load(open(os.path.join(work, "drives.json"))) if os.path.exists(os.path.join(work, "drives.json")) else []) for m in r.get("maintenance", [])]
+    drove = json.load(open(os.path.join(work, "drives.json"))) if os.path.exists(os.path.join(work, "drives.json")) else []      # from the file, so a stage replayed from the cache keeps its warnings
+    items = [m for r in drove for m in r.get("maintenance", [])]
+    warned = [r["warning"] for r in drove if r.get("warning")]
     if items:      # a margin that holds only while something is kept up is a requirement on the owner, so it is written down
         md += "\n## Lubrication and maintenance this design depends on\n\n" + "\n".join(
             f"- **{m['item']}.** {m['why']}. Interval: {m.get('interval', 'not set')}." for m in items) + "\n"
         _dump(os.path.join(out, "maintenance.json"), items)
+    if warned:
+        md += "\n## Warnings: margins that pass on paper but may not hold\n\n" + "\n".join(f"- {w}." for w in warned) + "\n"
     open(os.path.join(out, "explain.md"), "w").write(md)
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2), "from_cache": CK.hits})
@@ -873,4 +885,4 @@ def verify(job, out, log, **opts):
     return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
-            "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary}}
+            "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary, "warnings": warned}}

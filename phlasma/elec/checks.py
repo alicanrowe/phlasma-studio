@@ -401,12 +401,23 @@ def klipper(d, ctx):
         want = mp[dr["socket"]]
         sec = dr.get("klipper")
         got = {k.replace("_pin", ""): v.lstrip("!^~") for s, k, v in cfg if s == sec and k in ("step_pin", "dir_pin", "enable_pin")}
-        got["uart"] = next((v for s, k, v in cfg if s == "tmc2209 " + sec and k == "uart_pin"), None)
+        lib = LIB["parts"][dr["type"]]
+        drv = f"{lib.get('klipper', 'tmc2209')} {sec}"                    # the section has to be for the driver that is plugged in
+        bus = {k: v for s, k, v in cfg if s == drv}
+        spi = lib.get("bus") == "spi"
+        got["uart"] = bus.get("cs_pin" if spi else "uart_pin")           # on a driver socket the chip select and the uart share one pin
+        for other in sorted({s for s, k, v in cfg if s.startswith("tmc") and s.split(" ", 1)[-1] == sec and s != drv}):
+            _f(r, "fail", sec, f"config has [{other}], but {dr['socket']} holds a {dr['type']}, which needs [{drv}]")
+        if spi:
+            if bus.get("spi_bus") != board.lib.get("spi_bus"):
+                _f(r, "fail", sec, f"config spi_bus is {bus.get('spi_bus')}, but the driver sockets are on {board.lib.get('spi_bus')}")
+            if float(bus.get("sense_resistor", "nan")) != lib["sense_resistor"]:
+                _f(r, "fail", sec, f"config sense_resistor is {bus.get('sense_resistor')}, the {dr['type']} has {lib['sense_resistor']} ohm: every current would be wrong by that ratio")
         used_motor |= set(want.values())
         for k, v in want.items():
             if got.get(k) != v:
                 _f(r, "fail", f"{sec}.{k}", f"config has {got.get(k)}, but {dr['socket']} {k} is {v} on the board")
-        run = next((float(v.split()[0]) for s, k, v in cfg if s == "tmc2209 " + sec and k == "run_current"), None)
+        run = next((float(v.split()[0]) for s, k, v in cfg if s == drv and k == "run_current"), None)
         if run is not None and abs(run - dr["run_current_a"]) > 1e-6:
             _f(r, "fail", sec, f"config run_current {run} A, design says {dr['run_current_a']} A")
     cfg_pins = {v.lstrip("^!~") for s, k, v in cfg if k.endswith("pin") and re.fullmatch(r"[\^!~]*P[A-K]\d+", v)}

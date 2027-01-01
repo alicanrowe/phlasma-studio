@@ -1,6 +1,6 @@
 """Stinger r14 motion model: the joints that decide whether the machine can reach its poses, as a Mech with limits.
 
-  ystage   prismatic y   table y = 120 + q, so q -310..2 (table y -190..122, the limits in printer.cfg; swing 120 = home)
+  ystage   prismatic y   table y = 120 + q, so q -309..2 (table y -189..122, the limits in printer.cfg; swing 120 = home)
   xstage   prismatic x   +-111 mm       (hone sx +-111)
   bed      prismatic -z  0..8 mm        the spring-floated stone bed; 4 springs, 16 mm installed length, solid at about 6 mm, so 8 mm is the
                                         most that leaves 2 mm of margin (sim/v2_report.json 4_bed_springs); hone uses 4 mm
@@ -60,7 +60,7 @@ def build(p=None):
           material="aluminium")
     # ---- table: Y plate, X plate, floating bed with three stones
     m.add("yplate", shape=_box(-200, 200, -80, 80, 74.35, 80.7), material="aluminium", process="plate_cut")
-    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, SY_SWING, 0), axis=(0, 1, 0), limits=(-190.0 - SY_SWING, 122.0 - SY_SWING), home=0.0)
+    m.joint("ystage", "prismatic", "base", "yplate", origin=T(0, SY_SWING, 0), axis=(0, 1, 0), limits=(-189.0 - SY_SWING, 122.0 - SY_SWING), home=0.0)
     m.add("xplate", shape=_box(-160, 160, -85, 85, 128.7, 135.05), material="aluminium", process="plate_cut")
     m.joint("xstage", "prismatic", "yplate", "xplate", origin=T(0, 0, 0), axis=(1, 0, 0), limits=(-111.0, 111.0), home=0.0)
     m.add("bed", shape=_box(-150, 150, -105, 105, Z_BED0, Z_BED0 + 6.35), material="aluminium", process="plate_cut")

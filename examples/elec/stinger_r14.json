@@ -41,7 +41,7 @@
   {
    "ref": "M_Z",
    "type": "stepper",
-   "model": "17HS19-2004S1"
+   "model": "17HS24-2104S"
   },
   {
    "ref": "M_P",
@@ -408,8 +408,8 @@
    "motor": "M_Z",
    "board": "U1",
    "socket": "M2",
-   "type": "tmc2209_v1_3",
-   "run_current_a": 1.7,
+   "type": "tmc5160t_pro_v1_0",
+   "run_current_a": 1.85,
    "klipper": "stepper_z",
    "cooled_by": "FAN1"
   },
@@ -417,8 +417,8 @@
    "motor": "M_P",
    "board": "U1",
    "socket": "M3",
-   "type": "tmc2209_v1_3",
-   "run_current_a": 1.5,
+   "type": "tmc5160t_pro_v1_0",
+   "run_current_a": 2.1,
    "klipper": "manual_stepper pitch",
    "cooled_by": "FAN1"
   },

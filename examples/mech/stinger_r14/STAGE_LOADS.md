@@ -14,6 +14,8 @@ Read from the joined r15 solids in the private CAD repo with `tools/cad_masses.p
 | Y inertia force | 13.42 kg x 400 mm/s2 (printer.cfg max_accel) = 5.4 N | |
 | Linear guide friction | MGN12 about 0.005 x weight = 0.7 N | catalog class value |
 | Y belt force worst case | about 15 + 5.4 + 0.7 = **21 N** | |
-| Y and Z motor current | 1.7 A: winding 123 C (limit 130 C, 35 C room); at 1.8 A it is 133 C | `stinger_r14.verify.json`, thermal rows |
+| Y motor current | 1.7 A: winding 123 C (limit 130 C, 35 C room); at 1.8 A it is 133 C | `stinger_r14.verify.json`, thermal rows |
+| Z motor current | 1.85 A on the 60 mm 17HS24-2104S: winding 124 C | same |
+| Pitch motor current | 2.1 A: winding 82 C | same |
 | X feed | every X move at F1800 = 30 mm/s = 900 rpm on the 2 mm screw (the 17HS19 chart ends at 1,200 rpm). Honing strokes are Y moves; their X part is at most about 17 mm/s | `stinger_run.py` `X_FEED`, `macros.cfg` |
 | Cycle time | X moves at 30 mm/s add about 84 s per chisel (back pass scrub is 20 moves of 100 mm = 67 s); stroke time is unchanged at 3.8 min for 86 strokes | `tools/cycle_time.py` |

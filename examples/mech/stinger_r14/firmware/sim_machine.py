@@ -10,7 +10,7 @@ POSES = json.load(open(Path(__file__).with_name("poses.json")))
 G_ = POSES["geometry"]
 SIM_CAL = {"as5600_zero": 37.0, "as5600_sign": 1, "directions_checked": True, "stone_wear_mm": [0.0, 0.0, 0.0],
            "pose_trim_deg": {"hone": 0.0, "micro": 0.0, "back": 0.0}, "chamber_trim_deg": [0.0] * 6, "projection_err_mm": [0.0] * 6}
-LIMITS = {"X": (-111.0, 111.0), "Y": (-190.0, 122.0), "Z": (312.0, 436.0)}
+LIMITS = {"X": (-111.0, 111.0), "Y": (-189.0, 122.0), "Z": (312.0, 436.0)}
 HALL_HALF = 6.0          # deg of drum either side of centre where the hall sensor sees its magnet (8 mm magnet at 39 mm radius, ASSUMED range)
 
 

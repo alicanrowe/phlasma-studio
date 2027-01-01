@@ -17,6 +17,8 @@ DOCUMENTED_RISES = {
     "17HS19-2004S1": [(300, 400)],
     "23HS30-2804S": [(450, 500), (500, 550)],
     "17HS15-1684S-PG5": [(18, 42)],
+    "17HS24-2104S": [(200, 300)],                       # read 1 Jan 2027, also from the JSON on the product page
+    "17HS24-2104S/half-step chart": [(75, 150)],        # read off the chart picture
 }
 
 

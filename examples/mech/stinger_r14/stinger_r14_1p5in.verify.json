@@ -179,7 +179,7 @@
     ],
     "motor": {
      "name": "23HS30-2804S",
-     "current_a": 1.5
+     "current_a": 2.1
     },
     "transmission": {
      "kind": "worm",
@@ -188,6 +188,23 @@
       "dynamic": 0.6,
       "static": 0.35
      }
+    },
+    "note": "2.1 A RMS on a TMC5160T Pro (was 1.5 on a TMC2209, 2.0 A limit). Winding 82 C. 2.1 A is 2.96 A peak, just under the 3 A of the Octopus motor plug.",
+    "uncertainty": {
+     "mass": [
+      0.9,
+      1.2
+     ],
+     "efficiency": [
+      0.45,
+      0.75
+     ],
+     "motor_torque": [
+      0.9,
+      1.1
+     ],
+     "seed": 14,
+     "why": "ranges are judgement, not data: the same as stinger_monte_carlo.py (mass -10/+20 %, friction up to a worn nut), plus +-10 % on the vendor's chart"
     }
    },
    {
@@ -197,7 +214,7 @@
      "from": -80.85,
      "to": -30.85,
      "accel": 100.0,
-     "vmax": 15.0
+     "vmax": 11.0
     },
     "at": {
      "pitch": 25.0
@@ -235,8 +252,8 @@
      }
     ],
     "motor": {
-     "name": "17HS19-2004S1",
-     "current_a": 1.7
+     "name": "17HS24-2104S",
+     "current_a": 1.85
     },
     "transmission": {
      "kind": "screw",
@@ -246,7 +263,7 @@
       0.1,
       0.16
      ],
-     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23: the Z carriage then falls to 1.57x, so the screws must be oiled.",
      "mu_dry": [
       0.15,
       0.23
@@ -289,7 +306,30 @@
       ]
      }
     ],
-    "note": "r15: 22.35 kg on the nut (16.03 pitching + 6.32 yoke, reducer, motor, carriage), no gas spring and no stone push-up credit. 1.7 A, not 1.8: at 1.8 A the winding reaches 133 C against 130 C."
+    "note": "r15: 22.35 kg on the nut (16.03 pitching + 6.32 yoke, reducer, motor, carriage), no gas spring and no stone push-up credit. 60 mm NEMA 17 at 1.85 A RMS on a TMC5160T Pro: winding 124 C against 130 C. 11 mm/s = printer.cfg max_z_velocity. On the maker's older half-step chart the margin is 1.94x.",
+    "uncertainty": {
+     "mass": [
+      0.9,
+      1.2
+     ],
+     "mu": [
+      0.1,
+      0.22
+     ],
+     "motor_torque": [
+      0.9,
+      1.1
+     ],
+     "seed": 14,
+     "why": "ranges are judgement, not data: the same as stinger_monte_carlo.py (mass -10/+20 %, friction up to a worn nut), plus +-10 % on the vendor's chart"
+    },
+    "maintenance": [
+     {
+      "item": "zcar: keep the screw and nut lubricated (machine oil)",
+      "why": "the margin assumes an oiled pair (mu 0.10 to 0.16); with a dry nut (mu up to 0.23) the nominal margin falls to 1.57x, still above 1.5x but with nothing left for heavier parts or a weak motor",
+      "interval": "not set: pick one from the screw and nut maker's data"
+     }
+    ]
    },
    {
     "name": "xstage_F1800",
@@ -328,12 +368,28 @@
      ],
      "rolling_mu": 0.005,
      "moving_mass_kg": 11.0,
-     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23 and the Z carriage then falls to 1.24x (below 1.5): the screws must be oiled.",
+     "mu_source": "steel screw, bronze nut, machine oil: 0.10 to 0.16 (friction_data.py; Shigley 8th ed. and Rothbart via amesweb). DRY steel on bronze is 0.15 to 0.23: the Z carriage then falls to 1.57x, so the screws must be oiled.",
      "mu_dry": [
       0.15,
       0.23
      ],
      "lubricant": "machine oil on the steel screw and bronze nut"
+    },
+    "uncertainty": {
+     "mass": [
+      0.9,
+      1.2
+     ],
+     "mu": [
+      0.1,
+      0.22
+     ],
+     "motor_torque": [
+      0.9,
+      1.1
+     ],
+     "seed": 14,
+     "why": "ranges are judgement, not data: the same as stinger_monte_carlo.py (mass -10/+20 %, friction up to a worn nut), plus +-10 % on the vendor's chart"
     }
    },
    {
@@ -376,7 +432,27 @@
       "rg_mm": 108.6
      }
     ],
-    "note": "1.7 A (winding heat, see zcar) and max_accel 400 mm/s2, 16T motor pulley. Stone friction is the input that matters: see reports/tolerance_sweep.md."
+    "note": "1.7 A (winding heat, see zcar) and max_accel 400 mm/s2, 16T motor pulley. Stone friction is the input that matters: see reports/tolerance_sweep.md.",
+    "uncertainty": {
+     "mass": [
+      0.9,
+      1.2
+     ],
+     "extra_force": [
+      0.5,
+      2.5
+     ],
+     "efficiency": [
+      0.88,
+      0.98
+     ],
+     "motor_torque": [
+      0.9,
+      1.1
+     ],
+     "seed": 14,
+     "why": "ranges are judgement, not data: the same as stinger_monte_carlo.py (mass -10/+20 %, friction up to a worn nut), plus +-10 % on the vendor's chart. Stone friction x2.5 means 37.5 N sideways at 30 N down (mu 1.25)"
+    }
    },
    {
     "name": "geneva_crank",
@@ -409,7 +485,19 @@
       "rg_mm": 50.8
      }
     ],
-    "nodes": null
+    "nodes": null,
+    "uncertainty": {
+     "mass": [
+      0.9,
+      1.2
+     ],
+     "motor_torque": [
+      0.9,
+      1.1
+     ],
+     "seed": 14,
+     "why": "ranges are judgement, not data: the same as stinger_monte_carlo.py (mass -10/+20 %, friction up to a worn nut), plus +-10 % on the vendor's chart"
+    }
    }
   ],
   "tolerance": {
@@ -475,17 +563,24 @@
     "limit_mm": 0.1
    },
    {
-    "name": "pitch motor 23HS30 winding at 1.5 A",
+    "name": "pitch motor 23HS30 winding at 2.1 A",
     "kind": "motor_winding",
     "motor": "23HS30-2804S",
-    "current_a": 1.5,
+    "current_a": 2.1,
     "ambient_c": 35
    },
    {
-    "name": "Y and Z motor 17HS19 winding at 1.7 A",
+    "name": "Y motor 17HS19 winding at 1.7 A",
     "kind": "motor_winding",
     "motor": "17HS19-2004S1",
     "current_a": 1.7,
+    "ambient_c": 35
+   },
+   {
+    "name": "Z motor 17HS24 winding at 1.85 A",
+    "kind": "motor_winding",
+    "motor": "17HS24-2104S",
+    "current_a": 1.85,
     "ambient_c": 35
    },
    {

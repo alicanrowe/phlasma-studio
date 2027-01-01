@@ -13,9 +13,15 @@ spec: {"name", "joint", "profile": {"from","to","accel","vmax"}, "loads": [...ma
          {"kind": "worm", "ratio": 40, "efficiency": {"dynamic": 0.6, "static": 0.35}}      two variants: every sample at each efficiency
          {"kind": "screw", "lead_mm": 2, "pitch_dia_mm": 7, "mu": [0.08, 0.15], "thread_angle_deg": 30, "rolling_mu": 0.01, "moving_parts": [...]}    force at the joint -> torque
          {"kind": "belt", "travel_per_rev_mm": 40, "extra_force_n": [..variants..], "rolling_mu": 0.01, "moving_parts": [...]}  force at the joint -> torque
-       "nodes": 9 (the effort model is solved at this many values of the joint and interpolated; None = every sample), "margin": required margin, default 1.5}
+       "nodes": 9 (the effort model is solved at this many values of the joint and interpolated; None = every sample), "margin": required margin, default 1.5,
+       "uncertainty": optional, the ranges behind the inputs that were not measured. The margin is then worked out for many samples and the result carries the share of them that
+         reaches 1.0x (no stall) and the required margin; a share under "min_probability" is a warning, whatever the nominal margin says. Every range is [low, high], uniform:
+         {"mass": x factor on lumped and moving masses and on every downward load (weight), "mu": nut friction, "efficiency": worm (the running one; the starting one follows in the
+          spec's own proportion) or belt, "extra_force": x factor on the largest extra_force_n, "motor_torque": x factor on the vendor's chart,
+          "samples": 2000, "seed": 1, "min_probability": 0.95}}
 """
 import math
+import random
 
 from ..core.jobs import BadJob
 from . import friction as F, mates as MT, vendor as V
@@ -67,6 +73,102 @@ def _eff(v, who):
     return e
 
 
+def _mass_kg(mech, tr):
+    return float(tr["moving_mass_kg"]) if "moving_mass_kg" in tr else sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))
+
+
+def _need(mech, spec, rows, j_rot, motor, who):
+    """({variant: torque needed at the motor, per sample}, motor rpm per unit of joint speed)"""
+    tr = spec["transmission"]
+    kind, need = tr["kind"], {}
+    if kind == "direct":
+        to_rpm = 1.0 / 6.0
+        # a geared motor's rotor turns faster than its output by an amount this kind does not know, so the rotor is only counted on a plain motor
+        ja = 0.0 if V.PULLOUT[motor]["output_is_gearbox"] else j_rot * math.radians(float(spec["profile"]["accel"]))
+        need["direct"] = [abs(r["tau"]) + (ja if r.get("phase") != "cruise" else 0.0) for r in rows]
+    elif kind == "worm":
+        to_rpm = tr["ratio"] / 6.0
+        ja = j_rot * math.radians(float(spec["profile"]["accel"])) * float(tr["ratio"])          # the rotor turns `ratio` times as fast as the joint
+        for k, e in tr["efficiency"].items():
+            need[f"efficiency_{k}_{e}"] = [abs(r["tau"]) / (tr["ratio"] * _eff(e, who)) + (ja if r.get("phase") != "cruise" else 0.0) for r in rows]
+    elif kind == "screw":
+        lead, d2 = float(tr["lead_mm"]), float(tr["pitch_dia_mm"])
+        to_rpm = 60.0 / lead
+        alpha = float(spec["profile"]["accel"]) * 2 * math.pi / lead
+        roll = float(tr.get("rolling_mu", 0.0)) * _mass_kg(mech, tr) * 9.80665
+        for mu in tr["mu"]:
+            need[f"nut_mu_{mu}"] = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, mu, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
+    elif kind == "belt":
+        pr = float(tr["travel_per_rev_mm"])
+        r_m = pr / (2 * math.pi) / 1000.0
+        to_rpm = 60.0 / pr
+        mass = _mass_kg(mech, tr)
+        roll = float(tr.get("rolling_mu", 0.0)) * mass * 9.80665
+        alpha = float(spec["profile"]["accel"]) / 1000.0 / r_m
+        for extra in tr.get("extra_force_n", [0.0]):
+            eta = _eff(tr.get("efficiency", 1.0), who)      # synchronous belt drive efficiency, worst end of the published 96 to 98 %
+            need[f"extra_{extra}N"] = [(abs(r["tau"]) + roll + abs(float(extra))) * r_m / eta + j_rot * alpha for r in rows]
+    else:
+        raise BadJob(f"drive '{who}': unknown transmission {kind!r}; use direct, worm, screw or belt")
+    return need, to_rpm
+
+
+UNCERTAIN = ("mass", "mu", "efficiency", "extra_force", "motor_torque")
+_USES = {"worm": {"mass", "efficiency", "motor_torque"}, "screw": {"mass", "mu", "motor_torque"}, "belt": {"mass", "efficiency", "extra_force", "motor_torque"}, "direct": {"mass", "motor_torque"}}
+
+
+def _heavier(spec, loads, k):
+    """the spec and loads with every lumped and moving mass and every downward load (weight) x k; a load that pushes up or sideways is not weight and stays"""
+    tr = spec["transmission"]
+    if any(x.get("self_weight") for x in loads):
+        raise BadJob(f"drive '{spec.get('name')}': a 'mass' range needs the weights given as downward forces, not self_weight")
+    sp = {**spec, "lumped": [{**x, "mass_kg": x["mass_kg"] * k} for x in spec.get("lumped") or []] or None,
+          "transmission": {**tr, **({"moving_mass_kg": tr["moving_mass_kg"] * k} if "moving_mass_kg" in tr else {})}}
+    return sp, [{**x, "force": [*x["force"][:2], x["force"][2] * k]} if x.get("force", [0, 0, 0])[2] < 0 else x for x in loads]
+
+
+def _probability(mech, spec, loads, effort, rows, avail, j_rot, motor, who, need_m):
+    """share of the samples that reach 1.0x and the required margin. The effort is linear in the masses, so it is solved at two masses and not once per sample."""
+    u, kind = spec["uncertainty"], spec["transmission"]["kind"]
+    for k, v in u.items():
+        if k in ("samples", "seed", "min_probability") or k.startswith("_") or k in ("why", "source", "note"):
+            continue
+        if k not in UNCERTAIN or k not in _USES[kind]:
+            raise BadJob(f"drive '{who}': uncertainty {k!r} does not apply to a {kind} drive; it takes {sorted(_USES[kind])}")
+        if not (isinstance(v, (list, tuple)) and len(v) == 2 and 0 < float(v[0]) <= float(v[1])):
+            raise BadJob(f"drive '{who}': uncertainty {k!r} must be [low, high] above zero, got {v!r}")
+    if kind in ("worm", "belt") and "efficiency" in u:
+        _eff(u["efficiency"][1], who)
+    ranges = {k: [float(x) for x in u[k]] for k in UNCERTAIN if k in u}
+    n, seed, want = int(u.get("samples", 2000)), int(u.get("seed", 1)), float(u.get("min_probability", 0.95))
+    if not ranges or n < 100 or not 0 < want <= 1:
+        raise BadJob(f"drive '{who}': uncertainty needs at least one range, 100 samples or more and min_probability between 0 and 1")
+    slope = [0.0] * len(rows)
+    if "mass" in ranges:
+        sp, ld = _heavier(spec, loads, 1.25)
+        slope = [(b["tau"] - a["tau"]) / 0.25 for a, b in zip(rows, effort(sp, ld))]
+    rng, tr, got = random.Random(seed), spec["transmission"], []
+    for _ in range(n):
+        x = {k: rng.uniform(*v) for k, v in ranges.items()}
+        k = x.get("mass", 1.0)
+        t = {**tr, **({"moving_mass_kg": tr["moving_mass_kg"] * k} if "moving_mass_kg" in tr else {})}
+        if "mu" in x:
+            t["mu"] = [x["mu"]]
+        if "efficiency" in x:
+            e = tr.get("efficiency")
+            t["efficiency"] = {q: x["efficiency"] * float(v) / max(float(w) for w in e.values()) for q, v in e.items()} if kind == "worm" else x["efficiency"]
+        if "extra_force" in x:
+            t["extra_force_n"] = [max(abs(float(f)) for f in tr.get("extra_force_n", [0.0])) * x["extra_force"]]
+        rr = [{**r, "tau": r["tau"] + (k - 1.0) * d} for r, d in zip(rows, slope)]
+        need = _need(mech, {**spec, "transmission": t}, rr, j_rot, motor, who)[0]
+        m = x.get("motor_torque", 1.0)
+        got.append(float(min(m * a / q if q > 1e-12 else math.inf for v in need.values() for q, a in zip(v, avail))))
+    got.sort()
+    share = lambda lim: sum(g >= lim for g in got) / n
+    return {"samples": n, "seed": seed, "ranges": ranges, "p_no_stall": share(1.0), "p_required": share(need_m), "required_margin": need_m, "min": got[0], "p5": got[int(0.05 * n)], "median": got[n // 2],
+            "min_probability": want, "ok": share(need_m) >= want}
+
+
 def check_drive(mech, spec, shared_loads=None, n=6):
     j = spec["joint"]
     who = spec.get("name", j)
@@ -85,7 +187,9 @@ def check_drive(mech, spec, shared_loads=None, n=6):
     fr = {}
     if spec.get("bearings"):
         fr = F.friction_from_model({"bearings": spec["bearings"]})
-    res = MT.drive_effort(mech, j, spec["profile"], loads, fr, spec.get("at"), n=int(spec.get("n", n)), parts=spec.get("parts"), lumped=spec.get("lumped"), nodes=spec.get("nodes", 9))
+    def solve(sp, ld):
+        return MT.drive_effort(mech, j, sp["profile"], ld, fr, sp.get("at"), n=int(sp.get("n", n)), parts=sp.get("parts"), lumped=sp.get("lumped"), nodes=sp.get("nodes", 9))
+    res = solve(spec, loads)
     rows = [r for r in res["rows"] if "tau" in r]
     lost = len(res["rows"]) - len(rows)
     if lost:              # a pose nobody could solve has no torque; the rest of the move does not speak for it
@@ -98,41 +202,12 @@ def check_drive(mech, spec, shared_loads=None, n=6):
     if not 0 < cur <= V.PULLOUT[motor]["rated_a"]:
         raise BadJob(f"drive '{who}': run current {cur:g} A is outside 0 to {V.PULLOUT[motor]['rated_a']} A, the current of the vendor's chart for {motor}: it gives no more torque and overheats the winding")
     j_rot = float(spec.get("rotor_inertia_gcm2", V.PULLOUT[motor].get("rotor_inertia_gcm2", 0.0))) * 1e-7
-    need = {}
-    if kind == "direct":
-        to_rpm = 1.0 / 6.0
-        # a geared motor's rotor turns faster than its output by an amount this kind does not know, so the rotor is only counted on a plain motor
-        ja = 0.0 if V.PULLOUT[motor]["output_is_gearbox"] else j_rot * math.radians(float(spec["profile"]["accel"]))
-        need["direct"] = [abs(r["tau"]) + (ja if r.get("phase") != "cruise" else 0.0) for r in rows]
-    elif kind == "worm":
-        to_rpm = tr["ratio"] / 6.0
-        ja = j_rot * math.radians(float(spec["profile"]["accel"])) * float(tr["ratio"])          # the rotor turns `ratio` times as fast as the joint
-        for k, e in tr["efficiency"].items():
-            need[f"efficiency_{k}_{e}"] = [abs(r["tau"]) / (tr["ratio"] * _eff(e, who)) + (ja if r.get("phase") != "cruise" else 0.0) for r in rows]
-    elif kind == "screw":
-        lead, d2 = float(tr["lead_mm"]), float(tr["pitch_dia_mm"])
-        to_rpm = 60.0 / lead
-        alpha = float(spec["profile"]["accel"]) * 2 * math.pi / lead
-        roll = float(tr.get("rolling_mu", 0.0)) * (float(tr["moving_mass_kg"]) if "moving_mass_kg" in tr else sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))) * 9.80665
-        for mu in tr["mu"]:
-            need[f"nut_mu_{mu}"] = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, mu, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
-    elif kind == "belt":
-        pr = float(tr["travel_per_rev_mm"])
-        r_m = pr / (2 * math.pi) / 1000.0
-        to_rpm = 60.0 / pr
-        mass = float(tr["moving_mass_kg"]) if "moving_mass_kg" in tr else sum(MT.part_mass_kg(mech, p) for p in tr.get("moving_parts", []))
-        roll = float(tr.get("rolling_mu", 0.0)) * mass * 9.80665
-        alpha = float(spec["profile"]["accel"]) / 1000.0 / r_m
-        for extra in tr.get("extra_force_n", [0.0]):
-            eta = _eff(tr.get("efficiency", 1.0), who)      # synchronous belt drive efficiency, worst end of the published 96 to 98 %
-            need[f"extra_{extra}N"] = [(abs(r["tau"]) + roll + abs(float(extra))) * r_m / eta + j_rot * alpha for r in rows]
-    else:
-        raise BadJob(f"drive '{who}': unknown transmission {kind!r}; use direct, worm, screw or belt")
+    need, to_rpm = _need(mech, spec, rows, j_rot, motor, who)
     avail, top = _available(rows, spec["profile"], to_rpm, _speeds(rows, to_rpm), motor, cur)
     maint = []
     if kind == "screw" and tr.get("mu_dry"):          # the margin above is for the lubricated pair; what if the nut runs dry?
         dry = float(max(tr["mu_dry"]))
-        dry_need = [F.power_screw_torque(abs(r["tau"]) + roll, lead, d2, dry, tr.get("thread_angle_deg", 30.0)) + j_rot * alpha for r in rows]
+        dry_need = _need(mech, {**spec, "transmission": {**tr, "mu": [dry]}}, rows, j_rot, motor, who)[0][f"nut_mu_{dry}"]
         chart_end0 = V.PULLOUT[motor]["points_rpm_ncm"][-1][0]
         dm = round(min((a / r if r > 1e-12 else float("inf")) for r, a in zip(dry_need, avail)), 2) if top <= chart_end0 else 0.0
         if dm < float(spec.get("margin", 1.5)):
@@ -160,5 +235,10 @@ def check_drive(mech, spec, shared_loads=None, n=6):
            "margins": margins, "margin": worst, "margin_exact": low, "required_margin": need_m, "pass": bool(inside and low >= need_m), "maintenance": maint}
     if not inside:
         out["note"] = (f"commanded motor speed {top:.0f} rpm is past the end of the vendor's chart ({chart_end} rpm): the vendor has not published torque there, "
-                       f"so this does not verify")
+                              f"so this does not verify")
+    if spec.get("uncertainty"):
+        p = out["probability"] = _probability(mech, spec, loads, lambda sp, ld: [r for r in solve(sp, ld)["rows"] if "tau" in r], rows, avail if inside else [0.0] * len(rows), j_rot, motor, who, need_m)
+        if out["pass"] and not p["ok"]:
+            out["warning"] = (f"{who}: the nominal margin {low:.2f}x passes, but only {p['p_required']:.0%} of {p['samples']} samples over the stated input ranges keep {need_m:g}x "
+                              f"(wanted {p['min_probability']:.0%}); {p['p_no_stall']:.1%} never stall, worst {p['min']:.2f}x")
     return out

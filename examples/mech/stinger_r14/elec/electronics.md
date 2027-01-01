@@ -1,6 +1,6 @@
 # stinger_r14: electronics report
 
-Supply PSU: typical 4.26 A (55%), sum of peaks 8.01 A (103%) of 7.8 A.
+Supply PSU: typical 4.54 A (58%), sum of peaks 8.73 A (112%) of 7.8 A.
 
 ## pins: PASS
 _every net pin exists, no pin on two nets, every power input is wired (Stinger pin map had never met a board)_
@@ -41,22 +41,22 @@ _e-stop must cut every actuator supply by hardware, not by firmware (Klipper M11
 
 ## connectors: PASS
 _connector pin carrying more than its contact is rated for_
-- **info** U1.MOTOR_PWR+: 3.67 A steady, 6.53 A peak on a screw_5.08 contact rated 10.0 A
-- **info** U1.LOGIC_PWR+: 3.67 A steady, 6.53 A peak on a screw_5.08 contact rated 10.0 A
+- **info** U1.MOTOR_PWR+: 3.96 A steady, 7.26 A peak on a screw_5.08 contact rated 10.0 A
+- **info** U1.LOGIC_PWR+: 3.96 A steady, 7.26 A peak on a screw_5.08 contact rated 10.0 A
 - **info** U1.HE0-: 0.49 A steady, 0.70 A peak on a screw_5.08 contact rated 10.0 A
 - **info** U1.HE1-: 0.49 A steady, 0.70 A peak on a screw_5.08 contact rated 10.0 A
 - **info** U1.HE2-: 0.49 A steady, 0.70 A peak on a screw_5.08 contact rated 10.0 A
 - **info** U1.FAN0-: 0.49 A steady, 0.70 A peak on a dupont_2.54 contact rated 1.0 A
 - **info** M_X on M0: 1.2 A RMS (1.69 A peak) on a jst_xh contact rated 3.0 A
 - **info** M_Y on M1: 1.7 A RMS (2.40 A peak) on a jst_xh contact rated 3.0 A
-- **info** M_Z on M2: 1.7 A RMS (2.40 A peak) on a jst_xh contact rated 3.0 A
-- **info** M_P on M3: 1.5 A RMS (2.11 A peak) on a jst_xh contact rated 3.0 A
+- **info** M_Z on M2: 1.85 A RMS (2.61 A peak) on a jst_xh contact rated 3.0 A
+- **info** M_P on M3: 2.1 A RMS (2.96 A peak) on a jst_xh contact rated 3.0 A
 - **info** M_G on M4: 1.2 A RMS (1.69 A peak) on a jst_xh contact rated 3.0 A
 
 ## power: PASS
 _supply sized for typical load with margin; regulators and the board's 5 V rail within their ratings_
 - **warn** ENC.VIN: is fed from another part's output whose input share is not modelled: its current is missing from the budget
-- **warn** PSU: typical 4.26 A (55%), sum of peaks 8.01 A (103%) of 7.8 A; rule: typical at most 80%. 102.1 W, 0.95 A from 115 VAC
+- **warn** PSU: typical 4.54 A (58%), sum of peaks 8.73 A (112%) of 7.8 A; rule: typical at most 80%. 109.1 W, 1.01 A from 115 VAC
 - **info** BK_PI: 3.00 A peak of 5 A at 5.0 V
 - **info** BK_CAM: 2.49 A peak of 5 A at 5.0 V
 - **info** U1.5V: 0.01 A peak of 4.0 A usable
@@ -70,7 +70,7 @@ _wire gauge against current (ampacity) and voltage drop over the real harness le
 _fuse above the wire's ampacity protects nothing; below the load's peak it blows in normal use_
 - **info** F_PI: 2 A for 0.72 A peak
 - **info** F_CAM: 2 A for 0.60 A peak
-- **info** INL: mains fuse 3.15 A slow-blow for 0.95 A typical at 115 VAC (PSU full load 2.1 A)
+- **info** INL: mains fuse 3.15 A slow-blow for 1.01 A typical at 115 VAC (PSU full load 2.1 A)
 - **warn** U1 F1 motor power: installed fuse rating unknown: MCCQ-122-4P holder (sheet 4); read the installed fuse label
 - **warn** U1 F3 logic/HE power: installed fuse rating unknown: carries pumps, 12 V/5 V bucks and the board; read the installed fuse label
 

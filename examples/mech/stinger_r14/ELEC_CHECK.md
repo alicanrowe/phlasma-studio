@@ -5,12 +5,15 @@ What the 1 Jan audit found in the wiring, and what changed:
 1. **The netlist did not match the firmware.** Hall on DIAG3 (config: DIAG4), floats one socket off, e-stop sense not wired, HX711 DT and SCK swapped, end stops drawn normally open. All corrected, and `tests/test_stinger_firmware.py` compares netlist, config and `WIRING.md` pin by pin.
 2. **End stops and floats are normally closed**, so a broken wire stops the machine instead of hiding a fault.
 3. **The two bucks had no fuse** on the 24 V branch ahead of the contactor: 2 A each, at the supply end (22 AWG over 2.15 m to the camera node).
-4. Parts named as bought: HLG-185H-24A (was HLG-150H-24A, see Power below), Pi 4, and one Pololu D24V50F5 (5 V, 5 A) each for the Pi and the camera node.
+4. Parts named as bought: HLG-185H-24A (7.8 A, see Power below), Pi 4, and one Pololu D24V50F5 (5 V, 5 A) each for the Pi and the camera node.
+
+5. **Z and pitch use TMC5160T Pro drivers** (SPI). The config check now wants the `[tmc5160]` section, the `cs_pin` of that socket, `spi_bus: spi1` and the module's 0.075 ohm sense resistor; a wrong one fails. Jumpers: `WIRING.md`.
 
 Earlier findings that still hold: the ring data line needs a 74AHCT125 (3.3 V is below 0.7 x 5 V); the fan hangs on FAN0 so the on-board diode sees it; the HX711 takes 5 V from the Octopus.
 
 Warnings:
-- Power: typical 4.26 A of 7.8 A (55 %), all five axes starting together 6.31 A (81 %). The sum of every peak at once is 8.01 A (103 %). See `POWER_BUDGET.md` for why the supply grew instead of relying on the run plan.
+- Power: typical 4.54 A of 7.8 A (58 %), all five axes starting together 7.03 A (90 %). The sum of every peak at once is 8.73 A (112 %). See `POWER_BUDGET.md`.
+- Motor plugs: pitch at 2.1 A RMS is 2.96 A peak on a JST XH contact rated 3 A. Do not raise it.
 - Camera node regulator: 2.49 A peak of 5 A (50 %).
 - Fuse ratings on the Octopus are unknown until the fitted fuses are read.
 - The AS5600 pull-up value is assumed.

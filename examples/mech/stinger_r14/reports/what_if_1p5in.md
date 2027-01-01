@@ -10,12 +10,18 @@ Simulation only; nothing built.
 
 ## Requirements that moved
 
-- pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 1.67 x margin -> failed 1.20 x margin (limit 1.5)
+- pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 2.34 x margin -> verified_imported 1.68 x margin (limit 1.5)
 - ystage_stroke: the motor (17HS19-2004S1) delivers at least 1.5 times the torque the move needs, at the commanded speed: verified_imported 2.83 x margin -> verified_imported 2.09 x margin (limit 1.5)
 
 ## Newly failing
 
-- pitch: the motor (23HS30-2804S) delivers at least 1.5 times the torque the move needs, at the commanded speed
+- nothing
+
+## Passes on paper but may not hold (the changed design)
+
+- pitch: the nominal margin 1.68x passes, but only 70% of 2000 samples over the stated input ranges keep 1.5x (wanted 95%); 100.0% never stall, worst 1.13x
+- zcar: the nominal margin 2.02x passes, but only 94% of 2000 samples over the stated input ranges keep 1.5x (wanted 95%); 100.0% never stall, worst 1.28x
+- ystage_stroke: the nominal margin 2.09x passes, but only 46% of 2000 samples over the stated input ranges keep 1.5x (wanted 95%); 88.0% never stall, worst 0.81x
 
 ## Regenerated parts
 

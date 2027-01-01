@@ -37,14 +37,14 @@ Reading it: the camera is the real problem (the rinse and air jets sit next to t
 
 Fixes:
 - **Controller box (remade, in the CAD):** lid has no slots, a 15 mm skirt as a drip edge, e-stop hole; vents moved to the rear wall (the side facing away from the spray) under a hood with side cheeks, slots open downward; cut-outs for the rocker, USB-C, Ethernet and two M16 glands. New STLs `print/controller_box.stl`, `controller_lid.stl`, `controller_vent_hood.stl`. Clash check (hone pose): 0 clashes. Print in ASA, 4 walls, seal the lid with 2 x 3 mm EPDM cord or tape, use IP68 glands. Not tested with water.
-- **24 V supply:** IP65 Mean Well, HLG-185H-24A since r15 (same case as the HLG-150H-24A in the CAD).
+- **24 V supply:** IP65 Mean Well, HLG-185H-24A since r15.
 - **Camera:** needs a cover that closes during mist, rinse and air. Design: micro servo on the camera node (GPIO 12 PWM), a printed flap hinged above the lens, 34 mm wide so it fits between the two nozzle blocks, opening forward and up for inspection only. **Not modelled or clash-checked; not in the firmware yet.** An air-purge snoot is the alternative.
 - **X stepper and pumps:** IP20 parts with about 1 to 2 % exposure from stray mist. Add a printed drip hood over each; not modelled (a hood over the X motor must be checked against the stone table at full shift).
 - **Real test:** run the machine with a sheet of water-sensitive paper (or dry paper towels) at each electronic part for one full chisel set before trusting any of this.
 
 ## Update 11 Dec (later): the fixes are in the CAD
 
-What changed: Pi HQ camera + 16 mm lens in a printed housing (`camera|housing`), 24-LED ring (OD 66, ID 52), 2 mm acrylic window in a printed bezel, SG90 servo splash cover (closed for every wet move, swung aside only while a picture is taken: `/cover?state=open|closed` on `camera_node.py`, `cover()` in `stinger_run.py`), Pi Zero 2 W node box on the bridge mount plate, rinse and air jets moved 50 mm outboard and toed in at the edge 155 mm away, pump drip hood (wall + roof), X-motor splash guard, Mean Well HLG-150H-24A (IP65) placed at x -215, y -440. Printed parts: `print/camera_*.stl`, `pump_drip_hood.stl`, `x_motor_splash_guard.stl`.
+What changed: Pi HQ camera + 16 mm lens in a printed housing (`camera|housing`), 24-LED ring (OD 66, ID 52), 2 mm acrylic window in a printed bezel, SG90 servo splash cover (closed for every wet move, swung aside only while a picture is taken: `/cover?state=open|closed` on `camera_node.py`, `cover()` in `stinger_run.py`), Pi Zero 2 W node box on the bridge mount plate, rinse and air jets moved 50 mm outboard and toed in at the edge 155 mm away, pump drip hood (wall + roof), X-motor splash guard, Mean Well HLG-185H-24A (IP65) placed at x -215, y -440. Printed parts: `print/camera_*.stl`, `pump_drip_hood.stl`, `x_motor_splash_guard.stl`.
 
 Checks: full 38-pose `check_clip` sweep 0 clashes (cover open in the inspect pose, closed elsewhere); `audit_conn` passes (screw nuts engaged 16 of 16 mm at all three X positions).
 

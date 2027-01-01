@@ -5,8 +5,8 @@
   "cg_y": -165.328,
   "cg_z": 341.132,
   "rg_mm": 80.0,
-  "pitch": 1.58,
-  "zcar": 1.59
+  "pitch": 2.21,
+  "zcar": 2.08
  },
  {
   "name": "r14 as published, rg 108 from centroids",
@@ -14,8 +14,8 @@
   "cg_y": -165.328,
   "cg_z": 341.132,
   "rg_mm": 108.0,
-  "pitch": 1.57,
-  "zcar": 1.59
+  "pitch": 2.2,
+  "zcar": 2.08
  },
  {
   "name": "r14b steel core, lightened plates (CAD)",
@@ -23,8 +23,8 @@
   "cg_y": -153.03,
   "cg_z": 334.74,
   "rg_mm": 108.6,
-  "pitch": 2.09,
-  "zcar": 1.54
+  "pitch": 2.92,
+  "zcar": 2.02
  },
  {
   "name": "r14b, 27 Dec plates with whole side rails (CAD)",
@@ -32,8 +32,8 @@
   "cg_y": -154.36,
   "cg_z": 335.35,
   "rg_mm": 108.9,
-  "pitch": 2.01,
-  "zcar": 1.53
+  "pitch": 2.81,
+  "zcar": 2.0
  },
  {
   "name": "r15, six chisels, printed PETG cap (the design)",
@@ -41,8 +41,8 @@
   "cg_y": -161.9,
   "cg_z": 339.21,
   "rg_mm": 104.1,
-  "pitch": 1.67,
-  "zcar": 1.53
+  "pitch": 2.34,
+  "zcar": 2.02
  },
  {
   "name": "r15, no chisels in the drum",
@@ -50,8 +50,8 @@
   "cg_y": -167.19,
   "cg_z": 342.44,
   "rg_mm": 104.4,
-  "pitch": 1.53,
-  "zcar": 1.61
+  "pitch": 2.14,
+  "zcar": 2.12
  },
  {
   "name": "r15, stainless cap (not chosen)",
@@ -59,7 +59,7 @@
   "cg_y": -149.65,
   "cg_z": 332.94,
   "rg_mm": 108.1,
-  "pitch": 2.32,
-  "zcar": 1.44
+  "pitch": 3.25,
+  "zcar": 1.89
  }
 ]

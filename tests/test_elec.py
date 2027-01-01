@@ -150,6 +150,20 @@ def test_klipper_pin_not_wired_and_wrong_socket():
     assert fails(run(job, klipper_text=cfg + "[output_pin p]\npin: PA3\n"), "klipper")
 
 
+def test_klipper_spi_driver_needs_its_own_section_bus_and_sense_resistor():
+    """a TMC5160 run from a [tmc2209] section does not start; with the wrong sense resistor every current is wrong and nothing says so"""
+    cfg = ("[stepper_x]\nstep_pin: PF13\ndir_pin: PF12\nenable_pin: !PF14\nendstop_pin: ^PG6\n"
+           "[tmc5160 stepper_x]\ncs_pin: PC4\nspi_bus: spi1\nsense_resistor: 0.075\nrun_current: 1.2\n")
+    job = copy.deepcopy(DEMO)
+    job["drivers"][0].update(klipper="stepper_x", type="tmc5160t_pro_v1_0")
+    assert not fails(run(job, klipper_text=cfg), "klipper")
+    for a, b in (("sense_resistor: 0.075", "sense_resistor: 0.110"), ("sense_resistor: 0.075\n", ""), ("spi1", "spi3"), ("cs_pin: PC4", "cs_pin: PD11"),
+                 ("[tmc5160 stepper_x]\ncs_pin: PC4", "[tmc2209 stepper_x]\nuart_pin: PC4"), ("run_current: 1.2", "run_current: 2.2")):
+        assert a in cfg and fails(run(job, klipper_text=cfg.replace(a, b)), "klipper"), (a, b)
+    job["drivers"][0]["type"] = "tmc2209_v1_3"                     # and the other way round
+    assert fails(run(job, klipper_text=cfg), "klipper")
+
+
 def test_verbs_write_outputs(tmp_path):
     from phlasma.elec import VERBS
     out = VERBS["build"](copy.deepcopy(DEMO), str(tmp_path), lambda *a, **k: None)

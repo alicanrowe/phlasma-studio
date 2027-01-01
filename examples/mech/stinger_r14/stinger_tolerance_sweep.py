@@ -53,8 +53,9 @@ CASES = {
     "Z and X screw friction 0.20 (worn nut)": lambda m: setp(D + [1, "transmission", "mu"], [0.16, 0.20])(setp(D + [2, "transmission", "mu"], [0.16, 0.20])(m)),
     "Y stroke friction x2 (12 to 30 N)": lambda m: setp(D + [3, "transmission", "extra_force_n"], [12.0, 18.0, 30.0])(m),
     "Y belt efficiency 0.90": lambda m: setp(D + [3, "transmission", "efficiency"], 0.90)(m),
-    "pitch motor current 1.2 A (thermal derate)": lambda m: setp(D + [0, "motor", "current_a"], 1.2)(m),
-    "Z motor current 1.5 A (thermal derate)": lambda m: setp(D + [1, "motor", "current_a"], 1.5)(m),
+    "pitch motor current x0.8 = 1.68 A (thermal derate)": lambda m: setp(D + [0, "motor", "current_a"], 1.68)(m),
+    "Z motor current x0.88 = 1.63 A (thermal derate)": lambda m: setp(D + [1, "motor", "current_a"], 1.63)(m),
+    "Z motor on the maker's older half-step chart": lambda m: setp(D + [1, "motor", "name"], "17HS24-2104S/half-step chart")(m),
     "Y motor current 1.5 A (thermal derate)": lambda m: setp(D + [3, "motor", "current_a"], 1.5)(m),
     "Y friction x2, belt efficiency 0.90": lambda m: setp(D + [3, "transmission", "efficiency"], 0.90)(setp(D + [3, "transmission", "extra_force_n"], [12.0, 18.0, 30.0])(m)),
     "no chisels in the drum": empty_drum,
@@ -66,6 +67,8 @@ def run(name):
     m = json.load(open(os.path.join(HERE, "stinger_r14.verify.json")))
     m["_dir"] = HERE
     m["stages"] = {"drives": m["stages"]["drives"]}
+    for d in m["stages"]["drives"]:
+        d.pop("uncertainty", None)                  # one value at a time here; the spread is stinger_monte_carlo.py's job
     CASES[name](m)
     out = "/tmp/tol_" + str(list(CASES).index(name))
     VF.verify(m, out, lambda *a, **k: None)

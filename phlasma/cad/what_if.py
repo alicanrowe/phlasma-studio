@@ -31,7 +31,7 @@ def what_if(job, out, log, **opts):
     os.makedirs(out, exist_ok=True)
     quiet = lambda *a, **k: None
     VF.verify(copy.deepcopy(man), os.path.join(out, "base"), quiet)
-    VF.verify(changed, os.path.join(out, "changed"), quiet)
+    warned = VF.verify(changed, os.path.join(out, "changed"), quiet)["metrics"].get("warnings", [])
     a, b = _rows(os.path.join(out, "base")), _rows(os.path.join(out, "changed"))
     diffs, worse = [], []
     for t in sorted(set(a) | set(b)):
@@ -55,7 +55,7 @@ def what_if(job, out, log, **opts):
             r = verb(j, os.path.join(out, "gen_" + g["verb"] + "_" + tag), quiet)
             outs[tag] = {"metrics": r.get("metrics", {}), "checks": {k: bool(v.get("pass")) for k, v in r.get("checks", {}).items()}}
         gens.append({"verb": g["verb"], "why": g.get("why", ""), "override": g.get("override", {}), **outs})
-    res = {"title": job.get("title", "what if"), "changes": job.get("changes", []), "rows_changed": diffs, "newly_failing": worse, "generators": gens, "assumptions": job.get("assumptions", [])}
+    res = {"title": job.get("title", "what if"), "changes": job.get("changes", []), "rows_changed": diffs, "newly_failing": worse, "warnings": warned, "generators": gens, "assumptions": job.get("assumptions", [])}
     json.dump(res, open(os.path.join(out, "what_if.json"), "w"), indent=1, default=str)
     L = [f"# What if: {res['title']}", "", "Simulation only; nothing built.", "", "## What was changed", ""]
     L += [f"- `{c['path']}` {c.get('op', 'set')} {c['value']}" + (f": {c['why']}" if c.get("why") else "") for c in res["changes"]] or ["- (nothing in the manifest)"]
@@ -68,7 +68,7 @@ def what_if(job, out, log, **opts):
         L.append(f"- {d['text']}: {x['status']} {x['value']} {x['unit']} -> {y['status']} {y['value']} {y['unit']} (limit {y['limit']})")
     if not diffs:
         L.append("- none: every requirement row has the same status and value")
-    L += ["", "## Newly failing", ""] + ([f"- {t}" for t in worse] or ["- nothing"]) + ["", "## Regenerated parts", ""]
+    L += ["", "## Newly failing", ""] + ([f"- {t}" for t in worse] or ["- nothing"]) + ["", "## Passes on paper but may not hold (the changed design)", ""] + ([f"- {w}" for w in warned] or ["- no warnings"]) + ["", "## Regenerated parts", ""]
     for g in gens:
         L.append(f"**{g['verb']}** ({g['why']}): override {json.dumps(g['override'])}")
         ba, ch = g["base"]["metrics"], g["changed"]["metrics"]
@@ -80,4 +80,4 @@ def what_if(job, out, log, **opts):
     open(os.path.join(out, "what_if.md"), "w").write("\n".join(L))
     return {"outputs": {"report": os.path.join(out, "what_if.md"), "json": os.path.join(out, "what_if.json")},
             "checks": {"what_if_ran": {"pass": True}, "nothing_newly_failing": {"pass": not worse, "failing": worse}},
-            "metrics": {"rows_moved": len(diffs), "newly_failing": len(worse)}}
+            "metrics": {"rows_moved": len(diffs), "newly_failing": len(worse), "warnings": warned}}

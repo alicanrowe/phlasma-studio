@@ -8,7 +8,7 @@
     (comp (ref "U1") (value "btt_octopus_v1_1") (libsource (lib "phlasma") (part "btt_octopus_v1_1")))
     (comp (ref "M_X") (value "17HS19-2004S1") (libsource (lib "phlasma") (part "stepper")))
     (comp (ref "M_Y") (value "17HS19-2004S1") (libsource (lib "phlasma") (part "stepper")))
-    (comp (ref "M_Z") (value "17HS19-2004S1") (libsource (lib "phlasma") (part "stepper")))
+    (comp (ref "M_Z") (value "17HS24-2104S") (libsource (lib "phlasma") (part "stepper")))
     (comp (ref "M_P") (value "23HS30-2804S") (libsource (lib "phlasma") (part "stepper")))
     (comp (ref "M_G") (value "17HS15-1684S-PG5") (libsource (lib "phlasma") (part "stepper")))
     (comp (ref "P_MIST") (value "pump_24v") (libsource (lib "phlasma") (part "pump_24v")))

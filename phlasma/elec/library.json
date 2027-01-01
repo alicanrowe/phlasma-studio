@@ -417,6 +417,8 @@
      "uart": "PF2"
     }
    },
+   "spi_bus": "spi1",
+   "spi_ref": "the driver sockets share SPI1 (PA5 SCK, PA6 MISO, PA7 MOSI) and a socket's chip select is its uart pin: Klipper config/generic-bigtreetech-octopus-v1.1.cfg. SPI takes four jumpers under the driver, UART one: BTT Octopus manual 3.2 and 3.3",
    "motor_pins_ref": "Octopus V1.1 schematic sheet 5 (DRIVERn_STEP/DIR/EN/CS net labels on the STM32F446 symbol) and BTT Klipper generic-btt-octopus-v1.1.cfg"
   },
   "tmc2209_v1_3": {
@@ -426,6 +428,17 @@
    "derate_no_cooling": 0.7,
    "v_motor_max": 28,
    "source": "Trinamic TMC2209 datasheet: 2.0 A RMS / 2.8 A peak with cooling; 0.7 derate without heatsink and airflow is a design rule here"
+  },
+  "tmc5160t_pro_v1_0": {
+   "kind": "driver",
+   "bus": "spi",
+   "klipper": "tmc5160",
+   "sense_resistor": 0.075,
+   "rms_max_a": 3.1,
+   "peak_a": 4.4,
+   "derate_no_cooling": 0.5,
+   "v_motor_max": 56,
+   "source": "BIGTREETECH wiki, TMC5160T Pro V1.0 (neo.bttwiki.com/en/docs/accessories-docs/tmc-driver/tmc-5160-t-pro/, read 1 Jan 2027): 3.1 A RMS, 4.4 A peak, 0.075 ohm, 8 to 56 V, SPI, 20.4 x 15.3 x 23.2 mm; 0.5 derate without airflow is a design rule here"
   },
   "stepper": {
    "kind": "motor_stepper"
@@ -1300,6 +1313,11 @@
    "r_ohm": 1.6,
    "source": "StepperOnline 17HS19-2004S1 datasheet"
   },
+  "17HS24-2104S": {
+   "rated_a": 2.1,
+   "r_ohm": 1.6,
+   "source": "StepperOnline 17HS24-2104S_Full_Datasheet.pdf, 30 Sep 2026, read 1 Jan 2027"
+  },
   "23HS22-2804S": {
    "rated_a": 2.8,
    "r_ohm": 0.9,
@@ -1307,8 +1325,8 @@
   },
   "23HS30-2804S": {
    "rated_a": 2.8,
-   "r_ohm": 1.13,
-   "source": "StepperOnline 23HS30-2804S datasheet, est resistance"
+   "r_ohm": 1.17,
+   "source": "StepperOnline 23HS30-2804S_Full_Datasheet.pdf, read 1 Jan 2027 (1.17 ohm +-10 %, was 1.13)"
   },
   "17HS15-1684S-PG5": {
    "rated_a": 1.68,
