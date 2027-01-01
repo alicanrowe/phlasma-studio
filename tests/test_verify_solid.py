@@ -20,6 +20,16 @@ STAGES = ["modal", "buckling", "contact"]
 ROW = {"text": "first frequency 120 Hz is at least 100 Hz", "plain": "Is it stiff enough?", "pass": True, "value": 120.0, "limit": 100.0, "op": ">=", "unit": "Hz", "method": "stub", "assumes": "stub data"}
 
 
+@pytest.fixture(autouse=True, scope="module")
+def one_benchmark_run():
+    """every record re-runs the plate and beam benchmarks (about a second); nothing here changes them, so one run serves the whole file"""
+    from phlasma.cad import benchmarks
+    real, res = benchmarks.run, benchmarks.run()
+    benchmarks.run = lambda: res
+    yield
+    benchmarks.run = real
+
+
 @pytest.fixture
 def stub(monkeypatch):
     """stub(stage, result or callable): installs a fake phlasma.cad.solid_<stage>; returns the list of (spec, base) it was called with"""
@@ -32,6 +42,7 @@ def stub(monkeypatch):
         mod = types.ModuleType("phlasma.cad.solid_" + stage)
         setattr(mod, stage + "_check", check)
         monkeypatch.setitem(sys.modules, mod.__name__, mod)
+        monkeypatch.setattr(V, "_solid_isolated", V._solid_check)          # a stub lives in this process only
         return calls
     return install
 
@@ -73,8 +84,8 @@ def test_pass_becomes_a_verified_row_with_its_numbers(tmp_path, stub, stage):
     one(**{"pass": False}),                                         # a good number, but the row says it failed
     {**one(), "pass": False},                                       # every row good, but the check as a whole says it failed
     {"name": "p", "pass": True, "rows": []}, {"name": "p", "pass": True}, None,
-    one(value=math.nan), one(value=math.inf), one(limit=math.nan), one(limit=-math.inf), one(value=None), one(value="n/a"), one(op=">"), one(op="<=", value=-math.inf),
-], ids=["reject", "pass-but-number-fails", "row-fail-but-number-passes", "check-fail-but-rows-pass", "no-rows", "rows-missing", "none", "nan", "inf", "nan-limit", "inf-limit", "none-value", "text-value", "bad-op", "minus-inf"])
+    one(value=math.nan), one(value=math.inf), one(limit=math.nan), one(limit=-math.inf), one(value=None), one(value="n/a"), one(op=">"), one(**{"pass": "false"}), one(op="<=", value=-math.inf),
+], ids=["reject", "pass-but-number-fails", "row-fail-but-number-passes", "check-fail-but-rows-pass", "no-rows", "rows-missing", "none", "nan", "inf", "nan-limit", "inf-limit", "none-value", "text-value", "bad-op", "text-false", "minus-inf"])
 def test_anything_short_of_a_finite_pass_is_a_failed_record(tmp_path, stub, res):
     for s in STAGES:          # one record for all three: every stage must own a failed row
         stub(s, res)
@@ -114,6 +125,7 @@ def test_bad_input_or_missing_package_leaves_no_verdict_not_even_an_old_one(tmp_
 @pytest.mark.parametrize("stage", STAGES)
 def test_missing_module_and_empty_stage_are_bad_jobs(tmp_path, monkeypatch, stage):
     monkeypatch.setitem(sys.modules, "phlasma.cad.solid_" + stage, None)          # import raises, as it does when the dependency is absent
+    monkeypatch.setattr(V, "_solid_isolated", V._solid_check)
     with pytest.raises(BadJob, match="pip install"):
         go(tmp_path, {stage: [{"name": "p"}]})
     for empty in ([], {}, None, ["x"]):
@@ -166,6 +178,63 @@ def test_a_crash_is_not_cached_but_a_reject_is_replayed_as_a_reject(tmp_path, st
     assert len(calls) == 1
 
 
+def test_unknown_stage_or_manifest_key_and_an_empty_manifest_never_verify(tmp_path, stub):
+    """review, 1 Jan 2027: "bukling" was dropped and the record said verified; so did a manifest without a single requirement"""
+    stub("modal", one())
+    with pytest.raises(BadJob, match="bukling.*buckling"):
+        go(tmp_path, {"modal": [{"name": "p"}], "bukling": [{"name": "p"}]})
+    with pytest.raises(BadJob, match="requirments"):
+        go(tmp_path, {"modal": [{"name": "p"}]}, requirments=[])
+    for stages in ({}, {"fatigue": []}):
+        assert_rejected(*go(tmp_path, stages))
+    assert go(tmp_path, {"modal": [{"name": "p"}], "_why": "a note"}, _doc="a note")[1]["status"] == "verified"
+
+
+def test_every_manifest_in_the_repo_uses_known_keys_and_stages():
+    import glob
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    found = glob.glob(os.path.join(root, "examples", "**", "*.verify.json"), recursive=True)
+    assert len(found) >= 5
+    for p in found:
+        with open(p) as f:
+            m = json.load(f)
+        assert not [k for k in m if k not in V.KEYS and not k.startswith("_")] and not [k for k in m["stages"] if k not in V.STAGES], p
+
+
+def test_two_specs_with_one_name_both_show(tmp_path, stub):
+    stub("buckling", lambda spec, base: one(value=spec["v"]))
+    r, rec = go(tmp_path, {"buckling": [{"name": "arm", "v": 1}, {"name": "arm", "v": 120}, {"name": "arm", "v": 130}]})
+    assert_rejected(r, rec)
+    assert r["metrics"]["summary"]["buckling"] == {"arm": False, "arm #2": True, "arm #3": True}
+    assert [q["text"].split(":")[0] for q in rec["requirements"]] == ["arm", "arm #2", "arm #3"]
+
+
+def test_cache_misses_when_a_library_version_changes(tmp_path, stub, monkeypatch):
+    calls = stub("modal", one())
+    kw = dict(no_cache=False, cache_dir=str(tmp_path / "cache"))
+    assert all(V._versions()[p] for p in ("scikit-fem", "scipy", "numpy"))
+    go(tmp_path, {"modal": [{"name": "p"}]}, **kw)
+    go(tmp_path, {"modal": [{"name": "p"}]}, **kw)
+    assert len(calls) == 1
+    monkeypatch.setattr(V, "_versions", lambda: {"netgen-mesher": "other"})
+    go(tmp_path, {"modal": [{"name": "p"}]}, **kw)
+    assert len(calls) == 2
+
+
+def test_a_process_that_dies_is_a_failed_row(tmp_path, monkeypatch):
+    """Netgen can kill the interpreter; here the separate process kills itself the same way"""
+    monkeypatch.setattr(V, "CHILD", [sys.executable, "-c", "import os; os.abort()"])
+    r, rec = go(tmp_path, {"modal": [{"name": "p"}], "contact": [{"name": "q"}]})
+    assert_rejected(r, rec)
+    assert len(rec["requirements"]) == 2 and all("process died" in q["text"] for q in rec["requirements"])
+
+
+def test_the_separate_process_passes_bad_input_back_as_bad_input(tmp_path):
+    pytest.importorskip("phlasma.cad.solid_modal")
+    with pytest.raises(BadJob, match="geometry"):
+        go(tmp_path, {"modal": [{"name": "p"}]})
+
+
 def test_lazy_verbs_reach_the_modules(monkeypatch):
     pytest.importorskip("build123d")
     from phlasma.cad.verbs import VERBS
@@ -191,13 +260,13 @@ def real(tmp_path_factory):
         good = json.load(f)["stages"]
     # the tower top plate takes a minute to solve, so a plate of its outline (148 x 110 x 8 mm, no holes, short edges held) stands in for it here
     d = tmp_path_factory.mktemp("plates")
-    for t in (8.0, 1.0):
+    for t in (8.0, 1.5):
         bd.export_step(bd.Box(148, 110, t), str(d / f"plate_{t:g}.step"))
-    good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 16, "refine": 9, "material": "6061_T6", "modes": 2, "min_hz": good["modal"][0]["min_hz"],
+    good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 20, "refine": 12, "material": "6061_T6", "modes": 1, "min_hz": good["modal"][0]["min_hz"],
                       "fixes": [{"select": {"plane": "x", "at": x}} for x in (-74, 74)]}]
     good["contact"][0]["bodies"]["jaw"]["maxh_mm"] = 3
     bad = json.loads(json.dumps(good))
-    bad["modal"][0]["geometry"] = str(d / "plate_1.step")                         # thinned from 8 to 1 mm
+    bad["modal"][0]["geometry"] = str(d / "plate_1.5.step")                       # thinned from 8 to 1.5 mm
     bad["buckling"][0]["loads"][0]["force"] = [0, -100e3, 0]                      # 10 tonnes on the 20 mm axle
     bad["contact"][0]["bodies"]["jaw"]["loads"].pop()                             # one of the jaw's two screws left loose
     return {"good": good, "bad": bad}

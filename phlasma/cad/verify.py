@@ -13,7 +13,9 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
 The last three take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
 when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
-is a FAILED row; bad input, an empty list or a missing package stops the run without a record.
+is a FAILED row; bad input, an empty list or a missing package stops the run without a record. Each of these specs runs in its own Python process, so a crash inside Netgen is a
+FAILED row too.
+A stage or manifest key this file does not know is an error (keys starting with "_" are notes), and a manifest that checks nothing is a failed record.
 Every stage becomes requirement rows of the evidence record (kind imported, `this_run`), so a failed or missing check shows as failed or unverified.
 """
 import copy
@@ -21,6 +23,9 @@ import importlib
 import json
 import math
 import os
+import subprocess
+import sys
+import tempfile
 import time
 
 from ..core.jobs import BadJob
@@ -40,6 +45,68 @@ def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=Non
 
 
 SOLID_STAGES = ("modal", "buckling", "contact")
+STAGES = ("clash", "mates", "statics", "drives", "tolerance", "electrical", "section", "halfplane", "bearing", "bolted", "formulas", "shape", "fatigue", "thermal", *SOLID_STAGES, "run")
+KEYS = ("name", "revision", "signer", "data_class", "model", "set", "step", "ground", "mate_overrides", "infer", "infer_limits", "press_overlap_mm3", "design", "params", "loads", "stages",
+        "recorded", "requirements", "no_cache", "cache_dir")
+
+
+def _unique(name, taken):
+    """name, or "name #2" and so on when an earlier spec of the stage has it, so that neither result hides the other"""
+    n, k = str(name), 2
+    while n in taken:
+        n, k = f"{name} #{k}", k + 1
+    return n
+
+
+def _solid_check(stage, spec, base):
+    return getattr(importlib.import_module("phlasma.cad.solid_" + stage), stage + "_check")(spec, base)
+
+
+def _solid_child(path):
+    """what the separate process runs: the question is in the file at `path`, the answer goes to the same name with .out added"""
+    with open(path) as f:
+        q = json.load(f)
+    try:
+        ans = {"ok": _solid_check(q["stage"], q["spec"], q["base"])}
+    except Exception as e:  # noqa: BLE001 - told to the parent, which decides
+        ans = {"error": "BadJob" if isinstance(e, BadJob) else "ImportError" if isinstance(e, ImportError) else "", "text": str(e) if isinstance(e, (BadJob, ImportError)) else repr(e)}
+    _dump(path + ".out", ans)
+
+
+CHILD = [sys.executable, "-P", "-c", "import sys; from phlasma.cad.verify import _solid_child; _solid_child(sys.argv[1])"]
+
+
+def _solid_isolated(stage, spec, base):
+    """_solid_check in its own process: Netgen can take the whole interpreter down (seen on an STL plate with holes), and that must cost one row, not the run"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([root] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))}
+    with tempfile.TemporaryDirectory() as tmp:
+        q = os.path.join(tmp, "spec.json")
+        try:
+            with open(q, "w") as f:
+                json.dump({"stage": stage, "spec": spec, "base": os.path.abspath(base)}, f)
+        except (TypeError, ValueError) as e:
+            raise BadJob(f"verify: stage {stage!r}: the spec is not plain JSON: {e}")
+        p = subprocess.run([*CHILD, q], env=env, capture_output=True, text=True, errors="replace")
+        if p.returncode or not os.path.exists(q + ".out"):
+            tail = (p.stderr or p.stdout).strip().splitlines()[-1:] or ["no message"]
+            raise RuntimeError(f"the solver process died with exit code {p.returncode}: {tail[0][:200]}")
+        with open(q + ".out") as f:
+            ans = json.load(f)
+    if "ok" in ans:
+        return ans["ok"]
+    raise {"BadJob": BadJob, "ImportError": ImportError}.get(ans["error"], RuntimeError)(ans["text"])
+
+
+def _versions():
+    import importlib.metadata as md
+    out = {}
+    for p in ("netgen-mesher", "scikit-fem", "scipy", "numpy", "pyamg"):
+        try:
+            out[p] = md.version(p)
+        except md.PackageNotFoundError:
+            out[p] = None
+    return out
 
 
 def _file_hashes(spec, base):
@@ -71,15 +138,15 @@ def _solid_rows(rows, stage, name, res):
             v = lim = op = math.nan
         if not (math.isfinite(v) and math.isfinite(lim) and op in (">=", "<=")):
             failed("no finite value, limit and comparison", r)
-        elif not r.get("pass") and (v >= lim if op == ">=" else v <= lim):
+        elif r.get("pass") not in (True,) and (v >= lim if op == ">=" else v <= lim):
             failed(f"the check reports a fail although {v:.4g} {op} {lim:.4g}", r)
         else:
             text = r.get("text") or f"{stage} check"
-            _row(rows, text if name in text else f"{name}: {text}", r.get("plain") or f"Does {name} pass its {stage} check?", bool(r.get("pass")), src, r.get("method") or method, r.get("assumes"),
+            _row(rows, text if name in text else f"{name}: {text}", r.get("plain") or f"Does {name} pass its {stage} check?", r.get("pass") in (True,), src, r.get("method") or method, r.get("assumes"),
                  value=v, limit=lim, op=op, unit=r.get("unit") or "")
     if not got:
         failed("the check returned no rows")
-    elif not res.get("pass") and all(r.get("pass") for r in got):
+    elif res.get("pass") not in (True,) and all(r.get("pass") in (True,) for r in got):
         failed("the check reports a fail that none of its rows shows")
     return all(q["value"] >= q["limit"] if q["op"] == ">=" else q["value"] <= q["limit"] for q in (x["verify"] for x in rows[n0:]))
 
@@ -214,6 +281,14 @@ def verify(job, out, log, **opts):
         import skfem, pyamg  # noqa: F401
     except ImportError as e:
         raise BadJob(f"verify needs the evidence-record dependencies (pip install -e .[cad,sign]): {e}")
+    unknown = sorted(k for k in job if k not in KEYS and not k.startswith("_"))
+    if unknown:
+        raise BadJob(f"verify: unknown manifest keys {unknown}; known: {sorted(KEYS)}")
+    if not isinstance(job.get("stages", {}), dict):
+        raise BadJob("verify: 'stages' must be an object")
+    unknown = sorted(k for k in job.get("stages", {}) if k not in STAGES and not k.startswith("_"))
+    if unknown:
+        raise BadJob(f"verify: unknown stages {unknown}; known: {sorted(STAGES)}")
     base = job.get("_dir", ".")
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
@@ -323,7 +398,9 @@ def verify(job, out, log, **opts):
                  value=float(r["margin"]), limit=float(r.get("required_margin", 1.5)), op=">=", unit="x margin")
         _dump(os.path.join(work, "drives.json"), results)
         files.append("drives.json")
-        summary["drives"] = {r["name"]: r["margin"] for r in results}
+        summary["drives"] = {}
+        for r in results:
+            summary["drives"][_unique(r["name"], summary["drives"])] = r["margin"]
         clk("drives", t0)
         CK.save()
 
@@ -467,14 +544,14 @@ def verify(job, out, log, **opts):
         specs = stages[stage]
         if not isinstance(specs, list) or not specs or not all(isinstance(sp, dict) for sp in specs):
             raise BadJob(f"verify: stage {stage!r} must be a non-empty list of specs")
-        if CK.load(stage, {"specs": specs, "geometry": _file_hashes(specs, base)}):
+        if CK.load(stage, {"specs": specs, "geometry": _file_hashes(specs, base), "versions": _versions()}):
             continue
         t0 = time.time()
         results, good, crashed = [], {}, False
         for spec in specs:
-            ts, name = time.time(), str(spec.get("name", stage))
+            ts, name = time.time(), _unique(spec.get("name", stage), good)
             try:
-                r = getattr(importlib.import_module("phlasma.cad.solid_" + stage), stage + "_check")(copy.deepcopy(spec), base)
+                r = _solid_isolated(stage, copy.deepcopy(spec), base)
             except BadJob:
                 raise
             except ImportError as e:
@@ -492,9 +569,12 @@ def verify(job, out, log, **opts):
         if not crashed:          # a crash may be passing (memory), so it is tried again next time
             CK.save()
 
+    ran = []
     for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
         t0 = time.time()
-        sub = os.path.join(work, spec.get("name", spec["verb"]).replace(" ", "_"))
+        name = _unique(spec.get("name", spec["verb"]), ran)
+        ran.append(name)
+        sub = os.path.join(work, name.replace(" ", "_"))
         os.makedirs(sub, exist_ok=True)
         from ..core.jobs import load_job
         mod = __import__(f"phlasma.{spec['module']}.verbs", fromlist=["VERBS"])
@@ -502,15 +582,15 @@ def verify(job, out, log, **opts):
         j.setdefault("_dir", os.path.dirname(os.path.join(base, spec["job"])))
         j.update(spec.get("set", {}))
         r = mod.VERBS[spec["verb"]](j, sub, log)
-        _dump(os.path.join(work, spec.get("name", spec["verb"]) + ".checks.json"), r.get("checks", {}))
-        files.append(spec.get("name", spec["verb"]) + ".checks.json")
+        _dump(os.path.join(work, name + ".checks.json"), r.get("checks", {}))
+        files.append(name + ".checks.json")
         openby = set(spec.get("open", []))
-        for name, c in r.get("checks", {}).items():
-            if name in openby:
+        for chk, c in r.get("checks", {}).items():
+            if chk in openby:
                 continue
-            _row(rows, f"{spec.get('name', spec['verb'])}: check '{name}' passes", f"Does '{name}' pass?", bool(c.get("pass")), f"work/{spec.get('name', spec['verb'])}.checks.json (this run)",
+            _row(rows, f"{name}: check '{chk}' passes", f"Does '{chk}' pass?", bool(c.get("pass")), f"work/{name}.checks.json (this run)",
                  spec.get("method", f"phlasma {spec['module']} {spec['verb']}"), spec.get("assumes"))
-        clk("run_" + spec.get("name", spec["verb"]), t0)
+        clk("run_" + name, t0)
 
     for extra in job.get("recorded", []):   # results from a run elsewhere (tower, Spark): shown as imported, with where they came from, not re-run
         v = {"kind": "imported", "value": float(extra["value"]), "limit": float(extra["limit"]), "op": extra.get("op", "<="), "unit": extra.get("unit", ""),
@@ -519,6 +599,8 @@ def verify(job, out, log, **opts):
 
     for extra in job.get("requirements", []):
         rows.append({**extra, "id": f"R{len(rows) + 1}"})
+    if not rows:
+        _row(rows, "The manifest checks at least one requirement [FAILED: it checks none]", "Was anything checked at all?", False, "the manifest", "count of the requirement rows")
     t0 = time.time()
     ej = {"design": {"name": job.get("name", (mech.name if mech else "machine")), "revision": job.get("revision", "r1"), "date": time.strftime("%Y-%m-%d"),
                      "note": "simulation only; nothing built, tested or ordered"},
