@@ -25,10 +25,10 @@ from ..core.jobs import BadJob
 LABEL = "simulation only, nothing built"
 # the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
 BUDGET = 72              # coarse judge calls over all topologies, screening included
-SCREEN_U = (0.5, 0.85, 0.2)   # screening points: every free value at this fraction of its range
+SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its range, then at the high or the low fraction
 KEEP = 3                 # topologies that get search budget
 SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
-GLOBAL_PART = 0.6        # of a topology's budget for optimize2, the rest for the pattern search
+GLOBAL_PART = 0.4        # of a topology's budget for optimize2, the rest for the pattern search
 FINAL_TRIES = 6          # final judge calls over all topologies
 TRIES_PER_CAND = 3
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
@@ -49,7 +49,17 @@ def default_stages():
     def parse(text):
         from .parse import parse as f
         return f(text)
-    return {"parse": parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge}
+    return {"parse": parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+
+
+def mass_of(spec, cand, params):
+    """grams of one design without judging it (about 0.1 s): lets the search pass over designs heavier than one that already meets every row"""
+    from ..cad import features as FT
+    from .matdb import MATERIALS
+    b = FT.build(cand["design"], params)
+    if not b["ok"]:
+        raise RuntimeError(b["error"])
+    return b["solid"].volume * MATERIALS[spec["material"]]["rho"] / 1000.0
 
 
 def _judge_call(fn, spec, cand, params, level):
@@ -61,34 +71,44 @@ def _judge_call(fn, spec, cand, params, level):
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
 
+def _mass_call(fn, spec, cand, params):
+    try:
+        return {"mass_g": float(fn(spec, cand, params))}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+
 class Judge:
     """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run"""
 
-    def __init__(self, fn, log, isolate=True):
-        self.fn, self.log, self.isolate = fn, log, isolate
+    def __init__(self, fn, log, isolate=True, mass=None):
+        self.fn, self.log, self.isolate, self.massfn = fn, log, isolate, mass
         self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0}
 
     def __call__(self, spec, cand, params, level="coarse"):
         key = hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
         if key not in self.cache:
             self.calls[level] += 1
-            r = self._run(spec, cand, params, level)
-            r = _clean(r)
+            r = _clean(self._run(level, _judge_call, self.fn, spec, cand, params, level))
             if "error" in r:
                 self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
             self.cache[key] = r
         return self.cache[key]
 
-    def _run(self, spec, cand, params, level):
+    def mass(self, spec, cand, params):
+        """grams, or None when it cannot be told without the judge"""
+        return self._run("coarse", _mass_call, self.massfn, spec, cand, params).get("mass_g") if self.massfn else None
+
+    def _run(self, level, call, *args):
         if not self.isolate:
-            return _judge_call(self.fn, spec, cand, params, level)
+            return call(*args)
         from concurrent.futures import TimeoutError as Late
         from concurrent.futures.process import BrokenProcessPool
         if self.pool is None:
             from ..cad.optimize2 import _start_pool
             self.pool = _start_pool(1)
         try:
-            return self.pool.submit(_judge_call, self.fn, spec, cand, params, level).result(timeout=CALL_TIMEOUT_S[level])
+            return self.pool.submit(call, *args).result(timeout=CALL_TIMEOUT_S[level])
         except Late:
             self.close(kill=True)
             return {"error": f"Timeout: the {level} judge took over {CALL_TIMEOUT_S[level]} s on this design and was stopped"}
@@ -112,6 +132,8 @@ def _clean(r):
     if not r.get("rows"):
         return {"error": "the judge returned no rows"}
     m = r.get("mass_g")
+    if m is None and not all(w.get("ok") for w in r["rows"]):     # the judge could not build it and says so in its first row
+        return {"error": next(w.get("method") or w["name"] for w in r["rows"] if not w.get("ok"))}
     if not isinstance(m, (int, float)) or not math.isfinite(m) or m <= 0:
         return {"error": f"the judge returned no usable mass ({m})"}
     rows = []
@@ -309,7 +331,7 @@ class Topology:
         self.cand, self.spec, self.judge, self.log = cand, spec, judge, log
         self.vars, self.fixed, self.notes = variables(cand, spec)
         self.space = Space(self.vars) if self.vars else None
-        self.seen, self.floors, self.finals, self.barred = {}, {}, 0, set()
+        self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
         self.why, self.stop_at = None, 0
 
     def key(self, p):
@@ -343,10 +365,20 @@ class Topology:
         return min(self.seen.values(), key=lambda r: (*self.rank(r), str(r["params"]))) if self.seen else None
 
     def screen(self):
-        for u in SCREEN_U:
-            self.ev(self.point(u))
-            if not self.space:
-                break
+        """the middle of the box, then towards thin when that holds and towards thick when it does not"""
+        r = self.ev(self.point(SCREEN_U[0]))
+        if self.space:
+            self.ev(self.point(SCREEN_U[2] if self.rank(r)[0] == 0 else SCREEN_U[1]))
+
+    def diagonal(self, steps=2):
+        """halve the gap between the thinnest box fraction that holds and the thickest that does not: a good start for the pattern search at one call a step"""
+        at = {u: self.ev(self.point(u)) for u in SCREEN_U if self.key({**self.fixed, **self.point(u)}) in self.seen}
+        for _ in range(steps):
+            ok, no = [u for u, r in at.items() if self.rank(r)[0] == 0], [u for u, r in at.items() if self.rank(r)[0]]
+            if not ok or (no and max(no) > min(ok)):
+                return
+            u = (min(ok) + max(no or [0.0])) / 2
+            at[u] = self.ev(self.point(u))
 
     def search(self, budget, seed):
         """optimize2 over the grid, then a pattern search from its best design; `budget` counts new judge calls"""
@@ -355,6 +387,7 @@ class Topology:
         from ..cad.optimize2 import minimize_problem
         start = len(self.seen)
         self.stop_at = start + budget
+        self.diagonal()
         size = math.prod(s.get("_bins") or 10 ** 6 for s in self.space.specs)
 
         def fn(free):
@@ -362,7 +395,7 @@ class Topology:
             if "error" in r:
                 raise RuntimeError(r["error"])
             return {"objectives": [r["mass_g"]], "constraints": _grouped(self.g(r))}
-        n = min(int(budget * GLOBAL_PART), size)
+        n = min(int((start + budget - len(self.seen)) * GLOBAL_PART), size)
         if n >= 4:
             minimize_problem(fn, self.space, budget=n, seed=seed, options={"n_candidates": 512, "max_proposals": 40 * n})
         self.pattern(start + budget)
@@ -384,7 +417,10 @@ class Topology:
                         continue
                     if len(self.seen) >= stop:
                         return b
-                    r = self.ev({**b["free"], n: self._value(s, i)})
+                    p = {**b["free"], n: self._value(s, i)}
+                    if self.heavier(p, b):
+                        continue
+                    r = self.ev(p)
                     if self.rank(r) < self.rank(b):
                         b, moved = r, True
                         break
@@ -393,6 +429,16 @@ class Topology:
                     break
                 step = {n: max(1, v // 2) for n, v in step.items()}
         return b
+
+    def heavier(self, free, b):
+        """True when b already meets every row and this design weighs as much or more: it cannot win, so it is not judged"""
+        p = {**self.fixed, **free}
+        k = self.key(p)
+        if self.rank(b)[0] or k in self.seen:
+            return False
+        if k not in self.masses:
+            self.masses[k] = self.judge.mass(self.spec, self.cand, p)
+        return self.masses[k] is not None and self.masses[k] >= b["mass_g"] - 1e-9
 
     @staticmethod
     def _index(s, v):
@@ -409,7 +455,7 @@ def _grouped(g):
     out = {}
     for k, v in g.items():
         n = k.lower()
-        c = "deflection" if "deflect" in n else "strength" if ("safety" in n or "stress" in n) else "mass" if "mass" in n else "other"
+        c = "deflection" if n.startswith("deflection") else "strength" if n.startswith("strength") else "mass" if "mass" in n else "other"
         out[c] = max(out.get(c, -math.inf), v)
     return out
 
@@ -514,13 +560,12 @@ def diagnose(tops, fails):
 
 
 def _limit_rows(spec):
-    """limits a relaxation may move: only what the request stated, never an assumed or rule row, and how to tell its row by name"""
+    """limits a relaxation may move: only what the request stated, never an assumed or rule row. -> [(key, does this row come from it)]"""
     lim = spec.get("limits") or {}
-    out = []
-    for key, word in (("max_mass_g", "mass"), ("max_deflection_mm", "deflect"), ("min_safety_factor", "safety")):
-        if lim.get(key):
-            out.append((key, word))
-    return out
+    ass = {str(a.get("key")).split(".")[-1] for a in spec.get("assumed") or []}
+    test = {"max_mass_g": lambda r: r["name"] == "mass", "max_deflection_mm": lambda r: r["name"].startswith("deflection"),
+            "min_safety_factor": lambda r: r.get("op") == ">=" and r.get("limit") == lim.get("min_safety_factor") and r.get("unit") == "x"}
+    return [(k, f) for k, f in test.items() if lim.get(k) and k not in ass]
 
 
 def _round_up(x, up=True):
@@ -547,15 +592,15 @@ def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET):
 def relaxations(spec, tops, stages, judge, log, seed):
     """one change at a time that gives a design which passes the FINAL judge: a stated limit, the envelope, or the material. Only judged results are returned"""
     out = []
-    for key, word in _limit_rows(spec):                           # designs already judged that miss this one requirement only
+    for key, mine in _limit_rows(spec):                           # designs already judged that miss this one requirement only
         near = []
         for t in tops:
             for r in t.seen.values():
                 if "error" in r:
                     continue
                 g = violations(r["rows"])
-                bad = [n for n, v in g.items() if v > 1e-9]
-                if bad and all(word in n.lower() for n in bad):
+                bad = [w["name"] for w in r["rows"] if g[w["name"]] > 1e-9]
+                if bad and all(mine(w) and w.get("value") for w in r["rows"] if w["name"] in bad):
                     near.append((max(g[n] for n in bad), r["mass_g"], t, r, bad))
         for _, _, t, r, bad in sorted(near, key=lambda x: x[:2])[:2]:
             vals = [w["value"] for w in r["rows"] if w["name"] in bad]
@@ -739,7 +784,7 @@ def make(job, out, log, **opts):
             doc["assumed"] = res.get("assumed") or []
             doc.update(run_generator(res, out, log, opts))
         else:
-            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0))
+            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0), mass=stages.get("mass"))
             _make(spec, doc, out, log, stages, judge, opts)
     except Refused as e:
         doc.update(status="refused", reason=str(e))
