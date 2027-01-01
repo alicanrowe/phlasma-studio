@@ -1162,7 +1162,7 @@ def ground(spec, text=None, collect=False):
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and any(_from_text(t, kinds, n) for n in norms[0] if abs(v) <= n * (1 + 1e-6))]
             if key == "count" and not mine and (v == 1 or outside and v in _COUNT and re.search(_COUNT[v], _plain(text))):          # "a hole"
                 continue
-        if not mine and outside and (key == "at" and s.get("solid") or any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out
+        if not mine and outside and (key == "at" and s.get("solid") or top not in ("loads", "limits") and any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out
             continue
         if not mine and outside and top not in ("loads", "limits") and not _raw(v, q):
             chosen.append({"key": path, "value": v, "why": "not in the request; the reader gave no reason"})

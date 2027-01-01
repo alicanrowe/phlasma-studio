@@ -88,7 +88,7 @@ def test_an_honest_first_answer_passes():
     assert {"key": "dims.t", "value": 20, "why": S.NO_WHY} in r["job"]["spec"]["assumed"] and "45 degree" in str(r["doubts"])
     for f in (1000, 300):          # the force with a wrong factor is not honest arithmetic
         bad = ac(lambda s: s.update(loads=[{**s["loads"][0], "force_n": [0, 0, -f]}], derived=[]), text=HT, spec=HS)
-        assert (f == 1000 or bad["feedback"]) and bad["feedback"]
+        assert any("loads.0.force_n" in x for x in bad["feedback"])
 
 
 def test_words_the_grammar_does_not_know_refuse_nothing():
