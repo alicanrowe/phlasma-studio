@@ -177,6 +177,17 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
         if gt:
             keep = np.array([any(G["meshes"][k]["name"].startswith(t) for t in gt) for k in range(len(G["meshes"]))])
             other = other[keep[pid[other]]]
+        at = M["piece"].spec.get("glue_at")  # optional: held only round these points (a strap sewn at one end and snapped at the other), {"p": [x, y], "r": mm, "pull": [dx, dy]}
+        if at:                              # the host vertex is looked up in the shared pattern frame, `pull` mm away, so the piece can be longer than what it spans and arch up
+            uv = np.vstack([m["uv"] for m in G["meshes"]]) * 1000.0
+            tree, got = cKDTree(uv[other]), 0
+            for a in at:
+                idx = own[np.linalg.norm(uv[own] - a["p"], axis=1) < a["r"]]
+                j = tree.query(uv[idx] + np.asarray(a.get("pull", (0.0, 0.0)), float))[1]
+                out += list(zip(idx, other[j]))
+                got += len(idx)
+            log("glue", piece=M["name"], layer=lay, pairs=got)
+            continue
         tree = cKDTree(X[other])
         idx = own[::every] if lay != 0 else own  # outside patches (pockets) are stitched flat all over
         d, j = tree.query(X[idx])
