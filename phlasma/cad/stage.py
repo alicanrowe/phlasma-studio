@@ -201,7 +201,9 @@ def stage(job, out, log, **opts):
     b_ = SP.BRACKET[lay["y"]["frame"]]
     seat = b_["foot"] - b_["gap"] + 1 if bw >= bd else b_["wide"] + 2
     width_at = lambda t: wide - seat * (1 - (SP.SEAT / t) ** 3)
-    bt = next((t for t in (15.0, 20.0, 25.0, 30.0) if t >= bt0 and Wb * span ** 3 / (48 * E_mpa * (width_at(t) * t ** 3 / 12)) <= dmax), None)
+    sag_at = lambda t: Wb * span ** 3 / (48 * E_mpa * (width_at(t) * t ** 3 / 12))
+    sizes = [t for t in (15.0, 20.0, 25.0, 30.0) if t >= bt0 and sag_at(t) <= dmax]
+    bt = next((t for t in sizes if sag_at(t) <= 0.9 * dmax), sizes[-1] if sizes else None)          # a plate's loose corners dip a little further than a beam's middle: keep a tenth in hand where the list allows
     if bt is None:
         raise BadJob(f"stage: even a 30 mm base plate sags more than {dmax:g} mm between its edges under {Wb:.0f} N; shorten the travels, lower the payload or allow more with max_plate_deflection_mm")
     req = {**req, "_base_thickness_mm": bt}

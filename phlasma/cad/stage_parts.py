@@ -225,7 +225,7 @@ def made(lay):
                               [S("Length", L1, (-L1 / 2, -W / 2, s), (L1 / 2, -W / 2, s), "bottom"), S("Width", W, (L1 / 2, -W / 2, s), (L1 / 2, W / 2, s), "right"), S("Thickness", s, (-L1 / 2, -W / 2, 0), (-L1 / 2, -W / 2, s), "left")], s)
         out[f"{a}_support_packer"] = (f"{A} support packer", functools.partial(packer_solid, q), 2, "Goes under the screw support.",
                                       [S("Width", 12, (-6, -23.5, q), (6, -23.5, q), "bottom"), S("Length", 47, (6, -23.5, q), (6, 23.5, q), "right"), S("Thickness", q, (-6, -23.5, 0), (-6, -23.5, q), "left")], q)
-        out[f"{a}_nut_bracket"] = (f"{A} nut bracket", functools.partial(nut_bracket_solid, h), 1, "Tap the two holes in the top M4, 12 mm deep.",
+        out[f"{a}_nut_bracket"] = (f"{A} nut bracket", functools.partial(nut_bracket_solid, h), 1, "Drill the two holes in the top 14 mm deep; the M4 thread needs 12 mm of that.",
                                    [S("Width", NUT_W, (6, -NUT_W / 2, 0), (6, NUT_W / 2, 0), "bottom"), S("Height", h, (6, NUT_W / 2, 0), (6, NUT_W / 2, h), "right"), S("Screw height", DROP, (6, -NUT_W / 2, 0), (6, 0, DROP), "left"), S("Thickness", NUT_T, (-6, -NUT_W / 2, 0), (6, -NUT_W / 2, 0), "bottom")], None)
     p = lay["plates"]
     out["base_bar"] = ("Base bar", functools.partial(bar_solid, p), 2, "Tap the three holes M5 through.", [S("Width", BAR[0], (-BAR[0] / 2, -p["bd"] / 2, BAR[1]), (BAR[0] / 2, -p["bd"] / 2, BAR[1]), "bottom"), S("Length", p["bd"], (BAR[0] / 2, -p["bd"] / 2, BAR[1]), (BAR[0] / 2, p["bd"] / 2, BAR[1]), "right"),
