@@ -269,6 +269,8 @@ class Skin:
         for r in seam_report:
             pr = pairs[k:k + max(r["na"], r["nb"])]
             k += len(pr)
+            if r.get("kind") == "tie":  # sewn to a line inside the other piece: no shared outline to match
+                continue
             side = []
             for c, n in ((0, r["na"]), (1, r["nb"])):
                 if n < 2:

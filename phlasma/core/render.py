@@ -134,8 +134,30 @@ def _steerhide(nt, bsdf, c):
     ln(co.outputs[0], tex.inputs[0])
     bump = N("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 1.0
-    bump.inputs["Distance"].default_value = GRAIN_H
+    bump.inputs["Distance"].default_value = GRAIN_H * Q["grain"]
     ln(tex.outputs["Color"], bump.inputs["Height"])
+    # break: the soft creasing of worn hide, 1 to 3 cm apart, in patches. Material relief in the shading only: it never moves
+    # the cloth, and at 0.3 mm it is far below a drape fold
+    fine, patch = N("ShaderNodeTexNoise"), N("ShaderNodeTexNoise")
+    for t, wave, det, dist in ((fine, Q["crease_wave"], 2.0, 1.2), (patch, 0.11, 1.0, 0.0)):
+        t.inputs["Scale"].default_value, t.inputs["Detail"].default_value, t.inputs["Distortion"].default_value = grain.TILE / wave, det, dist
+        ln(co.outputs[0], t.inputs["Vector"])
+    vee = N("ShaderNodeMapRange")  # |noise - 1/2|: narrow valleys between soft pillows
+    ab, mn, mul = N("ShaderNodeMath"), N("ShaderNodeMath"), N("ShaderNodeMath")
+    mn.operation, ab.operation, mul.operation = "SUBTRACT", "ABSOLUTE", "MULTIPLY"
+    mn.inputs[1].default_value = 0.5
+    ln(fine.outputs[0], mn.inputs[0]), ln(mn.outputs[0], ab.inputs[0]), ln(ab.outputs[0], vee.inputs["Value"])
+    vee.interpolation_type = "SMOOTHSTEP"
+    vee.inputs["From Max"].default_value = 0.12
+    where = N("ShaderNodeMapRange")
+    where.inputs["From Min"].default_value, where.inputs["From Max"].default_value, where.inputs["To Min"].default_value = 0.40, 0.62, 0.25
+    ln(patch.outputs[0], where.inputs["Value"])
+    ln(vee.outputs["Result"], mul.inputs[0]), ln(where.outputs["Result"], mul.inputs[1])
+    crease = N("ShaderNodeBump")
+    crease.name = "crease"
+    crease.inputs["Distance"].default_value = Q["crease"]
+    ln(mul.outputs[0], crease.inputs["Height"])
+    ln(crease.outputs["Normal"], bump.inputs["Normal"])
     ln(bump.outputs["Normal"], bsdf.inputs["Normal"])
     ln(bump.outputs["Normal"], bsdf.inputs["Coat Normal"])
     bsdf.inputs["Specular IOR Level"].default_value = 0.5
