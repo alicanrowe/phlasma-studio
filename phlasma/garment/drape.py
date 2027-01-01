@@ -211,6 +211,41 @@ def _in_poly(P, Q):
     return (up & (P[:, :1] < x)).sum(1) % 2 == 1
 
 
+def skip_seams(names, skip, a, b):
+    """Which seams (piece numbers a[i], b[i]) bend_seam_flat_skip leaves out. An entry is the start of a piece name (every seam of that piece:
+    a collar on its stand is no flat seam) or two of them (the seams between those pieces: a sleeve meets the body at an angle, but its own
+    long seams are flat)."""
+    out = np.zeros(len(a), bool)
+    for q in skip or ():
+        u, v = (q, "") if isinstance(q, str) else q
+        A, B = (np.array([n.startswith(w) for n in names]) for w in (u, v))
+        out |= (A[a] & B[b]) | (A[b] & B[a])
+    return out
+
+
+def _stack(hinges, uv, X):
+    """arguments of SeamBending for several sets of hinges at once: a garment has one SeamBending"""
+    H, G, turn, flat = (np.concatenate(z) for z in zip(*hinges))
+    return H, uv, X, G, turn, flat
+
+
+def left_alone(job, names):
+    """(piece, piece) pairs that cloth_contact.py leaves alone, in two sets. ordered: pairs with a stated order or cover. skipped: when the
+    job names its contact_pairs = [[piece name, piece name], ...], every pair that is not on that list, ordered or not (safe beside
+    hold_order, whose layers start closer than the contact gap)."""
+    num = {n: i for i, n in enumerate(names)}
+    ordered = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+    ordered |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+    want, skipped = job.get("contact_pairs"), set()
+    if want:
+        bad = sorted({n for q in want for n in q} - set(num))
+        if bad:
+            raise ValueError(f"contact_pairs: no piece named {bad}")
+        on = {(num[a], num[b]) for a, b in want} | {(num[b], num[a]) for a, b in want}
+        skipped = {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
+    return ordered, skipped
+
+
 def faced(Gv, meshes, pid, uv):
     """spec faced = {"G": N*m, "poly": [[x, y], ...] pattern mm}: a part of a piece that is two layers, such as a faced lapel cut in one with
     its front, bends with its own flexural rigidity G (only with sim bend_G). Gv per vertex, changed in place."""
@@ -507,12 +542,15 @@ def drape(job, out, log, **opts):
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
+    elif any(M["piece"].spec.get("faced") for M in G["meshes"]):
+        log("faced_ignored", level="warn", why="a faced area needs bend_G: without it the cloth has no real bending")
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
                density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, graph=o.get("graph"), **glue_kw, **bend_kw)
     if any(M["piece"].spec.get("glue_exact") for M in G["meshes"]):
         from .patch_glue import PatchGlue
         cl.patch = PatchGlue(cl, G["meshes"], X if not o.get("from_state") else np.vstack(Xs), log=log)
         glue = np.vstack([glue, cl.patch.pairs]).astype(int)  # the renderer lays every glued piece flat on its host
+    hinges = []  # (stencils, stiffness, turn in degrees, rests flat) of every seam and fold that carries bending
     if o.get("bend_seam") and o.get("bend_G"):
         # Stiff junction between a stand collar (a piece with stiff > 1) and the neckline: quadratic bending across the seam
         # with a REST ANGLE taken from the placed pattern (ASSUMED), turned by bend_seam_dtheta degrees. Plain seam ties are
@@ -522,15 +560,16 @@ def drape(job, out, log, **opts):
         H6 = seam_hinges(tris, pid, G["pairs"], flange, X)
         Gs = float(o.get("bend_seam_G") or o.get("bend_G_collar") or o["bend_G"])
         if len(H6):
-            cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
+            hinges.append((H6, np.full(len(H6), Gs * CLOTH_Q_SCALE), np.full(len(H6), float(o.get("bend_seam_dtheta", 0.0))), np.zeros(len(H6), bool)))
+            cl.sbend = SeamBending(cl, H6, uv, X, *hinges[0][1:3])
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
     crease = np.array([float(G["meshes"][i]["piece"].spec.get("crease_deg") or np.inf) for i in pid])
     if o.get("bend_G") and np.isfinite(crease).any():  # spec crease_deg: folds sharper than this in the start shape stay folded at rest
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, crease_hinges
         Hc = crease_hinges(cl, tris, X, crease)
         if len(Hc):
-            sb = (H6, np.full(len(H6), Gs * CLOTH_Q_SCALE), np.full(len(H6), float(o.get("bend_seam_dtheta", 0.0)))) if getattr(cl, "sbend", None) else (Hc[:0], [], [])
-            cl.sbend = SeamBending(cl, np.vstack([sb[0], Hc]), uv, X, np.r_[sb[1], Gv[Hc[:, :4]].min(1) * CLOTH_Q_SCALE], np.r_[sb[2], np.zeros(len(Hc))])
+            hinges.append((Hc, Gv[Hc[:, :4]].min(1) * CLOTH_Q_SCALE, np.zeros(len(Hc)), np.zeros(len(Hc), bool)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))
         log("crease", hinges=int(len(Hc)))
     if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
         from .layer_order import LayerOrder
@@ -543,22 +582,24 @@ def drape(job, out, log, **opts):
         from .start_order import StartOrder
         cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
         log("hold_order", pairs=cl.order.n)
-    if o.get("contact_all"):  # opt-in: no piece may pass through another one; pairs with a stated order or cover are left to those
+    if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
         from .cloth_contact import ClothContact
-        num = {M["name"]: i for i, M in enumerate(G["meshes"])}
-        held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
-        held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+        ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
+        held = ordered | skipped
         cl.contact = ClothContact(cl, tris, pid, held)
-        log("contact_all", left_to_other_rules=len(held))
+        log("contact_all" if not job.get("contact_pairs") else "contact_pairs", left_to_other_rules=len(held))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
         H6 = [seam_hinges(tris, pid, G["pairs"], np.arange(len(G["meshes"])) == i) for i in range(len(G["meshes"]))]
         H6 = np.vstack([h[pid[h[:, 4]] > i] for i, h in enumerate(H6) if len(h)])  # each seam once
+        H6 = H6[~skip_seams([M["name"] for M in G["meshes"]], o.get("bend_seam_flat_skip"), pid[H6[:, 0]], pid[H6[:, 4]])]
         if len(H6):
-            cl.sbend = SeamBending(cl, H6, uv, X, float(o["bend_seam_flat"]) * CLOTH_Q_SCALE)
-            cl.sbend.phi0.assign(np.full(len(H6), np.pi, np.float32))
+            held = {tuple(sorted(e)) for h in hinges for e in np.vstack([h[0][:, [0, 1]], h[0][:, [4, 5]]]).tolist()}  # the collar seam above keeps its own angle
+            H6 = H6[[tuple(sorted(e)) not in held for e in H6[:, :2].tolist()]]
+            hinges.append((H6, np.full(len(H6), float(o["bend_seam_flat"]) * CLOTH_Q_SCALE), np.zeros(len(H6)), np.ones(len(H6), bool)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))  # with the collar seam and the kept folds, which it used to replace
         log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
