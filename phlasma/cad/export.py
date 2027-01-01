@@ -116,8 +116,11 @@ def glb(model, path):
 
 
 def laser_sheets(model, folder, kerf=0.0, gap=None, dogbone_d=None, suffix=""):
-    """nest every plate on the model's sheet (grain along the long side) and write DXF + SVG per sheet.
+    """nest every plate on the model's sheet (grain along the long side) and write DXF + SVG per sheet. Plates of different material or thickness never share
+    a sheet. Inch models stay in inches, everything else is written in mm.
     dogbone_d: CNC bit diameter; relieves every inside corner first (sketch.dogbone)."""
+    from ..core.jobs import BadJob
+    from .lasercut import kerf_losses
     from .nest import nest
     from .sketch import kerf as kerf_off
     import ezdxf
@@ -126,42 +129,62 @@ def laser_sheets(model, folder, kerf=0.0, gap=None, dogbone_d=None, suffix=""):
     plates = [p for p in model.parts if p.kind == "plate"]
     if not plates or not sh:
         return [], {}
-    gap = gap if gap is not None else max(2 * kerf, 0.125 if model.units == "in" else 3.0)
-    sheets, report = nest(plates, sh["w"], sh["h"], gap=gap, margin=sh.get("margin", gap))
+    gap = gap if gap is not None else max(2 * kerf, 0.125 if model.units == "in" else 3.0 / model.mm)
+    if sh.get("thick") is not None:
+        odd = [f"{p.name} ({p.thick:g})" for p in plates if abs(p.thick - sh["thick"]) > 1e-6 * max(1.0, p.thick)]
+        if odd:
+            raise BadJob(f"laser sheets: the sheet is {sh['thick']:g} {model.units} thick, these parts are not: {', '.join(odd)}")
+    for p in plates:
+        lost = kerf_losses(p.poly, kerf)
+        if lost:
+            raise BadJob(f"laser sheets: part {p.name}: a {kerf:g} {model.units} kerf is wider than the hole or slot at {lost[:4]}: it would be missing from the file")
+    stocks = {}
+    for p in plates:
+        stocks.setdefault((p.material, round(p.thick, 6)), []).append(p)
+    report = {"sheets": 0, "utilisation": [], "too_big": [], "sheet_size": [sh["w"], sh["h"]], "stock": []}
     os.makedirs(folder, exist_ok=True)
     files = []
-    for si, placed in enumerate(sheets):
-        doc = ezdxf.new("R2010")
-        doc.units = dxu.IN if model.units == "in" else dxu.MM
-        doc.layers.add("CUT_INNER", color=5)
-        doc.layers.add("CUT_OUTER", color=1)
-        doc.layers.add("LABEL", color=7)
-        msp = doc.modelspace()
-        svg = []
-        S = model.mm   # svg in mm
-        for name, g in placed:
-            if dogbone_d:
-                from .sketch import dogbone
-                g = dogbone(g, dogbone_d)
-            g = kerf_off(g, kerf)
-            for pg in getattr(g, "geoms", [g]):
-                for ring in pg.interiors:
-                    pts = list(ring.coords)
-                    msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CUT_INNER"})
-                    svg.append(_svg_path(pts, S, sh["h"], "#0000FF"))
-                pts = list(pg.exterior.coords)
-                msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CUT_OUTER"})
-                svg.append(_svg_path(pts, S, sh["h"], "#FF0000"))
-        f = os.path.join(folder, f"{safe(model.name)}{suffix}_sheet{si + 1}.dxf")
-        doc.saveas(f)
-        fs = f[:-4] + ".svg"
-        W, H = sh["w"] * S, sh["h"] * S
-        with open(fs, "w") as fh:
-            fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.3f}mm" height="{H:.3f}mm" '
-                     f'viewBox="0 0 {W:.3f} {H:.3f}">\n<!-- blue = inner cuts (run first), red = outer cuts (run last) -->\n')
-            fh.write("\n".join(svg))
-            fh.write("\n</svg>\n")
-        files += [f, fs]
+    U = 1.0 if model.units == "in" else model.mm          # model unit -> DXF unit (inches stay, the rest becomes mm)
+    for (material, thick), group in stocks.items():
+        # the path runs kerf / 2 outside the part, so that much margin is always needed
+        sheets, rep = nest(group, sh["w"], sh["h"], gap=max(gap, kerf), margin=max(sh.get("margin", gap), kerf / 2))
+        report["sheets"] += rep["sheets"]
+        report["utilisation"] += rep["utilisation"]
+        report["too_big"] += rep["too_big"]
+        report["stock"] += [{"material": material, "thick": thick}] * rep["sheets"]
+        tag = "" if len(stocks) == 1 else f"_{material or 'material'}_{thick:g}"
+        for si, placed in enumerate(sheets):
+            doc = ezdxf.new("R2010")
+            doc.units = dxu.IN if model.units == "in" else dxu.MM
+            doc.layers.add("CUT_INNER", color=5)
+            doc.layers.add("CUT_OUTER", color=1)
+            doc.layers.add("LABEL", color=7)
+            msp = doc.modelspace()
+            svg = []
+            S = model.mm   # svg in mm
+            for name, g in placed:
+                if dogbone_d:
+                    from .sketch import dogbone
+                    g = dogbone(g, dogbone_d)
+                g = kerf_off(g, kerf)
+                for pg in getattr(g, "geoms", [g]):
+                    for ring in pg.interiors:
+                        pts = list(ring.coords)[:-1]
+                        msp.add_lwpolyline([(x * U, y * U) for x, y in pts], close=True, dxfattribs={"layer": "CUT_INNER"})
+                        svg.append(_svg_path(pts, S, sh["h"], "#0000FF"))
+                    pts = list(pg.exterior.coords)[:-1]
+                    msp.add_lwpolyline([(x * U, y * U) for x, y in pts], close=True, dxfattribs={"layer": "CUT_OUTER"})
+                    svg.append(_svg_path(pts, S, sh["h"], "#FF0000"))
+            f = os.path.join(folder, f"{safe(model.name)}{suffix}{tag}_sheet{si + 1}.dxf")
+            doc.saveas(f)
+            fs = f[:-4] + ".svg"
+            W, H = sh["w"] * S, sh["h"] * S
+            with open(fs, "w") as fh:
+                fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.3f}mm" height="{H:.3f}mm" '
+                         f'viewBox="0 0 {W:.3f} {H:.3f}">\n<!-- blue = inner cuts (run first), red = outer cuts (run last) -->\n')
+                fh.write("\n".join(svg))
+                fh.write("\n</svg>\n")
+            files += [f, fs]
     return files, report
 
 
@@ -190,23 +213,39 @@ def _frac(x, den=32):
     return f"{w} {r // g}/{den // g}" if w else f"{r // g}/{den // g}"
 
 
+def _stick_size(shape, grain=None):
+    """(length along the grain, width, thickness) of a solid as it lies on the bench: a part that stands at an angle in the assembly is measured
+    along its own sides, not along the room's axes. grain: "x", "y" or "z" (the nearest side is taken), else the longest side."""
+    bb = shape.bounding_box().size
+    axes, e = np.eye(3), np.array([bb.X, bb.Y, bb.Z])
+    ob = shape.oriented_bounding_box()
+    o = np.array([ob.size.X, ob.size.Y, ob.size.Z])
+    if np.prod(o) < 0.999 * np.prod(e):
+        pl = ob.plane
+        axes, e = np.array([[v.X, v.Y, v.Z] for v in (pl.x_dir, pl.y_dir, pl.z_dir)]), o
+    g = int(np.argmax(np.abs(axes[:, "xyz".index(grain)]))) if grain else int(np.argmax(e))
+    W, T = sorted([float(e[i]) for i in range(3) if i != g], reverse=True)
+    return float(e[g]), W, T
+
+
 def cutlist(model, folder):
     """one row per group of identical parts: finished L x W x T along the grain, rough blank, species, qty.
     Plates: L along u (grain). Solid sticks: L along their grain axis. Stones, layers and bought parts skipped."""
     import csv
     rows = {}
     for p in model.parts:
-        if p.role in ("stone", "layer", "bought") or p.material in ("", "enamel"):
+        if p.role in ("stone", "layer", "bought") or p.material == "enamel":
             continue
         if p.kind == "plate":
             x0, y0, x1, y1 = p.poly.bounds
             L, W, T = x1 - x0, y1 - y0, p.thick
+        elif p.kind == "brep":
+            L, W, T = _stick_size(p.shape, p.meta.get("grain"))          # true size: tenons included
         else:
-            bb = p.shape.bounding_box() if p.kind == "brep" else None    # true size: tenons included
-            e = np.array([bb.size.X, bb.size.Y, bb.size.Z]) if bb else (p.mesh().bounds[1] - p.mesh().bounds[0])
+            e = p.mesh().bounds[1] - p.mesh().bounds[0]
             g = "xyz".index(p.meta.get("grain", "xyz"[int(np.argmax(e))]))
             L = float(e[g]); W, T = sorted([float(e[i]) for i in range(3) if i != g], reverse=True)
-        key = (p.material, round(L, 4), round(W, 4), round(T, 4), p.kind)
+        key = (p.material or "material not set", round(L, 4), round(W, 4), round(T, 4), p.kind)
         rows.setdefault(key, []).append(p.name)
     inch = model.units == "in"
     one_in = 1.0 if inch else 25.4 / model.mm
