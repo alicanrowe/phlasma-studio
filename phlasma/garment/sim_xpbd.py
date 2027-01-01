@@ -565,7 +565,7 @@ class Cloth:
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
         contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
-        if contact is not None and self_r > 0:
+        if contact is not None and (self_r > 0 or contact.always):
             contact.begin()
             hooks.append(contact)
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
@@ -592,6 +592,9 @@ class Cloth:
                 seg = []
             seg.append("last" if it == iters - 1 else "body")
         self._run(seg, ops, frozen)
+        if contact is not None and contact in hooks:
+            for _ in range(contact.final):  # where the body squeezes two sheets together (arm on torso), its clearance gives way, not their order
+                contact.project()
         wp.launch(k_vel, n, [self.x, self.xp, self.v, dt, 3.0], device=self.dev)
 
     def _split(self, kernel, args):

@@ -1,0 +1,5 @@
+{"material": "milled walnut", "thickness_mm": 6.35, "gap_mm": 4.0, "lead_in_mm": 2.0,
+ "sheet": {"w_mm": 914.4, "h_mm": 457.2, "grain": "x", "margin_mm": 6.0},
+ "generate": [{"finger_box": {"length_mm": 180, "width_mm": 110, "height_mm": 70, "finger_mm": 12, "clearance_mm": 0.1,
+   "extras": {"front": {"holes": [{"circle": [90, 42, 11]}], "score": [{"rrect": [25, 22, 130, 38, 6]}]},
+              "back": {"engrave": [[[90, 30], [102, 42], [90, 54], [78, 42]]]}}}}]}

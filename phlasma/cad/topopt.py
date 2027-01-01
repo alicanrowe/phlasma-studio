@@ -871,6 +871,28 @@ def _sel_nodes(g, spec):
     return g.nodes_where(spec.get("at", {}))
 
 
+def _rigid_modes(g):
+    """ndof x (3 or 6): translations and rotations of the whole grid, coordinates centred and scaled to about 1"""
+    X = (g.ncoord - g.ncoord.mean(0)) / max(g.shape)
+    R = np.zeros((g.ndof, 3 * g.dim - 3))
+    for d in range(g.dim):
+        R[d::g.dim, d] = 1.0
+    for k, (a, b) in enumerate([(0, 1)] if g.dim == 2 else [(0, 1), (1, 2), (2, 0)]):
+        R[a::g.dim, g.dim + k], R[b::g.dim, g.dim + k] = -X[:, b], X[:, a]
+    return R
+
+
+def load_path(g, xp, fixed, loads, level=0.5):
+    """does the thresholded result join every loaded node to a support? Elements are joined when they share a face (an edge in 2D); a shared corner carries no bending."""
+    from scipy.ndimage import label
+    lab = label((np.asarray(xp) > level).reshape(g.shape, order="F"))[0].reshape(-1, order="F")
+    held = set(lab[np.isin(g.enodes, np.unique(np.asarray(fixed) // g.dim)).any(1)].tolist()) - {0}
+    node_ok = np.zeros(g.nnode, bool)
+    node_ok[g.enodes[np.isin(lab, sorted(held))].reshape(-1)] = True
+    lost = {i: int((~node_ok[n]).sum()) for i, n in ((i, np.unique(np.nonzero(F)[0] // g.dim)) for i, F in enumerate(loads)) if not node_ok[n].all()}
+    return {"pass": not lost, "loaded_nodes_without_a_path": lost, "bodies": int(lab.max())}
+
+
 def problem_from_job(job):
     """Build the TopOpt problem dict from a job (see `topopt` docstring)."""
     shape = [int(v) for v in job["shape"]]
@@ -917,6 +939,17 @@ def problem_from_job(job):
             for d in range(g.dim):
                 np.add.at(F, g.dim * nodes + d, f[d] * scale)
         loads.append(F)
+    w = job.get("weights") or [1.0] * len(loads)
+    if len(w) != len(loads) or not all(math.isfinite(float(v)) and float(v) > 0 for v in w):
+        raise ValueError(f"topopt: weights must give one number above zero per load case ({len(loads)}), got {w}: a case with weight 0 is not designed for, one below 0 is designed against")
+    for i, F in enumerate(loads):
+        if not np.all(np.isfinite(F)) or not np.any(F):
+            raise ValueError(f"topopt: load case {i} is {'not finite' if not np.all(np.isfinite(F)) else 'zero'}: there is nothing to design for")
+    if not 0 < float(job.get("volfrac", 0.4)) <= 1:
+        raise ValueError(f"topopt: volfrac is {job['volfrac']}; it is the share of the box to fill, above 0 and up to 1")
+    R, nr = _rigid_modes(g), 3 * g.dim - 3
+    if np.linalg.matrix_rank(R[fixed], tol=1e-6) < nr:
+        raise ValueError(f"topopt: the supports leave the part free to slide or turn (they stop {np.linalg.matrix_rank(R[fixed], tol=1e-6)} of {nr} rigid motions)")
     solid = np.zeros(g.nel, bool)
     void = np.zeros(g.nel, bool)
     for pz in job.get("passive", []):
@@ -984,6 +1017,7 @@ def topopt(job, out, log, **opts):
               "grayness": {"pass": bool(gray <= gray_limit) if projection else True, "value": round(gray, 5), "limit": gray_limit,
                            "note": "Mnd = 4 mean(xp(1-xp)); only gated when projection is on"},
               "converged": {"pass": bool(res["iterations"] < int(job.get("max_iter", 300))), "iterations": res["iterations"]}}
+    checks["load_path"] = load_path(tp.grid, xp, prob["fixed"], prob["loads"], lvl)
     if tp.grid.dim == 3:
         checks["surface_closed"] = {"pass": geo["watertight"]}
     summary = {"label": LABEL, "shape": prob["shape"], "volfrac": tp.volfrac, "rmin": float(prob["rmin"]), "penal": tp.penal, "update": job.get("update", "mma"),
