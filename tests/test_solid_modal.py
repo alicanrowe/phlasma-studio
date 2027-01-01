@@ -340,7 +340,8 @@ def test_check_passes_a_stiff_part_and_rejects_resonance(plate_dir):
     bad = SM.modal_check(spec(avoid=[{"hz": [f * 1.05, f * 1.5], "margin": 0.2, "why": "spindle range"}]), plate_dir)
     assert not bad["pass"] and [r["pass"] for r in bad["rows"]].count(False) == 1 and "spindle range" in [r for r in bad["rows"] if not r["pass"]][0]["text"]
     soft = SM.modal_check(spec(min_hz=f * 1.01), plate_dir)
-    assert not soft["pass"] and [r for r in soft["rows"] if not r["pass"]][0]["value"] == pytest.approx(f)
+    assert not soft["pass"] and [r for r in soft["rows"] if not r["pass"]][0]["value"] == soft["result"]["judged_hz"][0]
+    assert 0.97 * f < soft["result"]["judged_hz"][0] < f
 
 
 def test_check_searches_up_to_a_high_band(plate_dir):
@@ -348,15 +349,83 @@ def test_check_searches_up_to_a_high_band(plate_dir):
     assert r["result"]["elastic_hz"][-1] > 3030.0 and len(r["result"]["elastic_hz"]) > 1
 
 
-def test_check_rejects_a_loose_part_and_an_unsettled_mesh(plate_dir):
-    loose = SM.modal_check(spec(min_hz=10.0, fixes=[{"select": {"plane": "z", "at": 0.0}, "dofs": "z"}]), plate_dir)
+def test_check_rejects_a_loose_part_and_an_unsettled_mesh(plate_dir, monkeypatch):
+    loose = SM.modal_check(spec(min_hz=10.0, symmetry=False, fixes=[{"select": {"plane": "z", "at": 0.0}, "dofs": "z"}]), plate_dir)
     row = [r for r in loose["rows"] if not r["pass"]]
     assert not loose["pass"] and len(row) == 1 and row[0]["value"] == 3
-    assert SM.modal_check(spec(min_hz=10.0, fixes=[]), plate_dir)["pass"]  # free-free on purpose
+    assert SM.modal_check(spec(min_hz=10.0, fixes=[], free=True), plate_dir)["pass"]  # free-free on purpose
+    monkeypatch.setattr(SM, "MAX_MESHES", 2)
     rough = SM.modal_check(spec(min_hz=10.0, convergence_max=1e-5), plate_dir)
     assert not rough["pass"] and "settle" in [r for r in rough["rows"] if not r["pass"]][0]["text"]
-    same = SM.modal_check(spec(min_hz=10.0, maxh_mm=9.5, refine=9.4), plate_dir)  # the same mesh twice must not count as converged
-    assert not same["pass"] and "barely finer" in same["rows"][-1]["text"]
+    real = SM.SC.mesh_curved
+    monkeypatch.setattr(SM.SC, "mesh_curved", lambda geo, h, **kw: real(geo, 10.0))  # a mesher that ignores the request: the same mesh must not count as converged
+    same = SM.modal_check(spec(min_hz=10.0), plate_dir)
+    assert not same["pass"] and "really finer" in same["rows"][0]["text"]
+
+
+# ---------------------------------------------------------------- false passes found by review, 1 Jan 2027
+@pytest.mark.parametrize("change, say", [
+    ({"fixs": BAR["fixes"], "fixes": None}, "fixs"), ({"fixes": None}, "free"), ({"fixes": []}, "free"), ({"free": True}, "fixes are given"),
+    ({"free": "false"}, "true or false"), ({"mass": [{"select": TIP, "mass_kg": 1}]}, "masses"), ({"loads": []}, "preload"),
+    ({"masses": [{"select": TIP, "mass_kg": 1, "att": [0, 0, 0]}]}, "att"), ({"fixes": [{"select": {"plane": "x", "at": 0.0, "tolerance": 1}}]}, "tolerance"),
+    ({"fixes": [{"select": {"plane": "x", "at": 0.0, "box": [[0, 0, 0], [1, 1, 1]]}}]}, "exactly one"), ({"fixes": [{"select": {"plane": "x", "at": 0.0}, "on": "point"}]}, "points"),
+    ({"fixes": [{"select": {"plane": {"point": [0, 0, 0], "norm": [1, 0, 0]}}}]}, "norm"), ({"avoid": [{"hz": 250, "margn": 0.5}]}, "margn"),
+    ({"avoid": [{"hz": 250, "margin": 0}]}, "judges nothing"), ({"rho_kg_m3": 7.85}, "kg/m3"), ({"rho_kg_m3": 7.85e-9}, "kg/m3"), ({"E_mpa": 2e11}, "MPa"),
+    ({"allow_rigid_modes": -1}, "allow_rigid_modes")])
+def test_misread_specs_are_refused(plate_dir, change, say):
+    d = {k: v for k, v in spec(**{"min_hz": 10.0, **change}).items() if v is not None}
+    with pytest.raises(BadJob, match=say):
+        SM.modal_check(d, plate_dir)
+
+
+def test_a_mode_inside_the_band_fails_at_margin_zero(plate_dir):
+    r = SM.modal_check(spec(avoid=[{"hz": [100.0, 400.0], "margin": 0}]), plate_dir)
+    bad = [x for x in r["rows"] if not x["pass"]]
+    assert not r["pass"] and len(bad) == 1 and "in the band" in bad[0]["text"]
+
+
+def test_thin_web_between_two_holes_is_not_overrated(tmp_path):
+    # 80 x 20 x 8 mm steel, two R8 holes leave a 0.4 mm web. Straight tets passed it at 167.8 Hz; a 0.2 mm local mesh (91 k unknowns) gives 62.5 Hz,
+    # a hinge in beam theory 60.2 Hz
+    s = bd.Box(80, 20, 8, align=(bd.Align.MIN, bd.Align.CENTER, bd.Align.MIN))
+    for sg in (1, -1):
+        s -= bd.Pos(40, sg * 8.2, 4) * bd.Cylinder(8, 20)
+    bd.export_step(s, str(tmp_path / "hinge.step"))
+    b = {"geometry": "hinge.step", "maxh_mm": 8.0, "refine": 5.0, "modes": 1, "fixes": BAR["fixes"], **SPEC_STEEL, "rho_kg_m3": 7850.0}
+    r = SM.modal_check({**b, "min_hz": 100.0}, str(tmp_path))
+    assert not r["pass"] and len(r["result"]["meshes"]) > 2  # two meshes were not enough, and it noticed
+    assert r["result"]["judged_hz"][0] == pytest.approx(62.5, rel=0.03)
+    assert r["result"]["elastic_hz"][0] == pytest.approx(62.5, rel=0.06)
+    assert r["result"]["meshes"][0]["elastic_hz"][0] > 150
+
+
+def test_small_round_rod_settles(tmp_path):
+    bd.export_step(bd.Cylinder(5, 100, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)), str(tmp_path / "rod.step"))
+    r = SM.modal_check({"geometry": "rod.step", "maxh_mm": 5.0, "modes": 8, "min_hz": 690.0, "fixes": [{"select": {"plane": "z", "at": 0.0}}], **SPEC_STEEL,
+                        "rho_kg_m3": 7850.0}, str(tmp_path))
+    f = r["result"]["elastic_hz"]
+    assert r["pass"], [x["text"] for x in r["rows"]]
+    c = math.sqrt(200e9 / 7850)  # m/s; rod of length 0.1 m
+    assert f[0] == pytest.approx(3.516 / (2 * math.pi) * c * 0.0025 / 0.01, rel=0.01)  # Euler-Bernoulli 706 Hz
+    assert f[4] == pytest.approx(c / math.sqrt(2.6) / 0.4, rel=0.01) and f[7] == pytest.approx(c / 0.4, rel=0.01)  # torsion, axial
+
+
+def test_touching_solids_must_be_declared_bonded(tmp_path):
+    a = bd.Box(100, 20, 10, align=MIN3)
+    bd.export_step(bd.Compound(children=[a, bd.Pos(100, 0, 0) * bd.Box(100, 20, 10, align=MIN3)]), str(tmp_path / "two.step"))
+    s = spec(geometry="two.step", min_hz=10.0, masses=[])
+    with pytest.raises(BadJob, match="bonded"):
+        SM.modal_check(s, str(tmp_path))
+    assert SM.modal_check({**s, "bonded": True}, str(tmp_path))["pass"]
+
+
+def test_symmetry_cut_must_be_acknowledged(plate_dir):
+    s = spec(min_hz=10.0, masses=[], fixes=BAR["fixes"] + [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"}])
+    with pytest.raises(BadJob, match="symmetry"):
+        SM.modal_check(s, plate_dir)
+    r = SM.modal_check({**s, "symmetry": True}, plate_dir)
+    assert r["pass"] and "antisymmetric" in r["result"]["warnings"][0] and "NOT seen" in r["rows"][2]["assumes"]
+    assert SM.modal_check({**s, "symmetry": False}, plate_dir)["result"]["warnings"] == []
 
 
 def test_solver_failures_fail_the_part(plate_dir, monkeypatch):
