@@ -44,7 +44,39 @@ SuperLU direct below 60 000 dofs, pyamg smoothed aggregation + CG (rigid-body mo
 fallback when AMG stalls. LE10 at 71 k dofs: SuperLU 71 s, pyamg 11 s (37 iterations), same sigma_yy to 1e-12. Slender P2 beams
 stall smoothed aggregation (residual 1e-5 after 300 iterations on the 13 k-dof cantilever), hence the fallback.
 
+## 4. What the check judges (1 Jan 2027)
+
+Sections 1-3 are single solves with `run()` on straight-sided tets, unchanged. `static_check` and the verb `solid_fea` give the verdict, on meshes that follow the CAD surface:
+
+- **Factor of safety.** Peak of the quadrature points and node averages on the finer mesh, moved up by the change between the meshes, raised by an error band of 40 % (STL 50 %; the one of `solid_buckling`, whose peak reading it
+  shares; a job can only raise it). Default limit 1.5, MY CHOICE, and the row says so. No yield given: fails as not judged. One mesh is enough when it fails by more than any finer mesh could win back.
+  Ductile (and every material taken by name): von Mises, or half the largest tension if that is more. Brittle: largest principal stress against `yield_mpa`, the strength at which it breaks. Typed by hand without `material_kind`: the larger of von Mises and largest tension.
+- **Sharp inside corners** have no finite elastic stress. The row estimates what a corner of `corner_radius_mm` (0.2 mm assumed, MY CHOICE) reaches, see below. Unfilleted corners pass only at low stress, about a tenth of yield; give the real radius, or draw the fillet.
+- **Buckling**, whenever anything is under compression: lowest mode on the first mesh x 0.9, AISC E3 column curve, NASA knock-down for thin curved walls. A face held along its normal only counts as a symmetry cut unless `symmetry` is false. `solid_buckling` is the full check.
+- **Supports.** More than half of a load on held nodes, or loads that cancel node by node, are refused. A support that encloses over 40 % of the part fails unless `deep_support` is true. Less than that is only mentioned: **a clamp drawn a little too deep still hides the root.**
+- **Bodies.** Pieces not joined through a face are refused. Solids that touch are taken as one piece and the row says so (`bonded`: false refuses them).
+- **Mesh change** at most 15 %, MY CHOICE, for peak stress and displacement; a third mesh is made when the second has not settled. A peak that stays safe when moved by twice its change is not counted (the rule of `solid_contact`).
+- **Balance** is measured against the sum of the load magnitudes, so internal pressure or two opposite pulls are judged too. For very slender parts the limit is the round-off of the sum, never above 1e-4.
+- Yield / E above 0.2, a displacement above 0.1 x the part size, and E, yield or nu no material has are refused or failed.
+
+**Measured error of the peak.** True = von Mises on a mesh refined at the peak (size r / 4; hole and web 0.3 mm), or 6 P L / (b h^2) at a clamp. Starting sizes 60, 15 (20), 7 (10) and 4 (5) mm. Negative = too low = unsafe.
+
+| parts | worst raw | worst judged, before the band | true / judged |
+|---|---|---|---|
+| STEP: angle bracket r 1, flat bar r 1, slot r 1, hole d 8, 0.4 mm web | -9.3 % (web) | -6.2 % | 1.07 |
+| STEP, clamped root: bars and strips 100 long, stubs 12 to 30 long | -12.6 % | -11.7 % (20 x 30 x 4 lug) | 1.13 |
+| STL: bracket, bar, slot, hole; r 0.4 and r 1 | -27.4 % | -26.3 % | 1.36 |
+
+Before a rule was added for it, a stub meshed with elements as big as itself read its root 33 to 52 % low: elements at the rim of a support count with their mean. The first mesh is now made finer until those hold under 15 % of the volume.
+The web was measured before the single-mesh shortcut; the strip and its load are in no test. These are few parts, not a proof for others.
+
+**Sharp corners.** Mean stress of the elements at the corner x 1.8 x (element size / radius)^0.4555 (the exponent of a 90 degree corner, Williams 1952). Without the 1.8 it gave 0.58 to 1.14 of the true peak of the same part with a real r 0.4 or r 1 fillet
+(angle bracket, flat bar, slot, shaft; sizes 2 to 12 mm), so the estimate is 1.05 to 2.05 x the true value. Not measured at r 0.2.
+
 ## Known limits
 
-Straight-sided tets (curved faces are faceted at maxh), linear static only, small strain, isotropic material, no contact, no bolts,
-no adaptive refinement, no singularity detection at re-entrant corners or point supports.
+Of `run()`: straight-sided unless `curved=True`, no verdict. On curved tets LE10 reads -2.3 % at 150 mm instead of -0.5 % and nears the target slowly (-1.9 % at 80 mm with plain node averages); the straight chords happen to help there.
+The factor of safety is for static load only: no fatigue, no preload. Large displacement, plasticity and contact are other tools.
+
+Linear static only, small strain, isotropic material, no contact, no bolts,
+no moment, pin or bearing loads.
