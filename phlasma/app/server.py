@@ -16,7 +16,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import catalog, parse, preview, runs
+from . import catalog, fixes, parse, preview, progress, runs, sims
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]")
@@ -129,9 +129,13 @@ class Handler(BaseHTTPRequestHandler):
                         a = runs._read(os.path.join(root, "app.json"), {})
                         c = catalog.CATALOG.get(a.get("verb"), {})
                         v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})), "error": a.get("error")}
+                    elif v.get("failure"):
+                        v["failure"]["fixes"] = fixes.read(root)["fixes"]
                     if v.get("parts"):
                         self.server.preview.warm()
-                    return self._send(200, v)
+                    return self._send(200, sims.settle(v))
+                if seg[2] == "fixes":
+                    return self._send(200, self.server.fixer.get(seg[1], root))
                 if seg[2] == "events":
                     return self._events(seg[1], root)
                 if seg[2] == "job.json":
@@ -164,6 +168,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "job must be an object")
             if b.get("parent") and not runs.root_of(b["parent"]):
                 raise Problem(400, "no such parent run")
+            b["job"] = {k: v for k, v in b["job"].items() if v is not None}      # null lets go of a size that was held
+            ready = fixes.adopt(b["parent"], verb, b["job"], {k: b[k] for k in ("request", "stated", "why") if k in b}) if b.get("parent") else None
+            if ready:      # the fix search already made exactly this part
+                return self._send(201, runs.info(ready))
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated", []), why=b.get("why", {}), title=catalog.CATALOG[verb]["title"])
             self.server.pool.submit(rid)
             return self._send(201, runs.info(rid))
@@ -180,21 +188,25 @@ class Handler(BaseHTTPRequestHandler):
         raise Problem(404, "no such route")
 
     def _events(self, rid, root):
-        """server-sent events: every log line of the run as it lands, then one `done` with the final status"""
+        """server-sent events: every log line of the run as it lands (and `progress`, the same in plain words), one `done` as soon as the verdict is in, then
+        a `sim` for each simulation as it finishes and one `end`. A listener may leave at `done`."""
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close")):
             self.send_header(k, v)
         self.end_headers()
         self.close_connection = True
         pos, last, log = 0, time.time(), os.path.join(root, "out", "log.jsonl")
-        state = None
+        state, told, sent = None, None, set()
         while True:
             i = runs.info(rid)
             if i is None:
                 return
-            if i["status"] != state:
-                state = i["status"]
+            changed, state = i["status"] != state, i["status"]
+            if changed and state in runs.LIVE:
                 self._ev("state", i)
+                if told is None:
+                    told = progress.Progress(i["verb"])
+                    self._ev("progress", told.start())
             if os.path.exists(log):
                 with open(log, "rb") as f:
                     f.seek(pos)
@@ -203,9 +215,23 @@ class Handler(BaseHTTPRequestHandler):
                 pos += len(whole)
                 for line in whole.decode(errors="replace").splitlines():
                     self._ev("log", line)
+                    p = told and told.feed(line)
+                    if p:
+                        self._ev("progress", p)
                     last = time.time()
             if state not in runs.LIVE:
-                return self._ev("done", i)
+                if changed:      # after the last log line, so nothing about the work arrives once the verdict has
+                    self._ev("state", i)
+                v = sims.settle(runs._read(os.path.join(root, "view", "view.json"), {}))
+                if "done" not in sent:
+                    sent.add("done")
+                    self._ev("done", i)
+                for s in v.get("sims", []):
+                    if s["kind"] == "stress" and s.get("state") != "running" and s["id"] not in sent:
+                        sent.add(s["id"])
+                        self._ev("sim", s)
+                if not sims.live(v):
+                    return self._ev("end", {})
             if time.time() - last > 10:
                 self.wfile.write(b": still here\n\n")
                 self.wfile.flush()
@@ -234,9 +260,11 @@ class Server(ThreadingHTTPServer):
     def __init__(self, addr, workers=None, key=None):
         super().__init__(addr, Handler)
         self.key, self.pool, self.preview = key, runs.Pool(workers), preview.Previewer()
+        self.fixer = fixes.Fixer(self.pool._spawn)
 
     def close(self):
         self.shutdown()
+        self.fixer.close()
         self.pool.close()
         self.preview.close()
         self.server_close()
@@ -268,6 +296,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
+        s.fixer.close()
         s.pool.close()
         s.preview.close()
         s.server_close()

@@ -102,6 +102,7 @@ def stage(job, out, log, **opts):
                     row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": 0.0, "within_chart": False, "error": str(e)[:100], "spec": spec}
                 row["pass"] = bool(row["within_chart"] and row["margin"] >= need)
                 table.append(row)
+                log("drive_tried", axis=axis, motor=motor, lead=lead, margin=row["margin"], passes=row["pass"])
                 cands.append(row)
             ok = [c for c in cands if c["pass"]]
             if ok:
