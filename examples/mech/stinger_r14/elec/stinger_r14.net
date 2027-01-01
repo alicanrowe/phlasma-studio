@@ -2,7 +2,7 @@
   (design (source "stinger_r14") (tool "phlasma.elec"))
   (components
     (comp (ref "INL") (value "iec_inlet") (libsource (lib "phlasma") (part "iec_inlet")))
-    (comp (ref "PSU") (value "mean_well_hlg_150h_24a") (libsource (lib "phlasma") (part "mean_well_hlg_150h_24a")))
+    (comp (ref "PSU") (value "mean_well_hlg_185h_24a") (libsource (lib "phlasma") (part "mean_well_hlg_185h_24a")))
     (comp (ref "ES1") (value "estop_nc2") (libsource (lib "phlasma") (part "estop_nc2")))
     (comp (ref "K1") (value "contactor_24vdc") (libsource (lib "phlasma") (part "contactor_24vdc")))
     (comp (ref "U1") (value "btt_octopus_v1_1") (libsource (lib "phlasma") (part "btt_octopus_v1_1")))

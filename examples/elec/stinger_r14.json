@@ -13,8 +13,8 @@
   },
   {
    "ref": "PSU",
-   "type": "mean_well_hlg_150h_24a",
-   "bom_expect": "HLG"
+   "type": "mean_well_hlg_185h_24a",
+   "bom_expect": "HLG-185H"
   },
   {
    "ref": "ES1",
@@ -400,7 +400,7 @@
    "board": "U1",
    "socket": "M1",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.8,
+   "run_current_a": 1.7,
    "klipper": "stepper_y",
    "cooled_by": "FAN1"
   },
@@ -409,7 +409,7 @@
    "board": "U1",
    "socket": "M2",
    "type": "tmc2209_v1_3",
-   "run_current_a": 1.8,
+   "run_current_a": 1.7,
    "klipper": "stepper_z",
    "cooled_by": "FAN1"
   },

@@ -1,6 +1,6 @@
-"""r14b balance check: the pitch and Z drive margins (same `phlasma.cad.drives.check_drive` as `phlasma verify`) for the pitching assembly as rebuilt in CAD.
-Inputs are read from the CAD (the private CAD repo stinger.py: steel core, lightened plates): mass, centre of mass in world y,z at the hone pose, and the radius of gyration
-about the trunnion from part centroids. The baseline row repeats the r14 numbers (15.27 kg) so the change is read against the same code.
+"""r15 balance check: the pitch and Z drive margins (same `phlasma.cad.drives.check_drive` as `phlasma verify`) for the pitching assembly as rebuilt in CAD.
+Inputs are read from the CAD (tools/cad_masses.py on the private CAD repo): mass, centre of mass in world y,z at the hone pose, and the radius of gyration
+about the trunnion from part centroids. The older rows repeat the r14 numbers so every change is read against the same code; all rows use the r15 motor currents and the r15 6.32 kg of yoke, reducer and carriage on the Z nut.
 Run from this folder with PYTHONPATH set to the repo root:  python3 stinger_r14_balance.py"""
 import copy, json, os
 from phlasma.cad import verbs as VB, drives as DR
@@ -17,7 +17,8 @@ def margins(mass, cg_y, cg_z, rg):
     for name in ("pitch", "zcar"):
         spec, loads = copy.deepcopy(DRV[name]), copy.deepcopy(man["loads"])
         spec["lumped"][0].update(mass_kg=mass, world_point=[0.0, cg_y, cg_z], rg_mm=rg)
-        loads[0].update(world_point=[0.0, cg_y, cg_z]); loads[0]["force"][2] = -mass * 9.80665
+        for l in [loads[0]] + spec.get("loads", [])[:1]:          # the Z drive has its own copy of the weight
+            l["world_point"] = [0.0, cg_y, cg_z]; l["force"][2] = -mass * 9.80665
         r = DR.check_drive(mech, spec, loads)
         out[name] = round(r["margin"], 3)
     return out

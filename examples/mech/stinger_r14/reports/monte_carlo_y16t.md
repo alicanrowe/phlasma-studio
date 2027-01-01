@@ -1,5 +1,7 @@
 # Stinger r14b: Monte Carlo on assumed drive inputs (48 samples, simulation only)
 
+Superseded by `monte_carlo.md` (r15, 16T pulley, masses that also weigh on the Z nut).
+
 Inputs and ranges: see `stinger_monte_carlo.py`. Requirement 1.5x.
 
 | Drive | P(margin >= 1.5) | min | median |

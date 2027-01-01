@@ -2,11 +2,11 @@
  "stinger_r14": {
   "all_rows_verified": true,
   "drive_margins": {
-   "pitch": 2.05,
-   "zcar": 1.74,
-   "xstage_F1800": 5.22,
-   "ystage_stroke": 3.14,
-   "geneva_crank": 11.04
+   "pitch": 1.67,
+   "zcar": 1.53,
+   "xstage_F1800": 4.76,
+   "ystage_stroke": 2.83,
+   "geneva_crank": 45.88
   },
   "maintenance_items": [
    "zcar"

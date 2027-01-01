@@ -1195,6 +1195,46 @@
    },
    "source": "Mean Well HLG-150H-24 datasheet (151.2 W, 6.3 A, 1.7 A at 115 VAC, 0.75 A at 230 VAC, cold start 65 A at 230 VAC, 93 % typ.), meanwell.com/Upload/PDF/HLG-150H/HLG-150H-SPEC.PDF, read 1 Jan 2027"
   },
+  "mean_well_hlg_185h_24a": {
+   "kind": "psu",
+   "v": 24,
+   "max_a": 7.8,
+   "margin": 0.8,
+   "ac_a_115": 2.1,
+   "ac_a_230": 0.9,
+   "inrush_a_230": 65,
+   "eff": 0.935,
+   "slow_blow_ac_fuse": true,
+   "pins": [
+    "L",
+    "N",
+    "PE",
+    "V+",
+    "V-"
+   ],
+   "pin_info": {
+    "L": {
+     "role": "ac"
+    },
+    "N": {
+     "role": "ac"
+    },
+    "PE": {
+     "role": "gnd"
+    },
+    "V+": {
+     "role": "pwr_out",
+     "v": 24,
+     "socket": "DC",
+     "max_a": 7.8
+    },
+    "V-": {
+     "role": "gnd",
+     "socket": "DC"
+    }
+   },
+   "source": "Mean Well HLG-185H-24 datasheet (187.2 W, 7.8 A, 2.1 A at 115 VAC, 0.9 A at 230 VAC, cold start 65 A at 230 VAC, 93.5 % typ., case 228 x 68 x 38.8 mm like the HLG-150H), meanwell.com/Upload/PDF/HLG-185H/HLG-185H-SPEC.PDF, read 1 Jan 2027"
+  },
   "raspberry_pi_4": {
    "kind": "computer",
    "pins": [
