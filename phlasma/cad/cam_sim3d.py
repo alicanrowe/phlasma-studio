@@ -824,15 +824,27 @@ def _disc_max(T, n, r):
 
 
 @nb.njit(cache=True)
-def _closing(T, over, CL, di, dj, dz, out):
-    """CL (in: body limits) raised to the lowest clear tip height where needed, then the lowest swept surface at the `over` pixels"""
+def _closing(T, over, CL, known, di, dj, dz, out):
+    """CL (in: body limits) raised to the lowest clear tip height where needed and not `known` yet, then the lowest swept surface at the `over` pixels"""
     ny, nx = T.shape
-    need = np.zeros(T.shape, np.bool_)
+    lo, hi = dj.min(), dj.max()
+    half = np.zeros(hi - lo + 1, np.int64)                          # the disc row by row
+    for k in range(len(di)):
+        half[dj[k] - lo] = max(half[dj[k] - lo], di[k])
+    edge = np.zeros((ny, nx + 1), np.int64)
     for j, i in zip(*np.nonzero(over)):
-        for k in range(len(di)):
-            a, b = j + dj[k], i + di[k]
-            if 0 <= a < ny and 0 <= b < nx:
-                need[a, b] = True
+        for r in range(len(half)):
+            a = j + lo + r
+            if 0 <= a < ny:
+                edge[a, max(i - half[r], 0)] += 1
+                edge[a, min(i + half[r], nx - 1) + 1] -= 1
+    need = np.zeros(T.shape, np.bool_)
+    for j in range(ny):
+        c = 0
+        for i in range(nx):
+            c += edge[j, i]
+            need[j, i] = c > 0 and not known[j, i]
+            known[j, i] |= c > 0
     for j, i in zip(*np.nonzero(need)):
         v = CL[j, i]
         for k in range(len(di)):
@@ -847,18 +859,23 @@ def _closing(T, over, CL, di, dj, dz, out):
                 out[j, i] = min(out[j, i], CL[a, b] + dz[k])
 
 
-def reachable_surface(T, px, tools, over):
+def reachable_surface(T, px, tools, over, kept=None):
     """lowest surface any of `tools` (shank and holder included) can leave at the `over` pixels without touching T; inf elsewhere. Radii are reduced by
-    0.75 px so that grid rounding calls a doubtful pixel reachable, never the other way round."""
+    0.75 px so that grid rounding calls a doubtful pixel reachable, never the other way round.
+    kept: a dict that belongs to this T and px; what was worked out about T stays in it for the next call."""
+    kept = {} if kept is None else kept
     best = np.full(T.shape, np.inf)
     for t in tools:
         n = int(math.ceil(t.r / px))
         P, O = np.pad(T, n, constant_values=-np.inf), np.pad(over, n)
-        cl = np.full(P.shape, -np.inf)
-        for zl, r, _name in t.body():
-            if T.max() - zl > T.min():
-                rr = max(r / px - 0.75, 0.5)
-                cl = np.maximum(cl, _disc_max(P, int(math.ceil(rr)), rr) - zl)
+        key = (t.r, t.corner_r, *[(z, r) for z, r, _ in t.body()])
+        if key not in kept:
+            cl = np.full(P.shape, -np.inf)
+            for zl, r, _name in t.body():
+                if T.max() - zl > T.min():
+                    rr = max(r / px - 0.75, 0.5)
+                    cl = np.maximum(cl, _disc_max(P, int(math.ceil(rr)), rr) - zl)
+            kept[key] = cl, np.zeros(P.shape, bool)
         R = max(t.r - 0.75 * px, 0.5 * px)
         rc = min(t.corner_r, R)
         g = np.arange(-n, n + 1)
@@ -867,7 +884,7 @@ def reachable_surface(T, px, tools, over):
         m = rho <= R
         q = np.clip(rho[m] - (R - rc), 0, rc)
         out = np.full(P.shape, np.inf)
-        _closing(P, O, cl, di[m], dj[m], rc - np.sqrt(rc * rc - q * q), out)
+        _closing(P, O, *kept[key], di[m], dj[m], rc - np.sqrt(rc * rc - q * q), out)
         best = np.minimum(best, out[n:-n, n:-n])
     return best
 
@@ -1042,7 +1059,7 @@ def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachabl
         left = left & region
     stuck, exact = np.zeros_like(left), False
     if left.any():
-        best = reachable_surface(tg.T, px, list((reach_tools if reach_tools is not None else sim.tools.values())), left)
+        best = reachable_surface(tg.T, px, list((reach_tools if reach_tools is not None else sim.tools.values())), left, tg.__dict__.setdefault("_kept", {}))
         P = np.stack([X[left], Y[left], np.minimum(best[left], 1e9)], 1)
         dz = P[:, 2] - tg.T[left]
         d, nz = near(P, np.minimum(np.maximum(dz, 0), max(3 * leftover_limit, 3 * band, 3 * px)))

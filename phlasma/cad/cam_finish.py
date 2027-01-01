@@ -1454,7 +1454,8 @@ def squeeze(mesh, tool, P, h, need, z_floor, lift=None, node=0.1, finest=0.006, 
     """Places for a cutter that hardly fits: branch and bound over the centre. A cutter shrunk by d all round lies inside every copy of the real one moved by
     up to d, so its drop height bounds the real one from below for all centres within d of a node. Nodes whose bound cannot bring any point of P down to
     need are dropped, the others are split in four, down to `finest` mm. -> (centres, stock (n,) after them). A point that stays over its need cannot be
-    helped, unless only centres in a strip thinner than about `finest` do it, or there were more than `most` nodes."""
+    helped, unless only centres in a strip thinner than about `finest` do it, or there were more than `most` nodes. lift.low(xy, d), if there is one: a lower bound of
+    lift within d of each centre; it only saves time."""
     from scipy.spatial import cKDTree
     sf = Surface(mesh, tool, 0.0, z_floor)
     P, need = np.ascontiguousarray(np.asarray(P, float).reshape(-1, 2)), np.ascontiguousarray(np.asarray(need, float))
@@ -1469,6 +1470,13 @@ def squeeze(mesh, tool, P, h, need, z_floor, lift=None, node=0.1, finest=0.006, 
         if not len(G) or len(G) > most * (20 if s == node else 1):
             break
         small = (max(R - d, 1e-3), max(rc - d, 0.0), 0.0, sf.z_floor)
+        if hasattr(lift, "low"):                                    # where the shank cannot come down far enough, nor anywhere within d
+            low = np.ascontiguousarray(lift.low(G, d))
+            keep = np.zeros(len(G), bool)
+            _useful(*_cells(P[left], need[left]), G, low, d, R, rc, keep)
+            G = np.ascontiguousarray(G[keep])
+            if not len(G):
+                break
         low = np.maximum(_tip_many(G, small, sf.mesh.ix)[0] - min(d, rc), sf.z_floor)
         keep = np.zeros(len(G), bool)
         _useful(*_cells(P[left], need[left]), G, low, d, R, rc, keep)

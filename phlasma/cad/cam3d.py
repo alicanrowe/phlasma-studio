@@ -223,7 +223,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         hf, n3 = stock, 1
     target = Q.target_of(full, hf, low)
     rough_target = target if n3 == 1 else Q.target_of(full, HeightField(hf.x0, hf.y0, px, hf.z[1::3, 1::3]), low)
-    sim, k0, tid, stats = None, 0, None, {"op": "cleanup", "rounds": []}
+    sim, k0, tid, stats, seen = None, 0, None, {"op": "cleanup", "rounds": []}, [-1, None]
 
     def replayed():
         nonlocal sim, k0, tid, hf
@@ -234,6 +234,11 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
 
     def candidates():
         """pixels with stock over the limit, without the inside of areas that the judge's (generous) reach test on its own pixels gives up"""
+        if seen[0] != k0:                                           # the same stock gives the same answer for the next cutter
+            seen[:] = k0, find()
+        return seen[1].copy()
+
+    def find():
         from scipy.ndimage import minimum_filter
         c = sim if n3 == 1 else dataclasses.replace(sim, hf=HeightField(hf.x0, hf.y0, px, hf.z[1::3, 1::3]), target=rough_target, last=sim.last[1::3, 1::3])
         m = J.verdict(c, leftover_limit=lim, unreachable="report", region=None if only is None else inside(c.hf))["_maps"]
@@ -244,6 +249,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
             d = hf.z[on] - target.T[on]
             on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), d)[0] > lim
         return on
+
     def inside(h):
         import shapely
         return shapely.contains_xy(only, *np.meshgrid(h.xc, h.yc))
@@ -270,6 +276,19 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 if len(k):
                     z[k] = np.maximum(w[k], np.minimum(z[k], F.highest(hf, p[k], tool.r + max(px, 0.05) + 0.71 * hf.px + 0.005) - tool.flute_len))
                 return z
+
+            def bound(p, d, top=np.inf):
+                """no clear(q) with q up to d from p is lower: what squeeze() needs to drop places that stock keeps the shank from"""
+                from scipy.ndimage import minimum_filter
+                z = lift[0]
+                n = 2 * (int(d / z.px) + 1) + 1
+                z = _sample(z.like(minimum_filter(z.z, n, mode="constant", cval=-1e5)), p[:, 0], p[:, 1], -1e5)
+                r = tool.r + max(px, 0.05) + 0.71 * hf.px + 0.005 - d
+                k = np.flatnonzero(z > floor)
+                if len(k):
+                    z[k] = np.minimum(z[k], F.highest(hf, p[k], r) - tool.flute_len if r > 0 else -1e5)
+                return np.minimum(z, top)
+            clear.low = bound
             lifted = lift and clear
             if only is not None:
                 import shapely
@@ -281,6 +300,8 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 def lifted(p, lo=lift and clear):
                     """outside the region: higher than all stock"""
                     return np.where(shapely.contains_xy(free, p[:, 0], p[:, 1]), lo(p) if lo else -1e5, top + 1.0)
+                if lift:
+                    lifted.low = lambda p, d: bound(p, d, top + 1.0)
 
             def off(k, z):
                 q = np.clip(z, zt[k], 1e6)

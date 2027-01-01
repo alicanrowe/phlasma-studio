@@ -25,7 +25,22 @@ FILM = 2e-3                                                          # mm: a col
 
 # ---------------------------------------------------------------- STEP
 
+_STEP = {}                                                          # the last few files read: a job asks for its part once per setup
+
+
 def load_step(path, tol, ang=0.1):
+    """see _load_step; the same file, unchanged, is read once"""
+    s = os.stat(path)
+    k = (os.path.abspath(path), s.st_mtime_ns, s.st_size, float(tol), float(ang))
+    if k not in _STEP:
+        m = _load_step(path, tol, ang)
+        while len(_STEP) > 3:
+            _STEP.pop(next(iter(_STEP)))
+        _STEP[k] = m
+    return _STEP[k].copy()
+
+
+def _load_step(path, tol, ang=0.1):
     """STEP solid -> trimesh within tol mm of the true surface, ang: largest turn between facets (rad). The mesher keeps its tolerance along the rims of a
     cylinder but joins them with diagonals over two steps, which lie four times as deep. So the result is measured (centre and edge middles of the 150 longest
     facets, to the STEP surface) and meshed again finer until it holds; the number is in metadata["step_measured_mm"]. On a wide cylinder the mesher stops at the
