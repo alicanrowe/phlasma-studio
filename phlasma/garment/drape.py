@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from . import mannequin as mq
-from . import pattern, place
+from . import dress, pattern, place
 from .sim_xpbd import Cloth
 
 DEFAULTS = dict(h=0.012, pose_from=50.0, pose_to=15.0, dt=1 / 480, iters=4, sew_s=2.0, pose_s=0.8, settle_s=0.6,
@@ -242,6 +242,38 @@ def _part_color(gm):
     except Exception:
         return None
 
+
+def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
+    """the clean render path: items from dress.py, dark_product light rig; returns the files it wrote"""
+    mat = o.get("material") or job.get("material") or "leather"
+    thick = float(o.get("thickness_mm", 1.3 if mat == "leather" else 0.9)) / 1000.0
+    tones, tmat = {}, {}
+    for k, v in (o.get("tones") or {}).items():
+        if isinstance(v, dict):
+            tmat[k], v = v.get("mat", mat), v["color"]
+        tones[k] = _rgb(v)
+    stitch = _rgb(o["stitch"]) if o.get("stitch") else None
+    items, _ = dress.dress(job, G, X, tris, pid, thick, bVp[:n_body], _colour(job, o), mat, stitch, tones, tmat, _rgb,
+                           h=float(o.get("skin_h", 0.003)), log=log)
+    V = np.vstack([it["V"] for it in items if it.get("frame") is not False])
+    items.insert(0, {"name": "mannequin", "V": bVp, "F": bF, "mat": "mannequin", "frame": False,
+                     "color": tuple(o.get("mannequin_color", (0.30, 0.30, 0.31)))})
+    lo, hi = V.min(0), V.max(0)
+    full = o.get("frame", "garment") == "full"
+    tgt, hgt = ((0, 0, 1.02), 1.95) if full else ((lo + hi) / 2, (hi[2] - lo[2]) * 1.2)
+    if o.get("items_dump"):
+        import pickle
+        with open(o["items_dump"], "wb") as fh:
+            pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
+    if o.get("items_only"):
+        return {}
+    from phlasma.core.render import render_views
+    imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"], target=tgt, height=hgt,
+                        device="cpu" if str(dev) == "cpu" else None, log=log, style=o.get("style", "dark_product"),
+                        mats=o.get("mats", {"leather": "steerhide"}), floor=False, ground=o.get("ground", "#000000"))
+    return {"views": [os.path.basename(p) for p in imgs]}
+
+
 def drape(job, out, log, **opts):
     """Sew and drape a 2D pattern job on the mannequin; outputs garment.obj, stills and seam/penetration/stretch checks."""
     o = {**DEFAULTS, **(job.get("sim") or {}), **opts}
@@ -262,6 +294,7 @@ def drape(job, out, log, **opts):
         log("body", path=o["body"], arm_angle=round(o["pose_from"], 1))
     else:
         mq.use_body(None)
+    mq.set_arm_pose(o.get("arm_pose"), o["pose_to"])  # "down": arms hang at the sides (mesh bodies)
     bV, bF = mq.build_mesh(o["mannequin_res"], o["pose_from"])
     n_body = len(bV)  # mannequin only (colliders added below are not drawn)
     W = mq.arm_weights(bV, o["pose_from"])
@@ -473,7 +506,11 @@ def drape(job, out, log, **opts):
         except ImportError:
             log("render_skipped", "warn", reason="bpy not installed (needs Python 3.13); sim outputs are still written")
             o["render"] = False
-    if o["render"]:
+    if o["render"] and o.get("skin", True) and dress.can_dress(job):  # exact outlines, real thickness, built hardware (dress.py)
+        t = time.time()
+        files.update(_dressed(job, o, G, Xf, tris, pid, bVp, bF, n_body, dev, out, log))
+        T["render"] = time.time() - t
+    elif o["render"]:
         t = time.time()
         from phlasma.core.render import render_views
         col = _colour(job, o)
