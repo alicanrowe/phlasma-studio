@@ -15,25 +15,57 @@ import warp as wp
 GIRTH = 1.14   # m, twice the half girth place.py wraps a body piece over
 
 
+@wp.func
+def _gap(x: wp.array(dtype=wp.vec3), i: int, f: wp.vec3i, c: wp.vec3, sgn: float):
+    """(outward normal, how far vertex i lies below the triangle) packed as a vec4."""
+    p0, p1, p2 = x[f[0]], x[f[1]], x[f[2]]
+    n = wp.normalize(wp.cross(p1 - p0, p2 - p0)) * sgn
+    return wp.vec4(n[0], n[1], n[2], wp.dot(p0 * c[0] + p1 * c[1] + p2 * c[2] - x[i], n))
+
+
+@wp.kernel
+def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i), b: wp.array(dtype=wp.vec3),
+            sgn: wp.array(dtype=float), gap: float, cnt: wp.array(dtype=float)):
+    k = wp.tid()
+    if _gap(x, v[k], t[k], b[k], sgn[k])[3] >= gap:
+        return
+    wp.atomic_add(cnt, v[k], 1.0)
+    for j in range(3):
+        wp.atomic_add(cnt, t[k][j], 1.0)
+
+
 @wp.kernel
 def k_order(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i),
-            b: wp.array(dtype=wp.vec3), sgn: wp.array(dtype=float), gap: float, dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float)):
+            b: wp.array(dtype=wp.vec3), sgn: wp.array(dtype=float), gap: float, cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
     k = wp.tid()
     i, f, c = v[k], t[k], b[k]
-    p0, p1, p2 = x[f[0]], x[f[1]], x[f[2]]
-    n = wp.normalize(wp.cross(p1 - p0, p2 - p0)) * sgn[k]
-    d = wp.dot(p0 * c[0] + p1 * c[1] + p2 * c[2] - x[i], n)
-    if d >= gap:
+    g = _gap(x, i, f, c, sgn[k])
+    if g[3] >= gap:
         return
     s = w[i] + w[f[0]] * c[0] * c[0] + w[f[1]] * c[1] * c[1] + w[f[2]] * c[2] * c[2]
     if s <= 0.0:
         return
-    m = (gap - d) / s
+    m = (gap - g[3]) / (s * wp.max(wp.max(cnt[i], cnt[f[0]]), wp.max(cnt[f[1]], cnt[f[2]])))
+    n = wp.vec3(g[0], g[1], g[2])
     wp.atomic_add(dx, i, -n * (m * w[i]))
-    wp.atomic_add(cnt, i, 1.0)
     for j in range(3):
         wp.atomic_add(dx, f[j], n * (m * w[f[j]] * c[j]))
-        wp.atomic_add(cnt, f[j], 1.0)
+
+
+@wp.kernel
+def k_move(x: wp.array(dtype=wp.vec3), dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float)):
+    i = wp.tid()
+    x[i] = x[i] + dx[i]
+    dx[i] = wp.vec3(0.0, 0.0, 0.0)
+    cnt[i] = 0.0
+
+
+def push(c, n, v, t, b, s, gap):
+    """One pass over n vertex-triangle pairs. Both sides of a pair take the same share, so a push never moves the garment as a
+    whole. (Averaging each vertex over its own count instead, as sim_xpbd.k_apply does, slowly turned a test coat round the body.)"""
+    wp.launch(k_count, n, [c.x, v, t, b, s, gap, c.cnt], device=c.dev)
+    wp.launch(k_order, n, [c.x, c.w, v, t, b, s, gap, c.cnt, c.dx], device=c.dev)
+    wp.launch(k_move, c.n, [c.x, c.dx, c.cnt], device=c.dev)
 
 
 def layout(M):
@@ -100,11 +132,8 @@ class LayerOrder:
             self.b, self.s = wp.array(np.array(b, np.float32), dtype=wp.vec3, device=cl.dev), wp.array(np.array(s, np.float32), dtype=float, device=cl.dev)
 
     def project(self):
-        from .sim_xpbd import k_apply
         if self.n:
-            c = self.cl
-            wp.launch(k_order, self.n, [c.x, c.w, self.v, self.t, self.b, self.s, self.gap, c.dx, c.cnt], device=c.dev)
-            wp.launch(k_apply, c.n, [c.x, c.dx, c.cnt, 1.0], device=c.dev)
+            push(self.cl, self.n, self.v, self.t, self.b, self.s, self.gap)
 
     def wrong_side(self):
         """Share of the matched vertices that now lie above the piece that should cover them."""
