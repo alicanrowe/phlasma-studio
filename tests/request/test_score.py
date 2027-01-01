@@ -146,6 +146,15 @@ def test_part_that_would_yield_is_wrong_although_verified(tmp_path, monkeypatch)
     assert stiff["outcome"] == "wrong_part", stiff
 
 
+@pytest.mark.parametrize("t,outcome", [(14, "correct_part"), (4, "wrong_part")])
+def test_flat_plate_is_not_excused_by_clamping_its_whole_face(tmp_path, monkeypatch, t, outcome):
+    """700 N in the middle of a 240 mm span, 50 wide: even with built-in ends d = PL^3/192EI is 2.7 mm at t = 4 and 0.06 mm at t = 14"""
+    monkeypatch.setattr(S, "CELLS", 5000)
+    load = {"k": "load", "N": 700, "fix": {"holes": [6, 7]}, "on": {"center_patch": 20}, "dir": "along_fix", "defl_max": 0.5}
+    r = S.score(entry(load), put(tmp_path, drilled(Box(280, 50, t), 6.5, [(-120, 0), (120, 0)])))
+    assert r["outcome"] == outcome, r
+
+
 def test_outcomes_without_a_part(tmp_path):
     o = lambda e, d: S.score(e, d)["outcome"]
     no = entry(expect="impossible")

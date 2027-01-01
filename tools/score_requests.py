@@ -614,8 +614,8 @@ def strength(part, f, mat):
       {"reach": L} at L from the mounting face along the fixing-hole axis, {"far": q} the outermost fraction q of that reach, {"far_from_fix": q} the end farthest from the support,
       {"spread": true} everything off the wall, {"center_patch": s} an s-wide patch in the middle.
     dir: along_fix | perp_fix | perp_both (fix and load axes) | along_line, perp_line (line of the fixing holes if there are several, else fix to load) | perp_thin | perp_any.
-    Where the sentence leaves the direction open, the kindest one counts and the other is reported. The support is the hole walls plus a washer patch; if that fails, the whole mounting face is
-    clamped and the part is only called wrong when it fails then too."""
+    Where the sentence leaves the direction open, the kindest one counts and the other is reported. The support is the hole walls plus a washer patch; if that fails on a part that
+    stands off its wall and is not loaded along the screws, the whole mounting face is clamped and the part is only called wrong when it fails then too."""
     if not mat:
         return None, "the tool names no material"
     m = Bricks(part, mat["E"])
@@ -713,7 +713,9 @@ def strength(part, f, mat):
             text += " MARGINAL: inside the error band of this check"
         return bad, text
     bad, text = run(fixed)
-    if bad and face is not None and len(fh) > 1 and len(np.setdiff1d(loaded, face)):
+    # only for a part that stands off its wall: on a flat plate or a bridge this face is the part itself, and a load along the screws lifts the face or spans its gap
+    off_wall = face is not None and d != "along_fix" and dist[loaded].max() > 1.5 * max(b - a for h in fh for a, b in h["ivs"])
+    if bad and off_wall and len(fh) > 1 and len(np.setdiff1d(loaded, face)):
         bad2, t2 = run(np.union1d(fixed, face))
         if not bad2:
             return True, t2 + " MARGINAL: only with the whole mounting face clamped"
