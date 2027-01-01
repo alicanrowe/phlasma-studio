@@ -384,14 +384,16 @@ def _lattice(ax, fn):
     return out
 
 
-def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=40, lattice=1.2e7):
+def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=40, lattice=1.2e7, names=(), cutters=()):
     """The finished part, all setups together. -> dict(pass, gouge, leftover, hidden, volume_mm3, ...), places in the part frame.
 
     gouge: every pixel column of every setup is exact where it was cut; the part material it took is probed from the cut up to the part's top there; the depth is the
     3D distance of the deepest removed point from the part's surface. leftover: points that are stock for certain (module text) and outside the part, farther than
     leftover_limit from it: (a) the part's surface sampled at most `surface_step_mm` apart and pushed out by the limit, then on along the normal to see how deep it goes;
     (b) every cut pixel of every setup, and the faces of the block at px; (c) a lattice through the whole block, which also gives the volumes. px: of the samples
-    on the block's faces and, at least, of the surface samples. An island lists its depth, its bounding box, area_mm2 (part surface covered by it) and volume_mm3."""
+    on the block's faces and, at least, of the surface samples. An island lists its depth, its bounding box, area_mm2 (part surface covered by it) and volume_mm3.
+    names: [{"name", "box": [x0, y0, z0, x1, y1, z1]}] puts all leftover in a box under that name. cutters: radii in the job, for the cause at the worst point.
+    worst_below / worst_above: largest 3D distance, in tolerance or not, of any cut point of the finished surface from the part."""
     block = np.asarray(block, float)
     b = block.reshape(2, 3)
     if (mesh.bounds[0] < b[0] - 1e-6).any() or (mesh.bounds[1] > b[1] + 1e-6).any():
@@ -429,15 +431,24 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     a_s = [A[on]]
     Ps, Ds, Vs = [lP], [lD], [np.zeros(len(on))]
     # (b) cut surfaces and block faces
-    def add(p, skip=-1, area=0.0):
-        p = p[stock_has(p, block, done, skip=skip)]
-        p = p[~solid.inside(p)]
-        d = solid.dist(p)
-        ok = d > L + 1e-7
+    below, above, maps = [0.0, None], [0.0, None], []
+
+    def add(p, skip=-1):
+        """-> signed distance per point, nan where the finished part has no surface"""
+        sd = np.full(len(p), np.nan)
+        on = np.flatnonzero(stock_has(p, block, done, skip=skip))
+        p = p[on]
+        into, d = solid.inside(p), solid.dist(p)
+        sd[on] = np.where(into, -d, d)
+        for w, m in ((below, into), (above, ~into)):
+            if skip >= 0 and m.any() and d[m].max() > w[0]:
+                w[:] = float(d[m].max()), p[m][int(np.argmax(d[m]))]
+        ok = ~into & (d > L + 1e-7)
         Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.zeros(int(ok.sum())))
     for k, (s, hf) in enumerate(done):
         j, i = np.nonzero(np.isfinite(hf.z) & (hf.z > -FAR / 2))
-        add(s.to_part(np.column_stack([hf.xc[i], hf.yc[j], hf.z[j, i]])), k)
+        maps.append(np.full(hf.z.shape, np.nan))
+        maps[-1][j, i] = add(s.to_part(np.column_stack([hf.xc[i], hf.yc[j], hf.z[j, i]])), k)
     for c in range(3):
         u, v = [w for w in range(3) if w != c]
         m = np.meshgrid(*[b[0, w] + (np.arange(max(1, math.ceil((b[1, w] - b[0, w]) / px - 1e-9))) + 0.5) * (b[1, w] - b[0, w]) / max(1, math.ceil((b[1, w] - b[0, w]) / px - 1e-9))
@@ -462,16 +473,107 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     ok = d > L + 1e-7
     Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.full(int(ok.sum()), cell))
     Ps, Ds, a_s, Vs = map(np.concatenate, (Ps, Ds, a_s, Vs))
+    size = max(size, 1.05 * s)
+    free, groups = np.ones(len(Ps), bool), []
+    for q in names:
+        u = np.array(q["box"], float).reshape(2, 3)
+        m = free & (Ps >= u[0] - 1e-9).all(1) & (Ps <= u[1] + 1e-9).all(1)
+        free &= ~m
+        groups += [{"name": q["name"], **g} for g in _groups(Ps[m], Ds[m], FAR, 1, area_mm2=a_s[m], volume_mm3=Vs[m])]
+    groups += _groups(Ps[free], Ds[free], size, most, area_mm2=a_s[free], volume_mm3=Vs[free])
+    _causes(groups, mesh, done, list(cutters))
     leftover = {"depth_mm": round(float(Ds.max(initial=0.0)), 4), "area_mm2": round(float(a_s.sum()), 3), "volume_mm3": round(float(Vs.sum()), 3),
-                "islands": _groups(Ps, Ds, max(size, 1.05 * s), most, area_mm2=a_s, volume_mm3=Vs), "count": int(_islands(Ps, max(size, 1.05 * s))[1]) if len(Ps) else 0}
+                "islands": groups, "count": len(groups) + max(0, (int(_islands(Ps[free], size)[1]) if free.any() else 0) - most)}
     w = max([hf.px for _, hf in done] + [0.0])
     r2 = math.sqrt(2.0)
     return {"note": NOTE, "pass": not len(gD) and not len(Ds), "gouge": gouge, "leftover": leftover, "gouge_tol_mm": gouge_tol, "leftover_limit_mm": L,
-            "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done),
+            "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done), "_maps": maps,
+            **{n: {"mm": round(w[0], 5), "at": None if w[1] is None else [round(float(v), 3) for v in w[1]]} for n, w in (("worst_below", below), ("worst_above", above))},
             "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * w, 4), "skin_width_mm": round(step + 2 * r2 * w, 4), "lump_radius_mm": round(0.87 * s + r2 * w, 4),
                        "px_mm": w, "surface_step_mm": round(step, 4), "lattice_mm": round(s, 4),
                        "text": "a gouge up to gouge_mm deep can pass (beside a wall; into a floor only up to the tolerance). Stock on a face passes unseen only if thinner than skin_mm "
                                "or narrower than skin_width_mm; stock away from the surface only if no ball of lump_radius_mm fits in it"}}
+
+
+def _causes(groups, mesh, done, radii):
+    """for every island: the setups that look at its worst point, and the largest cutter radius that covers that point from one of them and touches nothing higher
+    (pixel accurate). wall_hidden: no setup sees it. sharp_internal_corner: under a pixel. tool_too_big: smaller than every cutter given. rest_missing: a cutter
+    would fit in the plan view, so reach, nose radius or the plan is to blame"""
+    tops = []
+    for s, hf in done if groups else ():
+        T = np.full(hf.z.shape, -np.inf)
+        J._top(np.ascontiguousarray(s.to_setup(mesh.triangles)), hf.x0, hf.y0, hf.px, T)
+        tops.append(T)
+    big = max([1.0, *radii])
+    for g in groups:
+        seen, best = [], 0.0
+        for k, ((s, hf), T) in enumerate(zip(done, tops)):
+            x, y, z = s.to_setup(np.array(g["at"]))
+            i, j = int((x - hf.x0) / hf.px), int((y - hf.y0) / hf.px)
+            if not (0 <= i < T.shape[1] and 0 <= j < T.shape[0]) or T[j, i] > z + 1e-3:
+                continue
+            seen.append(k + 1)
+            W = np.where(T > z + 1e-3, 1.0, 0.0)                     # what stands higher than the point
+            best = max(best, Q.corner_radius(W, hf.px, j, i, 1.5 * big))
+        g.update(seen_in_setups=seen, largest_cutter_radius_mm=round(best, 2) if seen else None,
+                 cause="wall_hidden" if not seen else "sharp_internal_corner" if best <= 1.5 * max(hf.px for _, hf in done) else
+                 "tool_too_big" if radii and best < min(radii) - 0.75 * max(hf.px for _, hf in done) else "rest_missing")
+
+
+def picture(signed, path, gouge_tol, leftover_limit):
+    """cam_sim3d.deviation_png of one setup's own cut surface (an entry of judge_all's "_maps"): black = on the part, cut away later, or not cut here"""
+    d = np.nan_to_num(signed)
+    return J.deviation_png({"gouge_tol_mm": gouge_tol, "leftover_limit_mm": leftover_limit,
+                            "_maps": {"signed": d, "dist": d, "gouge": d < -gouge_tol, "left": d > leftover_limit, "stuck": np.zeros(d.shape, bool)}}, path)
+
+
+# ---------------------------------------------------------------- where a setup may cut
+
+def region(spec, mesh, setup, holes=()):
+    """Polygon in the setup's XY from a job's "region", or None. spec: any of "holes": "auto" (every round hole along the setup's axis) or [[x, y, z] in the part
+    frame or [x, y] in the setup, ...]; "facets": [[x, y, z], ...] part-frame points, each takes the smooth patch of facets it lies on; "normal": [x, y, z] with
+    "within_deg" (10): all facets that face that way; "box": [x0, y0, x1, y1] in the setup; and "grow_mm" round all of it. mesh: part frame. holes: cam3d_parts.find_holes
+    of the posed mesh."""
+    import shapely
+    import trimesh
+    if spec is None:
+        return None
+    bad = set(spec) - {"holes", "facets", "normal", "within_deg", "box", "grow_mm"}
+    if bad or not set(spec) & {"holes", "facets", "normal", "box"}:
+        raise ValueError(f"region takes holes, facets, normal (within_deg), box, grow_mm; not {sorted(bad)}")
+    G, on = [], np.zeros(len(mesh.faces), bool)
+    if "box" in spec:
+        G.append(shapely.box(*map(float, spec["box"])))
+    if "holes" in spec:
+        want = [(h["x"], h["y"]) for h in holes] if spec["holes"] == "auto" else [in_setup(p, setup) for p in spec["holes"]]
+        for x, y in want:
+            r = [0.5 * h["d"] for h in holes if math.dist((h["x"], h["y"]), (x, y)) < 0.05]
+            if not r:
+                raise ValueError(f"region: no round hole along this setup's axis at {round(x, 3)}, {round(y, 3)}")
+            G.append(shapely.Point(x, y).buffer(max(r), quad_segs=32))
+    if "normal" in spec:
+        n = np.array(spec["normal"], float)
+        on |= mesh.face_normals @ (n / np.linalg.norm(n)) > math.cos(math.radians(float(spec.get("within_deg", 10.0))))
+    if "facets" in spec:
+        adj = mesh.face_adjacency[mesh.face_adjacency_angles < math.radians(12.0)]
+        lab = trimesh.graph.connected_component_labels(adj, node_count=len(mesh.faces))
+        q = np.array(spec["facets"], float).reshape(-1, 3)
+        _, d, f = trimesh.proximity.closest_point_naive(mesh, q)
+        if d.max() > 0.5:
+            raise ValueError(f"region: point {q[int(np.argmax(d))].tolist()} is {d.max():.2f} mm off the part")
+        on |= np.isin(lab, lab[f])
+    t = setup.to_setup(mesh.triangles[on])[:, :, :2]
+    a = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    G += [g.buffer(1e-4) for g in shapely.polygons(t[np.abs(a) > 1e-6])]
+    g = shapely.union_all(G).buffer(float(spec.get("grow_mm", 0.0)), quad_segs=32)
+    if g.is_empty:
+        raise ValueError("region: nothing of it is seen in this setup")
+    return g
+
+
+def in_setup(p, setup):
+    """(x, y) in the setup of a hole given as [x, y] there or as [x, y, z] in the part frame"""
+    return tuple(map(float, p)) if len(p) == 2 else tuple(setup.to_setup(p)[:2].tolist())
 
 
 # ---------------------------------------------------------------- what still holds the part
