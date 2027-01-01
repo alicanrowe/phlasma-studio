@@ -1,0 +1,9 @@
+{"mesh": "../../mech/stinger_r14/cnc/moving_jaw_0.step", "step_tol_mm": 0.005, "rotate": [["y", -90]], "controller": "grbl",
+ "stock": {"margin_mm": 2.0, "top_mm": 0.5, "bottom_mm": 0.5},
+ "tools": [{"id": 1, "d": 6.0, "flutes": 3, "kind": "flat", "vc_m_min": 120.0, "fz_mm": 0.025, "max_rpm": 18000, "flute_len": 16.0, "holder": [[26.0, 60.0, 40.0]]},
+           {"id": 2, "d": 2.0, "flutes": 3, "kind": "flat", "vc_m_min": 120.0, "fz_mm": 0.01, "max_rpm": 18000, "flute_len": 11.0, "holder": [[16.0, 60.0, 40.0]]}],
+ "setups": [
+  {"ops": [{"op": "rough", "tool": 1, "stepdown": 2.5, "leave": 0.15}, {"op": "finish", "tool": 2, "scallop": 0.01}]},
+  {"flip": "y", "floor_mm": -1.0, "ops": [{"op": "rough", "tool": 1, "stepdown": 2.5, "leave": 0.15}, {"op": "finish", "tool": 2, "scallop": 0.01}]}],
+ "sim": {"px_mm": 0.05, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05},
+ "assumed_inputs": "surface speeds, chip loads and holder sizes are assumed, not recommendations; nothing holds the part in this model"}
