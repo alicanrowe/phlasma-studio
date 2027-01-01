@@ -21,6 +21,7 @@ pytest.importorskip("netgen")
 pytest.importorskip("skfem")
 
 from phlasma.cad import solid_buckling as SB  # noqa: E402
+from phlasma.cad import solid_common as SC  # noqa: E402
 from phlasma.cad import solid_fea as SF  # noqa: E402
 from phlasma.core.jobs import BadJob  # noqa: E402
 
@@ -55,18 +56,34 @@ def test_uniform_rod_lsdyna_039():
         assert M.loads[0]["resultant_n"][0] == pytest.approx(-1e4, rel=1e-9)  # curved end face: the full load goes in
         e.append(err(r, 60.56))
         assert r["factors"][1] == pytest.approx(r["factors"][0], rel=2e-3)   # round section: the first mode is a pair
-    assert abs(e[1]) < 0.005 and abs(e[1]) < abs(e[0]), e
+    assert abs(e[1]) < 0.005 and abs(e[1] - e[0]) < 0.001, e                  # settled: both meshes now keep the rod's volume
     assert abs(r["factors"][2] / (9 * 60.56) - 1) < 0.02                      # third root: Euler 9 x, less about 1 % shear
 
 
+def stepped_beam(r1, E=2e5, n=40):
+    """exact Euler factor of the stepped column: Hermite beam elements, 1000 N compression below the step, 1000 N tension above"""
+    from scipy.linalg import eigh
+    K, G = np.zeros((2, 4 * n + 2, 4 * n + 2))
+    for e in range(2 * n):
+        h, r, N = (200 / n, r1, -1000.0) if e < n else (100 / n, 5.0, 1000.0)
+        d = slice(2 * e, 2 * e + 4)
+        K[d, d] += E * math.pi * r ** 4 / 4 / h ** 3 * np.array([[12, 6 * h, -12, 6 * h], [6 * h, 4 * h * h, -6 * h, 2 * h * h], [-12, -6 * h, 12, -6 * h], [6 * h, 2 * h * h, -6 * h, 4 * h * h]])
+        G[d, d] += N / (30 * h) * np.array([[36, 3 * h, -36, 3 * h], [3 * h, 4 * h * h, -3 * h, -h * h], [-36, -3 * h, 36, -3 * h], [3 * h, -h * h, -3 * h, 4 * h * h]])
+    return 1 / eigh(-G[2:, 2:], K[2:, 2:], eigvals_only=True)[-1]
+
+
 def test_stepped_rod_lsdyna_040():
-    rod = bd.Plane.YZ * bd.Cylinder(5.991, 200, align=MINX) + bd.Plane.YZ.offset(200) * bd.Cylinder(5, 100, align=MINX)
-    e = []
-    for h in (12, 8):
-        _, r = SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3, modes=1)
-        e.append(err(r, 22.50))
-        assert r["reverse_factor"] < 0  # mixed tension and compression: the reversed load buckles too
-    assert abs(e[1]) < 0.005 and abs(e[1]) < abs(e[0]), e
+    """The published 22.50 is Roark's tabulated K for I2 / I1 = 2, which is D 11.892 mm. The manual prints D 11.982 (ratio 2.06), for which the exact
+    beam factor is 23.09. Until 1 Jan 2027 this test used 11.982 and met 22.50 only because the mesh had lost 1 % of the volume (see the doc)."""
+    def solve(radius, h):
+        rod = bd.Plane.YZ * bd.Cylinder(radius, 200, align=MINX) + bd.Plane.YZ.offset(200) * bd.Cylinder(5, 100, align=MINX)
+        return SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3, modes=1)[1]
+    r1 = 5 * 2 ** 0.25
+    assert stepped_beam(r1) == pytest.approx(22.50, rel=1e-3)  # the published number, from the beam equation
+    r = solve(r1, 8)
+    assert abs(err(r, 22.50)) < 0.005, err(r, 22.50)
+    assert r["reverse_factor"] < 0  # mixed tension and compression: the reversed load buckles too
+    assert abs(err(solve(5.991, 8), stepped_beam(5.991))) < 0.01  # as printed in the manual; +2.0 % against 22.50
 
 
 def plate(n):
@@ -266,7 +283,7 @@ def test_tension_with_an_unconverged_solver_still_fails(parts, monkeypatch):
 
 def test_thin_curved_shell_needs_a_knockdown(parts):
     bd.export_step(bd.Plane.YZ * (bd.Cylinder(20, 30, align=MINX) - bd.Cylinder(18.5, 30, align=MINX)), os.path.join(parts, "tube.step"))
-    s = spec(geometry="tube.step", maxh_mm=10, refine=7, loads=[push(30, -10e3)], max_mesh_change=1.0)
+    s = spec(geometry="tube.step", maxh_mm=7, refine=5, loads=[push(30, -10e3)], max_mesh_change=0.3)
     r = SB.buckling_check(s, parts)
     bad = [q for q in r["rows"] if not q["pass"]]
     assert not r["pass"] and len(bad) == 1 and "knockdown" in bad[0]["text"] and 10 < bad[0]["value"] < 20  # R/t is 12.8
@@ -353,13 +370,32 @@ def test_review_constant_load_close_to_buckling_fails(parts, bar):
 def test_review_half_model_needs_symmetry_and_finds_the_weak_mode(parts):
     """A14: a 20 x 10 x 300 strut cut in half (5 mm): the cut face hides the weak mode, factor 5.99 instead of 1.51"""
     bd.export_step(bd.Box(300, 20, 5, align=(bd.Align.MIN,) * 3), os.path.join(parts, "half.step"))
-    s = {"geometry": "half.step", "maxh_mm": 20, "refine": 12, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 1000, "fixes": [at("x", 0), at("z", 0, "z")],
+    s = {"geometry": "half.step", "maxh_mm": 30, "refine": 20, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 1000, "fixes": [at("x", 0), at("z", 0, "z")],
          "loads": [push(300, -9138.5 / 3)]}
     r = SB.buckling_check(s, parts)
     assert not r["pass"] and [n for n, q in rows_of(r).items() if not q["pass"]] == ["symmetry_given"]
     r = SB.buckling_check({**s, "symmetry": True}, parts)
     assert not r["pass"] and r["rows"][0]["value"] == pytest.approx(1.5, rel=0.02) and r["result"]["judged"]["supports"] == "antisymmetric about z = 0"
-    assert SB.buckling_check({**s, "symmetry": False}, parts)["pass"]  # a real frictionless guide
+    r = SB.buckling_check({**s, "symmetry": False}, parts)  # a real two-sided guide: passes, and the record says who claimed it
+    assert r["pass"] and "the spec states that face z = 0 is a real two-sided guide, not a symmetry plane" in r["rows"][0]["text"].replace("The spec", "the spec")
+    # review 2: buckling supports that hold the same face answer nothing, and let the question through
+    r = SB.buckling_check({**s, "buckling_fixes": s["fixes"]}, parts)
+    assert not r["pass"] and not rows_of(r)["symmetry_given"]["pass"]
+    r = SB.buckling_check({**s, "buckling_fixes": [at("x", 0), at("z", 0, "xy")]}, parts)  # the normal let go: the weak mode is there
+    assert "symmetry_given" not in rows_of(r) and r["rows"][0]["value"] == pytest.approx(1.5, rel=0.02)
+
+
+def test_review_turned_half_model(parts):
+    """review 2: the same half strut turned 1 degree about x slipped past a detector that only knew faces square to the axes"""
+    a = math.radians(1)
+    bd.export_step(bd.Rotation(1, 0, 0) * bd.Box(300, 20, 5, align=(bd.Align.MIN,) * 3), os.path.join(parts, "turned.step"))
+    face = {"select": {"plane": {"point": [0, 0, 0], "normal": [0, -math.sin(a), math.cos(a)]}}, "dofs": "z"}
+    s = {"geometry": "turned.step", "maxh_mm": 30, "refine": 20, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 1000, "fixes": [at("x", 0), face], "loads": [push(300, -9138.5 / 3)]}
+    r = SB.buckling_check(s, parts)
+    assert [n for n, q in rows_of(r).items() if not q["pass"]] == ["symmetry_given"] and "with normal (" in rows_of(r)["symmetry_given"]["text"]
+    for extra in ({"symmetry": True}, {"symmetry": True, "buckling_fixes": [at("x", 0), {**face, "dofs": "xy"}]}):  # came out 15 % too strong
+        with pytest.raises(BadJob, match="not square to x, y or z"):
+            SB.buckling_check({**s, **extra}, parts)
 
 
 def test_review_two_loose_blocks_are_not_welded(parts):
@@ -443,3 +479,85 @@ def test_old_job_keys_and_outputs(tmp_path):
     job = {**{k: v for k, v in job.items() if k != "material"}, "E_mpa": 207e3, "nu": 0.29, "maxh_mm": 25.0, "refine": 15.0}
     res = SB.solid_buckling(job, str(tmp_path / "buck2"), lambda *a, **k: None)
     assert res["checks"]["load_factor"]["pass"] and not res["checks"]["load_factor_with_yield"]["pass"] and os.path.exists(res["outputs"]["modes_npz"])
+
+
+# ---------------------------------------------------------------- review 2, 1 Jan 2027
+def test_review_folding_elements_keep_their_volume(tmp_path, monkeypatch):
+    """10 x 600 mm rod: whole elements went back on their chords, 8 % of the volume went with them and the factor came out 0.85 of Euler's"""
+    from skfem import MeshTet
+    path = str(tmp_path / "rod.step")
+    bd.export_step(bd.Cylinder(5, 600, align=MINX), path)
+    raw = SC._mesh_once(path, 8, 0.3, 1.5, ())
+    assert raw["cad_volume"] == pytest.approx(math.pi * 25 * 600, rel=1e-9)
+    m = MeshTet(raw["points"].T, raw["tets"].T)
+    c, touched = SC.curve_mesh(m, raw["mid"])
+    assert touched > 1000 and abs(SC.mesh_volume(c) / raw["cad_volume"] - 1) < 0.01  # was 0.078
+    assert abs(SC.volume_error(raw)) > SC.MAX_VOLUME_ERROR  # so mesh_curved does not hand this mesh out
+    monkeypatch.setattr(SC, "MAX_VOLUME_ERROR", 1e-9)
+    with pytest.raises(SC.SolidError, match="does not fill the part"):
+        SC.mesh_curved(bd.Cylinder(5, 5), 12, curvature=0.5)
+
+
+def test_review_thin_web_is_not_filled_in(tmp_path):
+    """a straightened edge on a hole's wall fills the hole: the unsafe side"""
+    s = bd.Box(120, 20, 3, align=(bd.Align.MIN,) * 3)
+    for x in (50.2, 69.8):
+        s -= bd.Pos(x, 10, 0) * bd.Cylinder(9.6, 10)
+    for h in (20, 8):
+        g = SC.mesh_curved(s, h)
+        assert SC.volume_error(g) < 0.005 and g["maxh_used"] < h  # was 0.013 at both sizes; now meshed again, finer
+
+
+def test_review_job_file_through_the_cli(parts, tmp_path, capsys):
+    """review 2: load_job adds _path and _job_dir, and the verb refused every job file because of them"""
+    from phlasma.core.cli import main
+
+    def cli(job, name):
+        path = os.path.join(parts, name + ".json")
+        with open(path, "w") as f:
+            json.dump(job, f)
+        code = main(["cad", "solid_buckling", path, "--out", str(tmp_path / name), "--json"])
+        return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    code, run = cli(spec(), "good")
+    assert code == 0 and run["status"] == "ok", run
+    half = spec(fixes=[at("x", 0), at("y", 0, "y")])  # no word on symmetry, and no yield stress: solved, but never passed
+    del half["yield_mpa"]
+    code, run = cli(half, "half")
+    assert code != 0 and run["status"] == "check_failed" and not run["checks"]["symmetry_given"]["pass"] and not run["checks"]["load_factor_with_yield"]["pass"]
+    code, run = cli(spec(min_load_facter=9), "typo")
+    assert run["status"] == "bad_job" and "min_load_facter" in json.dumps(run)
+
+
+def test_review_loose_limits_and_wrong_units(parts):
+    for bad in ({"E_mpa": 70e9}, {"yield_mpa": 270e6}, {"min_load_factor": 0.1}, {"min_peak_yield_factor": 0.5}, {"max_mesh_change": 0.5}):
+        with pytest.raises(BadJob):
+            SB.buckling_check(spec(**bad), parts)
+    r = rows_of(SB.buckling_check(spec(max_mesh_change=0.2, min_peak_yield_factor=1), parts))
+    assert "loosened by the spec: 20 instead of 5" in r["mesh_convergence"]["text"] and "sets this limit below" in r["peak_yield"]["text"]
+
+
+def test_review_free_end_pressure_sealed_as_failed(tmp_path):
+    """round rod, pressure on its free end at half the dead-load Euler value: follower pressure alone would find nothing. Through the real verify()."""
+    from phlasma.cad import verify as V
+    bd.export_step(bd.Cylinder(5, 200, align=MINX), str(tmp_path / "rod.step"))
+    p = math.pi ** 2 * 2e5 * (math.pi * 625 / 4) / (4 * 200 ** 2) / 2 / (math.pi * 25)
+    s = {"name": "rod", "geometry": "rod.step", "maxh_mm": 12, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 5000, "min_load_factor": 3, "fixes": [at("z", 0)],
+         "loads": [{"select": {"plane": "z", "at": 200}, "pressure": p}]}
+    r = V.verify({"name": "t", "_dir": str(tmp_path), "no_cache": True, "stages": {"buckling": [s]}}, str(tmp_path / "out"), lambda *a, **k: None)
+    rec = json.load(open(r["outputs"]["sealed_record"]))
+    assert (rec.get("record") or rec)["status"] == "failed" and not r["checks"]["no_requirement_failed"]["pass"]
+
+
+def test_cholesky_against_dense():
+    """the multifrontal factor: solves like a dense solver, and tells a definite matrix from an indefinite one"""
+    import scipy.sparse as sp
+    m = SB.BucklingModel(**block(np.linspace(0, 6, 7), [0, 1, 2, 3], [0, 1, 2]))
+    from skfem.models.elasticity import linear_elasticity
+    K = linear_elasticity(1.0, 1.0).assemble(m.basis).tocsr()
+    free = np.nonzero(m.basis.doflocs[0] > 0)[0]
+    lin = SB._SPDSolver(K, free, m.basis.doflocs, "direct")
+    A, b = lin.Kff.toarray(), np.random.default_rng(0).standard_normal(len(free))
+    assert np.allclose(lin.solve(b), np.linalg.solve(A, b), rtol=1e-8)
+    low = np.linalg.eigvalsh(A)[0]
+    eye = sp.identity(len(free), format="csr")
+    assert lin.definite(lin.Kff - 0.99 * low * eye) and not lin.definite(lin.Kff - 1.01 * low * eye)

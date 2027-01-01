@@ -137,9 +137,7 @@ def require_bonded(solids, bonded, where):
 _NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
 
 
-def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
-    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose mid-node lies off the chord (curved CAD faces).
-    `local` = [((x, y, z), h)]: element size at most h around that point."""
+def _mesh_once(src, maxh, grading, curvature, local):
     try:
         import OCP.TopoDS  # noqa: F401  before netgen: see solid_fea.mesh_geometry
     except ImportError:
@@ -171,7 +169,9 @@ def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
             return SF.mesh_geometry(src, maxh, grading)  # STL: facets are the geometry; anything else raises there
         geo = OCCGeometry(str(src))
         solids = len(geo.shape.solids)
-        ngm = generate(SF._glued(geo), curvaturesafety=float(curvature))
+        geo = SF._glued(geo)
+        volume = float(sum(q.mass for q in geo.shape.solids))
+        ngm = generate(geo, curvaturesafety=float(curvature))
     finally:
         if tmp is not None:
             os.unlink(tmp)
@@ -188,7 +188,39 @@ def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
         for e in np.nonzero(off)[0]:
             i, j = sorted((int(t[e, a]), int(t[e, b])))
             mid[i, j] = pm[e]
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": mid, "solids": solids}
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid, "mid": mid, "solids": solids, "cad_volume": volume}
+
+
+def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
+    """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose
+    mid-node lies off the chord (curved CAD faces), `cad_volume`, and `maxh_used`: a mesh whose volume is off the CAD volume by more than
+    MAX_VOLUME_ERROR is another part, so it is made again finer, and SolidError is raised if that does not help.
+    `local` = [((x, y, z), h)]: element size at most h around that point."""
+    h, tried = float(maxh), []
+    for _ in range(6):
+        m = _mesh_once(src, h, grading, curvature, local)
+        m["maxh_used"] = h
+        if not m.get("mid"):  # an STL (its facets are the geometry) or flat faces only
+            return m
+        err = volume_error(m)
+        if err <= MAX_VOLUME_ERROR:
+            return m
+        tried.append(f"{100 * err:.2g} % at {h:.3g} mm")
+        h, curvature = 0.75 * h, curvature / 0.75
+    raise SolidError(f"the mesh does not fill the part to {100 * MAX_VOLUME_ERROR:g} % of its volume ({', '.join(tried)}): use a smaller maxh_mm")
+
+
+def volume_error(m):
+    """relative difference between the volume of the curved mesh of `m` (from mesh_curved) and the CAD volume"""
+    from skfem import MeshTet
+    c, _ = curve_mesh(MeshTet(m["points"].T, m["tets"].T), m["mid"])
+    return abs(mesh_volume(c) / m["cad_volume"] - 1)
+
+
+def mesh_volume(mesh2):
+    """volume of a MeshTet2 (the local volume ratio is a cubic, so a rule of order 3 is exact)"""
+    from skfem import Basis, ElementTetP0
+    return float(Basis(mesh2, ElementTetP0(), intorder=3).dx.sum())
 
 
 def _curved_mesh(X, t):
@@ -211,26 +243,56 @@ def _curved_mesh(X, t):
     return m
 
 
+MAX_VOLUME_ERROR = 0.005   # the meshed volume may differ from the CAD volume by this much; more means the mesh is another part
+MIN_JACOBIAN = 0.05        # smallest local volume ratio of a curved element to its straight tet, at the 10 nodes
+_EDGES = ((0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3))  # edge order of skfem MeshTet.t2e
+_NODES10 = np.array([[0., 1, 0, 0, .5, .5, 0, 0, .5, 0], [0., 0, 1, 0, 0, .5, .5, 0, 0, .5], [0., 0, 0, 1, 0, 0, 0, .5, .5, .5]])
+
+
+def _jacobians(V, off):
+    """det of the quadratic map at the 10 nodes over that of the straight tet. V (ne, 4, 3) corners, off (ne, 6, 3) how far each mid-node is off its chord."""
+    lam = np.vstack([1 - _NODES10.sum(axis=0), _NODES10])
+    dlam = np.vstack([-np.ones(3), np.eye(3)])
+    J0 = np.einsum("eni,nj->eij", V, dlam)
+    bump = np.stack([4 * (lam[a][:, None] * dlam[b] + lam[b][:, None] * dlam[a]) for a, b in _EDGES])  # (6, 10, 3): gradient of 4 La Lb
+    J = J0[:, None] + np.einsum("eki,kqj->eqij", off, bump)
+    return np.linalg.det(J) / np.linalg.det(J0)[:, None]
+
+
 def curve_mesh(mesh, mid):
-    """put the mid-edge nodes in `mid` (from mesh_curved) onto the CAD surface. Returns (MeshTet2, number of elements left straight because curving would fold them)."""
-    from skfem import Basis, ElementTetP2, MeshTet2
-    straightened = 0
+    """put the mid-edge nodes in `mid` (from mesh_curved) onto the CAD surface. Returns (MeshTet2, number of elements with an edge that could not go
+    all the way because the element would fold). Only the edge that folds an element is pulled back, and only as far as needed: putting whole elements
+    back on their chords took 8 % off a 10 mm rod and filled in the holes beside a thin web (review 2, 1 Jan 2027)."""
+    from skfem import Basis, ElementTetP2
     m = mesh
     edge = {(int(i), int(j)): e for e, (i, j) in enumerate(np.sort(m.edges, axis=0).T)}
     b2 = Basis(m, ElementTetP2(), intorder=2)
     X = b2.doflocs.copy()
-    straight = X.copy()
     dof = b2.edge_dofs[0]
     idx = np.array([edge[k] for k in mid if k in edge], dtype=np.int64)
-    X[:, dof[idx]] = np.array([mid[k] for k in mid if k in edge]).T
-    corners = np.array([[0., 1, 0, 0, .5, .5, 0, 0, .5, 0], [0., 0, 1, 0, 0, .5, .5, 0, 0, .5], [0., 0, 0, 1, 0, 0, 0, .5, .5, .5]])
-    vol = np.abs(MeshTet2(straight, m.t).mapping().detDF(corners)[:, 0])
-    for _ in range(20):  # a mid-node pushed onto the surface can fold a thin element: put its edges back on the chord
-        det = MeshTet2(X, m.t).mapping().detDF(corners)
-        sgn = np.sign(MeshTet2(straight, m.t).mapping().detDF(corners)[:, :1])
-        bad = np.nonzero((det * sgn < 0.05 * vol[:, None]).any(axis=1))[0]
-        if len(bad) == 0:
+    off = np.zeros((m.edges.shape[1], 3))
+    off[idx] = np.array([mid[k] for k in mid if k in edge]).reshape(-1, 3) - X[:, dof[idx]].T
+    part = np.ones(len(off))  # how far each mid-node goes: 1 = on the surface
+    V = np.moveaxis(m.p[:, m.t], 0, -1).transpose(1, 0, 2)
+    touched = np.zeros(m.t.shape[1], bool)
+    todo = np.arange(m.t.shape[1])
+
+    def short(el, e, pt):
+        """how far below MIN_JACOBIAN an element is, summed over its nodes"""
+        return np.maximum(MIN_JACOBIAN - _jacobians(V[el], off[e] * pt[..., None]), 0).sum(axis=1)
+    for _ in range(500):
+        e = m.t2e[:, todo].T
+        bad = short(todo, e, part[e]) > 0
+        todo, e = todo[bad], e[bad]
+        if len(todo) == 0:
             break
-        straightened += len(bad)
-        X[:, dof[m.t2e[:, bad]]] = straight[:, dof[m.t2e[:, bad]]]
-    return _curved_mesh(X, m.t), straightened
+        touched[todo] = True
+        left = np.stack([short(todo, e, part[e] * (1 - 0.15 * (np.arange(6) == k))) for k in range(6)], axis=1)
+        worst = np.unique(e[np.arange(len(todo)), left.argmin(axis=1)])
+        part[worst] *= 0.85
+        part[worst[part[worst] < 0.05]] = 0.0
+        todo = np.unique(np.concatenate([todo, np.nonzero(np.isin(m.t2e, worst).any(axis=0))[0]]))  # neighbours share the edge
+    else:
+        raise SolidError("curved elements still fold: use a smaller maxh_mm")
+    X[:, dof] += (off * part[:, None]).T
+    return _curved_mesh(X, m.t), int(touched.sum())

@@ -2,14 +2,15 @@
 
 `phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
 stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
-(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 60 tests, 48-50 s). All sources read 1 Jan 2027.
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 67 tests, about a minute). All sources read 1 Jan 2027.
 
 ## Results
 
 | case | reference | ours coarse | error | ours fine | error |
 |---|---|---|---|---|---|
-| 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.63 (3 280) | +0.11 % |
-| 2 stepped rod, tension + compression | 22.50 published | 23.05 (459) | +2.44 % | 22.56 (1 613) | +0.27 % |
+| 1 uniform rod, load multiplier | 60.56 published | 60.63 (1 537 tets) | +0.11 % | 60.63 (3 280) | +0.11 % |
+| 2 stepped rod, I2 / I1 = 2 (D 11.892) | 22.50 published | 22.46 (1 178) | -0.17 % | 22.39 (1 608) | -0.47 % |
+| 2 same, D 11.982 as the manual prints | 23.09 beam equation | 23.04 (1 185) | -0.22 % | 22.96 (1 613) | -0.55 % |
 | 3 square plate, mode 1 (N/mm) | 379.6 published | 391.3 (384) | +3.07 % | 380.2 (1 944) | +0.15 % |
 | 3 square plate, 2nd symmetric mode | 1054.44 published | 1124.8 | +6.68 % | 1058.2 | +0.36 % |
 | 4 ring, external pressure (psi) | 7.5 published | 7.549 (72) | +0.65 % | 7.502 (288) | +0.02 % |
@@ -22,11 +23,15 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
 1. **Fixed-free rod**, D 100, L 2000 mm, E 200 GPa, nu 0.3, 10 kN. Target 60.56; LS-DYNA's own solids give 60.39.
    Ansys LS-DYNA Verification Manual 2026 R1, VM-LSDYNA-SOLVE-039, "Results Comparison" table:
    https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/lsdyna_vm/vm-lsdyna-solve-039.html
-   The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). The coarse mesh is low, not high: about six curved
-   elements around give a section 0.5 % small, so convergence is not always from above on round parts.
-2. **Stepped rod**, D 11.982 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
-   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`). A finer mesh (3 176 tets) gives 22.53, +0.12 %. Reversed load:
-   factor -9.60 on that mesh, no reference found.
+   The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). Both meshes now keep
+   the rod's volume (see "Meshed volume"), so they agree to 0.01 %.
+2. **Stepped rod**, D2 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
+   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`).
+   **Corrected 1 Jan 2027.** The manual prints D2 = 11.982 mm, and this test used it and reported +0.27 %. That agreement was luck: the mesh had lost
+   1 % of its volume. With the volume kept, D2 = 11.982 converges to 22.98, +2.1 % over 22.50. The beam equation gives 22.51 for I2 / I1 = 2
+   (D2 = 11.892 mm) and 23.09 for D2 = 11.982 mm (ratio 2.06), so the published 22.50 belongs to ratio 2, Roark's table entry; 11.982 may be a
+   misprint of 11.892 (our reading, the manual does not say). The published bar (0.5 %) is unchanged and now judged at ratio 2: 22.41 on finer
+   meshes (4 742 tets), -0.42 %. The printed size is judged against the beam equation. Reversed load: -9.92, no reference found.
 3. **Simply supported square plate**, 500 x 500 x 5 mm, E 210 GPa, nu 0.3, edge load. Code_Aster V3.03.110 SSLS110, section 3.3, p. 5: 379.600
    and 1054.44 N/mm (thin-plate theory, k = 4.00 and 11.11; mode 2 of the quarter model is mode 3 of the plate):
    https://ericca.uqtr.ca/fr13.6/man_v/v3/v3.03.110.pdf
@@ -46,6 +51,17 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
 6. **Fixed-pinned column** 200 x 20 x 10 mm, E 200 GPa, nu 0.3. CLOSED FORM, derived here from the column equation, not a published number:
    Euler tan(kL) = kL (168 256 and 497 329 N); with Engesser shear, k^2 = P / (EI (1 - P/S)), tan(kL) = (1 - P/S) kL, S = Cowper k G A.
    Against plain Euler the fine mesh is -1.1 % and -4.0 %, i.e. shear. Haringx was not evaluated.
+
+## Meshed volume
+
+Mid-edge nodes go onto the CAD surface. Where that folds an element, only the edge that folds it is pulled back, and only as far as needed; until
+1 Jan 2027 all edges of the element went back on their chords. If the mesh still misses the CAD volume by more than 0.5 % it is made again finer
+(at most five times), then the check fails.
+
+| part | mesh asked for | volume before | volume now | factor / Euler before | now |
+|---|---|---|---|---|---|
+| rod D 10 x 600 mm | 8 mm, curvature 1.5 | -7.8 % | -0.9 %, so remeshed: -0.01 % | 0.851 | 1.0007 |
+| strip 120 x 20 x 3, 0.4 mm web between two R 9.6 holes | 20 mm | +1.4 % | +0.6 %, so remeshed: +0.4 % | | |
 
 ## Cross-check against the older solver
 
@@ -81,17 +97,20 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
   Peaks at holes count in full, which is strict: lower the key if local yield is acceptable there.
 - **Constant-load row**, when there is a constant load: that load alone must be the same factor away from buckling.
 - **Small-strain row**, only when it fails: typical stress / E at the required load above 5 % (rubber) is outside what this method means.
-- **Symmetry row**, only when it fails: a flat face (square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
+- **Symmetry row**, only when it fails: a flat face (within 10 degrees of square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
   every combination of the planes is also solved antisymmetric and the lowest mode is judged. A rigid motion this frees is pinned at single nodes (with
-  a warning), which can only stiffen. false = a real frictionless guide. Cut faces at other angles are not detected.
+  a warning), which can only stiffen. false = a real two-sided guide, and the elastic row then says that the spec claims it. `buckling_fixes` answers the question only
+  when it lets go of that normal; the supports as modelled are then solved too. A turned cut face cannot be solved antisymmetric (supports hold only x, y, z;
+  at 1 degree the factor came out 15 % too high), so `symmetry`: true is refused there: turn the part.
 - **Pressure on a face with a free rim** is not conservative. When the dropped part exceeds 5 %, the dead-load answer is solved too and the lower is judged;
   flutter cannot be found by an eigenvalue solve of this kind.
 - Several solids in one file need `bonded`: true. Unknown or mistyped keys at any level are refused.
-- **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %.
+- **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %, at most 30 %, and the row
+  says so when the spec loosens it. `min_load_factor` and `min_peak_yield_factor` below 1 are bad input; so are E outside 0.001 to 1.5e6 MPa and yield above 1e4 MPa.
 - **Solver row**: bound on the relative eigenvalue error <= 1e-4.
-- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the end of the search, if lower). It is proved by a symmetric factorisation of K + lambda Ks without row exchanges: all pivots positive there, and positive definite at
+- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the end of the search, if lower). It is proved by a Cholesky factorisation of K + lambda Ks: all pivots positive there, and positive definite at
   lambda = 0, so positive definite in between (the lowest eigenvalue is concave in lambda). The test confirms it with a dense eigenvalue solve. The
-  same pivot count just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
+  same test just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
   factorisation, so the bound rests on the converged eigensolve, and the row says so. Yield is judged as usual.
 - **Shell row**, only when it fails: a thin curved wall and no `knockdown` in the spec. 1.0 is accepted when given on purpose.
 - Solver failure, NaN or an unsettled mesh = fail.
@@ -118,12 +137,17 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 | half model of a 20 x 10 x 300 strut | 1.50 (full strut) | 5.99, pass | fails without `symmetry`; 1.505 with it |
 | `"constant": "false"` | | read as true | bad input |
 | two loose blocks in one file | | welded, pass | bad input without `bonded` |
+| half model turned 1 degree, or `buckling_fixes` the same as `fixes` | 1.52 | 23.3, pass | fails without `symmetry` |
+| E or yield typed in Pa; `min_load_factor` 0.1 | | pass | bad input |
+| any JSON job file through the stand-alone verb | | refused | runs |
 
 ## Solvers
 
-SuperLU with geometric nested dissection (26 580-dof cube: 5 s against 25 s with MMD ordering). Above 3 500 dofs in the largest separator:
+Own multifrontal Cholesky (numpy + LAPACK) with geometric nested dissection; on pieces over 1 000 nodes nine cut directions are tried and the smallest
+separator kept, because a cut across the longest side can run along the inside of a bent sheet. Same answers as SuperLU, used until 1 Jan 2027, to all
+printed digits. Check of a 40 x 40 x 150 x 2 mm bent angle (91 788 dofs on the finer mesh): 184 s before, 35 s now. Above 3 500 dofs in the largest separator:
 LOBPCG with a pyamg cycle as preconditioner. Same factor as the direct route (test: 1e-6; 551.34 both on a 39 690-dof block); a 183 750-dof
-block took 187 s. Slender parts stay on the direct route (91 476-dof cantilever: 26 s). If neither works: BucklingError, and the check fails.
+block took 187 s. Slender parts stay on the direct route. If neither works: BucklingError, and the check fails.
 
 ## Known limits
 

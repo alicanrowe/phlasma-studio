@@ -13,7 +13,7 @@ Eigenproblem: A = -Ks is indefinite, B = K + Kc is symmetric positive definite, 
 lambda = 1/mu. The largest mu > 0 is the lowest buckling factor, the most negative mu is the lowest factor with the load reversed. Each
 mode is checked with || A phi - mu B phi ||_(B^-1) / (|mu| ||phi||_B), a bound on the relative distance from mu to a true eigenvalue.
 
-Linear solves: SuperLU with a geometric nested-dissection ordering (about 5x faster than scipy's default orderings on bulky parts);
+Linear solves: own multifrontal Cholesky with a geometric nested-dissection ordering (4 x faster than SuperLU with the same ordering on 92k dofs);
 when the largest separator says a factorisation would be too big, pyamg-preconditioned CG, and a loud BucklingError if that stalls.
 
 WHAT THIS IS NOT. Linear buckling is an upper estimate for a perfect part: no imperfections, no plasticity, no contact, no change of
@@ -34,7 +34,9 @@ import warnings
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.sparse.linalg import ArpackError, LinearOperator, cg, eigsh, lobpcg, splu
+from scipy.linalg.blas import dsyrk, dtrsm
+from scipy.linalg.lapack import dpotrf, dtrtrs
+from scipy.sparse.linalg import ArpackError, LinearOperator, cg, eigsh, lobpcg
 
 from . import solid_common as SC
 from . import solid_fea as SF
@@ -48,7 +50,7 @@ STRESS_QUANTILE = 0.99         # MY CHOICE: "buckling stress" = von Mises exceed
 MODE_QUANTILE = 0.90           # MY CHOICE: same idea inside the member that buckles, weighted by the strain energy of the mode
 MAX_ASYMMETRY = 0.05           # MY CHOICE: above this share of non-conservative pressure force the dead-load answer is solved as well
 MAX_STRAIN = 0.05              # MY CHOICE: typical stress / E at the required load above which small-strain linear buckling is not accepted
-DIRECT_MAX_SEPARATOR = 3500    # MY CHOICE: dofs in the largest separator; above this the iterative route is used (a 76k-dof cube, near this limit, takes 54 s)
+DIRECT_MAX_SEPARATOR = 3500    # MY CHOICE: dofs in the largest separator; above this the iterative route is used 
 DIRECT_MAX_DOFS = 400000       # MY CHOICE: memory guard for the direct route
 PROOF_SPAN = 10.0              # with no positive factor, stability is proved up to this x the limit, and that is the value reported
 THIN_RT = 10.0                 # MY CHOICE: radius / thickness above which a curved wall counts as a thin shell (SP-8007 gamma there: 0.84)
@@ -79,30 +81,98 @@ def cylinder_knockdown(radius, thickness):
 
 
 # ---------------------------------------------------------------- linear solver for one SPD matrix
+_CUTS = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1], [0, 1, 1], [0, 1, -1]], float)
+
+
 def _nested_dissection(G, X, leaf=60):
-    """fill-reducing node order by recursive coordinate bisection of node graph G (csr) with positions X. Returns (order, largest separator)."""
-    out, biggest = [], [0]
+    """fill-reducing node order by recursive coordinate bisection of node graph G (csr) with positions X. Returns (order, largest separator,
+    blocks): blocks = [(number of nodes, child blocks)] in elimination order, a leaf or a separator each."""
+    out, blocks, biggest = [], [], [0]
     mark = np.zeros(len(X), dtype=bool)
 
     def rec(idx):
         if len(idx) <= leaf:
             out.append(idx)
-            return
+            blocks.append((len(idx), ()))
+            return len(blocks) - 1
         x = X[idx]
-        o = np.argsort(x[:, int(np.argmax(np.ptp(x, axis=0)))], kind="stable")
         h = len(idx) // 2
-        left, right = idx[o[:h]], idx[o[h:]]
-        mark[right] = True
-        sub = G[left]
-        touch = np.add.reduceat(mark[sub.indices].astype(np.int64), sub.indptr[:-1]) > 0  # every row holds its own diagonal: no empty rows
-        mark[right] = False
+        ways = _CUTS if len(idx) > 1000 else np.eye(3)[[int(np.argmax(np.ptp(x, axis=0)))]]
+        best = None
+        for d in ways:  # a cut across the longest side can run along the inside of a bent sheet: on big pieces try several and keep the smallest
+            o = np.argsort(x @ d, kind="stable")
+            lt, rt = idx[o[:h]], idx[o[h:]]
+            mark[rt] = True
+            sub = G[lt]
+            hit = np.add.reduceat(mark[sub.indices].astype(np.int64), sub.indptr[:-1]) > 0  # every row holds its own diagonal: no empty rows
+            mark[rt] = False
+            if best is None or hit.sum() < best[2].sum():
+                best = lt, rt, hit
+        left, right, touch = best
         sep = left[touch]
         biggest[0] = max(biggest[0], len(sep))
-        rec(left[~touch])
-        rec(right)
+        below = (rec(left[~touch]), rec(right))
         out.append(sep)
+        blocks.append((len(sep), below))
+        return len(blocks) - 1
     rec(np.arange(len(X)))
-    return np.concatenate(out), biggest[0]
+    return np.concatenate(out), biggest[0], blocks
+
+
+class _Cholesky:
+    """multifrontal Cholesky of a sparse symmetric matrix already in nested-dissection order: one dense LAPACK step per block. SuperLU took 69 s for
+    a 92k-dof bent sheet where this takes a few seconds (1 Jan 2027). Raises NotDefinite when a pivot is not positive, so success proves the matrix
+    positive definite (up to round-off)."""
+
+    class NotDefinite(RuntimeError):
+        pass
+
+    def __init__(self, A, sizes, children):
+        """A: csr, full pattern; sizes: dofs per block; children: blocks whose update goes into this one"""
+        A = A.tocsr()
+        A.sort_indices()
+        self.n, self.parts = A.shape[0], []
+        ends = np.cumsum(sizes)
+        local = np.zeros(self.n, dtype=np.int64)
+        update = {}
+        for k, (e, size, below) in enumerate(zip(ends, sizes, children)):
+            s = int(e - size)
+            lo, hi = A.indptr[s], A.indptr[e]
+            col = A.indices[lo:hi].astype(np.int64)
+            row = np.repeat(np.arange(size), np.diff(A.indptr[s:e + 1]))
+            use = col >= s
+            kids = [update.pop(c) for c in below]
+            rest = np.unique(np.concatenate([col[col >= e]] + [i[i >= e] for i, _ in kids]))
+            m = size + len(rest)
+            local[s:e] = np.arange(size)
+            local[rest] = size + np.arange(len(rest))
+            F = np.zeros((m, m), order="F")  # lower triangle is used
+            F[local[col[use]], row[use]] = A.data[lo:hi][use]
+            for i, S in kids:
+                q = local[i]
+                F[np.ix_(q, q)] += S  # `local` is increasing on i, so lower stays lower
+            if size:
+                L, info = dpotrf(F[:size, :size], lower=1, clean=1)
+                if info != 0:
+                    raise self.NotDefinite(f"pivot {s + info} of {self.n} is not positive")
+                L21 = dtrsm(1.0, L, F[size:, :size], side=1, lower=1, trans_a=1) if len(rest) else np.zeros((0, size))
+                self.parts.append((s, int(e), rest, L, L21))
+                if len(rest):
+                    update[k] = (rest, dsyrk(-1.0, L21, beta=1.0, c=F[size:, size:], lower=1))
+                    continue
+            update[k] = (rest, F[size:, size:])
+
+    def solve(self, b):
+        x = np.array(b, float)
+        for s, e, rest, L, L21 in self.parts:
+            x[s:e] = dtrtrs(L, x[s:e], lower=1)[0]
+            if len(rest):
+                x[rest] -= L21 @ x[s:e]
+        for s, e, rest, L, L21 in reversed(self.parts):
+            if len(rest):
+                x[s:e] -= x[rest] @ L21
+            x[s:e] = dtrtrs(L, x[s:e], lower=1, trans=1)[0]
+        return x
 
 
 class _SPDSolver:
@@ -111,7 +181,7 @@ class _SPDSolver:
         N = K.shape[0]
         node = sp.csr_matrix((np.ones(N), (np.arange(N), np.arange(N) // 3)), shape=(N, N // 3))
         pat = sp.csr_matrix((np.ones(K.nnz), K.indices, K.indptr), shape=K.shape)
-        order, sep = _nested_dissection((node.T @ pat @ node).tocsr(), X[:, ::3].T)
+        order, sep, blocks = _nested_dissection((node.T @ pat @ node).tocsr(), X[:, ::3].T)
         self.n, self.iterations = len(free), 0
         direct_ok = 3 * sep <= DIRECT_MAX_SEPARATOR and self.n <= DIRECT_MAX_DOFS
         if kind == "auto":
@@ -122,12 +192,15 @@ class _SPDSolver:
             isfree = np.full(N, -1, dtype=np.int64)
             isfree[free] = np.arange(len(free))
             q = isfree[(3 * order[:, None] + np.arange(3)).ravel()]
+            first = np.concatenate([[0], np.cumsum([3 * n for n, _ in blocks])])
+            held = np.concatenate([[0], np.cumsum(q >= 0)])
+            self.blocks = np.diff(held[first]), [below for _, below in blocks]
             self.q = q[q >= 0]
             try:
-                self.lu = splu(self.Kff[self.q][:, self.q].tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
-            except (RuntimeError, MemoryError) as e:
+                self.lu = _Cholesky(self.Kff[self.q][:, self.q], *self.blocks)
+            except (_Cholesky.NotDefinite, MemoryError) as e:
                 raise BucklingError(f"factorisation failed ({e}): singular stiffness or not enough memory") from e
-            self.info["kind"] = "SuperLU direct, nested dissection"
+            self.info["kind"] = "direct (multifrontal Cholesky, nested dissection)"
         elif kind == "amg":
             import pyamg
             comp, x = free % 3, X[:, free]
@@ -138,17 +211,15 @@ class _SPDSolver:
             raise ValueError(f"solid_buckling: solver must be auto, direct or amg, not {kind!r}")
         self.kind = kind
 
-    def negative_pivots(self, A):
-        """Sturm count: how many eigenvalues of the symmetric matrix A (same free dofs) are negative, from the pivot signs of an unpivoted
-        symmetric elimination. 0 proves A positive definite (up to round-off). None when rows were exchanged, so the signs prove nothing."""
+    def definite(self, A):
+        """True proves the symmetric matrix A (same free dofs) positive definite, up to round-off: every pivot of its Cholesky factor is positive."""
         try:
-            lu = splu(A.tocsr()[self.q][:, self.q].tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
-        except (RuntimeError, MemoryError) as e:
-            raise BucklingError(f"stability factorisation failed ({e})") from e
-        if not np.array_equal(lu.perm_r, lu.perm_c):
-            return None
-        d = lu.U.diagonal()
-        return int((d <= 0).sum()) if np.isfinite(d).all() else None
+            _Cholesky(A.tocsr()[self.q][:, self.q], *self.blocks)
+        except _Cholesky.NotDefinite:
+            return False
+        except MemoryError as e:
+            raise BucklingError("stability factorisation: not enough memory") from e
+        return True
 
     def solve(self, b):
         b = np.asarray(b, float).ravel()
@@ -186,7 +257,7 @@ def _rigid_modes(comp, x):
 class BucklingModel(SF.Model):
     """solid_fea.Model with curved elements, constant and scaled load sets, gravity, and the buckling eigenproblem."""
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, solids=1):  # solids: so that a mesh dict can be passed whole
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, **_):  # **_: so that a mesh dict can be passed whole
         super().__init__(points, tets, faces, face_ids)
         from skfem import Basis
         self.density = density
@@ -328,22 +399,28 @@ class BucklingModel(SF.Model):
         self.w = self.basis.dx
         self.mode_w = {1: None, -1: None}
         cases = [("as modelled", None, lin)]
+        planes, base = self.symmetry_planes(D), D
+        any_plane = bool(planes)
         if self.fixed_buckling:
-            Db = np.array(sorted(self.fixed_buckling), dtype=np.int64)
-            self._check_held(Db, "buckling_fixes")
-            cases = [("buckling_fixes", self._free(Db), None)]
-        self.symmetry = self.symmetry_planes()
-        pinned = 0
+            base = np.array(sorted(self.fixed_buckling), dtype=np.int64)
+            self._check_held(base, "buckling_fixes")
+            cases = [("buckling_fixes", self._free(base), None)]
+            still = [q for q in planes if q["turned"] or np.isin(q["dofs"], base).any()]  # only a plane whose normal is really let go has had its other modes looked at
+            if len(still) < len(planes):
+                cases.append(("as modelled", None, lin))  # the released planes may still buckle the symmetric way
+            planes = still
+        self.symmetry, pinned = planes, 0
         if symmetry:
-            if not self.symmetry:
+            if not any_plane:
                 raise ValueError("solid_buckling: symmetry is true, but no flat face is held only along its normal")
-            if self.fixed_buckling:
-                raise ValueError("solid_buckling: give either symmetry or buckling_fixes, not both")
+            for q in planes:
+                if q["turned"]:  # supports hold x, y and z: holding two of them on a slanting face also stops most of its normal motion (1 degree: 15 % too strong)
+                    raise ValueError(f"solid_buckling: the symmetry face {q['label']} is not square to x, y or z, so its antisymmetric modes cannot be solved: turn the part until it is")
             for combo in range(1, 2 ** len(self.symmetry)):
                 planes = [q for k, q in enumerate(self.symmetry) if combo >> k & 1]
-                Da, extra = self._antisymmetric(D, planes)
+                Da, extra = self._antisymmetric(base, planes)
                 pinned += extra
-                cases.append(("antisymmetric about " + ", ".join(f"{q['axis']} = {q['at']:g}" for q in planes), self._free(Da), None))
+                cases.append(("antisymmetric about " + ", ".join(q["label"] for q in planes), self._free(Da), None))
         kg = {c: self.geometric_stiffness(sig[c]) for c in (False, True) if self.sets[c].any()}
         kl = {c: self.pressure_stiffness(c) for c in kg}
         cut_stress = max(NO_BUCKLING_STRAIN * self.E, 4 * sy if sy else 0.0)  # MY CHOICE of 4: the column curve then loses at most 10 % to what is not searched
@@ -361,7 +438,7 @@ class BucklingModel(SF.Model):
         out = {"buckled_under_constant_load": best["buckled"], "constant_load_factor": best["constant"], "constant_no_buckling_below": None if best["constant"] else cut_c,
                "static_residual": equil, "residual": best["residual"], "solver": best["solver"], "dofs": int(len(free)), "tets": int(self.mesh.nelements),
                "pressure_stiffness_asymmetry": asym, "pressure_model_judged": pressure, "pinned_rigid_motions": pinned,
-               "symmetry_planes": [{"axis": q["axis"], "at": q["at"]} for q in self.symmetry], "supports_judged": best["case"], "factors": [], "reverse_factor": None}
+               "symmetry_planes": [{k: q[k] for k in ("label", "axis", "normal", "point")} for q in self.symmetry], "supports_judged": best["case"], "factors": [], "reverse_factor": None}
         if best["buckled"]:
             return out
         pos, neg = best["pos"], best["neg"]
@@ -379,7 +456,7 @@ class BucklingModel(SF.Model):
         top = min(float(bound), cut) if bound else cut
         out.update({"factors": [q[0] for q in pos], "searched_up_to_factor": cut, "reverse_factor": neg[0][0] if neg else None,
                     "no_buckling_below": None if pos else top, "reverse_no_buckling_below": None if neg or not prove_reverse else top,
-                    "stability_proof": "pivot signs of a symmetric factorisation" if best["solver"]["kind"].startswith("SuperLU") else "converged iterative eigensolve only",
+                    "stability_proof": "Cholesky factorisation" if best["solver"]["kind"].startswith("direct") else "converged iterative eigensolve only",
                     "thin_curved": self.thin_curved(), "typical_von_mises_mpa_at_factor_1": self.typical_stress(1.0, 1.0), "volume_mm3": float(self.w.sum()),
                     "peak_von_mises_mpa": max(self.peak_stress(1.0, 1.0), self.peak_stress(1.0, 0.0)), "straightened_elements": self.straightened})
         return out
@@ -431,40 +508,32 @@ class BucklingModel(SF.Model):
                 "order": (min(c[0] if c else inf, 1.0 if buckled else inf), 0.0) if buckled else (1.0 + 1e-12, min(pos[0][0] if pos else inf, c[0] if c else inf))}
 
     # ---------------------------------------------------------------- symmetry planes
-    def symmetry_planes(self):
-        """flat faces held only along their normal (x, y or z): a cut through a symmetric part, or a real frictionless guide; a mesh cannot tell."""
+    def symmetry_planes(self, D):
+        """flat faces that the held dofs D hold only along their normal: a cut through a symmetric part, or a real frictionless guide; a mesh cannot
+        tell. `dofs` = the normal dofs that only this face holds (not those on an edge shared with another support)."""
         m, fac = self.mesh, self.bfacets
         T = m.facets[:, fac]
-        P = m.p[:, :m.nvertices]
-        held = np.zeros((3, m.nvertices), dtype=bool)
-        ids = np.array(sorted(self.fixed), dtype=np.int64)
-        v = ids[ids < 3 * m.nvertices]  # P2 dofs start with the vertex dofs in vertex order
-        held[v % 3, v // 3] = True
+        held = np.zeros(self.basis.N, dtype=bool)
+        held[D] = True
+        corner = self.basis.nodal_dofs[0] // 3  # vertex -> P2 node
         out = []
-        for a in range(3):
-            x = P[a][T]
-            flat = np.ptp(x, axis=0) <= 1e-7 * self.scale
-            b, c = [k for k in range(3) if k != a]
-            ok = flat & held[a][T].all(axis=0)
-            loose = ok & (~held[b][T] & ~held[c][T]).any(axis=0)
-            at = np.round(x.mean(axis=0) / (1e-6 * self.scale)).astype(np.int64)
-            for key in np.unique(at[loose]):
-                here = ok & (np.abs(at - key) <= 1)
-                out.append({"axis": "xyz"[a], "at": round(float(x.mean(axis=0)[here].mean()), 6) + 0.0, "facets": fac[here], "others": fac[~here & held[a][T].all(axis=0)]})
-        return out
+        for q in SC.guide_planes(m, self.basis, D):
+            on = np.zeros(self.basis.N // 3, dtype=bool)
+            on[q["nodes"]] = True
+            other = fac[held[3 * corner[T] + q["axis"]].all(axis=0) & ~on[corner[T]].all(axis=0)]
+            keep = self.basis.get_dofs(other).all() if len(other) else []
+            d = 3 * np.asarray(q["nodes"]) + q["axis"]
+            out.append({**q, "dofs": d[~np.isin(d, keep)], "turned": abs(q["normal"][q["axis"]]) < 1 - 1e-8})  # by more than 0.008 degrees
+        return [q for q in out if len(q["dofs"])]
 
     def _antisymmetric(self, D, planes):
         """fixed dofs with the given planes made antisymmetric: normal released, in-plane dofs held. A rigid motion that this sets free (the whole
         part of a ring under pressure can turn) is pinned at single nodes. Returns (dofs, number of pinned motions)."""
         fixed = set(D.tolist())
         for q in planes:
-            a = "xyz".index(q["axis"])
-            on = self.basis.get_dofs(q["facets"]).all()
-            keep = set(self.basis.get_dofs(q["others"]).all().tolist()) if len(q["others"]) else set()
-            fixed -= {int(i) for i in on if i % 3 == a and int(i) not in keep}
+            fixed -= set(q["dofs"].tolist())
         for q in planes:
-            a = "xyz".index(q["axis"])
-            fixed |= {int(i) for i in self.basis.get_dofs(q["facets"]).all() if i % 3 != a}
+            fixed |= {int(3 * n + c) for n in q["nodes"] for c in range(3) if c != q["axis"]}
         D = np.array(sorted(fixed), dtype=np.int64)
         X = self.basis.doflocs
         x = (X - X.mean(axis=1, keepdims=True)) / self.scale
@@ -484,10 +553,8 @@ class BucklingModel(SF.Model):
         definite at 0, and the lowest eigenvalue is concave in lambda, so one positive definite matrix at the far end covers the whole range."""
         lam = top if found is None else found * (1 - 1e-3)
         if lin.kind == "direct":
-            neg = lin.negative_pivots(B - sign * lam * A)
-            if neg != 0:
-                raise BucklingError(f"stability check failed at factor {lam:.4g}: "
-                                    + ("no usable pivots" if neg is None else f"{neg} buckling mode(s) below it that the eigensolver did not return"))
+            if not lin.definite(B - sign * lam * A):
+                raise BucklingError(f"stability check failed at factor {lam:.4g}: there is a buckling mode below it that the eigensolver did not return")
         return lam
 
     def thin_curved(self):
@@ -813,6 +880,7 @@ def _check(spec, base, need_yield=True):
     from phlasma.core.jobs import BadJob
     if not isinstance(spec, dict):
         raise BadJob("solid_buckling: the spec must be an object")
+    spec = SC.without_private(spec)  # a job file read by core.jobs.load_job carries _path and _job_dir
     SC.known_keys(spec, _KEYS, "solid_buckling")
     for k in ("geometry", "fixes", "loads"):
         if not spec.get(k):
@@ -830,9 +898,9 @@ def _check(spec, base, need_yield=True):
     if h2 > 0.9 * h1:
         raise BadJob("solid_buckling: refine must be at most 0.9 x maxh_mm, or the mesh-convergence row means nothing")
     default_bar = spec.get("min_load_factor") is None
-    bar = _number(spec, "min_load_factor", DEFAULT_MIN_LOAD_FACTOR)
+    bar = _number(spec, "min_load_factor", DEFAULT_MIN_LOAD_FACTOR, lo=1.0, lo_open=False)  # below 1 the part may buckle under its own load
     kd = _number(spec, "knockdown", 1.0, hi=1.0)
-    tol = _number(spec, "max_mesh_change", DEFAULT_MAX_MESH_CHANGE, hi=1.0)
+    tol = _number(spec, "max_mesh_change", DEFAULT_MAX_MESH_CHANGE, hi=SC.MAX_MESH_CHANGE)
     modes = int(_number(spec, "modes" if spec.get("modes") is not None else "n_modes", 3, lo=1, hi=50, lo_open=False))
     try:
         E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
@@ -840,12 +908,13 @@ def _check(spec, base, need_yield=True):
         raise BadJob(f"solid_buckling: material: {e}")
     if (sy is None and need_yield) or (sy is not None and sy <= 0):
         raise BadJob("solid_buckling: needs yield_mpa (or a material with one): without it an elastic buckling factor cannot be trusted as a strength")
+    SC.check_material(E, sy, "solid_buckling")
     density = spec.get("density_kg_m3")
     if density is not None:
         density = _number(spec, "density_kg_m3")
         if not 10 <= density <= 25000:
             raise BadJob(f"solid_buckling: density_kg_m3 = {density:g} is not a solid's density in kg/m3 (10 to 25000)")
-    peak_bar = _number(spec, "min_peak_yield_factor", bar)
+    peak_bar = _number(spec, "min_peak_yield_factor", bar, lo=1.0, lo_open=False)
     if reversible and any(ld.get("constant") for ld in spec["loads"]):
         raise BadJob("solid_buckling: reversible with constant loads is not supported; write a second spec with the reversed load")
     name = spec.get("name", "buckling")
@@ -872,7 +941,7 @@ def _check(spec, base, need_yield=True):
             if type(e).__module__.split(".")[0] in ("netgen", "pyngcore") or "netgen" in type(e).__name__.lower():
                 raise BadJob(f"solid_buckling: meshing failed: {e}")
             raise
-        r["maxh_mm"] = h
+        r["maxh_mm"] = mesh.get("maxh_used", h)
         if sy and not r["buckled_under_constant_load"]:
             r["yield_factor"] = M.yield_factor(sy, 1)
             r["reverse_yield_factor"] = sy / max(M.typical_stress(0.0, 1.0, -1), 1e-300) if reversible else None
@@ -917,7 +986,7 @@ def _check(spec, base, need_yield=True):
         safe = None if lam is None else moved(coarse, lam)
         el = kd * (below if lam is None else safe)
         if lam is None:
-            how = ("shown by a positive definite stiffness there" if fine["solver"]["kind"].startswith("SuperLU")
+            how = ("shown by a positive definite stiffness there" if fine["solver"]["kind"].startswith("direct")
                    else "from a converged iterative eigensolve, without the factorisation proof")
             txt = (f"Lowest {tag}buckling load factor must be at least {bar:g}: no elastic buckling found, and it is at least {el:.3g} "
                    f"(a LOWER BOUND, {how}; nothing is claimed above it).")
@@ -941,9 +1010,13 @@ def _check(spec, base, need_yield=True):
                          "AISC 360 E3 column curve, 0.658^(Fy/Fe) Fy or 0.877 Fe, used in load factors for any shape; the stress is the larger of the von Mises "
                          "level exceeded in 1 % of the volume and the level in the member that buckles; the curve covers normal column crookedness, not shell imperfections"))
         return {**out, "with_yield": cap, "stress_at_buckling_mpa": s_cr, "elastic_buckling_valid": valid if s_cr is not None else None}
+    planes = ", ".join(q["label"] for q in fine["symmetry_planes"])
+    guides = "symmetry" in spec and not symmetry and bool(planes)
     lam = fine["factors"][0] if fine["factors"] else None
     lam1 = first["factors"][0] if first["factors"] else None
     res["judged"] = strength_rows(lam, lam1, fine["no_buckling_below"], fine.get("yield_factor"), first.get("yield_factor"), "", "Does it stay straight under the load?")
+    if guides:  # a wrong answer must leave a trace in the record
+        rows[0]["text"] += f" The spec states that face {planes} is a real two-sided guide, not a symmetry plane."
     pairs = [("lowest factor", lam1, lam)]
     if reversible:
         rf, rf1 = (None if q["reverse_factor"] is None else -q["reverse_factor"] for q in (fine, first))
@@ -964,7 +1037,8 @@ def _check(spec, base, need_yield=True):
         v = moved(pk1, pk)
         res["judged"]["peak_yield"] = v
         names.append("peak_yield")
-        rows.append(_row(f"No spot may yield below {peak_bar:g} x load: the worst one yields at {both(pk, v)}, {fine['peak_von_mises_mpa']:.3g} MPa against {sy:g} MPa.",
+        rows.append(_row(f"No spot may yield below {peak_bar:g} x load: the worst one yields at {both(pk, v)}, {fine['peak_von_mises_mpa']:.3g} MPa against {sy:g} MPa."
+                         + (f" The spec sets this limit below the load factor limit of {bar:g}." if peak_bar < bar else ""),
                          "Is every small part of it strong enough?", v >= peak_bar, v, peak_bar, ">=", "x load",
                          "largest von Mises stress in any element, all loads together; elements at the rim of a support, at a point support or at a sharp inside corner "
                          "count with their mean stress; local peaks at holes count in full, set min_peak_yield_factor lower if local yield there is acceptable"))
@@ -976,13 +1050,13 @@ def _check(spec, base, need_yield=True):
         rows.append(_row(f"Stress / E at {bar:g} x load must be at most {100 * MAX_STRAIN:g} %: it is {100 * strain:.3g} %, so the part squashes too much for linear "
                          "buckling to mean anything; use a large-strain analysis.", "Is the material stiff enough for this kind of check?", False, strain, MAX_STRAIN, "<=",
                          "strain", "small-strain linear elasticity"))
-    if fine["symmetry_planes"] and "symmetry" not in spec and not spec.get("buckling_fixes"):
+    if planes and "symmetry" not in spec:
         names.append("symmetry_given")
-        where = ", ".join(f"{q['axis']} = {q['at']:g}" for q in fine["symmetry_planes"])
-        rows.append(_row(f"A flat face is held only along its normal ({where}): a model cut at a symmetry plane hides its antisymmetric buckling modes, often the "
-                         "weakest. Set `symmetry` true (they are then solved as well) or false (it really is a frictionless guide).",
+        rows.append(_row(f"A flat face is held only along its normal ({planes}): a model cut at a symmetry plane hides its antisymmetric buckling modes, often the "
+                         "weakest. Set `symmetry` true (they are then solved as well) or false (it really is a two-sided guide)"
+                         + ("; `buckling_fixes` does not let go of it." if spec.get("buckling_fixes") else "."),
                          "Could the missing half of the part buckle in a way this model cannot show?", False, len(fine["symmetry_planes"]), 0, "<=", "faces",
-                         "faces square to x, y or z only"))
+                         "flat faces within 10 degrees of square to x, y or z, the directions a support can hold"))
     shell = fine["thin_curved"]
     if shell and spec.get("knockdown") is None:
         names.append("knockdown_given")
@@ -1000,7 +1074,7 @@ def _check(spec, base, need_yield=True):
         if c > change:
             change, what = c, label
     res["mesh_change"] = change
-    rows.append(_row(f"Refining the mesh from {runs[0]['tets']} to {fine['tets']} elements must change the result by at most {100 * tol:g} %: {100 * change:.2g} % ({what}).",
+    rows.append(_row(f"Refining the mesh from {runs[0]['tets']} to {fine['tets']} elements must change the result by at most {100 * tol:g} %: {100 * change:.2g} % ({what})." + SC.loosened(100 * tol, 100 * DEFAULT_MAX_MESH_CHANGE, "mesh-change"),
                      "Is the mesh fine enough to trust the number?", change <= tol, 100 * change, 100 * tol, "<=", "%",
                      "finer mesh is the one judged; coarse meshes usually overstate buckling loads"))
     worst = max(r["residual"] for r in runs)
