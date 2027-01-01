@@ -30,6 +30,7 @@ SCREWS = {k: dict(zip(_COLS, v)) for k, v in {
     "M24": (24.0, 26.0, 3.0, 36.0, 24.0, 44.0, 4.0, None)}.items()}
 CBORE_GAP = 1.0      # MY CHOICE: counterbore = head + 1.0 mm in diameter (DIN 974-1 has the real table; it could not be read), 0.5 mm deeper than the head
 CBORE_SINK = 0.5
+CSK_LAND = 0.5       # MY CHOICE: straight hole left under a countersink, so its edge is not a knife
 EDGE_D0 = 1.2        # smallest edge distance e1, e2 = 1.2 d0 from the hole centre: EN 1993-1-8 Table 3.3 as reproduced at https://eurocodeapplied.com/design/en1993/bolt-design-properties
 DEFAULT_SCREW = "M5"  # MY CHOICE when the request names no screw
 
@@ -80,12 +81,12 @@ def sub(a, b):
 
 def emax(*xs):
     c, e = [x for x in xs if isnum(x)], [x for x in xs if not isnum(x)]
-    return max(c) if not e else e[0] if not c and len(e) == 1 else f"max({', '.join([_s(max(c))] * bool(c) + e)})"
+    return max(c) if not e else e[0] if not c and len(e) == 1 else f"max({', '.join(([_s(max(c))] if c else []) + e)})"
 
 
 def emin(*xs):
     c, e = [x for x in xs if isnum(x)], [x for x in xs if not isnum(x)]
-    return min(c) if not e else e[0] if not c and len(e) == 1 else f"min({', '.join([_s(min(c))] * bool(c) + e)})"
+    return min(c) if not e else e[0] if not c and len(e) == 1 else f"min({', '.join(([_s(min(c))] if c else []) + e)})"
 
 
 class Pars:
@@ -569,6 +570,8 @@ class Stack:
                 p, q = R[a], R[b]
                 du, dv = abs(p["c"][0] - q["c"][0]), abs(p["c"][1] - q["c"][1])
                 if math.hypot(du, dv) < 1e-3:
+                    if "open" in p and "open" in q and not (all(x <= y for x, y in zip(p["open"], q["open"])) or all(x >= y for x, y in zip(p["open"], q["open"]))):
+                        raise No(f"{p['id']} and {q['id']} cross each other on one centre")
                     continue
                 if "r" in p and "r" in q:
                     hit = math.hypot(du, dv) < half(p)[0] + half(q)[0] - EPS
@@ -585,6 +588,41 @@ class Stack:
                 if hit:
                     raise No(f"{p['id']} and {q['id']} cut into each other at ({p['c'][0]:g}, {p['c'][1]:g})")
 
+    def _face_clashes(self):
+        """pegs and contact faces need their own room: a peg beside an opening or another peg, a flat face under a peg or mostly cut away"""
+        opening = [(r["id"], r["c"], r["open"] if "open" in r else [r["hard"] - self.ask.wall] * 2, "r" in r) for r in self.regions if r["hole"]]
+        pegs = [it for it in self.items if it["kind"] == "boss"]
+        for n, b in enumerate(pegs):
+            R = b["d"] / 2
+            for o in pegs[:n]:
+                if o["same"] == b["same"] and math.hypot(o["uv"][0] - b["uv"][0], o["uv"][1] - b["uv"][1]) < R + o["d"] / 2:
+                    raise No(f"the pegs {o['id']} and {b['id']} stand in the same place")
+            for iid, c, h, rnd in opening:
+                du, dv = abs(c[0] - b["uv"][0]), abs(c[1] - b["uv"][1])
+                if max(du, dv) < 1e-3 and rnd:
+                    if h[0] + self.ask.wall > R + EPS:
+                        raise No(f"{iid} leaves no {self.ask.wall:g} mm wall in the peg {b['id']}")
+                elif math.hypot(du, dv) < h[0] + R if rnd else math.hypot(max(du - h[0], 0), max(dv - h[1], 0)) < R:
+                    raise No(f"{iid} cuts into the peg {b['id']}")
+        for a in [it for it in self.items if it["kind"] == "pad"]:
+            i = a["i"]
+            h = [i["d_mm"] / 2] * 2 if i.get("d_mm") else [i["w_mm"] / 2, i["h_mm"] / 2]
+            for b in pegs:
+                du, dv, R = abs(a["uv"][0] - b["uv"][0]), abs(a["uv"][1] - b["uv"][1]), b["d"] / 2
+                within = math.hypot(du, dv) + R < h[0] if i.get("d_mm") else du + R < h[0] and dv + R < h[1]
+                apart = math.hypot(du, dv) >= h[0] + R if i.get("d_mm") else math.hypot(max(du - h[0], 0), max(dv - h[1], 0)) >= R
+                if b["same"] == a["same"] and not within and not apart:
+                    raise No(f"the peg {b['id']} stands in the contact face {a['id']}")
+            n = lost = 0
+            for x in range(-10, 11):
+                for y in range(-10, 11):
+                    if i.get("d_mm") and x * x + y * y > 100:
+                        continue
+                    n, q = n + 1, (a["uv"][0] + x / 10 * h[0], a["uv"][1] + y / 10 * h[1])
+                    lost += any(math.hypot(q[0] - c[0], q[1] - c[1]) < g[0] if rnd else abs(q[0] - c[0]) < g[0] and abs(q[1] - c[1]) < g[1] for _, c, g, rnd in opening)
+            if lost > 0.6 * n:                # MY CHOICE: a contact face with more than 60 % of it cut away is a contradiction
+                raise No(f"the openings take {100 * lost / n:.0f} % of the contact face {a['id']}")
+
     def fill_pads(self, full):
         """sizes for pads the request leaves open. full = (w, h, centre) of a stated outline, or None"""
         for it in self.items:
@@ -599,6 +637,7 @@ class Stack:
             if whole:
                 it["uv"] = list(full[2])
             self.regions.append({"id": it["id"], "c": it["uv"], "half": [it["i"]["w_mm"] / 2, it["i"]["h_mm"] / 2], "hole": False})
+        self._face_clashes()
 
     def extent(self, key="r"):
         """(u0, v0, u1, v1) of the material the interfaces need; key "hard" = the least that still leaves a wall"""
@@ -611,7 +650,7 @@ class Stack:
         lo = max(ask.wall, self.t_min)
         for it in self.items:
             if it.get("head_h"):
-                lo = max(lo, it["head_h"] + (ask.wall if it["head"]["cbore"] else 0.0))
+                lo = max(lo, it["head_h"] + (ask.wall if it["head"]["cbore"] else CSK_LAND))
             if it.get("tapped") and it.get("screw"):
                 lo = max(lo, 0.8 * SCREWS[it["screw"]]["d"])      # MY CHOICE: 0.8 d of thread, about the height of a plain nut
             if it.get("depth"):
@@ -629,7 +668,7 @@ class Stack:
     def check_pinned(self, t):
         """a stated thickness that the screw heads or blind holes do not fit in"""
         for it in self.items:
-            if it.get("head_h", 0) > t - EPS * 10:
+            if it.get("head_h", 0) > t - 0.1:
                 raise No(f"{it['id']}: the screw head needs {it['head_h']:g} mm of depth but the part is {t:g} mm thick")
             if it.get("depth") and it["depth"] > t + EPS:
                 raise No(f"{it['id']}: {it['depth']:g} mm deep does not fit in {t:g} mm")
@@ -640,7 +679,12 @@ class Stack:
         when that is not the whole part."""
         F, out = self.frame, []
         for h in self.holes:
-            it, top = h["it"], (total_q(h) if total_q else t)
+            it, top, low = h["it"], (total_q(h) if total_q else t), 0.0
+            for b in self.items:                              # a hole on the axis of a peg starts at the tip of the peg
+                if b["kind"] == "boss" and math.hypot(b["uv"][0] - h["u"], b["uv"][1] - h["v"]) < 1e-3:
+                    top, low = (top, -b["length"]) if b["same"] else (add(top, b["length"]), low)
+                    if any(x["head_h"] for x in [it] + h["others"]):
+                        raise No(f"{it['id']}: a sunk screw head on the axis of the peg {b['id']}")
             sunk = [x for x in [it] + h["others"] if x["head_h"]]
             hid = f"{it['id']}_{h['n']}"
             if layer and not h["depth"] and layer(h, it):
@@ -649,12 +693,12 @@ class Stack:
                     out.append(F.hole(hid if x is it else f"{x['id']}_{h['n']}", h["u"], h["v"], h["d"], add(lo, dq) if x["same"] else lo, -1 if x["same"] else 1, dq, x["head"]))
                 continue
             if h["depth"]:
-                out.append(F.hole(hid, h["u"], h["v"], h["d"], 0.0 if it["same"] else top, 1 if it["same"] else -1, h["depth"]))
+                out.append(F.hole(hid, h["u"], h["v"], h["d"], low if it["same"] else top, 1 if it["same"] else -1, h["depth"]))
             elif h.get("stacked") and it["tapped"]:           # two threads meeting on one axis: each goes half way, less a wall
-                out.append(F.hole(hid, h["u"], h["v"], h["d"], 0.0 if it["same"] else top, 1 if it["same"] else -1, emin(2 * h["d"], sub(mul(0.5, t), self.ask.wall / 2))))
+                out.append(F.hole(hid, h["u"], h["v"], h["d"], low if it["same"] else top, 1 if it["same"] else -1, emin(2 * h["d"], sub(mul(0.5, t), self.ask.wall / 2))))
             else:
                 hd = sunk[0] if sunk else it                  # the head is on the face away from the contact face
-                out.append(F.hole(hid, h["u"], h["v"], h["d"], top if hd["same"] else 0.0, -1 if hd["same"] else 1, None, hd["head"]))
+                out.append(F.hole(hid, h["u"], h["v"], h["d"], top if hd["same"] else low, -1 if hd["same"] else 1, None, hd["head"]))
         for it in self.items:
             if it["kind"] == "slot":
                 dp = it["depth"] or t

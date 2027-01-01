@@ -187,7 +187,7 @@ def make(spec):
         why_not = f"the hub needs at least {d_lo:g} mm and the screw heads leave {d_hi:g} mm" if d_lo > d_hi else None
         L_lo = P["L"] or P["l"][0]
         sunk = max([h["it"]["head_h"] for h in near + far] or [0.0])
-        f_lo = max(w, 1.5, sunk + (w if sunk else 0.0))
+        f_lo = max(w, 1.5, sunk + (w if sunk else 0.0))          # a wall under the sunk head
         n_f = 2 if two else 1
         if P["tf"]:
             f_lo = P["tf"]
