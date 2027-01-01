@@ -135,3 +135,29 @@ EDIT_NOT_BUILT = {
     203: "an evenly spaced 5-blade wheel from a 7-blade one: blades can be removed but not re-spaced (no operation repeats an existing feature)",
     212: "the flange outline is 30 arcs; step_edit fillets full circles only",
     249: "each rib is blended into a curved floor by B-spline fillets and has an R2 edge below; move_face would leave steps beside them"}
+
+
+def outline_probes(src, at, r):
+    """two points on every edge of the outline of the face at `at`, moved to where a ball of radius r leaves the surface. Read from the input with OpenCascade, no PHLASMA code"""
+    from build123d import Vector, import_step
+    s = import_step(src).solids()[0]
+    f = min((x for x in s.faces() if abs(x.center().Z - at[2]) < 1e-3 and x.area > 5000), key=lambda x: abs(x.normal_at().Z - 1))
+    out = []
+    for e in f.outer_wire().edges():
+        for t in (0.3, 0.7):
+            p, d = e.position_at(t), e.tangent_at(t)
+            n = Vector(d.Y, -d.X, 0).normalized()
+            n = n if f.is_inside(p - n * 0.05) else -n
+            u = (n + Vector(0, 0, 1)).normalized()
+            out += face(tuple(p - (n + Vector(0, 0, 1)) * r + u * r), tuple(u))
+    return out
+
+
+def edits_after():
+    """212 once step_edit could round a whole outline. The outline is 40 arcs that run into each other, so Pappus gives the metal removed: (1 - pi/4) r^2 (L - 2 pi e), e = r (10 - 3 pi) / (12 - 3 pi)"""
+    z, r, L = 40.678467, 2.0, 786.9930177572      # L: the length of the outline in the input file
+    e = r * (10 - 3 * math.pi) / (12 - 3 * math.pi)
+    at = [-39.655, -111.089, z]
+    return {212: {"ops": [{"op": "fillet", "select": {"face": {"kind": "plane", "normal": "+z", "offset_mm": z, "within": [[-126, -116, 40.6], [126, 125, 40.7]], "at": at}, "loop": "outer"}, "r_mm": r}],
+                  "dv": -(1 - math.pi / 4) * r * r * (L - 2 * math.pi * e),
+                  "probes": lambda src: [("R2 all along the outline", outline_probes(src, at, r))], "reading": "+Y of the request is +Z in the file"}}
