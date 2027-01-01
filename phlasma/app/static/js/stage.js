@@ -315,7 +315,7 @@ export class Stage {
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
     this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
-    const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 20)) this.frame(true); this.v.draw();
+    const q = this.partBox(), m = this.main.getBoundingClientRect(); if (!this.v.orbit.moved && (q[0] < m.left + 8 || q[1] < m.top + 4 || q[2] > m.right - 8 || q[3] > m.bottom - 20)) this.frame(true); this.v.draw();
   }
   /** back to the solved part */
   async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }

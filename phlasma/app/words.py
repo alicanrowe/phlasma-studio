@@ -214,19 +214,21 @@ def more(verb, job, c):
     i = next((i for i in catalog.CATALOG.get(verb, {}).get("inputs", []) if i["unit"] == "x" and i["key"] in c["inputs"]), None)
     if any(h["key"] in c["inputs"] for h in held_sizes(job)):
         return None
-    if not i or not re.search(r"holds?\b|survives?\b|strong enough|shear|crush", c["name"]):
+    if not i or not re.search(r"holds?\b|survives?\b|strong enough|shear|crush|suits the tooth", c["name"]):
         return ease(verb, job, c)
     k, now = i["key"], job.get(i["key"], i["default"])
     to = min(i["max"], math.ceil(now * 1.25 * 2 - 1e-9) / 2)
     return {"text": f"Build it with more margin: {low(i['label'])} {num(now)}\u00d7 \u2192 {num(to)}\u00d7", "key": k, "set": {k: _whole(to)}} if to > now else None
 
 
-EASE = {"shaft_bearing": ("min_bore_mm", "required_life_h"), "spring": ("max_od_mm", "force_n")}          # what to move first, where the order in fixes.HELPS isn't the kindest
+EASE = {"shaft_bearing": ("min_bore_mm", "required_life_h")}          # what to move first, where the order in fixes.HELPS isn't the kindest
 
 
 def ease(verb, job, c):
     """one input moved about a tenth the way that helps this check: {text, key, set}, or None. It is offered as a change to look at, not as a promise"""
     from .fixes import DOWN, HELPS, UP
+    if verb == "spring":        # the lightest spring that passes is always near one limit: a wider hole, a softer push or a shorter squeeze each came out at 1.00 to 1.06 times again
+        return None
     spec, ways = {i["key"]: i for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}, HELPS.get(verb, {})
     for k in [*(k for k in EASE.get(verb, ()) if k in ways or k in c["inputs"]), *(k for k in c["inputs"] if k in ways)]:
         i, now = spec[k], job.get(k, spec[k]["default"])
@@ -465,10 +467,16 @@ def _nice(s):
     return s[:1].upper() + s[1:]
 
 
+def _to_buy(out):
+    """the rows of buy.json. A generator marks a figure of its own with "(ours)", which is for whoever reads the source, not for whoever goes shopping"""
+    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    return [{k: v.replace(" (ours)", "") if isinstance(v, str) else v for k, v in r.items()} for r in rows]
+
+
 def shopping(out):
     """a generator's buy.json [{name, qty, spec, note}] as buy.csv beside it; -> the rows"""
     import csv
-    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    rows = _to_buy(out)
     path = os.path.join(out, "buy.csv")
     if rows and not os.path.exists(path):
         with open(path + ".part", "w", newline="", encoding="utf-8") as f:
@@ -482,7 +490,7 @@ def shopping(out):
 def to_do(root):
     """(what is still to be done by hand, what is still to be bought), as the generator wrote them"""
     out = os.path.join(root, "out")
-    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], _to_buy(out)
 
 
 def files(v, root=None):

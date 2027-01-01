@@ -18,7 +18,7 @@ CATALOG = {
     "clamp": {"module": "cad", "title": "C-clamp", "noun": ["c clamp", "g clamp", "clamp", "vise", "vice"], "blurb": "A plate frame and screw, sized for the force you need.",
               "example": "A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N", "slow": True,
               "inputs": [num("opening_mm", "Opening", "mm", 80, 10, 300, 1, True), num("throat_mm", "Throat", "mm", 60, 10, 200, 1, True, hint="How far in from the edge the clamp reaches."),
-                         num("force_n", "Clamp force", "N", 2000, 50, 12000, 50, True, hint="10 newtons is about the weight of 1 kg."), num("hand_torque_nm", "Hand torque", "N m", 5, 0.5, 20, 0.5, True, hint="How hard a hand turns the screw: the push times the length of the handle. 50 N on a 10 cm handle is 5 N m."),
+                         num("force_n", "Clamp force", "N", 2000, 50, 12000, 50, True, hint="10 newtons is about the weight of 1 kg."), num("hand_torque_nm", "Hand torque", "N m", 5, 0.5, 20, 0.5, True, hint="How hard a hand turns the screw: the push times the length of the handle."),
                          num("n_frame", "Safety margin", "x", 2, 1, 6, 0.1, hint="How many times your force the frame holds before it stays bent."), choice("frame_material", "Frame material", "6061_T6", STEELS)]},
     "stage": {"module": "cad", "title": "Two-axis stage", "noun": ["xy stage", "x y stage", "two axis stage", "motion stage", "positioning stage", "stage", "xy table", "x y table"], "blurb": "Two sliding plates with motors and lead screws picked from vendor charts.",
               "example": "An XY stage with 200 by 150 mm travel carrying 2 kg at 60 mm/s",

@@ -16,7 +16,7 @@ css.replaceSync(`
 .dim-labels .dim.live:hover b,.dim-labels .dim.lit b,.dim-labels .dim.live:focus-visible b{border-bottom-color:#fff;box-shadow:0 1px 0 #fff}
 .dim-labels .dim.live:hover,.dim-labels .dim.lit,.dim-labels .dim.live:focus-visible{background:none;color:#fff}
 .dim-labels .dim.live:hover b,.dim-labels .dim.lit b{color:#fff}.dim-labels .dim.lit s,.dim-labels .dim.live:hover s{color:#a8a8a8}
-.dim-labels .dim.editing{visibility:hidden!important}
+.dim-labels .dim.editing{color:#fff}
 .pin{display:none}
 @media (prefers-reduced-motion:reduce){.dim-labels .dim.slid{transition:none}}
 `);

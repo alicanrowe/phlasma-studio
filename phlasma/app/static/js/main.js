@@ -122,6 +122,7 @@ function solve() { if (stuck()) { const k = Object.keys(sentence.wrong)[0]; sent
 
 let noShape = new Set(), pt, ps = 0;
 function drafted() {
+  if (staged() && get().note === STOPPED) set({ note: '' });
   paint(); clearTimeout(pt); const n = ++ps, { view, job, live } = get();
   if (!staged()) { stage.before(false); stage.unsketch(); return; }
   if (view?.parts?.length && noShape.has(view.verb) && !live) stage.before(true);
@@ -277,12 +278,13 @@ function awaitSims(v) {
   if (!stop && v.sims?.some((s) => s.state === 'running')) stop = api.events(v.id, { sim: late(v.id) });
 }
 
+const STOPPED = 'Stopped. This is the version from before.';
 async function halt() {
   const l = get().live; if (!l) return;
   stop?.(); stop = null;
   try { await api.cancel(l.id); } catch (e) { set({ note: e.message }); }
   const base = get().view;
-  if (base) { sentence.settle(); stage.inputs = base.inputs; set({ live: null, pins: {}, note: 'Stopped. This is the version from before.' }); go(`/run/${base.id}`, true); await stage.show(base, get().prev); } else { const v = await api.view(l.id).catch(() => null); if (v) land({ ...v, status: 'cancelled', checks: [], parts: [], dims: [], headline: 'Stopped' }, null); }
+  if (base) { sentence.settle(); stage.inputs = base.inputs; set({ live: null, pins: {}, note: STOPPED }); go(`/run/${base.id}`, true); await stage.show(base, get().prev); } else { const v = await api.view(l.id).catch(() => null); if (v) land({ ...v, status: 'cancelled', checks: [], parts: [], dims: [], headline: 'Stopped' }, null); }
   refresh();
 }
 
