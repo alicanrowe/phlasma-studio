@@ -180,3 +180,19 @@ def test_faced_area_bends_stiffer():
     assert (G[x > 60.5] == 0.013).all() and (G[x < 59.5] == 0.004).all()
     with pytest.raises(ValueError, match="no mesh point"):
         faced(G, pattern.build(job(faced=dict(G=0.013, poly=[[500, 0], [510, 0], [510, 9]])), h=0.01, log=QUIET)["meshes"], np.zeros(len(uv), int), uv)
+
+
+def test_flat_seams_keep_the_folds(monkeypatch, tmp_path):
+    """bend_seam_flat beside crease_deg: the folds stay, and only the seam hinges rest flat"""
+    pytest.importorskip("warp")
+    from phlasma.garment import drape, fabric_calib as fc
+    seen = []
+    real = fc.SeamBending.__init__
+    monkeypatch.setattr(fc.SeamBending, "__init__", lambda self, *a, **k: (real(self, *a, **k), seen.append(self))[0])
+    f = lambda uv: np.c_[uv[:, 1] - 30, 300 + 0 * uv[:, 0], 1200 + uv[:, 0]]
+    g = lambda uv: np.c_[uv[:, 1] - 30, 300 + np.maximum(uv[:, 0] - 60, 0) * 0.5, 1320 + np.minimum(uv[:, 0], 60) + np.maximum(uv[:, 0] - 60, 0) * 0.1]
+    a, b = (dict(job(start=strip_map(q), crease_deg=25.0)["patterns"][0], name=n) for q, n in ((f, "low"), (g, "high")))
+    j = dict(patterns=[a, b], seams=[dict(a=0, la=1, a0=0, a1=1, b=1, lb=3, b0=1, b1=0, kind="sew")])
+    drape.drape(j, str(tmp_path), QUIET, h=0.012, sew_s=0.01, pose_s=0.0, settle_s=0.01, iters=2, render=False, bend_G=0.004, bend_seam_flat=0.004)
+    p = np.abs(np.degrees(seen[-1].phi0.numpy()))
+    assert (p > 179.9).sum() >= 4 and ((p > 60) & (p < 150)).sum() >= 4
