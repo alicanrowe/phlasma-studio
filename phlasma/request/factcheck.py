@@ -132,6 +132,10 @@ class _Part:
     def holes(self, rng):
         return [r for r in self.runs if rng is None or rng[0] <= r["d"] <= rng[1]]
 
+    def opened(self, rng):
+        """round holes that a slot has broken into (a keyhole, a hole with a slit): more than a half round, so the round end of a slot is not one"""
+        return [{"d": c["d"], "axis": c["axis"], "at": c["at"], "n": [c]} for c in self.M.cyls if c["kind"] == "hole" and 185 < c["arc_deg"] <= 350 and (rng is None or rng[0] <= c["d"] <= rng[1])]
+
     def through(self, r):
         """every piece ends in the open: looked at together with the smaller or larger holes it runs into"""
         M, ok = self.M, True
@@ -143,11 +147,26 @@ class _Part:
                 more = [c for c in line if not any(c is j for j in joined) and any(min(abs(c["lo"] - j["hi"]), abs(c["hi"] - j["lo"])) < max(c["d"], j["d"]) / 2 for j in joined)]
                 grew = bool(more)
                 joined += more
-            ok &= not any("closed" in c["ends"] for c in joined)
+            ok &= not any("closed" in (c.get("ends") or [M._end(c, c["lo"], -1), M._end(c, c["hi"], 1)]) for c in joined)
         return ok
 
     def length(self, r):
         return max(h["length"] for h in r["n"])
+
+    def bores(self):
+        """round inside faces of a half round and over, and holes with flats: arcs about one axis, 90 degrees in all, that face each other"""
+        out = []
+        for c in self.M.cyls:
+            if c["kind"] != "hole":
+                continue
+            ok = c["arc_deg"] >= 180
+            if not ok and c["arc_deg"] >= 90 and len(c["faces"]) > 1:
+                mids = [np.array(tuple(f.position_at(0.5, 0.5)), float) - c["at"] for f in c["faces"]]
+                mids = [m - c["axis"] * (m @ c["axis"]) for m in mids]
+                ok = any(a @ b < -0.9 * np.linalg.norm(a) * np.linalg.norm(b) for a, b in itertools.combinations(mids, 2))
+            if ok:
+                out.append(c)
+        return out
 
     def rounds(self):
         """outside diameters: a round of 150 degrees and over, or the outermost round faces about an axis (the tips of a gear, a wheel's rim cut by slots)"""
@@ -392,7 +411,11 @@ class _Checker:
         note = f"round holes read from the solid; sizes in the part: {near}"
         pieces = sum(len(h["n"]) for h in hs)
         if n is not None:
-            n, more = int(n), self._others(f, hs)
+            n, broken = int(n), self.P.opened(rng) if len(hs) < int(n) else []
+            if len(hs) + len(broken) == n:
+                hs, pieces = hs + broken, pieces + len(broken)
+                note += f"; {len(broken)} of them opened by a slot"
+            more = self._others(f, hs)
             ok = len(hs) == n or pieces == n or len(hs) == n + more or pieces == n + more
             got = n if ok else len(hs)
             self.add(f, f"{n} holes {words}", ok, abs(got - n), 0.5, "<=", "", f"{len(hs)} found" + (f" in {pieces} pieces" if pieces != len(hs) else "") + (f", other facts ask for {more} more of this size" if more else "") + f"; {note}",
@@ -522,11 +545,11 @@ class _Checker:
         rng = _range(f, "d_mm")
         if rng is None:
             raise Unmeasurable("a bore without a diameter")
-        note = "round inside faces of 180 degrees and over"
+        note = "round inside faces of 180 degrees and over, or opposite arcs about one axis (a hole with two flats)"
         if f.get("d_mm") is not None and self._fits(f["d_mm"]) > f["d_mm"]:
             rng = (rng[0], self._fits(f["d_mm"]) + FTOL, rng[2] + " clearance")
             note += "; the spec calls it a clearance fit, so up to 3 % + 0.3 mm over counts"
-        hs = [c for c in self.M.cyls if c["kind"] == "hole" and c["arc_deg"] >= 180]
+        hs = self.P.bores()
         self.near(f, "bore diameter", [h["d"] for h in hs], rng, note, f"Is there a {rng[2]} bore?")
         if f.get("depth_mm") is not None:
             hs = [h for h in hs if rng[0] <= h["d"] <= rng[1]]
@@ -543,6 +566,28 @@ class _Checker:
             L = float(f["length_mm"])
             self.near(f, "length of that round", [x for b in bs if rng[0] <= b["d"] <= rng[1] for x in self.P.round_lengths(b)], (L - FTOL, L + FTOL, f"{_f(L)} mm"), "its straight length, an edge break of 3 mm at most added", f"Is that round {_f(L)} mm long?")
 
+    def _ring_grooves(self):
+        """grooves that run all round a shaft or a bore, in the form of M.gaps(): two flat ring faces that face each other, with the round floor of the groove between them"""
+        out = []
+        for c in self.M.cyls:
+            if c["arc_deg"] < 350:
+                continue
+            lo, hi = None, None          # the walls stand at the two ends of the floor and look at each other
+            for p in self.M.planes:
+                s = float(p["n"] @ c["axis"])
+                if abs(s) > 1 - 1e-6:
+                    lo = p if s > 0 and abs(p["w"] - c["lo"]) < 0.02 else lo
+                    hi = p if s < 0 and abs(-p["w"] - c["hi"]) < 0.02 else hi
+            if lo is None or hi is None:
+                continue
+            u, v = basis(c["axis"])
+            r, w = c["d"] / 2 + (0.05 if c["kind"] == "boss" else -0.05), c["length"]
+            mid = c["at"] + c["axis"] * ((c["lo"] + c["hi"]) / 2 - float(c["at"] @ c["axis"]))
+            steps = [(mid + r * (math.cos(t) * u + math.sin(t) * v) + c["axis"] * k) for t in (0.3, 2.4, 4.5) for k in (0, w / 2 + 0.05, -w / 2 - 0.05)]
+            if [self.M.inside(x) for x in steps] == [False, True, True] * 3:          # air over the floor, metal beyond both walls
+                out.append({"w": float(w), "at": mid, "n": c["axis"], "area": float(lo["area"]), "a": (u, math.pi * c["d"], 0), "b": (v, math.pi * c["d"], 0)})
+        return out
+
     def f_slot(self, f):
         w = _range(f, "w_mm")
         if w is None and f.get("screw"):
@@ -551,14 +596,15 @@ class _Checker:
         elif w is None and f.get("l_mm") is None:
             raise Unmeasurable("a slot without a width or a length")
         w = w or (0, math.inf, "of any width")
-        gs = [g for g in self.M.gaps() if w[0] <= g["w"] <= w[1]]
+        rings = self._ring_grooves()          # the walls of a deep one are seen by gaps() as well: one groove, counted once
+        gs = [g for g in rings + [g for g in self.M.gaps() if not any(abs(g["w"] - r["w"]) < 0.02 and abs(g["n"] @ r["n"]) > 1 - 1e-6 and abs((g["at"] - r["at"]) @ r["n"]) < 0.02 for r in rings)] if w[0] <= g["w"] <= w[1]]
         n = int(f.get("count") or f.get("count_min") or 1)
         L = _range(f, "l_mm")
         good = [g for g in gs if L is None or any(L[0] <= g[k][1] <= L[1] for k in "ab")]
         seen = ", ".join(f"{_f(g['w'])} x {_f(max(g['a'][1], g['b'][1]))}" for g in self.M.gaps()[:8]) or "none"
         exact = f.get("count") is not None
         self.add(f, f"{n} slots {w[2]} wide" + (f", {L[2]} long" if L else ""), len(good) == n if exact else len(good) >= n, abs(len(good) - n) if exact else len(good), 0.5 if exact else n, "<=" if exact else ">=", "",
-                 f"{len(good)} found; openings between two flat walls that face each other, round ends counted in the length: {seen}", "Are the slots there and the right size?")
+                 f"{len(good)} found; openings between two flat walls that face each other, round ends counted in the length: {seen}; grooves all round: {', '.join(_f(g['w']) for g in rings) or 'none'}", "Are the slots there and the right size?")
 
     def f_pocket(self, f):
         dep = f.get("depth_mm")
@@ -638,7 +684,7 @@ class _Checker:
             r = screw_range(scr[1], "tap" in t or "thread" in t) if scr else (float(m[1]) - FTOL, float(m[1]) + FTOL) if m else None
             if r and not scr and m and kind.startswith("bore"):
                 r = (r[0], self._fits(float(m[1])) + FTOL)
-            return [(c["at"], c["axis"], None) for c in C if c["kind"] == "hole" and c["arc_deg"] >= (180 if kind.startswith("bore") else 330) and (r is None or r[0] <= c["d"] <= r[1])], []
+            return [(c["at"], c["axis"], None) for c in (self.P.bores() if kind.startswith("bore") else [c for c in C if c["kind"] == "hole" and c["arc_deg"] >= 330]) if (r is None or r[0] <= c["d"] <= r[1])], []
         if kind in ("boss", "od", "outer", "round", "shaft", "peg"):
             return [(c["at"], c["axis"], None) for c in self.P.rounds() if m is None or abs(c["d"] - float(m[1])) <= FTOL], []
         if kind in ("edge", "edges", "face", "wall", "side", "base", "bottom", "top", "end", "floor", "back", "front", "foot", "plate", "flange"):
@@ -770,7 +816,7 @@ class _Checker:
                 m = sum(np.linalg.norm(x[0]) for x in g)
                 at = sum(np.linalg.norm(x[0]) * x[2] for x in g) / m if m > 1e-9 else g[0][2]
                 T = sum(x[1] for x in g) + (sum(np.cross(x[2] - c0, x[0]) for x in g) if c0 is not None else 0)
-                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "on": "+".join(x[3] for x in g)})
+                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "around": max((float(np.linalg.norm(w["at"] - c0)) + (float(w["bcd_mm"]) / 2 if w.get("bcd_mm") and int(w.get("count") or 1) > 2 else 0.0) for w in fix), default=0.0), "on": "+".join(x[3] for x in g)})
         return out
 
     def f_load(self, f):
@@ -804,8 +850,8 @@ class _Checker:
         if way != "any":
             if ok is None:
                 raise Unmeasurable(f"no meaning for the direction {way!r} here")
-            self.add(f, f"load direction {way}", ok, 1 if ok else 0, 1, ">=", "", {"down": "within 30 degrees of -Z, the contract's gravity", "along": "within 25 degrees of the line from the held place to the load, or of the held face's normal",
-                     "across": "more than 65 degrees from that line", "pull": "away from the held place"}[way], "Does the load push the right way?")
+            self.add(f, f"load direction {way}", ok, 1 if ok else 0, 1, ">=", "", {"down": "within 30 degrees of -Z, the contract's gravity", "up": "within 30 degrees of +Z", "horizontal": "within 25 degrees of level", "along": "within 25 degrees of the line from the held place to the load, or of the held face's normal",
+                     "across": "more than 65 degrees from that line; square to the held face when the load sits in the middle of what holds it", "pull": "away from the held place"}[way], "Does the load push the right way?")
 
     @staticmethod
     def _arm(L):
@@ -820,9 +866,13 @@ class _Checker:
         m = np.linalg.norm(L["F"])
         if way == "any":
             return True
-        if way not in ("down", "along", "across", "pull") or m < 1e-9:
+        if way not in ("down", "up", "horizontal", "along", "across", "pull") or m < 1e-9:
             return None
         e = L["F"] / m
+        if way == "up":
+            return bool(e[2] > math.cos(math.radians(30)))
+        if way == "horizontal":
+            return bool(abs(e[2]) < math.sin(math.radians(25)))
         if way == "down":
             return bool(e[2] < -math.cos(math.radians(30)))
         ax = [x for x in ((L["r"] / np.linalg.norm(L["r"])) if L["r"] is not None and np.linalg.norm(L["r"]) > 1 else None, -L["n"] if L["n"] is not None else None) if x is not None]
@@ -831,7 +881,7 @@ class _Checker:
         c = [float(e @ a) for a in ax]
         if way == "pull":
             return bool(max(c) > math.cos(math.radians(25)))
-        return bool(max(map(abs, c)) > math.cos(math.radians(25))) if way == "along" else bool(abs(c[0]) < math.cos(math.radians(65)))
+        return bool(max(map(abs, c)) > math.cos(math.radians(25))) if way == "along" else bool(abs(c[0]) < math.cos(math.radians(65)) or (len(ax) == 1 or L.get("around", 0) > np.linalg.norm(L["r"]) and abs(ax[0] @ ax[1]) > 0.9) and abs(c[-1]) > math.cos(math.radians(25)))          # held all round the load: the part lies between the two, so square to the held face is across it
 
     def f_limit(self, f):
         lim = self.spec.get("limits") or {}
@@ -887,7 +937,7 @@ class _Checker:
         self.add(f, f"process {name}", used in hit, used in hit, 1, ">=", "", f"the judge used the rules of {used}", "Is it made the right way?")
 
 
-PROCESS_WORDS = ((r"laser|water ?jet|plasma|cut", ("laser",)), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
+PROCESS_WORDS = ((r"laser|water ?jet|plasma", ("laser",)), (r"^(?!.*(?:laser|water|plasma)).*cut", ("laser", "cnc")), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
 KEYS = {"size": ("mm", "mm_min", "mm_max", "which"), "thickness": ("mm", "mm_min", "mm_max"), "holes": ("count", "count_min", "d_mm", "d_min", "d_max", "screw", "through", "thread", "depth_mm", "countersunk", "counterbored"),
         "spacing": ("mm", "d_mm", "d_min", "d_max", "screw", "thread", "pattern", "dx", "dy", "bcd_mm"), "bore": ("d_mm", "d_min", "d_max", "depth_mm"), "outer_d": ("d_mm", "d_min", "d_max", "length_mm"),
         "slot": ("count", "count_min", "w_mm", "l_mm", "screw"), "edge": ("mm", "mm_min", "mm_max"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"),
