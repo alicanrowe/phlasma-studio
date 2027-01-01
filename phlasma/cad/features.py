@@ -144,7 +144,7 @@ def build(job, params=None):
                 if cut and solid is None:
                     raise FeatureError(f"feature {fid}: a cut needs a body before it")
                 row = rec(f, solid - tool if cut else tool if solid is None else solid + tool, {"expected_mm3": _round(-want if cut else want)})
-                made[fid] = tool
+                made[fid], names[fid] = tool, {"tool": tool}
                 d = -raw[fid] if cut else raw[fid]
                 row["check_closed_form"] = 1e-9 * want < d <= want * (1 + 1e-3)
                 if not row["check_closed_form"]:
@@ -203,7 +203,7 @@ def build(job, params=None):
                 else:
                     new = tool if solid is None else solid + tool
                 row = rec(f, new)
-                made[fid] = tool
+                made[fid] = names[fid]["tool"] = tool
                 if cut:
                     row["check_removes_material"] = raw[fid] < -1e-6
                     if not row["check_removes_material"]:

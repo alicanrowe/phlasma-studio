@@ -14,7 +14,7 @@ def polar(r, deg, c=(0.0, 0.0)):
     return c[0] + r * math.cos(deg * DEG), c[1] + r * math.sin(deg * DEG)
 
 
-def sketch(sid, loops, plane="XY", offset=None):
+def sketch(sid, loops, plane="XY", offset=None, attempt=2):
     """a fully constrained sketch from known coordinates. loops: {prefix: [(x, y) or (x, y, (cx, cy), +1 | -1), ...]}; a third item makes the segment leaving that corner an arc about that centre
     (+1 counter-clockwise). Corners are fixed; of an arc's centre one coordinate is fixed and the other follows from the two ends. Returns (feature, {prefix: [names]})"""
     P, L, A, C, names = {}, {}, {}, [], {}
@@ -32,7 +32,12 @@ def sketch(sid, loops, plane="XY", offset=None):
             q, (c, turn) = pts[(k + 1) % len(pts)], p[2:]
             P[n + "c"] = [float(c[0]), float(c[1])]
             A[n] = [n + "c"] + ([a, b] if turn > 0 else [b, a])
-            C.append({"type": "fix", "p": n + "c", **({"x": float(c[0])} if abs(q[1] - p[1]) > abs(q[0] - p[0]) else {"y": float(c[1])})})
+            up = abs(q[1] - p[1]) > abs(q[0] - p[0])
+            if attempt == 1:                # the first attempt's mistake: fix with one coordinate pins the other too, so the arc's own equation was one too many and PHLASMA refused the sketch
+                C.append({"type": "fix", "p": n + "c", **({"x": float(c[0])} if up else {"y": float(c[1])})})
+                continue
+            P[n + "g"] = [float(c[0]), float(c[1]) + 1] if up else [float(c[0]) + 1, float(c[1])]
+            C += [{"type": "fix", "p": n + "g", "x": P[n + "g"][0], "y": P[n + "g"][1]}, {"type": "vertical" if up else "horizontal", "a": n + "c", "b": n + "g"}]
     f = {"id": sid, "type": "sketch", "plane": plane, "points": P, "lines": L, "arcs": A, "constraints": C}
     if offset:
         f["offset"] = offset
@@ -40,11 +45,11 @@ def sketch(sid, loops, plane="XY", offset=None):
 
 
 # ------------------------------------------------------------------------------------------------ 128: stepped hub
-def g128():
+def g128(attempt=2):
     """axis z, open face at z = 0, small end at the top; seen from the small end, x right, y up, as in the left-hand view"""
     prof = [(184, 0), (365, 0), (365, 60), (305, 60), (305, 90), (275, 111.01), (275, 164.99), (225, 200), (225, 300), (125, 370.02), (50, 370.02), (50, 320.02), (120, 320.02), (120, 200), (184, 200)]
     # the revolve turns about a line of the sketch; the sketch is on XZ, so x is the radius and y the height
-    s, n = sketch("profile", {"p": prof}, "XZ")
+    s, n = sketch("profile", {"p": prof}, "XZ", attempt=attempt)
     s["points"].update(ax0=[0, 0], ax1=[0, 100])
     s["lines"]["axis"] = ["ax0", "ax1"]
     s["constraints"] += [{"type": "fix", "p": "ax0", "x": 0, "y": 0}, {"type": "fix", "p": "ax1", "x": 0, "y": 100}]
@@ -52,7 +57,7 @@ def g128():
     a0, sweep, O = 28.68, 30.14, (0.0, 0.0)
     for k in range(8):
         a, b = a0 + 45 * k, a0 + 45 * k + sweep
-        q, m = sketch(f"slot{k}s", {"q": [(*polar(347, a), O, 1), (*polar(347, b), polar(335, b), 1), (*polar(323, b), O, -1), (*polar(323, a), polar(335, a), 1)]})
+        q, m = sketch(f"slot{k}s", {"q": [(*polar(347, a), O, 1), (*polar(347, b), polar(335, b), 1), (*polar(323, b), O, -1), (*polar(323, a), polar(335, a), 1)]}, attempt=attempt)
         F += [q, {"id": f"slot{k}", "type": "extrude", "sketch": q["id"], "outer": m["q"], "depth": 60, "mode": "cut"}]
     floor = math.sqrt(365 ** 2 - 18 ** 2) - 19.56
     for k, a in enumerate((21.66, 201.66)):
@@ -92,7 +97,8 @@ def g128():
             "unstated": "19.56 is taken to the corner of the notch (that puts its floor at radius 345.00)"}
 
 
-FIRST = {128: g128}
+FIRST = {128: lambda: g128(1)}
+SECOND = {128: g128}          # after PHLASMA's own error messages, same dimension list
 NOT_BUILT = {
     111: "not attempted to the end. Arc outlines exist now, but the depth of some 30 kidney grooves, the lugs of details B and C and the oil groove of the side view cannot be read with certainty from this sheet, and nothing was submitted",
     113: "formed sheet metal given as a flat pattern with bend lines: 45 and 90 degree bends, a 180 degree R2 hem and three indented gussets. No verb folds a flat pattern",

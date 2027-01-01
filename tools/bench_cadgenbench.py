@@ -16,6 +16,7 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 import time
 import urllib.request
@@ -284,10 +285,17 @@ def run(verb, job, out):
     return run_verb("cad", verb, VERBS[verb], job, out, echo=False)
 
 
+GATE = "import sys, json; sys.path.insert(0, sys.argv[1]); from cadgenbench.common.validity import analyze_step as f; v = f(sys.argv[2]).validation; print('GATE' + json.dumps([bool(v.is_valid), list(v.topology_errors)[:3]]))"
+GATE_PY = [sys.executable, None]        # interpreter and the clone's src, set from the command line
+
+
 def gate(step):
-    from cadgenbench.common.validity import analyze_step
-    v = analyze_step(step).validation
-    return bool(v.is_valid), list(v.topology_errors)[:3]
+    """the benchmark's own validity gate, in an interpreter of its own: it unpacks Bnd_Box.Get(), which breaks on OCP 8 (build123d 0.14), so it is run where OCP 7.9 is installed"""
+    r = subprocess.run([GATE_PY[0], "-I", "-c", GATE, GATE_PY[1], os.path.abspath(step)], capture_output=True, text=True)
+    got = [x for x in r.stdout.splitlines() if x.startswith("GATE")]
+    if not got:
+        raise RuntimeError(f"the benchmark's gate did not run: {r.stderr[-400:]}")
+    return tuple(json.loads(got[0][4:]))
 
 
 def probe(step, probes):
@@ -326,7 +334,7 @@ def jobs(a):
     if a.sample == "first":
         return JOBS, NOT_BUILT, edits(), {}
     import cadgenbench_fresh as F
-    return F.FIRST, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
+    return F.FIRST if a.attempt == 1 else {**F.FIRST, **F.SECOND}, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
 
 
 def gen(a, ids):
@@ -450,7 +458,10 @@ def main():
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
     p.add_argument("--sample", choices=["first", "fresh"], default="first")
+    p.add_argument("--attempt", type=int, choices=[1, 2], default=1, help="fresh sample: 1 is the headline, 2 came after PHLASMA's own errors")
+    p.add_argument("--gate-python", default=sys.executable, help="python of an environment where the benchmark runs (OCP 7.9)")
     a = p.parse_args()
+    GATE_PY[:] = [a.gate_python, os.path.join(os.path.abspath(a.cgb), "src")]
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
     g, e = sample(a.sample)

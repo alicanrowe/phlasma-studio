@@ -1043,6 +1043,7 @@ from .shaft_bearing import shaft_bearing as _shaft_bearing
 from .stage import stage as _stage
 from .honing_guide import honing_guide as _honing_guide
 from .flat_guide import flat_guide as _flat_guide
+from .fold import verb as _fold
 from .what_if import what_if as _what_if
 from .lasercut import cut_nest as _cut_nest
 from .step_mates import infer_verb as _infer_verb  # noqa: E402
@@ -1088,6 +1089,7 @@ VERBS = {
     "explain": _explain,
     "feature_tree": feature_tree,
     "flat_guide": _flat_guide,
+    "fold": _fold,
     "honing_guide": _honing_guide,
     "judge": judge,
     "linkage": linkage,
