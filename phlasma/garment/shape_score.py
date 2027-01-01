@@ -27,6 +27,11 @@ width, the cuff with one limited factor for both sleeves (SLEEVE_X).
 Sleeves are swung about the shoulder to the reference's hang angle and laid where the reference sleeves lie before the outline is
 compared: where a sleeve hangs is pose, not pattern.
 
+Scale of a worn coat: the reference is scaled so that its drop from the back-neck seam to the lowest hem equals the coat's measured
+length. Cloth runs over the shoulder blades and chest, so a worn coat drops less than it measures. `score_both` therefore enlarges
+the worn layout by (its own pattern's length / its drop), the same convention, limited to DROP_X. It is computed from the candidate's
+own pattern, not fitted to the reference, so a coat cut too short still reads short. Edges are measured before it.
+
 Blind spot, by construction: a coat whose girth is wrong by the same share at every height is caught only by the chart, and a worn coat
 has no chart check. A drape therefore passes only together with its flat pattern (`score_both`; `--state` on the command line).
 Small parts of a worn coat get 1.5x tolerance for folds; outline and edges get none.
@@ -57,6 +62,7 @@ MAX_SHIFT = 15.0        # mm, whole-garment registration allowed before scoring
 FLAT_X = (0.78, 1.02)   # width seen / width pressed flat; 2/pi = 0.64 is a round tube, 1 a pressed coat
 WORN_X = (0.95, 1.35)   # width seen on the hanger / width seen on a body
 SLEEVE_X = (0.64, 1.02), (0.85, 1.35)   # the same two, for sleeves (flat, worn)
+DROP_X = (1.0, 1.04)    # pattern length / drop when worn; more than this is cloth bunching up, which is not forgiven
 GIRTH_RATIO = 1.15      # flat / hanging width assumed for a worn coat scored without its pattern
 RAMP = (-40.0, -250.0)  # mm, height range over which the factor comes in (shoulder line to underarm)
 PASS_SIL, PASS_GROUP = 9.0, 8.0
@@ -347,8 +353,9 @@ def _hem_facts(line):
 
 
 # ---------------------------------------------------------------- scoring
-def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None):
+def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None):
     """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}.
+    pattern_length: length of a worn coat's own flat pattern, back-neck seam to lowest hem, mm (see "Scale of a worn coat").
     posed: a dict to fill with the candidate layout as it was compared, after the pose and width steps (for the overlay)."""
     check(ref)
     check(cand)
@@ -357,6 +364,11 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None):
     R = {k: (_poly(v["pts"]) if v["type"] == "region" else np.asarray(v["pts"], float)) for k, v in ref["parts"].items()}
     C = {k: (_poly(v["pts"]) if v["type"] == "region" else np.asarray(v["pts"], float)) for k, v in cand["parts"].items()}
     faults, parts = [], {}
+    drop_raw, dx = 1.0, 1.0
+    if worn and pattern_length:
+        drop_raw = pattern_length / -C["body"].bounds[1]
+        dx = float(np.clip(drop_raw, *DROP_X))
+        C = {k: (affinity.scale(g, dx, dx, origin=(0, 0)) if isinstance(g, Polygon) else g * dx) for k, g in C.items()}
     if not worn and cand.get("girth_flat"):
         C["body"] = _true_girth(C["body"], cand["girth_flat"])
     flat_body = C["body"]                  # before any narrowing, for the size chart
@@ -497,13 +509,14 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None):
     ok = groups["silhouette"] >= PASS_SIL and all(v >= PASS_GROUP for k, v in groups.items() if k != "silhouette") and not missing and not faults
     return {"total": round(total, 2), "pass": bool(ok), "weighted_mean": round(mean, 2), "groups": {k: round(v, 2) for k, v in groups.items()},
             "missing": missing, "faults": faults, "parts": parts,
-            "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
+            "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "drop_scale": round(dx, 3), "drop_scale_raw": round(drop_raw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
 
 
 def score_both(ref, flat, worn, posed=None):
     """A drape and the pattern it came from: both must pass, the lower total counts."""
     a = score(ref, flat)
-    b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed)
+    b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed,
+              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]))
     return {"total": min(a["total"], b["total"]), "pass": a["pass"] and b["pass"], "flat": a, "worn": b}
 
 
