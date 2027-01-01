@@ -433,3 +433,16 @@ def test_second_start_opens_the_first_and_stop_closes_it(tmp_path, monkeypatch):
         if a.poll() is None:
             a.send_signal(signal.SIGKILL)
         a.communicate()
+
+
+def test_a_small_picture_is_kept_with_the_run_and_nothing_else_is(app):
+    import base64
+    rid, root = runs.new_run("cad", "clamp", {})
+    runs.release(root)
+    path, png = f"/api/runs/{rid}/thumb", b"\x89PNG\r\n\x1a\n" + b"0" * 50
+    assert ask(app, "GET", path)[0] == 404
+    assert ask(app, "POST", path, {"image": base64.b64encode(b"<svg onload=x>").decode()})[0] == 400 and ask(app, "POST", path, {"image": "???"})[0] == 400
+    assert ask(app, "POST", path, {"image": "data:image/png;base64," + base64.b64encode(png).decode()})[0] == 201
+    assert ask(app, "GET", path)[0] == 200 and runs.info(rid)["thumb"] is True
+    r = ask(app, "POST", "/api/parse", {"verb": "clamp", "key": "opening_mm", "text": "80+15"})
+    assert r[0] == 200 and ask(app, "POST", "/api/parse", {"verb": ["x"], "key": "a"})[0] == 400

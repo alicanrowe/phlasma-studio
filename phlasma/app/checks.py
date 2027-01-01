@@ -49,8 +49,8 @@ ROWS = {
                       (r"shaft slope", "Shaft stays straight in the bearings", "Does the shaft tilt too much inside the bearings?", [*SHAFT, "shaft_material"]), (r"deflection under the load", "Shaft doesn't sag too much", "Does the shaft sag too much under the load?", [*SHAFT, "shaft_material"]),
                       (r"grease limit", "Bearings can run this fast", "Is the speed under the limit for grease?", ["rpm", *SHAFT]), (r"load point, rotating", "Shaft survives turning under load", "Does the shaft last through every turn?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shoulder fillet", "Shaft step survives turning", "Does the step at the bearing last through every turn?", [*SHAFT, "torque_nm", "shaft_material"])],
-    "screw_jack": [(r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition"]),
-                   (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
+    "screw_jack": [(r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
+                   (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication", "margin"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
     "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format(w), ["torque_nm", "ratio", *GEAR]) for w in ("pinion", "gear") for rx, name, q in (
                       ("shaft is strong", "shaft is strong enough", "Does the {0} shaft carry the twist?"), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
                       ("has enough metal", "has enough metal under its teeth", "Does the bore leave enough metal under the {0}'s teeth?"))],
@@ -66,7 +66,7 @@ ROWS = {
                   (r"not longer than the hub", "Key fits in the hub", "Is the key no longer than the hub?", ["hub_length_mm", "torque_nm", "shaft_diameter_mm", "safety_factor", "min_key_length_mm"])]}
 
 # a design's named sizes -> the inputs behind them. The search picks a and t again for every new set of loads and sizes.
-SOLVED = ["force_n", "throat_mm", "opening_mm", "frame_material"]
+SOLVED = ["force_n", "throat_mm", "opening_mm", "frame_material", "n_frame"]
 SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], "Th": ["hand_torque_nm"], "Sy_frame": ["frame_material"], "a": SOLVED, "t": SOLVED, "d": ["force_n", "hand_torque_nm"], "At": ["force_n", "hand_torque_nm"], "D1": ["force_n", "hand_torque_nm"]}}
 
 # what a row's text may name -> how the window says it (None = the words as they stand)

@@ -4,6 +4,7 @@ Loopback by default. Another address (`--host`, for reading the tower from the M
 start carries it once, then a cookie holds it. Requests must name a host we serve and, when they change something, come from our own page.
 One server per home folder: a second `phlasma app` opens the window that is already there (instance.py)."""
 import argparse
+import base64
 import errno
 import hmac
 import io
@@ -30,9 +31,11 @@ from . import catalog, fixes, instance, parse, preview, progress, runs, sims, wo
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
 MAX_BODY = 4_000_000
+MAX_THUMB = 400_000
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("model/gltf-binary", ".glb")
+mimetypes.add_type("image/webp", ".webp")
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 CSP_RUN = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"  # a run's own HTML or SVG never runs scripts as our page
 
@@ -219,6 +222,11 @@ class Handler(BaseHTTPRequestHandler):
                     if v.get("parts"):
                         self.server.preview.warm()
                     return self._send(200, sims.settle(v))
+                if seg[2] == "thumb" and len(seg) == 3:
+                    f = runs.thumb(root)
+                    if not f:
+                        raise Problem(404, "no picture yet")
+                    return self._file(f, csp=CSP_RUN)
                 if seg[2] == "fixes":
                     return self._send(200, self.server.fixer.get(seg[1], root))
                 if seg[2] == "events":
@@ -244,6 +252,11 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body()
         if p == "/api/parse":
             text, a = str(b.get("text", ""))[:4000], runs._obj(os.path.join(runs.root_of(b.get("base")) or "", "app.json")) if b.get("base") else {}
+            if b.get("key") is not None:          # one value, typed into its own field: "4 in", "80 + 15"
+                verb = b.get("verb")
+                if not isinstance(verb, str) or verb not in catalog.CATALOG or b.get("unit") not in (None, "", *words.MM_IN):
+                    raise Problem(400, "send verb, key, text and, for a garment, unit: cm, in or mm")
+                return self._send(200, parse.value(verb, str(b["key"]), text[:200], b.get("unit") or None))
             return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or parse.parse(text))
         if p == "/api/runs":
             verb = b.get("verb")
@@ -276,6 +289,16 @@ class Handler(BaseHTTPRequestHandler):
             if not ok and runs.info(seg[1])["status"] in runs.LIVE:
                 raise Problem(409, "An agent started this run, so it can only be stopped there.")
             return self._send(200, {"cancelled": ok})
+        if len(seg) == 3 and seg[0] == "runs" and seg[2] == "thumb" and runs.root_of(seg[1]):
+            try:
+                data = base64.b64decode(str(b.get("image", "")).split(",", 1)[-1], validate=True)
+            except ValueError:
+                raise Problem(400, "image must be base64, or a data: address") from None
+            if len(data) > MAX_THUMB:
+                raise Problem(413, "too large for a small picture")
+            if not runs.set_thumb(runs.root_of(seg[1]), data):
+                raise Problem(400, "send a png, jpg or webp")
+            return self._send(201, {"thumb": True})
         raise Problem(404, "no such route")
 
     def _events(self, rid, root):

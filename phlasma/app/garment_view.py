@@ -50,7 +50,7 @@ def build(root, a, run):
     from .view import _failure
     verb, spec = a["verb"], catalog.CATALOG.get(a["verb"], {})
     sm = _read(os.path.join(root, "out", f"{verb}.json"), {})
-    status = {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] == "check_failed" else "verified")
+    status = {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] in ("check_failed", "not_fully_checked") else "verified")
     if status == "verified" and not sm:
         status = "done"
     checks = []

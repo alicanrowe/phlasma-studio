@@ -23,9 +23,9 @@ def defaults(verb, **kw):
 
 
 @pytest.mark.parametrize("c, said", [
-    (check(2.0983, 2), "5% clear"), (check(0.8127, 2), "59% short"), (check(2.0, 2), "right at its limit"), (check(8.5, 1.5), "5.7\u00d7 clear"), (check(46, 1.5), "over 10\u00d7 clear"), (check(0, 1, "<="), "over 10\u00d7 clear"),
-    (check(107, 130, "<=", "\u00b0C"), "21% clear"), (check(169, 130, "<=", "\u00b0C"), "30% over"), (check(1300, 130, "<=", "MPa"), "10\u00d7 over"), (check(1, 1, yes_no=True), "Yes"), (check(1, 1, status="open"), "not settled"), (check(1.999, 2), "1% short")])
-def test_every_distance_is_said_the_same_way(c, said):
+    (check(2.0983, 2), "1.05\u00d7 what's needed"), (check(0.8127, 2), "0.41\u00d7 what's needed"), (check(2.0, 2), "1\u00d7 what's needed"), (check(8.5, 1.5), "5.7\u00d7 what's needed"), (check(46, 1.5), "over 10\u00d7 what's needed"), (check(0, 1, "<="), "over 10\u00d7 what's needed"),
+    (check(107, 130, "<=", "\u00b0C"), "1.21\u00d7 what's needed"), (check(169, 130, "<=", "\u00b0C"), "0.77\u00d7 what's needed"), (check(1300, 130, "<=", "MPa"), "0.1\u00d7 what's needed"), (check(1, 1, yes_no=True), "Yes"), (check(1, 1, status="open"), "not settled"), (check(1.999, 2), "0.999\u00d7 what's needed")])
+def test_every_distance_is_said_in_one_unit(c, said):
     assert W.short(c) == said
 
 
@@ -43,8 +43,9 @@ def test_a_ratio_to_perfect_is_shown_as_how_far_off_and_the_record_keeps_its_num
     again = dict(c)
     W.restate(c)
     assert c == again
-    near = W.closest([{**c, "short": W.short(c)}, {**check(1.05, 1, name="Gears are wide enough"), "short": "5% clear"}])
-    assert near["text"] == "Closest to its limit: gears are wide enough, 5% clear."
+    c["kind"] = "match"
+    near = W.closest([{**c, "short": W.short(c)}, {**check(1.05, 1, name="Gears are wide enough"), "short": "1.05\u00d7 what's needed"}])
+    assert near["text"] == "Closest to its limit: gears are wide enough, 1.05\u00d7 what's needed."
 
 
 REFUSED = [("clamp", {"force_n": 5000}), ("clamp", {"hand_torque_nm": 20, "force_n": 12000}), ("stage", {"payload_kg": 30, "max_speed_mm_s": 300, "accel_mm_s2": 5000, "process_force_n": 300}), ("stage", {"payload_kg": 3, "max_speed_mm_s": 400, "accel_mm_s2": 5000}), ("spring", {"force_n": 1000, "max_od_mm": 5}), ("shaft_bearing", {"radial_load_n": 10000}),
@@ -101,7 +102,7 @@ def test_what_changed_reports_values_and_verdicts():
     c = v(check(125, 100, unit="mm", name="Screw reaches the full opening"), check(1.5, 2, name="Frame spine holds the load"))
     r = W.compare(b, a)
     assert r["sentence"] == "Every check still passes. Nearest its limit of those that moved: screw reaches the full opening, 105 mm \u2192 125 mm." and [q["name"] for q in r["checks"]] == ["Screw reaches the full opening"]
-    assert W.compare(c, b)["sentence"].startswith("Frame spine holds the load: this check passed before and fails now.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
+    assert W.compare(c, b)["sentence"].startswith("Back of the frame holds the load: this check passed before and fails now.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
     assert W.compare(b, b) == {"checks": [], "results": [], "sentence": "Every check still passes."}
 
 
@@ -110,7 +111,7 @@ def test_only_a_flat_plates_outline_is_called_a_cutting_file():
         return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
     v = {"verb": "clamp", "title": "C-clamp", "parts": [{"id": "frame", "name": "Frame"}, {"id": "screw", "name": "Screw"}], "files": [f("screw.dxf"), f("frame.dxf"), f("frame.step"), f("cut/profile.dxf"), f("screw.step"), f("verify/seal/sealed_record.json", "proof")]}
     got = W.files(v)
-    assert [(q["part"], q["label"]) for q in got if q["group"] == "make"] == [("Frame", "Cutting file"), ("Frame", "Solid"), ("Screw", "Solid")]
+    assert [(q["part"], q["label"]) for q in got if q["group"] == "make"] == [("Frame", "DXF cutting file"), ("Frame", "STEP solid"), ("Screw", "STEP solid")]
     assert all("Not a cutting file" in q["about"] for q in got if q["name"] in ("screw.dxf", "frame.dxf")) and len({q["save_as"] for q in got}) == len(got)
     assert W.files({**v, "files": got}) == got
 
@@ -194,7 +195,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Frame spine holds the load? No: it gets to 0.81\u00d7 and needs at least 2\u00d7."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "n_frame"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it gets to 0.81\u00d7 and needs at least 2\u00d7."
     assert server.words is W
 
 
@@ -217,7 +218,7 @@ def test_a_clamp_too_narrow_to_hold_is_still_shown_with_nothing_to_cut(tmp_path,
     v = W.dress(runs._read(os.path.join(root, "view", "view.json")), root)
     assert runs._read(os.path.join(root, "out", "run.json"))["status"] == "bad_job" and v["status"] == runs.info(rid)["status"] == "failed" and v["view_error"] is None
     bad = {c["name"] for c in v["checks"] if c["status"] == "fail"}
-    assert bad == {"Inside corners hold the load", "Inside corners hold a hard twist", "Frame spine holds the load", "Frame spine holds a hard twist", "Top arm holds the load", "Top arm holds a hard twist"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
+    assert bad == {"Inside corners hold the load", "Inside corners survive over-tightening", "Back of the frame holds the load", "Back of the frame survives over-tightening", "Top arm holds the load", "Top arm survives over-tightening"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
     assert v["failure"]["cause"]["key"] == "a_mm" and "nothing to cut" in v["nearest"] and v["context_note"].startswith(v["nearest"])
     assert {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")} == {"a_mm": 14, "t_mm": 12.5} and [s["id"] for s in v["sims"]] == ["spine", "hand-force", "frame-stress"]
     assert {f["group"] for f in v["files"]} == {"proof"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
@@ -230,3 +231,88 @@ def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
         assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
     r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
     assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width held at 9 mm."
+
+
+def test_a_bare_pass_says_so_and_offers_more_margin():
+    c = {**check(1.0098, 1, name="Frame spine holds a hard twist", inputs=["force_n", "n_frame"]), "method": "", "source": ""}
+    W._check(c, CLAMP, None, "clamp")
+    got = W.closest([c], "clamp", CLAMP)
+    assert c["tight"] and c["short"] == "1.01\u00d7 what's needed" and got["text"] == "Back of the frame survives over-tightening, but with almost nothing to spare: 1.01\u00d7 what's needed." and got["more"]["set"] == {"n_frame": 2.5}
+    assert c["inputs"] == ["force_n", "n_frame", "a_mm", "t_mm"]
+    assert W.closest([c], "clamp", {**CLAMP, "a_mm": [20, 20]})["more"] is None          # a held frame can't get thicker
+
+
+def test_a_tolerance_is_what_was_reached_beside_what_was_asked():
+    c = {**check(4.84, 10, "<=", "mm", name="x"), "id": "length", "method": "along the cloth at centre back, neckline to hem: 625 mm", "source": ""}
+    for _ in range(2):
+        W._check(c, {"length_mm": 620}, "cm", "vest")
+        assert (c["kind"], c["actual_text"], c["asked_text"], c["short"]) == ("match", "62.5 cm", "asked 62, within 1 cm", "62.5 cm")
+    r = {**check(0, 3, "<=", "% off", name="Ratio is what you asked for"), "method": "60/20 = 3 against 3", "source": ""}
+    W._check(r, {"ratio": 3}, None, "spur_gear")
+    assert r["actual_text"] == "3 to 1" and r["asked_text"] == "asked 3, within 3%" and not r["tight"]
+
+
+def test_working_is_sentences_with_named_sources():
+    from phlasma.app import working
+    from phlasma.cad import vendor
+    raw = "sigma = F/A + M c/I on the frame section y = 63.50 mm (A 293.7 mm2, I 13519 mm4, c 11.75 mm); n = Sy/sigma; material data: typical (https://x.org/a.pdf), not in that sheet's search excerpt"
+    w = working.say("Frame spine holds the load", raw, "Aluminum Association typical values", "inputs are the manifest's")
+    assert "294 mm\u00b2" in w["method"] and not re.search("sigma|mm2|http|excerpt", w["method"]) and w["sources"][0]["url"].startswith("https://www.aerospacemetals.com") and w["assumes"] == ""
+    assert not re.search("http|excerpt", working.say("A row nobody knows", raw, "", "")["method"])
+    for k, url in working.MOTORS.items():
+        assert vendor.PULLOUT[k]["source"].startswith(url)
+
+
+def test_shopping_list_and_what_is_left_to_do(tmp_path):
+    os.makedirs(tmp_path / "out")
+    runs._write(str(tmp_path / "out" / "buy.json"), [{"name": "M10 rod, class 8.8", "qty": 1, "spec": "M10 x 117", "note": ""}])
+    runs._write(str(tmp_path / "out" / "todo.json"), ["Tap the top arm M10."])
+    fs = view._files(str(tmp_path), str(tmp_path / "out"))
+    got = W.files({"verb": "clamp", "title": "C-clamp", "status": "verified", "parts": [], "files": fs})
+    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "make")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
+    assert W.to_do(str(tmp_path))[0] == ["Tap the top arm M10."]
+
+
+def test_versions_are_numbered(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    def new(parent=None, **kw):
+        rid, root = runs.new_run("cad", "clamp", {**CLAMP, **kw}, parent=parent)
+        runs.release(root)
+        return rid
+    a = new()
+    b, c = new(a, force_n=2500), new(a, force_n=3000)
+    other = new()
+    assert [(runs.info(i)["version"], runs.info(i)["from_version"]) for i in (a, b, c, other)] == [(1, None), (2, 1), (3, 1), (1, None)]
+    runs.set_state(runs.root_of(b), origin="fix")
+    runs._count.cache_clear()
+    assert runs.version(b) is None and runs.version(c) == 2
+
+
+@pytest.mark.parametrize("text, put, unread", [("a bit stronger", {"n_frame": 2.5}, []), ("much stronger", {"n_frame": 4}, []), ("lighter", {"n_frame": 1.5}, []), ("20 mm deeper and red", {"throat_mm": 80}, ["red"]), ("a wider opening", {"opening_mm": 100}, []),
+                                               ("faster", {}, ["faster"]), ("open 90 mm and add a swivel base", {"opening_mm": 90}, ["swivel base"]), ("stronger by 500 N", {"force_n": 2500}, [])])
+def test_nothing_in_a_change_is_dropped_in_silence(text, put, unread):
+    r = parse.edit(text, "clamp", CLAMP)
+    assert r["set"] == put and r["unread"] == unread and bool(r["unread_say"]) == bool(unread)
+
+
+@pytest.mark.parametrize("key, text, want", [("opening_mm", "4 in", 101.6), ("opening_mm", "80+15", 95), ("opening_mm", "3 1/2 in", 88.9), ("opening_mm", "(80+15)/2", 47.5), ("force_n", "2 kN", 2000), ("opening_mm", "9000", None), ("opening_mm", "2 kN", None), ("opening_mm", "80 +", None), ("opening_mm", "__import__", None), ("opening_mm", "(" * 5000, None)])
+def test_a_value_may_be_a_sum_with_units(key, text, want):
+    r = parse.value("clamp", key, text)
+    assert r["value"] == want and bool(r["error"]) == (want is None)
+    if text == "9000":
+        assert r["error"] == "Opening can be 10 to 300 mm."
+
+
+def test_a_garment_size_out_of_range_is_said_in_its_own_unit():
+    r = parse.parse("a leather vest for a 300 cm chest")
+    assert "chest_mm" not in r["job"] and r["missing"][0]["question"].startswith("Chest can be 76 to 140 cm") and parse.value("vest", "chest_mm", "100", "cm")["value"] == 1000
+
+
+def test_a_jack_no_motor_can_drive_says_what_the_best_one_manages():
+    job = {"load_n": 1200, "stroke_mm": 150, "speed_mm_s": 5}
+    b = charts.jack_best(job)
+    with fixes.Quick("screw_jack") as q:
+        assert q.works({**job, "load_n": b["load"]}) and not q.works({**job, "load_n": b["load"] + 10})          # the generator agrees
+        r = W.refusal("screw_jack", job, q.why_not(job), [])
+    c = charts.build("screw_jack", job, "/nowhere")[0]
+    assert f"raises {b['load']} N at that speed" in r["reason"] and r["chart"] == c["id"] == "motor" and c["limit"]["met"] is False

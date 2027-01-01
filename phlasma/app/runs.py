@@ -26,7 +26,7 @@ except ImportError:  # Windows
     import msvcrt
 
 LIVE = ("queued", "running")
-FINISHED = {"ok": "done", "check_failed": "failed", "bad_job": "refused", "error": "error"}  # run.json status -> ours, for a run with no view yet
+FINISHED = {"ok": "done", "check_failed": "failed", "not_fully_checked": "failed", "bad_job": "refused", "error": "error"}  # run.json status -> ours, for a run with no view yet
 STOPPED = "PHLASMA was closed before this finished."
 HELD = {}  # run root -> open lock file
 
@@ -145,7 +145,7 @@ def root_of(rid):
 @functools.lru_cache(4096)
 def _ask(path, mtime_ns, size):
     a = _obj(path)
-    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin")}
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created")}
 
 
 def _asked(root):
@@ -174,6 +174,36 @@ def _family(rid, a):
         return {"root": first, "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
         return {"root": first, "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+
+
+@functools.lru_cache(2)
+def _count(top, mtime_ns):
+    """run id -> its number in its family, oldest first. The fix search's own runs get none until someone takes one."""
+    at, fam = {}, {}
+    for d in os.listdir(top):
+        r = root_of(d)
+        a = _asked(r) if r else {}
+        if a.get("verb"):
+            at[d] = a
+    for d in sorted(at, key=lambda d: (at[d].get("created") or 0, d)):
+        if at[d].get("origin") == "fix":
+            continue
+        first, a, seen = d, at[d], {d}
+        while a.get("parent") in at and a["parent"] not in seen and at[a["parent"]]["verb"] == at[d]["verb"]:
+            first, a = a["parent"], at[a["parent"]]
+            seen.add(first)
+        fam.setdefault(first, []).append(d)
+    return {d: n for ids in fam.values() for n, d in enumerate(ids, 1)}
+
+
+def version(rid):
+    """a run's number in its family: 1 for the first; None for one the fix search made"""
+    top = runs_dir()
+    got = _count(top, os.stat(top).st_mtime_ns).get(rid)
+    if got is None and root_of(rid) and _asked(root_of(rid)).get("origin") != "fix":          # its app.json was written, or taken over, after the folder was counted
+        _count.cache_clear()
+        got = _count(top, os.stat(top).st_mtime_ns).get(rid)
+    return got
 
 
 def about(verb):
@@ -210,9 +240,36 @@ def info(rid):
         status = FINISHED.get(_obj(os.path.join(root, "out", "run.json")).get("status"))
         if not status:
             status, error = ("cancelled", STOPPED) if a else ("error", "This run's file can't be read.")
-    v = v or {}
-    return {"id": rid, "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
+    v, parent = v or {}, a.get("parent")
+    n, m = version(rid), version(parent) if root_of(parent) and _asked(root_of(parent)).get("verb") == a.get("verb") else None
+    return {"id": rid, "version": n, "from_version": m, "thumb": bool(thumb(root)), "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
             "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, **_family(rid, a)}
+
+
+THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts
+
+
+def thumb(root):
+    """the run's small picture, or None"""
+    return next((p for p in (os.path.join(root, "view", f"thumb.{k}") for k in THUMB) if os.path.isfile(p)), None)
+
+
+def set_thumb(root, data):
+    """keep a small picture (png, jpg or webp) for the lists; -> False when it is not one"""
+    kind = next((k for k, head in THUMB.items() if data.startswith(head) and (k != "webp" or data[8:12] == b"WEBP")), None)
+    if not kind:
+        return False
+    path = os.path.join(root, "view", f"thumb.{kind}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = f"{path}.{secrets.token_hex(4)}.part"
+    with open(part, "wb") as f:
+        f.write(data)
+    os.replace(part, path)
+    for k in THUMB:          # one picture per run: another kind would be an older one
+        old = os.path.join(root, "view", f"thumb.{k}")
+        if k != kind and os.path.isfile(old):
+            os.remove(old)
+    return True
 
 
 def listing(limit=200):
