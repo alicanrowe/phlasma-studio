@@ -3,7 +3,7 @@
 The cloth's own collision is between vertices only (4 mm reach on an 8-12 mm mesh), so two sheets can pass through each
 other while the seams close and then stay swapped. Here the order is stated, not discovered. Each vertex of a lower piece
 is matched once, in the closed flat layout, to the triangle of the higher piece that covers it there; in every iteration
-the vertex is kept at least `gap` below that triangle, and each vertex of the higher piece as far above the lower one (one-sided, mass-weighted position projection, as a contact in
+the vertex is kept at least `gap` below that triangle (one-sided, mass-weighted position projection, as a contact in
 Mueller et al. 2007, Position Based Dynamics). The pairs are fixed, so it only suits sheets that do not slide far over each other.
 
 Layout: pattern x runs round the body from centre back, so left and right pieces share one strip of length 2 * 0.57 m;
@@ -96,9 +96,11 @@ def cover(P, V, F):
 
 
 class LayerOrder:
-    """orders: lists of piece names, lowest first. X: placed start positions; they decide which side of a piece is out."""
+    """orders: lists of piece names, lowest first. X: placed start positions; they decide which side of a piece is out.
+    both: also keep each vertex of the higher piece above the lower one (job sim key `order_both`). Off by default: on a fine coat
+    run it bent the zips of the covered front up to 27 mm out of line, against 3 to 7 mm in the runs without it (1 Jan 2027)."""
 
-    def __init__(self, cl, meshes, orders, X, gap=0.002):
+    def __init__(self, cl, meshes, orders, X, gap=0.002, both=False):
         ix = {M["name"]: M for M in meshes}
         root = cl.root.numpy()
         v, t, b, s = [], [], [], []
@@ -118,6 +120,8 @@ class LayerOrder:
                         p = L["offset"] + q
                         if root[p] not in root[T[k[q]]]:                         # not where the two are sewn together
                             v.append(p), t.append(T[k[q]]), b.append(c[q]), s.append(out)
+                    if not both:
+                        continue
                     U = L["tris"] + L["offset"]                                  # and the other way: no vertex of the upper piece below the lower one
                     k, c = cover(layout(H), layout(L), L["tris"])
                     N = np.cross(X[U[:, 1]] - X[U[:, 0]], X[U[:, 2]] - X[U[:, 0]])

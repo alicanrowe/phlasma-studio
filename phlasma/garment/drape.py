@@ -466,7 +466,7 @@ def drape(job, out, log, **opts):
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
     if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
         from .layer_order import LayerOrder
-        cl.order = LayerOrder(cl, G["meshes"], job["order"], X)
+        cl.order = LayerOrder(cl, G["meshes"], job["order"], X, both=bool(o.get("order_both")))
         log("order", pairs=cl.order.n)
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
