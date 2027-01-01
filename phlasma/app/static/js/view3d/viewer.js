@@ -7,7 +7,7 @@ import { bevels, creases } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
-import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, rampCSS, mask, stressSurface, studioLight, surface, veil } from './studio.js';
+import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, rampCSS, mask, outline, stressSurface, studioLight, surface, veil } from './studio.js';
 
 /** the metal or cloth itself, not the light on its edges */
 const solid = (x) => x.isMesh && !x.userData.edge;
@@ -59,7 +59,7 @@ export class Viewer {
     if (!this.w || this.lost) return;
     const o = this.orbit, rot = o.az - AZ;
     o.apply(); if (this.spin()) this.draw();
-    if (this.size) { this.cam.near = Math.max(0.5, o.dist - this.size * 4); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
+    if (this.size) { this.cam.near = Math.max(o.dist * 0.02, o.dist - this.size * 1.6); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
     this.scene.environmentRotation.set(0, 0, rot); EDGE_ROT.value = rot; EDGE_PX.value = (2 * Math.tan((this.cam.fov * Math.PI) / 360)) / this.h; this.floor.mat.uniforms.view.value.set(this.canvas.width, this.canvas.height);
     if (this.size) for (const l of this.lamps) { // the lamps follow the camera round, like a turntable
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
@@ -124,14 +124,14 @@ export class Viewer {
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
       const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(cut(p) ? { ...p, cut: boxOf(geos[i]).min.y } : p, cut(p) && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
       const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : {});
-      g.userData.round = !form && !cloth && finishOf(p, boxOf(geos[i]), geos[i]).round; if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
+      g.userData.round = !form && !cloth && (!!p.section_glb && (!!cut(p) || p.glb === p.section_glb) || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (cut(p)) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
       else if (see) { g.userData.context = true; this.faint(g, 0.07, 0.42); }
       if (k >= 0) { g.children.forEach((x) => { if (solid(x)) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.stand(); this.joints = joints || [];
     for (const j of this.joints) this.values[j.id] = same && j.id in held ? held[j.id] : j.value;
     this.turns = new Map();
-    this.solid = true; this.move(); this.measure();
+    this.solid = true; this.move(); this.measure(); this.draw();
     return geos.some(Boolean);
   }
   /** turn a part into a faint solid shape: its nearest skin only, no wire */
@@ -151,8 +151,8 @@ export class Viewer {
     for (const [id, o] of this.old || []) {
       const n = now?.get(id); if (n && same3(o, n)) continue;
       const put = (x, k) => { x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = k; g.add(x); };
-      for (const q of o.geos) { put(new Mesh(q, mask()), 5); put(new Mesh(q, veil(0.012, 0.30)), 6); }
-      for (const e of o.edges) { const P = e.getAttribute('position').array, out = [], far = this.oldSize * 0.05; for (let i = 0; i < P.length; i += 6) if (Math.hypot(P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]) > far) out.push(...P.subarray(i, i + 6)); if (!out.length) continue; const q = new BufferGeometry(); q.setAttribute('position', new BufferAttribute(new Float32Array(out), 3)); put(new LineSegments(q, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false })), 7); }
+      for (const q of o.geos) { put(new Mesh(q, mask(0.0005)), 5); put(new Mesh(q, veil(0.012, 0.30, 0.00048)), 6); }
+      for (const e of o.edges) { const P = e.getAttribute('position').array, out = [], far = this.oldSize * 0.05; for (let i = 0; i < P.length; i += 6) if (Math.hypot(P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]) > far) out.push(...P.subarray(i, i + 6)); if (!out.length) continue; const q = new BufferGeometry(); q.setAttribute('position', new BufferAttribute(new Float32Array(out), 3)); put(new LineSegments(q, outline()), 7); }
     }
     this.extra.add(g);
   }
@@ -320,7 +320,7 @@ export class Viewer {
 
   /** the flat pieces laid out in the real material, seen from above, as they will be cut. Returns where to write each name. */
   async showPattern(pattern, { material, url } = {}) {
-    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null); this.floor.group.visible = false; // laid out on nothing: no shadow to catch
+    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null); this.dressed = true; this.floor.group.visible = false; // laid out on nothing: no shadow to catch
     const pcs = (pattern?.pieces || []).filter((p) => p.outline?.length > 2).map((p) => { const xs = p.outline.map((q) => q[0]), ys = p.outline.map((q) => q[1]); return { p, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; });
     if (!pcs.length) return [];
     // shelves, tallest first, filling a sheet about as wide as the picture

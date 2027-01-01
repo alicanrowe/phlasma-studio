@@ -298,8 +298,10 @@ export class Floor {
   }
 }
 /** a part that is only there for company: a faint solid shape, brighter where it turns away, with no lines on it */
-export const veil = (face = 0.035, rim = 0.34) => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { uFace: { value: face }, uRim: { value: rim } },
-  vertexShader: 'varying vec3 N, V; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); N = (modelMatrix * vec4(normal, 0.0)).xyz; V = cameraPosition - w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { uFace: { value: face }, uRim: { value: rim } },
+  vertexShader: 'varying vec3 N, V; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); N = (modelMatrix * vec4(normal, 0.0)).xyz; V = cameraPosition - w.xyz; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }',
   fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))); gl_FragColor = vec4(vec3(0.92), uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f); }' });
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
-export const mask = () => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += 0.00002 * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
+export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
+/** straight edges of the old shape, a hair behind, so that where old and new share a face only the new one shows */
+export const outline = () => new ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); gl_Position.z += 0.00046 * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(vec3(1.0), 0.5); }' });
