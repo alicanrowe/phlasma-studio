@@ -801,7 +801,7 @@ def loads(text):
 def ask(src, python, kind, text):
     """the prompt of one reader, from the phlasma under test"""
     code = "import sys; from phlasma.request import llm_spec as L; sys.stdout.write(getattr(L, 'prompt_' + sys.argv[1])(sys.stdin.read()))"
-    r = subprocess.run([python, "-c", code, kind], input=text, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(src)})
+    r = subprocess.run([python, "-c", code, kind], input=text, capture_output=True, text=True, cwd=src, env={**os.environ, "PYTHONPATH": str(src)})
     if r.returncode:
         raise SystemExit(f"prompt_{kind} failed: {r.stderr[-400:]}")
     return r.stdout
