@@ -371,7 +371,7 @@ const pair = (label, a, b) => h('li', { class: `${a || ''}${b}`.length + label.l
 
 /** a way to give the tightest check more room, staged for the person to look at before it's solved */
 function roomier(v, c) {
-  const i = ['n_frame', 'safety_margin', 'design_factor', 'yield_factor', 'safety_factor', 'required_margin'].map((k) => v.inputs.find((x) => x.key === k)).find((x) => x && (c.inputs || []).includes(x.key)), d = v.dims?.find((x) => x.pin);
+  const i = ['n_frame', 'safety_margin', 'design_factor', 'yield_factor', 'safety_factor', 'strength_factor', 'required_margin', 'margin'].map((k) => v.inputs.find((x) => x.key === k)).find((x) => x && (c.inputs || []).includes(x.key)), d = v.dims?.find((x) => x.pin);
   if (i && i.value < i.max) return () => { const st = i.step || 0.1; sentence.draft(i.key, Math.min(i.max, Number((Math.ceil((i.value * 1.2) / st - 1e-9) * st).toPrecision(8)))); };
   return d ? () => pin(d.pin, Math.ceil(d.value * 1.1 * 2) / 2) : null;
 }

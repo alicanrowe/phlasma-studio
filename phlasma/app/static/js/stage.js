@@ -40,7 +40,7 @@ export class Stage {
   cover(side = this.side) {
     this.side = side; if (!side) return; const V = this.v, full = !!V?.cover && innerWidth > 900 && this.el.isConnected; this.el.classList.toggle('full', full); if (!V?.cover) return;
     const m = this.main.getBoundingClientRect(), to = full ? { left: 0, top: Math.round(m.top), right: Math.round(innerWidth - side.getBoundingClientRect().left), bottom: Math.round(innerHeight - m.bottom) } : { left: 0, top: 0, right: 0, bottom: 0 }, sig = JSON.stringify([full, to, innerWidth, innerHeight]);
-    if (sig === this.coverSig) return; this.coverSig = sig; V.cover(to); V.resize(); if ((this.view || this.cmp) && !V.orbit.moved && V.w && this.mode !== 'trial' && this.canvas.style.visibility !== 'hidden') this.frame(false); V.draw();
+    if (sig === this.coverSig) return; this.coverSig = sig; V.cover(to); V.resize(); if ((this.view || this.cmp) && V.size && !V.orbit.moved && V.w && this.mode !== 'trial' && this.canvas.style.visibility !== 'hidden') this.frame(false); V.draw();
   }
   /** the label of one size on the part, to open its box where it stands */
   labelOf(id) { const el = id && this.over.querySelector(`[data-dim="${CSS.escape(id)}"]`); return el && el.style.visibility !== 'hidden' && el.offsetWidth ? el : null; }
@@ -199,7 +199,7 @@ export class Stage {
     const words = () => {
       const top = sim.max_mpa * k, pct = Y ? (100 * top) / Y : null, move = sim.max_disp_mm * k, bend = this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : '', sh = sim.shift, where = sharp ? ', away from the sharp corners' : '';
       this.caption(pct == null ? `${withUnit(top, 'MPa')} at the most` : pct > 100 ? `${num(Math.round(pct))}% of what this metal can take, so it stays bent` : `${pct < 1 ? 'Under 1' : num(Math.round(pct))}% of what would bend it for good`,
-        `${at ? `${regroup(at.label)}: ` : ''}${withUnit(top, 'MPa')} at the most${where}${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sh?.value != null ? ` ${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? ` The furthest point moves ${move < 0.01 ? 'less than 0.01\u2009mm' : withUnit(move, 'mm')}${bend}.` : ''}${Y && kind === 'part' ? ' The colours are spread over this small range.' : ''}`,
+        `${at ? `${regroup(at.label)}: ` : ''}${withUnit(top, 'MPa')} at the most${where}${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sh?.value != null ? ` ${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? ` The furthest point moves ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(move, 'mm')}${bend}.` : ''}${Y && kind === 'part' ? ' The colours are spread over this small range.' : ''}`,
         off != null || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Compare with the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: regroup(sim.note) }) : null) : null);
     };
     // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
