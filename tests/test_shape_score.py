@@ -191,3 +191,16 @@ def test_bad_layout_is_refused(ref):
     del c["parts"]["body"]
     with pytest.raises(ValueError):
         S.score(ref, c)
+
+
+def test_drop_of_a_worn_coat_is_scaled_by_its_own_pattern_only(ref):
+    w = mapped(worn(ref), lambda x, y: (x * 0.97, y * 0.97))
+    plain, scaled = S.score(ref, w), S.score_both(ref, ref, w)["worn"]
+    assert scaled["pose"]["drop_scale"] == pytest.approx(1 / 0.97, abs=0.002)
+    assert scaled["total"] > plain["total"] and scaled["parts"]["silhouette"]["length"] < 2
+    # a pattern cut 3 % short drapes short: no credit, because the scale comes from its own length and not from the reference
+    short = mapped(ref, lambda x, y: (x * 0.97, y * 0.97))
+    r = S.score_both(ref, short, w)["worn"]
+    assert r["pose"]["drop_scale"] == 1.0 and r["parts"]["silhouette"]["length"] > 15
+    # cloth that bunches up by 10 % is credited only up to the limit
+    assert S.score_both(ref, ref, mapped(worn(ref), lambda x, y: (x * 0.9, y * 0.9)))["worn"]["pose"]["drop_scale"] == S.DROP_X[1]
