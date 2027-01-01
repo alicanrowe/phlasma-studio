@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-from . import anchors, assembly, catalog, charts, checks as CK, nearest, sims
+from . import anchors, assembly, catalog, charts, checks as CK, handover, nearest, sims
 from .hardware import volume
 from .runs import _read, _write
 
@@ -131,6 +131,10 @@ def build(root, simulate=False):
         try:
             specs, joints, names = assemble(a["verb"], a["job"], summary, out)
             parts, joints = write_parts(specs, joints, root)
+            try:
+                handover.deliver(root, specs, spec.get("title") or _nice(a["verb"]), out)
+            except Exception as e:  # noqa: BLE001 - the parts' own files are there without it
+                print(f"assembly file: {e!r}", flush=True)
             dims, results = anchors.describe(a["verb"], a["job"], summary, names, parts)
             where = anchors.places(a["verb"], a["job"], summary, names, parts)
             for c in checks:
@@ -258,6 +262,12 @@ def working(v, root):
 def write(root, simulate=False):
     v = build(root, simulate)
     _write(os.path.join(root, "view", "view.json"), v)
+    page = handover.report(root) if any(f["name"] == "report.html" for f in v.get("files") or []) else None
+    if page:          # the copy on disk; the server makes it again when it is asked for, with the picture the window takes later
+        with open(os.path.join(root, *next(f["path"] for f in v["files"] if f["name"] == "report.html").split("/")), "w", encoding="utf-8") as f:
+            f.write(page)
+        next(f for f in v["files"] if f["name"] == "report.html")["size"] = len(page.encode())
+        _write(os.path.join(root, "view", "view.json"), v)
     return v
 
 

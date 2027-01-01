@@ -176,12 +176,12 @@ def _deliver(s, req, mat, d, pitch, out, log):
     z = L / 2
     dims = {"tube": [S("Length", L, (rc, 0, -z), (rc, 0, z), "right"), S("Bore", 2 * ri, (-ri, 0, z), (ri, 0, z), "diameter"), S("Tube outside", 2 * ro, (-ro, 0, 0), (ro, 0, 0), "diameter"), S("Flange", tf, (-rc, 0, z - tf), (-rc, 0, z), "left"),
                      S("Flange outside", 2 * rc, (-rc, 0, z), (rc, 0, z), "diameter"), S("Bolt circle", 2 * rb, (-rb, 0, z), (rb, 0, z), "diameter"), S("Groove inside", 2 * g["inner_radius_mm"], (-g["inner_radius_mm"], 0, z), (g["inner_radius_mm"], 0, z), "diameter"),
-                     S("Groove width", g["width_mm"], (g["inner_radius_mm"], 0, z), (g["outer_radius_mm"], 0, z), "top"), S("Groove depth", g["depth_mm"], (g["outer_radius_mm"], 0, z - g["depth_mm"]), (g["outer_radius_mm"], 0, z), "right")],
+                     S("Groove depth", g["depth_mm"], (g["outer_radius_mm"], 0, z - g["depth_mm"]), (g["outer_radius_mm"], 0, z), "right")],
             "cap": [S("Thickness", tc, (rc, 0, -tc / 2), (rc, 0, tc / 2), "right"), S("Outside", 2 * rc, (-rc, 0, tc / 2), (rc, 0, tc / 2), "diameter"), S("Bolt circle", 2 * rb, (-rb, 0, tc / 2), (rb, 0, tc / 2), "diameter")]}
     files, made = {}, solids(s, req)
     for nm, title, info in (("tube", "Pressure tube", f"{n} holes {hole:g} mm through each flange. O-ring groove in both end faces, {g['width_mm']:g} wide, {g['depth_mm']:g} deep, corners R{g['corner_mm']:g}, smooth to Ra 0.8."),
-                            ("cap", "End cap", f"{n} holes {hole:g} mm. Make two. The inside face seals: keep it flat and smooth.")):
-        f, rep = DL.part(out, nm, made[nm], title, dims[nm], info=info, log=log, material=mat, **({"thickness": tc} if nm == "cap" else {}))
+                            ("cap", "End cap", f"{n} holes {hole:g} mm. The inside face seals: keep it flat and smooth.")):
+        f, rep = DL.part(out, nm, made[nm], title, dims[nm], info=info, log=log, material=mat, **({"thickness": tc, "quantity": 2} if nm == "cap" else {}))
         files.update(f)
     long = tc + tf + 2 * 0.3 * d + 0.9 * d + 2 * pitch
     files.update(DL.lists(out, [

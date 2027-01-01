@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, instance, parse, preview, progress, runs, sims, words
+from . import catalog, fixes, handover, instance, parse, preview, progress, runs, sims, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -37,7 +37,7 @@ mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("model/gltf-binary", ".glb")
 mimetypes.add_type("image/webp", ".webp")
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-CSP_RUN = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"  # a run's own HTML or SVG never runs scripts as our page
+CSP_RUN = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; frame-ancestors 'self'"  # a run's own HTML or SVG never runs scripts as our page
 
 
 def dumps(o):
@@ -240,7 +240,9 @@ class Handler(BaseHTTPRequestHandler):
                     f = inside(root, *seg[3:])
                     if not f:
                         raise Problem(404, "no such file")
-                    return self._file(f, csp=CSP_RUN, **({"Content_Disposition": attach(os.path.basename(f))} if "download" in q else {}))
+                    give = {"Content_Disposition": attach(os.path.basename(f))} if "download" in q else {}
+                    page = handover.report(root) if f.endswith("report.html") else None          # made when it is asked for: in today's words, with the picture the window has taken since
+                    return self._send(200, page.encode(), "text/html; charset=utf-8", csp=CSP_RUN, **give) if page else self._file(f, csp=CSP_RUN, **give)
             raise Problem(404, "no such route")
         f = inside(STATIC, *(p.strip("/") or "index.html").split("/"))
         if not f:
@@ -376,12 +378,13 @@ class Handler(BaseHTTPRequestHandler):
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
             for f in words.files(v):
-                src, name = inside(root, *f["path"].split("/")), f["group"] + "/" + f["save_as"]
+                src, name = inside(root, *f["path"].split("/")), handover.FOLDER[f["group"]] + "/" + f["save_as"]
                 while name in used:
                     name = name.replace("/", "/_", 1)
                 if src:
                     used.add(name)
-                    z.write(src, name)
+                    page = handover.report(root) if name.endswith("report.html") else None
+                    z.writestr(name, page) if page else z.write(src, name)
         self._send(200, buf.getvalue(), "application/zip", Content_Disposition=attach(f"{v.get('verb')}-{rid}.zip"))
 
 

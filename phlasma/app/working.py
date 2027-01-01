@@ -86,6 +86,10 @@ TITLES = [  # (what a cited name looks like, title, page). A page is given only 
     (r"motor maker's speed|StepperOnline", None, None), (r"NSK", None, None), (r"drape engine's own", "The limit PHLASMA's cloth simulation warns at", None), (r"ISO 898-1", "ISO 898-1, strength of steel bolts and screws", None), (r"ISO 281", "ISO 281, rated life of rolling bearings", None), (r"VDI 2230", "VDI 2230, bolted joints", None),
     (r"ASTM A228", "ASTM A228, music wire", None), (r"Palmgren-Miner", "Palmgren-Miner rule for adding up wear from repeated loads", None), (r"EN 13402", "EN 13402, clothing sizes, Wikipedia", "https://en.wikipedia.org/wiki/EN_13402"),
     (r"Garrett Leather", "Garrett Leather, average dimensions of a typical cowhide", "https://garrettleather.com/media/wysiwyg/cmspage/Hide-Sizes-Pdf-1.pdf"), (r"The geometry itself", "Measured on the 3D model", None), (r"Stress is force over area", "Stress is force over area", None)]
+METHODS = [  # words in the record -> what the method is called, for a row that names no book (the formulas themselves are in the record)
+    (r"curved beam", ["Curved beam (Winkler): " + BOOK + ", 10th edition, table 3-4", "The frame metal's handbook yield strength"]), (r"[Cc]ircular plate", ["Flat round plate, resting on its bolt circle", "The cap metal's handbook yield strength"]),
+    (r"tau = 16 T", ["Round bar in torsion", "Distortion energy theory"]), (r"sigma = 4 T / \(d h L\)", ["Force over the key's side", "The handbook yield strength of the weakest metal"]),
+    (r"rod length less|gap between the jaws|^OD |^hub ", ["Adding up the drawn sizes"]), (r"tooth outline|involute outlines", ["Measured on the drawn tooth outlines"]), (r"^\d+/\d+ =", ["Counting the teeth"])]
 MOTORS = {k: "https://www.omc-stepperonline.com/" + v for k, v in {          # as in cad/vendor.py, kept here so that reading a view does not load the CAD engine (a test holds them together)
     "17HS19-2004S1": "nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1", "23HS30-2804S": "nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s"}.items()}
 FRICTION = ("Screw and nut friction table, Amesweb", "https://amesweb.info/Screws/screw-nut-collar-friction-table.aspx")
@@ -123,6 +127,11 @@ def sources(text, cited):
         out = [{"title": "Flat round plate, held at its edge" if "circular plate" in text else "Beam bending formula", "url": None} if q["title"] == "Measured on the 3D model" else q for q in out]
     if "Koyo" in text:
         out = [q for q in out if q["title"] != "Measured on the 3D model"] + [dict(zip(("title", "url"), KOYO))]
+    if any(q["title"] in ("Measured on the 3D model", "Stress is force over area") for q in out):          # a formula names its method, and where its strength comes from
+        said = next((say for rx, say in METHODS if re.search(rx, text)), None)
+        if said:
+            i = next(i for i, q in enumerate(out) if q["title"] in ("Measured on the 3D model", "Stress is force over area"))
+            out[i:i + 1] = [{"title": t, "url": None} for t in said]
     seen = {}
     for q in out:
         seen.setdefault(q["title"], q)

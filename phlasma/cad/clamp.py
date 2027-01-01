@@ -262,20 +262,20 @@ def clamp(job, out, log, **opts):
     G_frame = {"datums": {"A": "-z", "B": "-x"},
                "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
                "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]}
-    G_screw = {"datums": {"A": "-z"}, "faces": [{"face": "+z", "parallelism": 0.1, "datum": "A"}]}
     fit, mat, pitch = fittings(d, float(req["hand_torque_nm"])), design["parts"]["frame"]["material"], screw["pitch"]
     T, W, H, Ls = names["T"], names["W"], names["H"], names["L"]
     S = DL.size
-    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Tap the hole M{d:g} x {pitch:g} through. All corners R{r:g}.", {"thickness": t, "tapped": f"M{d:g}"},
-             [S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
+    pin, fits = DL.spring_pin(max(1.5, round(d / 3 * 2) / 2), k["hub_d"])
+    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Tap the hole M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}"},
+             [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open with the pad on)"}, S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),
-            ("screw", built["screw"]["solid"], "Clamp screw", "8.8_steel", G_screw, f"Thread M{d:g} x {pitch:g}, 6g, full length but the groove.", {},
+            ("screw", built["screw"]["solid"], "Clamp screw", "8.8_steel", None, f"Thread M{d:g} x {pitch:g}, 6g, over the full length, cut from threaded rod. Turn the groove at the tip.", {"bought": True},
              [S("Length", Ls, (0, 0, 0), (0, 0, Ls), "left"), S("Thread", d, (-d / 2, 0, Ls), (d / 2, 0, Ls), "diameter"), S("Groove from the tip", k["lip"], (0, 0, 0), (0, 0, k["lip"]), "right"), S("Groove width", k["neck"], (0, 0, k["lip"]), (0, 0, k["lip"] + k["neck"]), "right"),
               S("Groove", k["neck_d"], (-k["neck_d"] / 2, 0, k["lip"]), (k["neck_d"] / 2, 0, k["lip"]), "diameter")]),
             ("pad", fit["pad"], "Swivel pad", "1018_cold_drawn", None, f"Tap the side hole M{k['gs']:g}. Break sharp edges.", {"tapped": f"M{k['gs']:g}"},
              [S("Outside", k["pad_d"], (-k["pad_d"] / 2, 0, 0), (k["pad_d"] / 2, 0, 0), "diameter"), S("Height", k["pad_h"], (0, 0, 0), (0, 0, k["pad_h"]), "left"), S("Bore", d + 0.3, (-d / 2 - 0.15, 0, k["pad_h"]), (d / 2 + 0.15, 0, k["pad_h"]), "diameter"),
               S("Bore depth", k["bore"], (0, 0, k["floor"]), (0, 0, k["pad_h"]), "right")]),
-            ("handle_hub", fit["hub"], "Handle hub", "1018_cold_drawn", None, f"Tap the end hole M{d:g} x {pitch:g}, {k['hub_in']:g} deep. Break sharp edges.", {"tapped": f"M{d:g}"},
+            ("handle_hub", fit["hub"], "Handle hub", "1018_cold_drawn", None, f"Tap the end hole M{d:g} x {pitch:g}, {k['hub_in']:g} deep. Break sharp edges. The pin hole is drilled with the screw in place.", {"tapped": f"M{d:g}"},
              [S("Outside", k["hub_d"], (-k["hub_d"] / 2, 0, 0), (k["hub_d"] / 2, 0, 0), "diameter"), S("Length", k["hub_h"], (0, 0, 0), (0, 0, k["hub_h"]), "left"), S("To the bar hole", k["bar_z"], (0, 0, 0), (0, 0, k["bar_z"]), "right"), S("Bar hole", k["bar"] + 0.2, (0, -k["bar"] / 2 - 0.1, k["bar_z"]), (0, k["bar"] / 2 + 0.1, k["bar_z"]), "diameter")]),
             ("handle_bar", fit["bar"], "Handle bar", "1018_cold_drawn", None, f"Thread both ends M{k['end']:g} for the ball knobs.", {},
              [S("Between the balls", k["bar_l"], (-k["bar_l"] / 2, 0, 0), (k["bar_l"] / 2, 0, 0), "top"), S("Bar", k["bar"], (0, -k["bar"] / 2, 0), (0, k["bar"] / 2, 0), "diameter")])]
@@ -288,9 +288,9 @@ def clamp(job, out, log, **opts):
     files.update({f"cut_{k_}": v for k_, v in skr["outputs"].items() if k_.startswith("profile")})
     files.update(DL.lists(out, [
         DL.item(f"Threaded rod M{d:g}, class 8.8", 1, f"M{d:g} x {pitch:g}, {Ls:g} mm long", "For the screw. Plain rod is often class 4.8, which is not strong enough here."),
-        DL.item(f"Set screw M{k['gs']:g}", 1, f"M{k['gs']:g} x {max(3, round(k['pad_d'] / 2 - d / 2)):g}, dog or flat point", "Sits in the pad and runs in the screw's groove."),
+        DL.item(f"Set screw M{k['gs']:g}", 1, f"ISO 4026, M{k['gs']:g} x {max(3, round(k['pad_d'] / 2 - d / 2)):g}, flat point", "Sits in the pad and runs in the screw's groove."),
         DL.item("Ball knob", 2, f"DIN 319, {k['ball']:g} mm, M{k['end']:g} thread", "One on each end of the handle bar."),
-        DL.item("Spring pin", 1, f"{max(1.5, round(d / 3 * 2) / 2):g} mm, {k['hub_d']:g} mm long", "Locks the hub to the screw.")],
+        DL.item("Slotted spring pin", 1, f"ISO 8752, {max(1.5, round(d / 3 * 2) / 2):g} x {pin} mm", f"Locks the hub to the screw. {fits}")],
         [f"Cut the frame from {t:g} mm plate with the cutting outline, then drill {d1:.1f} mm through the top arm and tap it M{d:g} x {pitch:g}.",
          "Break the frame's sharp edges by 0.5 mm.", "Turn the groove near the screw's tip.", "Fit the pad: tighten its set screw into the groove, then back it off a little so the pad turns.",
          "Screw the hub on, drill through both and drive the spring pin in. The pin, the hub and the pad are not checked.", f"Work with a sharp corner stops short of the spine: the inside corners are rounded to {r:g} mm."]))

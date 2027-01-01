@@ -144,11 +144,12 @@ def spring(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     files = {}
     try:
-        from build123d import Helix, Circle, Plane, sweep, export_step, Pos
+        from build123d import Helix, Circle, Plane, sweep, Pos
         pitch = (b["L0"] - 2 * b["d"]) / b["Na"]
         path = Helix(pitch, b["Na"] * pitch, b["D"] / 2)
         solid = sweep(Plane(origin=path @ 0, z_dir=path % 0) * Circle(b["d"] / 2), path)
-        export_step(solid, os.path.join(out, "spring.step"))
+        from . import deliver as DL
+        DL.step(solid, os.path.join(out, "spring.step"), "Spring")
         files = {"spring_step": os.path.join(out, "spring.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])

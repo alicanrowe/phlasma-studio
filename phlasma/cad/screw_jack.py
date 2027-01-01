@@ -64,11 +64,11 @@ def _deliver(s, req, mat, out, log):
     rod = rod_solid(d, P, L)
     files = {}
     for nm, solid, title, m, info, dims in (
-            ("screw", rod, "Jack screw", mat, f"Trapezoidal thread {s['screw']} over the full length.", [S("Length", L, (d / 2, 0, -L / 2), (d / 2, 0, L / 2), "right"), S("Thread", d, (-d / 2, 0, L / 2), (d / 2, 0, L / 2), "diameter")]),
+            ("screw", rod, "Jack screw", mat, f"Trapezoidal thread {s['screw']}, right hand, over the full length. Cut from rolled bar.", [S("Length", L, (d / 2, 0, -L / 2), (d / 2, 0, L / 2), "right"), S("Thread", d, (-d / 2, 0, L / 2), (d / 2, 0, L / 2), "diameter")]),
             ("nut", nut_solid(d, P), "Jack nut", req.get("nut", "bronze"), f"Bore {d - P:g} mm, then tap {s['screw']}. Six holes {k['hole']:g} mm through the flange.",
              [S("Body", k["body"], (-k["body"] / 2, 0, -h), (k["body"] / 2, 0, -h), "diameter"), S("Flange", k["flange"], (-k["flange"] / 2, 0, h), (k["flange"] / 2, 0, h), "diameter"), S("Bolt circle", k["circle"], (-k["circle"] / 2, 0, h), (k["circle"] / 2, 0, h), "diameter"),
               S("Bore", d - P, (-(d - P) / 2, 0, -h), ((d - P) / 2, 0, -h), "diameter"), S("Length", 2 * h, (k["flange"] / 2, 0, -h), (k["flange"] / 2, 0, h), "right"), S("Flange thickness", k["flange_t"], (-k["flange"] / 2, 0, h - k["flange_t"]), (-k["flange"] / 2, 0, h), "left")])):
-        f, _ = DL.part(out, nm, solid, title, dims, info=info, log=log, material=m)
+        f, _ = DL.part(out, nm, solid, title, dims, info=info, log=log, material=m, bought=True)
         files.update(f)
     screw_d = int(k["hole"]) - 1 if k["hole"] < 7 else 6
     files.update(DL.lists(out, [

@@ -9,7 +9,7 @@ import os
 import re
 import statistics
 
-from . import catalog, working
+from . import catalog, handover, working
 from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
@@ -412,31 +412,8 @@ def about(seconds):
 
 
 # ---------------------------------------------------------------- files
-NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring"}
-SOLID = "What a machine shop or another CAD program asks for."
-CUT = "The outline at full size, for a laser, waterjet or router."
-PROOF = "Every check with its numbers, method and source, to print or read."
-EVERY = {"pattern.dxf": ("Pattern pieces", "make", "DXF cutting file", "Every piece at full size, for a laser or knife cutter."), "pattern.svg": ("Pattern pieces", "drawing", "SVG pattern to print", "Every piece at full size, with seams and grain."),
-         "garment.glb": ("Whole garment", "drawing", "GLB 3D model", "The draped shape, for a viewer or a render.")}
-
-
-def _nice(s):
-    s = re.sub(r"[_-]+", " ", s).strip()
-    return s[:1].upper() + s[1:]
-
-
 def shopping(out):
-    """a generator's buy.json [{name, qty, spec, note}] as buy.csv beside it; -> the rows"""
-    import csv
-    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
-    path = os.path.join(out, "buy.csv")
-    if rows and not os.path.exists(path):
-        with open(path + ".part", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(("What", "How many", "Size and type", "Note"))
-            w.writerows([r["name"], r.get("qty", 1), r.get("spec", ""), r.get("note", "")] for r in rows)
-        os.replace(path + ".part", path)
-    return rows
+    return handover.shopping(out)
 
 
 def to_do(root):
@@ -446,37 +423,7 @@ def to_do(root):
 
 
 def files(v):
-    """the files again, with what each is: {part, label, about, save_as} and the right group. A cutting file is only ever the outline of a flat plate;
-    a drawing's DXF is the same views as the drawing, to scale. Grouped by part, in the order the parts are drawn, cutting file first."""
-    out = []
-    for f in v.get("files") or []:
-        path, name = f["path"], f["name"]
-        if f["group"] == "make" and v.get("status") == "failed" and v["verb"] in catalog.CATALOG:
-            continue          # a part that fails its checks is there to be looked at, not to be cut
-        stem, ext = os.path.splitext(name)
-        if name in EVERY:
-            part, group, lab, what = EVERY[name]
-        elif "/cut/" in path and ext == ".dxf":
-            inner = path.split("/cut/")[1].split("/")
-            part, group, lab, what = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"], "make", "DXF cutting file", CUT
-        elif name == "buy.csv":
-            part, group, lab, what = "To buy", "make", "CSV shopping list", "Everything to buy, with how many and what size. Opens in a spreadsheet."
-        elif name == "sealed_record.json":
-            part, group, lab, what = "Proof", "proof", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered."
-        elif name == v["verb"] + ".json":
-            part, group, lab, what = "Proof", "proof", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
-        elif ext == ".html":
-            part, group, lab, what = "Proof", "proof", "HTML check report", PROOF
-        else:
-            part = NAMES.get(stem, _nice(stem))
-            flat = ext == ".dxf" and v["verb"] == "spur_gear"          # a gear's DXF is its true outline, not views
-            group, lab, what = {".step": ("make", "STEP solid", SOLID), ".stl": ("make", "STL mesh", "For a 3D printer."), ".nc": ("make", "G-code toolpath", "For the machine it was made for. Read it through before running it."), ".svg": ("drawing", "SVG drawing", "Views and sizes, to print."), ".pdf": ("drawing", "PDF drawing", "Views and sizes, to print or send to a shop."),
-                                ".dxf": ("make", "DXF outline", "The tooth outline at full size, for wire cutting or a laser.") if flat else ("drawing", "DXF drawing", "The same views, to scale, for a CAD program. Not a cutting file."),
-                                ".glb": ("drawing", "GLB 3D model", "For a viewer or a render.")}.get(ext, (f["group"], f["label"], ""))
-        out.append({**f, "part": part, "group": group, "label": lab, "about": what, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy") else "") + lab.split(" ", 1)[-1]).lower() + ext})          # the ending says the format
-    order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
-    rank = ["CSV shopping list", "DXF cutting file", "DXF outline", "STEP solid", "STL mesh", "G-code toolpath", "PDF drawing", "SVG drawing", "SVG pattern to print", "DXF drawing", "GLB 3D model", "HTML check report"]
-    return sorted(out, key=lambda f: (["make", "drawing", "proof"].index(f["group"]), order[f["part"]], rank.index(f["label"]) if f["label"] in rank else 99))
+    return handover.files(v)
 
 
 # ---------------------------------------------------------------- what can be made
@@ -536,7 +483,7 @@ def dress(v, root):
             charts.lay(s)
     if v.get("files"):
         v["files"] = files(v)
-        v["files_say"] = "Get the files" if any(q["group"] == "make" for q in v["files"]) else "Get the report"
+        v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send") for q in v["files"]) else "Get the report"
     f = v.get("failure")
     if f and v["status"] == "failed":
         f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")
