@@ -316,35 +316,104 @@ def _hole_at(a, body):
 _SOLID = {"box": _box, "cylinder": _cylinder, "prism": _prism, "hull_prism": _hull_prism, "revolve": _revolve, "hole_at": _hole_at}
 
 
-# ---- named edge selections
+# ---- named edge selections. OCP directly: build123d's per-point wrappers made one selection cost ten booleans, and an optimizer makes hundreds
 
-def _edge_faces(solid):
-    """[(edge, face, face)] for every edge where two different faces meet"""
+_dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+_cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(v):
+    n = math.sqrt(_dot(v, v))
+    return (v[0] / n, v[1] / n, v[2] / n) if n > 1e-14 else (0.0, 0.0, 0.0)
+
+
+def _normal(surf, u, v):
+    from OCP.gp import gp_Pnt, gp_Vec
+    p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    surf.D1(u, v, p, du, dv)
+    return _unit(_cross((du.X(), du.Y(), du.Z()), (dv.X(), dv.Y(), dv.Z())))
+
+
+class _Side:
+    """one face of an edge: outward normal and the in-face direction away from the edge, at a curve parameter"""
+
+    def __init__(self, edge, face):
+        from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
+        from OCP.TopAbs import TopAbs_REVERSED
+        self.face, self.c2, self.surf = face, BRepAdaptor_Curve2d(edge, face), BRepAdaptor_Surface(face)
+        self.fs = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
+        self.es = -1.0 if edge.Orientation() == TopAbs_REVERSED else 1.0
+
+    def at(self, t, tangent):
+        q = self.c2.Value(t)
+        n = _normal(self.surf, q.X(), q.Y())
+        n = (n[0] * self.fs, n[1] * self.fs, n[2] * self.fs)
+        d = _unit(_cross(n, tangent))      # the face lies to the left of its oriented boundary, seen from outside
+        return n, (d[0] * self.es, d[1] * self.es, d[2] * self.es)
+
+
+def _edge_sides(solid):
+    """{edge: (TopoDS edge, side, side)} for every edge where two different faces meet"""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
     m = {}
     for fc in solid.faces():
-        for e in fc.edges():
-            m.setdefault(e, []).append(fc)
-    return [(e, fs[0], fs[1]) for e, fs in m.items() if len(fs) == 2 and not fs[0].is_same(fs[1])]
+        ex = TopExp_Explorer(fc.wrapped, TopAbs_EDGE)
+        while ex.More():
+            e = TopoDS.Edge_s(ex.Current()) if hasattr(TopoDS, "Edge_s") else TopoDS.Edge(ex.Current())
+            if not BRep_Tool.Degenerated_s(e):
+                m.setdefault(hash(e), []).append((e, fc.wrapped))
+            ex.Next()
+    out = []
+    for e in solid.edges():
+        fs = m.get(hash(e.wrapped), [])
+        if len(fs) == 2 and not fs[0][1].IsSame(fs[1][1]):
+            out.append((e, _Side(*fs[0]), _Side(*fs[1])))
+    return out
 
 
-def _samples(e, f1, f2, ts=(0.5, 0.04, 0.96, 0.27, 0.73)):
-    """points a hair inside each face beside the edge, with the face normals: [((p1, n1), (p2, n2), turn)], turn < 0 convex, > 0 concave, 0 smooth"""
-    eps = min(0.01, e.length * 0.02)
+def _samples(x, ts=(0.5, 0.04, 0.96, 0.27, 0.73)):
+    """points a hair inside each face beside the edge, with the face normals: ((p1, n1), (p2, n2), turn), turn < 0 convex, > 0 concave, 0 smooth"""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.gp import gp_Pnt, gp_Vec
+    e, s1, s2 = x
+    c = BRepAdaptor_Curve(e.wrapped)
+    a, b = c.FirstParameter(), c.LastParameter()
     for t in ts:
-        m, tg, out = e.position_at(t), e.tangent_at(t), []
-        for fc in (f1, f2):
-            n = fc.normal_at(m)
-            d = n.cross(tg).normalized() * eps
-            p = min((m + d, m - d), key=fc.distance_to)
-            out.append((p, n, (p - m) / eps))
-        yield out[0][:2], out[1][:2], out[0][2].dot(out[1][1])
+        t, p, v = a + (b - a) * t, gp_Pnt(), gp_Vec()
+        c.D1(t, p, v)
+        m, tg = (p.X(), p.Y(), p.Z()), _unit((v.X(), v.Y(), v.Z()))
+        eps = min(0.01, v.Magnitude() * (b - a) * 0.02)
+        (n1, d1), (n2, d2) = s1.at(t, tg), s2.at(t, tg)
+        yield (tuple(q + eps * d for q, d in zip(m, d1)), n1), (tuple(q + eps * d for q, d in zip(m, d2)), n2), _dot(d1, n2)
 
 
-def _on(tools, p, n):
-    """does any face of these tools pass through p with normal +-n"""
-    for tl in tools:
-        for fc in tl.faces():
-            if fc.distance_to(p) < 1e-3 and abs(fc.normal_at(p).dot(n)) > 1 - 1e-4:
+def _tool_faces(entry):
+    """a feature's tool faces prepared for many point queries (kept with the feature)"""
+    if "faces" not in entry:
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+        from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+        entry["faces"] = []
+        for tl in entry["tools"]:
+            for fc in tl.faces():
+                bb = fc.bounding_box()
+                entry["faces"].append((tuple(v - 2e-3 for v in bb.min), tuple(v + 2e-3 for v in bb.max), ShapeAnalysis_Surface(BRep_Tool.Surface_s(fc.wrapped)),
+                                       BRepAdaptor_Surface(fc.wrapped), BRepTopAdaptor_FClass2d(fc.wrapped, 1e-6)))
+    return entry["faces"]
+
+
+def _on(entry, p, n):
+    """does any face this feature's tools made pass through p with normal +-n"""
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_OUT
+    for lo, hi, sas, surf, cls in _tool_faces(entry):
+        if all(l <= c <= h for l, c, h in zip(lo, p, hi)):
+            uv = sas.ValueOfUV(gp_Pnt(*p), 1e-6)
+            if sas.Gap() < 1e-3 and abs(_dot(_normal(surf, uv.X(), uv.Y()), n)) > 1 - 1e-4 and cls.Perform(uv) != TopAbs_OUT:
                 return True
     return False
 
@@ -354,24 +423,24 @@ def select_edges(solid, which, made, fail):
     from build123d import Axis
     if which == "vertical":
         return list(solid.edges().filter_by(Axis.Z))
-    ef = _edge_faces(solid)
-    sharp = lambda e, a, b: abs(next(_samples(e, a, b, (0.5,)))[2]) > 1e-3
+    form = set(which) if isinstance(which, dict) else None
+    sharp = lambda xs: [x for x in xs if abs(next(_samples(x, (0.5,)))[2]) > 1e-3]
     if which == "all":
-        return [e for e, a, b in ef if sharp(e, a, b)]
-    if isinstance(which, dict) and set(which) in ({"parallel"}, {"parallel", "of"}) and which["parallel"] in _AXES:
-        ax = {"x": Axis.X, "y": Axis.Y, "z": Axis.Z}[which["parallel"]]
-        keep = set(solid.edges().filter_by(ax))
-        ef = [x for x in ef if x[0] in keep and sharp(*x)]
+        return [x[0] for x in sharp(_edge_sides(solid))]
+    if form in ({"parallel"}, {"parallel", "of"}) and which["parallel"] in _AXES:
+        keep = set(solid.edges().filter_by({"x": Axis.X, "y": Axis.Y, "z": Axis.Z}[which["parallel"]]))
+        xs = sharp([x for x in _edge_sides(solid) if x[0] in keep])
         if "of" in which:
-            tl = made[which["of"]]["tools"]
-            ef = [x for x in ef if any(_on(tl, *p) and _on(tl, *q) for p, q, _ in _samples(*x))]
-        return [x[0] for x in ef]
-    if isinstance(which, dict) and set(which) == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2:
-        A, B = (made[i]["tools"] for i in which["between"])
+            o = made[which["of"]]
+            xs = [x for x in xs if any(_on(o, *p) and _on(o, *q) for p, q, _ in _samples(x))]
+        return [x[0] for x in xs]
+    if form == {"between"} and isinstance(which["between"], (list, tuple)) and len(which["between"]) == 2:
+        A, B = (made[i] for i in which["between"])
+
         def owner(p, n):
             a, b = _on(A, p, n), _on(B, p, n)
             return None if a == b else "A" if a else "B"
-        return [x[0] for x in ef if sharp(*x) and any({owner(*p), owner(*q)} == {"A", "B"} for p, q, _ in _samples(*x))]
+        return [x[0] for x in sharp(_edge_sides(solid)) if any({owner(*p), owner(*q)} == {"A", "B"} for p, q, _ in _samples(x))]
     fail("edges must be 'vertical', 'all', {'parallel': 'x'|'y'|'z'[, 'of': id]} or {'between': [id, id]} (named selections, not indices)")
 
 
