@@ -1,0 +1,28 @@
+"""One run in its own process: read a run root from stdin, run the verb exactly as the CLI does, then write the view the window draws."""
+import os
+import sys
+
+
+def main():
+    for m in ("numpy", "scipy.optimize", "trimesh", "build123d", "phlasma.cad.verbs"):  # warm: the slow imports happen before the job arrives
+        try:
+            __import__(m)
+        except Exception:  # noqa: BLE001 - an extra that is not installed is reported by the verb itself
+            continue
+    root = sys.stdin.readline().strip()
+    if not root:
+        return 0
+    from ..core.cli import verbs
+    from ..core.jobs import run_verb
+    from . import runs, view
+    a = runs._read(os.path.join(root, "app.json"))
+    job = {**a["job"], "_dir": a.get("job_dir") or root}
+    V = verbs(a["module"])
+    run = run_verb(a["module"], a["verb"], V[a["verb"]], job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
+    view.write(root)
+    runs.set_state(root, state="done", run_status=run["status"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

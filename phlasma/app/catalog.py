@@ -1,0 +1,68 @@
+"""What a person can ask for: each requirements-in generator with its inputs, units, ranges and plain labels.
+
+The ranges are what the window lets a slider reach, not engineering limits: the generator's own checks decide what passes."""
+STEELS = [{"value": "1018_cold_drawn", "label": "1018 steel, cold drawn"}, {"value": "304_annealed", "label": "304 stainless"}, {"value": "6061_T6", "label": "6061-T6 aluminium"}]
+
+
+def num(key, label, unit, default, lo, hi, step, required=False, **kw):
+    return {"key": key, "label": label, "unit": unit, "type": "number", "default": default, "min": lo, "max": hi, "step": step, "required": required, **kw}
+
+
+def choice(key, label, default, choices, **kw):
+    return {"key": key, "label": label, "unit": "", "type": "choice", "default": default, "choices": choices, "required": False, **kw}
+
+
+CATALOG = {
+    "clamp": {"module": "cad", "title": "C-clamp", "noun": ["c-clamp", "c clamp", "clamp", "vise", "vice"], "blurb": "A plate frame and screw, sized for the force you need.",
+              "example": "A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N", "slow": True,
+              "inputs": [num("opening_mm", "Opening", "mm", 80, 10, 300, 1, True), num("throat_mm", "Throat", "mm", 60, 10, 200, 1, True),
+                         num("force_n", "Clamp force", "N", 2000, 50, 12000, 50, True), num("hand_torque_nm", "Hand torque", "N m", 5, 0.5, 20, 0.5, True),
+                         choice("frame_material", "Frame material", "6061_T6", STEELS)]},
+    "stage": {"module": "cad", "title": "Two-axis stage", "noun": ["xy stage", "two-axis stage", "two axis stage", "motion stage", "stage", "xy table"], "blurb": "Two sliding plates with motors and lead screws picked from vendor charts.",
+              "example": "An XY stage with 200 by 150 mm travel carrying 2 kg at 60 mm/s",
+              "inputs": [num("x_travel_mm", "X travel", "mm", 200, 20, 600, 5, True), num("y_travel_mm", "Y travel", "mm", 150, 20, 600, 5, True), num("payload_kg", "Payload", "kg", 2, 0.1, 30, 0.1, True),
+                         num("max_speed_mm_s", "Top speed", "mm/s", 60, 1, 300, 1, True), num("accel_mm_s2", "Acceleration", "mm/s²", 500, 50, 5000, 50, True),
+                         num("process_force_n", "Process force", "N", 20, 0, 300, 1), num("resolution_mm", "Resolution", "mm", 0.01, 0.001, 0.1, 0.001), num("required_margin", "Motor margin", "x", 1.5, 1, 4, 0.1)]},
+    "spring": {"module": "cad", "title": "Compression spring", "noun": ["compression spring", "spring", "coil"], "blurb": "Music wire, closed ends, checked at full squeeze.",
+               "example": "A compression spring that pushes 40 N at 15 mm and fits a 20 mm hole",
+               "inputs": [num("force_n", "Force", "N", 40, 1, 1000, 1, True), num("deflection_mm", "Deflection", "mm", 15, 1, 100, 0.5, True), num("max_od_mm", "Largest outside diameter", "mm", 20, 4, 100, 0.5, True),
+                          num("min_id_mm", "Rod it must clear", "mm", 0, 0, 90, 0.5), choice("end_support", "Ends held by", "flat_flat", [{"value": "flat_flat", "label": "two flat plates"}, {"value": "pivot_flat", "label": "one pivot, one flat"}, {"value": "free_flat", "label": "one free end"}])]},
+    "shaft_bearing": {"module": "cad", "title": "Shaft on two bearings", "noun": ["shaft on two bearings", "shaft and bearings", "shaft with bearings", "bearing shaft", "axle", "shaft"], "blurb": "A rotating shaft with the smallest bearings that last.",
+                      "example": "A shaft on two bearings, 120 mm apart, 800 N at 1500 rpm for 20000 hours",
+                      "inputs": [num("radial_load_n", "Radial load", "N", 800, 10, 10000, 10, True), num("span_mm", "Bearing span", "mm", 120, 20, 600, 1, True), num("rpm", "Speed", "rpm", 1500, 1, 20000, 10, True),
+                                 num("required_life_h", "Bearing life", "h", 20000, 100, 100000, 100, True), num("torque_nm", "Torque", "N m", 4, 0, 200, 0.5), num("load_position", "Load position along span", "", 0.5, 0.05, 0.95, 0.01),
+                                 num("min_bore_mm", "Smallest bore", "mm", 10, 10, 20, 1), choice("shaft_material", "Shaft material", "1018_cold_drawn", STEELS)]},
+    "screw_jack": {"module": "cad", "title": "Screw jack", "noun": ["screw jack", "lead screw lift", "linear actuator", "jack", "lifter"], "blurb": "A motor-driven trapezoidal screw that holds its load.",
+                   "example": "A screw jack that lifts 500 N through 150 mm at 5 mm/s",
+                   "inputs": [num("load_n", "Load", "N", 500, 10, 10000, 10, True), num("stroke_mm", "Stroke", "mm", 150, 10, 1500, 5, True), num("speed_mm_s", "Speed", "mm/s", 5, 0.1, 50, 0.1, True),
+                              choice("end_condition", "Screw ends", "pinned", [{"value": "pinned", "label": "pinned both ends"}, {"value": "fixed_free", "label": "fixed, free"}, {"value": "fixed_pinned", "label": "fixed, pinned"}]),
+                              choice("lubrication", "Lubrication", "oiled", [{"value": "oiled", "label": "oiled"}, {"value": "dry", "label": "dry"}])]},
+    "spur_gear": {"module": "cad", "title": "Spur gear pair", "noun": ["gear pair", "spur gears", "spur gear", "gears", "gear"], "blurb": "Two meshing gears with real involute teeth.",
+                  "example": "A 3 to 1 gear pair for 5 N m at 600 rpm",
+                  "inputs": [num("torque_nm", "Pinion torque", "N m", 5, 0.1, 500, 0.1, True), num("pinion_rpm", "Pinion speed", "rpm", 600, 1, 10000, 10, True), num("ratio", "Ratio", ": 1", 3, 1, 8, 0.1, True),
+                             num("design_factor", "Design factor", "x", 3, 1, 6, 0.1), choice("material", "Material", "1018_cold_drawn", STEELS)]},
+    "pressure_vessel": {"module": "cad", "title": "Pressure tube", "noun": ["pressure vessel", "pressure tube", "pressure chamber", "air tank", "tank"], "blurb": "A tube with two bolted end caps.",
+                        "example": "A pressure tube for 1 MPa, 60 mm inside and 150 mm long",
+                        "inputs": [num("pressure_mpa", "Pressure", "MPa", 1, 0.05, 30, 0.05, True), num("inner_diameter_mm", "Inside diameter", "mm", 60, 10, 300, 1, True), num("length_mm", "Length", "mm", 150, 20, 1000, 5, True),
+                                   num("yield_factor", "Yield factor", "x", 2, 1.2, 6, 0.1), choice("material", "Material", "6061_T6", STEELS)]},
+    "shaft_key": {"module": "cad", "title": "Shaft key", "noun": ["shaft key", "parallel key", "keyway", "key"], "blurb": "The key that carries torque from shaft to hub.",
+                  "example": "A key for a 25 mm shaft carrying 60 N m in a 40 mm hub",
+                  "inputs": [num("shaft_diameter_mm", "Shaft diameter", "mm", 25, 6, 58, 1, True), num("torque_nm", "Torque", "N m", 60, 0.1, 2000, 1, True), num("hub_length_mm", "Hub length", "mm", 40, 5, 200, 1, True),
+                            num("safety_factor", "Safety factor", "x", 2, 1, 6, 0.1)]},
+}
+
+
+def public():
+    """the catalog as the window reads it"""
+    return [{"verb": v, **{k: x for k, x in c.items() if k != "noun"}} for v, c in CATALOG.items()]
+
+
+def inputs_for(verb, job, stated=(), why=None):
+    """every input of a verb with its current value and where that value came from"""
+    out = []
+    for s in CATALOG.get(verb, {}).get("inputs", []):
+        k = s["key"]
+        given = k in job
+        src = "stated" if k in stated else ("assumed" if given and why and k in why else ("set" if given else "default"))
+        out.append({**s, "value": job.get(k, s["default"]), "source": src, "why": (why or {}).get(k, "")})
+    return out

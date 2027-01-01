@@ -31,6 +31,9 @@ def main(argv=None):
         from .mcp import serve
         serve()
         return 0
+    if argv[0] in ("app", "app-worker"):  # the window people open (phlasma/app); app-worker is its run process in the frozen build
+        from ..app import server, worker
+        return server.main(argv[1:]) if argv[0] == "app" else worker.main()
     if argv[0] == "install":
         from .install import main as imain
         return imain(argv[1:])

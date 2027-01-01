@@ -19,6 +19,7 @@ live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
 dev = ["pytest"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
+app = ["build123d", "manifold3d", "netgen-mesher", "meshio"]               # everything the window needs to make, mesh and stress a part
 optimize = ["optuna", "cmaes"]
 fea = ["netgen-mesher", "meshio"]  # netgen-mesher LGPL-2.1 (optional runtime import, never vendored); meshio MIT
 
@@ -34,3 +35,4 @@ include = ["phlasma*"]
 "phlasma.elec" = ["*.json"]
 "phlasma.router" = ["static/*"]
 "phlasma.robot" = ["library/*.json"]
+"phlasma.app" = ["static/**/*", "*.md"]
