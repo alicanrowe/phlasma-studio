@@ -287,6 +287,7 @@ class Garment:
     parts: dict = field(default_factory=dict)
     seams: list = field(default_factory=list)
     meta: dict = field(default_factory=dict)
+    cut_only: dict = field(default_factory=dict)  # pieces that are cut but not draped (pocket bags)
 
     def add(self, *parts):
         for p in parts:
@@ -324,7 +325,7 @@ class Garment:
         return self
 
     def problems(self):
-        out = [f"{p.name}: {m}" for p in self.parts.values() for m in p.problems()]
+        out = [f"{p.name}: {m}" for p in [*self.parts.values(), *self.cut_only.values()] for m in p.problems()]
         out += [f"seam {r['a']} ({r['la']:.1f}) to {r['b']} ({r['lb']:.1f}): ease {100 * r['ease']:.1f}% out of range" for r in self.seam_report() if not r["ok"]]
         return out
 

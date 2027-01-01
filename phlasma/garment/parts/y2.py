@@ -37,7 +37,7 @@ PHOTO = dict(
     side_zip_R=((-120.0, 320.0), (-172.0, 490.0)),
     welt_R=((-143.0, 542.0), (-195.0, 682.0)), welt_L=((126.0, 550.0), (195.0, 689.0)), welt_width=17.0,
     # hem: lowest by the front edge, 28 mm higher at the side, front corners rounded
-    hem_front_d=850.0, hem_side_d=822.0, hem_corner=(28.0, 65.0),
+    hem_front_d=850.0, hem_side_d=822.0, hem_corner=(50.0, 75.0),
 )
 
 
