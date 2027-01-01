@@ -176,7 +176,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "n_frame"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it gets to 0.81\u00d7 and needs at least 2\u00d7."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it has 0.81 of the 2 asked for, which is 0.41\u00d7 what's needed."
     assert server.words is W
 
 
@@ -235,7 +235,7 @@ def test_a_bare_pass_says_so_and_offers_more_margin():
     W._check(c, CLAMP, None, "clamp")
     got = W.closest([c], "clamp", CLAMP)
     assert c["tight"] and c["short"] == "1.01\u00d7 what's needed" and got["text"] == "Back of the frame survives over-tightening, but with almost nothing to spare: 1.01\u00d7 what's needed." and got["more"]["set"] == {"n_frame": 2.5}
-    assert c["inputs"] == ["force_n", "n_frame", "a_mm", "t_mm"]
+    assert c["inputs"] == ["a_mm", "t_mm", "hand_torque_nm", "throat_mm", "frame_material"] and [q["way"] for q in c["levers"]] == [1, 1, -1, -1, 0]
     assert W.closest([c], "clamp", {**CLAMP, "a_mm": [20, 20]})["more"] is None          # a held frame can't get thicker
 
 

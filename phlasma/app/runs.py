@@ -179,7 +179,7 @@ def root_of(rid):
 @functools.lru_cache(4096)
 def _ask(path, mtime_ns, size):
     a = _obj(path)
-    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated")}
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated", "units")}
 
 
 def _asked(root):
@@ -194,8 +194,8 @@ def _asked(root):
 
 def _family(rid, a):
     """{root, label, changes, summary}: the first run of the family this one belongs to, and what it changed in the run it came from"""
-    from . import words
-    verb, unit = a.get("verb"), words.length_unit(a.get("verb"), a.get("request"))
+    from . import units, words
+    verb, unit = a.get("verb"), None
     first, at, parent = rid, a, root_of(a.get("parent"))
     for _ in range(200):          # a parent is always older, so this ends; the count is for a file someone edited
         up = root_of(at.get("parent"))
@@ -204,8 +204,9 @@ def _family(rid, a):
             break
         first, at = os.path.basename(up), b
     try:
+        unit = units.of_run(a)
         diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
-        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job")), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
         return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
 

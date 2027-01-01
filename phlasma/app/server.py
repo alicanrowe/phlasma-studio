@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, handover, instance, parse, preview, progress, reader, runs, sims, words
+from . import catalog, fixes, handover, instance, parse, preview, progress, reader, runs, sims, units, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -264,14 +264,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not reader.command():
                     raise Problem(400, "No language model is set up here.")
                 return self._send(200, reader.read(text))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": bool(reader.command())})
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a) if a["verb"] != "make" else None) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": bool(reader.command())})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
                 raise Problem(400, f"unknown verb {verb!r}")
             if not isinstance(b.get("job"), dict):
                 raise Problem(400, "job must be an object")
-            for k, t in (("request", str), ("stated", list), ("why", dict)):
+            for k, t in (("request", str), ("stated", list), ("why", dict), ("units", dict)):
                 if b.get(k) is not None and not isinstance(b[k], t):
                     raise Problem(400, f"{k} has the wrong type")
             if b.get("parent") and not runs.root_of(b["parent"]):
@@ -280,10 +280,12 @@ class Handler(BaseHTTPRequestHandler):
             ready = fixes.adopt(b["parent"], verb, b["job"], {k: b[k] for k in ("request", "stated", "why") if k in b}) if b.get("parent") else None
             if ready:      # the fix search already made exactly this part
                 return self._send(201, runs.info(ready))
+            up = runs._obj(os.path.join(runs.root_of(b.get("parent")) or "", "app.json")) if b.get("parent") else {}
+            b["units"] = units.stored(verb, up, b.get("request"), b.get("units"))
             old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
             if old:      # solved before with these numbers: that version is the answer
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
-            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
+            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, units=b["units"], title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
             self.server.pool.submit(rid)
             return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
         if p == "/api/preview":

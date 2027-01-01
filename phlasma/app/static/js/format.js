@@ -5,7 +5,7 @@ const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times',
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
 export const THIN = '\u2060\u2009\u2060';
 /** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
-export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line
+export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/(\d)( ?)x( ?)(?=\d)/g, '$1$2×$3').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W|lb|kg|psi|bar)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s|in|lb|psi|bar)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line
 
 export function num(v) {
   if (v == null || v === '') return '';
@@ -18,11 +18,12 @@ export function num(v) {
 }
 
 /** exactly what was entered, without rounding away what the person typed */
-export const exact = (v) => (typeof v === 'number' ? group(Number(v.toPrecision(10))) : String(v ?? ''));
+/** six figures at the most: what is past that was left behind by a conversion, not typed */
+export const exact = (v) => (typeof v === 'number' ? group(Math.abs(v) >= 1000 ? Number(v.toFixed(Math.abs(v) >= 1e5 ? 0 : 1)) : Number(v.toPrecision(6))) : String(v ?? ''));
 /** units people type, in the unit the job keeps */
 const IN = {
   mm: { mm: 1, cm: 10, m: 1000, in: 25.4, inch: 25.4, inches: 25.4, '"': 25.4, '”': 25.4, ft: 304.8, foot: 304.8, feet: 304.8, "'": 304.8, '’': 304.8 },
-  N: { n: 1, kn: 1000, lbf: 4.44822, lb: 4.44822, lbs: 4.44822, kgf: 9.80665, kg: 9.80665 },
+  N: { n: 1, kn: 1000, lbf: 4.4482216152605, lb: 4.4482216152605, lbs: 4.4482216152605, kgf: 9.80665, kg: 9.80665 },
   'N m': { nm: 1, 'n m': 1, 'n·m': 1, ncm: 0.01, 'n cm': 0.01, 'lb ft': 1.35582, 'ft lb': 1.35582, 'lb in': 0.112985, 'in lb': 0.112985 },
   MPa: { mpa: 1, bar: 0.1, kpa: 0.001, psi: 0.00689476, pa: 1e-6 }, kg: { kg: 1, g: 0.001, lb: 0.453592, lbs: 0.453592 },
   'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'm/min': 1000 / 60, 'in/s': 25.4 }, rpm: { rpm: 1 }, h: { h: 1, hour: 1, hours: 1, hr: 1, hrs: 1, day: 24, days: 24, year: 8760, years: 8760 },
@@ -31,10 +32,10 @@ const IN = {
  *  base is the job's unit, k what a bare number is worth in it */
 export function measure(text, base, k = 1) {
   const src = String(text).trim().toLowerCase().replace(/[×✕]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\s+/g, ' '), U = IN[base] || { [String(base || '').toLowerCase()]: 1 }; if (!src) return { value: NaN, empty: true };
-  const names = Object.keys(U).filter(Boolean).sort((a, b) => b.length - a.length); let at = 0, units = 0, ops = 0;
+  const names = Object.keys(U).filter(Boolean).sort((a, b) => b.length - a.length); let at = 0, units = 0, ops = 0, last = null;
   const gap = () => { while (src[at] === ' ') at++; }, eat = (re) => { gap(); const m = re.exec(src.slice(at)); if (m) at += m[0].length; return m; }, stop = () => { throw src.slice(at).trim() || src; };
   const plain = (x) => Number(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, '') : x.replace(',', '.'));
-  const word = () => { gap(); const rest = src.slice(at), n = names.find((x) => rest.startsWith(x) && !/^[a-z]/.test(/[a-z]$/.test(x) ? rest.slice(x.length) : '')); if (n) { at += n.length; units++; return U[n]; } return null; };
+  const word = () => { gap(); const rest = src.slice(at), n = names.find((x) => rest.startsWith(x) && !/^[a-z]/.test(/[a-z]$/.test(x) ? rest.slice(x.length) : '')); if (n) { at += n.length; units++; last = U[n]; return U[n]; } return null; };
   const atom = () => {
     if (eat(/^\(/)) { const v = sum(); if (!eat(/^\)/)) stop(); return v; }
     if (eat(/^-/)) { const v = atom(); return { n: -v.n, u: v.u }; }
@@ -43,18 +44,25 @@ export function measure(text, base, k = 1) {
   };
   const times = () => { let a = atom(), o; while ((o = eat(/^[*/x]/))) { ops++; const b = atom(); if (a.u && b.u) stop(); a = { n: o[0] === '/' ? a.n / b.n : a.n * b.n, u: a.u || b.u }; } return a; };
   const sum = () => { let a = times(), o; while ((o = eat(/^[+-]/))) { ops++; const b = times(), s = o[0] === '-' ? -1 : 1; if (a.u !== b.u) { if (!a.u) a = { n: a.n * k, u: true }; if (!b.u) b.n *= k; } a = { n: a.n + s * b.n, u: a.u }; } return a; };
-  try { const v = sum(); gap(); if (at < src.length) stop(); const value = Number((v.u ? v.n : v.n * k).toPrecision(10)); return isFinite(value) ? { value, plain: !units && !ops } : { value: NaN, bad: src }; } catch (e) { return { value: NaN, bad: typeof e === 'string' ? e : src }; }
+  try { const v = sum(); gap(); if (at < src.length) stop(); const value = Number((v.u ? v.n : v.n * k).toPrecision(10)); return isFinite(value) ? { value, plain: !units && !ops, as: last && unitWorth(base, last) } : { value: NaN, bad: src }; } catch (e) { return { value: NaN, bad: typeof e === 'string' ? e : src }; }
 }
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
 export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
-/** lengths a person gave in centimetres or inches are shown that way; the job keeps millimetres */
-export const scaleOf = (i) => (i?.unit === 'mm' ? { cm: 10, in: 25.4 }[i.show_unit] || 1 : 1);
+/** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
+const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
+export const scaleOf = (i) => SCALE[i?.unit]?.[i.show_unit] || 1;
+/** the unit that is worth this much of the engine's one */
+const unitWorth = (base, k) => Object.entries(SCALE[base] || {}).find(([, f]) => Math.abs(f / k - 1) < 1e-4)?.[0];
 /** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
 export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
-export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 25.4 ? Number((v / 25.4).toFixed(2)) : Number((v / scaleOf(i)).toPrecision(10)));
+export const shown = (i, v) => (typeof v !== 'number' ? v : Number((v / scaleOf(i)).toPrecision(scaleOf(i) === 1 ? 10 : 6)));
+/** an older value said beside a new one: in the new unit, unless that turns a round number into a long one (80 mm is 3.14961 in) */
+export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : exact(x); };
+/** a size with its unit, in the person's unit when it has one */
+export const sized = (d) => (d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
 
 export function seconds(t) {
   const n = Math.round(t);
