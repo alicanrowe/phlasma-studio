@@ -247,7 +247,7 @@ def make(spec):
         hubs = {}
         for n, x in enumerate(nodes):
             if x["L"] and not (st.t_pin and x["L"] <= st.t_pin) and not (x["L"] <= (P["t"][0] if not st.t_pin else 0)):
-                feats.append(F.cyl(f"hub_{n}", x["u"], x["v"], f"D{n}", 0.0, S.emax("t", x["L"]), allow_overlap=True))
+                feats.append(F.cyl(f"hub_{n}", x["u"], x["v"], f"D{n}", "t", S.sub(x["L"], "t"), skip_if=S.sub(x["L"], "t")))      # stands on the eye, so no two faces coincide
                 hubs.update({i: S.emax("t", x["L"]) for i in x["ids"]})
                 flat = False
         bad = [h for h in st.holes if h["it"]["id"] in hubs and h["it"]["head_h"]]
@@ -300,7 +300,7 @@ def make(spec):
     if ask.loads and (P["b"] or 1e9) >= w_lo and min(eye_hi) >= w_lo and min(P["b_lim"][1], P["lim"]) >= w_lo:
         for cid, web, why in (("link_ibeam", True, "pockets in both faces leave an I-section: nearly the bending stiffness of a solid arm for much less mass"),
                               ("link_slotted", False, "an open window along the arm: two straps carry the bending, still one flat cut")):
-            if web and (flat_only or st.t_stated or (st.t_pin or P["t"][1]) < 3 * wall):
+            if web and (flat_only or st.t_stated or st.total is not None or (st.t_pin or P["t"][1]) < 3 * wall):
                 continue
             p = strap(w_lo)
             b_hi = P["b"] or p.free.get("b", [0, p.p["b"]])[1]
