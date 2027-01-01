@@ -12,6 +12,8 @@ Run: PYTHONPATH=. python -m pytest tests/test_topopt.py -q   (about 40-60 s on o
 3. MMA + Heaviside continuation on the MBB: volume <= volfrac + 1e-4 and grayness Mnd < 0.02 (MY CHOICE threshold).
 4. 3D cantilever with the multigrid-CG solver: compliance falls within each beta stage once it settles, and the surface STL is closed.
 5. Speed rows (printed, loose floors only): iterations/second for 2D 300x100 and 3D 48x24x24.
+6. The published top99neo / top3D125 loop (optimize_neo): eta* volume, listing-version behaviour, continuation rule. Full-size Table 5 / Fig. 8
+   reproductions run in tools/bench_topopt.py (neo2d, neo3d) and are recorded in docs/benchmarks/topopt.md.
 """
 import json
 import os
@@ -199,3 +201,43 @@ def test_speed_rows():
         rows["x".join(map(str, shape))] = n / (time.perf_counter() - t)
     print("\nspeed it/s:", {k: round(v, 2) for k, v in rows.items()})
     assert rows["300x100"] > 0.5 and rows["48x24x24"] > 0.05
+
+
+# ------------------------------------------------------------------ published top99neo / top3D125 loop (T.optimize_neo)
+# Source of the algorithm: Ferrari & Sigmund 2020 (doi:10.1007/s00158-020-02629-w), listings in the arXiv source
+# (arxiv.org/e-print/2005.05436, v1 13 May 2020 and v2 29 Jul 2020) and the .m files on
+# https://www.topopt.mek.dtu.dk/Apps-and-software/New-99-line-topology-optimization-code-written-in-MATLAB (read 17 Dec 2026).
+# Full-size reproductions (Fig. 8b/8c, Table 5 T1/T2) are in tools/bench_topopt.py (neo3d, neo2d) and docs/benchmarks/topopt.md.
+
+def _cant(shape=(12, 6, 6), bc="neumann"):
+    return T.TopOpt(T.problem_from_job({"shape": list(shape), "preset": "cantilever3d", "volfrac": 0.12, "rmin": 3 ** 0.5, "filter_bc": bc,
+                                        "penal": 3}))
+
+
+def test_neo_volume_preserving_eta_and_design_volume():
+    """ft=3: eta* by Newton to |mean(xPhys) - volfrac| <= 1e-6 every iteration; OC bisection on mean(x) (design variables) to 1e-4."""
+    tp = _cant()
+    r = T.optimize_neo(tp, ft=3, beta=2.0, maxit=25)
+    assert all(abs(h["vol"] - 0.12) <= 1.5e-6 for h in r["history"])
+    assert abs(r["x"].mean() - 0.12) < 1e-3
+    assert r["history"][-1]["c"] < 0.2 * r["history"][0]["c"]
+
+
+def test_neo_arxiv_3d_listing_ignores_projection_derivative():
+    """The arXiv 3D listing filters sensitivities as H(dc)/dHs and H(dV)/dHs; dHs cancels in the OC ratio dc/dV0, so where dprj is
+    evaluated (v2: filtered field, v1: projected field) cannot change the run. The DTU file (H(dc/dHs)) does depend on it. Measured here,
+    and at full size (48x24x24 Neumann: 4077.31 for both arXiv versions, 4066.72 for the DTU file)."""
+    runs = {lst: [h["c"] for h in T.optimize_neo(_cant(), ft=3, beta=2.0, maxit=15, listing=lst)["history"]] for lst in ("arxiv", "arxiv_v1", "dtu")}
+    assert np.allclose(runs["arxiv"], runs["arxiv_v1"], rtol=1e-12)
+    assert abs(runs["dtu"][-1] - runs["arxiv"][-1]) / runs["arxiv"][-1] > 1e-6
+
+
+def test_neo_continuation_rule():
+    """par += delta when loop >= istart and par < maxPar and loop % isteps == 0, applied after the update of that loop (arXiv listing
+    schedules penalCnt {1,3,25,0.25}, betaCnt {1,2,25,2}): penal 1 -> 1.25 seen from loop 26; beta 1 -> 3 from loop 26, then frozen (3 >= 2)."""
+    tp = _cant((8, 4, 4))
+    tp.penal = 1.0
+    r = T.optimize_neo(tp, ft=3, beta=1.0, maxit=52, penal_cnt=(1, 3, 25, 0.25), beta_cnt=(1, 2, 25, 2.0))
+    h = r["history"]
+    assert h[24]["penal"] == 1.0 and h[25]["penal"] == 1.25 and h[50]["penal"] == 1.5
+    assert h[24]["beta"] == 1.0 and h[25]["beta"] == 3.0 and h[51]["beta"] == 3.0

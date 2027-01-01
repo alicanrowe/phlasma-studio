@@ -985,6 +985,67 @@ _mold_fea = _lazy('mold_fea', 'mold_fea', 'phlasma cad mold_fea: voxel FEA of ea
 _pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
+_solid_contact = _lazy("solid_contact", "solid_contact", "frictionless contact between two or more linear-elastic solid parts: mortar segment-to-segment, P2 tets / P1 pressure, exact primal-dual active set; contact pressure, gap, penetration, von Mises, reactions (phlasma.cad.solid_contact)")
+_solid_modal = _lazy("solid_fea_eigen", "solid_modal", "natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only)")
+_solid_buckling = _lazy("solid_fea_eigen", "solid_buckling", "linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only)")
 
-VERBS = {"verify": _verify, "explain": _explain, "optimize": _optimize, "optimize_free": _free_search, "clamp": _clamp, "screw_jack": _screw_jack, "spur_gear": _spur_gear,
-    "spring": _spring, "shaft_key": _shaft_key, "pour_plan": _pour_plan, "pressure_vessel": _pressure_vessel, "shaft_bearing": _shaft_bearing, "stage": _stage, "honing_guide": _honing_guide, "flat_guide": _flat_guide, "what_if": _what_if, "cut_nest": _cut_nest, "step_mates": _infer_verb, "solid_fea": _solid_fea, "topopt": _topopt, "optimize2": _optimize2, "cam": _cam, "pour_flow": _pour_flow, "pour_fill": _pour_fill, "mold_fea": _mold_fea, "design": design, "feature_tree": feature_tree, "mech_mates": mech_mates, "sketch_table": sketch_table, "part_from_sketch": part_from_sketch, "assembly_mates": assembly_mates, "linkage": linkage, "moldcheck": moldcheck, "mold": _mold_verb, "sketch": sketch, "vehicle": vehicle, "sheetmetal": sheetmetal, "drawing": drawing, "nx_export": nx_export, "nx_check": nx_check, "nx_import": nx_import, "evidence": evidence, "judge": judge, "calibrate": calibrate, "buildable": buildable, "mech": mech, "render_mech": render_mech, **({"assemble": assemble, "render_assembly": render_assembly} if assemble else {}), "build": build, "check": check, "check_mesh": check_mesh, "remesh": remesh, "schema": schema}
+# One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
+VERBS = {
+    "assembly_mates": assembly_mates,
+    "build": build,
+    "buildable": buildable,
+    "calibrate": calibrate,
+    "cam": _cam,
+    "check": check,
+    "check_mesh": check_mesh,
+    "clamp": _clamp,
+    "cut_nest": _cut_nest,
+    "design": design,
+    "drawing": drawing,
+    "evidence": evidence,
+    "explain": _explain,
+    "feature_tree": feature_tree,
+    "flat_guide": _flat_guide,
+    "honing_guide": _honing_guide,
+    "judge": judge,
+    "linkage": linkage,
+    "mech": mech,
+    "mech_mates": mech_mates,
+    "mold": _mold_verb,
+    "mold_fea": _mold_fea,
+    "moldcheck": moldcheck,
+    "nx_check": nx_check,
+    "nx_export": nx_export,
+    "nx_import": nx_import,
+    "optimize": _optimize,
+    "optimize2": _optimize2,
+    "optimize_free": _free_search,
+    "part_from_sketch": part_from_sketch,
+    "pour_fill": _pour_fill,
+    "pour_flow": _pour_flow,
+    "pour_plan": _pour_plan,
+    "pressure_vessel": _pressure_vessel,
+    "remesh": remesh,
+    "render_mech": render_mech,
+    "schema": schema,
+    "screw_jack": _screw_jack,
+    "shaft_bearing": _shaft_bearing,
+    "shaft_key": _shaft_key,
+    "sheetmetal": sheetmetal,
+    "sketch": sketch,
+    "sketch_table": sketch_table,
+    "solid_buckling": _solid_buckling,
+    "solid_contact": _solid_contact,
+    "solid_fea": _solid_fea,
+    "solid_modal": _solid_modal,
+    "spring": _spring,
+    "spur_gear": _spur_gear,
+    "stage": _stage,
+    "step_mates": _infer_verb,
+    "topopt": _topopt,
+    "vehicle": vehicle,
+    "verify": _verify,
+    "what_if": _what_if,
+}
+if assemble:
+    VERBS.update(assemble=assemble, render_assembly=render_assembly)
