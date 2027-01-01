@@ -243,7 +243,7 @@ def socket_screw(d, z=0.0):
     R, s = 0.9 * d, 0.8 * d
     top = flat([R * np.c_[np.cos(a), np.sin(a)], hexagon(s)], (0, 0, 1), lambda p: np.c_[p, np.full(len(p), z + d)])
     well = polygon(hexagon(s), 0.5 * d, z=z + 0.5 * d)
-    return join(lathe([(0, z), (R, z), (R, z + d)], 24), top, (well[0][:24], well[1][(well[1] < 24).all(1)][:, ::-1], -well[2][:24]), lathe([(0.47 * d, z + 0.5 * d), (0, z + 0.5 * d)], 24))
+    return join(lathe([(0, z), (R, z), (R, z + d)], 24), top, (well[0][:24], well[1][(well[1] < 24).all(1)][:, ::-1], -well[2][:24]), flat([hexagon(s)], (0, 0, 1), lambda p: np.c_[p, np.full(len(p), z + 0.5 * d)]))
 
 
 # ---- bought assemblies
@@ -259,9 +259,11 @@ def rail(size, length):
     ring = D / 2 * np.c_[np.cos(a), np.sin(a)]
     y = b - 0.4
     top = flat([[(-length / 2, -y), (length / 2, -y), (length / 2, y), (-length / 2, y)], *[ring + (x, 0) for x in xs]], (0, 0, 1), lambda p: np.c_[p, np.full(len(p), h)])
-    well = lathe([(D / 2, h), (D / 2, h - deep), (0, h - deep)], 24)
+    well = lathe([(D / 2, h), (D / 2, h - deep), (1.75, h - deep), (1.75, 0.0)], 24)
+    hole = 1.75 * np.c_[np.cos(a), np.sin(a)]
+    foot = flat([[(-length / 2, -b), (length / 2, -b), (length / 2, b), (-length / 2, b)], *[hole + (x, 0) for x in xs]], (0, 0, -1), lambda p: np.c_[p, np.zeros(len(p))])
     screw = socket_screw(3.0, h - deep + 0.02)
-    return join(move(bar(sec, length, skip=(7,)), -length / 2), top, *[move(well, x) for x in xs]), join(*[move(screw, x) for x in xs])
+    return join(move(bar(sec, length, skip=(0, 7)), -length / 2), top, foot, *[move(well, x) for x in xs]), join(*[move(screw, x) for x in xs])
 
 
 @functools.lru_cache(maxsize=8)
@@ -283,21 +285,28 @@ def block(size):
 def motor(frame, body, bore):
     """-> (laminations and plug, end bells and pilot), the mounting face on z = 0, the body below it; `bore`: what comes through the pilot"""
     f, big = frame / 2, frame > 50
-    k = 0.14 * frame
+    k = (0.04 if big else 0.14) * frame
     o = [(-f + k, -f), (f - k, -f), (f, -f + k), (f, f - k), (f - k, f), (-f + k, f), (-f, f - k), (-f, -f + k)]
     bell, gap = 0.2 * body, 0.25
-    core = [(x * 0.985, y * 0.985) for x, y in o]
+    flange, kb = (5.0, 0.30 * frame) if big else (0.0, k)          # a 23 has through holes in a flange, its corners cut back behind them to leave room for the nuts (StepperOnline drawing A1214)
+    ob = [(-f + kb, -f), (f - kb, -f), (f, -f + kb), (f, f - kb), (f - kb, f), (-f + kb, f), (-f, f - kb), (-f, -f + kb)]
+    core = [(x * 0.985, y * 0.985) for x, y in ob]
     pilot, tall = (19.05, 1.6) if big else (11.0, 2.0)
     hole, pcd = (2.6, 23.57) if big else (1.5, 15.5)
-    dot = [move(lathe([(hole, 0), (hole, -3), (0, -3)], 16), x * pcd, y * pcd) for x in (-1, 1) for y in (-1, 1)]
-    a = np.linspace(0, 2 * math.pi, 17)[:-1]
-    face = flat([polygon_inset(o, 0.6), *[hole * np.c_[np.cos(a), np.sin(a)] + (x * pcd, y * pcd) for x in (-1, 1) for y in (-1, 1)]], (0, 0, 1), lambda p: np.c_[p, np.zeros(len(p))])
-    front = polygon(o, bell, c=0.6, z=-bell)
+    dot = [move(lathe([(hole, 0), (hole, -5)] if big else [(hole, 0), (hole, -3), (0, -3)], 16, 0.1, 0.1 + 2 * math.pi), x * pcd, y * pcd) for x in (-1, 1) for y in (-1, 1)]
+    a = 0.1 + np.linspace(0, 2 * math.pi, 17)[:-1]                      # off the axes: points in line make slivers between the holes
+    ring = [hole * np.c_[np.cos(a), np.sin(a)] + (x * pcd, y * pcd) for x in (-1, 1) for y in (-1, 1)]
+    face = flat([polygon_inset(o, 0.6), *ring], (0, 0, 1), lambda p: np.c_[p, np.zeros(len(p))])
+    front = polygon(o, flange or bell, c=0.6, z=-(flange or bell))
     nv = len(front[0]) - len(o)                                     # without its own top face: the one with the screw holes takes its place
     front = front[0][:nv], front[1][(front[1] < nv).all(1)], front[2][:nv]
+    if big:                                                         # the flange's back has the holes too
+        nw = nv - len(o)
+        front = front[0][:nw], front[1][(front[1] < nw).all(1)], front[2][:nw]
+        front = join(front, flat([polygon_inset(o, 0.6), *ring], (0, 0, -1), lambda p: np.c_[p, np.full(len(p), -flange)]), polygon(ob, bell - flange - 0.01, c=0.6, z=-bell))
     plug = box(-8, 8, -f - 5, -f, -body + 1.5, -body + 8, 0.5)
     return (join(polygon(core, body - 2 * bell - 2 * gap, z=-body + bell + gap), plug),
-            join(front, face, *dot, polygon(o, bell, c=0.6, z=-body), pipe(bore + 0.3, pilot, 0, tall, 0.3, 48)))
+            join(front, face, *dot, polygon(ob, bell, c=0.6, z=-body), pipe(bore + 0.3, pilot, 0, tall, 0.3, 48)))
 
 
 def polygon_inset(P, k):
@@ -308,6 +317,97 @@ def polygon_inset(P, k):
     m, e = np.roll(n, 1, 0), np.roll(d, 1)
     det = m[:, 0] * n[:, 1] - m[:, 1] * n[:, 0]
     return np.c_[(e * n[:, 1] - m[:, 1] * d) / det, (m[:, 0] * d - e * n[:, 0]) / det]
+
+
+def slot(x, y, r, half=0.0, along="x", n=8):
+    """a round hole's outline, or a slot's: `half` is how far its two ends sit from the middle"""
+    a = np.linspace(-math.pi / 2, math.pi / 2, n + 1)
+    p = np.r_[np.c_[half + r * np.cos(a), r * np.sin(a)], np.c_[-half - r * np.cos(a), -r * np.sin(a)]] if half else r * np.c_[np.cos(2 * np.arange(2 * n) * math.pi / (2 * n)), np.sin(2 * np.arange(2 * n) * math.pi / (2 * n))]
+    return (p if along == "x" else p[:, ::-1] * (1, -1)) + (x, y)
+
+
+def sheet(outline, holes, t):
+    """a flat plate of any outline with holes through it, from z = 0 to t; the walls of a curved hole are smooth"""
+    L = [np.asarray(outline, float), *[np.asarray(h, float) for h in holes]]
+    out = [flat(L, (0, 0, s), lambda p, z=z: np.c_[p, np.full(len(p), z)]) for z, s in ((0.0, -1), (t, 1))]
+    for i, P in enumerate(L):
+        q = np.roll(P, -1, 0)
+        if ((P[:, 0] * q[:, 1] - q[:, 0] * P[:, 1]).sum() > 0) != (i == 0):
+            P = P[::-1]
+        q = np.roll(P, -1, 0)
+        n = np.c_[q[:, 1] - P[:, 1], P[:, 0] - q[:, 0]] / np.linalg.norm(q - P, axis=1)[:, None]
+        last, nxt = np.roll(n, 1, 0), np.roll(n, -1, 0)
+        a, b = (np.where(((n * m).sum(1) > 0.8)[:, None], n + m, n) for m in (last, nxt))
+        k, j = len(P), np.arange(len(P))
+        V = np.concatenate([np.c_[xy, np.full(k, z)] for xy in (P, q) for z in (0.0, t)])
+        N = np.concatenate([np.c_[m / np.linalg.norm(m, axis=1)[:, None], np.zeros(k)] for m in (a, a, b, b)])
+        out.append(_face(V, np.concatenate([np.c_[j, j + 2 * k, j + 3 * k], np.c_[j, j + 3 * k, j + k]]), N))
+    return join(*out)
+
+
+def l_bracket(b, t):
+    """a motor's L bracket (stage_parts.BRACKET): its foot's underside on z = 0 and reaching back along -x, the inner face of its upright on x = 0. The bend's radius is left out."""
+    w, hi, foot = b["wide"] / 2, b["high"], b["foot"]
+    lo, up = b["axis"]
+    _, _, pcd = b["motor"]
+    mid, half = (lo + up) / 2, (up - lo) / 2
+    stand = ((0, 0, 1), (1, 0, 0), (0, 1, 0))                                    # (across, up) drawn flat, then stood up with its thickness along x
+    hole = 1.6 if pcd < 20 else 2.75
+    c = 4.0
+    face = move(sheet([(-w, 0), (w, 0), (w, hi - c), (w - c, hi), (-w + c, hi), (-w, hi - c)], [slot(0, mid, b["opening"], half, "y", 24), *[slot(i * pcd, mid + k * pcd, hole, half, "y") for i in (-1, 1) for k in (-1, 1)]], t), rot=stand)
+    if "gusset" not in b:                                                    # 2266: slots where Pololu's model has them, the two arms of its foot
+        out = [(0, -w), (0, w), (-foot, w), (-foot, 11.1), (-foot + 13, 11.1), (-foot + 13, -11.1), (-foot, -11.1), (-foot, -w)]
+        cut = [*[slot(-11.29, s * 6.35, 2.15, 1.59) for s in (-1, 1)], *[slot(-23.99, s * 15.88, 2.15, 1.59) for s in (-1, 1)], *[slot(-x, s * 14.29, 2.15, 1.59, "y") for x in (6.53, 16.05) for s in (-1, 1)], slot(-6.53, 0, 2.15)]
+        return join(face, sheet(out, cut, t))
+    v0, v1, deep, tall = b["gusset"]
+    out = [(0, -w), (0, w), (-foot + 6, w), (-foot, w - 6), (-foot, -w + 6), (-foot + 6, -w)]
+    rib = sheet([(0, t), (0, tall), (-1, tall), (-deep, t + 1), (-deep, t)], [], v1 - v0)
+    return join(face, sheet(out, [slot(-34.0, s * 20, 2.15, 20.85) for s in (-1, 1)], t), *[move(rib, 0, y + (v1 - v0), 0, ((1, 0, 0), (0, 0, -1), (0, 1, 0))) for y in (v0, -v1)])
+
+
+def pillow_block(p):
+    """a small plastic pillow block (igus KSTM) on z = 0, its bore along x: foot, housing and the ball in it"""
+    r, h, w = p["high"] - p["h"], p["h"], p["wide"]
+    a = np.linspace(-0.15, math.pi + 0.15, 33)
+    L, f = p["long"] / 2, p["foot"]
+    arc = np.c_[r * np.cos(a), h + r * np.sin(a)]
+    k = 4.5                                                                       # the foot's lugs are cut by the two slots, so the housing between them is a piece of its own
+    inner = p["holes"] / 2 - p["bore"] / 2 - 1.5
+    stand = ((0, 0, 1), (1, 0, 0), (0, 1, 0))
+    ball_r = r - 1.6
+    body = move(sheet([(-inner, 0), (inner, 0), (inner, f), *arc[arc[:, 1] > f], (-inner, f)], [slot(0, h, ball_r, n=24)], w), -w / 2, rot=stand)
+    lug = lambda s: sheet([(-w / 2, 0), (w / 2, 0), *np.c_[w / 2 * np.cos(np.linspace(0.3, math.pi - 0.3, 9)), L - inner - k + k * np.sin(np.linspace(0.3, math.pi - 0.3, 9))]], [slot(0, p["holes"] / 2 - inner, 2.25, 1.25, "y")], f)
+    lugs = [move(lug(1), 0, inner, 0), move(lug(1), 0, -inner, 0, ((-1, 0, 0), (0, -1, 0), (0, 0, 1)))]
+    b = p["bearing"] / 2
+    ring = move(lathe([(p["bore"] / 2 + 0.02, -b), (p["bore"] / 2 + 1.8, -b), (ball_r - 0.05, -2.4), (ball_r - 0.05, 2.4), (p["bore"] / 2 + 1.8, b), (p["bore"] / 2 + 0.02, b)], 48, closed=True), 0, 0, h, ((0, 0, 1), (0, 1, 0), (-1, 0, 0)))
+    return join(body, *lugs, ring)
+
+
+def collar(d, od, wide):
+    """a one-piece clamp collar about Z, centred, its slit at the top"""
+    a = 0.09
+    return lathe([(d / 2 + 0.02, -wide / 2), (od / 2 - 0.5, -wide / 2), (od / 2, -wide / 2 + 0.5), (od / 2, wide / 2 - 0.5), (od / 2 - 0.5, wide / 2), (d / 2 + 0.02, wide / 2)], 56, a, 2 * math.pi - a, closed=True)
+
+
+def coupling(c, d0, d1):
+    """a beam coupling about Z, centred, its beams drawn as grooves; d0 is the bore at the +Z end"""
+    R, L = c["od"] / 2, c["long"] / 2
+    g = []
+    for i in range(4):
+        z = -5.0 + 2.9 * i
+        g += [(R, z), (R - 2.2, z), (R - 2.2, z + 1.0), (R, z + 1.0)]
+    prof = [(d1 / 2 + 0.02, -L), (R - 0.4, -L), (R, -L + 0.4), *g, (R, L - 0.4), (R - 0.4, L), (d0 / 2 + 0.02, L), (d0 / 2 + 0.02, 0.0), (d1 / 2 + 0.02, 0.0)]
+    return lathe(prof, 56, closed=True)
+
+
+def flange_nut(k, bore):
+    """a lead screw's flanged nut about Z: its flange from z = 0 up, its body through both sides, four screw holes"""
+    a = np.linspace(0, 2 * math.pi, 49)[:-1]
+    h, t, over = k["holes"] / 2, k["t"], (k["long"] - k["t"]) / 2
+    R = k["body"] / 2
+    circle = lambda r: r * np.c_[np.cos(a), np.sin(a)]
+    disc = sheet(circle(k["flange"] / 2), [circle(R), *[slot(i * h, j * h, 1.5) for i in (-1, 1) for j in (-1, 1)]], t)
+    return join(disc, pipe(bore, R - 0.01, -over, t + over, 0.3, 48))
 
 
 @functools.lru_cache(maxsize=8)
