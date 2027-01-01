@@ -1,0 +1,122 @@
+# solid_modal accuracy report (simulation only, nothing built)
+
+`phlasma.cad.solid_modal`: Netgen tet mesh -> 10-node tetrahedra, consistent mass (order-4 integration) -> K phi = w^2 M phi by
+shift-invert Lanczos with a Sturm count, or LOBPCG + pyamg on large models. Measured 1 Jan 2027, Python 3.13, one thread, on a 4-core
+machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (31 to 35 s, 33 tests) re-runs the cases, except the rows marked
+"not in the test". All sources below were read on 1 Jan 2027. The NAFEMS books themselves were not read; targets are as quoted by the vendors.
+Material in every case: E 200 GPa, nu 0.3, 8000 kg/m3. No tolerance was tuned to a result; errors are (ours / published - 1).
+
+## 1. NAFEMS FV32, cantilevered tapered membrane (modes 1 to 6)
+
+10 m long, 5 m wide tapering to 1 m, 0.05 m thick, root fixed, w = 0. Run as a real solid: half the thickness on a symmetry plane.
+Target: https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf22.html (Abaqus Benchmarks Guide 4.4.7, row "NAFEMS"); same six values at
+https://2021.help.altair.com/2021/hwsolvers/os/topics/solvers/os/cantilevered_tapered_membrane_fv32_r.htm (OS-V: 0440). The current Altair
+page (help.altair.com, OptiStruct 2026) prints other numbers under "closed form" (44.61, 131.120, 162.813, 250.666, 392.555, 393.157); not used.
+
+| mode | published (Hz) | maxh 1000, 4 797 dofs | error | maxh 500, 8 043 dofs | error |
+|---|---|---|---|---|---|
+| 1 | 44.623 | 44.65 | +0.07 % | 44.65 | +0.05 % |
+| 2 | 130.03 | 130.24 | +0.16 % | 130.07 | +0.03 % |
+| 3 | 162.70 | 162.88 | +0.11 % | 162.82 | +0.07 % |
+| 4 | 246.05 | 246.98 | +0.38 % | 246.17 | +0.05 % |
+| 5 | 379.90 | 384.00 | +1.08 % | 380.37 | +0.12 % |
+| 6 | 391.44 | 391.99 | +0.14 % | 391.74 | +0.08 % |
+
+## 2. NAFEMS FV52, simply supported "solid" square plate (modes 1 to 10)
+
+10 x 10 x 1 m, w = 0 on the four bottom edges only. Modes 1 to 3 are the in-plane rigid-body motions: found as 3, below 1e-6 of mode 4.
+**Two reference sets are in print:**
+A = https://ansyshelp.ansys.com/public/views/secured/corp/v261/en/ans_vm/Hlp_V_VMC5.html (Ansys VMC5; same numbers, called "closed form", at
+https://help.altair.com/hwsolvers/os/topics/solvers/os/simply_supported_soid_square_plate_fv52_r.htm, and in Autodesk Fusion's validation page);
+B = https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf25.html (Abaqus Benchmarks Guide 4.4.10, row "NAFEMS").
+
+| maxh (mm) | dofs | mode 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|
+| published A | | 45.897 | 109.44 | 109.44 | 167.89 | 193.59 | 206.19 | 206.19 |
+| published B | | 44.092 | 106.66 | 106.66 | 156.23 | 193.58 | 200.13 | 200.13 |
+| 2000 | 1 272 | 45.007 | 110.71 | 110.92 | 170.02 | 193.73 | 206.30 | 206.31 |
+| error vs A | | -1.94 % | +1.16 % | +1.36 % | +1.27 % | +0.07 % | +0.05 % | +0.06 % |
+| error vs B | | +2.07 % | +3.80 % | +4.00 % | +8.83 % | +0.08 % | +3.08 % | +3.09 % |
+| 1000 | 4 695 | 44.089 | 106.73 | 106.75 | 161.27 | 193.60 | 201.57 | 202.01 |
+| error vs A | | -3.94 % | -2.48 % | -2.46 % | -3.95 % | +0.01 % | -2.24 % | -2.03 % |
+| error vs B | | -0.01 % | +0.06 % | +0.08 % | +3.22 % | +0.01 % | +0.72 % | +0.94 % |
+| 667 (not in the test) | 10 368 | 43.730 | 105.60 | 105.66 | 158.64 | 193.60 | 198.57 | 199.31 |
+| 500 (not in the test) | 18 927 | 43.491 | 104.82 | 104.85 | 156.81 | 193.59 | 196.35 | 197.11 |
+| 333 (not in the test) | 75 903 | 43.064 | 103.05 | 103.07 | 153.00 | 190.99 * | 191.97 * | 193.59 * |
+
+`*` sorted by frequency; the plate pair has dropped below the in-plane mode at 193.59 Hz. At 500 mm the errors on mode 4 are -5.2 % (A) and -1.4 % (B).
+
+**This case does not converge, and that is the physics, not the solver.** A support on a line of a 3D solid has a logarithmic singularity:
+the finer the mesh, the softer the edge, with no limit. So agreement with A on the 2000 mm mesh and with B on the 1000 mm mesh are partly
+accidents of mesh size; the vendors' own results scatter the same way (Abaqus C3D10 +0.6 to +4.7 % on B, C3D20 up to +8.2 %; Ansys Tet10 -3.0 %
+on mode 4 of A). Mode 8 (in-plane, does not feel the support) is the clean test: 193.59 Hz at every mesh. Section 4 repeats the plate with
+supports on whole faces, which does converge. A check whose fixes use `"on": "points"` says this in its `assumes` text.
+
+## 3. NAFEMS FV42, thick hollow sphere, uniform radial vibration (radial modes 1 and 2)
+
+Radii 1.8 and 6 m, run as a 3D octant with three symmetry planes, 40 modes, the radial ones picked by mode shape (> 98 % radial motion).
+Target: https://ceae-server.colorado.edu/v2016/books/bmk/ch04s04anf24.html (Abaqus Benchmarks Guide 4.4.9). That page gives only the 4.2 m
+thickness; the radii are confirmed by the closed form (spherical Bessel functions, in the test), which returns 369.94, 838.03, 1451.19, 2116.96, 2795.81
+against the published 369.91, 838.03, 1451.2, 2111.7, 2795.8. Published mode 4 is 0.25 % off the closed form, so it looks like an error in print.
+
+| maxh (mm) | mode 1 (369.91) | error | mode 2 (838.03) | error |
+|---|---|---|---|---|
+| 1400 | 377.75 | +2.12 % | 847.02 | +1.07 % |
+| 700 | 373.04 | +0.85 % | 838.31 | +0.03 % |
+| 500 (not in the test) | 371.22 | +0.35 % | 838.29 | +0.03 % |
+
+The remaining mode 1 error is the faceted bore (straight-sided tets, 1.8 m radius meshed at 0.5 m). Radial modes 3 to 5 were not run in 3D.
+
+## 4. Free and simply supported square block, published 3D Ritz solution (Narita 1996)
+
+a x a x c with a/c = 2, nu 0.3, W = w a^2 sqrt(rho c / D0). Target: Y. Narita, Materials Science Research International 2-2 (1996) 105, Table 2,
+"Present" rows (the paper's own reference for the simply supported rows is the exact 3D solution of Srinivas et al. 1970):
+https://eprints.lib.hokudai.ac.jp/dspace/bitstream/2115/92327/3/MSRI2-2_105-110.pdf. Completely free: 6 rigid-body modes found, first five elastic modes:
+
+| a / maxh | dofs | W1 (8.780) | W2 (12.52) | W3 (14.96) | W4 (16.07) | W5 (17.03) |
+|---|---|---|---|---|---|---|
+| 4 | 1 173 | 8.901, +1.38 % | 12.602, +0.66 % | 15.110, +1.01 % | 16.102, +0.20 % | 17.079, +0.29 % |
+| 6.7 | 5 574 | 8.795, +0.17 % | 12.525, +0.04 % | 14.981, +0.14 % | 16.077, +0.04 % | 17.037, +0.04 % |
+| 10 (not in the test) | 12 960 | 8.784, +0.05 % | 12.518, -0.02 % | 14.968, +0.05 % | 16.074, +0.02 % | 17.033, +0.02 % |
+
+(The fifth is a double mode here; the paper lists it once.) Simply supported on the four side faces (tangential and z held):
+W = 12.426 and 18.210 published; ours 12.576 (+1.21 %) and 18.231 (+0.11 %) at a/4, 12.440 (+0.12 %) and 18.213 (+0.02 %) at a/6.7.
+These are our modes 1 and 4; modes 2 and 3 are an in-plane shear pair the paper does not list.
+
+## 5. Clamped cantilever, with and without a tip mass (closed form, derived here)
+
+200 x 20 x 10 mm bar. Reference: Timoshenko beam with Cowper's k = 10 (1 + nu) / (12 + 11 nu), solved exactly in the test.
+
+| mode | closed form (Hz) | maxh 10, 2 073 dofs | error | maxh 5, 11 208 dofs | error |
+|---|---|---|---|---|---|
+| 1st bending, thin way | 201.53 | 203.14 | +0.80 % | 202.66 | +0.56 % |
+| 1st bending, wide way | 400.72 | 402.77 | +0.51 % | 402.27 | +0.39 % |
+| 2nd bending, thin way | 1248.46 | 1259.81 | +0.91 % | 1256.04 | +0.61 % |
+| 2nd bending, wide way | 2403.12 | 2417.04 | +0.58 % | 2412.83 | +0.40 % |
+| 3rd bending, thin way | 3433.58 | 3473.36 | +1.16 % | 3458.15 | +0.72 % |
+| 0.5 kg spread on the tip face, thin / wide | 74.07 / 147.57 | 74.53 / 148.16 | +0.63 / +0.40 % | 74.39 / 148.02 | +0.44 / +0.30 % |
+| 0.5 kg body 30 mm beyond the tip, with inertia | 61.21 / 122.16 | 61.54 / 122.58 | +0.54 / +0.35 % | 61.44 / 122.48 | +0.38 / +0.26 % |
+
+The remainder is the fully clamped root (it also stops Poisson contraction, which beam theory ignores; same +0.56 % as the static case).
+Effective mass of mode 1: 61.1 % against 61.3 % for an Euler beam; axial mode 80.8 % against 8/pi^2 = 81.1 %.
+
+## 6. Solvers
+
+| case | free dofs | Lanczos + Sturm | LOBPCG + pyamg |
+|---|---|---|---|
+| bulky block, free, 10 elastic modes | 43 380 | 49 s, 2.0 GB | 35 s, 0.8 GB |
+| FV52 plate, 7 modes | 18 927 | 4.6 s | 10 s |
+| FV52 plate, 7 modes | 75 903 | not run | 63 s, 1.3 GB |
+| slender bar, 8 modes | 68 196 | 23 s, 1.8 GB | 74 s, 1.1 GB (older, tighter tolerance) |
+
+`auto` switches at 45 000 free dofs. Both give the same frequencies to all printed digits. Largest residual: 3e-8 (Lanczos), 3e-6 (LOBPCG); limit 1e-4.
+
+## Known limits
+
+- No preload or stress stiffening, no damping, no contact; supports are perfectly stiff. Bolted joints lower real frequencies.
+- Above 45 000 dofs "no mode missed" is strong evidence (residuals plus a deflated search), not proof; the check row says which it was.
+- Point and edge supports have no mesh limit in 3D (section 2). The 5 % convergence row does not catch that slow drift; fix faces instead.
+- Frequencies converge from above; the finer mesh is judged as it stands, without extrapolation. Leave margin near a limit.
+- Straight-sided tets: curved faces are faceted at maxh (section 3). One isotropic material per part.
+- An attached body (`at`) follows the average motion of its face and adds no stiffness: real motors stiffen the face, so this errs low,
+  which is safe for `min_hz` but can shift a mode past an `avoid` band.
