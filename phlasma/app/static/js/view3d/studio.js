@@ -32,12 +32,12 @@ export function studioLight(renderer) {
         float L = 0.028 + 0.05 * smoothstep(-0.3, 1.0, n.z);
         // two long walls of light with a slow falloff along them: one behind for faces that look up, one in front for faces that look at us
         float back = atan(n.x, n.y), front = atan(n.x, -n.y), lift = asin(clamp(n.z, -1.0, 1.0));
-        L += 1.15 * mix(0.06, 1.0, smoothstep(0.42, -0.70, back + 0.25 * (lift - 0.6))) * smoothstep(-1.25, -0.85, back) * smoothstep(1.1, 0.5, back) * smoothstep(0.10, 0.34, lift) * (1.0 - 0.55 * smoothstep(0.9, 1.5, lift));
+        L += 0.92 * mix(0.06, 1.0, smoothstep(0.42, -0.70, back + 0.25 * (lift - 0.6))) * smoothstep(-1.25, -0.85, back) * smoothstep(1.1, 0.5, back) * smoothstep(0.10, 0.34, lift) * (1.0 - 0.55 * smoothstep(0.9, 1.5, lift));
         L += 2.5 * mix(0.07, 1.0, pow(smoothstep(0.50, 1.35, front - 0.6 * lift), 1.4)) * smoothstep(0.1, 0.5, front) * smoothstep(1.62, 1.40, front) * smoothstep(-0.75, -0.3, lift) * smoothstep(0.7, 0.25, lift);
         L += 0.50 * box(n, vec3(0.95, 0.35, 0.9), vec2(0.40, 0.55), 0.40, 0.0);      // weaker twin, right
         L += 5.2 * box(n, vec3(-1.0, -0.18, 0.16), vec2(0.13, 0.95), 0.07, 0.0);     // tall strip, left: the crisp line down a round bar
         L += 6.0 * box(n, vec3(1.0, 0.22, 0.12), vec2(0.07, 0.95), 0.05, 0.0);       // rim strip, right
-        L += 0.95 * panel(n, vec3(-0.60, -1.0, 0.24), vec2(0.90, 0.95), 0.40, 0.18, vec2(-0.70, 0.62)); // beside the camera, for faces that look at us
+        L += 1.25 * panel(n, vec3(-0.60, -1.0, 0.24), vec2(0.90, 0.95), 0.40, 0.18, vec2(-0.70, 0.62)); // beside the camera, for faces that look at us
         L += 0.16 * box(n, vec3(0.9, -1.0, -0.1), vec2(0.5, 0.9), 0.5, 0.0);         // the far side of the camera: keeps the dark end readable
         L *= mix(0.30, 1.0, smoothstep(-0.98, -0.6, n.z));
         gl_FragColor = vec4(vec3(L), 1.0);
@@ -52,15 +52,21 @@ export function studioLight(renderer) {
   return rt.texture;
 }
 
+/** extra lamps for cloth and leather, which are dark and have no mirror to catch the softboxes: two from behind for the outline, one from the side for the folds */
+export function rimLamps() { return [[-1.0, 0.75, 0.55, 3.0], [1.0, 0.6, 0.5, 2.6], [-0.75, -0.55, 0.75, 0.9]].map(([x, y, z, power]) => { const l = new DirectionalLight(0xffffff, power); l.userData.dir = [x, y, z]; l.visible = false; return l; }); }
 /** three high lamps. Their overlapping shadows stand in for the soft dark where one part meets another. */
 export function lamps() {
   return [[-0.55, 0.5, 1.5, 0.34], [0.5, 0.1, 1.5, 0.16], [-0.05, -0.5, 1.5, 0.18]].map(([x, y, z, power]) => {
     const l = new DirectionalLight(0xffffff, power);
     l.castShadow = true; l.userData.dir = [x, y, z];
-    l.shadow.mapSize.set(1024, 1024); l.shadow.radius = 9; l.shadow.blurSamples = 14; l.shadow.bias = -0.0012; l.shadow.normalBias = 0.05;
+    l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 15; l.shadow.bias = -0.0008;
     return l;
   });
 }
+
+/** wide, even shadow edges: many fixed samples over a disc, so there is no grain and no stair where one part shades another */
+const SOFT = ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[\s\S]*?\) \* 0\.2;/, 'shadow = 0.0; for (int i = 0; i < 24; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, 24, 0.4) * radius, shadowCoord.z)); shadow /= 24.0;');
+const soften = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
 
 const GRAIN = `
 float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -107,7 +113,7 @@ export function finishOf(part, box, geos = []) {
 /** a real surface: the run's own colour, metalness and roughness, and the marks the tool left in it */
 export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
-  if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
+  if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
   if (!fin) return mat;
   if (fin.color) mat.color.setRGB(...fin.color);
   if (fin.metalness != null) mat.metalness = fin.metalness;
@@ -123,7 +129,7 @@ export function surface(m, cloth = false, fin = null) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
-      .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+      .replace('#include <shadowmap_pars_fragment>', `${SOFT}\n#include <shadowmask_pars_fragment>`)
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
         #if PH_MODE == 1
           // wide faces: brushed along the sheet. edges: fine lines through the thickness, as a jet of water leaves them
@@ -161,15 +167,62 @@ float shut = mix(1.0, 0.16 + 0.84 * getShadowMask(), smoothstep(0.35, 0.8, vUp))
   return mat;
 }
 
-/** the small broken edge every finished part has, drawn as a hairline that only lights up where its bevel would catch a lamp */
-export function edgeLight(base = 0.12, power = 1) {
-  return new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uRot: EDGE_ROT, uBase: { value: base }, uPower: { value: power } },
-    vertexShader: 'varying vec3 N, W; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); W = w.xyz; N = (modelMatrix * vec4(normal, 0.0)).xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: `varying vec3 N, W; uniform float uRot, uBase, uPower;
-      void main(){ vec3 V = normalize(cameraPosition - W), R = reflect(-V, normalize(N)); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
-        float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
-        gl_FragColor = vec4(vec3(1.0), clamp(uBase + k * 0.75, 0.0, 0.92) * uPower); }` });
+const BUMP = `
+vec3 ph_tilt(vec3 p, vec3 n, vec2 dh, float face){ vec3 sx = dFdx(p), sy = dFdy(p), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1) * face; return normalize(abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2)); }`;
+/** leather, worked out at every pixel from its place on the hide in mm: pores and pebbles close up, soft creases and a wandering shine from further off.
+ *  Nothing repeats, and each scale fades out before it is finer than the picture can carry. */
+function hide(mat, wear = 1) {
+  mat.defines.USE_UV = ''; mat.roughness = 0.42; mat.sheen = 0; mat.specularIntensity = 1;
+  const u = { uWear: { value: wear } };
+  mat.customProgramCacheKey = () => 'phlasma-hide';
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u); soften(sh);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uWear;${GRAIN}${BUMP}
+      float hd_cell(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(ph_h(i + g), ph_h(i + g + 37.3)) * 0.85, r = g + o - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a)); }
+      float hd_fold(vec2 p){ float n = ph_n(p) * 0.65 + ph_n(p * 2.13 + 5.7) * 0.35; return 1.0 - smoothstep(0.0, 0.10, abs(n - 0.5)); }
+      float hd_h(vec2 p, vec3 on){ vec2 q = p + 7.0 * vec2(ph_n(p * 0.035) - 0.5, ph_n(p * 0.035 + 19.0) - 0.5);
+        float h = on.x > 0.0 ? 0.10 * on.x * hd_cell(q * 0.85) + 0.03 * on.x * ph_n(q * 3.1) : 0.0;             // pebbles, a bit over a millimetre
+        if (on.y > 0.0) h += on.y * (0.045 * ph_n(q * 0.24 + 3.0) - 0.05 * hd_fold(q * vec2(0.085, 0.06)) * ph_n(q * 0.02)); // pull-up and fine creases
+        return h + (1.15 * ph_n(q * 0.021 + 8.0) + 0.16 * ph_n(q * 0.07 + 2.0)) * uWear; }                        // how the skin lies: soft, hand-sized`)
+      .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(1.2, 3.2, hw), 1.0);
+        float roughnessFactor = clamp(roughness + 0.13 * (ph_n(hp * 0.021) - 0.5) + 0.10 * (ph_n(hp * 0.075 + 4.0) - 0.5) + 0.05 * (1.0 - hon.x), 0.2, 1.0);`)
+      .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))), faceDirection); }`);
+  };
+  return mat;
 }
+/** the tailor's form: unbleached linen over a padded body, sewn from panels. mid: [x, y] of its axis, waist: where it is narrowest */
+export function linen({ mid = [0, 0], waist = 1000 } = {}) {
+  const mat = new MeshPhysicalMaterial({ color: new Color(0.150, 0.146, 0.139), metalness: 0, roughness: 0.93, sheen: 0.35, sheenRoughness: 0.55, sheenColor: new Color(0.3, 0.3, 0.3) }), u = { uForm: { value: new Vector3(mid[0], mid[1], waist) } };
+  mat.customProgramCacheKey = () => 'phlasma-linen';
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u); soften(sh);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj, vObjN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj, vObjN; uniform vec3 uForm;${GRAIN}${BUMP}
+      float ln_seam(float d, float w){ d = abs(d); return 1.0 - smoothstep(0.5, 0.9 + w, d); }
+      float ln_thread(float x, float y){ float n = ph_n(vec2(y * 0.35, floor(x) * 7.7)); return sqrt(max(0.0, 1.0 - pow(2.0 * fract(x) - 1.0, 2.0))) * (0.7 + 0.6 * n); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 lq = vec2(atan(vObj.x - uForm.x, vObj.y - uForm.y) * 150.0, vObj.z); float lw = max(length(fwidth(vec2(vObj.x + vObj.y, vObj.z))), 1e-3), lz = (vObj.z - uForm.z) / 260.0, lx = abs(vObj.x - uForm.x);
+        float near = 1.0 - smoothstep(0.25, 0.75, lw), over = mod(floor(lq.x * 0.9) + floor(lq.y * 0.9), 2.0), weft = ln_thread(lq.y * 0.9, lq.x), warp = ln_thread(lq.x * 0.9, lq.y), cloth = mix(0.82, mix(weft, warp, over), near);
+        float slub = (ph_n(vec2(lq.x * 0.035, lq.y * 0.85)) - 0.5) * (1.0 - smoothstep(0.5, 1.6, lw)) + (ph_n(vec2(lq.x * 0.85, lq.y * 0.03 + 50.0)) - 0.5) * (1.0 - smoothstep(0.5, 1.6, lw)) + 0.6 * (ph_n(vec2(lq.x * 0.02, lq.y * 0.28)) - 0.5);
+        float panel = 66.0 + (lz > 0.0 ? 30.0 : 8.0) * lz * lz, flank = step(0.35, abs(vObjN.y));
+        float seam = max(max(ln_seam(lx, lw) * flank, ln_seam((lx - panel) * max(abs(vObjN.y), 0.3), lw) * flank), max(ln_seam(vObj.y - uForm.y, lw) * step(0.5, abs(vObjN.x)), ln_seam(vObj.z - uForm.z, lw)));
+        diffuseColor.rgb *= (0.55 + 0.55 * cloth) * (1.0 + 0.22 * slub) * (1.0 - 0.62 * seam * clamp(1.8 / (0.9 + lw), 0.0, 1.0));`)
+      .replace('#include <normal_fragment_maps>', `{ float h = cloth * 0.22 * near; normal = ph_tilt(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)), faceDirection); }`);
+  };
+  return mat;
+}
+/** light on the broken edges (edges.js makes the strips): bright only where a bevel there would catch a lamp */
+export function edgeLight(power = 1, thin = 1) {
+  return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, uniforms: { uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
+    vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
+      float px = length(cameraPosition - w.xyz) * uPx, r = clamp(0.35, 1.25 * px * uThin, 5.0 * px); vec3 to = normalize(cameraPosition - w.xyz); float s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to); O = s1 * s2 < 0.0 ? 1.0 : 0.0; if ((side < 0.0 && s1 < 0.0) || (side > 0.0 && s2 < 0.0)) r = 0.0; else r *= 1.0 + 0.5 * O; w.xyz += (modelMatrix * vec4(into, 0.0)).xyz * r; w.xyz += normalize(cameraPosition - w.xyz) * px * 1.2; W = w.xyz; N = n; S = side; E = abs(side); K = r / px; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `varying vec3 N, W; varying float S, K, O, E; uniform float uRot, uPower;
+      void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
+        float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
+        float e = mix(abs(S), max(0.0, E), O), body = mix(1.0, smoothstep(0.0, 0.5, e) * 0.8, O) * (1.0 - smoothstep(0.35, 1.0, e)); // on the outline itself it stands just inside, or it would break into dashes
+        gl_FragColor = vec4(vec3(1.0), clamp(0.10 + k * 0.8, 0.0, 0.95) * body * uPower); }` });
+}
+export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
 
 /** stress painted on the part: uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */

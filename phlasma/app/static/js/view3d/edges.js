@@ -6,7 +6,7 @@ export function creases(geo, degrees = 28) {
   const p = geo.getAttribute('position').array, ix = geo.index?.array, n = ix ? ix.length : p.length / 3, cos = Math.cos((degrees * Math.PI) / 180);
   const ids = new Map(), at = [], id = (i) => { const k = `${Math.round(p[i * 3] * 1000)},${Math.round(p[i * 3 + 1] * 1000)},${Math.round(p[i * 3 + 2] * 1000)}`; let v = ids.get(k); if (v === undefined) { v = at.length; ids.set(k, v); at.push([p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]); } return v; };
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const open = new Map(), lines = [], norms = [], put = (a, b, n, m) => { lines.push(...a, ...b); const s = m ? [n[0] + m[0], n[1] + m[1], n[2] + m[2]] : n, l = Math.hypot(...s) || 1, q = s.map((x) => x / l); norms.push(...q, ...q); };
+  const open = new Map(), lines = [], one = [], two = [], put = (a, b, n, m) => { lines.push(...a, ...b); one.push(...n); two.push(...(m || n)); };
   for (let t = 0; t < n; t += 3) {
     const v = [0, 1, 2].map((k) => id(ix ? ix[t + k] : t + k)); if (v[0] === v[1] || v[1] === v[2] || v[0] === v[2]) continue;
     const [A, B, C] = v.map((k) => at[k]), c = cross(sub(B, A), sub(C, A)), area = Math.hypot(...c), long = Math.max(Math.hypot(...sub(B, A)), Math.hypot(...sub(C, A)), Math.hypot(...sub(C, B)));
@@ -22,5 +22,20 @@ export function creases(geo, degrees = 28) {
     const met = left.some((o) => { if (o === e || dot(o.nrm, e.nrm) < cos) return false; const q = sub(at[o.b], at[o.a]), l = Math.hypot(...q), r = sub(m, at[o.a]), s = dot(r, q) / l; return Math.abs(dot(q, d)) > 0.9999 * l * len && s > -0.01 && s < l + 0.01 && Math.hypot(...cross(r, q)) / l < 0.01; });
     if (!met) put(a, at[e.b], e.nrm);
   }
-  const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(lines, 3)); g.setAttribute('normal', new Float32BufferAttribute(norms, 3)); return g;
+  const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(lines, 3)); g.userData = { one, two }; return g;
+}
+
+/** the small broken edge every finished part has: a strip over each sharp outer edge that turns from one face to the other. Its width is set in the
+ *  shader (a real 0.35 mm, never thinner than a pixel or so), so it catches the light like a bevel and grows as you come closer. */
+export function bevels(lines) {
+  const P = lines.getAttribute('position').array, { one, two } = lines.userData, n = P.length / 6, pos = [], nor = [], into = [], side = [], f1 = [], f2 = [], ix = [];
+  for (let i = 0; i < n; i++) {
+    const a = [P[6 * i], P[6 * i + 1], P[6 * i + 2]], b = [P[6 * i + 3], P[6 * i + 4], P[6 * i + 5]], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d); if (l < 1e-6) continue; d.forEach((x, k) => { d[k] = x / l; });
+    const n1 = one.slice(3 * i, 3 * i + 3), n2 = two.slice(3 * i, 3 * i + 3), x = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], t1 = x(n1, d), t2 = x(d, n2);
+    if (n2[0] * t1[0] + n2[1] * t1[1] + n2[2] * t1[2] > 0.02) continue; // an inside corner has no edge to break
+    const at = pos.length / 3, mid = n1.map((q, k) => q + n2[k]), m = Math.hypot(...mid) || 1;
+    for (const [q, t, s] of [[n1, t1, -1], [mid.map((y) => y / m), [0, 0, 0], 0], [n2, t2, 1]]) for (const p of [a, b]) { pos.push(...p); nor.push(...q); into.push(...t); side.push(s); f1.push(...n1); f2.push(...n2); }
+    ix.push(at, at + 1, at + 2, at + 2, at + 1, at + 3, at + 2, at + 3, at + 4, at + 4, at + 3, at + 5);
+  }
+  const g = new BufferGeometry(); for (const [k, v, z] of [['position', pos, 3], ['normal', nor, 3], ['into', into, 3], ['side', side, 1], ['f1', f1, 3], ['f2', f2, 3]]) g.setAttribute(k, new Float32BufferAttribute(v, z)); g.setIndex(ix); return g;
 }
