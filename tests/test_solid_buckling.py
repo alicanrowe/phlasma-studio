@@ -561,3 +561,107 @@ def test_cholesky_against_dense():
     low = np.linalg.eigvalsh(A)[0]
     eye = sp.identity(len(free), format="csr")
     assert lin.definite(lin.Kff - 0.99 * low * eye) and not lin.definite(lin.Kff - 1.01 * low * eye)
+
+
+# ---------------------------------------------------------------- peak stress at coarse fillets, its error band, and slivers (real parts, 1 Jan 2027)
+def static(part_or_mesh, h, fixes, loads, curvature=1.0):
+    """the static step alone, with the peak stress at load factor 1"""
+    from skfem.models.elasticity import lame_parameters, linear_elasticity
+    M = SB.BucklingModel(**(part_or_mesh if isinstance(part_or_mesh, dict) else SC.mesh_curved(part_or_mesh, h, curvature=curvature)))
+    for fx in fixes:
+        M.fix(**fx)
+    for ld in loads:
+        M.load(**ld)
+    M.lam, M.mu = lame_parameters(2e5, 0.3)
+    M.D = np.array(sorted(M.fixed))
+    free, u = M._free(M.D), np.zeros(M.basis.N)
+    u[free] = SB._SPDSolver(linear_elasticity(M.lam, M.mu).assemble(M.basis).tocsr(), free, M.basis.doflocs).solve(M.sets[False][free])
+    M.u_sets, M.w = {False: u, True: 0 * u}, M.basis.dx
+    M.sig = {k: M._stress_q(v) for k, v in M.u_sets.items()}
+    return M, M.peak_stress(0.0, 1.0)
+
+
+def stepped_bar(r=2.5):
+    """flat bar 30 wide, then 20, 4 thick, 100 long, with fillets r; 3200 N pulls 40 MPa in the narrow part"""
+    low = (bd.Align.MIN, bd.Align.CENTER, bd.Align.MIN)
+    s = bd.Box(50, 30, 4, align=low) + bd.Pos(49, 0, 0) * bd.Box(51, 20, 4, align=low)
+    e = [q for q in s.edges().filter_by(bd.Axis.Z) if abs(q.center().X - 50) < 1e-6 and abs(abs(q.center().Y) - 10) < 1e-6]
+    return bd.fillet(e, r) if r else s
+
+
+STEP_PEAK = 85.9  # von Mises at the r 2.5 fillet on meshes down to 0.07 r (84.95 averaged, 87.2 in one element); a handbook Kt of 2.076 gives 83.0
+
+
+def test_coarse_fillet_is_not_taken_for_a_corner():
+    """the fillet was skipped as a sharp corner on coarse meshes and read 23-26 % low; its elements counted with their mean stress"""
+    for h, c in ((7 / 1.5, 1.5), (12 / 1.5, 1.5), (60, 1.0)):
+        M, peak = static(stepped_bar(), h, [at("x", 0)], [push(100, 3200)], c)
+        assert len(M._corner_edges()[0]) == 0 and -0.14 < peak / STEP_PEAK - 1 < 0.05, (h, peak)
+    M, peak = static(stepped_bar(0), 7, [at("x", 0)], [push(100, 3200)])  # no fillet: two real corner lines, still left out
+    x = M.mesh.p[:, np.unique(M._corner_edges()[0])]
+    assert np.allclose(x[0], 50) and np.allclose(np.abs(x[1]), 10) and 40 < peak < 80
+
+
+def test_stl_fillet_counts_and_stl_corner_does_not(tmp_path):
+    for r in (2.5, 0):
+        path = str(tmp_path / f"r{r}.stl")
+        bd.export_stl(stepped_bar(r), path, tolerance=0.1, angular_tolerance=0.8)  # the fillet is two or three flats
+        m = SC.mesh_curved(path, 6)
+        assert len(static(m, 6, [at("x", 0)], [push(100, 3200)])[0]._corner_edges()[0]) == 0  # not told what the file holds: everything counts
+        M, peak = static({**m, "stl_corners": SB.stl_facts(path)["corners"]}, 6, [at("x", 0)], [push(100, 3200)])
+        assert (len(M._corner_edges()[0]) > 0) == (r == 0)
+        if r:
+            assert peak * (1 + SB.STRESS_BAND_FACETS) > STEP_PEAK
+
+
+def test_peaks_against_published_factors_with_the_band():
+    """hole d 8 in a 20 mm bar, Kt 2.233 on the net section (solid_contact.md [8]); shoulder 30 / 20 r 2 in bending, stress_concentration.py"""
+    from phlasma.cad.stress_concentration import kt_shoulder_bending
+    hole = bd.Box(100, 20, 4, align=(bd.Align.MIN, bd.Align.CENTER, bd.Align.MIN)) - bd.Pos(50, 0, 0) * bd.Cylinder(4, 20)
+    want = 2.233 * 4000 / (12 * 4)
+    for h in (100, 5):
+        peak = static(hole, h, [at("x", 0)], [push(100, 4000)])[1]
+        assert want < peak * (1 + SB.STRESS_BAND) < 1.5 * want
+    s = bd.Cylinder(15, 40, align=MINX) + bd.Pos(0, 0, 39) * bd.Cylinder(10, 61, align=MINX)
+    s = bd.fillet([q for q in s.edges().filter_by(bd.GeomType.CIRCLE) if abs(q.center().Z - 40) < 1e-6 and abs(q.radius - 10) < 1e-6], 2)
+    want = kt_shoulder_bending(30, 20, 2) * 32 * 1000 * 58 / (math.pi * 20 ** 3)  # the largest principal stress; von Mises there is 8 % lower
+    peak = static(s, 100, [at("z", 0)], [{"select": {"plane": "z", "at": 100}, "force": [1000, 0, 0]}])[1]
+    assert want < peak * (1 + SB.STRESS_BAND) < 1.5 * want
+
+
+def test_part_over_yield_at_a_fillet_fails_and_a_sound_one_passes(tmp_path):
+    bd.export_step(stepped_bar(), str(tmp_path / "bar.step"))
+    s = {"geometry": "bar.step", "maxh_mm": 7, "E_mpa": 2e5, "nu": 0.3, "min_load_factor": 1, "fixes": [at("x", 0)], "loads": [push(100, 3200)]}
+    for over, ok in ((1.3, False), (1.06, False), (1 / 1.7, True)):  # 1.06 passed until 1 Jan 2027
+        r = SB.buckling_check({**s, "yield_mpa": STEP_PEAK / over}, str(tmp_path))
+        q = rows_of(r)["peak_yield"]
+        assert q["pass"] == ok and r["pass"] == ok and "1.4, the error band" in q["text"] and q["value"] < 1 / over
+    inside = rows_of(SB.buckling_check({**s, "yield_mpa": STEP_PEAK * 1.2}, str(tmp_path)))["peak_yield"]
+    assert not inside["pass"] and "INSIDE the known error" in inside["text"]
+    wide = SB.buckling_check({**s, "yield_mpa": STEP_PEAK * 1.7, "stress_error_band": 1.0}, str(tmp_path))
+    assert not rows_of(wide)["peak_yield"]["pass"]
+    with pytest.raises(BadJob, match="only raise"):
+        SB.buckling_check({**s, "yield_mpa": 250, "stress_error_band": 0.1}, str(tmp_path))
+
+
+def test_sliver_in_an_stl_is_named_not_judged(tmp_path):
+    """a strip 0.1 x 0.02 mm left over a 1 mm nick, like the slivers of real exports: it wrinkles at 1.25 x load, the block itself at 25"""
+    low = (bd.Align.MIN, bd.Align.CENTER, bd.Align.MIN)
+    block = bd.Box(40, 20, 10, align=low)
+    nick = block - bd.Pos(20, 0, 9) * bd.Box(1, 1, 2, align=low) + bd.Pos(19.9, 0, 9.98) * bd.Box(1.2, 0.1, 0.02, align=low)
+    s = {"maxh_mm": 8, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 5000, "min_load_factor": 3, "fixes": [at("x", 0)], "loads": [push(40, -2e4)]}
+    got = {}
+    for name, part in (("clean", block), ("nick", nick)):
+        bd.export_stl(part, str(tmp_path / f"{name}.stl"))
+        got[name] = SB.buckling_check({**s, "geometry": f"{name}.stl"}, str(tmp_path))
+    assert got["clean"]["pass"], got["clean"]["rows"]
+    r = got["nick"]
+    assert not r["pass"] and len(r["rows"]) == 1 and r["rows"][0]["value"] is None
+    assert "cannot be judged" in r["rows"][0]["text"] and "its thinnest facet is 0.02 mm" in r["rows"][0]["text"] and "near (20" in r["rows"][0]["text"]
+
+
+def test_facet_without_area_is_refused():
+    m = block([0, 1, 2], [0, 1], [0, 1])
+    assert SB._no_area(m) == 0
+    m["points"][m["tets"][0, 0]] = m["points"][m["tets"][0, 1:]].mean(axis=0)
+    assert SB._no_area(m) >= 1
