@@ -450,16 +450,21 @@ class Mech:
             zm = (z0 + z1) / 2
             c = (ma.bounds[0] + ma.bounds[1]) / 2
             gaps = []
+            o = c.copy(); o[ax] = zm
+            D = np.zeros((steps, 3))
             for k in range(steps):
                 t = 2 * math.pi * k / steps
-                d = np.zeros(3); d[oth[0]] = math.cos(t); d[oth[1]] = math.sin(t)
-                o = c.copy(); o[ax] = zm
-                ls, _, _ = ma.ray.intersects_location([o], [d], multiple_hits=True)
-                lb, _, _ = mb.ray.intersects_location([o], [d], multiple_hits=True)
-                if not len(ls) or not len(lb):
+                D[k, oth[0]], D[k, oth[1]] = math.cos(t), math.sin(t)
+            O = np.tile(o, (steps, 1))          # every ray of the ring in one call: the same rays one at a time cost most of a parameter search
+            ls, ks, _ = ma.ray.intersects_location(O, D, multiple_hits=True)
+            lb, kb, _ = mb.ray.intersects_location(O, D, multiple_hits=True)
+            ds = np.linalg.norm(ls - o, axis=1) if len(ls) else np.zeros(0)
+            db = np.linalg.norm(lb - o, axis=1) if len(lb) else np.zeros(0)
+            for k in range(steps):
+                sk, rb_all = ds[ks == k], db[kb == k]
+                if not len(sk) or not len(rb_all):
                     continue
-                rs = max(np.linalg.norm(ls - o, axis=1))
-                rb_all = np.linalg.norm(lb - o, axis=1)
+                rs = max(sk)
                 rb = rb_all if f.get("nearest") else rb_all[rb_all >= rs - 0.5]      # nearest: the bore wall is the first surface from the axis (an interference fit has it inside the shaft's skin)
                 if len(rb):
                     gaps.append(float(rb.min() - rs))

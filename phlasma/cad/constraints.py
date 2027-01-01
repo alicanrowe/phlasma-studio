@@ -378,7 +378,7 @@ class Sketch:
             vp = v.copy()
             vp[i] += 0.37 + 0.1 * rng.random()
             for ci, c in enumerate(cons):
-                if not np.allclose(c[3](vp), base[ci], rtol=0, atol=1e-12):
+                if not all(abs(p - q) <= 1e-12 for p, q in zip(c[3](vp), base[ci])):
                     users[i].append(ci)
         self._pat_key, self._pat = key, users
         return users
@@ -459,13 +459,12 @@ class Sketch:
 
     def _redundant(self, v):
         """constraints that add no rank when taken in order (consistent but unnecessary)"""
-        out, prev = [], 0
+        out, prev, rows = [], 0, 0
+        full = self._jac(v)          # a constraint's rows do not depend on the constraints after it, so the first k constraints are the first rows of the one Jacobian
         for k in range(1, len(self.cons) + 1):
-            J = self._jac(v, k)
-            sv = np.linalg.svd(J, compute_uv=False)
+            prev_rows, rows = rows, rows + len(self.cons[k - 1][3](v))
+            sv = np.linalg.svd(full[:rows], compute_uv=False)
             rk = int((sv > RANK_TOL * sv[0]).sum()) if sv.size and sv[0] > 0 else 0
-            rows = len(self._res(v, k)[0])
-            prev_rows = len(self._res(v, k - 1)[0]) if k > 1 else 0
             if rk - prev < rows - prev_rows:
                 out.append(self.cons[k - 1][0])
             prev = rk
