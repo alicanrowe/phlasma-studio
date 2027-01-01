@@ -156,6 +156,28 @@ def _tess(shape, tol=0.02, ang=0.1):  # tol/ang per part: thin or huge skins can
     return m
 
 
+class _Boxes:
+    """the two things trimesh's ray test asks of an r-tree, answered by comparing every box: for a few hundred triangles that is quicker than building a tree"""
+
+    def __init__(self, tri):
+        self.lo, self.hi = tri.min(1), tri.max(1)
+        self.bounds = np.r_[self.lo.min(0), self.hi.max(0)]
+
+    def intersection(self, b):
+        return np.flatnonzero(((self.lo <= b[3:]) & (self.hi >= b[:3])).all(1)).tolist()
+
+
+def _ray_hits(mesh, origins, directions):
+    """(points hit, ray index of each) of every ray through a mesh"""
+    if len(mesh.faces) > 4000:
+        loc, k, _ = mesh.ray.intersects_location(origins, directions, multiple_hits=True)
+        return loc, k
+    from trimesh.ray.ray_triangle import ray_triangle_id
+    tri = mesh.triangles.view(np.ndarray)
+    _, k, loc = ray_triangle_id(tri, origins, directions, triangles_normal=mesh.face_normals, tree=_Boxes(tri), multiple_hits=True)
+    return loc, k
+
+
 class Mech:
     def __init__(self, name):
         self.name = name
@@ -456,8 +478,7 @@ class Mech:
                 t = 2 * math.pi * k / steps
                 D[k, oth[0]], D[k, oth[1]] = math.cos(t), math.sin(t)
             O = np.tile(o, (steps, 1))          # every ray of the ring in one call: the same rays one at a time cost most of a parameter search
-            ls, ks, _ = ma.ray.intersects_location(O, D, multiple_hits=True)
-            lb, kb, _ = mb.ray.intersects_location(O, D, multiple_hits=True)
+            (ls, ks), (lb, kb) = _ray_hits(ma, O, D), _ray_hits(mb, O, D)
             ds = np.linalg.norm(ls - o, axis=1) if len(ls) else np.zeros(0)
             db = np.linalg.norm(lb - o, axis=1) if len(lb) else np.zeros(0)
             for k in range(steps):
