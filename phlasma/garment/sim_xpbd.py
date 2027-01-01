@@ -343,6 +343,8 @@ class Cloth:
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
                                       self.cnt], device=self.dev)
                 wp.launch(k_apply, n, [self.x, self.dx, self.cnt, 1.0], device=self.dev)
+            if getattr(self, "patch", None) is not None:  # patches held at their exact pattern point (patch_glue.py)
+                self.patch.project()
             if getattr(self, "order", None) is not None:  # stated layer order (layer_order.py)
                 self.order.project()
             if pair_collide:

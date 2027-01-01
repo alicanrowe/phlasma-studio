@@ -171,6 +171,8 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
         lay = int(M["piece"].spec.get("layer", 0) or 0)
         if M["name"] in seamed and lay == 0:
             continue
+        if M["piece"].spec.get("glue_exact"):  # held at its exact pattern point instead (patch_glue.py)
+            continue
         own = np.nonzero(pid == i)[0]
         other = np.nonzero(pid != i)[0]
         gt = M["piece"].spec.get("glue_to")  # optional: glue only to pieces whose name starts with one of these (a chest pocket to the front, not the sleeve beside it)
@@ -182,7 +184,10 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
             uv = np.vstack([m["uv"] for m in G["meshes"]]) * 1000.0
             tree, got = cKDTree(uv[other]), 0
             for a in at:
-                idx = own[np.linalg.norm(uv[own] - a["p"], axis=1) < a["r"]]
+                away = np.linalg.norm(uv[own] - a["p"], axis=1)
+                idx = own[away < a["r"]] if away.min() < a["r"] else own[[away.argmin()]]  # a coarse mesh may have no vertex that close
+                if away.min() > a["r"] + 20.0:
+                    raise ValueError(f"{M['name']}: glue_at point {a['p']} is not on the piece")
                 j = tree.query(uv[idx] + np.asarray(a.get("pull", (0.0, 0.0)), float))[1]
                 out += list(zip(idx, other[j]))
                 got += len(idx)
@@ -444,6 +449,10 @@ def drape(job, out, log, **opts):
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
                density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, **bend_kw)
+    if any(M["piece"].spec.get("glue_exact") for M in G["meshes"]):
+        from .patch_glue import PatchGlue
+        cl.patch = PatchGlue(cl, G["meshes"], X if not o.get("from_state") else np.vstack(Xs), log=log)
+        glue = np.vstack([glue, cl.patch.pairs]).astype(int)  # the renderer lays every glued piece flat on its host
     if o.get("bend_seam") and o.get("bend_G"):
         # Stiff junction between a stand collar (a piece with stiff > 1) and the neckline: quadratic bending across the seam
         # with a REST ANGLE taken from the placed pattern (ASSUMED), turned by bend_seam_dtheta degrees. Plain seam ties are
