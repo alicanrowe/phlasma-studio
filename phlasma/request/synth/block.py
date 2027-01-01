@@ -50,6 +50,15 @@ def _variants(spec):
         h = f.coord(first.k)
         if h is not None and -first.s * (h - first.f) < f.d / 2 + p.tmin:
             raise No(f"the axis of {f.id} is {abs(h - first.f):g} mm from the mounting face, which leaves no wall under a {f.d:g} mm bore")
+        # a block stands over its own face; a bore further out wants an arm. MY CHOICE of how far: one bore diameter past the face sideways, four diameters or the face's own width up
+        c, m = f.k, 3 - f.k - first.k
+        for a in (c, m):
+            lo, hi = min((g.coord(a) or 0) + g.span(a)[0] for g in base), max((g.coord(a) or 0) + g.span(a)[1] for g in base)
+            if f.coord(a) is not None and not lo - f.d <= f.coord(a) <= hi + f.d:
+                raise No(f"{f.id} does not stand over the mounting face")
+        wide = max(g.span(a)[1] - g.span(a)[0] for g in base for a in (c, m))
+        if h is not None and abs(h - first.f) > max(4 * f.d, wide):
+            raise No(f"{f.id} is {abs(h - first.f):g} mm from the mounting face, too far for a block")
     return [("block_pillow", "a ring around each bore carried by a web on a foot, the lightest form", lambda p: _par(p, spec, False)),
             ("block_solid", "one solid block, the stiffest form and the least machining", lambda p: _par(p, spec, True))]
 

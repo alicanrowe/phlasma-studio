@@ -131,6 +131,10 @@ def overlap(s, t, eps=1e-3):
     return min(s[3], t[3]) - max(s[2], t[2]) > eps and s[1].intersection(t[1]).area > eps * eps * 10
 
 
+def _reach_of(p, k):
+    return Part._reach(None, p, k)
+
+
 # ---------------------------------------------------------------- the part
 THICK = {"wall_thickness", "wall", "plate_thickness", "thickness", "material_thickness", "sheet_thickness", "leg_thickness", "base_thickness", "flange_thickness"}
 
@@ -214,9 +218,9 @@ class Part:
         u, v = UV[ax]
         return self._add({"id": id, "kind": "cyl", "ax": ax, "pts": [[c[u], c[v], d]], "w": list(w), "skip": skip})
 
-    def cut(self, feat, prism=None, of=None, web=True):
+    def cut(self, feat, prism=None, of=None, web=True, early=False):
         """a cut as its feature json, with the prism it clears for the check; web=False: may run into other cuts (access pockets, openings)"""
-        self.cuts.append({"feat": feat, "prism": prism, "of": of, "web": web})
+        self.cuts.insert(0 if early else len(self.cuts), {"feat": feat, "prism": prism, "of": of, "web": web})
 
     def keep_clear(self, name, prism, but=()):
         """space no material may enter; `but` names the solids it does not apply to"""
@@ -435,6 +439,13 @@ class Part:
                     lo[a], hi[a] = (S(x, -FAR), FAR) if sd > 0 else (x, FAR)
                     feats.append({"id": p["id"] + "_clip", "type": "box", "mode": "cut", "min": lo, "size": hi})
         feats += [{"id": f"cut{i}", **c["feat"]} for i, c in enumerate(self.cuts) if c["feat"]]
+        if getattr(self, "verify", False):          # material is milled away from a body, which the 2D check does not follow: build it
+            from ...cad.features import build
+            for e in (0, 0.5, 1):
+                P = {k: round(v["low"] + e * (v["high"] - v["low"])) if isinstance(v, dict) else v[0] + e * (v[1] - v[0]) for k, v in self.free.items()}
+                got = build({"params": self.params, "features": feats}, P, fast=True)
+                if not got["ok"]:
+                    raise No(f"what is left after the clearances are cut away is not one sound body ({got['error']})")
         return {"id": id, "family": self.family, "why": why, "design": {"params": self.params, "features": feats}, "free": self.free, "interfaces": self.ifs,
                 "walls": [w for w in self.walls if w in self.params], "flat": flat, "assumed": self.assumed}
 
@@ -483,6 +494,9 @@ class Face:
             self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":
             self.d = SH.hole_dia(i, p)[0]
+            if i.get("fit") == "clearance":          # MY CHOICE: 2 % of the diameter, between 0.2 and 1 mm, so a tube or shaft slides in
+                self.d = self.fill["bore_mm"] = _f(self.d + min(1.0, max(0.2, 0.02 * self.d)))
+                p.assume(f"{self.id}.bore_mm", self.d, f"clearance on the {i['d_mm']:g} mm shaft or pipe; MY CHOICE 2 %, 0.2 to 1 mm")
             self.need = self.d / 2 + max(3.0, 0.15 * self.d)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
             self.tneed = i.get("min_length_mm") or 0.0
             self.head = self.d if self.role != "free" else 0.0
@@ -601,7 +615,8 @@ class Face:
     def mate(self, others, but=()):
         """the part this face touches: everything beyond the face when all other interfaces lie on the near side, else the column over its footprint"""
         p, P = self.p, self.p.values()
-        far = all(self.s * (ev(o.coord(self.k), P) - ev(self.f, P)) <= 1e-6 for o in others if o is not self)
+        reach = lambda o: max(self.s * x for x in o.span(self.k, need=False)) if o.k != self.k else 0.0
+        far = all(self.s * (ev(o.coord(self.k), P) - ev(self.f, P)) + reach(o) <= 1e-6 for o in others if o is not self)
         if far:
             pts = [[-FAR, -FAR], [FAR, FAR]]
         else:
@@ -637,15 +652,19 @@ def family(name, variants):
             todo = variants(spec)
         except No as e:
             return [], str(e)
-        out, why = [], []
+        out, why, seen = [], {}, set()
         for id, text, build in todo:
             p = Part(spec, name)
             try:
                 flat = build(p)
-                out.append(p.finish(id, text, flat))
+                c = p.finish(id, text, flat)
+                key = json.dumps(c["design"], sort_keys=True)
+                if key not in seen:          # two variants can come out the same
+                    out.append(c)
+                seen.add(key)
             except No as e:
-                why.append(f"{id}: {e}")
-        return out, "; ".join(dict.fromkeys(why))
+                why.setdefault(str(e), []).append(id)
+        return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
         return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process")}, sort_keys=True))
