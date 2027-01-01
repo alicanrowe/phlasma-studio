@@ -38,7 +38,8 @@ HIDE_LENGTH = 1800.0
 FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (https://en.wikipedia.org/wiki/EN_13402)
 LENGTH_TOL = 10.0  # ours
 FLARE = 400.0  # mm added round the hem when nobody asked for a width. Ours
-SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=2.2, settle_damp=0.98, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
+SIM = dict(h=0.012, dt=1 / 1440, iters=2, thick=0.002, sew_s=0.5, settle_s=0.5, settle_iters=3, settle_iters_end=6, settle_more_s=2.2, settle_damp=0.98 ** (1 / 3), seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)  # short steps with few sweeps: the same work as 480 a second with three times the sweeps, and far less false stretch
+SKIRT_SIM = dict(h=0.014, dt=1 / 480, iters=4, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_iters_end=8, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -197,9 +198,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     col = _pick(job, "colour", COLOUR, "black" if mat == "leather" else "navy")
     sa, width = _read(job, "allowance_mm", 10), _read(job, "width_mm", 1500)
     M = MATERIAL[mat]
-    o = {**SIM, **({"h": 0.014} if verb == "skirt" else {}), **(job.get("sim") or {}), **opts}  # a skirt has more cloth and broader folds
-    if "settle_iters" not in opts and "settle_iters" not in (job.get("sim") or {}):
-        o["settle_iters"] = int(np.ceil(SIM["settle_iters"] * max(1.0, m["length"] / 620.0)))  # the longer the drop, the more sweeps it takes for its weight to reach the shoulder
+    o = {**SIM, **(SKIRT_SIM if verb == "skirt" else {}), **(job.get("sim") or {}), **opts}  # a skirt has more cloth and broader folds
     dev = o.get("device") or ("cuda" if wp.is_cuda_available() else "cpu")
     if "h" not in opts and "h" not in (job.get("sim") or {}) and str(dev).startswith("cuda"):
         o["h"] = 0.008  # a graphics card has room for the finer cloth
@@ -251,7 +250,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     from . import pattern
     G = warm[0] if warm else pattern.build(sew, h=o["h"], log=log)
     skin = K.Skin(G["meshes"], G["pairs"], seams, M["t_mm"] / 1000.0, o["h"])
-    w = K.Live(live, log, skin, "out/live/body.glb", every=12)
+    w = K.Live(live, log, skin, "out/live/body.glb", every=max(1, round(0.025 / o["dt"])))
     kw = dict(o)
     what = json.dumps([body_spec, mat], sort_keys=True)
     kw = {"bend_G": M["G"], "bend_seam_flat": M["G"], **kw}
@@ -296,7 +295,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
                 a = fr.line("dart_f")
                 if y < a[:, 1].max():
                     xa = float(np.interp(y, a[:, 1], a[:, 0]))
-                    cut = [xa, facts["quarter"] - xa]
+                    cut = [xa, 2 * facts["dart_x"] - xa]
             spans = [(0.0, cut[0]), (cut[1], x)] if cut else [(0.0, x)]
             return [row("back", -x, x, y)] + [row("front left", -b, -a, y) for a, b in spans[::-1]] + [row("front right", a, b, y) for a, b in spans]
         chest_lines = level(facts["underarm_y"] - 8.0)
@@ -385,7 +384,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
             {"label": "Length of " + ("hide" if mat == "leather" else "cloth") + " in the layout", "value": round(used), "unit": "mm"}]
     sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k not in ("profile", "ridge")}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
           "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
-          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "frames": w.frames, "frame_dt": w.every * D.DEFAULTS["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
+          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
           "assumptions": [*(["garment leather 0.8 mm thick, 0.53 kg/m2, bending as measured on 0.6 mm goat nappa (Phebe 2012, JALCA 107:78, Table I)"] if mat == "leather" else ["the cloth's bending (a bending length of 2.2 cm) is ours, not measured"]), "seams bend like the sheet beside them, at rest flat"],
           "limits": ["simulation only, nothing built", "the body is a tailor's form that matches the girths asked for, not a scan", "one layer of cloth: no lining, interfacing or facings"]}
     with open(os.path.join(out, f"{verb}.json"), "w") as fh:

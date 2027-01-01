@@ -86,7 +86,7 @@ def seam(pieces, a, ea, b, eb, kind="plain", flip=True, a0=0.0, a1=1.0, b0=0.0, 
 def shoulder_fit(ridge, nx, sx):
     """(neck point, slope) of the shoulder seam. ridge = [(mm from the centre, mm high)] along the top of the body's shoulder: the neck point goes out
     until the seam's straight line no longer climbs the side of the neck, where the whole garment would hang from that one point, and the slope is the
-    body's own. At most 25 mm wider than drafted (ours). Without a ridge: the average slope of the size table."""
+    body's own. At most 35 mm wider than drafted (ours). Without a ridge: the average slope of the size table."""
     if ridge is None:
         return nx, float(np.radians(F.TABLE["shoulderSlope"][0][1]))
     x, z = np.asarray(ridge, float).T
@@ -96,6 +96,7 @@ def shoulder_fit(ridge, nx, sx):
     end = sx - 0.12 * (sx - nx)
     xs = np.arange(nx, nx + 25.1, 1.0)
     n = next((a for a in xs if (h(a - 5) - h(a + 5)) / 10.0 <= (h(a) - h(end)) / (end - a)), xs[-1])
+    n += 10.0  # worn, the body draws both seams in toward the neck by about a fifth of its width (drapes of 84 to 128 cm chests): room for that, ours
     return float(n), float(np.arctan((h(n) - h(end)) / (end - n)))
 
 
@@ -114,7 +115,7 @@ def vest(m):
     hps_i, tip_i = hps + u * 0.05 * L, tip - u * 0.10 * L
     under_y = -(waist_y - 0.905 * armpit)
     dart = take = min(24.0, max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 12.0)  # per edge: Wahid's `wr12`
-    nb = 0.05 * m["neck"]
+    nb = 0.12 * m["neck"]  # deeper than Brian's 5 %, a shirt's: the edge lies level below the neck's base instead of riding up it and puckering (ours; 5, 7.5 and 12 % were draped)
     fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
     hem_y = hps_i[1] - m["length"]
     for _ in range(4):  # length: from the neck point straight down the front to its hem
@@ -163,7 +164,7 @@ def vest(m):
     a, b = half / np.pi * 1.12, half / np.pi * 0.90
     wrap = {"half": half / 1000, "a": a / 1000, "b": b / 1000}
     back = Piece("back", full, g, notch, wrap={**wrap})
-    dc, top = quarter * 0.5, -waist_y + 0.35 * waist_y  # dart centre and tip: Wahid's `constructMainDart`
+    dc, top = max(quarter * 0.5, hps_i[0] + dart + 12.0), -waist_y + 0.35 * waist_y  # dart centre and tip: Wahid's `constructMainDart`, moved out on a small size so the length runs clear of it
     leg = chain(np.array([[dc - dart, hem_y], [dc - dart, -waist_y - 20]]), bez([dc - dart, -waist_y - 20], [dc - dart, -waist_y + 0.35 * (top + waist_y)], [dc - 0.15 * dart, top - 0.35 * (top + waist_y)], [dc, top]))
     leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
 
@@ -190,7 +191,7 @@ def vest(m):
          seam(P, "front right", "front", "front left", "front", kind="zip")]
     if len(hemline) > 1:
         S += [seam(P, n, "dart_f", n, "dart_s", kind="dart") for n in ("front right", "front left")]
-    return P, S, {"underarm_y": under_y, "waist_y": -waist_y, "hem_y": hem_y, "quarter": quarter, "take_in": take, "back_neck_y": -nb, "front_hem_y": hps_i[1] - m["length"], "hps": hps_i.tolist(), "tip": tip_i.tolist()}
+    return P, S, {"underarm_y": under_y, "waist_y": -waist_y, "hem_y": hem_y, "quarter": quarter, "take_in": take, "back_neck_y": -nb, "dart_x": dc, "front_hem_y": hps_i[1] - m["length"], "hps": hps_i.tolist(), "tip": tip_i.tolist()}
 
 
 def skirt(m):
