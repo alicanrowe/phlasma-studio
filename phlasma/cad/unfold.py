@@ -99,6 +99,8 @@ def unfold(shape, k=0.4, thickness=None):
     """returns {ok, reason, thickness, k, polygon (shapely), bends, holes, flat_area, volume_check, ...}"""
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
+    if not 0 < k <= 0.5:
+        return {"ok": False, "reason": f"K-factor {k}: the neutral line lies between the inside face and the middle of the sheet, so 0 < K <= 0.5"}
     faces, adj = _adjacency(shape)
     kind = [_surf(f) for f in faces]
     planes = [i for i, (kd, _) in enumerate(kind) if kd == "plane"]
