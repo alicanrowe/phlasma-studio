@@ -470,3 +470,17 @@ def test_verb_writes_results(plate_dir, tmp_path):
     z = np.load(r["outputs"]["modes_npz"])
     assert z["shapes"].shape == (3, len(z["points"]), 3) and np.linalg.norm(z["shapes"], axis=2).max() == pytest.approx(1.0)
     assert r["metrics"]["first_elastic_hz"] == pytest.approx(d["result"]["elastic_hz"][0])
+
+
+@pytest.mark.parametrize("deg, found", [(0, 1), (1, 1), (9, 1), (11, 0)])
+def test_guide_planes_sees_a_turned_symmetry_cut(deg, found):
+    t = math.radians(deg)
+    mesh = SM.SC.mesh_curved(bd.Rotation(deg, 0, 0) * bd.Box(200, 5, 40, align=MIN3), 20.0)
+    M = SM.ModalModel(mesh, 200e3, 0.3, 7850.0)
+    M.fix({"plane": "x", "at": 0.0})
+    assert SM.SC.guide_planes(M.mesh, M.basis, M.fixed) == []  # a clamped end is no guide
+    M.fix({"plane": {"point": [0, 0, 0], "normal": [0, math.cos(t), math.sin(t)]}}, dofs="y")
+    g = SM.SC.guide_planes(M.mesh, M.basis, M.fixed)
+    assert len(g) == found
+    if g:
+        assert g[0]["axis"] == 1 and g[0]["normal"] == pytest.approx([0, math.cos(t), math.sin(t)]) and ("y = 0" in g[0]["label"]) == (deg == 0)

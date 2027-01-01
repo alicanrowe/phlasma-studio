@@ -71,6 +71,49 @@ def flag(d, key, default=False, where="spec"):
     return v
 
 
+GUIDE_COS = float(np.cos(np.radians(10)))  # MY CHOICE: held direction within 10 degrees of the face normal counts as "along its normal"
+
+
+def guide_planes(mesh, basis, fixed):
+    """flat boundary faces held in one direction only, and that direction (nearly) their normal: a symmetry cut, or a real two-sided guide.
+
+    mesh, basis: of a solid_fea.Model (straight or curved); fixed: indices of the held dofs. Coplanar patches count as one plane.
+    Returns [{"label": "y = 0", "axis": held axis 0-2, "normal": [..], "point": [..], "nodes": P2 node numbers (dof = 3 * node + axis)}]."""
+    held = np.zeros(basis.N, dtype=bool)
+    held[np.fromiter(fixed, dtype=np.int64)] = True
+    held = held.reshape(-1, 3)
+    X = basis.doflocs[:, ::3].T
+    scale = float(np.ptp(X, axis=0).max())
+    fac = mesh.boundary_facets()
+    vert, edges = mesh.facets[:, fac], np.sort(mesh.edges, axis=0)
+    nv = int(edges.max()) + 1
+    key = edges[0].astype(np.int64) * nv + edges[1]
+    order = np.argsort(key)
+    mids = []
+    for a, b in ((0, 1), (1, 2), (0, 2)):
+        lo, hi = np.minimum(vert[a], vert[b]).astype(np.int64), np.maximum(vert[a], vert[b])
+        mids.append(basis.edge_dofs[0][order[np.searchsorted(key[order], lo * nv + hi)]] // 3)
+    nodes = np.vstack([basis.nodal_dofs[0][vert] // 3, *mids]).T  # facets x 6
+    P = X[nodes]
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    flat = np.abs(np.einsum("fij,fj->fi", P - P[:, :1], n)).max(axis=1) < 1e-5 * scale
+    out = []
+    for a in range(3):
+        b, c = (a + 1) % 3, (a + 2) % 3
+        h = held[nodes]
+        left = np.nonzero(flat & (np.abs(n[:, a]) > GUIDE_COS) & h[:, :, a].all(axis=1) & ~h[:, :, b].all(axis=1) & ~h[:, :, c].all(axis=1))[0]
+        while len(left):
+            n0, p0 = n[left[0]] * np.sign(n[left[0], a]), P[left[0], 0]
+            same = (np.abs(n[left] @ n0) > 1 - 1e-6) & (np.abs((P[left] - p0) @ n0).max(axis=1) < 1e-5 * scale)
+            at = float(p0 @ n0)
+            at = 0.0 if abs(at) < 1e-6 * scale else at
+            out.append({"label": f"{'xyz'[a]} = {at:.6g}" if abs(n0[a]) > 1 - 1e-9 else "with normal (" + ", ".join(f"{v:.4g}" for v in n0) + f") at ({', '.join(f'{v:.4g}' for v in p0)})",
+                        "axis": a, "normal": n0.tolist(), "point": p0.tolist(), "nodes": np.unique(nodes[left[same]])})
+            left = left[~same]
+    return out
+
+
 def count_solids(path):
     """solids in a CAD file (1 for an STL, which cannot say)"""
     if os.path.splitext(str(path))[1].lower() not in (".step", ".stp", ".brep", ".iges", ".igs"):
