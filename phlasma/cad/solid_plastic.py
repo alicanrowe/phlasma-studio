@@ -40,7 +40,7 @@ REGULAR = 1e-6              # share of the elastic tangent mixed into the Newton
 PLATEAU = 0.002             # MY CHOICE: collapse = the load rises by less than 0.2 % of the elastic slope ...
 PLATEAU_SPAN = 0.25         # ... over a stretch in which the displacement grows by at least a quarter of the elastic displacement at that load
 MAX_STRETCH = 200.0         # MY CHOICE: give up looking for a plateau at 200 x the elastic displacement
-CURVED_VOIGT = np.array([1.0, 1, 1, 0, 0, 0])
+TRACE = np.array([1.0, 1, 1, 0, 0, 0])
 MAX_CG = 60
 PCG_ITERS = 20              # an old factor is used as preconditioner up to this many steps, then the matrix is factorised again
 DIRECT_MAX_SEPARATOR = 4500 # MY CHOICE: dofs in the largest separator; above it CG with pyamg is used
@@ -56,7 +56,7 @@ MAX_MESH_CHANGE = 0.05      # brief: 5 % between the last two meshes
 CAP = 1.3                   # the path is followed to 1.3 x the collapse factor asked for, unless the plateau comes first or trace_to_collapse is set
 MAX_MESHES, MAX_ADAPT_DOFS = 4, 90000
 MIN_MORE_TETS, HOT_RATIO = 1.5, 0.85
-MAX_HELD = 0.5              # MY CHOICE: a spec that holds more than half of the surface has tested the support, not the part
+MAX_HELD = 0.5              # MY CHOICE: a spec that holds more than half of the surface, or puts more than half of a load on a support, has tested the support, not the part
 TINY_STRAIN = 1e-9
 
 
@@ -84,7 +84,7 @@ class Material:
             self.p, self.s, self.h = np.zeros(1), np.array([self.sy]), np.array([float(hardening)])
         self.C = float(kinematic)
         self.unbounded = bool(self.h[-1] > 0 or self.C > 0)  # no limit load: the load can always grow
-        m = CURVED_VOIGT
+        m = TRACE
         self.De = self.K * np.outer(m, m) + 2 * self.G * (np.diag([1, 1, 1, .5, .5, .5]) - np.outer(m, m) / 3)
 
     def flow(self, p):
@@ -126,7 +126,7 @@ class Material:
     def tangent(self, data, mix=REGULAR):
         """consistent tangent (..., 6, 6) for strains with engineering shear"""
         _, theta, bar, n = data
-        m = CURVED_VOIGT
+        m = TRACE
         dev = np.diag([1, 1, 1, .5, .5, .5]) - np.outer(m, m) / 3
         D = self.K * np.outer(m, m) + (2 * self.G * theta)[..., None, None] * dev - (2 * self.G * bar)[..., None, None] * (n[..., :, None] * n[..., None, :])
         return (1 - mix) * D + mix * self.De
@@ -403,6 +403,12 @@ class PlasticModel(SF.Model):
             Kv = material.K * V[:, None, None] * mean[:, :, None] * mean[:, None] + 0.3 * material.G * np.einsum("eqi,eqj,eq->eij", rest, rest, self.w, optimize=True)
             self.volume = Gm, Mm, splu(Mm, permc_spec="MMD_AT_PLUS_A"), material.K, self._matrix(Kv)
 
+    def area(self, fac):
+        """area of the curved faces (the parent uses the flat triangle, which would overload a round face)"""
+        from skfem import FacetBasis
+        return float(FacetBasis(self.mesh, self.elem, facets=fac, intorder=4).dx.sum())
+
+    # ------------------------------------------------------------ assembly
     def _element_stiffness(self, idx, D):
         out = np.empty((len(idx), 30, 30))
         for a in range(0, len(idx), CHUNK):
@@ -557,6 +563,12 @@ class PlasticModel(SF.Model):
         """elementwise largest plastic strain, the linear field through the integration points taken out to the corners (surface values)"""
         return np.maximum(p.max(1), (p @ self._corner.T).max(1))
 
+    def strain_max(self, state):
+        """the same, and where no integration point of an element has yielded but the stress at a corner is above yield, the strain that a return from there gives"""
+        vm = von_mises(np.einsum("cq,eqi->eci", self._corner, state.stress)).max(1)
+        skin = np.where(state.p.any(1), 0.0, np.maximum(vm - self.mat.sy, 0) / (3 * self.mat.G + self.mat.C + self.mat.h[0]))
+        return np.maximum(self.corner_max(state.p), skin)
+
     def first_yield(self):
         """load factor at which the first integration point reaches yield"""
         self.el_stress = self.strain(self.u_el) @ self.mat.De
@@ -693,6 +705,8 @@ def solve_mesh(mesh, mat, fixes, loads, cap, strain_cap=None, log=None):
             raise ValueError(f"loads[{k}] is zero")
         if np.linalg.norm(fv[~held]) < 1e-9 * np.linalg.norm(fv):
             raise ValueError(f"loads[{k}] acts only on faces that are held in its direction, so it loads nothing")
+        direct = float(np.abs(fv[held]).sum() / np.abs(fv).sum())
+        M.loads[-1]["share_on_supports"] = direct
     M.start()
     r = M.trace(cap=cap, marks=(1.0,), strain_cap=strain_cap, log=log)
     out = {"tets": int(len(M.nodes)), "dofs": int(len(M.free)), "curve": [(a * M.c, b) for a, b in r["curve"]], "end": r["end"], "why": r["why"],
@@ -706,10 +720,10 @@ def solve_mesh(mesh, mat, fixes, loads, cap, strain_cap=None, log=None):
     s1 = r["states"].get(1.0)
     if s1 is not None:
         U = np.linalg.norm(s1.u.reshape(-1, 3), axis=1)
-        sv = {"max_plastic_strain": float(M.corner_max(s1.p).max()), "max_von_mises_mpa": M.peak_mises(s1.stress), "max_displacement_mm": float(U.max()),
+        sv = {"max_plastic_strain": float(M.strain_max(s1).max()), "max_von_mises_mpa": M.peak_mises(s1.stress), "max_displacement_mm": float(U.max()),
               "yielded_volume": float(M.w[s1.p > TINY_STRAIN].sum() / M.w.sum()), "permanent_set_mm": 0.0, "residual_von_mises_mpa": 0.0, "reverse_plastic_strain": 0.0}
         sv["max_von_mises_mpa"] = min(sv["max_von_mises_mpa"], float(mat.flow(np.array([sv["max_plastic_strain"]]))[0][0]) + mat.C * sv["max_plastic_strain"]) if sv["max_plastic_strain"] else sv["max_von_mises_mpa"]
-        i = int(M.corner_max(s1.p).argmax())
+        i = int(M.strain_max(s1).argmax())
         sv["max_plastic_strain_at"] = M.mesh.p[:, M.mesh.t[:4, i]].mean(1).tolist() if sv["max_plastic_strain"] else None
         M.service = M.unloaded = s1
         if s1.p.any():
@@ -808,6 +822,8 @@ def _material(spec):
     if name:
         from .materials import MATERIALS
         table = MATERIALS[name]
+        if table.get("sut") and sy > table["sut"]:
+            raise BadJob(f"{W}: yield_mpa = {sy:g} MPa is above the ultimate strength of {name} ({table['sut']:g} MPa in materials.py): name the real material, or give E_mpa, nu and yield_mpa")
     if spec.get("yield_mpa") is None:
         text = f"yield {sy:g} MPa from materials.py ({name}; a typical value, not a guaranteed minimum)"
     elif table and table.get("sy"):
@@ -921,7 +937,7 @@ def _check(spec, base, log=None):
         raise
     res = {"label": LABEL, "E_mpa": mat.E, "nu": mat.nu, "yield_mpa": mat.sy, "material_source": src, "material_text": mtext, "min_collapse_factor": bar,
            "min_collapse_factor_is_default": "min_collapse_factor" not in given, "runs": runs, "error": fail, "warnings": []}
-    assumes = (f"{mtext}; ductile metal at room temperature; all loads grow together from zero, once; small displacements; supports are rigid; the part starts free of stress; no cracks, no fatigue")
+    assumes = (f"{mtext}; ductile metal at room temperature; all loads grow together from zero, once; small displacements; supports are rigid (a clamp that cannot give sideways can raise a collapse load by up to 15 %); the part starts free of stress; no cracks, no fatigue")
     if "min_collapse_factor" not in given:
         assumes += f"; the limit {bar:g} is this tool's default, not a standard"
     if fail:
@@ -947,6 +963,9 @@ def _check(spec, base, log=None):
                   f"between the meshes. First yield at {fine['first_yield_factor']:.3g} x." + (" UNSOLVED: this is not evidence of collapse, but the part is not shown to hold." if unsolved else ""))
     add("collapse", first_text + f" Based on {mtext}.", "Does it hold without giving way?", ok, j["collapse"], bar, ">=", "x load", assumes)
     sv = fine["service"]
+    if sv is not None and sv["max_plastic_strain"] and lim_p is None and lim_u is None:  # nobody asked, so say it
+        rows[0]["text"] += (f" At the service load itself {100 * sv['yielded_volume']:.2g} % of the volume has yielded (plastic strain up to {100 * j['strain']:.2g} %) and {j['set']:.2g} mm of bend stays; "
+                            "the spec sets no limit on either.")
     planes = SC.guide_planes(M.mesh, M.basis, M.fixed)
     labels = ", ".join(q["label"] for q in planes)
     if symmetry and not planes:
@@ -997,6 +1016,10 @@ def _check(spec, base, log=None):
     if share > MAX_HELD:
         add("support_size", f"At most {100 * MAX_HELD:g} % of the surface may be held: the fixes hold {100 * share:.3g} %, so the support is tested, not the part.", "Is the part held in a realistic way?",
             False, share, MAX_HELD, "<=", "of the surface", "surface held in x, y and z")
+    direct = max(ld["share_on_supports"] for ld in M.loads)
+    if direct > MAX_HELD:
+        add("load_reaches_part", f"At most {100 * MAX_HELD:g} % of a load may act on held faces: {100 * direct:.3g} % of one does, and goes into the support without loading the part.", "Does the load go through the part?",
+            False, direct, MAX_HELD, "<=", "of the load", "forces at nodes held in the direction of the force")
     _buckling_row(add, spec, first, mat, j, runs, bar, symmetry, res, assumes)
     add("mesh_convergence", f"Refining the mesh from {runs[-2]['tets']} to {fine['tets']} elements must change the load curve by at most {100 * tol:g} %: {100 * j['change']:.2g} %."
         + SC.loosened(100 * tol, 100 * MAX_MESH_CHANGE, "mesh-change"), "Is the mesh fine enough to trust the number?", j["change"] <= tol, 100 * j["change"], 100 * tol, "<=", "%",
@@ -1025,7 +1048,7 @@ def _buckling_row(add, spec, mesh, mat, j, runs, bar, symmetry, res, assumes):
     load by the AISC 360 column curve (solid_buckling.column_curve)"""
     from . import solid_buckling as SB
     note = ("linear buckling of the perfect shape on the first mesh (solid_buckling.py) combined with the collapse load by the AISC 360 column curve; a screen, not a buckling check: thin curved shells need "
-            "solid_buckling with a knock-down. ")
+            "solid_buckling with a knock-down of their own. ")
     plain = "Could it buckle before it is overloaded?"
     try:
         _, r = SB.run(mesh=mesh, fixes=spec["fixes"], loads=spec["loads"], E=mat.E, nu=mat.nu, modes=1, sy=mat.sy, symmetry=symmetry, reverse=False)
@@ -1033,6 +1056,11 @@ def _buckling_row(add, spec, mesh, mat, j, runs, bar, symmetry, res, assumes):
         add("buckling", f"Load factor allowing for buckling must be at least {bar:g}: NOT SOLVED ({e}).", plain, False, None, bar, ">=", "x load", note)
         return
     lam = r["factors"][0] if r["factors"] else None
+    shell = r.get("thin_curved")
+    if lam is not None and shell:  # small dents matter in a thin curved wall
+        kd = SB.cylinder_knockdown(min(shell["radius_over_thickness"], 1499.0), 1.0)
+        lam *= kd
+        note += f"The wall is thin and curved (radius / thickness about {shell['radius_over_thickness']:.3g}), so the elastic factor was multiplied by {kd:.2g} (NASA SP-8007). "
     res["buckling_factor"] = lam
     squash = j["collapse"]
     if lam is not None and SB.column_curve(squash, lam) < bar <= squash and runs[-1]["end"] == "cap":  # the run was stopped early: the true collapse load may be higher and the curve with it
