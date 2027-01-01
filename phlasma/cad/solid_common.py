@@ -29,8 +29,37 @@ SELECT_KEYS = {"plane", "at", "tol", "box", "near", "radius", "cad_face"}
 
 
 def check_select(sel, where):
-    if not callable(sel):
-        known_keys(sel, SELECT_KEYS, where + " select")
+    from phlasma.core.jobs import BadJob
+    if callable(sel):
+        return
+    known_keys(sel, SELECT_KEYS, where + " select")
+    kinds = [k for k in ("plane", "box", "near", "cad_face") if k in sel]
+    if len(kinds) != 1:
+        raise BadJob(f"{where} select: give exactly one of plane, box, near, cad_face; got {kinds or 'none'}")
+
+
+def without_private(job):
+    """a job without the bookkeeping keys core.jobs.load_job adds (_job_dir, _path, ...); _dir stays, it locates the geometry"""
+    return {k: v for k, v in job.items() if k == "_dir" or not str(k).startswith("_")}
+
+
+E_RANGE_MPA = (1e-3, 1.5e6)    # MY CHOICE: soft gel to above diamond (about 1.1e6); outside it the unit is wrong (GPa or Pa typed as MPa)
+MAX_YIELD_MPA = 1e4            # MY CHOICE: above any engineering metal; 250e6 is a yield typed in Pa
+MAX_MESH_CHANGE = 0.3          # MY CHOICE: no spec may loosen a mesh-change limit beyond this; a row that allows more says nothing
+
+
+def check_material(E, sy, where):
+    """refuse a modulus or yield stress that can only be a unit slip: in Pa, both make a failing part pass by a factor of a million"""
+    from phlasma.core.jobs import BadJob
+    if not E_RANGE_MPA[0] <= E <= E_RANGE_MPA[1]:
+        raise BadJob(f"{where}: E = {E:g} MPa is not a real material; E_mpa is in MPa (steel about 200000)")
+    if sy is not None and not 0 < sy <= MAX_YIELD_MPA:
+        raise BadJob(f"{where}: yield = {sy:g} MPa is not a real material; yield_mpa is in MPa (steel about 250)")
+
+
+def loosened(value, default, what):
+    """text for a row whose limit the spec set looser than this tool's default; empty when it did not"""
+    return f" The {what} limit was loosened by the spec: {value:g} instead of {default:g}." if value > default else ""
 
 
 def flag(d, key, default=False, where="spec"):
