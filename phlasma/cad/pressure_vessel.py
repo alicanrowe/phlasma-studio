@@ -34,6 +34,11 @@ def gland(ri, bolt_edge):
     return None
 
 
+def bolt_circle(ri, ro, d, hole):
+    """radius of the bolt circle: 1.5 bolt diameters outside the tube, or as far as the smallest O-ring needs"""
+    return max(ro + 1.5 * d, ri + 2 * LAND + GLANDS[1.78][1] + hole / 2)
+
+
 def flange_stress(F, ro, rbc, tf):
     """bending of the flange where it meets the tube: F spread round the tube's outside (2 pi ro), arm out to the bolt circle, sigma = 6 M / (b tf^2). The ring's own stiffness is left out."""
     return 6.0 * F * (rbc - ro) / (2 * math.pi * ro * tf * tf)
@@ -109,7 +114,7 @@ def pressure_vessel(job, out, log, **opts):
     d_b = float(req.get("bolt_d_mm", 6.0))
     pitch = float(req.get("bolt_pitch_mm", 1.0))
     hole = DL.clearance(int(d_b) if d_b == int(d_b) else d_b)
-    rbc = max(ro + 1.5 * d_b, ri + 2 * LAND + GLANDS[1.78][1] + hole / 2)          # room for the smallest O-ring inside the bolts
+    rbc = bolt_circle(ri, ro, d_b, hole)
     seal = gland(ri, rbc - hole / 2)
     rs = seal["outer_radius_mm"]                  # pressure can reach this far out between the cap and the flange
     tc = 1.0
@@ -147,7 +152,7 @@ def pressure_vessel(job, out, log, **opts):
                     "source": f"Lame thick-wall closed cylinder (Shigley ch. 3), p {p:g} MPa, ri {ri:g}, ro {ro:g} mm: hoop {st:.2f}, axial {sa:.2f}, radial {sr:.2f} MPa; Sy {m['sy']} MPa ({mat}, materials.py) over the chosen factor {nf:g}"},
                    {"name": "flat cap bending stress against yield over the factor", "expr": f"{allow} / {cap_stress(p, rs, rbc, tc, nu)}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"circular plate simply supported at the bolt circle {rbc:g} mm, pressure out to the seal at radius {rs:g} mm: M = c^2 p / 4 [(1 + nu) ln(a / c) + 1 - (1 - nu) c^2 / (4 a^2)], sigma = 6 M / t^2, nu {nu:g}, t {tc:g} mm; no fixity credit, no hole or corner concentration"},
-                   {"name": "flange bending at the tube against yield over the factor", "expr": f"{allow} / {flange_stress(F_end, ro, rbc, tf)}", "limit": 1.0, "op": ">=", "unit": "x",
+                   {"name": "flanges hold the end force", "expr": f"{allow} / {flange_stress(F_end, ro, rbc, tf)}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"cantilever strip from the tube's outside ({ro:g} mm) to the bolt circle ({rbc:g} mm), as wide as the tube is round: M = F (rbc - ro), sigma = 6 M / (2 pi ro tf^2), F {F_end:.0f} N, tf {tf:g} mm (Shigley ch. 3, sigma = M c / I); the ring's own stiffness is left out, prying at the bolts and the bend put into the thin wall are not checked"},
                    {"name": "bolt count fits on the bolt circle", "expr": f"{2 * math.pi * rbc} / {spec['name'].split('x')[-1].strip()}", "limit": 3 * d_b, "op": ">=", "unit": "mm",
                     "source": f"bolt circle radius {rbc:g} mm (at least ro + 1.5 d); centre spacing against 3 bolt diameters, a stated layout rule"}]}}

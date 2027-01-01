@@ -180,9 +180,9 @@ def build_jobs(req, screw):
                          "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley Table 8-17; the 129 MPa for class 8.8 is the value used in Shigley's published solutions manual, read from a search snippet of the Oakland University copy; the textbook table itself was not opened); includes the thread stress concentration",
                          "loads": [{"name": "tighten and release", "max_n": float(req["force_n"]), "min_n": 0.0, "cycles": float(req.get("tighten_cycles", 20000))}]}],
             "formulas": [
-                {"name": "inside corner at rated force", "expr": f"Sy_frame / (F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2))", "limit": n_frame, "op": ">=", "unit": "x",
+                {"name": "inside corners hold the load", "expr": f"Sy_frame / (F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2))", "limit": n_frame, "op": ">=", "unit": "x",
                  "source": f"the corner as a curved beam of depth a round its inside radius r = {ROUND:g} a: Winkler, rn = a / ln((r + a) / r), sigma = F / A + M (rn - r) / (A e r) = {K_CORNER:.3f} times the straight beam's bending stress (Shigley 10th ed. eq. 3-65, Table 3-4); bending arm to the middle of the spine, the metal outside that depth left out"},
-                {"name": "inside corner at the force the full hand torque makes", "expr": f"Sy_frame / ((Th / (0.2 * d)) / (a * t) + {K_CORNER} * 6 * (Th / (0.2 * d)) * (T + a / 2) / (t * a ** 2))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same curved beam at F = T / (0.2 d): no spot in the frame may bend for good"},
+                {"name": "inside corners hold a hard twist", "expr": f"Sy_frame / ((Th / (0.2 * d)) / (a * t) + {K_CORNER} * 6 * (Th / (0.2 * d)) * (T + a / 2) / (t * a ** 2))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same curved beam at F = T / (0.2 d): no spot in the frame may bend for good"},
                 {"name": "top arm bending at rated force", "expr": "Sy_frame * t * a ** 2 / (6 * F * (T - 1))", "limit": n_frame, "op": ">=", "unit": "x",
                  "source": "cantilever from the spine, one arm of width a and thickness t bent in the plane of the C: sigma = M c / I = 6 F (T - 1) / (t a^2) at 1 mm from the spine (the hole's own width left out: it sits at the load, where the moment is zero)"},
                 {"name": "top arm at the force the full hand torque makes", "expr": "Sy_frame * t * a ** 2 / (6 * (Th / (0.2 * d)) * (T - 1))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same cantilever at F = T / (0.2 d): the frame must not bend for good"},
@@ -194,7 +194,7 @@ def build_jobs(req, screw):
                 {"name": "arm wide enough to cut from plate", "expr": "a", "limit": "t", "op": ">=", "unit": "mm", "source": "waterjet and laser rule used by the sketch verb: no web narrower than the plate thickness"},
                 *_handle_rows(req, screw["d"]),
                 {"name": "screw reaches the full opening", "expr": "L - a - bore - lift", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: rod length less the arm it passes through and the end inside the pad"},
-                {"name": "opening left with the pad on", "expr": "G - hp - lift", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: the gap between the jaws less the pad's height and the 0.5 mm it stands off the top arm"}]},
+                {"name": "full opening with the pad on", "expr": "G - hp - lift", "limit": "O", "op": ">=", "unit": "mm", "source": "geometry: the gap between the jaws less the pad's height and the 0.5 mm it stands off the top arm"}]},
         "requirements": []}
     study = {"manifest": man["name"] + ".verify.json", "free": {"a": [a_lo, a_hi], "t": [t_lo, t_hi]}, "margin_floor": 1.0, "seed": int(req.get("seed", 0)),
              "max_evaluations": int(req.get("max_evaluations", 120)), "clash_n": 5, "popsize": 6, "polish_rounds": 3, "name": design["name"]}

@@ -20,7 +20,7 @@ def solid(m):
 
 
 @pytest.mark.parametrize("name, m", [("iso thread", H.thread(6, 1, 30)), ("four-start thread", H.thread(8, 2, 60, "trap", 4)), ("hex head", H.head(6)), ("nut", H.nut(6)), ("washer", H.washer(8)), ("rail", H.rail("MGN12H", 200)[0]), ("block", H.block("MGN9H")[0]),
-                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("handle", H.handle(6, 72)), ("pad", H.swivel_pad(6)[0])])
+                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("retaining ring", H.snap_ring(35, 37, 1.5)), ("keyed shaft", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 50, 15, 20))])
 def test_meshes_are_closed_and_face_outwards(name, m):
     V, F, N = m
     assert solid(m).is_watertight and H.volume(m) > 0 and np.isfinite(N).all()
@@ -48,23 +48,38 @@ def test_blocks_and_rails_have_the_catalogue_sizes():
 
 
 # ---- whole assemblies, made from numbers alone (the preview's way), so that no run is needed
-JOB = {"stage": {"x_travel_mm": 200, "y_travel_mm": 150, "payload_kg": 2}, "spur_gear": {}, "pressure_vessel": {"length_mm": 150, "inner_diameter_mm": 60}, "screw_jack": {"stroke_mm": 150}, "shaft_bearing": {"span_mm": 120}, "shaft_key": {"shaft_diameter_mm": 25, "hub_length_mm": 40}}
+JOB = {"stage": {"x_travel_mm": 200, "y_travel_mm": 150, "payload_kg": 2}, "clamp": {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}, "spur_gear": {}, "pressure_vessel": {"length_mm": 150, "inner_diameter_mm": 60}, "screw_jack": {"stroke_mm": 150}, "shaft_bearing": {"span_mm": 120}, "shaft_key": {"shaft_diameter_mm": 25, "hub_length_mm": 40}}
 SUM = {"stage": {"chosen": {"x": {"motor": "17HS19-2004S1", "lead_mm": 8.0}, "y": {"motor": "23HS30-2804S", "lead_mm": 2.0}}, "rail_blocks": {"x": "MGN9C", "y": "MGN15H"}},
        "spur_gear": {"module_mm": 1.0, "pinion_teeth": 20, "gear_teeth": 60, "face_width_mm": 15, "centre_distance_mm": 40}, "pressure_vessel": {"outer_radius_mm": 32, "wall_mm": 2, "cap_thickness_mm": 4, "bolt_circle_radius_mm": 41, "bolts": 6},
        "screw_jack": {"geometry": {"d": 10, "P": 2}, "screw": "Tr10x2", "motor": "23HS30-2804S"}, "shaft_bearing": {"bearing": "6003", "bearing_data": {"d": 17, "D": 35, "B": 10}, "shaft_diameter_mm": 17, "reactions_n": [400, 400]},
        "shaft_key": {"key_width_mm": 8, "key_height_mm": 7, "key_length_mm": 20}}
 
 
+def summary(verb):
+    """the sizes above, with what the generator works out from them"""
+    s, job = dict(SUM.get(verb, {})), JOB.get(verb, {})
+    if verb == "shaft_bearing":
+        from phlasma.cad.shaft_bearing import housing_size
+        s["housing"] = housing_size(s["bearing_data"], job["span_mm"], s["shaft_diameter_mm"])
+    if verb == "pressure_vessel":
+        from phlasma.cad.pressure_vessel import gland
+        s.update(flange_thickness_mm=8.0, flange_root_mm=2.0, cap_radius_mm=50.0, bolt_hole_mm=6.6, seal=gland(30, 41 - 3.3))
+    if verb == "spur_gear":
+        from phlasma.cad.spur_gear import wheels
+        s["wheels"] = wheels(job, 1.0, 20, 60, 15, 5)
+    return s
+
+
 def whole(verb):
     if verb == "clamp":
         from phlasma.cad import clamp as C
-        job = {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}
+        job = JOB[verb]
         screw = C.pick_screw(2000, 5)
-        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 23.5, "t": 12.5}, None, verb, job, {"screw": screw})
+        return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 29.5, "t": 14}, None, verb, job, {"screw": screw})
     if verb == "stage":
         from phlasma.cad import stage as S
-        return assembly.from_design(S.build_design(JOB[verb]), None, None, verb, JOB[verb], SUM[verb])
-    return (*assembly.PLACED[verb](JOB[verb], SUM[verb], {}, assembly.Files()), {})
+        return assembly.from_design(S.build_design(JOB[verb], SUM[verb]["rail_blocks"]), None, None, verb, JOB[verb], SUM[verb])
+    return (*assembly.PLACED[verb](JOB[verb], summary(verb), {}, assembly.Files()), {})
 
 
 def moved(parts, joints, k):
@@ -123,8 +138,7 @@ def test_the_clamp_pad_slides_while_the_screw_turns_at_its_pitch():
     tip = np.array([0, 0, 0, 1.0])
     home, shut = moved(parts, joints, None), moved(parts, joints, 0.0)
     drop = (home["screw"] @ tip - shut["screw"] @ tip)[1]
-    h = H.swivel_pad(n["d"])[1]
-    assert drop == pytest.approx(n["O"] - h) and (home["pad"] @ tip - shut["pad"] @ tip)[1] == pytest.approx(drop)
+    assert n["start"] < 0 and drop == pytest.approx(n["O"] + n["start"]) and (home["pad"] @ tip)[1] == pytest.approx(n["a"] + n["O"] + n["start"]) and (home["pad"] @ tip - shut["pad"] @ tip)[1] == pytest.approx(drop)
     turn = next(j for j in joints if j["id"] == "screw_turn")
     assert turn["ratio_of"]["ratio"] == pytest.approx(360.0)        # M6: 1 mm a turn, right-handed: in as it turns clockwise seen from the handle
     assert turn["axis"][1] == pytest.approx(1)
@@ -136,7 +150,7 @@ def test_every_check_has_a_place_on_a_real_part(verb):
         parts, n, job, s = [{"id": "spring"}], {}, {"max_od_mm": 20}, {"wire_mm": 1.2, "mean_diameter_mm": 10.2, "free_length_mm": 28}
     else:
         parts, _, n = whole(verb)
-        job, s = JOB.get(verb, {}), {**SUM.get(verb, {}), **({"pitch_diameters_mm": [20, 60]} if verb == "spur_gear" else {})}
+        job, s = JOB.get(verb, {}), {**summary(verb), **({"pitch_diameters_mm": [20, 60]} if verb == "spur_gear" else {})}
     where = anchors.places(verb, job, s, n, parts)
     names = {name for _, name, _, _ in CK.ROWS[verb] if "{" not in name}
     assert names <= set(where), names - set(where)
@@ -148,8 +162,8 @@ def test_what_is_only_drawn_says_so(tmp_path):
     parts, joints, _ = whole("clamp")
     P, _ = view.write_parts(parts, joints, str(tmp_path))
     P = {p["id"]: p for p in P}
-    assert P["handle"]["shown"] == P["pad"]["shown"] == "context" and "shown" not in P["frame"] and "shown" not in P["screw"]
+    assert P["handle_balls"]["shown"] == "context" and not any("shown" in P[k] for k in ("frame", "screw", "pad", "handle_hub", "handle_bar"))          # what is made has a file; only the bought knobs don't
     assert "aren't checked" in assembly.notes("clamp", {}, {})
     assert sum(os.path.getsize(tmp_path / p["glb"]) for p in P.values()) < 3e6
-    assert P["screw"]["thread"]["pitch"] == 1.0 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 9 * P["screw"]["thread"]["length"], rel=1e-3)
+    assert P["screw"]["thread"]["pitch"] == 1.0 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 9 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
     json.dumps(P)

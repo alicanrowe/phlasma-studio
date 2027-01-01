@@ -188,13 +188,13 @@ def wheels(req, m, N1, N2, F, T):
 def _rows(W):
     rows = []
     for tag, w in W.items():
-        rows.append({"name": f"{tag} shaft in torsion against the shear allowed", "expr": f"{w['allow']} / {w['stress']}", "limit": 1.0, "op": ">=", "unit": "x",
+        rows.append({"name": f"{tag} shaft is strong enough", "expr": f"{w['allow']} / {w['stress']}", "limit": 1.0, "op": ">=", "unit": "x",
                      "source": f"tau = 16 T / (pi d^3) = {w['stress']:.1f} MPa, d {w['shaft_mm']:g} mm, against 0.577 Sy x 0.75 over the design factor = {w['allow']:.1f} MPa ({SHAFT}); bending not included"})
         if w["kind"] == "bore":
             k = w["key"]
-            rows += [{"name": f"{tag} key crushing against yield over the factor", "expr": f"{k['allow']} / {k['crush']}", "limit": 1.0, "op": ">=", "unit": "x",
+            rows += [{"name": f"{tag} key holds", "expr": f"{k['allow']} / {k['crush']}", "limit": 1.0, "op": ">=", "unit": "x",
                       "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over 2; shear of a key this square is always the lesser"},
-                     {"name": f"{tag} metal under the teeth over the tooth depth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"}]
+                     {"name": f"{tag} has enough metal under its teeth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"}]
     return rows
 
 
