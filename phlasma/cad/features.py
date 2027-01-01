@@ -105,6 +105,7 @@ _KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "constraint
          "hole_at": {"at", "axis", "dir", "d", "thread", "depth", "through", "cbore", "csk"}, "pattern_linear": {"of", "count", "step", "uneven"},
          "pattern_rect": {"of", "du", "dv", "nu", "nv", "uneven"}, "pattern_circular": {"of", "axis", "at", "count", "uneven"},
          "chamfer": {"r", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
+_END = object()          # closes the list of features: whatever still waits is applied there
 _BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "regular_prism", "gear", "hole_at", "pattern_rect", "pattern_circular"}
 _COMMON = {"id", "type", "skip_if", "why", "note", "quote"}
 
@@ -117,6 +118,11 @@ def _known(f):
         raise FeatureError(f"feature {f['id']}: unknown key {odd}: {t} does not know {'it' if len(odd) == 1 else 'them'}; it knows {sorted(_KEYS[t])}")
     if f.get("mode", "add") not in ("add", "cut"):
         raise FeatureError(f"feature {f['id']}: mode must be 'add' or 'cut', got {f['mode']!r}")
+
+
+def thread_drill(name):
+    """tapping drill diameter in mm for a thread callout"""
+    return tap_drill(name)["drill_mm"]
 
 
 class _Args:
@@ -773,8 +779,10 @@ def build(job, params=None, fast=False):
             tools = [tl for _, groups, *_ in todo for g in groups for tl in g]
             strict = [V for f, _, V, *_ in todo if cut or not f.get("allow_overlap")]
             total = sum(V * len(groups) for _, groups, V, *_ in todo)
+            at_fault = todo[-1][0]
             new = boolean(tools, cut)
             vol = new.volume
+            at_fault = None
             d = volume - vol if cut else vol - volume
             full = abs(d - total) <= 1e-7 * total + 1e-6
             need = any(f["id"] in patterned or f["type"].startswith("pattern") for f, *_ in todo)          # these have to be known one by one
@@ -832,12 +840,12 @@ def build(job, params=None, fast=False):
                         break
         at_fault = None
 
-    for f in [*job.get("features", []), {"id": "end", "type": "end"}]:
+    for f in [*job.get("features", []), {"id": "the end", "type": _END}]:
         fid = f.get("id") or f"f{len(hist)}"
         f = {**f, "id": fid}
         t = f.get("type")
         try:
-            if fid in made or fid in sketches or fid in skipped:
+            if t != _END and (fid in made or fid in sketches or fid in skipped):
                 raise FeatureError(f"feature {fid}: two features have this id")
             _known(f)
             if f.get("skip_if") is not None and _num(f["skip_if"], P, f"feature {fid} skip_if") <= 0:
@@ -858,7 +866,7 @@ def build(job, params=None, fast=False):
                 continue
             if t not in _BATCH:
                 flush()
-            if t == "end":
+            if t == _END:
                 break
             if t in ("extrude", "hole"):
                 sid = _need(f, "sketch", fid)
@@ -979,7 +987,7 @@ def build(job, params=None, fast=False):
                     row["expected_mm3"] = round(want, 3)
                 row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True
                 continue
-            if t.startswith("pattern_"):
+            if str(t).startswith("pattern_"):
                 a = _Args(f, P)
                 of = _need(f, "of", fid)
                 if of not in made:

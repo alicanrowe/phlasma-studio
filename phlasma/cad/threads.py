@@ -19,6 +19,10 @@ UNF = {"#0": (80, 3 / 64), "#1": (72, .0595), "#2": (64, .070), "#3": (56, .082)
 NPT = {"1/16": (27, .246, .3125), "1/8": (27, .332, .405), "1/4": (18, 7 / 16, .540), "3/8": (18, 37 / 64, .675), "1/2": (14, 23 / 32, .840), "3/4": (14, 59 / 64, 1.050), "1": (11.5, 1 + 5 / 32, 1.315),
        "1 1/4": (11.5, 1.5, 1.660), "1 1/2": (11.5, 1 + 47 / 64, 1.900), "2": (11.5, 2 + 7 / 32, 2.375)}          # threads per inch, drill, pipe outside diameter
 
+# G (ISO 228, parallel; drill for 80 % thread) and R, Rc, Rp (ISO 7; 95 %): https://en.wikipedia.org/wiki/British_Standard_Pipe (read 2027-01). threads per inch, major mm, G drill, R drill
+BSP = {"1/8": (28, 9.728, 8.8, 8.6), "1/4": (19, 13.157, 11.8, 11.5), "3/8": (19, 16.662, 15.3, 15.0), "1/2": (14, 20.955, 19.1, 18.7), "3/4": (14, 26.441, 24.6, 24.2), "1": (11, 33.249, 30.9, 30.4),
+       "1 1/4": (11, 41.910, 39.5, 39.1), "1 1/2": (11, 47.803, 45.4, 45.0), "2": (11, 59.614, 57.2, 56.8)}
+
 
 def _inch(size):
     return 0.060 + 0.013 * int(size[1:]) if size[0] == "#" else float(Fraction(size))      # numbered screws: 0.060 in + 0.013 in per number
@@ -44,6 +48,13 @@ def tap_drill(name):
             raise ValueError(f"thread {name!r}: no such NPT size in the table ({', '.join(NPT)})")
         tpi, dr, od = NPT[size]
         return _out(f"{size}-{tpi:g} NPT", dr * 25.4, od * 25.4, 25.4 / tpi)
+    m = re.fullmatch(r"(G|Rp|Rc|R) ?(\d+(?:[ -]\d+/\d+)?|\d+/\d+)", s, re.I)
+    if m:
+        size = m[2].replace("-", " ")
+        if size not in BSP:
+            raise ValueError(f"thread {name!r}: no such pipe size in the table ({', '.join(BSP)})")
+        tpi, major, g, r = BSP[size]
+        return _out(f"{m[1][0].upper()}{m[1][1:].lower()} {size}", g if m[1].upper() == "G" else r, major, 25.4 / tpi)
     m = re.fullmatch(r"(?:#|no\.? ?)?(\d+/\d+|\d+) ?(?:- ?(\d+))? ?(UNC|UNF)?(?: ?-? ?\d[AB])?", s, re.I)
     if m:
         hit = []
@@ -57,4 +68,4 @@ def tap_drill(name):
             size, kind, tpi, dr = hit[0]
             return _out(f"{size}-{tpi} {kind}", dr * 25.4, _inch(size) * 25.4, 25.4 / tpi)
         raise ValueError(f"thread {name!r}: give an inch thread as size-threads per inch, such as #8-32 or 1/4-20 UNC")
-    raise ValueError(f"thread {name!r} is not understood (M5, M10x1.25, #8-32, 1/4-20 UNC, 1/8 NPT)")
+    raise ValueError(f"thread {name!r} is not understood (M5, M10x1.25, #8-32, 1/4-20 UNC, 1/8 NPT, G 1/4)")
