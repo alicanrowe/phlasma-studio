@@ -505,7 +505,8 @@ class SeamBending:
     starting (placed) positions X0 with the other side's edge brought onto (a, b), plus `dtheta_deg`. The rest angle is
     ASSUMED from the placed pattern."""
 
-    def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0):
+    def __init__(self, cloth, H6, uv, X0, G, dtheta_deg=0.0, flat=None):
+        """flat: which hinges rest flat (180 degrees) instead of at their starting angle, one bool per hinge"""
         import warp as wp
         self.cl = cloth
         n = len(H6)
@@ -530,6 +531,8 @@ class SeamBending:
             ph = float(np.arctan2(np.cross(r2, r3) @ e1, r2 @ r3))
             self.rest_deg.append(abs(np.degrees(ph)))
             phi0[q] = ph + np.radians(dtheta_deg[q])
+        if flat is not None:
+            phi0 = np.where(flat, np.pi, phi0)
         Hs = H6[:, :4]
         col = _colour_stencils(Hs, len(uv))
         o = np.argsort(col, kind="stable")
