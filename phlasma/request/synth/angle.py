@@ -150,7 +150,7 @@ def _make(p, spec, ribs):
         v, op = arm
         end = S(pa, K(-sa, v))
         if op == "eq":
-            p.keep_clear(f"its stated length of {v:g} mm: what sits on the leg needs more", p._spill(a, 1 if qb > 0 else 0, end, far_b))
+            p.never(f"its stated length of {v:g} mm: what sits on the leg needs more", p._spill(a, 1 if qb > 0 else 0, end, far_b))
             far_b = end
         else:
             far_b = (MIN if (op == "max") == (qb > 0) else MAX)(far_b, end)
@@ -174,8 +174,8 @@ def _make(p, spec, ribs):
     free = [S(K(qa, S(f.coord(b), N(pb))), N(_headroom(f, b)), N(tB) if qa == -sb else 0) for f in A if f.kind != "pad"]
     free += [S(K(qb, S(f.coord(a), N(pa))), N(_headroom(f, a)), N(tA) if qb == -sa else 0) for f in B if f.kind != "pad"]
     rr = r if pinned or not free or r not in p.free else p.let("r_in", MAX(0, MIN(r, *free)))
-    if pinned and free:
-        p.keep_clear("the stated fillet under a screw head", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(r, N(MIN(*free)), -1e-3)})
+    if not sheet and r not in p.free and free:
+        p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
     if sheet:
         c0, c1 = [0] * 3, [0] * 3
         c0[a], c1[a], c0[b], c1[b], c0[w], c1[w] = la[a], ha[a], lb[b], hb[b], wlo, whi
@@ -185,7 +185,7 @@ def _make(p, spec, ribs):
         for f in B:
             hole_to_bend(p, f, a, pa if inside else backA, tA, r)
     else:
-        p.fillet("leg_fixed", "leg_load", rr, optional=not pinned)
+        p.fillet("leg_fixed", "leg_load", rr, optional=r in p.free)
     if ribs:
         ga, gb = p.var("g_fixed", 0.35, 0.95), p.var("g_load", 0.35, 0.95)
         midA, midB = S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))

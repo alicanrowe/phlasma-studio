@@ -262,12 +262,12 @@ def _webs(p, spec, n, count):
             p.hull(f"web_{j + 1}a", m, c, (lo, S(lo, tw)))
             p.hull(f"web_{j + 1}b", m, c, (S(up, N(tw)), up))
             hi = max(hi, 0.4 * (p.now(up) - p.now(lo)))
-            p.keep_clear("its twin: two webs fill the whole width", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": S(K(2, tw), lo, N(up))})
+            p.never("its twin: two webs fill the whole width", S(K(2, tw), lo, N(up)))
         else:
             mid = _clear(p, (a, b), m, lo, up)
             p.hull(f"web_{j + 1}", m, c, (S(mid, K(-0.5, tw)), S(mid, K(0.5, tw))))
             hi = max(hi, p.now(up) - p.now(lo))
-            p.keep_clear("the edge of its pad", {"kind": "box", "ax": 2, "pts": [[-1e3, -1e3], [1e3, 1e3]], "w": [-1e3, 1e3], "skip": MAX(S(mid, K(0.5, tw), N(up)), S(lo, K(0.5, tw), N(mid)))})
+            p.never("the edge of its pad", MAX(S(mid, K(0.5, tw), N(up)), S(lo, K(0.5, tw), N(mid))))
     if tw in p.free:
         p.free[tw][1] = round(min(hi, 40.0), 3)
     _blend(p, spec, pads)
@@ -326,6 +326,7 @@ def _blend(p, spec, pads):
         for q in hit:
             if s in A and overlap(A[s], A[q]):
                 p.fillet(q, s, r, optional=True)
+    p.round = struts, r
     if fix:
         p.assume("fillet", p.params[r], "the stated fillet is put where the struts meet the pads; where the geometry leaves no room for it that corner stays sharp")
     p.stretch = {}
@@ -495,7 +496,7 @@ def _block(p, spec, n):
     def met():
         """[(space, does the block run into it at the low, high and middle sizes)]"""
         ends = [p.values({k: (v if isinstance(v, list) else [v["low"], v["high"]])[e] for k, v in p.free.items()}) for e in (0, 1)] + [p.values()]
-        return [(o, [s is not None and overlap(solid2d(body, P), s) for P in ends for s in [solid2d(o["prism"], P)]]) for o in p.space if "skip" not in o["prism"]]
+        return [(o, [s is not None and overlap(solid2d(body, P), s) for P in ends for s in [solid2d(o["prism"], P)]]) for o in p.space]
     for low in (0.35, 0.5, 0.65, 0.8, 1.0) if wide in p.free else (1.0,):          # every clearance is a cut, and a cut must always remove something
         if wide in p.free:
             p.free[wide], p.params[wide] = [low, 1.0], (low + 1.0) / 2
