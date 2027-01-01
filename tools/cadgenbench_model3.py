@@ -447,5 +447,285 @@ def half_(r, q):
     return math.sqrt(max(0, r * r - q * q))
 
 
-JOBS = {147: g147, 142: g142, 116: g116}
+# ------------------------------------------------------------------------------------------------ 120: thin-walled cover
+def _lobed(V, R, lobes, o=0.0, f=6.0):
+    """closed outline, counter-clockwise: polygon V with corners rounded to R[i], and round lobes of metal (edge, centre, radius) that push into the opening, blended with f. Moved out by o -> sketch loop"""
+    out = []
+    for i, p in enumerate(V):
+        a, b = V[i - 1], V[(i + 1) % len(V)]
+        u = [((q[0] - r[0]) / math.dist(q, r), (q[1] - r[1]) / math.dist(q, r)) for q, r in ((p, a), (b, p))]
+        n = [(-e[1], e[0]) for e in u]          # into the opening
+        k = (1 + n[0][0] * n[1][0] + n[0][1] * n[1][1])
+        c = tuple(p[j] + R[i] * (n[0][j] + n[1][j]) / k for j in (0, 1))
+        at = lambda c_, m, r: (c_[0] - m[0] * r, c_[1] - m[1] * r)
+        out += [(*at(c, n[0], R[i] + o), c, 1), at(c, n[1], R[i] + o)]
+        e, m = u[1], n[1]
+        for _, q, r in sorted((t for t in lobes if t[0] == i), key=lambda t: t[1][0] * e[0] + t[1][1] * e[1]):
+            d = (p[0] - q[0]) * m[0] + (p[1] - q[1]) * m[1]          # the hole's centre lies this far back in the metal
+            w = math.sqrt((r + f) ** 2 - (d + f) ** 2)
+            F = [(q[0] + m[0] * (d + f) + t * w * e[0], q[1] + m[1] * (d + f) + t * w * e[1]) for t in (-1, 1)]
+            T = [tuple(q[j] + (c_[j] - q[j]) * (r - o) / (r + f) for j in (0, 1)) for c_ in F]
+            out += [(*at(F[0], m, f + o), F[0], 1), (*T[0], q, -1), (*T[1], F[1], 1), at(F[1], m, f + o)]
+    return out
+
+
+def _halves(out, inn):
+    """the band between two outlines made alike, as two loops"""
+    N, got = len(out), []
+    for i, j in ((0, N // 2), (N // 2, N)):
+        o, n = [out[k % N] for k in range(i, j + 1)], [inn[k % N] for k in range(i, j + 1)]
+        back = [(*n[k][:2], *((n[k - 1][2], -n[k - 1][3]) if k and len(n[k - 1]) > 2 else ())) for k in range(len(n) - 1, -1, -1)]
+        got.append(o[:-1] + [o[-1][:2]] + back)
+    return got
+
+
+BOSS120 = [(-86, 79.5), (-1, 79.5), (79, 79.5), (-86, 9.5), (-6, 9.5), (-86, -84.5), (4, -84.5), (79, -84.5)]
+FRONT120 = [(-111.5, 6.5), (-53, 6.5), (53, 6.5), (111.5, 6.5), (-143.5, 72), (143.5, 72), (-80, 168.5), (0, 168.5), (80, 168.5)]
+RIM120 = [(x, y) for x in (-88, 0, 88) for y in (-117, 117)] + [(x, y) for x in (-156.5, 156.5) for y in (-88, 0, 88)]
+SIDE120 = [(56.5, 49, 64), (-46, -77.5, -38.5), (-70, -77.5, -38.5)]
+
+
+def _slots120():
+    """(x, lower centre, upper centre) of the plain 9 wide slots in the back wall, heights above the open side"""
+    return [(s * x, a, b) for s in (-1, 1) for x in (7.5, 22.5, 37.5, 52.5, 67.5) for a, b in ((16, 46), (119, 151))] + [(s * x, a, b) for s in (-1, 1) for x, a, b in ((67.5, 70.12, 94.88), (82.5, 16, 151), (112.5, 16, 134.06))]
+
+
+def g120():
+    """x and y as in the plan (seen from the open side), z = 0 at the open side's flange and -175 at the outer top; h = -z is the height used on the sheet"""
+    F, t8 = [], math.tan(22.5 * DEG)
+
+    def ex(i, loops, depth, plane="XY", offset=None, **k):
+        f, nn = sketch(i + "_s", loops, plane=plane, offset=offset)
+        F.extend([f, {"id": i, "type": "extrude", "sketch": i + "_s", "outer": nn[next(iter(loops))], "depth": depth, **k}])
+        return nn
+    tap = lambda i, p, a, d, dp: F.append({"id": i, "type": "hole_at", "at": list(p), "axis": a, "d": d, "depth": dp})
+    T, q = 15 * t8, math.sqrt(.5)
+    R = [(163.5, 0), (163.5, -7.5), (150 + T * q, -21 + T * q, (165, -21 - T), 1), (150, -21 - T), (150, -130 + T, (135, -130 + T), -1), (150 - T * q, -130 - T * q), (105 + T * q, -175 + T * q, (105 - T, -160), -1), (105 - T, -175)]
+    L = []
+    for j in range(len(R) - 1, -1, -1):
+        arc = R[j - 1][2:] if j else ()
+        L.append((-R[j][0], R[j][1], *(((-arc[0][0], arc[0][1]), arc[1]) if arc else ())))
+    ring = R + L
+    n = ex("body", {"p": ring}, 250, "XZ", -125)["p"]          # from y = 125 towards -125
+    walls = [k for j, k in enumerate(n) if j not in (0, 14, 15)]          # not the open side and not the flange's two upright ends
+    e = 4 * math.sqrt(2)
+    ex("cavity", {"p": [(-146, -10), (-146, -(280 - e - 146)), (-(280 - e - 171), -171), (280 - e - 171, -171), (146, -(280 - e - 146)), (146, -10)]}, 234, "XZ", -121, mode="cut")
+    F.append({"id": "inside", "type": "fillet_rest", "r": 10, "only": "concave"})
+    F.append({"id": "bevel", "type": "chamfer", "r": 8, "edges": [{"of": "body", "cap": "start", "lines": [k for k in walls if k in F[0]["lines"]], "arcs": [k for k in walls if k in F[0]["arcs"]]}]})
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            tri = [(sx * 151.5, sy * 125), (sx * 163.5, sy * 113), (sx * 170, sy * 113), (sx * 170, sy * 130), (sx * 151.5, sy * 130)]
+            ex(f"ear{sx + 1}{sy + 1}", {"p": tri if sx * sy < 0 else tri[::-1]}, 40, offset=-35, mode="cut")
+            gap = [(sx * 156.5, sy * 13), (sx * 156.5, sy * 75.5), (sx * 163.5, sy * 82.5), (sx * 170, sy * 82.5), (sx * 170, sy * 6), (sx * 163.5, sy * 6)]
+            ex(f"gap{sx + 1}{sy + 1}", {"p": gap if sx * sy < 0 else gap[::-1]}, 40, offset=-35, mode="cut")
+    for k, (x, y) in enumerate(BOSS120):
+        ex(f"boss{k}", {"p": _lobed([(x - 7.5, y - 7.5), (x + 7.5, y - 7.5), (x + 7.5, y + 7.5), (x - 7.5, y + 7.5)], [4.5] * 4, [])}, 11, offset=-172)
+        F.append({"id": f"bossfoot{k}", "type": "fillet", "r": 4, "edges": [{"of": f"boss{k}", "meets": "cavity"}]})
+    ex("pad", {"p": _lobed([(33.3, -25), (88.3, -25), (88.3, 37), (33.3, 37)], [4] * 4, [])}, 5, offset=-172)
+    ex("padL", {"p": [(-86, -67), (-56, -67), (-56, -79), (-21, -79), (-21, -47), (-56, -47), (-56, -27), (-86, -27)]}, 3, offset=-172)
+    m = 280 - 2 * math.sqrt(2)
+    for sx in (-1, 1):
+        for k, (y0, y1) in enumerate(((49, 64), (-77.5, -38.5))):
+            i = f"side{sx + 1}{k}"
+            P = [(130, -90), (148, -90), (148, -(m - 148)), (130, -(m - 130))]
+            P = [(sx * x, z) for x, z in P]
+            nn = ex(i, {"p": P if sx < 0 else P[::-1]}, y1 - y0, "XZ", -y1)["p"]
+            F.append({"id": i + "r", "type": "fillet", "r": 7.45, "edges": [{"of": i, "cap": c, "lines": [_line_between(P if sx < 0 else P[::-1], nn, 130)]} for c in ("start", "end")]})
+            F.append({"id": i + "f", "type": "fillet", "r": 7, "edges": [{"of": i, "meets": "cavity"}]})
+    bottom = ([(-146, -113), (146, -113), (146, 113), (-146, 113)], [8] * 4, [(0, (x, -117), 12) for x in (-88, 0, 88)] + [(2, (x, 117), 12) for x in (-88, 0, 88)])
+    ex("open_z", {"p": _lobed(*bottom)}, 12, offset=-11, mode="cut")
+    s = 280 - 10 * math.sqrt(2)          # the front opening lies 10 inside the outline all round
+    fr = ([(-140, -10), (-140, -(s - 140)), (-(s - 165), -165), (s - 165, -165), (140, -(s - 140)), (140, -10)], [10, 5, 5, 5, 5, 10],
+          [(0, (-143.5, -72), 11), (4, (143.5, -72), 11)] + [(2, (x, -168.5), 11) for x in (-80, 0, 80)] + [(5, (x, -6.5), 11) for x in (-111.5, -53, 53, 111.5)])
+    ex("open_y", {"p": _lobed(*fr)}, 14, "XZ", 112, mode="cut")
+    for name, o, where in (("seal_z", bottom, ("XY", -2)), ("seal_y", fr, ("XZ", 123))):          # a groove 3 wide and 2 deep, 1 from the opening, in two halves
+        for k, loop in enumerate(_halves(_lobed(*o, 4.0), _lobed(*o, 1.0))):
+            ex(f"{name}{k}", {"p": loop}, 3, *where, mode="cut")
+    # outside pockets: the back wall's slots 2 deep, everything else 1.5
+    st = lambda x, a, b, r: [(x + r, -a, (x, -a), 1), (x - r, -a), (x - r, -b, (x, -b), 1), (x + r, -b)]
+    for k, (x, a, b) in enumerate(_slots120()):
+        ex(f"slot{k}", {"p": st(x, a, b, 4.5)}, 3, "XZ", -126, mode="cut")
+    hc = 152.11 - 3 * t8          # the slot at 97.5 is cut off at 45 degrees through (102, 152.11), with R3 at that corner; the one at 127.5 ends at x = 130
+    cutoff = [(102, -16, (97.5, -16), 1), (93, -16), (93, -151, (97.5, -151), 1), (97.5, -155.5), (98.61, -155.5), (99 + 3 * q, -(hc + 3 * q), (99, -hc), 1), (102, -hc)]
+    narrow = [(130, -18, (124.2, -18), 1), (124.2, -12.2, (124.2, -13.4), 1), (123, -13.4), (123, -119.67, (126.5, -119.67), 1), (130, -119.67)]
+    for name, lp in (("slant", cutoff), ("narrow", narrow)):
+        ex(name + "2", {"p": lp}, 3, "XZ", -126, mode="cut")
+        ex(name + "0", {"p": [(-lp[j][0], lp[j][1], *(((-lp[j - 1][2][0], lp[j - 1][2][1]), 1) if len(lp[j - 1]) > 2 else ())) for j in range(len(lp) - 1, -1, -1)]}, 3, "XZ", -126, mode="cut")
+    ex("window", {"p": [(-45, -61.935), (-53.065, -70), (-53.065, -95), (-45, -103.065), (45, -103.065), (53.065, -95), (53.065, -70), (45, -61.935)]}, 2.5, "XZ", -126, mode="cut")
+    for k, (x0, y0) in enumerate(((-90, 22), (16, 22), (-90, -109.2), (16, -109.2))):
+        ex(f"top{k}", {"p": _lobed([(x0, y0), (x0 + 74, y0), (x0 + 74, y0 + 77.3), (x0, y0 + 77.3)], [14] * 4, [])}, 2.5, offset=-176, mode="cut")
+    lp, rp = _pair120()
+    for sx in (-1, 1):
+        for k in range(4):
+            y = 125 - 18.5 - 57.5 * k
+            for w, P in (("l", lp), ("r", rp)):
+                Q = [(y + v, -u, *(((y + c[0][1], -c[0][0]), c[1]) if c else ())) for u, v, *c in P]          # (height, along y) -> sketch (y, z)
+                ex(f"rec{w}{sx + 1}{k}", {"p": Q}, 2.5, "YZ", 148.5 if sx > 0 else -151, mode="cut")
+    for k, (x, y) in enumerate(BOSS120):
+        tap(f"m4_{k}", (x, y, -161), "-z", 3.3, 9.11)
+    for sx in (-1, 1):
+        for k, (y, *_) in enumerate(SIDE120):
+            tap(f"m4s{sx + 1}{k}", (sx * 137, y, -90), "-z", 3.3, 9.11)
+    for k, (x, y) in enumerate(RIM120):
+        tap(f"m6_{k}", (x, y, 0), "-z", 5, 7.5)
+        F.append({"id": f"cb_{k}", "type": "cylinder", "base": [x, y, 1], "axis": "-z", "d": 6.05, "length": 2.8, "mode": "cut"})
+    for k, (x, h) in enumerate(FRONT120):
+        tap(f"m6f{k}", (x, -125, -h), "+y", 5, 7.5)
+    # ---- the dimension list
+    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    neg = lambda v: tuple(-t for t in v)
+    flip = lambda P: [(x, y, z, not m_) for x, y, z, m_ in P]
+    both = lambda f: [t for s_ in (-1, 1) for t in f(s_)]
+    hz = lambda x, y, z, r, **k: round_(x, y, z, r, False, **k)
+    hy = lambda x, h, y, r, **k: round_(x, y, -h, r, False, "y", **k)
+    deep = lambda x, y, z, r: [(x + r - .15, y, z + E, False), (x + r - .15, y, z - E, True)]
+    wall = lambda s_, x, h, a, r=True: [(*t[:3], t[3] == r) for t in face((s_ * x, 124, -h), (s_ * a, 0, 0))]          # a slot's side; a = +1 when the slot lies inwards of it
+    slot = lambda x, a, b, r=4.5: [t for w in (-1, 1) for t in flip(face((x + w * r, 124, -(a + b) / 2), (w, 0, 0)))] + flip(face((x, 124, -(a - r)), Z)) + flip(face((x, 124, -(b + r)), neg(Z)))
+    low = lambda v: face(v, neg(Z))
+    R15 = lambda s_, cx, h, angles, solid: [t for w in angles for t in (face if solid else lambda p_, n_: flip(face(p_, n_)))((s_ * (cx + 15 * math.cos(w * DEG)), 0, -h + 15 * math.sin(w * DEG)), (s_ * math.cos(w * DEG), 0, math.sin(w * DEG)))]
+    tops = [(x, a, b) for x, a, b in _slots120() if (a, b) == (119, 151)]
+    bots = [(x, a, b) for x, a, b in _slots120() if (a, b) == (16, 46)]
+    mids = [(x, a, b) for x, a, b in _slots120() if a == 70.12]
+    L8 = [(sx, k) for sx in (-1, 1) for k in range(4)]
+    up = lambda k: 125 - 18.5 - 57.5 * k          # upper edge of the side recesses
+    side = lambda sx, y, h, n_: flip(face((sx * 149.2, y, -h), (0, *n_)))
+    c30 = math.cos(30 * DEG)
+    l_, r_ = (71.01 - 16 * math.tan(30 * DEG), -22.0), (75.63 + 16 * math.tan(30 * DEG), -22.0)          # middles of the two slants' centre lines
+    probes = [("327, 163.5 twice", both(lambda s_: face((s_ * 163.5, 88, -3), (s_, 0, 0)))), ("300", both(lambda s_: face((s_ * 150, -2, -50), (s_, 0, 0)) + face((s_ * 150, -120, -60), (s_, 0, 0)))), ("175", face((0, 0, -175), neg(Z)) + face((130, -121, 0), Z)),
+              ("250, 125 twice", face((0, 125, -160), Y) + face((130, -125, -4), neg(Y))), ("45 deg, both sides", both(lambda s_: face((s_ * 127.5, 0, -152.5), (s_ * q, 0, -q)) + face((s_ * 120, 0, -160), (s_ * q, 0, -q)))),
+              ("R15, all outer corners, both sides", both(lambda s_: R15(s_, 135, 130 - T, (-10, -22.5, -35), True) + R15(s_, 105 - T, 160, (-55, -67.5, -80), True) + R15(s_, 165, 21 + T, (145, 157.5, 170), False))),
+              ("7.5 flange, both sides", both(lambda s_: low((s_ * 163.4, 88, -7.6)))), ("10 flange", low((0, 110, -10))), ("1.5 recess in the sides", both(lambda s_: face((s_ * 148.5, 90, -50), (s_, 0, 0)))), ("1.5 window in the back", face((0, 123.5, -82.5), Y)),
+              ("2 deep slots", [t for x, a, b in _slots120() for t in face((x, 123, -(a + b) / 2), Y)] + both(lambda s_: face((s_ * 97.5, 123, -80), Y) + face((s_ * 126.5, 123, -80), Y))),
+              ("15 pitch and 9 wide", [t for s_ in _slots120() for t in slot(*s_)]), ("16 typ", [t for x, *_ in bots for t in hy(x, 16, 124, 4.5, n=3, a0=30, arc=180)]), ("46 typ", [t for x, *_ in bots for t in hy(x, 46, 124, 4.5, n=3, a0=210, arc=180)]),
+              ("119 typ", [t for x, *_ in tops for t in hy(x, 119, 124, 4.5, n=3, a0=30, arc=180)]), ("151 typ", [t for x, *_ in tops for t in hy(x, 151, 124, 4.5, n=3, a0=210, arc=180)]),
+              ("70.12, both sides", [t for x, *_ in mids for t in hy(x, 70.12, 124, 4.5, n=3, a0=30, arc=180)]), ("94.88, both sides", [t for x, *_ in mids for t in hy(x, 94.88, 124, 4.5, n=3, a0=210, arc=180)]),
+              ("134.06, both sides", both(lambda s_: hy(s_ * 112.5, 134.06, 124, 4.5, n=3, a0=210, arc=180))), ("119.67, both sides", both(lambda s_: hy(s_ * 126.5, 119.67, 124, 3.5, n=3, a0=210, arc=180))),
+              ("7 wide, both sides", both(lambda s_: flip(face((s_ * 123, 124, -70), (-s_, 0, 0)) + face((s_ * 130, 124, -70), (s_, 0, 0))))), ("18, both sides", both(lambda s_: [(s_ * 129.9, 124, -18.3, False), (s_ * 129.9, 124, -15.5, True)])),
+              ("152.11, both sides", both(lambda s_: flip(face((s_ * 100.5, 124, -153.61), (s_ * q, 0, -q))))), ("106.13", both(lambda s_: flip(face((s_ * 53.065, 124.2, -82.5), (s_, 0, 0))))), ("9.94 twice", both(lambda s_: [(s_ * 58, 124.2, -82.5, True), (s_ * (63 - E), 124.2, -82.5, True), (s_ * (63 + E), 124.2, -82.5, False)])),
+              ("41.13", flip(face((0, 124.2, -61.935), Z) + face((0, 124.2, -103.065), neg(Z)))),
+              ("dia 5, 7.5 deep, 12x", [t for x, y in RIM120 for t in hz(x, y, -4, 2.5) + deep(x, y, -7.5, 2.5)]), ("dia 6.05, 1.8 deep, 12x", [t for x, y in RIM120 for t in hz(x, y, -.9, 3.025) + [(x + 2.8, y, -1.8 + E, False), (x + 2.8, y, -1.8 - E, True)]]),
+              *[(f"{d_} along {ax}", [t for x, y in RIM120 if abs((x, y)[j]) == d_ for t in hz(x, y, -4, 2.5)]) for d_, ax, j in ((88, "x", 0), (117, "y", 1), (156.5, "x", 0), (88, "y", 1))], ("0.00: the middle holes", [t for x, y in RIM120 if 0 in (x, y) for t in hz(x, y, -4, 2.5)]),
+              *[(f"M4 in the top at {x}, {y}", hz(x, y, -165, 1.65) + deep(x, y, -161 - 9.11, 1.65)) for x, y in BOSS120], ("14 to the bosses", [t for x, y in BOSS120 for t in face((x + 4, y, -161), Z)]),
+              ("R4 at the bosses' feet", [t for x, y in BOSS120 for w in (-1, 1) for t in flip(face((x + w * (11.5 - 4 * q), y, -167 - 4 * q), (-w * q, 0, -q)))]),
+              *[(f"137 and {abs(y)}, M4, both sides", both(lambda s_, y=y: hz(s_ * 137, y, -94, 1.65) + deep(s_ * 137, y, -90 - 9.11, 1.65))) for y, *_ in SIDE120],
+              ("90", both(lambda s_: face((s_ * 134, 54, -90), Z) + face((s_ * 134, -60, -90), Z))), ("20", both(lambda s_: face((s_ * 130, 56.5, -120), (-s_, 0, 0)) + face((s_ * 130, -58, -120), (-s_, 0, 0)))),
+              ("R7 at the side bosses' feet", both(lambda s_: [t for y, w in ((64, 1), (49, -1), (-38.5, 1), (-77.5, -1)) for t in flip(face((s_ * (139 + 7 * q), y + w * (7 - 7 * q), -110), (s_ * q, -w * q, 0)))])),
+              ("R10 inside", flip(face((0, 111 + 10 * q, -161 - 10 * q), (0, q, -q)) + face((0, 111 + 10 * q, -20 + 10 * q), (0, q, q)))),
+              *[(f"M6 in the front at {x}, {h}, 7.5 deep", hy(x, h, -121, 2.5) + [(x + 2.35, -117.5 - E, -h, False), (x + 2.35, -117.5 + E, -h, True)]) for x, h in ((-111.5, 6.5), (-53, 6.5), (53, 6.5), (111.5, 6.5), (-143.5, 72), (143.5, 72), (-80, 168.5), (0, 168.5), (80, 168.5))],
+              ("55", face((33.3, 5, -169), neg(X)) + face((88.3, 20, -169), X)), ("62", face((60, -25, -169), neg(Y)) + face((60, 37, -169), Y)), ("65", face((-86, -50, -170), neg(X)) + face((-21, -60, -170), X)),
+              ("52", face((-70, -27, -170), Y) + face((-40, -79, -170), neg(Y))), ("30", face((-86, -50, -170), neg(X)) + face((-56, -35, -170), X)),
+              ("18.5", [t for sx in (-1, 1) for t in side(sx, up(0), 45, (1, 0)) + side(sx, up(0), 95, (1, 0))]), ("15", [t for sx in (-1, 1) for t in side(sx, -110, 55, (-1, 0)) + side(sx, -110, 100, (-1, 0))]),
+              ("44 typ and 13.5 typ", [t for sx, k in L8 for h in (45, 100) for t in side(sx, up(k), h, (1, 0)) + side(sx, up(k) - 44, h, (-1, 0))]), ("35 typ", [t for sx, k in L8 for t in side(sx, up(k) - 22, 35, (0, 1))]), ("62 typ", [t for sx, k in L8 for t in side(sx, up(k) - 22, 113, (0, -1))]),
+              ("30 deg, 8, 30.01 and 71.01: the lower slant", [t for sx, k in L8 for w in (-8, 8) for t in side(sx, up(k) + l_[1] + 3 - w * c30, l_[0] + 6 * c30 + w / 2, (.5, -c30))]),
+              ("30 deg, 99.37: the upper slant", [t for sx, k in L8 for w in (-8, 8) for t in side(sx, up(k) + r_[1] - 3 - w * c30, r_[0] - 6 * c30 + w / 2, (-.5, c30))]),
+              ("three R4.0 beside the front view, whose arrows end in empty space", [])]
+    hole = lambda i, d_, ax, k, dp: {"id": i, "type": "holes", "d_mm": d_, "axis": ax, "count": k, "depth_mm": dp}
+    reqs = [{"id": "overall", "type": "bbox", "min_mm": [-163.5, -125, -175], "max_mm": [163.5, 125, 0]}, {"type": "bodies", "count": 1}, hole("M4, 8 + 6", 3.3, "z", 14, 9.11), hole("M6 front", 5, "y", 9, 7.5), hole("dia 5, below the 1.8 deep dia 6.05", 5, "z", 12, 5.7), hole("dia 6.05", 6.05, "z", 12, 1.8),
+            *[{"id": f"slots from {a} to {b}", "type": "slots", "width_mm": 9, "length_mm": b - a + 9, "axis": "y", "depth_mm": 2, "count": sum(t[1:] == (a, b) for t in _slots120())} for a, b in sorted({t[1:] for t in _slots120()})],
+            {"id": "volume by adding up cross-sections", "type": "volume", "value_mm3": _sections120(bottom, fr), "tol_pct": 0.5}]
+    return {"verb": "feature_tree", "job": {"name": "g120", "features": F, "requirements": reqs}, "probes": probes,
+            "unstated": "wall 4, bevel 8 round the back, 12 at the flange's corners, flange notches, R10 inside, width of the bosses, height of the two pads (4 and 2), places and radii of the four recesses on top, the openings' outlines with their lobes, "
+                        "the seal grooves (3 wide, 2 deep), all measured off the sheet. Left out: the slanted walls of the shallow recesses and the small fillets at the pads' feet",
+            "uncertain": "three leaders R4.0 end in empty space; 1.80 and 7.50 carry a diameter sign but are depths; 152.11 and 18.00 are read as the points where the slots' outer sides would meet their cut-off ends; dia 5 is the M6 tapping drill"}
+
+
+def _line_between(P, names, x):
+    """the name of the segment whose two ends both lie at |x|"""
+    return next(names[k] for k in range(len(P)) if abs(abs(P[k][0]) - x) < 1e-9 and abs(abs(P[(k + 1) % len(P)][0]) - x) < 1e-9)
+
+
+def _pair120():
+    """the two recesses of the side walls: (height above the open side, distance along the wall from the upper edge, < 0 downwards). Corner radius 6; the two slants lie 8 apart, 30 degrees off the upright"""
+    c30, s30 = math.cos(30 * DEG), .5
+    k = 32 * math.tan(30 * DEG)
+    n = (6 * c30, 6 * s30)
+    a, b, c, d = (41.0, -6.0), (41.0, -38.0), (71.01, -38.0), (71.01 - k, -6.0)
+    left = [(a[0], 0, a, 1), (35, -6), (35, -38, b, 1), (41, -44), (c[0], -44, c, 1), (c[0] + n[0], c[1] + n[1]), (d[0] + n[0], d[1] + n[1], d, 1), (d[0], 0)]
+    a, b, c, d = (75.63, -6.0), (75.63 + k, -38.0), (107.0, -38.0), (107.0, -6.0)
+    right = [(a[0], 0, a, 1), (a[0] - n[0], a[1] - n[1]), (b[0] - n[0], b[1] - n[1], b, 1), (b[0], -44), (c[0], -44, c, 1), (113, -38), (113, -6, d, 1), (107, 0)]
+    return left, right
+
+
+def _sections120(bottom, fr, h=.25):
+    """volume of 120 from areas of upright sections y = const, drawn with shapely in (x, height) from the sheet's numbers and not from the features. Fillets at the bosses' feet are added as plain sums"""
+    from shapely.geometry import Point, Polygon, box
+    from shapely.ops import unary_union
+    mirror = lambda P: Polygon(P + [(-x, z) for x, z in P[::-1]])
+    rounded = lambda P, r: P.buffer(-r, join_style=2).buffer(r, 64)
+    hollow = lambda P, r: P.buffer(r, join_style=2).buffer(-r, 64)
+    outer = rounded(mirror([(150, -40), (150, 130), (105, 175)]), 15).intersection(box(-200, 0, 200, 200))
+    outer = hollow(outer.union(mirror([(163.5, 0), (163.5, 7.5), (150, 21)])).union(box(-163.5, -40, 163.5, 0)), 15).intersection(box(-200, 0, 200, 200))
+    outer = outer.difference(unary_union([Polygon([(s * 163.5, 7.5), (s * 150, 21), (s * 170, 21), (s * 170, 7.5)]) for s in (-1, 1)]))
+    tall = outer.union(box(-163.5, -40, 163.5, 0))          # the bevel does not run along the open side
+    core = mirror([(136, 20), (136, 280 - 14 * math.sqrt(2) - 136), (280 - 14 * math.sqrt(2) - 161, 161)])
+
+    def opening(V, R, lobes, o=0):
+        P = rounded(Polygon(V), min(R))
+        P = P.difference(unary_union([Point(c).buffer(r, 64) for _, c, r in lobes])).buffer(-5.99).buffer(5.99, 64)
+        return P.buffer(o, 64) if o else P
+    bz = {o: opening(*bottom, o) for o in (0, 1, 4)}
+    fy = {o: opening([(x, -z) for x, z in fr[0]], fr[1], [(0, (c[0], -c[1]), r) for _, c, r in fr[2]], o) for o in (0, 1, 4)}
+    spans = lambda P, y: [g.bounds for g in getattr(P.intersection(box(-200, y - 1e-6, 200, y + 1e-6)), "geoms", [P.intersection(box(-200, y - 1e-6, 200, y + 1e-6))]) if not g.is_empty]
+    pill = lambda x, a, b, r: box(x - r, a, x + r, b).union(Point(x, a).buffer(r, 32)).union(Point(x, b).buffer(r, 32))
+    slots = unary_union([pill(x, a, b, 4.5) for x, a, b in _slots120()] + [pill(s * 97.5, 16, 151, 4.5).difference(Polygon([(s * 97.5, 156.61), (s * 110, 144.11), (s * 110, 170), (s * 97.5, 170)])) for s in (-1, 1)] + [pill(s * 126.5, 16, 119.67, 3.5) for s in (-1, 1)])
+    window = box(-53.065, 61.935, 53.065, 103.065)
+    window = window.difference(unary_union([Polygon([(s * 53.065, z), (s * 45, z), (s * 53.065, z + t * 8.065)]) for s in (-1, 1) for z, t in ((61.935, 1), (103.065, -1))]))
+    lp, rp = _pair120()
+    rec = [Polygon([(p[1], p[0]) for p in P]).union(unary_union([Point(p[2][1], p[2][0]).buffer(6, 32) for p in P if len(p) > 2])) for P in (lp, rp)]
+    total, y = 0.0, -125 + h / 2
+    while y < 125:
+        S = tall.buffer(-(8 - (125 - y)), join_style=2).intersection(box(-200, 0, 200, 200)) if y > 117 else outer
+        a = abs(y)
+        w = 163.5 - max(0, a - 113)
+        w = min(w, 156.5 if 13 < a < 75.5 else 156.5 + 13 - a if 6 < a <= 13 else 156.5 + a - 75.5 if 75.5 <= a < 82.5 else w)
+        S = S.intersection(box(-w, 0, w, 200))
+        t = max(-103 - y, y - 111, 0)
+        if t < 10:
+            S = S.difference(core.buffer(math.sqrt(100 - t * t), 32))
+        S = S.difference(unary_union([box(b[0], 0, b[2], 11) for b in spans(bz[0], y)] or [Polygon()]))
+        groove = bz[4].difference(bz[1])
+        S = S.difference(unary_union([box(b[0], 0, b[2], 2) for b in spans(groove, y)] or [Polygon()]))
+        if y < -112:
+            S = S.difference(fy[0])
+        if y < -123:
+            S = S.difference(fy[4].difference(fy[1]))
+        add = []
+        for x, c in BOSS120:
+            if abs(y - c) < 7.5:
+                u = 7.5 - (4.5 - math.sqrt(4.5 ** 2 - max(0, abs(y - c) - 3) ** 2))
+                add.append(box(x - u, 161, x + u, 172))
+        for c0, c1 in ((49, 64), (-77.5, -38.5)):
+            if c0 < y < c1:
+                d = max(0, 7.5 - min(y - c0, c1 - y))
+                u = 130 + 7.5 - math.sqrt(7.5 ** 2 - d * d)
+                add += [Polygon([(s * u, 90), (s * 147, 90), (s * 147, 130), (s * u, 277 - u)]) for s in (-1, 1)]
+        if -25 < y < 37:
+            add.append(box(33.3, 167, 88.3, 172))
+        if -79 < y < -27:
+            add.append(unary_union([box(-86, 169, -56, 172) if y > -67 else Polygon(), box(-56, 169, -21, 172) if y < -47 else Polygon()]))
+        S = unary_union([S] + add)
+        if y > 123:
+            S = S.difference(slots)
+        if y > 123.5:
+            S = S.difference(window)
+        if 22 < y < 99.3 or -109.2 < y < -31.9:
+            d = max(0, 14 - min(abs(y - c) for c in (22, 99.3, -109.2, -31.9)))
+            u = 14 - math.sqrt(196 - d * d)
+            S = S.difference(unary_union([box(x + u, 173.5, x + 74 - u, 176) for x in (-90, 16)]))
+        cut = [b for k in range(4) for P in rec for b in spans_h(P, y - (125 - 18.5 - 57.5 * k))]
+        S = S.difference(unary_union([box(min(s * 148.5, s * 151), b0, max(s * 148.5, s * 151), b1) for s in (-1, 1) for b0, b1 in cut] or [Polygon()]))
+        total, y = total + S.area * h, y + h
+    drill = lambda d, dp: math.pi * d * d / 4 * dp
+    f = 1 - math.pi / 4
+    return total - 14 * drill(3.3, 9.11) - 21 * drill(5, 7.5) - 12 * (drill(6.05, 1.8) - drill(5, 1.8)) + 8 * 16 * f * (4 * 6 + 2 * math.pi * 6) + 2 * 49 * f * (4 * 42 + 2 * 1.4 * 15 + 2 * 39)
+
+
+def spans_h(P, v):
+    """heights at which the line v = const runs through an outline drawn as (v, height)"""
+    from shapely.geometry import box
+    g = P.intersection(box(v - 1e-6, -10, v + 1e-6, 300))
+    return [] if g.is_empty else [(g.bounds[1], g.bounds[3])]
+
+
+JOBS = {147: g147, 142: g142, 116: g116, 120: g120}
 NOT_BUILT = {}
