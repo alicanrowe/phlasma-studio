@@ -33,7 +33,7 @@ PARTS = [          # first match in this order wins; (pattern over lemmas, frame
     (r"(?:coat |wall |ceiling |utility |bag |tool |bike |plant )*hook|hook", "hook"), (r"(?:wall |locating |tool |coat |mount )*peg|spigot|stub", "peg"),
     (r"(?:crank |lever |bell |control )*(?:lever|crank)(?: arm)?|rocker(?: arm)?", "lever"), (r"(?:torque|swing|pivot|idler|crank|actuator|control|rocker) arm", "lever"), (r"(?:connecting |tie |drag |flat )?link(?: arm| bar| plate)?|connecting rod|conrod|tie[- ]bar|tie[- ]rod|dogbone|dog-bone|linkage", "link"),
     (r"(?:electronics |project |junction |open |open-top )*(?:enclosure|box|case|tray|housing|tub)", "enclosure"), (r"(?:end |tube |pipe |dust )*(?:cap|plug|bung)", "cap"),
-    (r"(?:corner |shelf |angle |wall |ceiling |right-angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
+    (r"(?:corner |shelf |angle |wall |ceiling |right-angle |right angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
     (r"stepped shaft|shaft", "shaft"), (r"(?:solid |clamp |tie |cross |mount |rack |vial |tube |test |test-tube )*(?:block|blank|bar|slab|rack)|cube", "block"),
 ]
 # understood, but one rigid part from the contract's interfaces cannot express it; named so the refusal is plain
@@ -278,7 +278,7 @@ def _dims(p):
         return Fact("dim", a=a, of=of, op=op, v=ln(gd["v"]), word=m[0])
     R(rf"(?:with |a |an |the )*(?P<v>{LEN}) (?:wide |width )?(?:inside|internal|internally|inner)(?: width| wide)?(?= |$)|(?:inside|internal|inner) (?:width|gap)(?: (?:of|is|:))* (?P<w>{LEN})", lambda m: Fact("dim", a="gap", of=None, op="eq", v=ln(m["v"] or m["w"])) if p.frame in ("channel", "clevis") else False)
     R(rf"(?:a |an |the )*(?P<v>{LEN}) (?P<of>peg|pin|post|dowel|spigot)(?= |$)(?! (?:hole|bore))", lambda m: Fact("dim", a="diameter", of=None, op="eq", v=ln(m["v"])) if p.frame == "peg" else False)
-    R(rf"(?:each |both |the )*(?P<of>ear|cheek|leg|arm|base|plate|web|flange|lip|floor|bottom|back)(?: (?:is|are|be|must|should|:|to|of))* {OP}(?P<v>{LEN})(?: -)? (?P<at>{A})(?! (?:@|plate|base|arm|ear|leg))", lambda m: fact(m, m["at"]))
+    R(rf"(?:each |both |the )*(?P<of>ear|cheek|leg|arm|base|plate|web|flange|lip|floor|bottom|back)(?: (?:is|are|be|must|should|:|to|of))* {OP}(?P<v>{LEN})(?: -)? (?P<at>{A})(?! (?:@|plate|base|arm|ear|leg))", lambda m: False if re.search(r"L\d+ $", m.string[:m.start()]) else fact(m, m["at"]))
     R(rf"{OP}(?P<v>{LEN})(?: -)? (?:wall thickness|(?:thick )?(?:side |outer )?wall)(?= |$)(?! (?:bracket|mount|plate|hook|peg))|(?<!to )(?<!the )(?<!a )(?<!into )(?<!from )(?<!off )(?:wall thickness|wall(?: (?:are|is|should be|must be|to be|all))*)(?: (?:of|is|:|at|=|should be|must be))* (?P<op2><=|>=)? ?(?P<w>{LEN})(?: thick)?(?! (?:out|from|off|away|below))",
       lambda m: Fact("dim", a="thickness", of="wall", op={"<=": "max", ">=": "min", None: "eq"}[m["op"] or m["op2"]], v=ln(m["v"] or m["w"])))
     R(rf"(?:each |both |the )*(?P<of>leg|arm)(?: (?:is|are|of|:|length))* (?P<v>L\d+)(?: each| long)*(?! (?:x|by|thick|wide|from|off|apart))", lambda m: fact(m, "length"))
@@ -619,7 +619,12 @@ def _parts(p):
     p.rule(r"(?:nothing fancy|nothing special|keep it simple|no frill)", lambda m: None)
     p.rule(r"(?:(?:with|has|have|in|at|,) )*(?:an? |the )?(?:(?P<a>A\d+)(?: degree)?|right angle|right-angle)(?: (?:bend|angle|corner|bracket))*", lambda m: Fact("context", key="bend", value=90.0, why="an angle bracket is square unless told otherwise") if p.frame == "bracket" and (not m["a"] or p.val(m["a"]) == 90) and not re.search(r"[FK]\d+ $", m.string[:m.start()]) else False)
     if p.frame == "spacer":
-        p.rule(r"(?P<s>S\d+) (?P<p>@part\d+)(?P<t>(?: , (?:tapped|internally tapped))?)|(?P<p2>@part\d+) (?P<s2>S\d+)", lambda m: Fact("holes", n=1, d=None, tap="standoff" in f["word"] or "stand-off" in f["word"], csk=False, cbore=False, screw=p.val(m["s"] or m["s2"]), sized="name"), keep=("p", "p2"))
+        p.rule(r"(?P<s>S\d+) (?P<p>@part\d+)(?P<t>(?: ,? ?(?:internally )?tapped(?: (?:both end|through|all the way|all the way through))?)?)(?= |$)|(?P<p2>@part\d+)(?: ,)? (?P<t2>(?:internally )?(?:tapped )?)(?P<s2>S\d+)(?= ?(?:,|\.|$))", lambda m: Fact("holes", n=1, d=None, tap=bool(m["t"] or m["t2"]) or "standoff" in f["word"] or "stand-off" in f["word"], csk=False, cbore=False, screw=p.val(m["s"] or m["s2"]), sized="name"), keep=("p", "p2"))
+        h = next(iter(p.find("holes")), None)
+        if h:
+            p.rule(r"(?:internally )?tapped(?: (?:both end|through|all the way through))?(?= (?:,|\.)|$)", lambda m: h.update(tap=True, told=True) or h)
+            if h["tap"] and not h.told and not re.search("thread|tapped", p.text, re.I):
+                p.assume("interfaces.bore.hole", "tapped", "a standoff named by its screw is read as threaded inside")
 
 
 def _negatives(p):
@@ -742,8 +747,8 @@ def _verb_job(p, verb):
 
 
 # ================================================================ parse
-OWN = {"clevis": ("base", "ear", "lug", "cheek"), "channel": ("base", "side", "leg", "flange"), "bracket": ("leg", "arm", "flange", "plate", "back", "side", "right", "angle", "anywhere"), "lever": ("pivot", "end", "arm", "handle"), "link": ("end", "eye", "arm"), "holder": ("base", "back", "plate"),
-       "enclosure": ("wall", "floor", "side", "bottom", "top", "open"), "hook": ("arm", "back", "plate"), "pillow": ("base",), "peg": ("plate", "back"), "motor": ("base", "face", "plate", "leg"), "spacer": ("through", "center", "middle", "tapped", "block"), "plate": ("through", "face"), "flange": ("face",), "disc": ("rest", "through"), "shaft": ("middle", "center", "long"), "block": ("through",)}          # a frame's own members, named without a number
+OWN = {"clevis": ("base", "ear", "lug", "cheek"), "channel": ("base", "side", "leg", "flange"), "bracket": ("leg", "arm", "flange", "plate", "back", "side", "angle", "anywhere"), "lever": ("pivot", "end", "arm", "handle"), "link": ("end", "eye", "arm"), "holder": ("base", "back", "plate"),
+       "enclosure": ("wall", "floor", "side", "bottom", "top", "open"), "hook": ("arm", "back", "plate"), "pillow": ("base",), "peg": ("plate", "back"), "motor": ("base", "face", "plate", "leg"), "spacer": ("through", "center", "middle", "block"), "plate": ("through", "face"), "flange": ("face",), "disc": ("rest", "through"), "shaft": ("middle", "center", "long"), "block": ("through",)}          # a frame's own members, named without a number
 
 
 def _leftovers(p):
