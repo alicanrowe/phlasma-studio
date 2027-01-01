@@ -420,6 +420,9 @@ def drape(job, out, log, **opts):
         from .layer_order import LayerOrder
         cl.order = LayerOrder(cl, G["meshes"], job["order"], X)
         log("order", pairs=cl.order.n)
+    if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
+        from .layer_contact import LayerContact
+        cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
