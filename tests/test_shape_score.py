@@ -223,3 +223,15 @@ def test_a_squeezed_chest_panel_is_marked_down(ref):
     thin = mapped(worn(ref), lambda x, y: (x0 + (x - x0) * 0.8, y), keys=("d_panel",))
     a, b = S.score(ref, worn(ref)), S.score(ref, thin)
     assert b["groups"]["d_panel"] < S.PASS_GROUP <= a["groups"]["d_panel"]
+
+
+@pytest.mark.parametrize("half_top", [20, 160])
+def test_a_pinched_or_spread_collar_top_is_marked_down_when_worn(ref, half_top):
+    """The leaves stay where they were; only the top of the outline changes."""
+    good, bad = (dict(copy.deepcopy(ref), pose="worn") for _ in range(2))
+    for k in ("body", "silhouette"):
+        bad["parts"][k]["pts"] = [[math.copysign(half_top, x), y] if abs(x) == 80 and y > -5 else [x, y] for x, y in bad["parts"][k]["pts"]]
+    a, b = S.score(ref, good), S.score(ref, bad)
+    assert a["groups"]["collar"] > 9.9
+    assert b["groups"]["collar"] < 8.0
+    assert b["parts"]["collar_leaf_wR"]["score"] > 8.0
