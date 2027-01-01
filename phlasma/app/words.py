@@ -581,6 +581,23 @@ def once(note, compare):
     return re.sub(r"^[^.]*(?:\.\d[^.]*)*?(?:hand calculation|formula)(?: gives|:)(?:[^.]|\.\d)*\.(?:\s+|$)", "", note, count=1)
 
 
+def stress(s, unit):
+    """a simulation's own words in the person's units, with curly apostrophes. Changes `s`, which was just read from disk"""
+    def say(x):
+        return re.sub(r"(?<=\w)'(?=\w|\s|$)", "\u2019", units.say(x, unit)) if isinstance(x, str) else x
+    for q, keys in [(s, ("title", "note")), (s.get("governs"), ("reason",)), *((c, ("label",)) for c in s.get("cases") or [])]:
+        for k in keys:
+            if isinstance(q, dict) and q.get(k):
+                q[k] = say(q[k])
+    said = re.search(r"[\d.,]+ (?:lb|kg|kN)$", (s.get("loads") or [{}])[0].get("label") or "")          # the load as it was typed: the case's own label was rounded before it was converted
+    for c in s.get("cases") or []:
+        if said and c.get("id") == "asked" and isinstance(unit, units.Units):
+            c["label"] = f"Your {said[0]}"
+    for q in (s.get("disp"), s.get("shift")):
+        if isinstance(q, dict) and q.get("unit") == "mm" and isinstance(unit, units.Units):
+            q["value"], q["unit"] = units.shown(q.get("value"), "mm", unit.common("mm"))
+
+
 # ---------------------------------------------------------------- what can be made
 def can(first=None):
     """everything that can be made, each with a request that works; `first` = the verb nearest to what was asked"""
@@ -645,6 +662,7 @@ def dress(v, root):
             charts.lay(units.chart(s, unit))
         elif s.get("note"):
             s["note"] = once(s["note"], s.get("compare"))
+        stress(s, unit)
     if v.get("files"):
         v["files"] = files(v)
         v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
