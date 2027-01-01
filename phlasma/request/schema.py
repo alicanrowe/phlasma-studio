@@ -4,14 +4,19 @@
     ground(spec, text) -> {"unused_numbers", "leaves", "used"}      BadJob for a number that came from nowhere; numbers of the text that no key uses are listed and the caller refuses
     refusal(spec) -> str | None     why this spec may not be built (missing, unsupported)
 
+    BadSpec.problems is the list of sentences, one per problem, meant for the reader's next try; str() joins them
+    nominal(spec), env(spec, pick), holes(spec), doubts(spec)     a described solid's numbers without building it
+
 Additions to the contract, all optional: `derived` [{"key", "value", "expr", "why"}] (arithmetic on numbers of the text, checked here), `op` "eq"|"max"|"min" on a stated_dim (default "eq"),
 and `d_mm` on a cavity (a round blind pocket, w_mm and l_mm then null). A rectangular opening is a cavity as deep as the plate is thick."""
 import ast
 import copy
+import itertools
 import math
 import operator
 import re
 
+from ..cad import design as D
 from ..core.jobs import BadJob
 from .units import G0, LB, SCREWS, quantities
 
@@ -26,12 +31,40 @@ KINDS = {          # kind -> its extra keys with defaults
     "pad": {"w_mm": None, "h_mm": None, "d_mm": None},
     "slot": {"w_mm": None, "l_mm": None, "along": "u"},
     "cavity": {"w_mm": None, "l_mm": None, "depth_mm": None, "d_mm": None},
+    "region": {"min": None, "max": None, "restraint": None},
 }
+RESTRAINTS = ("clamped", "supported")
 HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rect", "circle", "points"), ("H7", "clearance", "press", "plain")
 FEATURES = ("fillet", "chamfer", "rib", "cutout", "corner_radius")
 LIMITS = ("max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm")
-TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived")
+TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived",
+       "dims", "solid", "notes", "material_name", "exprs", "read_by")
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
+
+
+class BadSpec(BadJob):
+    def __init__(self, problems):
+        self.problems = list(dict.fromkeys(problems))
+        super().__init__("; ".join(self.problems))
+
+
+class _Collect:
+    """`with c:` keeps the sentence of a BadJob and goes on, so one reading gets all its problems at once"""
+
+    def __init__(self):
+        self.problems = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb):
+        if kind and issubclass(kind, BadJob):
+            self.problems += getattr(e, "problems", [str(e)])
+            return True
+
+    def done(self):
+        if self.problems:
+            raise BadSpec(self.problems)
 
 
 def _num(v, key, lo=None, null=False, whole=False):
@@ -80,12 +113,22 @@ def _interface(raw, n):
     if not isinstance(raw, dict):
         raise BadJob(f"{key} must be an object, got {raw!r}")
     kind = _pick(raw.get("kind"), tuple(KINDS), key + ".kind")
-    _keys(raw, ("id", "role", "kind", "normal", "at", *KINDS[kind]), key)
+    _keys(raw, ("id", "role", "kind", "normal", "at", "quote", "why", *KINDS[kind]), key)
     f = {"id": raw.get("id") or f"i{n}", "role": _pick(raw.get("role", "free"), ROLES, key + ".role"), "kind": kind, "normal": _pick(raw.get("normal"), NORMALS, key + ".normal"),
          "at": _vec(raw.get("at") or [None] * 3, key + ".at", null=True)}
     if not isinstance(f["id"], str):
         raise BadJob(f"{key}.id must be text, got {f['id']!r}")
     f.update({k: copy.deepcopy(raw.get(k, d)) for k, d in KINDS[kind].items()})
+    f.update({k: _words(raw[k], f"{key}.{k}") for k in ("quote", "why") if raw.get(k)})
+    if kind == "region":
+        f["min"], f["max"] = _vec(f["min"], key + ".min"), _vec(f["max"], key + ".max")
+        if not all(a <= b for a, b in zip(f["min"], f["max"])) or sum(a == b for a, b in zip(f["min"], f["max"])) > 1:
+            raise BadJob(f"{key}: a region is a box that holds a piece of surface, so min must be below max on every axis (equal on one axis at most), got {f['min']} and {f['max']}")
+        _pick(f["restraint"], RESTRAINTS, key + ".restraint", null=True)
+        if f["restraint"] and f["role"] != "fixed":
+            raise BadJob(f"{key}.restraint is only for an interface with role fixed")
+        if f["role"] == "fixed" and not f["restraint"]:
+            f["restraint"] = "clamped"
     for k in f:
         if k.endswith("_mm") or k in ("dx", "dy"):
             _num(f[k], f"{key}.{k}", lo=0, null=True)
@@ -141,91 +184,518 @@ def _interface(raw, n):
     return f
 
 
+def _words(v, key):
+    if not isinstance(v, str) or not v.strip():
+        raise BadJob(f"{key} must be words, got {v!r}")
+    return v
+
+
+# ---------------------------------------------------------------- dims: named numbers, and expressions of them
+def _value(v, env, key):
+    """a number, or an expression of the dims -> float"""
+    if isinstance(v, str):
+        try:
+            v = D._eval(v.replace("$", "").strip(), {"pi": math.pi, **env})
+        except ZeroDivisionError:
+            raise BadJob(f"{key}: {v!r} divides by zero") from None
+        except (D.DesignError, SyntaxError, ArithmeticError, ValueError, TypeError, RecursionError) as e:
+            m = re.match(r"unknown name '(\w+)'", str(e))
+            raise BadJob(f"{key}: {v!r} uses {m[1]!r}, which is not in dims" if m else f"{key}: {v!r} is not an expression of dims (+ - * / ** ( ) and {', '.join(D._FUNCS)})") from None
+        if isinstance(v, complex):
+            raise BadJob(f"{key} has no real value")
+    return float(_num(v, key))
+
+
+def _names(expr):
+    try:
+        return {n.id for n in ast.walk(ast.parse(str(expr).replace("$", "").strip(), mode="eval")) if isinstance(n, ast.Name)}
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+
+
+def _dims(raw):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise BadJob(f"dims must be an object of named numbers, got {raw!r}")
+    c, out = _Collect(), {}
+    for name, d in raw.items():
+        key = f"dims.{name}"
+        with c:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", name) or "__" in name or name in D._FUNCS or name == "pi":
+                raise BadJob(f"{key}: a dim name is letters, digits and single '_', and not a function name")
+            if isinstance(d, (int, float)) and not isinstance(d, bool):
+                raise BadJob(f"{key} is a bare number; write {{\"value\": {d:g}, \"quote\": \"words of the request\"}} or {{\"value\": {d:g}, \"why\": \"...\"}}")
+            _keys(d, ("value", "quote", "why", "free", "int", "expr"), key)
+            kind = [k for k in ("value", "free", "expr") if d.get(k) is not None]
+            if len(kind) != 1:
+                raise BadJob(f"{key} needs exactly one of value, free, expr")
+            e = {k: _words(d[k], f"{key}.{k}") for k in ("quote", "why") if d.get(k)}
+            if kind[0] == "value":
+                e = {"value": _num(d["value"], key + ".value"), **e}
+            elif kind[0] == "free":
+                r = d["free"]
+                if not isinstance(r, (list, tuple)) or len(r) != 2:
+                    raise BadJob(f"{key}.free must be [lowest, highest], got {r!r}")
+                lo, hi = (_num(v, key + ".free") for v in r)
+                if not lo < hi:
+                    raise BadJob(f"{key}.free must be [lowest, highest] with lowest below highest, got {r}")
+                e = {"free": [lo, hi], **({"int": True} if d.get("int") else {}), **e}
+            else:
+                e = {"expr": str(d["expr"]), **e}
+            if kind[0] != "expr" and "quote" not in e and "why" not in e:
+                raise BadJob(f"{key} needs a quote (the words of the request that state it) or a why (the reason you chose it)")
+            out[name] = e
+    c.done()
+    order, left = {}, dict(out)          # a dim may use any other; the parameters of a feature tree only earlier ones
+    while left:
+        ready = [n for n, d in left.items() if not (_names(d.get("expr", 0)) & set(left))]
+        if not ready:
+            raise BadJob(f"dims: {', '.join(left)} are defined by each other")
+        for n in ready:
+            order[n] = left.pop(n)
+    _env(order, "mid")
+    return order
+
+
+def _env(dims, pick="mid", **fixed):
+    """the value of every dim; a free one at the "mid", "lo" or "hi" of its range, or as given in `fixed`"""
+    v = {}
+    for n, d in dims.items():
+        if n in fixed:
+            v[n] = float(fixed[n])
+        elif "value" in d:
+            v[n] = float(d["value"])
+        elif "free" in d:
+            lo, hi = d["free"]
+            v[n] = lo if pick == "lo" else hi if pick == "hi" else (lo + hi) / 2
+            if d.get("int"):
+                v[n] = float(round(v[n]))
+        else:
+            v[n] = _value(d["expr"], v, f"dims.{n}")
+    return v
+
+
+def env(spec, pick="mid", **fixed):
+    return _env(spec.get("dims") or {}, pick, **fixed)
+
+
+def _is_free(expr, dims):
+    todo, seen = _names(expr), set()
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in dims:
+            continue
+        seen.add(n)
+        if "free" in dims[n]:
+            return True
+        todo |= _names(dims[n].get("expr", 0))
+    return False
+
+
+_TEXT = {"id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "quote", "why", "what", "of", "op", "on", "case", "key"}
+
+
+def _plug(v, path, dims, vals, got, key=None):
+    """the same structure with every expression replaced by its nominal value; got[path] = (expression, depends on a free dim)"""
+    if isinstance(v, str) and key not in _TEXT and dims:
+        got[path] = (v, _is_free(v, dims))
+        return _value(v, vals, path)
+    if isinstance(v, dict):
+        return {k: _plug(w, f"{path}.{k}", dims, vals, got, k) for k, w in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plug(w, f"{path}.{i}", dims, vals, got, key) for i, w in enumerate(v)]
+    return v
+
+
+def _unplug(v, path, got):
+    """expressions that depend on a free dim go back in: only the search knows their value"""
+    if path in got:
+        return got[path][0]
+    if isinstance(v, dict):
+        return {k: _unplug(w, f"{path}.{k}", got) for k, w in v.items()}
+    if isinstance(v, list):
+        return [_unplug(w, f"{path}.{i}", got) for i, w in enumerate(v)]
+    return v
+
+
+# ---------------------------------------------------------------- solid: the feature tree of cad/features.py with expressions over dims
+# field -> how it is checked: v3 three numbers, n number, p more than 0, i whole number of at least 1, uv/uvd/rw list of pairs or triples, ax signed axis, a axis, id an earlier feature, others by name
+_M = {"mode": "mode", "allow_overlap": "flag"}
+SOLID = {          # type -> (needed, optional)
+    "box": ({"min": "v3", "size": "p3"}, _M), "cylinder": ({"base": "v3", "d": "p", "length": "p"}, {"axis": "ax", "dir": "v3", **_M}),
+    "prism": ({"normal": "a", "points": "uv", "from": "n", "depth": "p"}, {"round": "n", **_M}), "hull_prism": ({"normal": "a", "circles": "uvd", "from": "n", "depth": "p"}, _M),
+    "regular_prism": ({"n": "i", "across_flats": "p", "at": "v3", "axis": "ax", "length": "p"}, _M), "revolve": ({"axis": "a", "at": "v3", "profile": "rw"}, _M),
+    "gear": ({"at": "v3", "axis": "ax", "module": "p", "teeth": "i", "face": "p"}, _M),
+    "hole_at": ({"at": "v3"}, {"axis": "ax", "dir": "v3", "d": "p", "thread": "thread", "depth": "p", "through": "flag", "cbore": "cbore", "csk": "csk"}),
+    "pattern_linear": ({"of": "id", "count": "i", "step": "v3"}, {}), "pattern_rect": ({"of": "id", "du": "v3", "dv": "v3", "nu": "i", "nv": "i"}, {}),
+    "pattern_circular": ({"of": "id", "axis": "a", "at": "v3", "count": "i"}, {}),
+    "fillet": ({"r": "n", "edges": "edges"}, {"optional": "flag"}), "chamfer": ({"r": "n", "edges": "edges"}, {"optional": "flag"}),
+}
+_ALSO = ("id", "type", "skip_if", "quote", "why", "note")
+_THREAD = re.compile(r"M\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)?|#\d+-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?(?:-\d+)? ?NPTF?|(?:G|Rp|Rc) ?\d+(?:/\d+)?", re.I)
+
+
+def _rows(v, n, key):
+    if not isinstance(v, (list, tuple)) or not v or not all(isinstance(r, (list, tuple)) and len(r) == n for r in v):
+        raise BadJob(f"{key} must be a list of {'pairs' if n == 2 else 'triples'}, got {v!r}")
+
+
+def _feature(f, n, vals, earlier):
+    """one element of `solid` checked at the given dim values -> (normalized copy, {field path: number})"""
+    key = f"solid[{n}]"
+    if not isinstance(f, dict):
+        raise BadJob(f"{key} must be an object, got {f!r}")
+    fid = f.get("id") or f"s{n}"
+    if not isinstance(fid, str) or fid in earlier:
+        raise BadJob(f"{key}.id must be a name used once, got {fid!r}")
+    t, key = f.get("type"), f"solid.{fid}"
+    if t not in SOLID:
+        raise BadJob(f"{key}.type must be one of {', '.join(SOLID)}, got {t!r}")
+    need, opt = SOLID[t]
+    _keys(f, (*_ALSO, *need, *opt), key)
+    lost = [k for k in need if f.get(k) is None]
+    if lost:
+        raise BadJob(f"{key}: a {t} needs {', '.join(lost)}")
+    num, c = {}, _Collect()
+
+    def val(v, k, lo=None):
+        x = _value(v, vals, f"{key}.{k}")
+        if lo is not None and not x > lo:
+            raise BadJob(f"{key}.{k} must be more than {lo:g}, but {v if isinstance(v, str) else format(v, 'g')} is {x:g}")
+        num[k] = x
+        return x
+    for k, how in {**need, **opt}.items():
+        v = f.get(k)
+        if v is None:
+            continue
+        with c:
+            if how in ("n", "p"):
+                val(v, k, 0 if how == "p" else None)
+            elif how == "i":
+                if abs(val(v, k, 0) - round(num[k])) > 1e-6:
+                    raise BadJob(f"{key}.{k} must be a whole number, got {num[k]:g}")
+            elif how in ("v3", "p3"):
+                if not isinstance(v, (list, tuple)) or len(v) != 3:
+                    raise BadJob(f"{key}.{k} must be three numbers, got {v!r}")
+                x = [val(w, f"{k}.{i}", 0 if how == "p3" else None) for i, w in enumerate(v)]
+                if k == "dir" and not any(abs(a) > 1e-9 for a in x):
+                    raise BadJob(f"{key}.dir has no direction")
+            elif how in ("uv", "rw", "uvd"):
+                _rows(v, 3 if how == "uvd" else 2, f"{key}.{k}")
+                x = [[val(w, f"{k}.{i}.{j}") for j, w in enumerate(r)] for i, r in enumerate(v)]
+                if how != "uvd" and len(x) < 3:
+                    raise BadJob(f"{key}.{k} needs at least 3 corners")
+                if how == "rw" and min(r for r, _ in x) < -1e-9:
+                    raise BadJob(f"{key}.{k} has a negative radius (the first number of each pair is the distance from the axis)")
+                if how == "uvd" and min(r[2] for r in x) < 0:
+                    raise BadJob(f"{key}.{k} has a negative diameter")
+                if how != "uvd":
+                    _simple(x, f"{key}.{k}")
+            elif how == "ax":
+                _pick(v, ("+x", "-x", "+y", "-y", "+z", "-z"), f"{key}.{k}")
+            elif how == "a":
+                _pick(v, ("x", "y", "z"), f"{key}.{k}")
+            elif how == "mode":
+                _pick(v, ("add", "cut"), f"{key}.mode")
+            elif how == "flag":
+                if not isinstance(v, bool):
+                    raise BadJob(f"{key}.{k} must be true or false, got {v!r}")
+            elif how == "id":
+                if v not in earlier:
+                    raise BadJob(f"{key}.of names {v!r}, which is not an earlier element of solid")
+                if earlier[v] in ("fillet", "chamfer"):
+                    raise BadJob(f"{key}.of names the {earlier[v]} {v!r}; only solids, holes and patterns can be repeated")
+            elif how == "thread":
+                if not isinstance(v, str) or not _THREAD.fullmatch(v.strip()):
+                    raise BadJob(f"{key}.thread must read like \"M5\", \"M10x1\", \"1/4-20\", \"#8-32\", \"1/8 NPT\" or \"G 1/4\", got {v!r}")
+            elif how in ("cbore", "csk"):
+                two = ("d", "depth") if how == "cbore" else ("d", "angle_deg")
+                _keys(v, two, f"{key}.{k}")
+                for q in two:
+                    val(v.get(q), f"{k}.{q}", 0)
+            elif how == "edges":
+                _edges(v, key, earlier)
+    with c:
+        if t in ("cylinder", "hole_at") and (f.get("axis") is None) == (f.get("dir") is None):
+            raise BadJob(f"{key}: give axis or dir, one of them")
+        if t == "hole_at":
+            if (f.get("d") is None) == (f.get("thread") is None):
+                raise BadJob(f"{key}: give d for a plain hole or thread for a tapped one, not both")
+            if bool(f.get("through")) == (f.get("depth") is not None):
+                raise BadJob(f"{key}: give depth or \"through\": true, one of them")
+            if f.get("cbore") and f.get("csk"):
+                raise BadJob(f"{key}: give cbore or csk, not both")
+            for k in ("cbore", "csk"):
+                if f.get(k) and num.get(k + ".d", math.inf) <= num.get("d", 0):
+                    raise BadJob(f"{key}.{k}.d must be larger than the hole d")
+        if t == "regular_prism" and num.get("n", 3) < 3:
+            raise BadJob(f"{key}.n must be at least 3 sides")
+        if t in ("fillet", "chamfer") and num.get("r", 0) < 0:
+            raise BadJob(f"{key}.r must not be negative")
+        if f.get("skip_if") is not None:
+            val(f["skip_if"], "skip_if")
+        for k in ("quote", "why"):
+            if f.get(k) is not None:
+                _words(f[k], f"{key}.{k}")
+        if not f.get("quote") and not f.get("why"):
+            raise BadJob(f"{key} needs a quote (the words of the request it comes from) or a why (the reason the part needs it)")
+    c.done()
+    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid}, num
+
+
+def _edges(v, key, earlier):
+    if v in ("vertical", "all"):
+        return
+    names = []
+    if isinstance(v, dict) and set(v) in ({"parallel"}, {"parallel", "of"}) and v["parallel"] in ("x", "y", "z"):
+        names = [v["of"]] if "of" in v else []
+    elif isinstance(v, dict) and set(v) == {"between"} and isinstance(v["between"], (list, tuple)) and len(v["between"]) == 2:
+        names = v["between"]
+    else:
+        raise BadJob(f"{key}.edges must be \"vertical\", \"all\", {{\"parallel\": \"x\", \"of\": id}} or {{\"between\": [id, id]}}, got {v!r}")
+    for i in names:
+        if i not in earlier:
+            raise BadJob(f"{key}.edges names {i!r}, which is not an earlier element of solid")
+
+
+def _simple(pts, key):
+    """a closed polygon must not cross itself and must enclose something"""
+    pts = [p for i, p in enumerate(pts) if math.dist(p, pts[i - 1]) > 1e-9]
+    n = len(pts)
+    if n < 3 or abs(sum(pts[i - 1][0] * p[1] - p[0] * pts[i - 1][1] for i, p in enumerate(pts))) < 1e-9:
+        raise BadJob(f"{key} encloses no area")
+    side = lambda a, b, p: (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    for i, j in itertools.combinations(range(n), 2):
+        a, b, p, q = pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]
+        if (i + 1) % n != j and (j + 1) % n != i and side(a, b, p) * side(a, b, q) < -1e-9 and side(p, q, a) * side(p, q, b) < -1e-9:
+            raise BadJob(f"{key} crosses itself between corners {i + 1} and {j + 1}; list the corners in order round the outline")
+
+
+def _solid(raw, vals):
+    c, out, earlier = _Collect(), [], {}
+    for n, f in enumerate(raw):
+        with c:
+            g, _ = _feature(f, n, vals, earlier)
+            out.append(g)
+        if isinstance(f, dict):
+            earlier[str(f.get("id") or f"s{n}")] = f.get("type")          # also a wrong one, so that later elements are not blamed for it
+    c.done()
+    if out and (out[0]["type"] not in SOLID or "mode" not in SOLID[out[0]["type"]][1] or out[0].get("mode", "add") != "add"):
+        raise BadJob(f"solid.{out[0]['id']}: the first element must add material")
+    return out
+
+
+def numbers(spec, pick="mid", **fixed):
+    """{element id: {field path: number}} of a validated spec's solid at one choice of the free dims"""
+    vals, earlier, out = env(spec, pick, **fixed), {}, {}
+    for n, f in enumerate(spec.get("solid") or []):
+        out[f["id"]] = _feature(f, n, vals, earlier)[1]
+        earlier[f["id"]] = f["type"]
+    return out
+
+
+def nominal(spec):
+    return numbers(spec)
+
+
+def holes(spec):
+    """[{"id", "d" (None when tapped), "thread", "through", "count"}] of every round hole the spec names, interfaces and solid, counted through the patterns"""
+    num, out, mult = numbers(spec), [], {}
+    for f in spec.get("solid") or []:
+        v, t = num[f["id"]], f["type"]
+        if t.startswith("pattern"):
+            k = round(v["nu"] * v["nv"]) if t == "pattern_rect" else round(v["count"])
+            src = mult.get(f["of"])
+            if src:
+                src["count"] += src["each"].get(f["of"], src["count"]) * (k - 1)
+                src["each"][f["id"]], mult[f["id"]] = src["each"].get(f["of"], 1) * k, src
+        elif t == "hole_at" or t == "cylinder" and f.get("mode") == "cut":
+            h = {"id": f["id"], "d": v.get("d"), "thread": f.get("thread"), "through": bool(f.get("through")) if t == "hole_at" else None, "count": 1, "each": {f["id"]: 1}}
+            out.append(h)
+            mult[f["id"]] = h
+    for h in out:
+        del h["each"]
+    vals = env(spec)
+    for f in spec.get("interfaces") or []:
+        if f["kind"] == "bolt_pattern":
+            m = f["screw"] and float(f["screw"][1:])
+            if any(h["count"] == f["count"] and (h["thread"] == f["screw"] if f["hole"] == "tapped" else h["d"] and (_close(h["d"], _value(f["d_mm"], vals, "d_mm")) if f["d_mm"] else m <= h["d"] <= 1.25 * m + 0.5)) for h in out):
+                continue          # the interface names holes the solid already has
+            out.append({"id": f["id"], "d": _value(f["d_mm"], vals, "d_mm") if f["d_mm"] else None, "thread": f["screw"] if f["hole"] == "tapped" else None, "screw": f["screw"], "through": None, "count": f["count"]})
+        elif f["kind"] == "bore" and not any(h["d"] and _close(h["d"], _value(f["d_mm"], vals, "d_mm")) for h in out):
+            out.append({"id": f["id"], "d": _value(f["d_mm"], vals, "d_mm"), "thread": None, "through": True, "count": 1})
+    return out
+
+
+def doubts(spec):
+    """sentences about the ends of the free ranges: the search copes with a design that cannot be built, but it is usually a slip in the bounds"""
+    out, dims = [], spec.get("dims") or {}
+    for name in [n for n, d in dims.items() if "free" in d]:
+        for end, v in zip(("lowest", "highest"), dims[name]["free"]):
+            try:
+                numbers(spec, **{name: v})
+            except BadJob as e:
+                out.append(f"with {name} at its {end} value {v:g}: {e}; tighten dims.{name}.free or change the expression")
+    return out
+
+
 def validate(spec):
     from .matdb import MATERIALS
     _keys(spec, TOP, "spec")
     if spec.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {spec['schema']!r}")
+    c = _Collect()
     s = {"schema": SCHEMA, "name": spec.get("name") or "part", "text": spec.get("text") or ""}
-    for k in ("name", "text"):
-        if not isinstance(s[k], str):
-            raise BadJob(f"{k} must be text, got {s[k]!r}")
-    if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", s["name"]):
-        raise BadJob(f"name must be letters, digits, '-', '_' or '.' (it names files), got {s['name']!r}")
-    s["material"] = _pick(spec.get("material"), tuple(MATERIALS), "material", null=True)
-    s["process"] = _pick(spec.get("process"), PROCESSES, "process", null=True)
-    s["interfaces"] = [_interface(f, i) for i, f in enumerate(_list(spec, "interfaces"))]
+    with c:
+        for k in ("name", "text"):
+            if not isinstance(s[k], str):
+                raise BadJob(f"{k} must be text, got {s[k]!r}")
+        if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", s["name"]):
+            raise BadJob(f"name must be letters, digits, '-', '_' or '.' (it names files), got {s['name']!r}")
+    with c:
+        s["material"] = _pick(spec.get("material"), tuple(MATERIALS), "material", null=True)
+    with c:
+        s["process"] = _pick(spec.get("process"), PROCESSES, "process", null=True)
+    if spec.get("material_name"):
+        with c:
+            s["material_name"] = _words(spec["material_name"], "material_name")
+    # described solid. Everything below may use expressions of dims; those that no free dim touches become numbers here and are remembered in `exprs`
+    dims, vals, solid = {}, {}, []
+    with c:
+        dims = _dims(spec.get("dims"))
+        vals = _env(dims)
+    if not c.problems or dims or not spec.get("dims"):
+        with c:
+            solid = _solid(_list(spec, "solid"), vals)
+    if dims or solid:
+        s["dims"], s["solid"] = dims, solid
+    got, lists, bad_ids = {}, {}, set()
+    for part in ("interfaces", "stated_dims"):
+        lists[part] = []
+        for i, f in enumerate(_list(spec, part)):
+            path = f"{part}.{f.get('id') or 'i%d' % i}" if part == "interfaces" and isinstance(f, dict) else f"{part}.{i}"
+            try:
+                lists[part].append(_plug(f, path, dims, vals, got))
+            except BadJob as e:
+                c.problems.append(str(e))
+                bad_ids.add(f.get("id"))
+    s["interfaces"] = []
+    for i, f in enumerate(lists["interfaces"]):
+        n = len(c.problems)
+        with c:
+            s["interfaces"].append(_interface(f, i))
+        if len(c.problems) > n and isinstance(f, dict):
+            bad_ids.add(f.get("id"))
     ids = [f["id"] for f in s["interfaces"]]
-    for i in ids:
-        if ids.count(i) > 1:
-            raise BadJob(f"interfaces: the id {i!r} is used twice")
+    for i in dict.fromkeys(i for i in ids if ids.count(i) > 1):
+        c.problems.append(f"interfaces: the id {i!r} is used twice")
     first = next((f for f in s["interfaces"] if f["role"] == "fixed"), None)
-    if first and first["at"] != [0, 0, 0]:
-        raise BadJob(f"interfaces: the first fixed interface ({first['id']}) must sit at [0, 0, 0], got {first['at']}")
+    if first and not solid and first["at"] != [0, 0, 0]:          # a described solid has its own coordinates
+        c.problems.append(f"interfaces: the first fixed interface ({first['id']}) must sit at [0, 0, 0], got {first['at']}")
 
     def known(i, key):
-        if i not in ids:
+        if i not in ids and i not in bad_ids:
             raise BadJob(f"{key} names the interface {i!r}, which is not in interfaces ({', '.join(ids) or 'none'})")
         return i
     s["loads"] = []
     for n, w in enumerate(_list(spec, "loads")):
-        key = f"loads[{n}]"
-        _keys(w, ("on", "force_n", "moment_nmm", "pressure_mpa", "case"), key)
-        what = [k for k in ("force_n", "moment_nmm", "pressure_mpa") if w.get(k) is not None]
-        if len(what) != 1:
-            raise BadJob(f"{key} needs exactly one of force_n, moment_nmm, pressure_mpa")
-        v = _num(w[what[0]], f"{key}.pressure_mpa") if what[0] == "pressure_mpa" else _vec(w[what[0]], f"{key}.{what[0]}")
-        if v == 0 or v == [0, 0, 0]:
-            raise BadJob(f"{key}.{what[0]} is zero")
-        case = w.get("case", "main")
-        if not isinstance(case, str) or not case:
-            raise BadJob(f"{key}.case must be a name, got {case!r}")
-        s["loads"].append({"on": known(w.get("on"), key + ".on"), what[0]: v, "case": case})
-    if s["loads"] and not first and not spec.get("missing"):
-        raise BadJob("loads are given but no interface has the role fixed, so nothing holds the part")
-    size = spec.get("size_mm") or {}
-    _keys(size, ("x", "y", "z"), "size_mm")
+        with c:
+            key = f"loads[{n}]"
+            _keys(w, ("on", "force_n", "moment_nmm", "pressure_mpa", "case", "quote"), key)
+            what = [k for k in ("force_n", "moment_nmm", "pressure_mpa") if w.get(k) is not None]
+            if len(what) != 1:
+                raise BadJob(f"{key} needs exactly one of force_n, moment_nmm, pressure_mpa")
+            v = _num(w[what[0]], f"{key}.pressure_mpa") if what[0] == "pressure_mpa" else _vec(w[what[0]], f"{key}.{what[0]}")
+            if v == 0 or v == [0, 0, 0]:
+                raise BadJob(f"{key}.{what[0]} is zero")
+            case = w.get("case", "main")
+            if not isinstance(case, str) or not case:
+                raise BadJob(f"{key}.case must be a name, got {case!r}")
+            s["loads"].append({"on": known(w.get("on"), key + ".on"), what[0]: v, "case": case, **({"quote": _words(w["quote"], key + ".quote")} if w.get("quote") else {})})
+    if s["loads"] and not first and not spec.get("missing") and not bad_ids:
+        c.problems.append("loads are given but no interface has the role fixed, so nothing holds the part")
     s["size_mm"] = {}
-    for a, c in size.items():
-        _keys(c, ("eq", "max", "min"), f"size_mm.{a}")
-        c = {k: _num(v, f"size_mm.{a}.{k}", lo=0) for k, v in c.items() if v is not None}
-        if "eq" in c and len(c) > 1 and not c.get("min", 0) <= c["eq"] <= c.get("max", math.inf) or c.get("min", 0) > c.get("max", math.inf):
-            raise BadJob(f"size_mm.{a} contradicts itself: {c}")
-        if c:
-            s["size_mm"][a] = c
+    with c:
+        size = _plug(spec.get("size_mm") or {}, "size_mm", dims, vals, got)
+        _keys(size, ("x", "y", "z"), "size_mm")
+        for a, k in size.items():
+            _keys(k, ("eq", "max", "min"), f"size_mm.{a}")
+            k = {q: _num(v, f"size_mm.{a}.{q}", lo=0) for q, v in k.items() if v is not None}
+            if "eq" in k and len(k) > 1 and not k.get("min", 0) <= k["eq"] <= k.get("max", math.inf) or k.get("min", 0) > k.get("max", math.inf):
+                raise BadJob(f"size_mm.{a} contradicts itself: {k}")
+            if k:
+                s["size_mm"][a] = k
     s["features"] = []
     for n, f in enumerate(_list(spec, "features")):
-        _keys(f, ("kind", "value_mm", "of"), f"features[{n}]")
-        s["features"].append({"kind": _pick(f.get("kind"), FEATURES, f"features[{n}].kind"), "value_mm": _num(f.get("value_mm"), f"features[{n}].value_mm", lo=0, null=True), "of": f.get("of")})
-    lim = spec.get("limits") or {}
-    _keys(lim, LIMITS, "limits")
-    s["limits"] = {k: _num(v, f"limits.{k}", lo=0) for k, v in lim.items() if v is not None}
+        with c:
+            _keys(f, ("kind", "value_mm", "of"), f"features[{n}]")
+            s["features"].append({"kind": _pick(f.get("kind"), FEATURES, f"features[{n}].kind"), "value_mm": _num(f.get("value_mm"), f"features[{n}].value_mm", lo=0, null=True), "of": f.get("of")})
+    s["limits"] = {}
+    with c:
+        lim = _plug(spec.get("limits") or {}, "limits", dims, vals, got)
+        _keys(lim, LIMITS, "limits")
+        s["limits"] = {k: _num(v, f"limits.{k}", lo=0) for k, v in lim.items() if v is not None}
     s["stated_dims"] = []
-    for n, d in enumerate(_list(spec, "stated_dims")):
-        _keys(d, ("what", "value", "of", "op"), f"stated_dims[{n}]")
-        if not isinstance(d.get("what"), str) or not d["what"]:
-            raise BadJob(f"stated_dims[{n}].what must name a dimension")
-        s["stated_dims"].append({"what": d["what"], "value": _num(d.get("value"), f"stated_dims[{n}].value", lo=0), "of": d.get("of"), "op": _pick(d.get("op", "eq"), ("eq", "max", "min"), f"stated_dims[{n}].op")})
+    for n, d in enumerate(lists["stated_dims"]):
+        with c:
+            _keys(d, ("what", "value", "of", "op"), f"stated_dims[{n}]")
+            if not isinstance(d.get("what"), str) or not d["what"]:
+                raise BadJob(f"stated_dims[{n}].what must name a dimension")
+            s["stated_dims"].append({"what": d["what"], "value": _num(d.get("value"), f"stated_dims[{n}].value", lo=0), "of": d.get("of"), "op": _pick(d.get("op", "eq"), ("eq", "max", "min"), f"stated_dims[{n}].op")})
     s["keepouts"] = []
     for n, k in enumerate(_list(spec, "keepouts")):
-        _keys(k, ("min", "max", "why"), f"keepouts[{n}]")
-        lo, hi = _vec(k.get("min"), f"keepouts[{n}].min"), _vec(k.get("max"), f"keepouts[{n}].max")
-        if not all(a < b for a, b in zip(lo, hi)):
-            raise BadJob(f"keepouts[{n}]: min must be below max on every axis")
-        s["keepouts"].append({"min": lo, "max": hi, "why": str(k.get("why", ""))})
-    for name, need, opt in (("assumed", ("key", "value", "why"), ()), ("missing", ("key", "question"), ()), ("derived", ("key", "value", "expr"), ("why",))):
-        s[name] = []
+        with c:
+            _keys(k, ("min", "max", "why"), f"keepouts[{n}]")
+            lo, hi = _vec(k.get("min"), f"keepouts[{n}].min"), _vec(k.get("max"), f"keepouts[{n}].max")
+            if not all(a < b for a, b in zip(lo, hi)):
+                raise BadJob(f"keepouts[{n}]: min must be below max on every axis")
+            s["keepouts"].append({"min": lo, "max": hi, "why": str(k.get("why", ""))})
+    for name, need, opt in (("assumed", ("key", "value", "why"), ()), ("missing", ("key", "question"), ()), ("derived", ("key", "value", "expr"), ("why",)), ("notes", ("quote", "why"), ())):
+        rows = []
         for n, d in enumerate(_list(spec, name)):
-            _keys(d, need + opt, f"{name}[{n}]")
-            for k in need:
-                if k not in d:
-                    raise BadJob(f"{name}[{n}] needs {k!r}")
-            s[name].append(dict(d))
-    s["unsupported"] = _list(spec, "unsupported")
-    if not all(isinstance(u, str) and u for u in s["unsupported"]):
-        raise BadJob("unsupported must be a list of phrases")
-    if not s["interfaces"] and not s["size_mm"] and not s["missing"] and not s["unsupported"]:
-        raise BadJob("the spec has no interfaces and no size, so there is nothing to build")
+            with c:
+                _keys(d, need + opt, f"{name}[{n}]")
+                for k in need:
+                    if k not in d:
+                        raise BadJob(f"{name}[{n}] needs {k!r}")
+                for k in ("quote", "why", "question", "key"):
+                    if k in need:
+                        _words(d[k], f"{name}[{n}].{k}")
+                rows.append(dict(d))
+        if rows or name != "notes":
+            s[name] = rows
+    with c:
+        s["unsupported"] = _list(spec, "unsupported")
+        if not all(isinstance(u, str) and u for u in s["unsupported"]):
+            raise BadJob("unsupported must be a list of phrases")
+    c.done()
+    if not s["interfaces"] and not s["size_mm"] and not solid and not s["missing"] and not s["unsupported"]:
+        raise BadJob("the spec has no interfaces, no solid and no size, so there is nothing to build")
+    if dims and not solid and not s["interfaces"] and not s["missing"] and not s["unsupported"]:
+        raise BadJob("the spec has dims but no solid and no interfaces that use them")
+    # every choice the reader made is listed
+    have = {a["key"] for a in s["assumed"]}
+    for key, value, why in [(f"dims.{n}", d["value"], d["why"]) for n, d in dims.items() if "value" in d and "why" in d] + [(f"solid.{f['id']}", f["type"], f["why"]) for f in solid if f.get("why")] \
+            + [(f"context.note{i}", n["quote"], n["why"]) for i, n in enumerate(s.get("notes", []))]:
+        if key not in have:
+            s["assumed"].append({"key": key, "value": value, "why": why})
+    free = {p: e for p, e in got.items() if e[1]}
+    for part in ("size_mm", "limits", "stated_dims"):
+        s[part] = _unplug(s[part], part, free)
+    s["interfaces"] = [_unplug(f, f"interfaces.{f['id']}", free) for f in s["interfaces"]]
+    for f in s["interfaces"]:
+        if f["kind"] == "region" and f["at"] == [None] * 3:          # its centre
+            f["at"] = [(a + b) / 2 if not isinstance(a, str) and not isinstance(b, str) else f"(({a}) + ({b})) / 2" for a, b in zip(f["min"], f["max"])]
+    ex = {p: e for p, (e, fr) in got.items() if not fr}
+    for p, e in (spec.get("exprs") or {}).items():          # a spec that was validated before
+        v = next((v for q, _, v in _leaves(s) if q == p), None)
+        if v is not None and not isinstance(v, str) and _close(v, _value(e, vals, p)):
+            ex[p] = e
+    if ex:
+        s["exprs"] = ex
+    if spec.get("read_by"):
+        s["read_by"] = str(spec["read_by"])
     return s
 
 
@@ -235,6 +705,10 @@ def refusal(spec):
         out.append("not supported: " + "; ".join(spec["unsupported"]))
     if spec.get("missing"):
         out.append("needs an answer: " + " ".join(m["question"] for m in spec["missing"]))
+    if spec.get("material_name") and not spec.get("material"):
+        why = "loads" if spec.get("loads") else next((k for k in ("max_deflection_mm", "min_safety_factor", "max_mass_g") if k in (spec.get("limits") or {})), None)
+        if why:
+            out.append(f"no strength record for {spec['material_name']!r}, so {'the loads' if why == 'loads' else why} cannot be checked")
     return ". ".join(out) or None
 
 
