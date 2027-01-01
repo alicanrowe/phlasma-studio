@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { h, mark, s as svg, say } from './dom.js';
-import { clockWords, exact, low, num, plural, scaleOf, seconds, shown, shownUnit, typed, unit, when, withUnit } from './format.js';
+import { clockWords, exact, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, typed, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { checkWords, namedIn, partName, reason, short, stageWords } from './plain.js';
 import { Proof, summary, tightest } from './proof.js';
@@ -239,7 +239,7 @@ function trial(d, inputs) {
 // ---- two versions against each other
 async function compare(id) {
   const now = get().view, other = await api.view(id).catch(() => null); if (!other || !now || get().view !== now) return;
-  const l = familyOf(get().runs, now.id), name = (v) => { const r = l.find((x) => x.id === v.id); return r ? low(versionName(r, l)) : v.title; }, older = other.created < now.created ? [other, now] : [now, other];
+  const l = familyOf(get().runs, now.id), name = (v) => { const r = l.find((x) => x.id === v.id); return r ? versionName(r, l) : v.title; }, older = other.created < now.created ? [other, now] : [now, other];
   stage.cmpNames = older.map(name); set({ cmp: { a: older[0], b: older[1], names: older.map(name), how: get().cmp?.how || 'over' }, sel: null }); roll.scrollTop = 0; await stage.compare(older[0], older[1], get().cmp.how);
 }
 function how(k) { const c = get().cmp; set({ cmp: { ...c, how: k } }); stage.compare(c.a, c.b, k); }
@@ -271,11 +271,11 @@ function draw() {
   const freed = new Set((s.fixes?.fixes || []).filter((f) => f.result === 'verified').flatMap((f) => Object.keys(f.set).filter((k) => f.set[k] === null)));
   const mine = bad ? held.filter((x) => (check.inputs || []).includes(x.key) || freed.has(x.key)) : []; // a run that passed once this size was let go is the proof // a held size that bears on the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
-  sentence.render({ verb: now.verb, title: now.title, inputs, held, was: cmp ? {} : was, lit, blame: refused || bad, blameHeld: mine.length > 0 && !n, staged: n });
+  sentence.render({ verb: now.verb, title: now.title, inputs, held, was: cmp ? {} : was, lit, blame: refused || bad, blameHeld: n ? [] : mine.map((x) => x.key), staged: n });
   stage.light(new Set(check?.inputs || [])); stage.el.classList.toggle('busy', !!live && !!view);
   work.classList.toggle('staged', n > 0 && !live); stale.hidden = !(n && !live && !cmp && view?.checks?.length);
   if (live) running(live, view, n); else { clearInterval(tick); tick = 0; if (cmp) compared(cmp); else if (n) notYet(view, n); else finished(s, mine.map((x) => x.key)); }
-  if (view?.checks?.length && !cmp) { proof.el.hidden = false; const k = [view.id, prev?.id, s.sel, !!live, n > 0, held.map((x) => x.key), mine.map((x) => x.key)].join(); if (k !== proof.key) { proof.key = k; proof.render(view, live ? null : prev, live || n ? null : s.sel, { held, blame: mine.map((x) => x.key), tell: (key, isHeld, el) => { if (isHeld) { const x = held.find((q) => q.key === key); sizeBox({ label: x.label, unit: x.unit, value: x.value, pin: key }, el); } else sentence.focus(key); } }); } } else { proof.el.hidden = true; proof.key = ''; }
+  if (view?.checks?.length && !cmp && !live) { proof.el.hidden = false; const k = [view.id, prev?.id, s.sel, !!live, n > 0, held.map((x) => x.key), mine.map((x) => x.key)].join(); if (k !== proof.key) { proof.key = k; proof.render(view, live ? null : prev, live || n ? null : s.sel, { held, blame: mine.map((x) => x.key), tell: (key, isHeld, el) => { if (isHeld) { const x = held.find((q) => q.key === key); sizeBox({ label: x.label, unit: x.unit, value: x.value, pin: key }, el); } else sentence.focus(key); } }); } } else { proof.el.hidden = true; proof.key = ''; }
   requestAnimationFrame(() => { edges(); leader(); });
 }
 
@@ -354,7 +354,7 @@ function finished(s, blame = []) {
 /** only what differs, older on the left */
 function compared(c) {
   delete panel.dataset.run; const B = (k, t) => h('button', { type: 'button', 'aria-pressed': String(c.how === k), onclick: () => how(k), text: t });
-  panel.replaceChildren(h('h2', { class: 'verdict', text: 'Two versions' }), h('p', { class: 'sub', text: `${c.names[0].charAt(0).toUpperCase()}${c.names[0].slice(1)}, against ${c.names[1]}.` }), h('div', { class: 'acts' }, h('div', { class: 'picker' }, B('over', 'One over the other'), B('side', 'Side by side')), h('button', { type: 'button', class: 'line', onclick: uncompare, text: 'Done' })));
+  panel.replaceChildren(h('h2', { class: 'verdict', text: 'Two versions' }), h('p', { class: 'sub', text: `“${c.names[0]}” against “${c.names[1]}”.` }), h('div', { class: 'acts' }, h('div', { class: 'picker' }, B('over', 'One over the other'), B('side', 'Side by side')), h('button', { type: 'button', class: 'line', onclick: uncompare, text: 'Done' })));
   const d = differences(c.a, c.b), was = new Map((c.a.checks || []).map((x) => [checkWords(x).name, x])), ck = (c.b.checks || []).map((x) => [checkWords(x).name, was.get(checkWords(x).name), x]).filter(([, o, x]) => o && short(o) !== short(x));
   const sec = (t, rows) => (rows.length ? h('section', { class: 'changes' }, h('h3', { text: t }), h('ul', { class: 'pairs' }, rows)) : null);
   first.replaceChildren(...[sec('Asked for', d.inputs), sec('What that changed', d.sizes), sec('Distance from the limit', ck.map(([n, o, x]) => pair(n, short(o), short(x)))), d.inputs.length + d.sizes.length + ck.length ? null : h('p', { class: 'dim-text', text: 'Nothing differs between these two.' })].filter(Boolean)); last.replaceChildren(); about.replaceChildren();
@@ -375,7 +375,7 @@ function fixList(v, f) {
   box.append(h('h3', { text: f.fixes?.length ? (f.fixes.length === 1 ? 'One change that fixes it' : 'Any one of these fixes it') : searching ? 'Looking for a change that fixes it' : 'No single change was found that fixes it' }));
   const tried = (x) => (x.result === 'verified' ? 'Every check passes' : 'It can be built, checks still to run'), mixed = new Set((f.fixes || []).map(tried)).size > 1;
   if (f.fixes?.length && !mixed) box.append(h('p', { class: 'dim-text', text: f.fixes[0].result === 'verified' ? 'Tried already: every check passes.' : 'Tried already: it can be built. The checks run when you apply it.' }));
-  if (f.fixes?.length) { const li = f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => run(x.set) }, h('span', { class: 'fix-say', text: x.text?.replace(/\bPHLASMA\b/g, 'Phlasma').replace(/\b\d{4,}\b/g, (n) => num(Number(n))) || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), mixed ? h('span', { class: 'fix-how', text: tried(x) }) : null, h('span', { class: 'fix-go', text: 'Apply' })))); box.append(h('ul', {}, li.slice(0, 3))); if (li.length > 3) box.append(h('details', { class: 'working' }, h('summary', { text: li.length === 4 ? 'One other way' : `${li.length - 3} other ways` }), h('ul', {}, li.slice(3)))); }
+  if (f.fixes?.length) { const li = f.fixes.map((x) => h('li', {}, h('button', { type: 'button', class: 'fix', onclick: () => run(x.set) }, h('span', { class: 'fix-say', text: (x.text && regroup(x.text).replace(/\bPHLASMA\b/g, 'Phlasma')) || Object.entries(x.set).map(([k, n]) => `Change ${name(k)?.label.toLowerCase() || k} to ${num(n)} ${unit(name(k)?.unit)}`).join(' and ') }), mixed ? h('span', { class: 'fix-how', text: tried(x) }) : null, h('span', { class: 'fix-go', text: 'Apply' })))); box.append(h('ul', {}, li.slice(0, 3))); if (li.length > 3) box.append(h('details', { class: 'working' }, h('summary', { text: li.length === 4 ? 'One other way' : `${li.length - 3} other ways` }), h('ul', {}, li.slice(3)))); }
   if (searching) box.append(h('p', { class: 'dim-text looking', text: 'Trying one change at a time…' })); else if (!f.fixes?.length) box.append(h('p', { class: 'dim-text', text: 'Try changing two values at once, or ask for less.' }));
   return box;
 }

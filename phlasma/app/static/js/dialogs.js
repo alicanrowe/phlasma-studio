@@ -1,7 +1,7 @@
 // The files for a part, the versions of a part, and the wall of everything made so far.
 import { api } from './api.js';
 import { h, mark } from './dom.js';
-import { bytes, nice, num, plural, when } from './format.js';
+import { bytes, nice, num, plural, regroup, when } from './format.js';
 import { fileWords } from './plain.js';
 import { picture } from './thumbs.js';
 
@@ -82,7 +82,7 @@ export class Wall {
   card(l, top) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
     const pic = h('span', { class: 'pic', data: { run: show?.id || '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'No such part exists' : WORD[top.status] })); if (show) this.see.observe(pic);
-    const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: top.request || top.title }),
+    const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: regroup(top.request || top.title) }),
       h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), WORD[top.status] || top.status, h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
     if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: `${num(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', { text: versionName(r, l) })))))); li.append(d); }
     return li;

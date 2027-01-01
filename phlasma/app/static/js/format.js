@@ -3,7 +3,9 @@ const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times',
 
 /** commas from a thousand up, in the sentence, on the part and in the proof alike */
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
-export const THIN = '\u2009';
+export const THIN = '\u2060\u2009\u2060';
+/** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
+export const regroup = (t) => String(t ?? '').replace(/\b(\d{4,})(?=(?: to [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
 
 export function num(v) {
   if (v == null || v === '') return '';

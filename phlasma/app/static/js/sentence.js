@@ -29,7 +29,7 @@ export class Sentence {
     const assumed = model.inputs.some((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
-      ...(held.length ? [h('span', { class: `held${model.blameHeld ? ' blame' : ''}` }, 'You’re holding ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: 'link held-v', onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the held ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'let go' }), ')']), '.')] : []),
+      ...(held.length ? [h('span', { class: 'held' }, 'You’re holding ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the held ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'let go' }), ')']), '.')] : []),
       ...(assumed ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), 'assumed, not asked for')] : []));
   }
 
@@ -137,7 +137,7 @@ export class Sentence {
   drop(k) { const b = this.boxes.get(k), had = k in this.drafts; if (b) { b.typing = false; this.bad(k, b, ''); } delete this.drafts[k]; if (b) this.paint(k, b); if (had) this.onDraft?.(k); }
   /** put them all back */
   discard() { const had = Object.keys(this.drafts); this.drafts = {}; for (const [k, b] of this.boxes) { b.typing = false; this.bad(k, b, ''); this.paint(k, b); } this.close(); if (had.length) this.onDraft?.(); }
-  commit() { this.close(); this.onCommit?.(); }
+  commit() { this.close(); if (this.auto && this.el.contains(document.activeElement)) document.activeElement.blur(); this.onCommit?.(); }
   settle() { this.drafts = {}; for (const b of this.boxes.values()) b.typing = false; this.close(); }
 
   focus(k) { const b = this.boxes.get(k); if (b) { b.input.focus({ preventScroll: false }); b.input.select?.(); } }

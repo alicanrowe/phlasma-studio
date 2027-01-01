@@ -1,6 +1,6 @@
 // What each check is called and what it means, in plain English. The numbers always come from the check itself.
 // A check with no entry here keeps its own name, tidied of raw figures.
-import { num, nice, withUnit } from './format.js';
+import { num, nice, regroup, withUnit } from './format.js';
 
 const R = [
   // connected, moving, colliding: the yes-or-no checks
@@ -109,7 +109,7 @@ export function short(c) {
   if (c.yes_no || r == null) return c.status === 'fail' ? 'no' : 'yes';
   const most = c.op?.startsWith('<'), past = most && r > 0 ? 1 / r - 1 : 1 - r;
   if (c.status === 'fail') return `${past < 0.01 ? 'just' : `${num(Math.round(past * 100))}%`} ${most ? 'over' : 'short'}`;
-  if (r > 1e5) return 'exact';
+  if (r > 1e5) return /ratio|match|closed|clash|jam|mesh/i.test(c.name) ? 'exact' : 'far clear';
   if (r < 1.005) return 'right at its limit';
   return r < 4 ? `${Math.max(1, Math.round((r - 1) * 100))}% clear` : r > 100 ? 'over 100× clear' : `${num(Math.round(r))}× clear`;
 }
@@ -119,7 +119,7 @@ export function answer(c) {
   if (c.status === 'open') return 'There isn’t enough information to settle this one.';
   const yes = c.status === 'pass' ? 'Yes.' : 'No.', r = ratio(c);
   if (c.yes_no || r == null || typeof c.value !== 'number') return yes;
-  if (r > 1e5) return `${yes} There’s nothing between them to measure.`;
+  if (r > 1e5) return `${yes} There’s nothing to measure between the two.`;
   const most = c.op?.startsWith('<'), u = bare(c.unit);
   if (!c.unit && most && c.limit === 1) return `${yes} It uses ${num(c.value * 100)}% of what it can take.`;
   if (most) return `${yes} It comes to ${fig(c.value, u)}, and up to ${fig(c.limit, u)} is allowed.`;
@@ -132,7 +132,7 @@ export function reason(text) {
   t = t.replace(/and survives the hand overload at ([\d.]+) times proof/, 'and still survives being overtightened by hand');
   if (!t) return '';
   t = t.replace(/(\d) (N m|N|mm|MPa|rpm|h|kg|times|hours)\b/g, '$1\u00a0$2').replace(/\u00a0N m/g, '\u00a0N\u00a0m');
-  t = t.charAt(0).toUpperCase() + t.slice(1);
+  t = regroup(t.charAt(0).toUpperCase() + t.slice(1));
   return /[.!?]$/.test(t) ? t : `${t}.`;
 }
 

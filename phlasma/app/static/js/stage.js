@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { num, plural, unit, withUnit } from './format.js';
+import { num, plural, regroup, withUnit } from './format.js';
 import { partName } from './plain.js';
 import { Dims } from './view3d/dims.js';
 import { RAMP_CSS } from './view3d/studio.js';
@@ -170,7 +170,7 @@ export class Stage {
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
     this.shown = null; this.dims.set([]); this.dims.hide(true);
     const P = part?.pose, at = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2] + P[r + 3]) : p), dir = (p) => (P ? [0, 4, 8].map((r) => P[r] * p[0] + P[r + 1] * p[1] + P[r + 2] * p[2]) : p);
-    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, l.text); this.tags.append(el); return { ...l, el }; });
+    this.labels = [...(sim.loads || []).slice(0, 5).map((l) => ({ at: at(l.at), vec: l.vec && l.kind !== 'torque' ? dir(l.vec) : null, text: l.label, kind: 'load' })), ...(sim.fixed || []).slice(0, 4).map((l) => ({ at: at(l.at), text: l.label, kind: 'fixed' }))].map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { ...l, el }; });
     this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
 
     const Y = sim.yield_mpa, pct = Y ? (100 * sim.max_mpa) / Y : null, bend = sim.max_disp_mm ? (this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : ', drawn at true size') : '';
@@ -196,6 +196,7 @@ export class Stage {
   placeTags() {
     const taken = [];
     for (const l of this.labels || []) {
+      if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x ?? p[0]), ys = q.map((p) => p.y ?? p[1]); l.el.style.transform = `translate(${(Math.min(...xs) + Math.max(...xs) - l.el.offsetWidth) / 2}px,${Math.min(this.v.h - 30, Math.max(...ys) + 10)}px)`; continue; } // a version's name stands under it
       const p = this.v.project(l.at); let x = p[0], y = p[1], d = [0, -1];
       if (l.vec) { const n = Math.hypot(...l.vec) || 1, q = this.v.project(l.at.map((a, i) => a + (l.vec[i] / n) * this.v.size * 0.2)), m = Math.hypot(q[0] - x, q[1] - y) || 1; d = [(q[0] - x) / m, (q[1] - y) / m]; }
       const w = l.el.offsetWidth, hh = l.el.offsetHeight, ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI, sgn = l.vec ? -1 : 1;
@@ -204,7 +205,6 @@ export class Stage {
       bx = Math.min(this.v.w - w - 8, Math.max(8, bx)); by = Math.min(this.v.h - hh - 10, Math.max(8, by));
       for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 6 && by + hh > t[1] - 6); k++) by += hh + 6;
       taken.push([bx, by, bx + w, by + hh]); l.el.style.transform = `translate(${bx}px,${by}px)`;
-      if (l.kind === 'name') continue;
       if (!l.pin) { l.pin = h('span', { class: `pin ${l.kind}` }); this.tags.append(l.pin); }
       l.pin.style.transform = `translate(${x}px,${y}px) rotate(${ang}deg)`;
     }
@@ -274,8 +274,8 @@ export class Stage {
       const v0 = viewFor(b.verb, { x: 1, y: 1, z: 1 }), rx = -Math.sin(v0.az), ry = Math.cos(v0.az), ax = Math.abs(rx) > Math.abs(ry) ? 0 : 1, sg = (ax ? ry : rx) > 0 ? 1 : -1, ba = box(A), bb = box(B), gap = 0.18 * Math.max(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k])); // apart along whichever way runs across the screen
       const by = sg > 0 ? ba[1][ax] - bb[0][ax] + gap : ba[0][ax] - bb[1][ax] - gap, move = (p, d) => { const q = [...p.pose]; q[4 * ax + 3] += d; return q; };
       await this.v.showParts([...A.map((p) => ({ ...p, id: `a-${p.id}` })), ...B.map((p) => ({ ...p, id: `b-${p.id}`, pose: move(p, by) }))], [], (x) => x);
-      const mid = (q, d) => [0, 1, 2].map((k) => (k === 2 ? q[1][2] : (q[0][k] + q[1][k]) / 2 + (k === ax ? d : 0)));
-      this.labels = [[mid(ba, 0), names[0]], [mid(bb, by), names[1]]].map(([at, text]) => { const el = h('div', { class: 'tag name', text }); this.tags.append(el); return { at, el, kind: 'name' }; });
+      const far = (q, d) => [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [0, 1, 2].map((k) => q[(n >> k) & 1][k] + (k === ax ? d : 0)));
+      this.labels = [[far(ba, 0), names[0]], [far(bb, by), names[1]]].map(([pts, text]) => { const el = h('div', { class: 'tag name', text }); this.tags.append(el); return { pts, at: pts[0], el, kind: 'name' }; });
     }
     if (this.cmp === b) { this.frame(false); this.v.draw(); }
   }

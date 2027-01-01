@@ -1,7 +1,7 @@
 // The first page: say what you need, see it understood, or start from a request that is known to work.
 import { api } from './api.js';
 import { h } from './dom.js';
-import { low } from './format.js';
+import { low, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 
 export function inputsFrom(spec, parsed) {
@@ -40,7 +40,7 @@ export class Home {
     const same = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
     const list = this.cat.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), sig = JSON.stringify(list.map((x) => [x.c.verb, x.run?.id])); if (sig === this.sig) return; this.sig = sig;
     this.grid.replaceChildren(...list.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
-      h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: c.example }), run ? null : h('small', { text: c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
+      h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
   async use(text, now) { this.ta.value = text; this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   cant(text, p) {

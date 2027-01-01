@@ -1,6 +1,6 @@
 // A chart as a figure on the page: direct labels, one limit line, one marked point, and a reading line under the pointer.
 import { h, s } from './dom.js';
-import { num, withUnit } from './format.js';
+import { num, regroup, withUnit } from './format.js';
 
 const ticks = (a, b, n) => {
   const raw = (b - a) / n || 1, p = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= raw) || raw, out = [];
@@ -34,8 +34,12 @@ export function chart(sim, W, H) {
     lines.forEach((l, k) => svg.append(t(W - R + 12, e.y + 4 + k * 15, l.trim(), e.cls)));
   }
   if (sim.point) {
-    const { x, y, label } = sim.point, right = px(x) < W * 0.55;
-    svg.append(s('circle', { class: 'point', cx: px(x), cy: py(y), r: 5 }), t(px(x) + (right ? 12 : -12), py(y) + 24, label?.replace(/(\d)x\b/g, '$1×') || withU(y, sim.y.unit), 'point-name', right ? 'start' : 'end'));
+    const { x, y, label } = sim.point, words = regroup(label?.replace(/(\d)x\b/g, '$1×') || withU(y, sim.y.unit)), w = words.length * 7.2, cx = px(x), cy = py(y);
+    const lines = [...sim.series.flatMap((q) => q.values.slice(1).map((v, i) => [px(X[i]), q.values[i] == null ? null : py(q.values[i]), px(X[i + 1]), v == null ? null : py(v)])).filter((l) => l[1] != null && l[3] != null), ...(sim.limit ? [[L, py(sim.limit.value), W - R, py(sim.limit.value)]] : [])];
+    const cost = ([bx, by]) => { let n = bx < L || bx + w > W - R || by < T || by + 18 > H - B ? 500 : 0; for (const l of lines) for (let k = 0; k <= 12; k++) { const u = l[0] + ((l[2] - l[0]) * k) / 12, v = l[1] + ((l[3] - l[1]) * k) / 12; if (u > bx - 4 && u < bx + w + 4 && v > by - 3 && v < by + 21) n++; } return n; };
+    const spots = [[12, 10], [-w - 12, -28], [12, -28], [-w - 12, 10], [14, 40], [-w - 14, -58], [14, 70], [-w - 14, -88]].map(([dx, dy]) => [cx + dx, cy + dy]), at = spots.reduce((a, b) => (cost(b) < cost(a) ? b : a)); // clear of every line on the chart
+    svg.append(s('circle', { class: 'point', cx, cy, r: 5 }), t(at[0], at[1] + 14, words, 'point-name'));
+    const g = sim.limit?.good; if ((g === 'above' && y < sim.limit.value) || (g === 'below' && y > sim.limit.value)) svg.classList.add('miss');
   }
   const rule = s('path', { class: 'rule' }), read = t(0, T - 8, '', 'read'); svg.append(rule, read);
   svg.addEventListener('pointermove', (e) => {
@@ -51,9 +55,9 @@ export function chart(sim, W, H) {
 /** flat garment pieces laid out at one scale */
 export function pattern(p, W, H, cm) {
   const pieces = p.pieces.map((q) => { const xs = q.outline.map((a) => a[0]), ys = q.outline.map((a) => a[1]); return { q, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }).sort((a, b) => b.h - a.h);
-  const gap = 40, lay = (lim) => { let x = 0, y = 0, row = 0, wide = 0; for (const q of pieces) { if (x + q.w > lim && x) { x = 0; y += row + gap; row = 0; } q.at = [x, y]; x += q.w + gap; wide = Math.max(wide, x - gap); row = Math.max(row, q.h); } return { wide, k: Math.min((W - 90) / wide, (H - 130) / (y + row)) }; };
+  const gap = 40, lay = (lim) => { let x = 0, y = 0, row = 0, wide = 0; for (const q of pieces) { if (x + q.w > lim && x) { x = 0; y += row + gap; row = 0; } q.at = [x, y]; x += q.w + gap; wide = Math.max(wide, x - gap); row = Math.max(row, q.h); } return { wide, k: Math.min((W - 84) / wide, (H - 62) / (y + row)) }; };
   const least = Math.max(...pieces.map((q) => q.w)), most = pieces.reduce((a, q) => a + q.w + gap, 0), tries = Array.from({ length: 40 }, (_, i) => least + ((most - least) * i) / 39 + 0.01); // the row width that shows the pieces largest
-  const { wide, k } = lay(tries.reduce((a, b) => (lay(b).k > lay(a).k * 1.001 ? b : a))), svg = s('svg', { class: 'pattern', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${pieces.length} flat pattern pieces` }), ox = (W - wide * k) / 2, oy = 30;
+  const { wide, k } = lay(tries.reduce((a, b) => (lay(b).k > lay(a).k * 1.001 ? b : a))), svg = s('svg', { class: 'pattern', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${pieces.length} flat pattern pieces` }), ox = (W - wide * k) / 2, oy = 44;
   for (const q of pieces) {
     const P = (a) => `${(ox + (q.at[0] + a[0] - q.x) * k).toFixed(1)} ${(oy + (q.at[1] + q.h - (a[1] - q.y)) * k).toFixed(1)}`, line = (l, c) => s('path', { class: c, d: `M${l.map(P).join('L')}Z` });
     svg.append(line(q.q.outline, 'piece')); if (q.q.seam) svg.append(line(q.q.seam, 'seam')); if (q.q.grain) svg.append(s('path', { class: 'grain', d: `M${q.q.grain.map(P).join('L')}` }));
