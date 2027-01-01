@@ -550,7 +550,12 @@ def slots(fr):
         if i:
             p.ask("window", "Where do the windows go?")
             break
-        fr.add(id="window", role="mate", kind="window", normal="+z", at=[0, 0, None], w_mm=w["a"], h_mm=w["b"])
+        t = fr.size.get("z", {}).get("eq") if p.frame in ("plate", "disc", "flange", "motor") else None
+        if t is None:
+            p.ask("plate_thickness", "How thick is the plate with the rectangular opening?")
+            break
+        fr.add(id="window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=t)
+        p.assume("interfaces.window.depth_mm", t, "a rectangular opening is a pocket as deep as the plate is thick")
         if not w.get("center"):
             p.assume("interfaces.window.at", "centred", "position not stated: in the middle")
     for s in p.find("slot"):
