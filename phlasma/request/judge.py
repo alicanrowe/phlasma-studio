@@ -60,6 +60,7 @@ SKIP_BELOW = 0.8          # geometry margin under which the FEA is skipped. MY C
 # the most element faces to spend on those, Netgen grading: how fast elements may grow). MY CHOICE: coarse for speed.
 # The last one matters most: with Netgen's own sizing at curvature 1 the peak beside a 12 mm hole read 36 % low
 MESH = {"coarse": ((1300, 0.7, None, 2.5, 220, 0.7),), "final": ((3000, 1.5, 0.35, 3.5, 600, 0.35), (7000, 2.3, 0.22, 5.0, 1500, 0.35))}
+OVER = 2.5                                                  # a mesh with more than this many times its target is made again, coarser. MY CHOICE
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
 WALL, WALL_CELLS, WALL_K = -1, 40, 10.0                     # the wall behind a bolted part, N/mm3: a softwood stud, about 0.5 GPa across the grain and 50 mm deep. MY CHOICE, on the soft side: masonry, steel and aluminium help more
@@ -693,7 +694,7 @@ def _zones(M, W, found, fixed, loads, tw):
     return Z, len(sharp)
 
 
-def _fea(src, M, W, found, mat, cases, fixed, target):
+def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0):
     from . import fem as F
     t0 = time.time()
     h = F.mesh_size(M.volume, M.area, target[0])
@@ -717,7 +718,13 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
             half, t = math.radians(c["arc_deg"] / 2), np.cross(c["axis"], c["mid"])
             near += [(c["at"] + c["axis"] * z + c["d"] / 2 * (math.cos(a) * c["mid"] + math.sin(a) * t), e)
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
-    f = F.Fem(F.mesh_part(src, h, target[1], target[5], near))
+    for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again
+        m = F.mesh_part(src, h, max(0.4, target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
+        over = len(m["tets"]) / (1.5 * target[0])
+        if over < OVER / 1.5:
+            break
+        ease *= over
+    f = F.Fem(m)
     t1 = time.time()
     R, slack = _Parts(f, M, W, found), []
     for iid in fixed:
@@ -779,7 +786,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target):
                      "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
     sec = {n: _section_props(r, W[n[0]], found[n[0]]) for r, _, n in f.springs if n[0] in W and (W[n[0]]["kind"] == "pad" or _flat_clamp(W[n[0]], found[n[0]]))}
     return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "sharp_inside_edges": nsharp,
-                 "nodes_left_out": int(out.sum())}, sec
+                 "nodes_left_out": int(out.sum()), "local_sizes_x": round(ease ** 0.5, 3)}, sec
 
 
 def _flat_clamp(w, got):
@@ -994,7 +1001,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
 def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail):
     runs = []
     for target in MESH[level]:
-        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target)
+        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, runs[-1][1]["local_sizes_x"] ** 2 if runs else 1.0)
         runs.append((res, info, sec))
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k != "reactions"} for c, r in res.items()},
