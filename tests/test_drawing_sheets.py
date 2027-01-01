@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("build123d")
 pytest.importorskip("ezdxf")
-from build123d import Align, Box, Cylinder, Plane, Polyline, Pos, Rot, extrude, fillet, make_face  # noqa: E402
+from build123d import Align, Box, Cylinder, Polyline, Pos, Rot, extrude, fillet, make_face  # noqa: E402
 
 from phlasma.cad import drawing as DR  # noqa: E402
 
