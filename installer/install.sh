@@ -57,6 +57,8 @@ touch "$DIR/.phlasma-install"
 "$DIR/bin/python" -m pip install --quiet --upgrade pip
 echo "Installing PHLASMA. This takes a few minutes."
 "$DIR/bin/python" -m pip install --quiet --upgrade "phlasma-studio[app,cad,robot,sign] @ $SRC"
+# pip keeps what it has while the version number is the same, so an upgrade puts PHLASMA itself in again
+"$DIR/bin/python" -m pip install --quiet --force-reinstall --no-deps "phlasma-studio @ $SRC"
 mkdir -p "$HOME/.local/bin"
 if [ ! -e "$LINK" ] || [ -L "$LINK" ]; then ln -sf "$DIR/bin/phlasma" "$LINK"; fi
 "$DIR/bin/phlasma" install > "$DIR/install.json"  # what it registered and where

@@ -39,6 +39,8 @@ New-Item -ItemType File -Force "$Dir\.phlasma-install" | Out-Null
 & "$Dir\Scripts\python.exe" -m pip install --quiet --upgrade pip; Must
 Write-Host "Installing PHLASMA. This takes a few minutes."
 & "$Dir\Scripts\python.exe" -m pip install --quiet --upgrade "phlasma-studio[app,cad,robot,sign] @ $Src"; Must
+# pip keeps what it has while the version number is the same, so an upgrade puts PHLASMA itself in again
+& "$Dir\Scripts\python.exe" -m pip install --quiet --force-reinstall --no-deps "phlasma-studio @ $Src"; Must
 & $Exe install | Out-File "$Dir\install.json"; Must  # what it registered and where
 Write-Host "PHLASMA is installed. Open it from the Start menu, or run: $Exe app"
 Write-Host "Your LLM client can use it too: tell it to start with phlasma_help."
