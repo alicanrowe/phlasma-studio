@@ -2,18 +2,18 @@
 
 `phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
 stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
-(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 35 tests, 44 s). All sources read 1 Jan 2027.
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 43 tests, 51 s). All sources read 1 Jan 2027.
 
 ## Results
 
 | case | reference | ours coarse | error | ours fine | error |
 |---|---|---|---|---|---|
-| 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.62 (4 903) | +0.10 % |
+| 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.63 (3 280) | +0.11 % |
 | 2 stepped rod, tension + compression | 22.50 published | 22.67 (899) | +0.74 % | 22.53 (3 176) | +0.12 % |
 | 3 square plate, mode 1 (N/mm) | 379.6 published | 391.3 (384) | +3.07 % | 380.2 (1 944) | +0.15 % |
 | 3 square plate, 2nd symmetric mode | 1054.44 published | 1124.8 | +6.68 % | 1058.2 | +0.36 % |
 | 4 ring, external pressure (psi) | 7.5 published | 7.549 (72) | +0.65 % | 7.502 (288) | +0.02 % |
-| 5 lateral buckling of a narrow cantilever | 0.018924 published (implied) | 0.01936 (1 008) | +2.28 % | 0.01912 (4 920) | +1.03 % |
+| 5 lateral buckling of a narrow cantilever | 0.018924 published (implied) | 0.01936 (1 008) | +2.28 % | 0.01913 (3 720) | +1.09 % |
 | 6 fixed-pinned column, mode 1 (N) | 165 909 closed form (Engesser) | 170 361 (120) | +2.68 % | 166 371 (1 920) | +0.28 % |
 | 6 fixed-pinned column, mode 2 (N) | 478 514 closed form (Engesser) | 500 577 | +4.61 % | 477 381 | -0.24 % |
 
@@ -46,20 +46,51 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
    Euler tan(kL) = kL (168 256 and 497 329 N); with Engesser shear, k^2 = P / (EI (1 - P/S)), tan(kL) = (1 - P/S) kL, S = Cowper k G A.
    Against plain Euler the fine mesh is -1.1 % and -4.0 %, i.e. shear. Haringx was not evaluated.
 
+## Cross-check against the older solver
+
+PR 217 (17 Dec 2026) had an independent buckling solver, now replaced. Both were run on identical straight-sided meshes, no follower loads, 1 Jan 2027.
+Its test cases and bars (Euler column 3 %, third mode 5 %, convergence, tension, job keys) are kept in `tests/test_solid_buckling.py`.
+
+| case | dofs | old factor 1 | new factor 1 | relative difference | largest over the shared modes |
+|---|---|---|---|---|---|
+| fixed-free column 200 x 10 x 10, 1 N, maxh 10 | 1 155 | 10 339.650 | 10 339.650 | 9e-11 | 9e-11 (3 modes) |
+| same, maxh 5 | 13 263 | 10 298.302 | 10 298.302 | -2e-10 | 2e-10 (3 modes) |
+| same bar in tension, maxh 10 (reversed factor) | 1 155 | -10 339.650 | -10 339.650 | 9e-11 | one factor compared |
+| same, maxh 5 | 13 263 | -10 298.302 | -10 298.302 | -2e-10 | one factor compared |
+| `trunnion_idle_shaft.step` (stinger_r14/cnc), 1 kN along x, E 70 GPa, nu 0.33, maxh 6 | 23 295 | 52.8258 | 52.8258 | 3e-13 | 5e-13 (2 modes) |
+
+(1 155, 13 263 and 23 295 count all dofs, fixed ones included.) Differences by design: on the shaft the old solver also lists factors 217.2 and 217.7;
+the new one drops them because they need a typical stress above 0.1 E. The old one returns several reversed factors, the new one only the lowest.
+The identical meshes are straight-sided; the new default follows the CAD surface, and on this shaft at a coarser mesh (6 096 free dofs) that gives 54.1
+against 44.7 straight-sided, where the finer straight mesh gives 52.8.
+
 ## What the check judges
 
+- A spec without a yield stress is bad input; the stand-alone verb still runs such a job and writes its modes, but the yield check fails.
 - **Elastic row**: lowest positive factor x `knockdown` >= `min_load_factor` (default 3, MY CHOICE, labelled as a default in the row).
 - **Yield row**: the AISC 360 E3 column curve in load factors (0.658^(Fy/Fe) Fy, or 0.877 Fe when Fy/Fe > 2.25), read in Purdue CE 470 notes ch. 4,
   eqs. (4.3)-(4.4): https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf .
   Always at or below the elastic row. A column rule used for every shape: conservative for flat plates, NOT enough for curved shells.
 - **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %.
 - **Solver row**: bound on the relative eigenvalue error <= 1e-4.
-- Pure tension gives "no elastic buckling" (value null) and is then judged on yield. Solver failure, NaN or unsettled mesh = fail.
+- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the factor where the typical stress reaches
+  0.1 E, if lower). It is proved by a symmetric factorisation of K + lambda Ks without row exchanges: all pivots positive there, and positive definite at
+  lambda = 0, so positive definite in between (the lowest eigenvalue is concave in lambda). The test confirms it with a dense eigenvalue solve. The
+  same pivot count just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
+  factorisation, so the bound rests on the converged eigensolve, and the row says so. Yield is judged as usual.
+- **Shell row**, only when it fails: a thin curved wall and no `knockdown` in the spec. 1.0 is accepted when given on purpose.
+- Solver failure, NaN or an unsettled mesh = fail.
 
 **Knock-down.** Linear buckling assumes a perfect part. NASA/SP-8007-2019 (REV), p. 16 eqs. (9)-(10), gives for axially compressed isotropic
 cylinders gamma = 1 - 0.901 (1 - exp(-sqrt(R/t)/16)), R/t < 1500: 0.58 at R/t 100, 0.45 at 200, 0.18 near 1500. Read in the preliminary copy at
-https://shellbuckling.com/papers/prelimNASA_SP-8007-2018-mwh-2019.07.24.pdf (the NTRS copy of Rev 2 would not download). The tool cannot tell
-whether a thin wall is curved: it warns when size / mean thickness > 40 and no `knockdown` is given, but it does not fail the part for that.
+https://shellbuckling.com/papers/prelimNASA_SP-8007-2018-mwh-2019.07.24.pdf (the NTRS copy of Rev 2 would not download). 
+
+**Shell detector.** Curvature is the turn of the surface normal inside one boundary facet (0 on a flat CAD face), thickness the distance straight
+through to a roughly parallel far side. A wall counts when R/t > 10 and the patch is larger than 3 R t, about one shell buckle (MY CHOICES; gamma is 0.84 at
+R/t 10). Checked: tubes, sphere, cone and curved panel trip it; flat plates with holes and rounded corners, a bent angle, rods, washers and an
+R/t 4.5 tube do not; of the 16 stinger_r14/cnc parts only `drum_core` trips it (walls on 2 % of its surface). R/t is read from a coarse mesh: 13.3 for
+a true 12.8. It errs to the safe side: it also trips on thin curved parts where imperfections matter little (a ring, a shallow arch). STL has no exact
+curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube with fewer than 8 flats is taken as flat walls.
 
 ## Solvers
 
