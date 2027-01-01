@@ -8,7 +8,10 @@
 3. Equilibrium: reactions balance the applied load to 1e-6 relative.
 4. Mesh convergence: the error drops from the coarse to the fine mesh."""
 import json
+import math
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -154,3 +157,133 @@ def test_amg_falls_back_or_matches_on_slender_beam(cant, monkeypatch):
     _, s, tip = cantilever(5.0, solver="amg")
     assert "stalled" in s["solver"]["kind"], s["solver"]
     assert abs(tip / cant[5.0][2] - 1) < 1e-9
+
+
+# ---------------------------------------------------------------- Netgen stays in a process of its own
+RING = {"cylinder": {"base": [1, 2, 3], "axis": [0, 1, 1], "radius": 6, "height": 2, "hole_radius": 3}}
+
+
+def same(a, b):
+    return np.array_equal(a["points"], b["points"]) and np.array_equal(a["tets"], b["tets"]) and np.array_equal(a["faces"], b["faces"]) and np.array_equal(a["face_ids"], b["face_ids"])
+
+
+@pytest.fixture
+def broken_mesher(monkeypatch):
+    """a mesher process whose job is replaced by `code`"""
+    def put(code):
+        SF._stop_mesher()
+        monkeypatch.setattr(SF, "_CHILD", SF._CHILD.replace("m._serve()", f"import os, time\nm._job = lambda job: {code}\nm._serve()"))
+    yield put
+    monkeypatch.undo()
+    SF._stop_mesher()
+
+
+def test_no_netgen_in_the_process_of_a_check(tmp_path):
+    """macOS cannot import Netgen once build123d is loaded, and Linux can crash: modal, buckling and contact on a STEP file, and a JSON primitive, must never load it"""
+    code = """import build123d as bd, sys
+from phlasma.cad.solid_modal import modal_check
+from phlasma.cad.solid_buckling import buckling_check
+from phlasma.cad.solid_contact import contact_check
+bd.export_step(bd.Box(10, 10, 40, align=(bd.Align.MIN,) * 3), "bar.step")
+part = {"geometry": "bar.step", "maxh_mm": 8, "E_mpa": 2e5, "nu": 0.3}
+foot, top = {"plane": "z", "at": 0}, {"plane": "z", "at": 40}
+block = {"geometry": {"box": [[-5, -5, -10], [15, 15, 0]]}, "maxh_mm": 10, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "fixes": [{"select": {"plane": "z", "at": -10}}]}
+side = [{"select": {"plane": a, "at": 0}, "dofs": a} for a in "xy"]
+ok = [modal_check({**part, "rho_kg_m3": 7850, "fixes": [{"select": foot}], "min_hz": 100}, ".")["pass"],
+      buckling_check({**part, "yield_mpa": 250, "fixes": [{"select": foot}], "loads": [{"select": top, "force": [0, 0, -1000]}], "min_load_factor": 3}, ".")["pass"],
+      contact_check({"min_factor_of_safety": 2, "bodies": {"bar": {**part, "yield_mpa": 250, "fixes": side, "loads": [{"select": top, "pressure": 10}]}, "block": block},
+                     "contacts": [{"a": "bar", "select_a": foot, "b": "block", "select_b": foot}]}, ".")["pass"]]
+print(ok, [m for m in sys.modules if m.split(".")[0] in ("netgen", "pyngcore")])
+"""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (os.path.dirname(os.path.dirname(os.path.dirname(SF.__file__))), os.environ.get("PYTHONPATH")) if p)}
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == "[True, True, True] []"
+
+
+@pytest.mark.parametrize("kind", ["step", "two solids", "stl", "box", "cylinder", "ring", "sphere", "fuse"])
+def test_same_mesh_as_in_this_process(tmp_path, kind):
+    """bit for bit, with local sizes, whatever the mesher process did before"""
+    cyl = {"base": [0, 0, 0], "axis": [0, 0, 1], "radius": 4, "height": 10}
+    part = bd.Box(30, 20, 6) - bd.Cylinder(4, 20)
+    src = {"box": {"box": [[0, 0, 0], [10, 20, 5]]}, "cylinder": {"cylinder": cyl}, "ring": RING, "sphere": {"sphere": {"center": [0, 0, 1], "radius": 4}},
+           "fuse": {"fuse": [{"cylinder": cyl}, {"cylinder": {**cyl, "base": [0, 0, 9], "radius": 7, "height": 4}}]}}.get(kind)
+    if src is None:
+        src = str(tmp_path / ("p.stl" if kind == "stl" else "p.step"))
+        if kind == "stl":
+            bd.export_stl(part, src)
+        else:
+            bd.export_step(part if kind == "step" else bd.Compound([bd.Box(5, 5, 5), bd.Pos(5, 0, 0) * bd.Box(5, 5, 5)]), src)
+    args = (3.0, 0.3, 1.5, [(4, 0, 0, 1.0)], True)
+    here, apart = SF._mesh_here(src, *args), SF.mesh_apart(src, *args)
+    assert same(here, apart)
+    if kind == "stl":
+        assert "mid" not in apart
+        return
+    assert apart["solids"] == (2 if kind == "two solids" else 1) and apart["cad_volume"] == here["cad_volume"]
+    mid = {tuple(e): q for e, q in zip(here["mid_edges"].tolist(), here["mid_points"])}
+    assert [*apart["mid"]] == [*mid] and all(np.array_equal(q, mid[e]) for e, q in apart["mid"].items())
+    assert bool(apart["mid"]) == (kind not in ("two solids", "box"))
+
+
+def test_primitives_for_bolts():
+    """a ring (washer) and a fused bolt along any axis, as solid_bolted_fe builds them from netgen.occ cylinders; numpy numbers are taken as well"""
+    from netgen.occ import Axes, Cylinder, Pnt, Vec
+    assert SF.mesh_apart(RING, 3, mid=True)["cad_volume"] == pytest.approx(math.pi * (36 - 9) * 2, rel=1e-9)
+    a, parts = np.array([0.6, 0, 0.8]), [(-3.0, 4.2, 30.0), (20.0, 5.0, 12.0), (30.0, 9.0, 6.0), (-8.0, 9.0, 8.0)]
+    sh = None
+    for z, r, h in parts:
+        c = Cylinder(Axes(Pnt(*map(float, z * a)), Vec(*map(float, a))), r, h)
+        sh = c if sh is None else sh + c
+    spec = {"fuse": [{"cylinder": {"base": z * a, "axis": a, "radius": np.float64(r), "height": h}} for z, r, h in parts]}
+    assert same(SF.mesh_apart(spec, 4, curvature=2, mid=True), SF.mesh_apart(sh, 4, curvature=2, mid=True))
+
+
+@pytest.mark.parametrize("src, text", [
+    ({"cylinder": {"base": [0, 0, 0], "radius": 5, "height": 2, "hole": 3}}, "may have"), ({"cylinder": {"base": [0, 0, 0], "radius": 5}}, "height"),
+    ({"cylinder": {"base": [0, 0, 0], "radius": 5, "height": 2, "hole_radius": 5}}, "smaller than radius"), ({"cone": 1}, "exactly one of"),
+    ({"fuse": [{"box": [[0, 0, 0], [1, 1, 1]]}, {"box": [[5, 5, 5], [6, 6, 6]]}]}, "do not touch"), ("no_such_part.step", "no such geometry file.*no_such_part"), (3.0, "geometry must be")])
+def test_bad_geometry_is_a_value_error(src, text):
+    with pytest.raises(ValueError, match=text):
+        SF.mesh_apart(src, 2)
+
+
+def test_mesher_crash_names_the_part_and_the_signal(tmp_path, broken_mesher):
+    from phlasma.cad.solid_modal import modal_check
+    from phlasma.core.jobs import BadJob
+    path = str(tmp_path / "part.step")
+    bd.export_step(bd.Box(10, 10, 10), path)
+    broken_mesher("os.abort()")
+    sig = "signal SIGABRT" if os.name == "posix" else "exit code"
+    for call in (lambda: SF.mesh_geometry(path, 5), lambda: SF.count_solids(path)):
+        with pytest.raises(ValueError, match=rf"crashed on .*part\.step \({sig}.*maxh_mm"):
+            call()
+    with pytest.raises(ValueError, match="crashed on the build123d Box"):
+        SF.mesh_geometry(bd.Box(10, 10, 10), 5)
+    with pytest.raises(BadJob, match="crashed on .*part.step"):  # the check stops too: never a pass
+        modal_check({"geometry": path, "maxh_mm": 5, "E_mpa": 2e5, "nu": 0.3, "rho_kg_m3": 7850, "fixes": [{"select": {"plane": "z", "at": -5}}], "min_hz": 1}, ".")
+    broken_mesher("os._exit(3)")
+    with pytest.raises(ValueError, match="exit code 3"):
+        SF.mesh_geometry(path, 5)
+
+
+def test_mesher_hang_is_stopped_and_the_next_mesh_works(tmp_path, broken_mesher, monkeypatch):
+    broken_mesher("time.sleep(60)")
+    monkeypatch.setattr(SF, "MESH_TIME_LIMIT_S", 1.0)
+    with pytest.raises(ValueError, match="no mesh of .*box.* after 1 s.*larger maxh_mm"):
+        SF.mesh_geometry({"box": [[0, 0, 0], [10, 10, 10]]}, 5)
+    assert SF._mesher is None
+    monkeypatch.undo()
+    assert len(SF.mesh_geometry({"box": [[0, 0, 0], [10, 10, 10]]}, 5)["tets"])
+
+
+def test_one_mesher_process_serves_many_meshes():
+    SF.mesh_geometry({"box": [[0, 0, 0], [10, 10, 10]]}, 5)
+    pid = SF._mesher[0].pid
+    with pytest.raises(ValueError):
+        SF.mesh_geometry({"cone": 1}, 5)  # an error is an answer, not a crash
+    SF.mesh_geometry(RING, 3)
+    assert SF._mesher[0].pid == pid
+    SF._mesher[0].kill()  # lost between two meshes: a new one is started
+    SF._mesher[0].wait()
+    assert len(SF.mesh_geometry(RING, 3)["tets"]) and SF._mesher[0].pid != pid
