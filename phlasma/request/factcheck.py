@@ -545,8 +545,12 @@ class _Checker:
 
     def f_slot(self, f):
         w = _range(f, "w_mm")
-        if w is None:
-            raise Unmeasurable("a slot without a width")
+        if w is None and f.get("screw"):
+            lo, hi, words = screw_range(f["screw"])
+            w = lo - 0.03, hi + 0.03, words
+        elif w is None and f.get("l_mm") is None:
+            raise Unmeasurable("a slot without a width or a length")
+        w = w or (0, math.inf, "of any width")
         gs = [g for g in self.M.gaps() if w[0] <= g["w"] <= w[1]]
         n = int(f.get("count") or f.get("count_min") or 1)
         L = _range(f, "l_mm")
@@ -567,8 +571,11 @@ class _Checker:
             return
         w, l = f.get("w_mm"), f.get("l_mm")
         want = [float(x) for x in (w, l, dep) if x is not None]
-        if not want or w is None and l is None:
+        if not want:
             raise Unmeasurable("a pocket without a size")
+        if w is None and l is None:                              # only how deep: a blind opening, flat-walled or round, whose wall is that long with a floor at one end
+            deep = [g[k][1] for g in self.M.gaps() for k in "ab" if g[k][2] == 1] + [x for h in self.P.runs if not self.P.through(h) for x in self._depths(h)]
+            return self.near(f, "pocket depth", deep, (dep - FTOL, dep + FTOL, f"{_f(dep)} mm"), "length of the walls of openings with one open end and a floor", f"Is the pocket {_f(dep)} mm deep?")
         miss = [(max(abs(a - b) for a, b in zip(pk, want)), pk) for g in self.M.gaps() for pk in itertools.permutations((g["w"], g["a"][1], g["b"][1]), len(want))]
         e, pk = min(miss, key=lambda x: x[0], default=(1e3, ()))
         self.add(f, "pocket " + " x ".join(map(_f, want)), None, e, FTOL, "<=", "mm", f"nearest opening with flat walls that face each other: {' x '.join(map(_f, pk)) or 'none'} mm (width, length, depth from rays between its walls)", "Is the pocket the right size?")
@@ -692,6 +699,12 @@ class _Checker:
                 if b >= 3 * a:
                     out.append(float(a))
         return out
+
+    def f_edge(self, f):
+        rng = _range(f)
+        if rng is None:
+            raise Unmeasurable("an edge without a height")
+        self.near(f, "narrow end face", self._edge_heights(), rng, "short side of the flat faces that are strips, at least three times as long as wide", f"Is the edge {rng[2]} high?")
 
     def f_distance(self, f):
         rng = _range(f)
@@ -877,8 +890,10 @@ class _Checker:
 PROCESS_WORDS = ((r"laser|water ?jet|plasma|cut", ("laser",)), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
 KEYS = {"size": ("mm", "mm_min", "mm_max", "which"), "thickness": ("mm", "mm_min", "mm_max"), "holes": ("count", "count_min", "d_mm", "d_min", "d_max", "screw", "through", "thread", "depth_mm", "countersunk", "counterbored"),
         "spacing": ("mm", "d_mm", "d_min", "d_max", "screw", "thread", "pattern", "dx", "dy", "bcd_mm"), "bore": ("d_mm", "d_min", "d_max", "depth_mm"), "outer_d": ("d_mm", "d_min", "d_max", "length_mm"),
-        "slot": ("count", "count_min", "w_mm", "l_mm"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"),
+        "slot": ("count", "count_min", "w_mm", "l_mm", "screw"), "edge": ("mm", "mm_min", "mm_max"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"),
         "load": ("force_n", "mass_kg", "torque_nmm", "arm_mm", "direction"), "limit": ("deflection_mm", "mass_g", "safety_factor"), "material": ("name",), "process": ("name",)}
+
+FORMS = ("edge", "slot.screw", "slot.open", "pocket.depth", "distance.pattern")          # ways to state a fact beyond the plain ones; facts.form names them, and one that is missing here goes to `unmeasured`
 
 
 def _line(d):

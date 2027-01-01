@@ -197,7 +197,7 @@ class Fem:
         self.sign = np.where(np.einsum("ij,ij->i", nr, q[:, 0] - c) > 0, 1.0, -1.0)
         self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
         self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
-        self.springs, self.patches, self.pushes, self.stalled = [], [], [], False
+        self.springs, self.means, self.patches, self.pushes, self.stalled, self.K = [], [], [], [], False, None
 
     def surface_share(self):
         """share of the nodes that lie on the surface: near 1 in a part one element thick, whose stiffness matrix is almost that of a flat net and factorises with little fill"""
@@ -255,6 +255,21 @@ class Fem:
         region.dir = None if direction is None else np.asarray(direction, float)
         self.springs.append((region, float(k), name))
 
+    def clear(self):
+        """take every support away, to hold the same mesh another way"""
+        self.springs, self.means, self.patches, self.pushes = [], [], [], []
+
+    def hold(self, region, k, name, at, directions):
+        """a spring of k N/mm on the region's MEAN movement, in each of these directions: it holds the part there and lets it tilt, so it carries no moment about `at`. The weights are
+        leaned a little so that their centre is `at` itself and not a mesh's idea of it: 0.003 mm beside a line of bolts is enough to tip a part that balances on them"""
+        at = np.asarray(at, float)
+        q, d = region.w * region.s, region.x - at
+        J = np.einsum("q,qi,qj->ij", q, d, d)
+        q = q * (1 - d @ np.linalg.lstsq(J, q @ d, rcond=1e-9)[0])
+        g = np.zeros(self.nn)
+        np.add.at(g, region.nodes, region.N * (q / q.sum())[:, None])
+        self.means += [(g, np.asarray(e, float), float(k), name, at) for e in directions]
+
     def wall(self, n, plane, mask, k, name, cells=40):
         """a wall behind a flat face that can push and never pull: about `cells` patches, each a spring of k N/mm3 on the patch's mean movement into the wall"""
         self.push(self.flat(n, plane, mask), k, name, cells, n)
@@ -309,8 +324,9 @@ class Fem:
     # ------------------------------------------------------------ solve
     def solve(self, E, nu, cases):
         """cases: [load vector]. -> displacements [(nn, 3)]"""
-        K = self.stiffness(E, nu)
-        I, J, V = [], [], []
+        if self.K is None:
+            self.K = self.stiffness(E, nu)
+        K, I, J, V = self.K, [], [], []
         for r, k, _ in self.springs:
             B = np.einsum("qi,qj->qij", r.N, r.N) * (k * r.w * r.s)[:, None, None]
             D = np.eye(3) if r.dir is None else np.outer(r.dir, r.dir)
@@ -319,6 +335,14 @@ class Fem:
                     I.append(np.broadcast_to(3 * r.nodes[:, :, None] + c, B.shape).ravel())
                     J.append(np.broadcast_to(3 * r.nodes[:, None, :] + d, B.shape).ravel())
                     V.append(B.ravel() * D[c, d])
+        for g, e, k, _, _ in self.means:
+            at = np.nonzero(g)[0]
+            G = k * np.outer(g[at], g[at])
+            for c, d in itertools.product(range(3), range(3)):
+                if abs(e[c] * e[d]) > 1e-12:
+                    I.append(np.broadcast_to(3 * at[:, None] + c, G.shape).ravel())
+                    J.append(np.broadcast_to(3 * at[None, :] + d, G.shape).ravel())
+                    V.append(G.ravel() * e[c] * e[d])
         n = K.shape[0]
         A = (K + coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()).tocsc()
         F = np.column_stack(cases)
@@ -389,6 +413,9 @@ class Fem:
                 t = (t @ r.dir)[:, None] * r.dir
             c = r.centroid()
             out.append((name, t.sum(0), np.cross(r.x - c, t).sum(0), c))
+        for name in dict.fromkeys(m[3] for m in self.means):
+            ms = [m for m in self.means if m[3] == name]
+            out.append((name, sum(-k * (g @ u @ e) * e for g, e, k, _, _ in ms), np.zeros(3), ms[0][4]))
         for name in dict.fromkeys(p[4] for p in self.patches):
             ps = [(lam, p) for lam, p in zip(self.pushes[case], self.patches) if p[4] == name]
             f = np.array([-lam * p[2] for lam, p in ps])
