@@ -22,6 +22,7 @@ from .cam3d_core import NOTE, Tool3  # noqa: F401  (NOTE is re-exported: every o
 
 EPS_Z = 1e-6                     # mm: "tip height > z" for waterlines; a floor exactly at z is free
 NONE = -1e30
+RIM = 0.005                      # mm: touch-up does not count on the outermost edge of a cutter (G-code is rounded)
 
 
 # ---------------------------------------------------------------- drop-cutter kernels
@@ -711,7 +712,7 @@ class _Out:
         if prog.safe_z < sf.mesh.hi[2] + stock:
             raise ValueError(f"safe_z {prog.safe_z} is not {stock} mm above the mesh top {sf.mesh.hi[2]:.3f}")
         prog.use(tool)
-        self.p, self.sf, self.tol, self.tag, self.max_link = prog, sf, tol, tag, max_link
+        self.p, self.sf, self.tol, self.tag, self.max_link, self.keep = prog, sf, tol, tag, max_link, None
         self.feed = tool.feed() if feed is None else feed
         if not self.feed > 0:
             raise ValueError("feed is 0: give feed=, or vc_m_min / fz_mm on the tool")
@@ -804,7 +805,10 @@ def _setup(prog, tri, tool, tol, leave, z_floor, boundary, overrun, feed, plunge
         raise ValueError("tol must be > 0")
     sf = Surface(tri, tool, leave, z_floor)
     region = _boundary(sf.mesh, tool, boundary, overrun, leave)
-    return sf, region, _Out(prog, sf, tool, tol, feed, plunge, stock, tag, max_link)
+    o = _Out(prog, sf, tool, tol, feed, plunge, stock, tag, max_link)
+    if boundary is not None:                                         # a boundary that was given holds for the leads too: shank or holder may be the reason for it
+        o.keep = region.buffer(1e-3)
+    return sf, region, o
 
 
 # ---------------------------------------------------------------- raster
@@ -938,6 +942,14 @@ def _prim_pts(q, ds):
     return np.array([C._prim_at(q, k / n) for k in range(n + 1)])
 
 
+def _dedupe(p):
+    """polyline without edges of (almost) no length: they have no direction, and a division by that length puts NaN into the program"""
+    k = np.concatenate([[True], np.hypot(*np.diff(p, axis=0).T) > 1e-6])
+    if not k[-1]:                                                    # the end point stays, its double goes
+        k[np.flatnonzero(k)[-1]], k[-1] = len(np.flatnonzero(k)) == 1, True
+    return p[k]
+
+
 def _contour(gr, wide, z, clip, tol, lmin):
     """clipped contours at height z as [(points, closed)], the cut on the right. Traced with the widened cutter"""
     import shapely
@@ -948,7 +960,9 @@ def _contour(gr, wide, z, clip, tol, lmin):
             continue
         ls = shapely.LineString(r)
         if clip.covers(ls):
-            out.append((np.array(ls.simplify(dev, preserve_topology=True).coords), True))
+            p = _dedupe(np.array(ls.simplify(dev, preserve_topology=True).coords))
+            if len(p) > 3:
+                out.append((p, True))
             continue
         g = ls.intersection(clip)
         parts = _lines(g)
@@ -956,7 +970,7 @@ def _contour(gr, wide, z, clip, tol, lmin):
             parts = _lines(shapely.line_merge(shapely.MultiLineString(parts), directed=True))
         for q in parts:
             if q.length > 2 * tol:
-                out.append((np.array(q.simplify(dev, preserve_topology=False).coords), False))
+                out.append((_dedupe(np.array(q.simplify(dev, preserve_topology=False).coords)), False))
     return out
 
 
@@ -1047,6 +1061,7 @@ def _waterline(o, gr, clip, tool, tol, stepdown, scallop, z_top, z_bottom, deg, 
 
 def _loop(o, wide, pts, closed, z, tol, lead_r, arcs, tool):
     """one contour: arcs fitted where the result still clears the real cutter, tangent helical lead-in from the free side, tangent lead-out"""
+    import shapely
     sf, st = o.sf, o.stats
     if closed:                                                       # start near the tool, in the middle of the longest close-by segment
         q = pts[:-1]
@@ -1077,7 +1092,9 @@ def _loop(o, wide, pts, closed, z, tol, lead_r, arcs, tool):
 
 
     def free(c, lr):
-        return bool((sf.z(np.array(c) + lr * ring) <= z + EPS_Z).all())
+        q = np.array(c) + lr * ring
+        return bool((sf.z(q) <= z + EPS_Z).all()) and (o.keep is None or o.keep.covers(shapely.LineString(q)))
+
     def lead(p, t, entry):                                           # quarter circle on the free (left) side, tangent at p
         t, lr = np.array(t) / np.hypot(*t), lead_r
         while lr > 0.05 * tool.r:
@@ -1092,7 +1109,8 @@ def _loop(o, wide, pts, closed, z, tol, lead_r, arcs, tool):
     if lin:
         s = (*lin["a"], zs)
         here = np.array(o.p.pos)
-        if here[2] < o.p.safe_z - 1e-9 and math.dist(here[:2], s[:2]) <= o.max_link and sf.clearance([here, s]) >= -EPS_Z:
+        if (here[2] < o.p.safe_z - 1e-9 and math.dist(here[:2], s[:2]) <= o.max_link and sf.clearance([here, s]) >= -EPS_Z
+                and (o.keep is None or o.keep.covers(shapely.LineString([here[:2], s[:2]])))):
             o.line(s, "link")
             st["links"] += 1
         else:
@@ -1275,6 +1293,266 @@ def rest(prog, tri, tool, prev_tool, scallop=0.01, rest_tol=0.02, tol=0.01, leav
         st["pencil"] = pencil(prog, sf.mesh, tool, prev_tool=prev_tool, rest_tol=rest_tol, tol=tol, leave=leave, z_floor=z_floor, boundary=boundary,
                               overrun=overrun, feed=feed, plunge=plunge, stock=stock, max_link=max_link, tag=tag + "_pencil")
     return st
+
+
+# ---------------------------------------------------------------- touch-up of single places
+
+@nb.njit(cache=True)
+def _best_node(P, X, Y, Z, R, rc, out):
+    """lowest Z + profile over the nodes within R of each point: value and place of the best node in each quadrant round the point"""
+    ny, nx, h = Z.shape[0], Z.shape[1], X[1] - X[0]
+    for n in range(P.shape[0]):
+        x, y = P[n, 0], P[n, 1]
+        out[n, :, 0] = 1e30
+        for j in range(max(0, int((y - R - Y[0]) / h)), min(ny, int((y + R - Y[0]) / h) + 2)):
+            for i in range(max(0, int((x - R - X[0]) / h)), min(nx, int((x + R - X[0]) / h) + 2)):
+                r = math.hypot(X[i] - x, Y[j] - y)
+                if r > R - RIM or Z[j, i] >= 1e29:
+                    continue
+                q = (2 if Y[j] > y else 0) + (1 if X[i] > x else 0)
+                v = Z[j, i] + _f(r, R, rc)
+                if v < out[n, q, 0]:
+                    out[n, q, 0], out[n, q, 1], out[n, q, 2] = v, X[i], Y[j]
+
+
+@nb.njit(cache=True)
+def _best_place(P, N, h, T, ix, out, fine):
+    """pattern search from the nodes of _best_node, and from a ring just inside the cutter's radius (a flat cutter beside a wall touches there and nowhere else)"""
+    o = np.empty(7)
+    R, rc = T[0], T[1]
+    for n in range(P.shape[0]):
+        px, py = P[n, 0], P[n, 1]
+        st = [(N[n, q, 0], N[n, q, 1], N[n, q, 2]) for q in range(4)]
+        if rc < R:
+            for k in range(64):
+                a, r = k * math.pi / 32, R - 0.01
+                x, y = px + r * math.cos(a), py + r * math.sin(a)
+                st.append((_tip(x, y, T, ix, o) + _f(r, R, rc), x, y))
+        best = (1e30, px, py)
+        for w in range(3):                                           # the three best starts
+            u = 0
+            for k in range(1, len(st)):
+                if st[k][0] < st[u][0]:
+                    u = k
+            b, x, y = st[u]
+            st[u] = (1e31, x, y)
+            if b > 1e29:
+                break
+            s, left = h, 60
+            while s > 5e-4 and rc > 0.0 and fine[n] and left > 0:                             # a flat cutter's height is constant between jumps: nothing to descend
+                hit = False
+                for k in range(16):
+                    xx, yy = x + s * math.cos(k * math.pi / 8), y + s * math.sin(k * math.pi / 8)
+                    r = math.hypot(xx - px, yy - py)
+                    if r > R - RIM:
+                        continue
+                    v = _tip(xx, yy, T, ix, o) + _f(r, R, rc)
+                    if v < b - 1e-7:
+                        b, x, y, hit = v, xx, yy, True
+                        break
+                left -= 1
+                if not hit:
+                    s *= 0.5
+            if b < best[0]:
+                best = (b, x, y)
+        out[n, 0], out[n, 1], out[n, 2] = best
+
+
+@nb.njit(cache=True)
+def _stamp(P, h, C, zc, R, rc):
+    for k in range(C.shape[0]):
+        for q in range(P.shape[0]):
+            r = math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1])
+            if r <= R - RIM:
+                h[q] = min(h[q], zc[k] + _f(r, R, rc))
+
+
+@nb.njit(cache=True)
+def _highest(z, x0, y0, px, P, r, out):
+    ny, nx = z.shape
+    for n in range(P.shape[0]):
+        out[n] = -1e30
+        for j in range(max(0, int((P[n, 1] - r - y0) / px)), min(ny, int((P[n, 1] + r - y0) / px) + 1)):
+            for i in range(max(0, int((P[n, 0] - r - x0) / px)), min(nx, int((P[n, 0] + r - x0) / px) + 1)):
+                if z[j, i] > out[n] and math.hypot(x0 + (i + 0.5) * px - P[n, 0], y0 + (j + 0.5) * px - P[n, 1]) <= r:
+                    out[n] = z[j, i]
+
+
+def highest(hf, P, r):
+    """highest pixel centre of a height field within r of each point"""
+    out = np.empty(len(P))
+    _highest(hf.z, hf.x0, hf.y0, hf.px, np.ascontiguousarray(P), float(r), out)
+    return out
+
+
+@nb.njit(cache=True)
+def _useful(P, need, C, zc, grow, R, rc, out):
+    """which centres bring some point down to need, if they may sit anywhere within `grow`"""
+    for k in range(C.shape[0]):
+        out[k] = False
+        for q in range(P.shape[0]):
+            if zc[k] <= need[q]:
+                r = max(math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1]) - grow, 0.0)
+                if r <= R - RIM and zc[k] + _f(r, R, rc) <= need[q]:
+                    out[k] = True
+                    break
+
+
+@nb.njit(cache=True)
+def _serve(P, need, h, C, zc, R, rc):
+    """every point still over need, highest first, gets the centre that brings it lowest; h follows"""
+    pick = []
+    for q in np.argsort(-h):
+        if h[q] <= need[q]:
+            continue
+        b, at = need[q] + 1e-9, -1
+        for k in range(C.shape[0]):
+            r = math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1])
+            if r <= R - RIM and zc[k] + _f(r, R, rc) < b:
+                b, at = zc[k] + _f(r, R, rc), k
+        if at >= 0:
+            pick.append(at)
+            for j in range(P.shape[0]):
+                r = math.hypot(P[j, 0] - C[at, 0], P[j, 1] - C[at, 1])
+                if r <= R - RIM:
+                    h[j] = min(h[j], zc[at] + _f(r, R, rc))
+    return np.array(pick, np.int64)
+
+
+def squeeze(mesh, tool, P, h, need, z_floor, allowed=None, node=0.1, finest=0.006, most=60000):
+    """Places for a cutter that hardly fits: branch and bound over the centre. A cutter shrunk by d all round lies inside every copy of the real one moved by
+    up to d, so its drop height bounds the real one from below for all centres within d of a node. Nodes whose bound cannot bring any point of P down to
+    need are dropped, the others are split in four, down to `finest` mm. -> (centres, stock (n,) after them). A point that stays over its need cannot be
+    helped, unless only centres in a strip thinner than about `finest` do it, or there were more than `most` nodes."""
+    from scipy.spatial import cKDTree
+    sf = Surface(mesh, tool, 0.0, z_floor)
+    P, need = np.ascontiguousarray(np.asarray(P, float).reshape(-1, 2)), np.ascontiguousarray(np.asarray(need, float))
+    R, rc = float(tool.r), float(tool.corner_r)
+    h, C, s = np.array(h, float), [], node
+    left = h > need
+    lo, hi = P.min(0) - R - node, P.max(0) + R + node
+    G = np.stack(np.meshgrid(np.arange(lo[0], hi[0] + s, s), np.arange(lo[1], hi[1] + s, s)), -1).reshape(-1, 2)
+    while s >= finest and left.any() and len(G):
+        d = 0.7072 * s
+        G = G[np.isfinite(cKDTree(P[left]).query(G, distance_upper_bound=R + d)[0])]
+        if not len(G) or len(G) > most * (20 if s == node else 1):
+            break
+        small = (max(R - d, 1e-3), max(rc - d, 0.0), 0.0, sf.z_floor)
+        low = np.maximum(_tip_many(G, small, sf.mesh.ix)[0] - min(d, rc), sf.z_floor)
+        keep = np.zeros(len(G), bool)
+        _useful(P[left], need[left], G, low, d, R, rc, keep)
+        G = np.ascontiguousarray(G[keep])
+        if not len(G):
+            break
+        z = sf.z(G)
+        ok = np.flatnonzero(np.ones(len(G), bool) if allowed is None else allowed(G, z))
+        pick = _serve(P, need, h, np.ascontiguousarray(G[ok]), z[ok], R, rc)
+        C.append(G[ok[pick]])
+        left = h > need
+        s *= 0.5
+        G = np.concatenate([G + [a * 0.5 * s, b * 0.5 * s] for a in (-1, 1) for b in (-1, 1)])
+    return np.vstack(C) if C else np.zeros((0, 2)), h
+
+
+def reach(mesh, tool, P, h, z_part, z_floor, off, lim, allowed=None, node=0.1, most=4000):
+    """Tool centres that bring the stock h (n,) at the points P (n, 2) down to the part (height z_part), or as near to it as this cutter gets: -> (centres
+    (m, 2), stock (n,) after them). The highest point first: its best centre (the place where the cutter's surface over that point gets lowest without
+    touching the mesh) is found by drop-cutter on nodes `node` apart and a pattern search to 5e-4 mm; the cutter is then stamped on all points, and those
+    within lim / 2 of the part need no centre of their own. Last, squeeze() looks for places that hardly fit. off(k, z) -> distance from the part of points k
+    at heights z. allowed(xy, tip z) -> bool: where the cutter may be. Never claims too much: a centre found is a place the cutter can go to."""
+    from scipy.spatial import cKDTree
+    sf = Surface(mesh, tool, 0.0, z_floor)
+    P, h = np.ascontiguousarray(np.asarray(P, float).reshape(-1, 2)), np.array(h, float)
+    R, rc = float(tool.r), float(tool.corner_r)
+    lo, hi = P.min(0) - R - node, P.max(0) + R + node
+    X, Y = np.arange(lo[0], hi[0] + node, node), np.arange(lo[1], hi[1] + node, node)
+    G = np.stack(np.meshgrid(X, Y), -1).reshape(-1, 2)
+    near = np.isfinite(cKDTree(P).query(G, distance_upper_bound=R + node)[0])
+    Z = np.full(len(G), 1e30)
+    if near.any():
+        z = sf.z(G[near])
+        Z[near] = z if allowed is None else np.where(allowed(G[near], z), z, 1e30)
+    N = np.zeros((len(P), 4, 3))
+    _best_node(P, X, Y, Z.reshape(len(Y), len(X)), R, rc, N)
+    done, C = off(np.arange(len(P)), h) <= 0.5 * lim, []
+    while most > 0 and not done.all():
+        J = np.flatnonzero(~done)
+        J = J[np.argsort(-h[J])]
+        pick = []
+        for k in J[:400]:                                            # a few at a time, far enough apart not to do each other's work
+            if all(math.dist(P[k], P[q]) > 0.5 * R for q in pick):
+                pick.append(k)
+        pick = np.array(pick[:64])
+        most -= len(pick)
+        B = np.zeros((len(pick), 3))
+        _best_place(P[pick], N[pick], node, sf.T, sf.mesh.ix, B, np.zeros(len(pick), bool))
+        maybe = (off(pick, np.minimum(B[:, 0], 1e6)) > 0.5 * lim) & (B[:, 0] - max(0.1, 2 * node) < h[pick])
+        if maybe.any():
+            A = np.zeros((int(maybe.sum()), 3))
+            _best_place(P[pick[maybe]], N[pick[maybe]], node, sf.T, sf.mesh.ix, A, np.ones(len(A), bool))
+            B[maybe] = A
+        ok = B[:, 0] < h[pick] - 0.4 * lim                            # worth a visit: much lower, or a little lower and in tolerance
+        ok |= (B[:, 0] < h[pick] - 1e-3) & (off(pick, np.minimum(B[:, 0], h[pick])) <= 0.98 * lim) & (off(pick, h[pick]) > 0.98 * lim)
+        if allowed is not None and ok.any():
+            ok[ok] = allowed(B[ok, 1:], sf.z(B[ok, 1:]))
+        done[pick] = True
+        if ok.any():
+            c, old = np.ascontiguousarray(B[ok, 1:]), h.copy()
+            C.append(c)
+            _stamp(P, h, c, sf.z(c), R, rc)
+            new = np.flatnonzero(h < old)
+            done[new[off(new, h[new]) <= 0.5 * lim]] = True
+    U = np.flatnonzero(off(np.arange(len(P)), h) > lim)
+    if len(U):
+        c, h[U] = squeeze(mesh, tool, P[U], h[U], np.maximum(z_part[U] + 0.98 * lim, h[U] - lim), z_floor, allowed, node)
+        C.append(c)
+    return np.vstack(C) if C else np.zeros((0, 2)), h
+
+
+def touch_up(prog, mesh, tool, C, z_floor, stock_top, allowed=None, tol=0.005, feed=None, plunge=None, max_link=None, tag="finish_cleanup"):
+    """go to every tool centre in C (n, 2) at its drop-cutter height: nearest next, on the surface where the straight link between two is allowed(xy, tip z), else
+    up and over. stock_top(xy) -> highest stock under the cutter: rapids end 0.5 mm above it. A cutter that cannot plunge ramps down beside the place."""
+    sf = Surface(mesh, tool, 0.0, z_floor)
+    o = _Out(prog, sf, tool, tol, feed, plunge, 0.0, tag, 1.5 * tool.d if max_link is None else max_link)
+    left, P = np.ones(len(C), bool), np.column_stack([C, sf.z(C)])
+    down = False
+
+    def free(p):
+        """every 0.05 mm of a path"""
+        q = [p[:1]] + [a + (b - a) * np.linspace(0, 1, 2 + int(math.dist(a, b) / 0.05))[1:, None] for a, b in zip(p[:-1], p[1:])]
+        q = np.vstack(q)
+        return allowed is None or bool(allowed(q[:, :2], q[:, 2] + 1e-6).all())
+    o.stats.update(places=len(C), skipped=0)
+    th = np.arange(8) * math.pi / 4
+    while left.any():
+        J = np.flatnonzero(left)
+        k = J[np.argmin(np.hypot(*(C[J] - np.array(o.p.pos[:2])).T))]
+        left[k] = False
+        q = o.link(np.array(o.p.pos), P[k]) if down else None
+        if q is not None and free(q):
+            o.stats["links"] += 1
+            for r in q:
+                o.line(r)
+            o.line(P[k])
+            o.stats["cut_mm"] += float(np.linalg.norm(np.diff(q, axis=0), axis=1).sum())
+            continue
+        R = P[k:k + 1]
+        if not tool.center_cutting:
+            ways = [np.array([C[k], C[k] + 0.5 * tool.r * np.array([math.cos(a), math.sin(a)])]) for a in th]
+            ways = [w for w in map(o.drop_path, ways) if free(w)]
+            if not ways:
+                o.stats["skipped"] += 1
+                continue
+            R = o.ramp(min(ways, key=lambda w: np.ptp(w[:, 2])))
+        o.p.rapid(z=o.p.safe_z)
+        o.p.rapid(*R[0, :2])
+        o.p.rapid(z=min(o.p.safe_z, max(float(stock_top(R[0, :2])) + 0.5, R[0, 2])))
+        o.p.line(*R[0], o.plunge, "plunge")
+        for r in R[1:]:
+            o.line(r, "entry")
+        o.stats["retracts"] += 1
+        down = True
+    return o.end()
 
 
 # ---------------------------------------------------------------- own check

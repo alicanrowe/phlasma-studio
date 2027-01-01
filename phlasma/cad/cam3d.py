@@ -12,6 +12,10 @@ Flat floors and vertical walls: rough with "leave", then "finish" with a flat cu
 Give rough a "stepup" of at most the finish op's "stock" (1 mm): a ledge narrower than the cutter otherwise keeps up to a stepdown, which the judge reports
 as a rapid through stock.
 
+"cleanup" (default true after a "finish" op that keeps no leave, boundary or z limits): the plan is replayed and every cutter of the job, also the roughing
+ones, is sent to the places where it can still get at stock over the limit (tag finish_cleanup, at most 2 rounds); and stock too high for the finishing
+cutter's flutes or holder is first taken down with it in steps (an added "rough" in the report). False: only the ops as written.
+
 Two sides: "setups": [{"ops": ..., "floor_mm": ...}, {"flip": "x" | "y", "ops": ...}]. A setup may also have its own limits, fixtures and table_z. The block is
 margin_mm wider, top_mm higher and "bottom_mm" lower than the part. Setup 2 turns the part exactly 180 deg about X or Y and starts from the block that the
 replay of setup 1's code left; every setup has its own Z0 = the highest point of the part. Gouges, collisions and travel are judged per setup, leftover on the
@@ -125,29 +129,134 @@ def _top_field(tri, bounds, px, floor, k=3):
     return HeightField(x0, y0, px, z.reshape(ny, k, nx, k).max((1, 3)))
 
 
-def _holder_region(tri, tool, left, top, bx, px, floor, leave, clear=0.3):
+def _flat_max(z, r):
+    """highest value within r pixels (a disc), pixel centre to pixel centre: one running maximum per row offset"""
+    from scipy.ndimage import maximum_filter1d
+    n, out = int(r + 1e-9), np.full(z.shape, -np.inf)
+    for dj in range(-min(n, len(z) - 1), min(n, len(z) - 1) + 1):
+        w = maximum_filter1d(z, 2 * int(math.sqrt(max(r * r - dj * dj, 0.0))) + 1, axis=1, mode="constant", cval=-np.inf)
+        a, b = (slice(dj, None), slice(None, len(z) - dj)) if dj >= 0 else (slice(None, dj), slice(-dj, None))
+        out[b] = np.maximum(out[b], w[a])
+    return out
+
+
+def _sample(hf, X, Y, outside):
+    """nearest pixel of a height field; `outside` beyond its edge"""
+    i, j = np.floor((X - hf.x0) / hf.px).astype(int), np.floor((Y - hf.y0) / hf.px).astype(int)
+    ok = (i >= 0) & (j >= 0) & (i < hf.z.shape[1]) & (j < hf.z.shape[0])
+    return np.where(ok, hf.z[np.clip(j, 0, hf.z.shape[0] - 1), np.clip(i, 0, hf.z.shape[1] - 1)], outside)
+
+
+def _holder_region(mesh, tool, left, top, bx, px, floor, leave, sim_px, clear=0.3):
     """where the tip may go in a finishing op so that shank and holder stay `clear` off the stock that is there when it starts. -> (None = everywhere, or the
-    shapely region of tool centres, blocked mm^2). left: HeightField after roughing, None = the full block"""
+    shapely region of tool centres, blocked mm^2, fields of the lowest tip height that keeps all bodies clear, and only those wider than the cutter). mesh: cam_finish.Mesh; left: HeightField of the stock, None = the full
+    block. Tip heights come from the drop-cutter, lowest of 3 x 3 nodes. The bodies are wider by `clear`, or by what two pixel grids can hide plus the pixel
+    within which the judge calls a shank as wide as its cutter rubbing, whichever is more."""
+    low = [(z, r) for z, r, _ in tool.body() if z < top - floor + clear]    # the others stay above everything
+    if not low:
+        return None, 0.0, None
     m = tool.r + leave + 0.05 + 3 * px
-    hf = _top_field(tri, (bx[0] - m, bx[1] - m, bx[2] + m, bx[3] + m), px, floor)
+    h = max(min(px, 0.1), math.sqrt((bx[2] - bx[0] + 2 * m) * (bx[3] - bx[1] + 2 * m) / 2e5))
+    x0, y0, nx, ny = grid_for((bx[0] - m, bx[1] - m, bx[2] + m, bx[3] + m), h)
+    hf = HeightField(x0, y0, h, np.zeros((ny, nx)))
     X, Y = np.meshgrid(hf.xc, hf.yc)
-    inside = (X > bx[0]) & (X < bx[2]) & (Y > bx[1]) & (Y < bx[3])
-    there = np.full(hf.z.shape, -1e6)
-    there[inside] = top
-    if left is not None:
-        i, j = np.clip(((X - left.x0) / left.px).astype(int), 0, left.z.shape[1] - 1), np.clip(((Y - left.y0) / left.px).astype(int), 0, left.z.shape[0] - 1)
-        there[inside] = left.z[j, i][inside]
-    cl = cl_surface(hf, tool, leave).z
-    bad = np.full(hf.z.shape, -1e5)
-    for z_low, r, _ in tool.body():
-        if r > tool.r + 1e-9 or z_low < top - floor:                    # the same-width shank matters only when walls are taller than the flutes
-            wide = Tool3(0, 2 * (r + clear), kind="flat")
-            bad = np.maximum(bad, cl_surface(hf.like(there), wide).z - z_low - cl)
+    inside = (X > bx[0] - 0.5 * h) & (X < bx[2] + 0.5 * h) & (Y > bx[1] - 0.5 * h) & (Y < bx[3] + 0.5 * h)
+    there = np.full(X.shape, -1e6)
+    there[inside] = top if left is None else _sample(left, np.clip(X[inside], bx[0] + 1e-6, bx[2] - 1e-6), np.clip(Y[inside], bx[1] + 1e-6, bx[3] - 1e-6), floor)
+    slack = max(clear, 0.71 * (h + (left.px if left is not None else 0.0)) + sim_px + 0.01)
+    from scipy.ndimage import minimum_filter
+    cl, lift, wide = None, np.full(X.shape, -1e5), np.full(X.shape, -1e5)
+    for z_low, r in low:
+        body = _flat_max(there, (r + slack) / h) - z_low
+        if body.max() <= floor:
+            continue
+        if cl is None:
+            cl = minimum_filter(F.Surface(mesh, tool, leave, floor).z(np.column_stack([X.ravel(), Y.ravel()])).reshape(X.shape), 3)
+        lift = np.maximum(lift, body)
+        if r > tool.r + 1e-9:
+            wide = np.maximum(wide, body)
+    if cl is None:
+        return None, 0.0, None
+    bad = lift - cl                                                  # a pit narrower than the nodes can still hide here: touch-up checks its own places
     if bad.max() <= 0:
-        return None, 0.0
+        return None, 0.0, (hf.like(lift), hf.like(wide))
     from shapely.geometry import MultiPolygon
-    ok = MultiPolygon(tip_region(bad, hf.x0, hf.y0, px, px))
-    return ok, float((bad[inside] > 0).sum()) * px * px
+    ok = MultiPolygon(tip_region(bad, hf.x0, hf.y0, h, h))
+    return ok, float((bad[inside] > 0).sum()) * h * h, (hf.like(lift), hf.like(wide))
+
+
+def _with_tools(prog, k0, tid):
+    """the program's rapids, lines and arcs from move k0 on, each with its tool: what the replay takes. -> (moves, tool in the spindle at the end)"""
+    out = []
+    for m in prog.moves[k0:]:
+        if m["type"] == "tool":
+            tid = m["tool"]
+        elif m["type"] in ("rapid", "line", "arc"):
+            out.append({**m, "tool": tid})
+    return out, tid
+
+
+def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, rounds=2):
+    """After the finishing ops: replay the plan so far, take the stock over the limit that one of the job's milling cutters can still get at (exact reach by
+    drop-cutter, not the judge's pixel estimate), and send that cutter there. Causes it is for: places that stock kept the shank or holder away from before, the
+    fillet that a ball leaves beside a wall and a flat end mill of the job takes out, creases and ledges between two raster lines or two waterlines. The cutters
+    of the finishing ops go first. Drill cycles are not replayed here: they only take more away. -> stats"""
+    lim = float(job.get("sim", {}).get("leftover_limit_mm", 0.05))
+    opt = {o["tool"]: {k: o[k] for k in ("feed", "plunge") if k in o} for o in job["ops"] if o["op"] != "drill"}
+    last = [o["tool"] for o in job["ops"] if o["op"] in PLAN]
+    order = [t for t in dict.fromkeys(last[::-1] + list(tools)) if tools[t].kind != "drill" and (opt.get(t, {}).get("feed") or tools[t].feed() > 0)]
+    hf = stock if stock is not None else J.box_stock((bx[0], bx[1], low, bx[2], bx[3], top), px)
+    target = Q.target_of(full, hf, low)
+    sim, k0, tid, stats = None, 0, None, {"op": "cleanup", "rounds": []}
+
+    def replayed():
+        nonlocal sim, k0, tid, hf
+        mv, tid = _with_tools(prog, k0, tid)
+        k0 = len(prog.moves)
+        sim = J.simulate3(mv, tools, hf, bottom=low, target=target)
+        hf = sim.hf
+    replayed()
+    X, Y = np.meshgrid(hf.xc, hf.yc)
+    near = J._Near(target, hf)
+    for r in range(rounds):
+        did = False
+        for t in order:
+            tool = tools[t]
+            m = J.verdict(sim, leftover_limit=lim, unreachable="report")["_maps"]
+            on = m["left"] & ~m["stuck"]
+            if not on.any():
+                continue
+            P, h, zt = np.column_stack([X[on], Y[on]]), hf.z[on], target.T[on]
+            ok, _, lift = _holder_region(mesh, tool, hf, top, bx, ppx, floor, 0.0, px)
+
+            def clear(p, z):
+                if lift is None:
+                    return np.ones(len(p), bool)
+                ok = _sample(lift[0], p[:, 0], p[:, 1], -1e5) <= z
+                k = np.flatnonzero(~ok & (_sample(lift[1], p[:, 0], p[:, 1], -1e5) <= z))      # only the shank that is as wide as the cutter: pixel by pixel
+                if len(k):
+                    ok[k] = F.highest(hf, p[k], tool.r + max(hf.px, 0.05) + 0.005) - tool.flute_len <= z[k]
+                return ok
+
+            def off(k, z):
+                q = np.clip(z, zt[k], 1e6)
+                return near(np.column_stack([P[k], q]), q - zt[k] + 1e-9)[0]
+            C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, clear)
+            if not len(C):
+                continue
+            n = int(math.ceil(tool.r / hf.px)) + 1
+
+            def stock_top(p):
+                i, j = int((p[0] - hf.x0) / hf.px), int((p[1] - hf.y0) / hf.px)
+                w = hf.z[max(0, j - n):max(0, j + n + 1), max(0, i - n):max(0, i + n + 1)]
+                return float(w.max()) if w.size else floor
+            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, clear, **opt.get(t, {}))
+            stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01).sum()) * hf.px ** 2, 3), **st})
+            replayed()
+            did = True
+        if not did:
+            break
+    return stats
 
 
 def plan(job, stock=None):
@@ -178,8 +287,11 @@ def plan(job, stock=None):
             worst = min(worst, float(op.get("stepdown", worst)) + float(op.get("leave", 0.0)))
         over[k] = worst + 1.0
     need = max([0.0] + [float(op.get("stock", over[k])) for k, op in enumerate(job["ops"]) if op["op"] in PLAN])
-    prog = Program(safe_z=top + max(float(job.get("safe_above_stock_mm", 5.0)), need + 1.0))
+    prog = Program(safe_z=math.ceil(1e3 * (top + max(float(job.get("safe_above_stock_mm", 5.0)), need + 1.0)) - 1e-6) / 1e3)      # a height G-code can write
     left, hf, stats = None, None, []
+    mesh3 = F.Mesh(full)
+    auto = [op for op in job["ops"] if op["op"] in PLAN]             # clean up after a whole-part finish, not when the job keeps stock or a part of the area back
+    clean = job.get("cleanup", any(op["op"] == "finish" for op in auto) and not any(k in op for op in auto for k in ("leave", "boundary", "z_floor", "z_top", "z_bottom")))
     for k, op in enumerate(job["ops"]):
         if op.get("tool") not in tools:
             raise BadJob(f"cam3d: op {op.get('op')} names tool {op.get('tool')}, which is not in tools")
@@ -205,16 +317,30 @@ def plan(job, stock=None):
                 kw["prev_tool"] = tools[op["prev_tool"]]
             blocked = 0.0
             if "boundary" not in kw:
-                ok, blocked = _holder_region(full, t, left if left is not None else stock, top, bx, ppx, floor, float(kw.get("leave", 0.0)))
+                lv = float(kw.get("leave", 0.0))
+                ok, blocked, _ = _holder_region(mesh3, t, left if left is not None else stock, top, bx, ppx, floor, lv, px)
+                if blocked > 0 and clean and left is not None:       # stock too high for this cutter's reach: take it down in steps first, as another rough op would
+                    base = [o for o in job["ops"][:k] if o["op"] == "rough"][-1]
+                    sd = min(float(base.get("stepdown", t.flute_len)), 0.5 * t.r if t.kind == "ball" else t.r, 0.8 * t.flute_len)
+                    kr = {**_opts(rough, base, {"prog", "target", "stock_top", "tool"}), "stepdown": sd, "stock": left, "z_floor": floor}
+                    for q in ("stepover", "stepup", "feed", "plunge"):
+                        kr.pop(q, None)
+                    r = rough(prog, hf, top, t, **kr)
+                    left = r["stock_after"]
+                    stats.append({"op": "rough", "tool": t.id, "added": f"{blocked:.1f} mm2 were out of reach of the next op", **{q: v for q, v in r.items() if q not in ("stock_after", "machinable")}})
+                    prog.rapid(z=prog.safe_z)
+                    ok, blocked, _ = _holder_region(mesh3, t, left, top, bx, ppx, floor, lv, px)
                 if ok is not None:
                     if ok.is_empty:
                         stats.append({"op": op["op"], "tool": t.id, "skipped": "shank or holder would hit stock everywhere", "holder_blocked_mm2": round(blocked, 1)})
                         continue
                     kw.update(boundary=ok, overrun=0.0)
-            stats.append({"op": op["op"], "tool": t.id, "holder_blocked_mm2": round(blocked, 1), **(fn(prog, full, t, **{"z_floor": floor, "stock": over[k], **kw}) or {})})
+            stats.append({"op": op["op"], "tool": t.id, "holder_blocked_mm2": round(blocked, 1), **(fn(prog, mesh3, t, **{"z_floor": floor, "stock": over[k], **kw}) or {})})
         else:
             raise BadJob(f"cam3d: unknown op {op['op']}; have rough, drill, {', '.join(PLAN)}")
         prog.rapid(z=prog.safe_z)
+    if clean:
+        stats.append(_cleanup(job, prog, tools, mesh3, full, bx, low, top, floor, px, ppx, stock))
     return {"prog": prog, "tools": tools, "points": points, "mesh": mesh, "target": full, "box": (bx[0], bx[1], float(low), bx[2], bx[3], top), "floor": floor,
             "stats": stats, "px": px, "stock": stock}
 
