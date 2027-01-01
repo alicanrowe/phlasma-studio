@@ -104,7 +104,8 @@ def from_json(job):
             m.mesh(name, mesh, mat or ("resin" if "nail" in ps else ""), role, **meta)
         elif "outline" in ps:
             from shapely.geometry import Polygon
-            pg = Polygon(ps["outline"], ps.get("holes", [])).buffer(0)
+            pg = Polygon(ps["outline"], ps.get("holes", []))
+            pg = pg.buffer(0) if pg.is_valid else pg           # a broken outline is refused by Model.plate; buffer(0) would quietly drop half of it
             f = ps.get("frame", {"u": [1, 0, 0], "v": [0, 1, 0], "w": [0, 0, 1], "origin": [0, 0, 0]})
             m.plate(name, pg, frame(f["u"], f["v"], f["w"], f["origin"]), ps["thick"], mat or "walnut", **meta)
         else:
@@ -112,7 +113,18 @@ def from_json(job):
     return m
 
 
+def nan_in(x, at="job"):
+    """path of the first NaN or infinite number in a job, or None. The geometry kernel does not refuse one, it can loop for ever."""
+    if isinstance(x, float):
+        return None if np.isfinite(x) else at
+    it = x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, (list, tuple)) else ()
+    return next((p for p in (nan_in(v, f"{at}.{k}") for k, v in it if not str(k).startswith("_")) if p), None)
+
+
 def load(job, opts):
+    bad = nan_in(job) or nan_in(opts, "opts")
+    if bad:
+        raise ModelError(f"{bad} is NaN or infinite")
     m = _load(job, opts)
     if job.get("cnc"):
         m.meta["cnc"] = job["cnc"]           # {"tool_d": bit diameter, model units}
