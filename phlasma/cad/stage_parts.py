@@ -389,14 +389,14 @@ def _man(m):
 
 def fit(lay, leads, plates, steps=5):
     """Every part against every other, at `steps` places along both travels, and every screw in its hole.
-    plates: {"base", "ycar", "xcar"}: solids in their own frames. -> {"worst": [mm3, part, part], "pairs", "screws", "in_their_holes", "astray": [...]}"""
+    plates: {"base", "ycar", "xcar"}: solids, or (vertices, faces), in their own frames. -> {"worst": [mm3, part, part], "pairs", "screws", "in_their_holes", "astray": [...]}"""
     import numpy as np
     p, half = lay["plates"], {"x": lay["tx"] / 2, "y": lay["ty"] / 2}
     z = {"base": 0.0, "ycar": p["bt"] + lay["y"]["gap"]}
     z["xcar"] = z["ycar"] + p["yt"] + lay["x"]["gap"]
     rides, body = {"base": "base", "ycar": "ycar", "xcar": "xcar"}, {}
     for k, s in plates.items():
-        body[k] = _man(_tess(s)).translate((0, 0, z[k]))
+        body[k] = _man(s if isinstance(s, tuple) else _tess(s)).translate((0, 0, z[k]))
     for k, m in zip(("base_bars", "bar_screws"), bars(lay)):
         body[k], rides[k] = _man(m), "base"
     shanks, kinds = [], {}

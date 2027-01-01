@@ -31,7 +31,7 @@ def _clamp(job, s, man, design):
 
 def _stage(job, s, man, design):
     from ..cad import stage as S
-    plates, holes = S.undrilled(S.build_design({**job, "_base_thickness_mm": design["params"]["bt"]}, s.get("rail_blocks")))
+    plates, holes = S.undrilled({**job, "_base_thickness_mm": design["params"]["bt"]}, s["rail_blocks"], {a: s["chosen"][a]["motor"] for a in "xy"})
     return {**s, "drill": holes}, man, plates, None
 
 

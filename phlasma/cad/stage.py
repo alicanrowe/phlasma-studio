@@ -51,7 +51,7 @@ def build_design(req, rails=None, motors=None):
         for k, c in SP.cuts(lay).items():
             F[k]["features"] += SP.features(c)
     return {"name": req.get("name", "xy_stage"), "params": P,
-            "parts": {k: {"features": F[k], "material": "aluminium"} for k in ("base", "ycar", "xcar")},
+            "parts": {k: {"features": F[k], "material": "aluminium", "mesh": [0.05, 0.4]} for k in ("base", "ycar", "xcar")},
             "joints": [{"name": "ymove", "kind": "prismatic", "parent": "base", "child": "ycar", "origin": [0, 0, "zy"], "axis": [0, 1, 0], "limits": [-ty / 2, ty / 2]},
                        {"name": "xmove", "kind": "prismatic", "parent": "ycar", "child": "xcar", "origin": [0, 0, "zx"], "axis": [1, 0, 0], "limits": [-tx / 2, tx / 2]}]}
 
@@ -231,7 +231,7 @@ def stage(job, out, log, **opts):
     design = build_design(req, rails, names)                 # the same plates, at their real height and with their holes. The plates' weights leave the holes out, which is the heavy side
     mech, built = DS.build_design(design)
     log("fitting")
-    fits = SP.fit(lay, {a: c["lead_mm"] for a, c in chosen.items()}, {k: built[k]["solid"] for k in built})
+    fits = SP.fit(lay, {a: c["lead_mm"] for a, c in chosen.items()}, {k: (q.mesh.vertices, q.mesh.faces) for k, q in mech.parts.items()})
     formulas += [{"name": "bought parts and screws clear everything through both travels", "expr": f"{fits['worst'][0]}", "limit": SP.LIMIT, "op": "<=", "unit": "mm3",
                   "source": f"largest shared volume of any two parts, {fits['pairs']} pairs at 5 places along each travel" + (f", between {fits['worst'][1]} and {fits['worst'][2]}" if fits["worst"][0] else "") + f"; brackets, supports, collars, couplings, nuts and screws at their makers' sizes; {SP.LIMIT:g} mm3 allows for round parts drawn with flat sides. Wires are not included"},
                  {"name": "every screw has its hole", "expr": f"{fits['in_their_holes']} / {fits['screws']}", "limit": 1.0, "op": ">=", "unit": "x",

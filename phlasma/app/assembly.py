@@ -11,7 +11,7 @@ import os
 
 from . import hardware as H
 
-NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "frame": "Frame", "screw": "Screw", "xmove": "X travel", "ymove": "Y travel", "screw_travel": "Screw travel", "pad": "Swivel pad", "handle_hub": "Handle hub", "handle_bar": "Handle bar"}
+NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "frame": "Frame", "screw": "Screw", "xmove": "X travel", "ymove": "Y travel", "base_bars": "Base bars", "screw_travel": "Screw travel", "pad": "Swivel pad", "handle_hub": "Handle hub", "handle_bar": "Handle bar"}
 I4 = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
 
 
@@ -71,7 +71,8 @@ def hardware(id_, name, mesh, material, pose=None, **kw):
 SECTION = {"pressure_vessel": {"label": "See inside", "on": False}, "shaft_bearing": {"label": "Cut the housing open", "on": True}, "shaft_key": {"label": "Cut the hub open", "on": True}}
 
 # what may sit inside what, and why: {verb: [(part, part, why)]}
-OVERLAPS = {"clamp": [("frame", "screw", "the screw's thread in its tapped hole"), ("handle_hub", "screw", "the same thread in the hub"), ("handle_bar", "handle_balls", "the bar's ends screwed into the balls")],
+OVERLAPS = {"stage": [*((f"{a}_{k}", t if t in ("base", "ycar") else f"{a}_{t}", "screws in their tapped holes") for a, low in (("x", "ycar"), ("y", "base")) for k, t in (("rail_screws", low), ("fixings", low), ("fixings", "motor_ends"), ("carriage_screws", "blocks"), ("carriage_screws", "nut_bracket"), ("carriage_screws", "nut"))), ("base_bars", "bar_screws", "the same")],
+            "clamp": [("frame", "screw", "the screw's thread in its tapped hole"), ("handle_hub", "screw", "the same thread in the hub"), ("handle_bar", "handle_balls", "the bar's ends screwed into the balls")],
             "screw_jack": [("nut", "screw", "the nut's file is bored to the core of the thread it is tapped with")],
             "shaft_bearing": [("housing", "bearing_1", "pressed in"), ("housing", "bearing_2", "pressed in")]}
 
@@ -81,8 +82,7 @@ def notes(verb, job, s):
     if verb == "clamp":
         return "The pad and the handle have files, but they aren't checked. The whole opening is there with the pad on. The screw's file is a plain rod; cut the thread on it."
     if verb == "stage":
-        up = sum(H.RAIL[s["rail_blocks"][x]][0] for x in "xy") if s.get("rail_blocks") else 0
-        return f"The guide blocks and motors are the sizes the checks chose. The plates have the holes for the rails and blocks. Screw supports and motor mounts are drawn to fit and have no holes yet. Rails and blocks lift the top by {up:g} mm."
+        return "Brackets, guides, couplings and screws are drawn at their makers' sizes and checked for clashes. Friction in the plastic screw supports, and wires, aren't counted."
     if verb == "spur_gear":
         solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
         return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a bore would leave too little metal. The shafts are sized for twist only.")
@@ -171,62 +171,39 @@ def at_pose(pose, x=0.0, y=0.0, z=0.0):
 
 
 def _dress_stage(parts, joints, n, s, get):
-    """rails, blocks, lead screws and motors between the plates, at the sizes the run chose. The plates move up by the height of the guides; their own sizes stay."""
-    if not s.get("chosen") or not s.get("rail_blocks"):
+    """what stands between the plates: guides, screws, motors, and the brackets, supports and fixings that hold them, each where cad/stage_parts.py puts it and drills for it"""
+    if not s.get("chosen") or not s.get("rail_blocks") or "zy" not in n:
         return parts, joints
-    from ..cad.materials import MOTORS
-    from ..cad.stage import drill, guides
+    from ..cad import stage_parts as SP
+    from ..cad.stage import layout
     P, J = _by(parts), _by(joints)
-    for k, holes in (s.get("drill") or {}).items():          # a preview leaves the holes to here
-        P[k]["solid"] = drill(P[k]["solid"], holes)
-    up = {a: float(H.RAIL[s["rail_blocks"][a]][0]) for a in "xy"}
-    at_ = guides(tuple(float(n[k]) for k in ("bd", "yw", "yd", "xw", "xd")), s["rail_blocks"])          # where the generator put the holes
-    n.update(rise_x=up["x"], rise_y=up["y"])
-    for k, dz in (("ycar", up["y"]), ("xcar", up["y"] + up["x"])):
-        P[k]["pose"] = at_pose(P[k]["pose"], z=dz)
-    J["ymove"]["origin"][2] += up["y"]
-    J["xmove"]["origin"][2] += up["y"] + up["x"]
+    for k, cuts in (s.get("drill") or {}).items():          # a preview leaves the holes to here
+        P[k]["solid"] = SP.drill(P[k]["solid"], cuts)
+    lay = layout({"x_travel_mm": n["tx"], "y_travel_mm": n["ty"]}, s["rail_blocks"], {a: s["chosen"][a]["motor"] for a in "xy"}, n["bt"])
+    n.update(rise_x=lay["x"]["gap"], rise_y=lay["y"]["gap"], screw_x=lay["x"]["axis"], screw_y=lay["y"]["axis"])
     for k, (w, d) in (("base", ("bw", "bd")), ("ycar", ("yw", "yd")), ("xcar", ("xw", "xd"))):
         P[k].update(finish="plate", grain=[1, 0, 0] if n[w] >= n[d] else [0, 1, 0])
-    for a, run in (("y", float(n["bd"])), ("x", float(n["yw"]))):
-        size, c, lead = s["rail_blocks"][a], s["chosen"][a], float(s["chosen"][a]["lead_mm"])
-        h = H.RAIL[size][0]
-        z0 = float(n["bt"]) if a == "y" else float(n["bt"] + n["yt"]) + up["y"]                     # the face the rails are bolted to
-        under = float(n["bt"]) if a == "y" else float(n["yt"])
-        reach, side = at_[a]["reach"], at_[a]["side"]
-        rot = ((0, -1, 0), (1, 0, 0), (0, 0, 1)) if a == "y" else ((-1, 0, 0), (0, -1, 0), (0, 0, 1))  # drawn along +X with the motor at that end; Y's motor goes to the back, X's to the left
-        pose = at(z=z0, rot=rot)
-        rail, screws = H.rail(size, run - 10)
-        steel, caps = H.block(size)
-        two = lambda m: H.join(*[H.move(m, 0, y) for y in (-side, side)])
-        four = lambda m: H.join(*[H.move(m, x, y) for x in (-reach, reach) for y in (-side, side)])
-        hc, M = h / 2, MOTORS[c["motor"]]
-        f = M["frame_mm"]
-        around = lambda w, lo, hi, t, x, r=4.15: H.move(H.polygon([(lo, -w), (hi, -w), (hi, w), (lo, w)], t, hole=r, c=0.4), x, 0, hc, UPRIGHT)
-        end, A = run / 2, a.upper()
-        plate = 5.0
-        low_edge = -min(f / 2, hc + under)
-        mount = H.join(around(13, -hc, max(hc - 1, 4.7), 10, -end + 1), around(13, -hc, max(hc - 1, 4.7), 10, end - 11), around(f / 2, low_edge, f / 2, plate, end, 19.2 if f > 50 else 11.15))
-        black, bells = H.motor(f, M["body_mm"], 4.15)
-        lie_m = ((0, 0, -1), (0, 1, 0), (1, 0, 0))                                                   # the motor's shaft points back along -X, into the stage
-        put = lambda m: H.move(m, end + plate, 0, hc, lie_m)
-        nut = H.move(H.polygon([(-hc + 0.5, -12), (hc, -12), (hc, 12), (-hc + 0.5, 12)], 20, hole=4.02, c=0.3), -10, 0, hc, UPRIGHT)
-        starts = max(1, round(lead / 2))
-        parts += [hardware(f"{a}_rails", f"{A} rails, {size[:-1]}", two(rail), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), hardware(f"{a}_rail_screws", f"{A} rail screws", two(screws), "8.8_steel", pose, finish="blackoxide"),
-                  hardware(f"{a}_blocks", f"{A} guide blocks, {size}", four(steel), "rail_steel", pose, finish="ground", grain=[1, 0, 0]), hardware(f"{a}_block_ends", f"{A} block end caps", four(caps), "black_plastic", pose, finish="painted"),
-                  hardware(f"{a}_screw", f"{A} lead screw, 8 mm with {lead:g} mm lead", H.thread(8.0, 2.0, run + plate - 2, "trap", starts, n=20), "304_annealed", at_pose(pose, x=-end + 2, z=hc), finish="turned", thread={"d": 8.0, "pitch": 2.0, "length": run + plate - 2}),
-                  hardware(f"{a}_nut", f"{A} nut", nut, "bronze", pose, finish="bronze"), hardware(f"{a}_mounts", f"{A} screw supports and motor mount", mount, "6061_T6", pose, finish="ground", grain=[0, 1, 0]),
-                  hardware(f"{a}_motor", f"{A} motor, {c['motor']}", put(black), "motor", pose, finish="painted"), hardware(f"{a}_motor_ends", f"{A} motor end bells", put(bells), "cast_aluminium", pose, finish="cast")]
-        # a part drawn along Z and laid along the stage
-        parts[-5]["pose"] = [float(v) for v in _turn(parts[-5]["pose"], Z_TO_X)]
-        move = J[a + "move"]
-        for k in ("blocks", "block_ends", "nut"):
-            joints.append(rides(f"{a}_{k}_ride", f"{a}_{k}", move, parent=move["parent"] if a == "x" else None))
-        if a == "x":
-            for k in ("rails", "rail_screws", "mounts", "motor", "motor_ends"):
-                joints.append(rides(f"x_{k}_ride", f"x_{k}", J["ymove"]))
-        ax = [float(v) for v in move["axis"]]
-        joints.append(rides(f"{a}_screw_turn", f"{a}_screw", move, 360.0 / lead, parent="ycar" if a == "x" else None, kind="revolute", origin=[0, 0, z0 + hc], axis=[-v for v in ax]))
+    bars, held = SP.bars(lay)
+    parts += [part("base_bars", "Base bars", bars, "6061_T6", step=get.has("base_bar"), finish="ground", grain=[0, 1, 0]), hardware("bar_screws", "Base screws", held, "8.8_steel", finish="blackoxide")]
+    for a in "yx":
+        g, lead = lay[a], float(s["chosen"][a]["lead_mm"])
+        rot, z0 = SP.pose(a, lay)
+        pose, move = at(z=z0, rot=rot), J[a + "move"]
+        for k, (name, mesh, material, finish, rides_on) in SP.meshes(a, g, lead).items():
+            id_, grain = f"{a}_{k}", {"grain": [1, 0, 0]} if finish == "ground" else {}
+            if k in ("spacer", "support_packer", "nut_bracket"):          # made here: there is a file for it
+                parts.append(part(id_, name, mesh, material, pose, get.has(id_), finish=finish, **grain))
+            elif k == "screw":                                            # drawn along Z and laid along the stage
+                u0, u1 = g["screw"]
+                parts.append(hardware(id_, name, H.thread(8.0, 2.0, u1 - u0, "trap", max(1, round(lead / 2)), n=20), material, [float(v) for v in _turn(at_pose(pose, x=u0, z=g["axis"]), Z_TO_X)], finish=finish, thread={"d": 8.0, "pitch": 2.0, "length": u1 - u0}))
+            else:
+                parts.append(hardware(id_, name, mesh, material, pose, finish=finish, **grain))
+            if rides_on == "carriage":
+                joints.append(rides(f"{id_}_ride", id_, move, parent=move["parent"] if a == "x" else None))
+            elif rides_on == "turn":
+                joints.append(rides(f"{id_}_turn", id_, move, 360.0 / lead, parent="ycar" if a == "x" else None, kind="revolute", origin=[*(float(v) for v in SP.place(a, 0, 0)), z0 + g["axis"]], axis=[-float(v) for v in move["axis"]]))
+            elif a == "x":
+                joints.append(rides(f"{id_}_ride", id_, J["ymove"]))
     return parts, joints
 
 
