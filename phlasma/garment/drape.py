@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from . import mannequin as mq
-from . import pattern, place
+from . import dress, pattern, place
 from .sim_xpbd import Cloth
 
 DEFAULTS = dict(h=0.012, pose_from=50.0, pose_to=15.0, dt=1 / 480, iters=4, sew_s=2.0, pose_s=0.8, settle_s=0.6,
@@ -242,6 +242,63 @@ def _part_color(gm):
     except Exception:
         return None
 
+
+def _closeup(c, meshes, sk, tgt, hgt, size, lens, px):
+    """c: {"pieces": [names or bases], "part": [x0, y0, x1, y1] of their box (default all), "view", "pad"} -> (crop, full size) so
+    that the crop's longer side is px pixels. It follows the pieces, so the same setting frames every version of a garment."""
+    from phlasma.core.render import frame_box
+    P = [sk.surf(i, sk.parts[i].uv)[0] for i, M in enumerate(meshes) if {M["name"], M["piece"].spec.get("base")} & set(c["pieces"])]
+    if not P:
+        raise ValueError(f"closeup: no piece called {c['pieces']}")
+    x0, y0, x1, y1 = frame_box(np.vstack(P), c.get("view", "front"), tgt, hgt, size, lens, c.get("pad", 0.06))
+    a = c.get("part", (0, 0, 1, 1))
+    w, h = x1 - x0, y1 - y0
+    box = (x0 + a[0] * w, y0 + a[1] * h, x0 + a[2] * w, y0 + a[3] * h)
+    k = px / max((box[2] - box[0]) * size[0], (box[3] - box[1]) * size[1])
+    return box, (round(size[0] * k), round(size[1] * k))
+
+
+def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
+    """the clean render path: items from dress.py, dark_product light rig; returns the files it wrote"""
+    mat = o.get("material") or job.get("material") or "leather"
+    thick = float(o.get("thickness_mm", 1.3 if mat == "leather" else 0.9)) / 1000.0
+    tones, tmat = {}, {}
+    for k, v in (o.get("tones") or {}).items():
+        if isinstance(v, dict):
+            tmat[k], v = v.get("mat", mat), v["color"]
+        tones[k] = _rgb(v)
+    stitch = _rgb(o["stitch"]) if o.get("stitch") else None
+    if o.get("finish"):  # edge finish and thread (dress.dress), as a dict or a JSON file
+        job = {**job, "finish": o["finish"] if isinstance(o["finish"], dict) else json.load(open(o["finish"]))}
+    items, sk = dress.dress(job, G, X, tris, pid, thick, bVp[:n_body], _colour(job, o), mat, stitch, tones, tmat, _rgb,
+                           h=float(o.get("skin_h", 0.003)), log=log)
+    V = np.vstack([it["V"] for it in items if it.get("frame") is not False])
+    items.insert(0, {"name": "mannequin", "V": bVp, "F": bF, "mat": "mannequin", "frame": False,
+                     "color": tuple(o.get("mannequin_color", (0.30, 0.30, 0.31)))})
+    lo, hi = V.min(0), V.max(0)
+    full = o.get("frame", "garment") == "full"
+    tgt, hgt = ((0, 0, 1.02), 1.95) if full else ((lo + hi) / 2, (hi[2] - lo[2]) * 1.2)
+    if o.get("fit"):  # [top, bottom]: where the garment starts and ends, as fractions of the frame (to match a product photo)
+        a, b = o["fit"]
+        frame = (hi[2] - lo[2]) / (b - a)
+        tgt, hgt = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2] + (a - 0.5) * frame), 0.84 * frame
+    if o.get("items_dump"):
+        import pickle
+        with open(o["items_dump"], "wb") as fh:
+            pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
+    if o.get("items_only"):
+        return {}
+    from phlasma.core.render import render_views
+    kw = dict(target=tgt, height=hgt, device="cpu" if str(dev) == "cpu" else None, log=log, style=o.get("style", "dark_product"),
+              mats=o.get("mats", {"leather": "steerhide"}), floor=False, ground=o.get("ground", "#000000"),
+              lens=float(o.get("lens", 85)), exposure=float(o.get("exposure", 0.0)))
+    imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"], **kw)
+    for nm, c in (o.get("closeups") or {}).items():
+        box, size = _closeup(c, G["meshes"], sk, tgt, hgt, o["size"], kw["lens"], int(o.get("closeup_px", 1600)))
+        imgs += render_views(items, out, (c.get("view", "front"),), size=size, samples=o["samples"], crop=box, prefix=nm, **kw)
+    return {"views": [os.path.basename(p) for p in imgs]}
+
+
 def drape(job, out, log, **opts):
     """Sew and drape a 2D pattern job on the mannequin; outputs garment.obj, stills and seam/penetration/stretch checks."""
     o = {**DEFAULTS, **(job.get("sim") or {}), **opts}
@@ -262,6 +319,7 @@ def drape(job, out, log, **opts):
         log("body", path=o["body"], arm_angle=round(o["pose_from"], 1))
     else:
         mq.use_body(None)
+    mq.set_arm_pose(o.get("arm_pose"), o["pose_to"])  # "down": arms hang at the sides (mesh bodies)
     bV, bF = mq.build_mesh(o["mannequin_res"], o["pose_from"])
     n_body = len(bV)  # mannequin only (colliders added below are not drawn)
     W = mq.arm_weights(bV, o["pose_from"])
@@ -354,6 +412,8 @@ def drape(job, out, log, **opts):
         X = np.load(o["from_state"])["X"]
     stiff = np.array([float(G["meshes"][i]["piece"].spec.get("stiff", 1.0)) for i in pid])
     bend_kw = {}
+    if not o.get("bend_G") and (o.get("bend_G_collar") or o.get("bend_G_lapel")):
+        raise ValueError("bend_G_collar / bend_G_lapel only work together with bend_G: without it the cloth has no real bending")
     if o.get("bend_G"):
         # Real bending: linear hinge model of Bergou 2006 (fabric_calib), flexural rigidity bend_G [N*m] from a measured or
         # sourced band (e.g. examples/cad/ikiya/reports/collar_band.md). bend_G_collar overrides it on pieces whose spec
@@ -383,13 +443,34 @@ def drape(job, out, log, **opts):
         if len(H6):
             cl.sbend = SeamBending(cl, H6, uv, X, Gs * CLOTH_Q_SCALE, float(o.get("bend_seam_dtheta", 0.0)))
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
+    if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
+        from .layer_order import LayerOrder
+        cl.order = LayerOrder(cl, G["meshes"], job["order"], X)
+        log("order", pairs=cl.order.n)
+    if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
+        from .layer_contact import LayerContact
+        cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
+    _pb = None
+    if o.get("pose_body"):  # opt-in: final pose = this npz (same topology as `body`, e.g. arms down); arms blend linearly from the rest body as the pose angle runs pose_from -> pose_to
+        _pb = np.load(o["pose_body"])["V"].astype(float)
+        if _pb.shape != bV[:n_body].shape:
+            raise ValueError(f"pose_body has {len(_pb)} vertices, body has {n_body}: they must be the same mesh in two poses")
+
+    def _posed(a):
+        if _pb is None:
+            return mq.pose(bV, W, o["pose_from"], a, o["pose_from"])
+        s_ = np.clip((a - o["pose_from"]) / (o["pose_to"] - o["pose_from"]), 0.0, 1.0) if o["pose_to"] != o["pose_from"] else 1.0
+        out_ = bV.copy()
+        out_[:n_body] = bV[:n_body] * (1 - s_) + _pb * s_
+        return out_
+
     n_sew, n_pose, n_settle = (int(o[k] / dt) for k in ("sew_s", "pose_s", "settle_s"))
     if o.get("from_state"):
         n_sew = n_pose = n_settle = 0
-        cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
+        cl.set_body(_posed(o["pose_to"]))
     step = 0
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
@@ -408,9 +489,9 @@ def drape(job, out, log, **opts):
         if ph0 == 0 and grow:
             cl.set_body(grow(0.05 + 0.95 * min(1.0, i0 / (0.6 * max(n_sew, 1)))))
         elif ph0 == 1:
-            cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * max(i0, 1) / max(n_pose, 1))), o["pose_from"]))
+            cl.set_body(_posed(o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * max(i0, 1) / max(n_pose, 1)))))
         elif ph0 == 2:
-            cl.set_body(mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"]))
+            cl.set_body(_posed(o["pose_to"]))
         log("resume", phase=ph0, i=i0, path=ck)
 
     def save_ck(phase, i):
@@ -434,7 +515,7 @@ def drape(job, out, log, **opts):
             save_ck(0, i + 1)
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
-        cl.set_body(mq.pose(bV, W, o["pose_from"], a, o["pose_from"]))
+        cl.set_body(_posed(a))
         cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
@@ -448,7 +529,7 @@ def drape(job, out, log, **opts):
         wp.synchronize()
     T["simulate"] = time.time() - t
     Xf = cl.positions()
-    bVp = mq.pose(bV, W, o["pose_from"], o["pose_to"], o["pose_from"])
+    bVp = _posed(o["pose_to"])
     checks_m = cl.metrics()
     checks = {
         "seams_closed": {"pass": checks_m["seam_gap_p95_mm"] < 3.0, "p95_mm": round(checks_m["seam_gap_p95_mm"], 2),
@@ -458,6 +539,9 @@ def drape(job, out, log, **opts):
         "stretch": {"pass": checks_m["stretch_p95"] < 0.03, "p95_pct": round(checks_m["stretch_p95"] * 100, 2),
                     "max_pct": round(checks_m["stretch_max"] * 100, 2)},
     }
+    if getattr(cl, "order", None) is not None:
+        ws = cl.order.wrong_side() * 100
+        checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
@@ -473,7 +557,11 @@ def drape(job, out, log, **opts):
         except ImportError:
             log("render_skipped", "warn", reason="bpy not installed (needs Python 3.13); sim outputs are still written")
             o["render"] = False
-    if o["render"]:
+    if o["render"] and o.get("skin", True) and dress.can_dress(job):  # exact outlines, real thickness, built hardware (dress.py)
+        t = time.time()
+        files.update(_dressed(job, o, G, Xf, tris, pid, bVp, bF, n_body, dev, out, log))
+        T["render"] = time.time() - t
+    elif o["render"]:
         t = time.time()
         from phlasma.core.render import render_views
         col = _colour(job, o)

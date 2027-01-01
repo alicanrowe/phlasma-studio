@@ -1,0 +1,68 @@
+"""Zip ties and stated layer order of the drape job, on invented rectangles."""
+import numpy as np
+import pytest
+
+from phlasma.cad.mesh2d import mesh_ring
+from phlasma.garment import pattern
+
+QUIET = dict(log=lambda *a, **k: None)
+
+
+def rect(name, x0, w, h, **k):
+    return dict(name=name, base="front", points=[[x0, 0, 0], [x0 + w, 0, 0], [x0 + w, h, 0], [x0, h, 0]], **k)
+
+
+def test_extra_points_become_vertices():
+    B = np.array([[0, 0], [.1, 0], [.2, 0], [.2, .1], [.2, .2], [.1, .2], [0, .2], [0, .1]])
+    Q = np.array([[.05, .07], [.061, .083]])
+    V, F = mesh_ring(B, .05, Q)
+    assert np.allclose(V[:8], B) and all(np.linalg.norm(V - q, axis=1).min() < 1e-12 for q in Q)
+    e = V[F]
+    a = 0.5 * np.abs((e[:, 1, 0] - e[:, 0, 0]) * (e[:, 2, 1] - e[:, 0, 1]) - (e[:, 1, 1] - e[:, 0, 1]) * (e[:, 2, 0] - e[:, 0, 0]))
+    assert a.sum() == pytest.approx(.04)
+    assert all(np.array_equal(x, y) for x, y in zip(mesh_ring(B, .05), mesh_ring(B, .05, [])))
+
+
+def tied(pts):
+    return dict(patterns=[rect("a", 0, 100, 300), rect("b", 200, 150, 300)], seams=[], ties=[dict(a=0, la=1, a0=0.2, a1=0.9, b=1, pts=pts)])
+
+
+def test_tie_pairs_an_edge_with_an_inside_line():
+    G = pattern.build(tied([[240, 60], [250, 270]]), h=0.02, **QUIET)
+    V = np.vstack([m["uv"] for m in G["meshes"]]) * 1000
+    A, B = V[G["pairs"][:, 0]], V[G["pairs"][:, 1]]
+    assert len(A) == G["seam_report"][-1]["na"] >= 10
+    assert np.allclose(A[:, 0], 100) and A[0, 1] == pytest.approx(60, abs=.01) and A[-1, 1] == pytest.approx(270, abs=.01)
+    assert np.allclose(B[:, 1], A[:, 1]) and np.allclose(B[:, 0], 240 + 10 * (B[:, 1] - 60) / 210)
+
+
+def test_tie_line_outside_the_piece_is_refused():
+    with pytest.raises(ValueError):
+        pattern.build(tied([[400, 60], [400, 270]]), h=0.02, **QUIET)
+
+
+def test_swapped_sheets_are_put_back_in_order():
+    pytest.importorskip("warp")
+    import trimesh
+    from phlasma.garment.layer_order import LayerOrder
+    from phlasma.garment.sim_xpbd import Cloth
+    G = pattern.build(dict(patterns=[rect("under", 0, 120, 120, side="L"), rect("over", 0, 120, 120, side="L")], seams=[]), h=0.02, **QUIET)
+    lift = {"under": 0.102, "over": 0.110}
+    place = lambda z: np.vstack([np.c_[m["uv"][:, 0] - .06, np.full(len(m["uv"]), z[m["name"]]), m["uv"][:, 1]] for m in G["meshes"]])  # noqa: E731
+    X = place(lift)                                                         # upright sheets in front of a box, y is outwards
+    uv, tris = np.vstack([m["uv"] for m in G["meshes"]]), np.vstack([m["tris"] + m["offset"] for m in G["meshes"]])
+    pid = np.repeat([0, 1], [len(m["uv"]) for m in G["meshes"]])
+    body = trimesh.creation.box(extents=(.4, .1, .6))
+    cl = Cloth(X, uv, tris, pid, np.zeros((0, 2), int), np.array(body.vertices), np.array(body.faces), device="cpu", **QUIET)
+    cl.order = LayerOrder(cl, G["meshes"], [["under", "over"]], X)
+    assert cl.order.n == len(G["meshes"][0]["uv"]) and cl.order.wrong_side() == 0
+    swapped = place({"under": 0.110, "over": 0.102}).astype(np.float32)
+    for use in (False, True):
+        cl.x.assign(swapped), cl.xp.assign(swapped), cl.v.zero_()
+        keep, cl.order = cl.order, cl.order if use else None
+        for _ in range(10):
+            cl.step(1 / 480, 4, g=0.0)
+        cl.order = keep
+        assert (cl.order.wrong_side() == 0) == use
+    with pytest.raises(ValueError):
+        LayerOrder(cl, G["meshes"], [["under", "nope"]], X)

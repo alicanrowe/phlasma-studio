@@ -23,6 +23,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `honing_guide` | `honing_guide.py` | `phlasma cad honing_guide requirements.json`: a honing guide's roller geometry from a stated projection table, built, verified, drawn and cut-ready, with no hand edits. |
 | `judge` | `verbs.py` | physics is the judge: simulated verdicts decide pass/fail, the old rules only warn (see judge.py). |
 | `linkage` | `verbs.py` | planar linkage kinematics from the constraint solver: sweep the driven angle, solve every pose, report reach, singular poses, |
+| `make` | `run.py` | `phlasma cad make job.json`: {"text": "a plain request for one part"} or {"spec": {...}} -> STEP, STL, GLB, DXF (flat parts), drawing, sealed record, report.md and make.json, or the reason why not |
 | `mech` | `verbs.py` | assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable. |
 | `mech_mates` | `verbs.py` | cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed |
 | `mold` | `mold.py` | ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts, |
@@ -49,7 +50,10 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
+| `solid_buckling` | `verbs.py` | linear (eigen) buckling load factors and mode shapes of a STEP/STL part under solid_fea loads: geometric stiffness from the static prestress (phlasma.cad.solid_fea_eigen; simulation only) |
+| `solid_contact` | `verbs.py` | frictionless contact between two or more linear-elastic solid parts: mortar segment-to-segment, P2 tets / P1 pressure, exact primal-dual active set; contact pressure, gap, penetration, von Mises, reactions (phlasma.cad.solid_contact) |
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
+| `solid_modal` | `verbs.py` | natural frequencies and mode shapes of a STEP/STL part: P2 tets, consistent mass, shift-invert Lanczos; free-free gives six ~0 Hz rigid modes (phlasma.cad.solid_fea_eigen; simulation only) |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
 | `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
