@@ -4,6 +4,7 @@
     python tools/bench_cadtestbench.py bridge  --data DIR --py VENV_PY --refs DIR --out DIR     is the STEP bridge neutral? (programs outside both samples)
     python tools/bench_cadtestbench.py run     --data DIR --py VENV_PY --out DIR --set A [--jobs A1] [--only ID ...]
     python tools/bench_cadtestbench.py wrong   --data DIR --py VENV_PY --out DIR --models CADTESTBENCH/results/paper_baselines --set A     part_check on other people's published models
+    python tools/bench_cadtestbench.py edits   --data DIR --py VENV_PY --out DIR     ten edits of BenchCAD's edit-bench
 
 VENV_PY is the python of a venv with the benchmark installed (github.com/dimitrismallis/CADTestBench, MIT; cadquery 2.8.0, cadquery-ocp 7.9.3.1.1). PHLASMA runs in the calling python, so the two
 kernels never mix: they meet only in the STEP file. The dataset (huggingface.co/datasets/dimitrismallis/CADTestBench, MIT) is fetched at tag v1.2 into --data; no prompt, test or model of theirs is
@@ -187,9 +188,113 @@ def run(a):
     return s
 
 
+# ------------------------------------------------------------------------------------------------ other people's wrong parts
+def _loose(req):
+    """the same stated dimensions with every position, axis and order of size left out: a published model may stand anywhere and any way round"""
+    out = []
+    for q in req:
+        q = dict(q)
+        if q["type"] == "bbox":
+            if "size_mm" not in q:
+                continue                          # where the part stands
+            q["any_order"] = True
+        if q["type"] in ("holes", "bosses"):
+            q["count"] = len(q["at"]) if "at" in q else q.get("count")
+            q = {k: v for k, v in q.items() if k not in ("at", "axis", "opens", "side")}
+        out.append(q)
+    return out
+
+
+def wrong(a):
+    """the benchmark publishes no mutated programs, but it does publish what 14 method and model pairs made. Each is run and judged by the unmodified scorer (one line is added to a copy, to save the
+    shape), then part_check judges the same shape against the dimensions stated in our job. Only samples where our own part passed count: there the benchmark has confirmed the statement."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from cadtestbench_jobs import TABLES
+    from phlasma.core.jobs import BadJob
+    from phlasma.cad.part_check import check, read_step
+    name = a.jobs or a.set + "1"
+    with open(os.path.join(a.out, name, "results.json")) as f:
+        good = [r["id"] for r in json.load(f)["rows"] if r["pass"]]
+    jobs, rows, per = TABLES[name][1](), [], {}
+    ids = split(all_ids(a.data, a.py))[TABLES[name][0]]
+    for m in sorted(os.path.relpath(d, a.models) for d, sub, _ in os.walk(a.models) if os.path.basename(d) == "Detailed" and "generated_models" in sub):
+        root = os.path.join(a.out, "wrong_" + name, m.replace(os.sep, "_"))
+        for i in ids:
+            src = os.path.join(a.models, m, "generated_models", i, "model.py")
+            if not os.path.exists(src):
+                put(root, i, NO_PART)
+                continue
+            with open(src) as f:
+                put(root, i, f.read() + "\ncq.Workplane(obj=cq.Compound.makeCompound(final_result.vals())).val().exportStep('shape.step')\n")
+        got, _ = score(a, root, ids, "w")
+        b = {i: brief(got[i]) for i in ids}
+        per[m] = {"PR": sum(x["passed"] == x["total"] for x in b.values()), "RS": round(sum(x["rs"] for x in b.values()) / len(ids), 4), "invalid": sum(x["invalid"] for x in b.values()), "N": len(ids)}
+        for i in good:
+            step = os.path.join(root, "generated_models", i, "shape.step")
+            if b[i]["invalid"] or not os.path.exists(step):
+                continue
+            try:
+                c = check(read_step(step), _loose(jobs[i]["job"]["requirements"]))["checks"]
+                bad = [k for k, v in c.items() if not v["pass"]]
+            except BadJob as e:
+                bad = [str(e)[:80]]
+            rows.append({"method": m, "id": i, "benchmark": b[i]["passed"] == b[i]["total"], "part_check": not bad, "why": bad})
+        print(m, per[m], flush=True)
+    n = lambda x, y: sum(r["benchmark"] is x and r["part_check"] is y for r in rows)
+    s = {"jobs": name, "models": len(rows), "benchmark fails": n(False, True) + n(False, False), "of those part_check rejects": n(False, False), "benchmark passes": n(True, True) + n(True, False),
+         "of those part_check accepts": n(True, True), "wrong but accepted": [(r["method"], r["id"]) for r in rows if not r["benchmark"] and r["part_check"]],
+         "right but rejected": [(r["method"], r["id"], r["why"]) for r in rows if r["benchmark"] and not r["part_check"]], "methods_on_this_sample": per}
+    print(json.dumps({k: v for k, v in s.items() if k != "methods_on_this_sample"}, indent=1))
+    with open(os.path.join(a.out, "wrong_" + name, "results.json"), "w") as f:
+        json.dump({"summary": s, "rows": rows}, f, indent=1)
+    return s
+
+
+# ------------------------------------------------------------------------------------------------ BenchCAD edit-bench
+EDIT_URL = "https://huggingface.co/datasets/BenchCAD/BenchCAD/resolve/5919f578ab09ec283603a082fab07c7639ab56eb/edit-bench/data/edit_bench-00000-of-00001.parquet"
+EDIT_SEED, EDIT_N = 20270103, 10
+
+
+def edits(a):
+    """ten of the 748 edits by step_edit, each scored by the exact volume overlap (intersection over union) with the reference STEP, in place. The dataset ships no scorer; IoU is the measure its card
+    gives for input against reference, and that "nothing done" IoU is printed beside ours."""
+    from build123d import import_step
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import cadtestbench_jobs
+    f, root = os.path.join(a.data, "benchcad_edit.parquet"), os.path.join(a.out, "edits")
+    os.makedirs(root, exist_ok=True)
+    if not os.path.exists(f):
+        os.makedirs(a.data, exist_ok=True)
+        urllib.request.urlretrieve(EDIT_URL, f)
+    code = ("import sys,json,random,os,pyarrow.parquet as p; f,o,s,n=sys.argv[1:]; ids=sorted(p.read_table(f,columns=['record_id']).column(0).to_pylist()); S=random.Random(int(s)).sample(ids,int(n)); R={}\n"
+            "for r in p.read_table(f,columns=['record_id','iou','orig_step','gt_step'],filters=[('record_id','in',S)]).to_pylist():\n"
+            "  R[r['record_id']]=r['iou']; [open(os.path.join(o,r['record_id']+'.'+k+'.step'),'wb').write(r[k+'_step']) for k in ('orig','gt')]\nprint(json.dumps(R))")
+    base = json.loads(subprocess.run([a.py, "-I", "-c", code, f, root, str(EDIT_SEED), str(EDIT_N)], capture_output=True, text=True, check=True).stdout)
+    table, rows = cadtestbench_jobs.edits(), []
+    for i in sorted(base):
+        e, row = table[i], {"id": i, "iou_if_nothing_done": round(base[i], 4)}
+        if "missing" in e:
+            row.update(phlasma="not expressible", why=[e["missing"]], iou=0.0)
+        else:
+            status, why, step = phlasma({"verb": "step_edit", "job": {"step": os.path.join(root, i + ".orig.step"), "ops": e["ops"]}}, os.path.join(root, i))
+            row.update(phlasma=status, why=why, iou=0.0)
+            if step:
+                x, y = import_step(step), import_step(os.path.join(root, i + ".gt.step"))
+                both = x & y
+                v = sum(s.volume for s in both.solids()) if both else 0.0
+                row.update(iou=round(v / (x.volume + y.volume - v), 6), volume=round(x.volume, 3), reference_volume=round(y.volume, 3))
+        rows.append(row)
+        print(json.dumps(row), flush=True)
+    s = {"N": len(rows), "iou >= 0.999": sum(r["iou"] >= 0.999 for r in rows), "mean_iou": round(sum(r["iou"] for r in rows) / len(rows), 4), "mean_iou_if_nothing_done": round(sum(base.values()) / len(rows), 4),
+         "false_pass (ok, iou < 0.999)": [r["id"] for r in rows if r["phlasma"] == "ok" and r["iou"] < 0.999], "false_alarm (not ok, iou >= 0.999)": [r["id"] for r in rows if r["phlasma"] != "ok" and r["iou"] >= 0.999]}
+    print(json.dumps(s, indent=1))
+    with open(os.path.join(root, "results.json"), "w") as w:
+        json.dump({"summary": s, "rows": rows}, w, indent=1)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["prompts", "bridge", "run", "wrong"])
+    p.add_argument("what", choices=["prompts", "bridge", "run", "wrong", "edits"])
     p.add_argument("--data", required=True)
     p.add_argument("--py", required=True, help="python of the venv with cadtestbench installed")
     p.add_argument("--out", default="cadtestbench_out")
@@ -200,7 +305,7 @@ def main():
     p.add_argument("--models", help="results/paper_baselines of the benchmark clone")
     a = p.parse_args()
     a.data, a.out = os.path.abspath(a.data), os.path.abspath(a.out)
-    return {"prompts": prompts, "bridge": bridge, "run": run, "wrong": None}[a.what](a)
+    return {"prompts": prompts, "bridge": bridge, "run": run, "wrong": wrong, "edits": edits}[a.what](a)
 
 
 if __name__ == "__main__":

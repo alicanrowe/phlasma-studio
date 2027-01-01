@@ -147,6 +147,14 @@ def test_loft():
     assert "same kind for both" in err(mixed)
 
 
+def test_a_clockwise_outline_goes_the_same_way():
+    f = copy.deepcopy(BOX)
+    f[0]["lines"] = {n: v[::-1] for n, v in f[0]["lines"].items()}
+    f[1]["outer"] = OUT[::-1]
+    bb = F.build({"features": f})["solid"].bounding_box()
+    assert (bb.min.Z, bb.max.Z) == pytest.approx((0, 10), abs=1e-6)
+
+
 def test_an_outline_that_crosses_itself_is_refused():
     bow = [sk("s", {"a": (0, 0), "b": (10, 10), "c": (10, 0), "d": (0, 10)}, OUT), {"id": "base", "type": "extrude", "sketch": "s", "outer": OUT, "depth": 5}]
     assert "crosses itself" in err(bow)

@@ -297,4 +297,35 @@ def second():
     return J
 
 
-TABLES = {"A1": ("A", first), "B1": ("B", second)}
+def first_again():
+    """set A after PHLASMA's own complaint and nothing else: 00689273 had a part PHLASMA measured and the job had not stated (the round body). Only the statement changes, not the part."""
+    J = first()
+    J["00689273"]["job"]["requirements"].append({"id": "body", "type": "bosses", "d_mm": .651607, "length_mm": .325804, "count": 1, "axis": "y", "tol_mm": 1e-3})
+    return J
+
+
+# set B after PHLASMA's own complaint: 00520638 failed `size` and `volume` because feature_tree extruded a clockwise outline backwards. The job is unchanged; PHLASMA was fixed.
+TABLES = {"A1": ("A", first), "B1": ("B", second), "A2": ("A", first_again), "B2": ("B", second)}
+
+
+# ------------------------------------------------------------------------------------------------ BenchCAD edit-bench (HF BenchCAD/BenchCAD, CC BY 4.0): ten edits, written from the instruction and the input STEP
+def edits():
+    """{record id: {"ops": step_edit operations} or {"missing": what step_edit cannot do}}"""
+    Z = {"axis": "z"}
+    hole_at = lambda d, x, y: {"op": "remove_hole", "select": {"d_mm": d, "at": [x, y, 0], **Z}}
+    d = (26.7 - 19.71) / 2
+    top = lambda n, z, by: {"op": "move_face", "select": {"kind": "plane", "normal": n, "offset_mm": z}, "by_mm": by}
+    return {
+        "user_bevel_gear_dim2": {"ops": [{"op": "resize_hole", "select": {"d_mm": 8.4, "at": [0, 0, 0], **Z}, "d_mm": 16}]},
+        "round_flange_cylinder_radius_f130": {"reading": "the 1 mm chamfer under the rim moves out with it; the bolt circle stays",
+                                              "ops": [{"op": "add", "tree": {"prim": "revolve", "profile": [[24, -11.45], [33.84, -11.45], [34.84, -10.45], [34.84, 11.45], [24, 11.45]]}}]},
+        "star_blank_extrude_f130": {"ops": [top("+z", 9.8, 2.94)]},
+        "slope_double_simplex_sprocket_f130": {"ops": [{"op": "cut", "tree": {"prim": "revolve", "profile": [[0, 43.3 - 6 * math.sqrt(3)], [16.6, 43.3 - 6 * math.sqrt(3)], [22.6, 43.3], [22.6, 44], [0, 44]]}}]},
+        "hex_key_organizer_box_y_f130_compute": {"reading": "the pockets go right through, so their depth is the 7.5 thickness; the block stays centred", "ops": [top("+z", 3.75, -1.875), top("-z", 3.75, -1.875)]},
+        "topup_rot_i_beam_rotate_X90_compute": {"reading": "the web runs on up to y = 120, where the flange was",
+                                                "ops": [{"op": "cut", "tree": {"prim": "box", "size": [32, 8.2, 760], "at": [s * 18.2, 116.9, 375]}} for s in (1, -1)]},
+        "topup_mounting_plate_axial_hole_rev_compute": {"ops": [hole_at(10.3, x, y) for x in (-67.1, 67.1) for y in (-31.75, 31.75)] + [hole_at(20.04, 0, 0)]},
+        "t3med_i_beam": {"missing": "step_edit cannot turn or move a whole imported part"},
+        "t3med_t_pipe_fitting": {"missing": "step_edit cannot turn or move a whole imported part"},
+        "t2medplus_pipe_flange_thick_one_tenth_length": {"reading": "length is the longer side, 197.1; the plate stays centred on z = 0 and the hub keeps its height above it", "ops": [top("-z", 13.35, -d), top("+z", 13.35, -d), top("+z", 27.35, -d)]},
+    }

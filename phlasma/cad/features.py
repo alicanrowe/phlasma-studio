@@ -178,7 +178,7 @@ def build(job, params=None):
                         X._same(tool, area * depth, f"feature {fid}")
                     else:
                         pts = s.loop(f["outer"])
-                        tool = extrude(BPoly(*pts, align=None), amount=depth)
+                        tool = extrude(BPoly(*pts, align=None), amount=depth, dir=(0, 0, 1))      # a clockwise outline faces down, and would go the other way
                         area = SPoly(pts).area
                     tool = Pos(0, 0, z0) * tool
                 for c in [] if draft else (f.get("circles") or ([f["circle"]] if "circle" in f else [])):
