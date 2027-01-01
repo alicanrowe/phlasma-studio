@@ -1,0 +1,270 @@
+"""The judge's linear-elastic solve: cad/solid_fea.py's Netgen mesh and 10-node tetrahedra, with its own fast assembly, elastic supports and loads that do not depend on where the
+mesh happens to put its nodes. Simulation only, nothing built.
+
+Regions. A support or load acts on a `Region`: boundary triangles picked by a coarse test, plus a mask evaluated at 48 points inside each triangle. A washer's ring or a pad smaller than
+its face is therefore the same size on every mesh, which is what makes two meshes comparable.
+
+Supports are springs on a region (k in N/mm3, all three directions), not nodes nailed to zero. A nailed region's rim is a stress singularity that grows with every refinement; the usual
+advice is an elastic support (engineering.com, "Avoiding singularities in FEA boundary conditions", extract read 1 Jan 2027). judge.py chooses k.
+
+Loads: `wrench` spreads a total force and moment as the traction t = a + b x (r - c) with exactly that resultant; `bearing` presses a cylinder wall with p = p0 cos(theta) over the half
+that faces the force (the usual pin-load distribution; ANSYS's Bearing Load does the same), scaled to the exact force; `pressure` is a uniform normal pressure.
+
+Assembly is a closed-form sum over barycentric gradients (straight-sided P2), checked against scikit-fem's in the tests. Factorisation: SuperLU with the MMD_AT_PLUS_A ordering in
+symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it."""
+import itertools
+
+import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.linalg import splu
+
+from ..cad import solid_fea as S
+
+DIRECT_MAX = 75000           # unknowns; above it smoothed-aggregation CG. MY CHOICE, from solid_fea.py's timings and the better ordering
+
+
+def _bary(d, powers):
+    """integral of a monomial of barycentric coordinates over a d-simplex of unit measure: d! prod(p_i!) / (d + sum p)!"""
+    from math import factorial as f
+    return f(d) * np.prod([f(p) for p in powers]) / f(d + sum(powers))
+
+
+_E = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)]
+
+
+def _ref():
+    """R[i, j, a, b] = mean over the tet of dN_i/dL_a dN_j/dL_b for the P2 shape functions in barycentric coordinates L"""
+    # dN_i/dL_a as {monomial index or None: coefficient}: vertex i: N = L(2L - 1) -> 4L - 1; edge (p, q): N = 4 Lp Lq
+    g = [[[] for _ in range(4)] for _ in range(10)]
+    for i in range(4):
+        g[i][i] = [(4.0, i), (-1.0, None)]
+    for k, (p, q) in enumerate(_E):
+        g[4 + k][p], g[4 + k][q] = [(4.0, q)], [(4.0, p)]
+    R = np.zeros((10, 10, 4, 4))
+    for i, j, a, b in itertools.product(range(10), range(10), range(4), range(4)):
+        for c1, m1 in g[i][a]:
+            for c2, m2 in g[j][b]:
+                pw = [0] * 4
+                for m in (m1, m2):
+                    if m is not None:
+                        pw[m] += 1
+                R[i, j, a, b] += c1 * c2 * _bary(3, pw)
+    return R
+
+
+_R = _ref()
+
+
+def _tri_rule(n=4):
+    """points (barycentric) and weights: n^2 equal sub-triangles with the 3-point rule in each, so that a masked region's edge is resolved inside a triangle"""
+    P = []
+    for i in range(n):
+        for j in range(n - i):
+            P.append([(i, j), (i + 1, j), (i, j + 1)])
+            if i + j < n - 1:
+                P.append([(i + 1, j), (i + 1, j + 1), (i, j + 1)])
+    L = []
+    for t in P:
+        t = np.array(t, float) / n
+        for b in ((4, 1, 1), (1, 4, 1), (1, 1, 4)):
+            xy = np.array(b) / 6 @ t
+            L.append([1 - xy.sum(), xy[0], xy[1]])
+    return np.array(L), np.full(len(L), 1.0 / len(L))
+
+
+_TP, _TW = _tri_rule()
+_TN = np.column_stack([_TP * (2 * _TP - 1), 4 * _TP[:, 0] * _TP[:, 1], 4 * _TP[:, 1] * _TP[:, 2], 4 * _TP[:, 0] * _TP[:, 2]])
+
+
+class Region:
+    """quadrature points of a loaded or held part of the surface: x (N, 3), n (N, 3), w (N,) areas, nodes (N, 6), N (N, 6) shape values"""
+
+    def __init__(self, fem, facets, mask=None):
+        f = fem.bf[facets]
+        p = fem.p[f]
+        cr = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        A = np.linalg.norm(cr, axis=1)
+        self.x = np.einsum("qk,fkc->fqc", _TP, p).reshape(-1, 3)
+        self.n = np.repeat(cr / A[:, None] * fem.sign[facets][:, None], len(_TW), 0)
+        self.w = (A[:, None] / 2 * _TW).ravel()
+        self.nodes = np.repeat(fem.fn[facets], len(_TW), 0)
+        self.N = np.tile(_TN, (len(f), 1))
+        if mask is not None:
+            ok = np.asarray(mask(self.x), bool)
+            self.x, self.n, self.w, self.nodes, self.N = (a[ok] for a in (self.x, self.n, self.w, self.nodes, self.N))
+        self.area = float(self.w.sum())
+
+    def centroid(self):
+        return (self.w[:, None] * self.x).sum(0) / self.area
+
+
+class Fem:
+    def __init__(self, mesh):
+        from skfem import ElementTetP2, Basis
+        M = self.M = S.Model(mesh["points"], mesh["tets"])
+        m = self.mesh = M.mesh
+        self.p, self.nv = m.p.T, m.nvertices
+        self.nn = self.nv + m.edges.shape[1]
+        ed = {}
+        key = lambda a, b: np.minimum(a, b) * self.nv + np.maximum(a, b)
+        ek = key(m.edges[0], m.edges[1])
+        order = np.argsort(ek)
+        find = lambda a, b: self.nv + order[np.searchsorted(ek[order], key(a, b))]
+        t = m.t.T
+        self.conn = np.column_stack([t] + [find(t[:, a], t[:, b]) for a, b in _E])
+        self.bf = m.facets[:, M.bfacets].T
+        self.fn = np.column_stack([self.bf] + [find(self.bf[:, a], self.bf[:, b]) for a, b in ((0, 1), (1, 2), (0, 2))])
+        opp = m.f2t[0, M.bfacets]
+        c = self.p[t[opp]].mean(1)
+        q = self.p[self.bf]
+        nr = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+        self.sign = np.where(np.einsum("ij,ij->i", nr, q[:, 0] - c) > 0, 1.0, -1.0)
+        self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
+        self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
+        self.springs, self.rhs, self.names = [], [], []
+
+    # ------------------------------------------------------------ regions
+    def flat(self, n, w, mask=None, tol=0.02):
+        """the boundary triangles lying on the plane n . x = w, masked"""
+        ok = (self.fnormal @ n > 0.999) & (np.abs(self.p[self.bf] @ n - w) < tol).all(1)
+        return Region(self, np.nonzero(ok)[0], mask)
+
+    def round(self, at, axis, d, lo, hi, tol=0.02):
+        """the boundary triangles lying on the cylinder about the line (at, axis)"""
+        q = self.p[self.bf] - at
+        s = q @ axis
+        r = np.linalg.norm(q - s[..., None] * axis, axis=2)
+        ok = (np.abs(r - d / 2) < tol).all(1) & (s > lo - tol).all(1) & (s < hi + tol).all(1) & (np.abs(self.fnormal @ axis) < 0.05)
+        return Region(self, np.nonzero(ok)[0])
+
+    # ------------------------------------------------------------ stiffness, supports, loads
+    def stiffness(self, E, nu):
+        lam, mu = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
+        p = self.p[self.conn[:, :4]]
+        J = p[:, 1:] - p[:, :1]
+        V = np.abs(np.linalg.det(J)) / 6
+        Gi = np.linalg.inv(J)                                                    # columns: gradients of L1..L3
+        G = np.concatenate([-Gi.sum(2, keepdims=True), Gi], axis=2)              # (ne, 3, 4)
+        # A_ij^{cd} = V sum_ab R_ijab G_ca G_db
+        T = np.einsum("nca,ndb->ncdab", G, G).reshape(len(V), 9, 16) * V[:, None, None]
+        A = (T @ _R.reshape(100, 16).T).reshape(len(V), 3, 3, 10, 10)            # (ne, c, d, i, j)
+        K = lam * A + mu * A.transpose(0, 2, 1, 3, 4)
+        tr = mu * np.einsum("nccij->nij", A)
+        for c in range(3):
+            K[:, c, c] += tr
+        dof = 3 * self.conn[:, None, :] + np.arange(3)[None, :, None]            # (ne, c, i)
+        I = np.broadcast_to(dof[:, :, None, :, None], K.shape)
+        Jx = np.broadcast_to(dof[:, None, :, None, :], K.shape)
+        n = 3 * self.nn
+        self.E, self.nu, self.lam, self.mu = E, nu, lam, mu
+        return coo_matrix((K.ravel(), (I.ravel(), Jx.ravel())), shape=(n, n)).tocsr()
+
+    def support(self, region, k, name):
+        self.springs.append((region, float(k), name))
+
+    def _vec(self, r, t):
+        f = np.zeros((self.nn, 3))
+        np.add.at(f, r.nodes, r.N[:, :, None] * (t * r.w[:, None])[:, None, :])
+        return f.ravel()
+
+    def wrench(self, r, force, moment=(0, 0, 0), about=None):
+        """traction a + b x (x - c) over r whose resultant at `about` is exactly (force, moment)"""
+        c = r.centroid()
+        about = c if about is None else np.asarray(about, float)
+        F = np.asarray(force, float)
+        Mc = np.asarray(moment, float) + np.cross(about - c, F)
+        d = r.x - c
+        J = np.einsum("q,qij->ij", r.w, np.einsum("qk,qk->q", d, d)[:, None, None] * np.eye(3) - d[:, :, None] * d[:, None, :])
+        b = np.linalg.lstsq(J, Mc, rcond=1e-9)[0]
+        return self._vec(r, F / r.area + np.cross(b, d))
+
+    def bearing(self, r, force):
+        """cosine pressure on the half of a round wall that faces `force` (which has no part along the axis)"""
+        F = np.asarray(force, float)
+        m = np.linalg.norm(F)
+        p = np.maximum(0.0, -(r.n @ F) / m)
+        got = -((p[:, None] * r.n * r.w[:, None]).sum(0)) @ F / m
+        return self._vec(r, -(p * m / got)[:, None] * r.n)
+
+    def pressure(self, r, p):
+        return self._vec(r, -p * r.n)
+
+    # ------------------------------------------------------------ solve
+    def solve(self, E, nu, cases):
+        """cases: [load vector]. -> displacements [(nn, 3)]"""
+        K = self.stiffness(E, nu)
+        I, J, V = [], [], []
+        for r, k, _ in self.springs:
+            B = np.einsum("qi,qj->qij", r.N, r.N) * (k * r.w)[:, None, None]
+            for c in range(3):
+                I.append(np.broadcast_to(3 * r.nodes[:, :, None] + c, B.shape).ravel())
+                J.append(np.broadcast_to(3 * r.nodes[:, None, :] + c, B.shape).ravel())
+                V.append(B.ravel())
+        n = K.shape[0]
+        A = (K + coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()).tocsc()
+        F = np.column_stack(cases)
+        if n <= DIRECT_MAX:
+            X = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve(F)
+            self.solver = "SuperLU"
+        else:
+            import pyamg
+            B = np.zeros((n, 6))
+            for c in range(3):
+                B[c::3, c] = 1.0
+            for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
+                B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
+            ml = pyamg.smoothed_aggregation_solver(A.tocsr(), B=B, max_coarse=1000)
+            X = np.column_stack([ml.solve(f, tol=1e-8, accel="cg", maxiter=400) for f in F.T])
+            self.solver = "pyamg SA + CG"
+        res = np.abs(A @ X - F).max() / max(np.abs(F).max(), 1e-30)
+        if not res < 1e-4:
+            raise ValueError(f"the FEA solve did not converge (residual {res:.1e})")
+        self.applied = [f.reshape(-1, 3).sum(0) for f in F.T]
+        return [x.reshape(-1, 3) for x in X.T]
+
+    def reactions(self, u):
+        """[(name, force on the part, moment about the region's centroid, centroid)] of each support"""
+        out = []
+        for r, k, name in self.springs:
+            t = -k * np.einsum("qi,qic->qc", r.N, u[r.nodes]) * r.w[:, None]
+            c = r.centroid()
+            out.append((name, t.sum(0), np.cross(r.x - c, t).sum(0), c))
+        return out
+
+    def von_mises(self, u):
+        """node-averaged von Mises at the mesh vertices (x = self.p), and the raw element-corner maximum"""
+        p = self.p[self.conn[:, :4]]
+        Gi = np.linalg.inv(p[:, 1:] - p[:, :1])
+        G = np.concatenate([-Gi.sum(2, keepdims=True), Gi], axis=2)              # (ne, c, a)
+        U = u[self.conn]                                                         # (ne, 10, 3)
+        sig = np.zeros((6, self.nv))
+        cnt = np.bincount(self.conn[:, :4].ravel(), minlength=self.nv).astype(float)
+        raw = 0.0
+        for k in range(4):
+            dN = np.zeros((10, 4))                                               # dN_i/dL_a at corner k: L_k = 1
+            for i in range(4):
+                dN[i, i] = 3.0 if i == k else -1.0
+            for e, (a, b) in enumerate(_E):
+                if a == k:
+                    dN[4 + e, b] = 4.0
+                if b == k:
+                    dN[4 + e, a] = 4.0
+            g = np.einsum("nid,ia,nca->ndc", U, dN, G, optimize=True)
+            e = (g + g.transpose(0, 2, 1)) / 2
+            tr = self.lam * np.einsum("ncc->n", e)
+            s = [2 * self.mu * e[:, i, i] + tr for i in range(3)] + [2 * self.mu * e[:, a, b] for a, b in ((0, 1), (1, 2), (0, 2))]
+            raw = max(raw, float(_vm(s).max()))
+            for i in range(6):
+                sig[i] += np.bincount(self.conn[:, k], s[i], self.nv)
+        return _vm(sig / cnt), raw
+
+
+def _vm(s):
+    return np.sqrt(0.5 * ((s[0] - s[1]) ** 2 + (s[1] - s[2]) ** 2 + (s[2] - s[0]) ** 2) + 3 * (s[3] ** 2 + s[4] ** 2 + s[5] ** 2))
+
+
+def mesh_size(volume, area, target):
+    """Netgen maxh that gives about `target` tets in a body with this volume and surface: n ~ 5.5 V / (h^2 min(h, t)), t = 2 V / A the mean wall. The 5.5 is fitted on the brackets in the tests"""
+    t = 2 * volume / area
+    h = (5.5 * volume / target) ** (1 / 3)
+    return h if h < t else (5.5 * volume / (target * t)) ** 0.5

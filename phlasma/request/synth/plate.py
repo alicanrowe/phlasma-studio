@@ -105,7 +105,7 @@ def plan(spec):
 
 
 def match(spec):
-    return S.reason(plan, spec)
+    return S.reason(make, spec)
 
 
 def _base(P, name):
@@ -156,6 +156,11 @@ def _finish(P, feats, p, cid, why, t="t", flat=True, walls=("t",), box=None, ext
             q = S.emax(t, L)
             if not (S.isnum(t) and L <= t) and not (st.t_pin and L <= st.t_pin):
                 d_hub = it["d"] + 2 * max(ask.wall, 0.15 * it["d"])      # MY CHOICE: hub wall 0.15 d
+                for g in st.items:
+                    if g["kind"] == "pad" and not g["same"]:
+                        h = [g["i"]["d_mm"] / 2] * 2 if g["i"].get("d_mm") else [g["i"]["w_mm"] / 2, g["i"]["h_mm"] / 2]
+                        if all(abs(g["uv"][j] - it["uv"][j]) < h[j] + d_hub / 2 for j in (0, 1)):
+                            raise No(f"{it['id']} needs a hub {L:g} mm long that would stand through the face of {g['id']}")
                 feats.append(F.cyl(f"{it['id']}_hub", *it["uv"], d_hub, 0.0, q, allow_overlap=True))
                 flat, top[it["id"]] = False, q
     at = {id(h): top[x["id"]] for h in st.holes for x in [h["it"]] + h["others"] if x["id"] in top}

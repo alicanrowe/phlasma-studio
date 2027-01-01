@@ -634,14 +634,20 @@ class Stack:
             if it.get("depth") and it["depth"] > t + EPS:
                 raise No(f"{it['id']}: {it['depth']:g} mm deep does not fit in {t:g} mm")
 
-    def cuts(self, t, total_q=None, drop=()):
+    def cuts(self, t, total_q=None, layer=None):
         """hole_at, slot and pocket features for everything that is cut, with t the thickness (number or expression). total_q(item) gives the far
-        end of a hub at a hole's own centre when it is thicker than the part."""
+        end of a hub at a hole's own centre when it is thicker than the part; layer(hole, item) the (q, thickness) of the flange a hole goes through
+        when that is not the whole part."""
         F, out = self.frame, []
         for h in self.holes:
             it, top = h["it"], (total_q(h) if total_q else t)
             sunk = [x for x in [it] + h["others"] if x["head_h"]]
             hid = f"{it['id']}_{h['n']}"
+            if layer and not h["depth"] and layer(h, it):
+                for x in {id(x): x for x in [it] + h["others"]}.values():
+                    lo, dq = layer(h, x)
+                    out.append(F.hole(hid if x is it else f"{x['id']}_{h['n']}", h["u"], h["v"], h["d"], add(lo, dq) if x["same"] else lo, -1 if x["same"] else 1, dq, x["head"]))
+                continue
             if h["depth"]:
                 out.append(F.hole(hid, h["u"], h["v"], h["d"], 0.0 if it["same"] else top, 1 if it["same"] else -1, h["depth"]))
             elif h.get("stacked") and it["tapped"]:           # two threads meeting on one axis: each goes half way, less a wall
@@ -661,7 +667,7 @@ class Stack:
                 if "d" in it:
                     out.append(F.hull(it["id"], [[*it["uv"], it["d"]]], q0, dp, "cut"))
                 else:
-                    r = 0.0 if it["depth"] is None or it["depth"] == t or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
+                    r = 0.0 if it["depth"] is None or it["depth"] == t and self.ask.process != "cnc" or self.ask.process == "fdm" else min(TOOL_R, 0.2 * min(it["w"], it["l"]))
                     if r:
                         self.ask.assume(f"{it['id']}.corner_r", r, "inside corners of a milled pocket")
                     out.append(F.rrect(it["id"], *it["uv"], it["w"], it["l"], r, q0, dp, "cut"))
