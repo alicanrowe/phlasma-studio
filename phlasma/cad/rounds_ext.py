@@ -1,7 +1,7 @@
 """`fillet_rest` for features.py: "all edges not called out are broken 0.5".
 
   fillet_rest   {"r": 0.5, "kind": "fillet" | "chamfer", "only": "convex" | "concave", "except": [edge, ...], "allow_left": true}
-  an edge to leave out is a sketch name as in `fillet` ({"of", "cap", "lines"}, {"of", "side"}, {"of", "meets"}), {"of": feature} (edges whose two faces that feature made) or {"at": [x, y, z]} (edges
+  an edge to leave out is a sketch name as in `fillet` ({"of", "cap", "lines"}, {"of", "side"}, {"of", "meets"}), {"of": feature} (edges whose two faces that feature made), {"face": face} (every edge of a face, named as in skin_ext) or {"at": [x, y, z]} (edges
   through that point). Edges where the surface already runs on smoothly are no edges.
 
 All are tried at once. When the kernel refuses, the list is halved again and again until the edges that cannot take it stand alone. Those are never dropped quietly: the feature fails and lists them,
@@ -50,7 +50,7 @@ def fillet_rest(solid, f, r, made, names, num):
     from build123d import chamfer, fillet
     from . import features as F
     from .features_ext import named_edges
-    from .skin_ext import gap
+    from .skin_ext import gap, named_faces
     kind, only = f.get("kind", "fillet"), f.get("only")
     if kind not in ("fillet", "chamfer") or only not in (None, "convex", "concave") or r <= 0:
         raise ExtError("fillet_rest: kind is fillet or chamfer, only is convex or concave, and r is positive")
@@ -61,6 +61,8 @@ def fillet_rest(solid, f, r, made, names, num):
     for q in f.get("except", []):
         if isinstance(q, dict) and set(q) == {"at"}:
             hit = [x[0] for x in xs if gap([num(v) for v in q["at"]], x[0])[0] < 1e-3]
+        elif isinstance(q, dict) and set(q) == {"face"}:
+            hit = [e for x in named_faces(solid, q["face"], made, names) for e in x.edges() if any(e.wrapped.IsSame(y[0].wrapped) for y in xs)]
         elif isinstance(q, dict) and set(q) == {"of"}:
             if q["of"] not in made:
                 raise ExtError(f"fillet_rest: no earlier solid feature named {q['of']!r}")
@@ -98,6 +100,13 @@ def fillet_rest(solid, f, r, made, names, num):
         have, no2, body = split(ids[h:], have, body)
         return have, no1 + no2, body
     did, left, new = split(groups, [], None)
+    again = bool(left)
+    while again:          # an edge refused while its neighbours were not yet in may fit now (the third edge of a corner)
+        again = False
+        for g in list(left):
+            if (b := tried(did + [g])) is not None:
+                did, new, again = did + [g], b, True
+                left.remove(g)
     rows = [{"at": _mid(keep[i][0]), "length_mm": round(keep[i][0].length, 3)} for g in left for i in g]
     if new is None:
         raise ExtError(f"fillet_rest {r:g}: no edge of {len(keep)} can take it")

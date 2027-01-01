@@ -940,7 +940,8 @@ def build(job, params=None, fast=False):
                     raise FeatureError(f"feature {fid}: depth must be positive, got {depth}")
                 z0 = -depth / 2 if f.get("symmetric") else 0.0
                 tool, area = None, 0.0
-                draft = _num(f["draft_deg"], P, f"feature {fid} draft_deg") if "draft_deg" in f else 0.0
+                draft = f.get("draft_deg", 0.0)
+                draft = {k: _num(v, P, f"feature {fid} draft_deg") for k, v in draft.items()} if isinstance(draft, dict) else _num(draft, P, f"feature {fid} draft_deg")
                 circles = f.get("circles") or ([f["circle"]] if "circle" in f else [])
                 names[fid] = {"sketch": s, "plane": pl, "z0": z0, "depth": depth, "draft": draft}
                 if draft:
@@ -948,7 +949,7 @@ def build(job, params=None, fast=False):
                         raise FeatureError(f"feature {fid}: draft_deg works on one outline or one circle with a stated depth on one side of the sketch")
                     if circles and circles[0] not in s.circles:
                         raise FeatureError(f"feature {fid}: sketch {sid} has no circle {circles[0]!r}")
-                    tool, v = X.drafted([(s.get(s.circles[circles[0]][0]), s.r(circles[0]))] if circles else X.chain(s, f["outer"]), depth, draft)
+                    tool, v = M.leaned_by_side(s, f, depth, draft) if isinstance(draft, dict) else X.drafted([(s.get(s.circles[circles[0]][0]), s.r(circles[0]))] if circles else X.chain(s, f["outer"]), depth, draft)
                     area, circles = v / depth, []
                 elif t == "extrude" and "outer" in f:
                     for ln in f["outer"]:

@@ -3,6 +3,7 @@
   sweep   {"sketch": s, "outer": [...] or "circle": c, "path": P, "corner": "mitre", "mode"}. P is {"sketch": s2, "along": [lines and arcs, in order]} or {"points": [[x, y, z], [x, y, z, r], ...]},
           where r bends the corner at that point. The profile's plane must be square to the path where it starts; the profile need not sit on the path. A corner that is neither bent nor an arc's
           smooth end is refused unless "corner" says "mitre". The profile does not turn about the path by itself: it is carried round each bend rigidly.
+  extrude "draft_deg": {"*": 2, "l3": 30} leans single sides by their own angle ("*" is the rest; 0 when it is not given).
   loft    with "smooth": true. Sections as in the ruled loft, but a circle may face an outline: it is divided where the outline's corners point, seen from the circle's centre. Lines may face arcs.
           "tangent": ["start", "end"] makes the surface leave those ends square to their plane, so that it runs on from a prism without a kink; "pull" (1) is how far that holds. Without it an end is
           free. Between sections the surface is a cubic in the height, equal to every section where it passes it.
@@ -309,7 +310,7 @@ def smooth(sections, tangent=(), pull=1.0):
         for v in np.linspace(0, 1, 11)[1:-1]:
             zc = H[j] + (H[j + 1] - H[j]) * v
             ring, area = _level(mine, zc)
-            if not ring.is_valid or area <= 1e-9 * abs(ring.length) ** 2:
+            if not ring.is_valid or area <= 1e-6 * min(abs(moments(s)[0]) for s in segs):
                 raise ExtError("loft: the sides cross between the sections: side k of one outline must face side k of the next, so start both at matching corners")
             if abs(v - .5) < .01 or abs(v - .2) < .01:
                 levels.append((zc, area))
@@ -385,10 +386,10 @@ def _flux(p):
 
 
 # ------------------------------------------------------------------------------------------------ draft on an outline with sharp corners at arcs
-def _offset(segs, e):
-    """the outline moved in by e, every side to its own parallel and every corner to where the parallels meet; None when a side has gone"""
+def _offset(segs, E):
+    """the outline with side k moved in by E[k] to its own parallel, and every corner to where the parallels meet; None when a side has gone"""
     sides = []
-    for g in segs:
+    for g, e in zip(segs, E):
         if g[0] == "line":
             d = _dir(g, 0)
             sides.append(("line", (g[1][0] - e * d[1], g[1][1] + e * d[0]), d))
@@ -400,7 +401,7 @@ def _offset(segs, e):
     start = lambda g: g[1] if g[0] == "line" else g[5]
     P = []
     for k, g in enumerate(segs):
-        p = _meet(sides[k - 1], sides[k], start(g), _dir(segs[k - 1], 1), _dir(g, 0), e)
+        p = _meet(sides[k - 1], sides[k], start(g), _dir(segs[k - 1], 1), _dir(g, 0), E[k])
         if p is None:
             return None
         P.append(p)
@@ -452,18 +453,31 @@ def _meet(a, b, near, da, db, e):
 
 
 def leaned(segs, h, deg):
-    """(solid, volume): the outline extruded h along +z from its plane, every side leaning in by deg"""
+    """(solid, volume): the outline extruded h along +z from its plane, every side leaning in by deg, or side k by deg[k]"""
     from build123d import extrude
-    from .skin_ext import draft
-    t, A = math.tan(math.radians(deg)), []
+    from .skin_ext import draft, gap
+    D = list(deg) if isinstance(deg, (list, tuple)) else [deg] * len(segs)
+    if any(not -89 < d < 89 for d in D):
+        raise ExtError("draft_deg must be between -89 and 89")
+    for k, g in enumerate(segs):
+        a, b = _dir(segs[k - 1], 1), _dir(g, 0)
+        if abs(D[k] - D[k - 1]) > 1e-12 and math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6:
+            raise ExtError("draft: two sides that run smoothly into each other cannot lean by different angles")
+    A, T = [], [math.tan(math.radians(d)) for d in D]
     for z in [*(h * GX), h]:
-        g = _offset(segs, z * t)
+        g = _offset(segs, [z * t for t in T])
         ring = _ring2([p for s in g for p in _points(s)]) if g else None
         if g is None or not ring.is_valid or moments(g)[0] <= 0:
-            raise ExtError(f"draft: at {deg:g} degrees the sides meet before the full {h:g}, so that shape does not exist")
+            raise ExtError(f"draft: at {', '.join(f'{d:g}' for d in dict.fromkeys(D))} degrees the sides meet before the full {h:g}, so that shape does not exist")
         A.append(moments(g)[0])
     want = h * float(np.dot(GW, A[:-1]))
     b = extrude(face(segs), amount=h, dir=(0, 0, 1)).solid()
     Z = np.array([0, 0, 1.0])
-    solid, _ = draft(b, [f for f in b.faces() if abs(f.normal_at().Z) < 1e-9], deg, (Z, 0.0), Z)
-    return _same(solid, want, "draft"), want
+    walls = {}          # angle: points on the sides that take it. One angle at a time, each side found again on the body the last one left
+    for g, d in zip(segs, D):
+        if d:
+            m = g[3] + g[4] / 2 if g[0] == "arc" else None
+            walls.setdefault(d, []).append(((g[1][0] + g[2][0]) / 2, (g[1][1] + g[2][1]) / 2, 0.0) if m is None else (g[1][0] + g[2] * math.cos(m), g[1][1] + g[2] * math.sin(m), 0.0))
+    for d, P in walls.items():
+        b, _ = draft(b, [f for f in b.faces() if abs(f.normal_at().Z) < 1e-9 and any(gap(p, f)[0] < 1e-6 for p in P)], d, (Z, 0.0), Z)
+    return _same(b, want, "draft"), want

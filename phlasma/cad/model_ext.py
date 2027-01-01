@@ -45,6 +45,34 @@ def _in_order(s, names):
     return segs[k:] + segs[:k]
 
 
+def leaned_by_side(s, f, h, deg):
+    """an extrude whose sides lean by their own angles: {"*": the rest, side name: degrees}"""
+    names = list(f.get("outer") or [])
+    odd = sorted(set(deg) - set(names) - {"*"})
+    if odd or not names:
+        raise ExtError(f"draft_deg by side needs an outline and names its sides: {odd} are not in it")
+    segs = chain(s, names)
+    if len(segs) != len(names):
+        raise ExtError("draft_deg by side: the outline does not have one piece for each name")
+    mid = lambda n: _middle(s, n)
+    return sweep_ext.leaned(segs, h, [deg.get(min(names, key=lambda n: abs(mid(n)[0] - m[0]) + abs(mid(n)[1] - m[1])), deg.get("*", 0.0)) for m in map(_mid, segs)])
+
+
+def _mid(g):
+    from math import cos, sin
+    return ((g[1][0] + g[2][0]) / 2, (g[1][1] + g[2][1]) / 2) if g[0] == "line" else (g[1][0] + g[2] * cos(g[3] + g[4] / 2), g[1][1] + g[2] * sin(g[3] + g[4] / 2))
+
+
+def _middle(s, n):
+    from math import cos, radians, sin
+    if n in s.lines:
+        (a, b), (c, d) = (s.get(p) for p in s.lines[n])
+        return (a + c) / 2, (b + d) / 2
+    c, r, a0, a1 = s.arc_geom(n)
+    w = radians(a0 + ((a1 - a0) % 360.0) / 2)
+    return c[0] + r * cos(w), c[1] + r * sin(w)
+
+
 def run(f, a, solid, sk, made, names, snaps):
     """("tool", solid, closed-form volume) for what is then added or cut, or ("body", new body, history fields)"""
     t = f["type"]
