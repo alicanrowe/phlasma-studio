@@ -42,8 +42,28 @@ def _cylinders(shape):
             bb = f.bounding_box()
             pts = [np.array([x, y, z]) for x in (bb.min.X, bb.max.X) for y in (bb.min.Y, bb.max.Y) for z in (bb.min.Z, bb.max.Z)]
             t = [float(np.dot(q - p, d)) for q in pts]
-        out.append((p, d, float(cyl.Radius()), f.wrapped.Orientation() == TopAbs_REVERSED, (min(t), max(t))))
-    return out
+        x = cyl.XAxis().Direction()
+        out.append((p, d, float(cyl.Radius()), f.wrapped.Orientation() == TopAbs_REVERSED, (min(t), max(t)),
+                    (np.array([x.X(), x.Y(), x.Z()]), float(s.FirstUParameter()), float(s.LastUParameter()), 1.0 if cyl.Direct() else -1.0)))
+    return [c[:5] for c in out if _wrap_deg(c, out) >= 170.0]
+
+
+def _wrap_deg(c, cyls):
+    """how far round its axis the surface of cylinder `c` goes, taking all faces of the part on the same cylinder together (many CAD systems write a
+    bore as two halves). A pin or a hole goes at least half way round; a rounded corner goes a quarter and holds nothing."""
+    p, d, r, hole = c[:4]
+    u = np.cross(d, [1.0, 0, 0] if abs(d[0]) < 0.9 else [0, 1.0, 0])
+    u /= np.linalg.norm(u)
+    w = np.cross(d, u)
+    bins = np.zeros(72, bool)
+    for q, e, r2, h2, _, (x, u0, u1, hand) in cyls:
+        if h2 != hole or abs(r2 - r) > 1e-4 or abs(np.dot(e, d)) < 1 - 1e-6 or _line_gap(p, d, q, e) > 1e-3:
+            continue
+        y = np.cross(e, x) * hand
+        for a in np.linspace(u0, u1, max(2, int((u1 - u0) / math.radians(2)) + 1))[:-1] + math.radians(0.5):
+            v = math.cos(a) * x + math.sin(a) * y
+            bins[int(math.degrees(math.atan2(np.dot(v, w), np.dot(v, u))) % 360 // 5) % 72] = True
+    return 5.0 * bins.sum()
 
 
 def _planes(shape):
@@ -62,8 +82,30 @@ def _planes(shape):
             n = -n
         p = np.array([pl.Location().X(), pl.Location().Y(), pl.Location().Z()])
         bb = f.bounding_box()
-        out.append((n / np.linalg.norm(n), float(np.dot(n, p)), (np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z]))))
+        out.append((n / np.linalg.norm(n), float(np.dot(n, p)), _Box((np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z])), f.wrapped)))
     return out
+
+
+class _Box(tuple):
+    """(low corner, high corner) of a face, carrying the face itself"""
+    def __new__(cls, lohi, face):
+        b = super().__new__(cls, lohi)
+        b.face = face
+        return b
+
+
+def _common_area(a, b, shift):
+    """area two planar faces really share, after moving face b by `shift` into a's plane (their boxes can overlap where the faces do not)"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.gp import gp_Trsf, gp_Vec
+    t = gp_Trsf()
+    t.SetTranslation(gp_Vec(*[float(x) for x in shift]))
+    g = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(BRepAlgoAPI_Common(a, b.Moved(TopLoc_Location(t))).Shape(), g)
+    return g.Mass()
 
 
 def _line_gap(p1, d1, p2, d2):
@@ -255,7 +297,7 @@ def infer(parts, ground=None, overrides=None, axis_tol_mm=AXIS_TOL_MM, axis_tol_
                     if np.dot(na, nb) < -0.9999 and abs(oa + ob) <= plane_tol_mm:
                         lo, hi = np.maximum(ba[0], bb[0]), np.minimum(ba[1], bb[1])
                         ext = hi - lo
-                        if np.sum(ext > 1e-6) >= 2 and np.all(ext > -plane_tol_mm):
+                        if np.sum(ext > 1e-6) >= 2 and np.all(ext > -plane_tol_mm) and _common_area(ba.face, bb.face, (oa + ob) * na) > 1e-6:
                             hit = (na, lo, hi)
                             break
                 if hit:

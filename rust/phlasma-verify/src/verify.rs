@@ -140,6 +140,25 @@ fn check_seal(rec: &Map<String, Value>, expected: Option<&str>) -> Result<Vec<Fi
     Ok(out)
 }
 
+/// an imported row's status follows from the value, limit and operator printed beside it
+fn number_agrees(r: &Map<String, Value>, empty: &Map<String, Value>) -> Result<bool, String> {
+    let q = obj_or_empty(r.get("result"), empty)?;
+    let status = str_of(r.get("status"));
+    let (Some(v), Some(lim), Some(op)) = (q.get("value"), q.get("limit"), q.get("op")) else {
+        return Ok(status != Some("verified_imported") && str_of(r.get("check")) != Some("imported"));
+    };
+    let (Some(v), Some(lim)) = (v.as_f64(), lim.as_f64()) else { return Ok(false) };
+    if !v.is_finite() || !lim.is_finite() {
+        return Ok(false);
+    }
+    let ok = match op.as_str() {
+        Some("<=") => v <= lim,
+        Some(">=") => v >= lim,
+        _ => return Ok(false),
+    };
+    Ok(ok == (status == Some("verified_imported")))
+}
+
 pub struct Opts<'a> {
     /// directory the input files are relative to; None = do not re-hash inputs
     pub base: Option<&'a Path>,
@@ -201,6 +220,13 @@ fn run(rec: &Map<String, Value>, o: &Opts) -> Result<Vec<Finding>, String> {
         }
     }
     out.push(fr(noimp.is_empty(), "every imported number names where it came from", Value::Array(noimp)));
+    let mut wrong = vec![];
+    for r in &reqs {
+        if matches!(status(r).as_deref(), Some("verified_imported") | Some("failed")) && !number_agrees(r, &empty)? {
+            wrong.push(r.get("id").cloned().ok_or("KeyError")?);
+        }
+    }
+    out.push(fr(wrong.is_empty(), "every imported number agrees with its own verdict", Value::Array(wrong)));
     let sb = rec.get("solver_benchmarks").and_then(|c| c.as_object()).unwrap_or(&empty);
     out.push(f(sb.get("pass_") == Some(&Value::Bool(true)), "solver benchmarks (textbook answers) passed when the record was made"));
     let tr = obj_or_empty(rec.get("traceability"), &empty)?;

@@ -16,7 +16,35 @@ Fatigue (Shigley's Mechanical Engineering Design, ch. 6)
 """
 import math
 
+from ..core.jobs import BadJob
+
 SURFACE = {"ground": (1.58, -0.085), "machined": (4.51, -0.265), "cold-drawn": (4.51, -0.265), "hot-rolled": (57.7, -0.718), "as-forged": (272.0, -0.995)}   # Shigley Table 6-2, Sut in MPa
+# The 11th edition lowered the machined / cold-drawn fit to ka = 3.04 Sut^-0.217 (prob. 6-25: 0.76 at 590 MPa, where the older fit gives 0.83), Oakland ch. 6 solutions,
+# https://www.secs.oakland.edu/~latcha/ME4300/SM_PDF/CH6.pdf, opened 1 Jan 2027. The lower of the two is used. The other finishes' 11th-edition values were not read, so they keep the older fit alone.
+SURFACE_11TH = {"machined": (3.04, -0.217), "cold-drawn": (3.04, -0.217)}
+
+
+def _pos(spec, *keys, zero_ok=()):
+    """the numbers a check divides by or judges against must be real and positive: a sign or unit slip is refused by name, never computed with"""
+    who = spec.get("name", "?")
+    for k in keys:
+        v = spec.get(k)
+        if v is None:
+            continue
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            raise BadJob(f"'{who}': {k} must be a number, got {v!r}") from None
+        if not math.isfinite(x) or x < 0 or (x == 0 and k not in zero_ok):
+            raise BadJob(f"'{who}': {k} = {v} must be {'zero or more' if k in zero_ok else 'above zero'} and finite")
+
+
+def _factor(spec, key, default):
+    """a required safety factor; below 1 it asks for a part that fails"""
+    x = float(spec.get(key, default))
+    if not (math.isfinite(x) and x >= 1.0):
+        raise BadJob(f"'{spec.get('name', '?')}': required factor {key} = {x:g} is below 1, which accepts a part that is overloaded")
+    return x
 
 
 # ---------------------------------------------------------------- thermal
@@ -44,8 +72,13 @@ def lumped_time_constant(rho_kg_m3, c_j_kgk, volume_m3, h_w_m2k, area_m2, k_w_mk
 
 # ---------------------------------------------------------------- fatigue
 def marin_endurance_limit(sut_mpa, finish="machined", diameter_mm=None, kc=1.0, kd=1.0, ke=1.0, kf=1.0, se_prime=None):
+    if finish not in SURFACE:
+        raise BadJob(f"fatigue: finish {finish!r} is not in the surface-factor table; use one of {sorted(SURFACE)}")
     a, b = SURFACE[finish]
     ka = a * sut_mpa ** b
+    if finish in SURFACE_11TH:
+        a, b = SURFACE_11TH[finish]
+        ka = min(ka, a * sut_mpa ** b)
     kb = 1.0
     if diameter_mm:
         d = diameter_mm
@@ -60,6 +93,7 @@ def fatigue_notch_factor(kt, q):
 
 def safety_factor(criterion, sa, sm, se, sut, sy=None):
     c = criterion.lower()
+    sm = max(sm, 0.0)          # a compressive mean earns no credit (Shigley sec. 6-12 practice: n = Se / sigma_a for sigma_m <= 0); first-cycle yield is checked apart
     if sa <= 0 and sm <= 0:
         return math.inf
     if c == "goodman":
@@ -69,8 +103,8 @@ def safety_factor(criterion, sa, sm, se, sut, sy=None):
     if c == "gerber":
         if sm <= 0:
             return se / sa
-        r = sa / se
-        return 0.5 * (sut / sm) ** 2 * (sa / se) * (-1 + math.sqrt(1 + (2 * sm * se / (sut * sa)) ** 2))
+        r, m = sa / se, sm / sut              # n r + (n m)^2 = 1 solved for n, in the form that also holds for a steady load (sa = 0)
+        return 2.0 / (r + math.sqrt(r * r + 4.0 * m * m))
     raise ValueError("criterion is goodman, gerber or soderberg")
 
 
@@ -90,6 +124,10 @@ def miner(blocks):
 
 
 # ---------------------------------------------------------------- verify stages
+# load factor kc, Shigley eq. 6-25 (11th ed.; Oakland ch. 6 solutions, prob. 6-25: axial kb = 1, kc = 0.85, Se 190.6 MPa), https://www.secs.oakland.edu/~latcha/ME4300/SM_PDF/CH6.pdf
+KC = {"axial": 0.85, "bending": 1.0, "torsion": 0.59}
+
+
 def fatigue_check(spec):
     mat = None
     if spec.get("material"):
@@ -98,12 +136,22 @@ def fatigue_check(spec):
         spec = {**spec, "sut_mpa": mat["sut"], "sy_mpa": mat["sy"]}
         if not mat["steel"] and "fatigue_5e8_mpa" in mat:
             spec.setdefault("se_prime_mpa", mat["fatigue_5e8_mpa"])
+    if not spec.get("loads"):
+        raise BadJob(f"fatigue '{spec.get('name', '?')}': no loads given, so there is nothing to check")
+    _pos(spec, "sut_mpa", "sy_mpa", "se_prime_mpa", "se_corrected_mpa", "area_mm2", "diameter_mm", "kc", "kd", "ke", "kf")
+    if "kt" in spec and not (float(spec["kt"]) >= 1.0 and 0.0 <= float(spec.get("q", -1)) <= 1.0):
+        raise BadJob(f"fatigue '{spec.get('name', '?')}': kt must be at least 1 and comes with a notch sensitivity q between 0 and 1")
     sut, sy = float(spec["sut_mpa"]), spec.get("sy_mpa")
+    loading = spec.get("loading", "axial")              # the loads are forces over an area, so axial unless the caller says its "force" is a bending stress
+    if loading not in KC:
+        raise BadJob(f"fatigue '{spec.get('name', '?')}': loading {loading!r} is not one of {sorted(KC)}")
     if spec.get("se_corrected_mpa") is not None:      # a published, already fully corrected endurance strength (for example a threaded fastener's, which includes the thread stress concentration): no Marin factors applied on top
         se, kk = float(spec["se_corrected_mpa"]), {"se_corrected": float(spec["se_corrected_mpa"]), "note": spec.get("se_source", "")}
     else:
-        se, kk = marin_endurance_limit(sut, spec.get("finish", "machined"), spec.get("diameter_mm"), spec.get("kc", 1.0), spec.get("kd", 1.0), spec.get("ke", 1.0), spec.get("kf", 1.0),
+        kc = float(spec.get("kc", KC[loading]))
+        se, kk = marin_endurance_limit(sut, spec.get("finish", "machined"), None if loading == "axial" else spec.get("diameter_mm"), kc, spec.get("kd", 1.0), spec.get("ke", 1.0), spec.get("kf", 1.0),
                                        spec.get("se_prime_mpa"))
+        kk["kc"] = kc
     kf = fatigue_notch_factor(spec["kt"], spec["q"]) if "kt" in spec else 1.0
     area = spec.get("area_mm2") or math.pi / 4 * spec["diameter_mm"] ** 2
     rows = []
@@ -111,17 +159,28 @@ def fatigue_check(spec):
         fmax, fmin = float(ld["max_n"]), float(ld["min_n"])
         sa, sm = kf * abs(fmax - fmin) / 2 / area, kf * (fmax + fmin) / 2 / area
         n = safety_factor(spec.get("criterion", "goodman"), sa, sm, se, sut, sy)
-        rows.append({"load": ld.get("name", ""), "sigma_a": sa, "sigma_m": sm, "safety_factor": n, "cycles": ld.get("cycles"), "life": basquin_life(sa + sm * se / sut, sut, se)})
-    dmg = miner([(r["cycles"], r["life"]) for r in rows if r["cycles"]]) if all(r["cycles"] for r in rows) else None
+        if not (math.isfinite(sa) and math.isfinite(sm)) or max(abs(fmax), abs(fmin)) == 0:
+            raise BadJob(f"fatigue '{spec.get('name', '?')}': load {ld.get('name', '')!r} is zero or not a number")
+        peak = max(abs(fmax), abs(fmin)) / area              # nominal: a ductile part may yield locally at a notch on the first pull, but not across the section
+        # equivalent fully reversed stress on the Goodman line, sigma_ar = sigma_a / (1 - sigma_m / Sut): Shigley 11th ed. prob. 6-27 (Oakland solutions, ch. 6): 223.5 MPa
+        sar = sa / (1.0 - sm / sut) if 0 < sm < sut else (math.inf if sm >= sut else sa)
+        rows.append({"load": ld.get("name", ""), "sigma_a": sa, "sigma_m": sm, "safety_factor": n, "yield_factor": float(sy) / peak if sy else None, "cycles": ld.get("cycles"),
+                     "life": basquin_life(sar, sut, se) if math.isfinite(sar) else 0.5})
+    given = [r["cycles"] is not None for r in rows]
+    if any(given) and not all(given) or any(r["cycles"] is not None and not float(r["cycles"]) > 0 for r in rows):
+        raise BadJob(f"fatigue '{spec.get('name', '?')}': give a cycle count above zero for every load, or for none")
+    dmg = miner([(r["cycles"], r["life"]) for r in rows]) if all(given) else None
     nmin = min(r["safety_factor"] for r in rows)
-    req = float(spec.get("required_n", 1.5))
-    return {"name": spec["name"], "Se_mpa": se, "marin": kk, "Kf": kf, "area_mm2": area, "rows": rows, "miner_damage": dmg, "min_safety_factor": nmin, "required": req,
-            "pass": bool(nmin >= req and (dmg is None or dmg < 1.0)), "criterion": spec.get("criterion", "goodman"),
+    req = _factor(spec, "required_n", 1.5)
+    ny = min((r["yield_factor"] for r in rows if r["yield_factor"] is not None), default=None)
+    return {"name": spec["name"], "Se_mpa": se, "marin": kk, "Kf": kf, "area_mm2": area, "rows": rows, "miner_damage": dmg, "min_safety_factor": nmin, "required": req, "first_cycle_yield_factor": ny, "loading": loading,
+            "pass": bool(nmin >= req and (dmg is None or dmg < 1.0) and (ny is None or ny >= 1.0)), "criterion": spec.get("criterion", "goodman"),
             "material": spec.get("material"), "material_source": mat["source"] if mat else None}
 
 
 def thermal_check(spec):
-    kind = spec["kind"]
+    kind = spec.get("kind")
+    _pos(spec, "length_mm", "E_mpa", "radius_mm", "h_w_m2k", "area_m2", "power_w", "current_a", "phases_energised", "limit_mm", "limit_mpa", zero_ok=("limit_mm",))
     from .materials import MATERIALS, MOTORS, motor_surface_m2
     for key in ("alpha", "alpha_a", "alpha_b", "alpha_hole", "alpha_pin"):      # "alpha_a": "6061_T6" reads the coefficient from the material table
         if isinstance(spec.get(key), str):
@@ -144,7 +203,7 @@ def thermal_check(spec):
         v = growth(spec["alpha_a"], spec["length_mm"], spec["dT_k"]) - growth(spec["alpha_b"], spec["length_mm"], spec["dT_k"])
         return {"name": spec["name"], "value": abs(v), "limit": spec["limit_mm"], "unit": "mm", "pass": abs(v) <= spec["limit_mm"], "what": "difference of the two free expansions over the same length"}
     if kind == "restrained":
-        v = restrained_stress(spec["E_mpa"], spec["alpha"], spec["dT_k"])
+        v = abs(restrained_stress(spec["E_mpa"], spec["alpha"], spec["dT_k"]))           # cooling pulls as hard as heating pushes
         return {"name": spec["name"], "value": v, "limit": spec["limit_mpa"], "unit": "MPa", "pass": v <= spec["limit_mpa"], "what": "fully restrained bar sigma = E alpha dT"}
     if kind == "fit":
         d = fit_change(spec["alpha_hole"], spec["alpha_pin"], spec["radius_mm"], spec["dT_k"])
@@ -154,7 +213,7 @@ def thermal_check(spec):
         dT = steady_rise(spec["power_w"], spec["h_w_m2k"], spec["area_m2"])
         t = spec.get("ambient_c", 25.0) + dT
         return {"name": spec["name"], "value": t, "limit": spec["limit_c"], "unit": "C", "pass": t <= spec["limit_c"], "what": f"steady temperature = ambient + P/(hA) = +{dT:.1f} K"}
-    raise ValueError(f"unknown thermal check kind {kind!r}")
+    raise BadJob(f"thermal '{spec.get('name', '?')}': unknown kind {kind!r}; use motor_winding, growth, differential, restrained, fit or steady_rise")
 
 
 # ---------------------------------------------------------------- sections and formulas (used by verify's `section` and `formulas` stages)
@@ -225,10 +284,15 @@ def section_check(spec, mech, names):
     # bending moment M acts in the plane of the C: the section is stressed about the axis with the larger fibre distance across the arm (v for loads along u)
     I = sp["Iu_mm4"] if spec.get("bend_about", "u") == "u" else sp["Iv_mm4"]
     c = sp["c_v_max_mm"] if spec.get("bend_about", "u") == "u" else sp["c_u_max_mm"]
-    sig = (F / sp["area_mm2"] if spec.get("axial", True) else 0.0) + M * c / I     # "axial": false when the load is shear across the section (an arm), not tension through it
+    if not (math.isfinite(F) and math.isfinite(arm)) or F == 0:
+        raise BadJob(f"section '{spec.get('name', '?')}': load_n is {F}, so there is nothing to check")
+    sig = (abs(F) / sp["area_mm2"] if spec.get("axial", True) else 0.0) + abs(M) * c / I            # the fibre where the two add up: there always is one, whatever the signs
+    if sig == 0:
+        raise BadJob(f"section '{spec.get('name', '?')}': \"axial\": false with a zero arm leaves no stress to check")
+    # "axial": false when the load is shear across the section (an arm), not tension through it
     mat = MATERIALS[spec["material"]]
     n = mat["sy"] / sig
-    return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": float(spec.get("required_n", 2.0)), "pass": bool(n >= float(spec.get("required_n", 2.0))),
+    return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": _factor(spec, "required_n", 2.0), "pass": bool(n >= _factor(spec, "required_n", 2.0)),
             "section": sp, "moment_nmm": M, "material": spec["material"], "material_source": mat["source"],
             "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma"}
 
@@ -242,6 +306,10 @@ def eval_formulas(specs, names):
         v = _num(sp["expr"], env)
         lim = _num(sp["limit"], env)
         op = sp.get("op", ">=")
+        if op not in ("<=", ">="):
+            raise BadJob(f"formula '{sp.get('name', '?')}': op {op!r} is not <= or >=")
+        if not (math.isfinite(float(v)) and math.isfinite(float(lim))):
+            raise BadJob(f"formula '{sp.get('name', '?')}': value {v} or limit {lim} is not a finite number")
         ok = v >= lim if op == ">=" else v <= lim
         if sp.get("as"):
             env[sp["as"]] = v
@@ -254,6 +322,10 @@ def halfplane_check(spec, mech, names):
     Every vertex of the part's mesh (in the part frame, the first two coordinates) must satisfy normal . (vertex - point) >= min_mm for every plane (normal a unit vector pointing to the
     allowed side). Returns the worst signed distance per plane. A honing guide's cheek, for example, must stay on the blade side of every stone line it is set for."""
     import numpy as np
+    if not spec.get("planes"):
+        raise BadJob(f"halfplane '{spec.get('name', '?')}': no planes given, so nothing is kept out")
+    if spec.get("plane_axes", "xy") != "xy":
+        raise BadJob(f"halfplane '{spec.get('name', '?')}': only plane_axes 'xy' (the part frame's first two coordinates) is checked")
     V = np.asarray(mech.parts[spec["part"]].mesh.vertices)[:, :2]
     rows, worst = [], math.inf
     for pl in spec["planes"]:
@@ -275,13 +347,28 @@ def bearing_life(spec):
     """basic rating life, ISO 281: L10 = a1 (C / P)^p million revolutions, p = 3 for ball and 10/3 for roller bearings; L10h = 10^6 L10 / (60 n).
     spec: {name, kind: "ball"|"roller", C_n (dynamic load rating), Fr_n, Fa_n, X, Y (from the maker's table for the Fa/Fr ratio), rpm, required_h, reliability_pct (default 90)}.
     P = X Fr + Y Fa. The modified life with the a_ISO system factor (lubrication, contamination) is NOT computed: basic life only, so a bearing that is badly lubricated is not caught."""
+    _pos(spec, "C_n", "C0_n", "Fr_n", "Fa_n", "X", "Y", "X0", "Y0", "rpm", "required_h", zero_ok=("Fr_n", "Fa_n", "Y", "Y0"))
+    if spec.get("kind", "ball") not in ("ball", "roller"):
+        raise BadJob(f"bearing '{spec.get('name', '?')}': kind is ball or roller, got {spec['kind']!r}")
+    Fr, Fa = float(spec["Fr_n"]), float(spec.get("Fa_n", 0.0))
+    if Fa > 0 and not ("X" in spec and "Y" in spec):
+        raise BadJob(f"bearing '{spec.get('name', '?')}': an axial load of {Fa:g} N is given without X and Y (the maker's table for this Fa/Fr), so it would be ignored")
+    if Fr + Fa <= 0:
+        raise BadJob(f"bearing '{spec.get('name', '?')}': no load given")
     p = 3.0 if spec.get("kind", "ball") == "ball" else 10.0 / 3.0
-    P = float(spec.get("X", 1.0)) * float(spec["Fr_n"]) + float(spec.get("Y", 0.0)) * float(spec.get("Fa_n", 0.0))
+    P = max(float(spec.get("X", 1.0)) * Fr + float(spec.get("Y", 0.0)) * Fa, Fr)            # never below the radial load: X < 1 belongs to the Fa/Fr > e branch, where X Fr + Y Fa >= Fr
+    # static rating: fs = C0 / P0 >= 1 for a ball bearing in normal rotation (1.5 for roller), P0 = the greater of Fr and X0 Fr + Y0 Fa
+    # (JTEKT/Koyo bearing knowledge, static equivalent load and table 5-10, https://koyo.jtekt.co.jp/en/support/bearing-knowledge/5-5000.html, opened 1 Jan 2027). X0, Y0 are the maker's
+    fs, fs_need = None, 1.0 if p == 3.0 else 1.5
+    if spec.get("C0_n") is not None:
+        if Fa > 0 and not ("X0" in spec and "Y0" in spec):
+            raise BadJob(f"bearing '{spec.get('name', '?')}': the static check of an axial load needs X0 and Y0 from the maker's table")
+        fs = float(spec["C0_n"]) / max(Fr, float(spec.get("X0", 1.0)) * Fr + float(spec.get("Y0", 0.0)) * Fa)
     a1 = _A1[int(spec.get("reliability_pct", 90))]
     L10 = a1 * (float(spec["C_n"]) / P) ** p
     L10h = 1e6 * L10 / (60.0 * float(spec["rpm"]))
     req = float(spec["required_h"])
-    return {"name": spec["name"], "P_n": P, "L10_Mrev": L10, "L10h": L10h, "required_h": req, "pass": bool(L10h >= req), "margin": L10h / req, "exponent": p, "a1": a1,
+    return {"name": spec["name"], "P_n": P, "L10_Mrev": L10, "L10h": L10h, "required_h": req, "static_factor": fs, "static_factor_required": fs_need, "pass": bool(L10h >= req and (fs is None or fs >= fs_need)), "margin": L10h / req, "exponent": p, "a1": a1,
             "what": "ISO 281 basic rating life; the a_ISO modification (lubricant film, contamination) is not applied"}
 
 
@@ -289,31 +376,44 @@ def bolted_joint(spec):
     """simplified VDI 2230 / Shigley ch. 8 joint check for one bolt. spec: {name, d_mm, pitch_mm, grade_sp_mpa (proof), grade_sy_mpa, E_bolt_gpa, E_plate_gpa, grip_mm (clamped length), washer_d_mm (bearing diameter, default 1.5 d),
     torque_nm, K (nut factor, default 0.2), tightening_scatter (alpha_A, default 1.6 for a torque wrench), axial_n (working load per bolt), shear_n (transverse), mu_slip (default 0.15), interfaces,
     embedding_um (default 0), required: {proof_n: 1.0, separation_n: 1.0, slip_n: 1.3}}.
-    Preload F_V = T / (K d) at the nominal, F_V,max = alpha_A F_V,min; bolt compliance d_S = L / (E A_s) (shank taken at the tensile stress area: conservative on stiffness), plate compliance from Shigley's 30 degree frustum (eq. 8-20),
+    Preload F_V = T / (K d) at the nominal, F_V,min = 2 / (1 + alpha_A) of it, F_V,max = alpha_A times it; bolt compliance d_S = L / (E A_s) (shank taken at the tensile stress area: conservative on stiffness), plate compliance from Shigley's 30 degree frusta (eq. 8-20, one from each face to mid-grip),
     load factor Phi = d_P / (d_S + d_P), bolt load F_S = F_V,max + Phi F_A, residual clamp F_K = F_V,min - F_Z - (1 - Phi) F_A (F_Z the embedding loss f_Z / (d_S + d_P)). Checks: F_S <= proof load (S_p A_s),
-    F_K >= 0 (no separation), and slip: mu F_K interfaces >= shear. Not modelled: eccentric load, thermal change, the thread-root stress concentration, fatigue (use the fatigue stage)."""
+    F_K >= 0 (no separation), and slip: mu F_K interfaces >= shear. Not modelled: plate bearing and thread stripping, eccentric load, thermal change, the thread-root stress concentration, fatigue (use the fatigue stage)."""
     import math
+    _pos(spec, "d_mm", "pitch_mm", "grip_mm", "grade_sp_mpa", "grade_sy_mpa", "E_bolt_gpa", "E_plate_gpa", "washer_d_mm", "torque_nm", "K", "tightening_scatter", "interfaces", "embedding_um", "mu_slip", zero_ok=("embedding_um", "mu_slip"))
     d, P = float(spec["d_mm"]), float(spec["pitch_mm"])
     As = math.pi / 4 * (d - 0.9382 * P) ** 2
     L = float(spec["grip_mm"])
     Eb, Ep = float(spec.get("E_bolt_gpa", 207.0)) * 1e3, float(spec.get("E_plate_gpa", 207.0)) * 1e3        # N/mm2
     D = float(spec.get("washer_d_mm", 1.5 * d))
     kb = Eb * As / L
-    # Shigley eq. 8-20, 30 degree frustum, both members the same material: k = 0.5774 pi E d / ln[(1.155 t + D - d)(D + d) / ((1.155 t + D + d)(D - d))], t = grip length
-    km = 0.5774 * math.pi * Ep * d / math.log((1.155 * L + D - d) * (D + d) / ((1.155 * L + D + d) * (D - d)))
+    # Shigley eq. 8-20, 30 degree frustum of thickness t: k = 0.5774 pi E d / ln[(1.155 t + D - d)(D + d) / ((1.155 t + D + d)(D - d))]. The pressure cone widens from BOTH faces to the
+    # middle of the grip, so the members are two frusta of t = L / 2 in series (11th ed. prob. 8-33, Oakland ch. 8 solutions: halves 4470 and 2159 MN/m in series give 1456, C = 0.263); one frustum over the whole grip
+    # overstated the stiffness by more than half and so understated the bolt's share of the load
+    t = L / 2.0
+    km = 0.5774 * math.pi * Ep * d / math.log((1.155 * t + D - d) * (D + d) / ((1.155 * t + D + d) * (D - d))) / 2.0
     phi = kb / (kb + km)               # load factor: the share of an external axial load that goes into the bolt
     K = float(spec.get("K", 0.2))
     Fv = float(spec["torque_nm"]) * 1000.0 / (K * d)
     alpha = float(spec.get("tightening_scatter", 1.6))
-    Fv_min, Fv_max = Fv, Fv * alpha
+    if alpha < 1.0 or D <= d:
+        raise BadJob(f"bolted joint '{spec.get('name', '?')}': tightening_scatter is max / min preload (at least 1) and the washer is wider than the bolt")
+    # alpha is max / min about the nominal, so the loosest bolt has 2 / (1 + alpha) of it (NASA-STD-5020B eqs. 3 to 5: minimum preload = (1 - scatter) nominal). The maximum is kept at alpha x nominal (conservative).
+    Fv_min, Fv_max = Fv * 2.0 / (1.0 + alpha), Fv * alpha
     FA = float(spec.get("axial_n", 0.0))
+    if not math.isfinite(FA):
+        raise BadJob(f"bolted joint '{spec.get('name', '?')}': axial_n is not a finite number")
     FZ = float(spec.get("embedding_um", 0.0)) * 1e-3 / (1.0 / kb + 1.0 / km)
     FS = Fv_max + phi * FA
     proof = float(spec["grade_sp_mpa"]) * As
     FK = Fv_min - FZ - (1 - phi) * FA
-    Q = float(spec.get("shear_n", 0.0))
+    Q = abs(float(spec.get("shear_n", 0.0)))               # friction holds the same whichever way the load points
     slip = float(spec.get("mu_slip", 0.15)) * max(FK, 0.0) * int(spec.get("interfaces", 1))
     req = spec.get("required", {})
+    for k in req:
+        if k not in ("proof_n", "separation_n", "slip_n"):
+            raise BadJob(f"bolted joint '{spec.get('name', '?')}': required key {k!r} is not proof_n, separation_n or slip_n")
+        _factor({**req, "name": spec.get("name", "?")}, k, 1.0)
     rows = {"proof": {"value": proof / FS, "need": float(req.get("proof_n", 1.0))},
             "separation": {"value": (Fv_min - FZ) / ((1 - phi) * FA) if FA > 0 else math.inf, "need": float(req.get("separation_n", 1.0))},
             "slip": {"value": slip / Q if Q > 0 else math.inf, "need": float(req.get("slip_n", 1.3))}}

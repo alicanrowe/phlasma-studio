@@ -94,6 +94,9 @@ def drivers(d, ctx):
         lib = LIB["parts"][dr["type"]]
         m, board = d.parts[dr["motor"]], d.parts[dr["board"]]
         I, w = dr["run_current_a"], dr["motor"]
+        if not (isinstance(I, (int, float)) and 0 < I < float("inf")):
+            _f(r, "fail", w, f"run current {I} A must be above zero")
+            continue
         if I > lib["rms_max_a"]:
             _f(r, "fail", w, f"run current {I} A is over the {dr['type']} limit of {lib['rms_max_a']} A RMS")
         if I > m.lib["motor"]["rated_a"]:
@@ -186,6 +189,9 @@ def buses(d, ctx):
 def estop(d, ctx):
     r = _r("e-stop must cut every actuator supply by hardware, not by firmware (Klipper M112 needs a live MCU)")
     psu, root = P.psu_root(d)
+    if psu is None:
+        _f(r, "fail", "estop", "no power supply in the design, so there is nothing for the e-stop to cut")
+        return _done(r)
     cons = d.of_kind("contactor")
     if not cons:
         _f(r, "fail", "estop", "no contactor in the design: stopping depends on firmware alone")
@@ -267,9 +273,24 @@ def connectors(d, ctx):
 def power(d, ctx):
     r = _r("supply sized for typical load with margin; regulators and the board's 5 V rail within their ratings")
     b = ctx["budget"]
+    if "psu" not in b:
+        _f(r, "fail", "supply", "no power supply feeds the design (no psu part with V+ on a net)")
+    parent = P.tree(d)[0]
+    off = sorted({(x["load"], x["net"]) for x in b["loads"] if x["net"] not in parent and (x["typ_a"] or x["peak_a"])})
+    for x, net in off:
+        # a small rail out of a part that is itself powered (a Pi's 3.3 V pin) has a source, but the budget does not know its share
+        fed = any(d.pin_info(ref, pin).get("role") == "pwr_out" and any(d.parts[ref].info.get(q, {}).get("role") == "pwr_in" and d.net_of(ref, q) for q in d.parts[ref].pins) for ref, pin in d.nets.get(net, []))
+        _f(r, "warn" if fed else "fail", x, "is fed from another part's output whose input share is not modelled: its current is missing from the budget" if fed else
+           "has no path back to the supply: it is unpowered, and its current is missing from the budget")
     if "psu" in b:
         s = b["psu"]
         m = s["margin_rule"]
+        # brown-out: the axes that start together (all of them, unless the design's settings.axes_moving_together says fewer) draw their peaks while everything else draws its typical current
+        rise = sorted((P.stepper_draw(d.parts[q["motor"]], q) for q in d.job.get("drivers", []) if q["run_current_a"] > 0), key=lambda x: x[0] - x[1])
+        together = d.settings.get("axes_moving_together", len(rise))
+        start = s["typ_a"] + sum(pk - ty for ty, pk in rise[:max(int(together), 1)])
+        if start > s["max_a"]:
+            _f(r, "fail", s["ref"], f"{min(int(together), len(rise))} axes starting together draw {start:.2f} A from a {s['max_a']} A supply: the rail sags and the board resets (set settings.axes_moving_together if fewer ever move at once)")
         lvl = "fail" if s["typ_a"] > m * s["max_a"] else "warn" if s["peak_sum_a"] > 0.9 * s["max_a"] else "info"
         _f(r, lvl, s["ref"], f"typical {s['typ_a']} A ({s['typ_pct']}%), sum of peaks {s['peak_sum_a']} A ({s['peak_pct']}%) of {s['max_a']} A; rule: typical at most {m:.0%}. {s['watts_typ']} W, {s['ac_a_115']} A from 115 VAC")
     for p in d.of_kind("dcdc"):
@@ -306,7 +327,7 @@ def fuses(d, ctx):
                 _f(r, "info", p.ref, f"{rate} A for {pk:.2f} A peak")
     inlet = d.of_kind("inlet")
     psu = d.of_kind("psu")
-    if inlet and psu:
+    if inlet and psu and "psu" in ctx["budget"]:
         fu = [p for p in inlet if p.params.get("fuse_a")]
         if not fu:
             _f(r, "fail", inlet[0].ref, "no mains fuse rating set on the inlet")
