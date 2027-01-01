@@ -629,6 +629,582 @@
   "detail": "['history']",
   "commit": "a5b2e11"
  },
+ "engineering/bends-past-its-own-length": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos 1.6568026100645656 vm 1448.5732853272557",
+  "commit": "b9b4c5e"
+ },
+ "engineering/bodies-share-an-edge": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos 21.872725768465543 vm 16.916044388643975",
+  "commit": "b9b4c5e"
+ },
+ "engineering/brittle-held-sideways": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 2.463235294117625 vm 40.5970149253735",
+  "commit": "b9b4c5e"
+ },
+ "engineering/brittle-pulled-three-ways": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 57921553442785.555 vm 1.7264730321637385e-12",
+  "commit": "b9b4c5e"
+ },
+ "engineering/coarse-mesh-hides-the-hole": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 1.3838213103845647 vm 267.3755615869052",
+  "commit": "b9b4c5e"
+ },
+ "engineering/finer-mesh-reads-lower": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 1.119992212461815 vm 2589.3037181264085",
+  "commit": "375ee6f"
+ },
+ "engineering/fixture-over-the-root": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 6.999674434624398 vm 52.85960132227981",
+  "commit": "b9b4c5e"
+ },
+ "engineering/fixture-over-the-step": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 4.55635045070528 vm 81.20534274151969",
+  "commit": "b9b4c5e"
+ },
+ "engineering/force-in-kn-key": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"Model.load() got an unexpected keyword argument 'force_kN'\")",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-cantilever": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 6.06566920397174 vm 60.99904026380596",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-hole-refined": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 3.150218951753445 vm 117.45215353810696",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-lame-cylinder": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "failed ['equilibrium'] not_checked [] fos 3.1535529600054923 vm 117.32798043745414",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-pull-both-ends": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "failed ['equilibrium'] not_checked [] fos 3.6999999999979742 vm 100.00000000005475",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-section-short-post": {
+  "area": "lifecycle.section_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "{'no_requirement_failed': {'pass': True, 'failed': []}, 'sealed_and_accepted': {'pass': True}}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-section-tie": {
+  "area": "lifecycle.section_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "{'no_requirement_failed': {'pass': True, 'failed': []}, 'sealed_and_accepted': {'pass': True}}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-soft-plastic": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 15.492686323850636 vm 0.6454658534333861",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-step-in-inches": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 6.06566920397174 vm 60.99904026380596",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-stub-column": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 6.689465748263036 vm 55.31084453135483",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-suction": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 25.301318336665542 vm 14.62374391234043",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-topopt-cantilever": {
+  "area": "topopt",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "None {'compliance': np.float64(77.85519750327877), 'volume': 0.39999908798304207, 'grayness': 0.008346366049728613, 'iterations': 168, 'it_per_s': 185.461, 'label': 'simulation only, nothing built'}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-topopt-hole": {
+  "area": "topopt",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "None {'compliance': np.float64(79.18337614921981), 'volume': 0.3999982593510973, 'grayness': 0.0005189222324194824, 'iterations': 167, 'it_per_s': 196.647, 'label': 'simulation only, nothing built'}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/good-two-solids-glued": {
+  "area": "solid_fea",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos 6.063402751439217 vm 61.02184122804251",
+  "commit": "b9b4c5e"
+ },
+ "engineering/hinge-on-one-edge": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium', 'factor_of_safety'] not_checked [] fos 0.36527972166536116 vm 1012.9223662160014",
+  "commit": "b9b4c5e"
+ },
+ "engineering/inf-pressure": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos inf vm nan",
+  "commit": "b9b4c5e"
+ },
+ "engineering/load-on-the-clamp": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos inf vm 0.0",
+  "commit": "b9b4c5e"
+ },
+ "engineering/load-picks-nothing": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "solid_fea: solid_fea: load selector {'plane': 'x', 'at': 101} picked no boundary faces",
+  "commit": "b9b4c5e"
+ },
+ "engineering/loads-cancel": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos inf vm 0.0",
+  "commit": "b9b4c5e"
+ },
+ "engineering/loose-second-body": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 6.06566920397174 vm 60.99904026380596",
+  "commit": "b9b4c5e"
+ },
+ "engineering/min-factor-misspelled": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 0.30328346019858615 vm 1219.9808052761225",
+  "commit": "b9b4c5e"
+ },
+ "engineering/min-factor-zero": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 0.30328346019858615 vm 1219.9808052761225",
+  "commit": "b9b4c5e"
+ },
+ "engineering/modulus-in-gpa": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 2.0218897346034104 vm 182.9971207962905",
+  "commit": "b9b4c5e"
+ },
+ "engineering/nan-load": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos inf vm nan",
+  "commit": "b9b4c5e"
+ },
+ "engineering/narrow-ellipse": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['factor_of_safety'] not_checked [] fos 0.9657475497691622 vm 383.1228979958989",
+  "commit": "b9b4c5e"
+ },
+ "engineering/negative-modulus": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 6.06566920397174 vm 60.99904026380596",
+  "commit": "b9b4c5e"
+ },
+ "engineering/no-strength-check-at-all": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 0.30328346019858615 vm 1219.9808052761225",
+  "commit": "b9b4c5e"
+ },
+ "engineering/no-yield-given": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos None vm 1219.9808052761225",
+  "commit": "b9b4c5e"
+ },
+ "engineering/poisson-0.6": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 4.538021534988756 vm 81.53332837829223",
+  "commit": "b9b4c5e"
+ },
+ "engineering/pressure-area-short": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 3.100556866662073 vm 119.33340232470118",
+  "commit": "b9b4c5e"
+ },
+ "engineering/record-drops-loose-groups": {
+  "area": "verify run stage",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos None vm None; told in the record: False",
+  "commit": "b9b4c5e"
+ },
+ "engineering/record-drops-not-checked": {
+  "area": "verify run stage",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos None vm None; told in the record: False",
+  "commit": "b9b4c5e"
+ },
+ "engineering/record-fea-overloaded": {
+  "area": "verify run stage",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['no_requirement_failed'] not_checked [] fos None vm None",
+  "commit": "b9b4c5e"
+ },
+ "engineering/record-fea-without-a-factor": {
+  "area": "verify run stage",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos None vm None",
+  "commit": "b9b4c5e"
+ },
+ "engineering/record-good-fea": {
+  "area": "verify run stage",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "failed [] not_checked [] fos None vm None",
+  "commit": "b9b4c5e"
+ },
+ "engineering/second-load-picks-nothing": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "solid_fea: solid_fea: load selector {'near': [50, 5, 30], 'radius': 5} picked no boundary faces",
+  "commit": "b9b4c5e"
+ },
+ "engineering/section-slender-post": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "{'no_requirement_failed': {'pass': True, 'failed': []}, 'sealed_and_accepted': {'pass': True}}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/section-thin-strip-post": {
+  "area": "lifecycle.section_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "{'no_requirement_failed': {'pass': True, 'failed': []}, 'sealed_and_accepted': {'pass': True}}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/sharp-inside-corner": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 2.1345024367201346 vm 173.34250532341397",
+  "commit": "b9b4c5e"
+ },
+ "engineering/sharp-slot-in-a-bar": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 4.381284747945645 vm 84.45011481472199",
+  "commit": "b9b4c5e"
+ },
+ "engineering/slender-strip-guided": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 2.004366205452339 vm 184.59700577345328",
+  "commit": "b9b4c5e"
+ },
+ "engineering/slender-strut": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 8.410922397704194 vm 43.99041894632073",
+  "commit": "b9b4c5e"
+ },
+ "engineering/slides-away": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos 69.34199176566786 vm 5.335872111236238",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-hinge": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "None {'compliance': np.float64(4.3153742760419384e+16), 'volume': 0.39999999999718794, 'grayness': 1.5496326072062405e-07, 'iterations': 127, 'it_per_s': 210.68, 'label': 'simulation only, nothing bui",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-load-in-the-void": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['grayness'] {'compliance': np.float64(3470311308.11276), 'volume': 0.3345311345150161, 'grayness': 0.6563234119836467, 'iterations': 8, 'it_per_s': 212.739, 'label': 'simulation only, nothing built'}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-nan-load": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: RuntimeError('Factor is exactly singular')",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-negative-weight": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "None {'compliance': np.float64(74.38712979443292), 'volume': 0.39999960832488923, 'grayness': 0.00039622574582108615, 'iterations': 162, 'it_per_s': 181.612, 'label': 'simulation only, nothing built'}",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-slides": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "None {'compliance': np.float64(12407614019268.934), 'volume': 0.39999999995044094, 'grayness': 1.2657505508938025e-06, 'iterations': 201, 'it_per_s': 186.924, 'label': 'simulation only, nothing built'",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-support-in-the-void": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['grayness'] {'compliance': np.float64(12684799899.376), 'volume': 0.3999836632739378, 'grayness': 0.06535871465813486, 'iterations': 162, 'it_per_s': 215.338, 'label': 'simulation only, nothing built",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-volume-over-one": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: RuntimeError('Factor is exactly singular')",
+  "commit": "b9b4c5e"
+ },
+ "engineering/topopt-zero-load": {
+  "area": "topopt",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: RuntimeError('Factor is exactly singular')",
+  "commit": "b9b4c5e"
+ },
+ "engineering/two-bodies-with-a-gap": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "failed ['equilibrium'] not_checked [] fos 27.866619505690647 vm 13.277534432349867",
+  "commit": "b9b4c5e"
+ },
+ "engineering/unknown-material": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "solid_fea: '1018'",
+  "commit": "b9b4c5e"
+ },
+ "engineering/yield-in-pa": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 303283.46019858617 vm 1219.9808052761225",
+  "commit": "b9b4c5e"
+ },
+ "engineering/zero-load": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos inf vm 0.0",
+  "commit": "b9b4c5e"
+ },
+ "engineering/zero-pressure": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos inf vm 0.0",
+  "commit": "b9b4c5e"
+ },
  "fab/bd-4130-too-wide": {
   "area": "buildable",
   "truth": "bad",
