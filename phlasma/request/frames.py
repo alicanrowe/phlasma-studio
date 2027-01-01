@@ -235,6 +235,14 @@ class Frame:
     def edge_at(self, f, host):
         """a single hole `12 mm from the left edge` on a plate host = (X, Y) -> [x, y, None]"""
         e, off = f.get("edge"), [0, 0]
+        if f.get("off"):
+            v, w = f["off"]
+            way = {"up": (1, 1), "above": (1, 1), "down": (1, -1), "below": (1, -1), "left": (0, -1), "right": (0, 1)}.get(w)
+            if way is None:
+                self.p.ask("hole.position", f"In which direction is the hole {g(v)} mm from the centre (left, right, up or down)?")
+                return [0, 0, None]
+            off[way[0]] = way[1] * v
+            return [*off, None]
         if not e:
             return [0, 0, None]
         ax = {"left": (0, -1), "right": (0, 1), "top": (1, 1), "upper": (1, 1), "back": (1, 1), "bottom": (1, -1), "lower": (1, -1), "front": (1, -1)}.get(e[1])
@@ -355,13 +363,15 @@ def mount_of(fr, default):
     if any(x["side"] == "wall" for x in m):          # "the side of a machine ... on the machine side"
         up = {x["word"] for x in m if x["side"] == "wall"}
         m = [x for x in m if x["side"] == "wall" or x["word"] not in up]
+    if fr.p.frame == "hook":          # a hook under a beam, not standing on it
+        m = [{**x, "side": "ceiling"} if x["side"] == "floor" and x["word"] in ("beam", "joist", "girder", "rafter", "frame", "rail") else x for x in m]
     sides = {x["side"] for x in m}
     if len(sides) > 1:
         fr.p.unsupported.append("fixed to two different surfaces (" + ", ".join(sorted(x["word"] for x in m)) + ")")
     side = m[0]["side"] if m else default
     if not m:
         fr.p.assume("mount", side, f"what it is fixed to is not stated: a {side}")
-    odd = next((x["word"] for x in m if x["word"] in ("machine", "extrusion", "post", "column", "beam", "frame", "rail", "profile", "cabinet", "box", "down")), None)
+    odd = next((x["word"] for x in m if x["word"] in ("machine", "extrusion", "post", "column", "beam", "frame", "rail", "profile", "cabinet", "box", "down", "joist", "girder", "rafter")), None)
     if odd and not any(x["side"] == side and x["word"] in ("wall", "ceiling", "floor", "table", "bench", "desk") for x in m):
         fr.p.assume("mount", side, f"fixed to the {odd}: read as a {side}" if odd != "down" else "bolted down: read as a floor")
     normal = {"wall": "-x", "floor": "-z", "ceiling": "+z"}[side]
@@ -477,10 +487,10 @@ def plate(fr, round_=False):
         face(fr, nema, "+z" if main else "-z", [0, 0, None] if main else [0, 0, 0], "mate" if main else "fixed")
     for i, b in enumerate(bores):
         b["iid"] = iid = "bore" if i == 0 else f"bore{i + 1}"
-        at = fr.edge_at(b, host) if b.get("edge") else [0, 0, None]
-        if i and not b.get("edge"):
+        at = fr.edge_at(b, host) if b.get("edge") or b.get("off") else [0, 0, None]
+        if i and not b.get("edge") and not b.get("off"):
             p.ask(f"interfaces.{iid}.at", f"Where is the {g(b['d'])} mm hole?")
-        if not b.get("edge") and not b.get("center") and not round_:
+        if not b.get("edge") and not b.get("center") and not b.get("off") and not round_:
             p.assume(f"interfaces.{iid}.at", "centred", "position not stated: in the middle")
         fr.bore(b, iid, "mate", "+z", at, fit="clearance")
     b = fr.take("bearing")
