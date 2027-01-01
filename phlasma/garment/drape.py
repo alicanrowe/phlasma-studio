@@ -636,6 +636,9 @@ def drape(job, out, log, **opts):
     while watch is not None and i < int(o.get("settle_more_s", 0.0) / dt) and not watch.still():  # opt-in: hang on until the watcher sees it still
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
         i += 1
+        i_settle += 1
+        if i % every == 0:  # the cloth is judged where it ends, not where the fixed part of the phase did
+            late.append((i_settle, cl.positions()))
         if i % watch.every == 0:
             watch.frame("settle", n_settle - 1, n_settle, cl.positions())
     if dev.startswith("cuda") if isinstance(dev, str) else False:

@@ -5,11 +5,12 @@
 requirements -> body made to measure (form.py) -> drafted pieces (draft.py) -> sewn and draped (drape.py, the same solver and the same three
 thresholds as every other garment job) -> checks measured on the draped cloth -> cut files. Simulation only, nothing built.
 
-Outputs: <verb>.json (everything the window shows), pattern.dxf (1:1 mm; layers CUT, STITCH, GRAIN, NOTCH, TEXT), pattern.svg (1:1 mm), garment.glb,
-draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
+Outputs: <verb>.json (everything the window shows), pattern.dxf (1:1 mm; layers CUT, STITCH, FOLD, GRAIN, NOTCH, TEXT), pattern.svg (1:1 mm), garment.glb,
+pattern.pdf (1:1 on A4 sheets), todo.json (sewing order), buy.json, strain.f32, draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
 
-Numbers: leather 1.2 mm, bending from fabric_calib.cowhide_G_band (sourced there), 0.95 kg/m2 (drape.DEFAULTS, inside COWHIDE_AREAL_MASS_BAND). Twill:
-8 oz per square yard by definition = 271 g/m2; no sourced bending number, so it runs on the engine's default cross springs, which hold almost none."""
+Numbers: garment leather 0.8 mm (sheep garment leathers are 0.64 to 0.96 mm: Memon 2021, Materials 14:4553, Table 3), 0.53 kg/m2 (the middle of 600 to 720
+kg/m3, Compte 2022, JALCA 117:480, Table IV), bending measured on goat nappa (Phebe 2012; Memon's sheep reads 94 to 125, the same). It is not tooling hide:
+that is about ten times stiffer and stands like a cone. Twill: 8 oz per square yard by definition = 271 g/m2, bending length 2.2 cm, which is ours."""
 import json
 import os
 import time
@@ -19,18 +20,25 @@ import numpy as np
 from ..core.jobs import BadJob
 from . import draft
 from . import form as F
+from . import block_finish as Z
+from . import block_pattern as BP
 from . import block_skin as K
+from .fabric_calib import PHEBE_2012
 
 OZ_YD2 = 0.028349523125 / 0.9144 ** 2  # kg/m2 in one ounce per square yard, by definition
-MATERIAL = {"leather": {"label": "leather, 1.2 mm", "t_mm": 1.2, "density": 0.95, "rough": 0.5, "grain": "leather", "tile_mm": 84.0},
-            "twill": {"label": "cotton twill, 8 oz", "t_mm": 0.6, "density": 8 * OZ_YD2, "rough": 0.9, "grain": "twill", "tile_mm": 30.0}}
+NAPPA_G = float(np.mean([g for _, _, g, _ in PHEBE_2012])) * 1e-6  # N m: 0.6 mm goat nappa, Phebe 2012, JALCA 107:78, Table I, six means of 96 to 124 mN mm
+TWILL_C = 0.022  # bending length of a cotton twill, metres. Ours: no measured cloth behind it
+TWILL_W = 8 * OZ_YD2
+MATERIAL = {"leather": {"label": "leather, 0.8 mm", "t_mm": 0.8, "density": 0.53, "G": NAPPA_G, "rough": 0.5, "grain": "leather", "tile_mm": 84.0},
+            "twill": {"label": "cotton twill, 8 oz", "t_mm": 0.6, "density": TWILL_W, "G": TWILL_W * 9.81 * TWILL_C ** 3, "rough": 0.9, "grain": "twill", "tile_mm": 30.0}}
 COLOUR = {"black": [0.014, 0.013, 0.013], "oxblood": [0.085, 0.011, 0.013], "natural": [0.40, 0.21, 0.10], "brown": [0.085, 0.036, 0.018], "navy": [0.012, 0.018, 0.045], "stone": [0.42, 0.38, 0.31]}  # linear; the first three are drape.LEATHER_RGB
 # usable rectangle of a hide: whole 58 x 72 in, half 33 x 72 in. Garrett Leather, "Average Dimensions of a Typical Cowhide",
 # https://garrettleather.com/media/wysiwyg/cmspage/Hide-Sizes-Pdf-1.pdf (printed there as 150 x 180 cm and 80 x 180 cm)
 HIDE_LENGTH = 1800.0
 FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (https://en.wikipedia.org/wiki/EN_13402)
 LENGTH_TOL = 10.0  # ours
-SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=1.5, settle_damp=0.98, contact_once=True, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
+FLARE = 400.0  # mm added round the hem when nobody asked for a width. Ours
+SIM = dict(h=0.012, thick=0.002, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_more_s=2.2, settle_damp=0.98, contact_once=True, seam_last=True, pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -69,7 +77,7 @@ def measure_vest(job):
         if job.get(key + "_mm") is None:
             why[key + "_mm"] = src
     m["neck"] = F.proportion("neck", k)
-    m["ease"] = _read(job, "ease_mm", 80)
+    m["ease"] = _read(job, "ease_mm", 110)
     m["length"] = _read(job, "length_mm", 620)
     m["neckline"] = _pick(job, "neckline", ("v", "round"), "v")
     m["neck_drop"] = _read(job, "neck_drop_mm", 200 if m["neckline"] == "v" else 105)
@@ -95,7 +103,9 @@ def measure_skirt(job):
         why["hip_mm"] = "the hip EN 13402-3 pairs with this waist"
     m["length"] = _read(job, "length_mm", 550)
     m["ease"], m["waist_ease"] = _read(job, "ease_mm", 40), _read(job, "waist_ease_mm", 20)
-    m["flare"], m["band"] = _read(job, "flare_mm", 0), _read(job, "band_mm", 35)
+    m["flare"], m["band"] = _read(job, "flare_mm", FLARE), _read(job, "band_mm", 35)
+    if job.get("flare_mm") is None:
+        why["flare_mm"] = "ours: enough width for the hem to fall in folds. 0 cuts a plain cone"
     if m["hip"] < m["waist"] + 40:
         raise BadJob("the hips are barely larger than the waist, so nothing would hold this skirt up: it has no belt or elastic")
     if m["hip"] - m["waist"] > 380:
@@ -165,74 +175,6 @@ def _clear(X, body, gap):
     return X
 
 
-# ---- cut files -------------------------------------------------------------------------------------------------------------------------------
-def _notch(p, edge, f, size=5.0):
-    """a tick across the allowance at fraction f of an edge"""
-    P = p.line(edge)
-    d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-    s = np.clip(np.array([f * d[-1] - 1, f * d[-1], f * d[-1] + 1]), 0, d[-1])
-    q = np.c_[np.interp(s, d, P[:, 0]), np.interp(s, d, P[:, 1])]
-    t = (q[2] - q[0]) / max(np.linalg.norm(q[2] - q[0]), 1e-9)
-    return q[1], q[1] + np.array([t[1], -t[0]]) * size  # outline is anticlockwise: right of travel is outside
-
-
-def _layout(pieces, sa, width, grain):
-    """a plain shelf layout on the hide or cloth width, for the drawing and the cut file (not a nest) -> ([(piece, dx, dy)], used length)"""
-    gap, x, y, shelf, out = 15.0, 0.0, 0.0, 0.0, []
-    for p in sorted(pieces, key=lambda p: -np.ptp(p.cut_line(sa)[:, 1])):
-        C = p.cut_line(sa)
-        w, h = np.ptp(C, axis=0)
-        if x > 0 and x + w > width:
-            x, y, shelf = 0.0, y + shelf + gap, 0.0
-        out.append((p, x - C[:, 0].min(), -y - C[:, 1].max()))
-        x, shelf = x + w + gap, max(shelf, h)
-    return out, y + shelf
-
-
-def write_dxf(path, placed, sa, title):
-    import ezdxf
-    doc = ezdxf.new("R2010", setup=True)
-    doc.units = ezdxf.units.MM
-    for n, c in (("CUT", 7), ("STITCH", 5), ("GRAIN", 3), ("NOTCH", 1), ("TEXT", 8)):
-        doc.layers.add(n, color=c)
-    ms = doc.modelspace()
-    for p, dx, dy in placed:
-        o = np.array([dx, dy])
-        ms.add_lwpolyline((p.cut_line(sa) + o).tolist(), close=True, dxfattribs={"layer": "CUT"})
-        ms.add_lwpolyline((p.outline() + o).tolist(), close=True, dxfattribs={"layer": "STITCH"})
-        g = np.array(p.grain, float) + o
-        u = (g[1] - g[0]) / np.linalg.norm(g[1] - g[0])
-        s = np.array([-u[1], u[0]])
-        ms.add_line(g[0], g[1], dxfattribs={"layer": "GRAIN"})
-        for e, k in ((g[0], 1), (g[1], -1)):
-            ms.add_lwpolyline([(e + k * 9 * u + 4 * s).tolist(), e.tolist(), (e + k * 9 * u - 4 * s).tolist()], dxfattribs={"layer": "GRAIN"})
-        for e, f in p.notches:
-            a, b = _notch(p, e, f, max(sa, 4.0))
-            ms.add_line(a + o, b + o, dxfattribs={"layer": "NOTCH"})
-        c = g.mean(0) + s * 14
-        ms.add_text(f"{p.name}, cut {p.cut}", height=9, rotation=float(np.degrees(np.arctan2(u[1], u[0]))) % 180, dxfattribs={"layer": "TEXT"}).set_placement(c.tolist())
-    ms.add_text(title, height=10, dxfattribs={"layer": "TEXT"}).set_placement((0, 25))
-    doc.saveas(path)
-
-
-def write_svg(path, placed, sa, title, width, used):
-    def d(P, close=True):
-        return "M" + " L".join(f"{x:.2f},{-y:.2f}" for x, y in P) + (" Z" if close else "")
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width + 40:.0f}mm" height="{used + 80:.0f}mm" viewBox="-20 -50 {width + 40:.0f} {used + 80:.0f}" fill="none" stroke="#fff" font-family="DM Sans, Arial, sans-serif">',
-         f'<title>{title}</title><rect x="-20" y="-50" width="{width + 40:.0f}" height="{used + 80:.0f}" fill="#000" stroke="none"/>',
-         f'<text x="0" y="-22" font-size="16" fill="#fff" stroke="none">{title}</text>']
-    for p, dx, dy in placed:
-        o = np.array([dx, dy])
-        g = np.array(p.grain, float) + o
-        s.append(f'<path d="{d(p.cut_line(sa) + o)}" stroke-width="1.2"/><path d="{d(p.outline() + o)}" stroke-width="0.8" stroke-dasharray="6 3" stroke="#9a9a9a"/><path d="{d(g, False)}" stroke-width="0.8" stroke="#9a9a9a"/>')
-        for e, f in p.notches:
-            s.append(f'<path d="{d(np.array(_notch(p, e, f, max(sa, 4.0))) + o, False)}" stroke-width="1.2"/>')
-        c = g.mean(0)
-        s.append(f'<text x="{c[0] + 12:.1f}" y="{-c[1]:.1f}" font-size="14" fill="#fff" stroke="none">{p.name}</text>')
-    with open(path, "w") as fh:
-        fh.write("\n".join(s) + "\n</svg>\n")
-
-
 # ---- the run ---------------------------------------------------------------------------------------------------------------------------------
 def _inset(P, d):
     """a pattern edge moved d to its inside (left of travel)"""
@@ -249,7 +191,6 @@ def _row_offset(edge):
 def _run(verb, job, out, log, m, why, body_spec, **opts):
     from . import drape as D
     from . import mannequin as mq
-    from .fabric_calib import COWHIDE_AREAL_MASS_BAND, cowhide_G_band
     import warp as wp
     t0 = time.time()
     mat = _pick(job, "material", MATERIAL, "leather")
@@ -263,6 +204,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     log("progress", stage="Measuring the body", pct=0, detail="")
     body = F.Form(**body_spec)
     if verb == "vest":
+        m["ridge"] = [(x * 10.0, body.shoulder_ridge(x)[1] * 10.0) for x in np.arange(5.0, m["shoulder"] / 20.0 + 0.1, 0.5)]
         pieces, seams, facts = draft.vest(m)
         z0 = body.shoulder_ridge(facts["hps"][0] / 10)[1] / 100.0 + 0.04
         for p in pieces:
@@ -276,13 +218,27 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     for p in pieces:
         p.spec["edges"] = p.edges
     sew = {"patterns": [p.job() for p in pieces], "seams": seams}
+    top = body.shoulder_ridge(facts["hps"][0] / 10)[1] * 10 if verb == "vest" else body.level("waist") * 1000 + m["band"] / 2
+    sew["spec"] = {"zone_mm": {"top": [top - 25, top + 60 if verb == "vest" else top + 25], "bottom": [top - m["length"] - 40, top - m["length"] + 60]}}  # where it must hang to be worn: ours
     with open(os.path.join(out, "pattern.json"), "w") as fh:
         json.dump(sew, fh)
-    placed, used = _layout(pieces, sa, width, mat == "twill")
+    placed, used = BP.layout(pieces, sa, width)
     sizes = " / ".join(f"{k} {m[k] / 10:g}" for k in (("chest", "waist", "length") if verb == "vest" else ("waist", "hip", "length")))
     title = f"{verb}, {sizes} cm, seam allowance {sa:g} mm"
-    write_dxf(os.path.join(out, "pattern.dxf"), placed, sa, title)
-    write_svg(os.path.join(out, "pattern.svg"), placed, sa, title, width, used)
+    sheet = "leather" if mat == "leather" else "cloth"
+    zip_edge, zip_mm = ("front", draft.length(pieces[1].line("front"))) if verb == "vest" else ("back", facts["hip_drop"] + m["band"])
+    folds = [(zip_edge, 1000.0 * Z.SETBACK, None if verb == "vest" else facts["hip_drop"])]
+    drawn = [(*BP.lines(p, sa, sheet, folds), np.array([dx, dy])) for p, dx, dy in placed]
+    area = sum(p.cut * 0.5 * abs(np.sum(C[:, 0] * np.roll(C[:, 1], -1) - np.roll(C[:, 0], -1) * C[:, 1])) for p in pieces for C in [p.cut_line(sa)]) / 1e6
+    todo = BP.order(verb, pieces, sa, mat == "leather", zip_mm, 1000.0 * Z.SETBACK)
+    sewn_mm = 2.0 * sum(draft.length(L) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e))  # each edge: once in its seam or hem, once as topstitching
+    buy = BP.shopping(verb, pieces, sa, width, used, mat == "leather", M["label"], col, area, zip_mm, sewn_mm, M["t_mm"])
+    for name, rows in (("todo.json", todo), ("buy.json", buy)):
+        with open(os.path.join(out, name), "w") as fh:
+            json.dump(rows, fh, indent=1)
+    BP.write_dxf(os.path.join(out, "pattern.dxf"), drawn, title)
+    BP.write_svg(os.path.join(out, "pattern.svg"), drawn, title, width, used)
+    sheets = BP.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo)
 
     # the body, drawn and collided with: one mesh
     bV, bF = body.mesh()
@@ -296,9 +252,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     w = K.Live(live, log, skin, "out/live/body.glb", every=12)
     kw = dict(o)
     what = json.dumps([body_spec, mat], sort_keys=True)
-    if mat == "leather":
-        g = cowhide_G_band(M["t_mm"])["G_mid"]
-        kw = {"bend_G": g, "bend_seam_flat": g, **kw}
+    kw = {"bend_G": M["G"], "bend_seam_flat": M["G"], **kw}
     if warm:
         same = warm[2] == what and warm[3] < 1e-7
         kw.update(start_X=warm[1] if same else _clear(warm[1], body, o["thick"]), sew_s=0.0, settle_s=0.1 if same else o["settle_s"] + 0.2)
@@ -346,7 +300,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         chest_lines = level(facts["underarm_y"] - 8.0)
         girth = {"chest": tape(chest_lines), "waist": tape(level(facts["waist_y"])) if facts["hem_y"] < facts["waist_y"] - 10 else None}
         fit = [("chest_ease", "Room round the chest", girth["chest"] - body.girths["chest"], m["ease"], "chest_mm", "Is the chest as loose as asked?")]
-        mid = [(num["back"], np.c_[np.zeros(60), np.linspace(facts["back_neck_y"], facts["hem_y"], 60)] / 1000.0)]
+        mid = [(num["front right"], np.c_[np.full(80, facts["hps"][0]), np.linspace(facts["hps"][1], facts["front_hem_y"], 80)] / 1000.0)]
         length = tape(mid)
         tapes = {"chest": (path(chest_lines), "chest_mm", m["chest"], "Chest")}
     else:
@@ -382,15 +336,28 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     if verb == "skirt":
         got = girth["hip"] - body.girths["hip"]
         checks["hip_ease"] = chk("Room round the hips", "Is there at least the room asked for at the hips?", got, m["ease"] - FIT_TOL, ">=", "mm", got >= m["ease"] - FIT_TOL, f"length of the cloth round the hips on the drape, less the body's girth: {got:.0f} mm of room, {m['ease']:.0f} mm asked for", "half of the 4 cm step between sizes in EN 13402-3", ["hip_mm", "ease_mm"], measured=round(got, 1), asked=m["ease"])
-    checks["length"] = chk("Length as asked", "Is it as long as asked once it hangs?", abs(length - m["length"]), LENGTH_TOL, "<=", "mm", abs(length - m["length"]) <= LENGTH_TOL, f"along the cloth at centre {'back, neckline' if verb == 'vest' else 'front, waistband'} to hem: {length:.0f} mm", "", ["length_mm"], measured=round(length, 1))
+    checks["length"] = chk("Length as asked", "Is it as long as asked once it hangs?", abs(length - m["length"]), LENGTH_TOL, "<=", "mm", abs(length - m["length"]) <= LENGTH_TOL, f"along the cloth {'from the neck point straight down the front' if verb == 'vest' else 'at centre front, from the top of the waistband'} to the hem: {length:.0f} mm", "", ["length_mm"], measured=round(length, 1))
     checks["at_rest"] = chk("Hanging still", "Has the cloth stopped moving?", w.moves[-1] if w.moves else 0.0, K.STILL, "<", "mm", w.still(), "furthest any point moved in the last fortieth of a second")
+    still = c["settled"]
+    checks["at_rest"]["pass"] = bool(checks["at_rest"]["pass"] and still["pass"])
+    checks["at_rest"]["method"] += f"; and its mean place over the last quarter second drifts by less than 25 mm a second (95 % of points; {still.get('p95_mm_s', 0):.0f} here)"
+    checks["pieces_crossing"] = chk("No piece through another", "Does any piece pass through another?", c["pieces_crossing"]["edges"], 0, "<=", "", c["pieces_crossing"]["pass"], "mesh edges of one piece that pass through a face of another; fails above 0.05 % of a piece's edges", "", ["flare_mm"] if verb == "skirt" else ["ease_mm"])
+    worn = c["worn"]
+    checks["worn"] = chk("Worn where it belongs", "Is it on the body at the right height?", worn.get("top_mm", 0), round(top), "", "mm", worn["pass"], f"height of its top edge over the floor; the hem is at {worn.get('bottom_mm', 0)} mm. " + "; ".join(worn.get("problems", [])), "", ["length_mm"])
+    for k, v in c.items():  # anything else the drape engine found wrong is a failure here too
+        if k not in checks and k not in ("settled",) and isinstance(v, dict) and v.get("pass") is False:
+            checks[k] = chk(k.replace("_", " ").capitalize(), "Did the drape engine find a fault?", 1, 0, "<=", "", False, str(v.get("problems") or {a: b for a, b in v.items() if a != "pass"})[:300])
     checks["fits_width"] = chk("Pieces fit the " + ("hide" if mat == "leather" else "cloth"), f"Can every piece be cut from the {'hide' if mat == 'leather' else 'cloth'}?", wide[1], width, "<=", "mm", wide[1] <= width and (mat != "leather" or max(n[2] for n in need) <= HIDE_LENGTH),
                                f"narrowest width the {wide[0]} needs with its seam allowance" + (", turned freely" if mat == "leather" else ", on the grain"), "usable hide 1500 x 1800 mm, half hide 800 x 1800 mm: Garrett Leather, Average Dimensions of a Typical Cowhide" if mat == "leather" else "", ["width_mm", "length_mm"])
     log("checks", **{k: {"pass": v["pass"], "value": v["value"], "limit": v["limit"]} for k, v in checks.items()})
 
     # ---- drawn
-    gl = _draw(verb, out, skin, P, N, pieces, num, facts)
-    area = sum(0.5 * abs(np.sum(C[:, 0] * np.roll(C[:, 1], -1) - np.roll(C[:, 0], -1) * C[:, 1])) for C in (p.cut_line(sa) for p in pieces)) / 1e6
+    gl = _draw(verb, out, skin, P, N, pieces, num, facts, sa)
+    pct, tri, A = Z.strain(skin, G["meshes"], X)
+    pct.astype("<f4").tofile(os.path.join(out, "strain.f32"))
+    o95 = np.argsort(tri)
+    strain = {"url": "out/strain.f32", "of": "out/live/cloth.glb", "unit": "%", "min": round(float(pct.min()), 2), "max": round(float(pct.max()), 2), "p95": round(float(tri[o95][np.searchsorted(np.cumsum(A[o95]), 0.95 * A.sum())]), 2), "limit": 3.0,
+              "what": "stretch of the cloth against its flat pattern, larger principal direction, one little-endian float per point of cloth.glb"}
 
     def v3(a):
         return [round(float(x), 2) for x in a]
@@ -400,7 +367,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     L = path(mid, 1)
     if verb == "skirt":
         L = np.vstack([L[0] + [0, 0, m["band"]], L])
-    dims.append({"id": "length", "label": "Length", "value": m["length"], "unit": "mm", "kind": "linear", "a": v3(L[0]), "b": v3(L[-1]), "off": [0, -70 if verb == "vest" else 70, 0], "input": "length_mm", "path": [v3(x) for x in L[::4]]})
+    dims.append({"id": "length", "label": "Length", "value": m["length"], "unit": "mm", "kind": "linear", "a": v3(L[0]), "b": v3(L[-1]), "off": [0, 70, 0], "input": "length_mm", "path": [v3(x) for x in np.vstack([L[:-1:4], L[-1:]])]})
     if verb == "vest":
         y, z = body.shoulder_ridge(m["shoulder"] / 20.0 - 2.5)
         dims.append({"id": "shoulder", "label": "Shoulders (body)", "value": m["shoulder"], "unit": "mm", "kind": "linear", "a": v3([-m["shoulder"] / 2, y * 10, z * 10]), "b": v3([m["shoulder"] / 2, y * 10, z * 10]), "off": [0, 0, 60], "input": "shoulder_mm"})
@@ -414,14 +381,14 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         res += [{"label": "Garment hip", "value": round(girth["hip"]), "unit": "mm"}, {"label": "Hem, all round", "value": round(facts["hem_girth"]), "unit": "mm"}]
     res += [{"label": "Hem height varies by", "value": round(float(np.ptp(hem[:, 2])), 1), "unit": "mm"}, {"label": f"{'Hide' if mat == 'leather' else 'Cloth'} in the pieces", "value": round(area, 3), "unit": "m²"}, {"label": "Weight", "value": round(area * M["density"], 2), "unit": "kg"},
             {"label": "Length of " + ("hide" if mat == "leather" else "cloth") + " in the layout", "value": round(used), "unit": "mm"}]
-    sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k != "profile"}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
-          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
-          "checks": checks, "dims": dims, "results": res, "parts": gl, "frames": w.frames, "frame_dt": w.every * D.DEFAULTS["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
-          "assumptions": [f"leather bending for {M['t_mm']} mm veg-tan cowhide is a derived band, middle value used (fabric_calib.cowhide_G_band); areal mass {M['density']} kg/m2 inside the sourced {COWHIDE_AREAL_MASS_BAND}", "seams bend like the sheet beside them, at rest flat"] if mat == "leather" else ["the cloth's bending is the engine's default, not a measured value"],
+    sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k not in ("profile", "ridge")}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
+          "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
+          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "frames": w.frames, "frame_dt": w.every * D.DEFAULTS["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
+          "assumptions": [*(["garment leather 0.8 mm thick, 0.53 kg/m2, bending as measured on 0.6 mm goat nappa (Phebe 2012, JALCA 107:78, Table I)"] if mat == "leather" else ["the cloth's bending (a bending length of 2.2 cm) is ours, not measured"]), "seams bend like the sheet beside them, at rest flat"],
           "limits": ["simulation only, nothing built", "the body is a tailor's form that matches the girths asked for, not a scan", "one layer of cloth: no lining, interfacing or facings"]}
     with open(os.path.join(out, f"{verb}.json"), "w") as fh:
         json.dump(sm, fh, indent=1, default=float)
-    return {"outputs": {"pattern_dxf": os.path.join(out, "pattern.dxf"), "pattern_svg": os.path.join(out, "pattern.svg"), "garment_glb": os.path.join(out, "garment.glb"), "summary": os.path.join(out, f"{verb}.json")}, "checks": checks,
+    return {"outputs": {"pattern_pdf": os.path.join(out, "pattern.pdf"), "pattern_dxf": os.path.join(out, "pattern.dxf"), "pattern_svg": os.path.join(out, "pattern.svg"), "garment_glb": os.path.join(out, "garment.glb"), "summary": os.path.join(out, f"{verb}.json")}, "checks": checks,
             "metrics": {**r["metrics"], "warm_start": bool(warm), "total_s": round(time.time() - t0, 2)}}
 
 
@@ -444,8 +411,9 @@ def _smallest(C, turn):
     return best
 
 
-def _draw(verb, out, skin, P, N, pieces, num, facts):
-    """the result as parts: each piece with its thickness, the stitching, the zip -> [{id, name, glb, kind}]"""
+def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
+    """the result as parts: each piece with its thickness and its turned edges, the stitching, the zip and its tapes -> [{id, name, glb, kind}]"""
+    from scipy.spatial import cKDTree
     d = os.path.join(out, "parts")
     os.makedirs(d, exist_ok=True)
     parts, allV, allF, allN, n = [], [], [], [], 0
@@ -456,26 +424,71 @@ def _draw(verb, out, skin, P, N, pieces, num, facts):
         parts.append({"id": pid, "name": name, "glb": f"parts/{pid}.glb", "kind": kind, "bbox": np.round([V.min(0) * 1000.0, V.max(0) * 1000.0], 2).tolist()})
         allV.append(V), allF.append(FF + n), allN.append(VN)
         n += len(V)
+
+    def zip_line(p):
+        """the part of a piece's edge that carries the zip, top first; metres"""
+        e = "front" if verb == "vest" else "back"
+        if p.name == "waistband" or e not in p.edges:
+            return None
+        L = draft.resample(p.line(e), 1.0) / 1000.0
+        L = L if L[0, 1] > L[-1, 1] else L[::-1]
+        return L if verb == "vest" else L[: int(facts["hip_drop"]) + 1]
+    # the picture folds the zip edges back to show the teeth; the surface that was simulated and measured is left alone
+    Pd, flat = P.copy(), np.zeros(len(P), bool)
     for p in pieces:
-        V, VN, FF, uv = skin.solid(P, N, num[p.name])
-        add(p.name.replace(" ", "_"), p.name[:1].upper() + p.name[1:], "cloth", V, VN, FF, uv * 1000.0)
+        i = num[p.name]
+        own = np.flatnonzero(skin.pid == i)
+        ends = [(p.line(e) / 1000.0, 0.0) for e in ("end_a", "end_b") if e in p.edges]
+        L = zip_line(p)
+        if L is not None:
+            k = np.flatnonzero(p.line("front" if verb == "vest" else "back")[:, 1] == p.line("front" if verb == "vest" else "back")[:, 1].max())[0]
+            ends.append((L if k == 0 else L[::-1], 0.0))
+        for E, _ in ends:
+            E = draft.resample(E, 0.001)
+            nn = Z.inward(E)
+            dist, near = cKDTree(E).query(skin.uv[own])
+            hit = dist < 0.0005
+            back = np.full(hit.sum(), Z.SETBACK)
+            if verb == "skirt" and not p.name == "waistband":  # the two edges run together again under the zip's end
+                back *= np.clip((skin.uv[own[hit], 1] - E[:, 1].min()) / 0.02, 0.0, 1.0)
+            w = skin.at(i, E[near[hit]] + nn[near[hit]] * back[:, None])
+            ok = w[0] >= 0
+            Pd[own[hit][ok]] = skin.put(P, (w[0][ok], w[1][ok]))
+            flat[own[hit][ok]] = True
+    lift = {"waistband": skin.t}  # the waistband lies over the skirt's top edge
+    for p in pieces:
+        i, up = num[p.name], lift.get(p.name, 0.0)
+        bits = [skin.solid(Pd, N, i, flat, up)]
+        for e, L in zip(p.edges, p.lines):
+            base = Z.SETBACK if e == "front" else 0.0
+            if sa > 3 and (e == "front" or e.startswith(("hem", "neck", "armhole"))):
+                b = Z.turned(skin, P, N, i, L / 1000.0, (sa - 1000.0 * skin.t) / 1000.0 - base * 0.3, base)
+                if b:
+                    bits.append(b)
+        if sa > 3 and verb == "skirt" and zip_line(p) is not None:
+            L = zip_line(p)
+            b = Z.turned(skin, P, N, i, L if p.line("back")[0, 1] > p.line("back")[-1, 1] else L[::-1], (sa - 1000.0 * skin.t) / 1000.0, Z.SETBACK)
+            bits += [b] if b else []
+        o = np.cumsum([0] + [len(b[0]) for b in bits])
+        add(p.name.replace(" ", "_"), p.name[:1].upper() + p.name[1:], "cloth", np.vstack([b[0] for b in bits]), np.vstack([b[1] for b in bits]), np.vstack([b[2] + k for b, k in zip(bits, o)]), np.vstack([b[3] for b in bits]) * 1000.0)
     rows = [(num[p.name], _inset(L, _row_offset(e))) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e)]
-    s = K.stitches(skin, P, N, rows)
+    on = P + N * np.array([lift.get(p.name, 0.0) for p in pieces])[skin.pid][:, None]
+    s = K.stitches(skin, on, N, rows)
     if s:
         add("stitching", "Stitching", "thread", *s)
-    who, edge = ("front right", "front") if verb == "vest" else ("back left", "back")
-    Q = draft.resample(pieces[num[who]].line(edge), 3.0) / 1000.0
-    if verb == "skirt":
-        Q = Q[: int(facts["hip_drop"] / 3.0)]
-    w = skin.at(num[who], Q)
+    who = "front right" if verb == "vest" else "back left"
+    L = zip_line(pieces[num[who]])[::3]
+    w = skin.at(num[who], L)
     ok = w[0] >= 0
     C, Mn = skin.put(P, (w[0][ok], w[1][ok])), skin.put(N, (w[0][ok], w[1][ok]))
     if verb == "skirt":
-        b = pieces[num["waistband"]].line("end_a")
-        w = skin.at(num["waistband"], draft.resample(b, 3.0)[:-1] / 1000.0)
+        b = draft.resample(pieces[num["waistband"]].line("end_a"), 3.0)[:-1] / 1000.0
+        w = skin.at(num["waistband"], b if b[0, 1] > b[-1, 1] else b[::-1])
         C, Mn = np.vstack([skin.put(P, w), C]), np.vstack([skin.put(N, w), Mn])
-    V, FF, VN = K.zipper(C + Mn * skin.t * 0.25 / 2, Mn)
-    add("zip", "Zip", "metal", V, VN, FF)
+    z = Z.zip_parts(C, Mn, skin.t, verb == "vest")
+    for pid, name, kind, k in (("zip_tape", "Zip tape", "tape", "tape"), ("zip", "Zip", "metal", "metal")):
+        V, FF, VN = z[k]
+        add(pid, name, kind, V, VN, FF)
     K.write_glb(os.path.join(out, "garment.glb"), np.vstack(allV) * 1000.0, np.vstack(allF), np.vstack(allN))
     return parts
 
