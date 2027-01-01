@@ -261,10 +261,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem(400, "send verb, key, text and, for a garment, unit: cm, in or mm")
                 return self._send(200, parse.value(verb, str(b["key"]), text[:200], b.get("unit") or None, b.get("input") if isinstance(b.get("input"), dict) else None))
             if b.get("reader") is True:          # asked for by the person, after the built-in reader gave up
-                if not reader.command():
+                if not reader.there():
                     raise Problem(400, "No language model is set up here.")
                 return self._send(200, reader.read(text))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": bool(reader.command())})
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
@@ -283,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
             if old:      # solved before with these numbers: that version is the answer
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
-            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
+            rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS + (f" {reader.UNTESTED}" if not reader.command() else "")} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
             self.server.pool.submit(rid)
             return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
         if p == "/api/preview":

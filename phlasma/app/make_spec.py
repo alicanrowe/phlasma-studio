@@ -665,6 +665,19 @@ def _unlike(spec, text):
     return None
 
 
+NEAR = [(r"hook|hang", ["A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws", "An L bracket in 6061 that holds 100 N at 40 mm from the wall, two M5 screws"]),
+        (r"\b[TZ][- ]?(?:shaped? )?(?:bracket|plate)|shel(?:f|ves)|bracket|brace|angle", ["An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts", "A steel T bracket that holds 200 N at 60 mm from the wall, two M6 screws"]),
+        (r"pipe|tube|rod|rail|pole|bar\b|cable|broom|handle", ["A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N", "A PLA holder for a 32 mm tube, two M4 screws"]),
+        (r"box|case|tray|enclosure|bin|drawer|planter|pot\b", ["A PLA box 100 by 60 by 40 mm with 2 mm walls"]),
+        (r"plate|strip|cover|lid|panel|sign|washer|strap", ["A steel plate 200 by 60 mm, 6 mm thick, with one M8 hole at each end", "A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart"]),
+        (r"motor|stepper|nema", ["A NEMA 17 motor mounting plate in aluminium, 5 mm thick"]), (r"spacer|standoff|bush|sleeve|ring|collar", ["An aluminium spacer 20 mm outside, 8 mm bore, 30 mm long"])]
+
+
+def near(text):
+    """up to three requests that do work and are close to this one, for the window to offer as links; [] when nothing is close"""
+    return list(dict.fromkeys(x for pat, xs in NEAR if re.search(pat, str(text or ""), re.I) for x in xs))[:3]
+
+
 def unread(r, text):
     """why a request can't be made as it is written: {"part": was the part itself understood, "say"}. The request module lists the words nothing took and the questions it has"""
     from .parse import _asked_for, _clean
