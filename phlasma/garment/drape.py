@@ -203,6 +203,27 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
     return np.array(out, int).reshape(-1, 2)
 
 
+def _in_poly(P, Q):
+    """Which points (n, 2) lie inside the closed polygon Q (m, 2): even-odd rule."""
+    a, b = Q, np.roll(Q, -1, 0)
+    up = (a[:, 1] > P[:, 1:2]) != (b[:, 1] > P[:, 1:2])
+    x = a[:, 0] + (P[:, 1:2] - a[:, 1]) * (b[:, 0] - a[:, 0]) / np.where(b[:, 1] == a[:, 1], 1.0, b[:, 1] - a[:, 1])
+    return (up & (P[:, :1] < x)).sum(1) % 2 == 1
+
+
+def faced(Gv, meshes, pid, uv):
+    """spec faced = {"G": N*m, "poly": [[x, y], ...] pattern mm}: a part of a piece that is two layers, such as a faced lapel cut in one with
+    its front, bends with its own flexural rigidity G (only with sim bend_G). Gv per vertex, changed in place."""
+    for i, M in enumerate(meshes):
+        fa = M["piece"].spec.get("faced")
+        if fa:
+            own = np.nonzero(pid == i)[0]
+            inside = _in_poly(uv[own] * 1000.0, np.asarray(fa["poly"], float))
+            if not inside.any():
+                raise ValueError(f"{M['name']}: the faced area holds no mesh point")
+            Gv[own[inside]] = float(fa["G"])
+
+
 def tie_pairs(G, ties, log=print):
     """job["point_ties"] = [{"a": piece name, "b": piece name, "pts": [[xa, ya, xb, yb], ...] in pattern mm}]: fastenings that are not
     edge seams (a closed zip, snaps). Each point pair is snapped to the nearest mesh vertex of its piece. (k, 2) vertex ids."""
@@ -482,6 +503,7 @@ def drape(job, out, log, **opts):
         if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
             lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
             Gv[lp] = float(o["bend_G_lapel"])
+        faced(Gv, G["meshes"], pid, uv)
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
