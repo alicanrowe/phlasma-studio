@@ -1078,6 +1078,7 @@ from .step_edit import step_edit as _step_edit  # noqa: E402
 VERBS = {
     "assembly_mates": assembly_mates,
     "build": build,
+    "build_ready": _lazy("build_ready", "build_ready", "can this assembly be built from these files: 21 rules from the part list (joints, bolt patterns, files, fasteners, retention, insertion, moves, BOM, overlaps, travel, lock play, lengths, named parts, drawing notes), PASS / FAIL with coordinates (phlasma.cad.build_ready)"),
     "buildable": buildable,
     "calibrate": calibrate,
     "cam": _cam,
