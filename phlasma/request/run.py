@@ -27,7 +27,7 @@ from ..core.jobs import BadJob
 LABEL = "simulation only, nothing built"
 # the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
 BUDGET = 54              # coarse judge calls over all topologies, screening included
-BUDGET_BASE, BUDGET_VAR = 12, 10   # a design with fewer than four free values gets this many calls, and this many more for each
+BUDGET_ONE = 22          # the same when every topology has one free value at most: bisection and a pattern search need no more
 SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its range, then at the high or the low fraction
 KEEP = 3                 # topologies that get search budget
 SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
@@ -602,8 +602,8 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
         tops.append(t)
     tops.sort(key=lambda t: (t.rank(t.best()), t.cand["id"]))
     most = max((len(t.vars) for t in tops), default=0)
-    if budget == BUDGET and most < 4:                             # one or two lengths to choose do not need the calls that five do
-        budget = BUDGET_BASE + BUDGET_VAR * most
+    if most < 2:
+        budget = min(budget, BUDGET_ONE)
     left = max(0, budget - sum(len(t.seen) for t in tops))
     share, beat = SHARE[:min(keep, len(tops))], math.inf
     for i, t in enumerate(tops):

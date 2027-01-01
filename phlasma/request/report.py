@@ -18,7 +18,7 @@ def _row(r):
     return f"| {_cell(r.get('name'))} | {_cell(a)} | {_cell(b)} | {'yes' if r['ok'] else '**NO**'} | {_cell(r.get('source') or '')} |"
 
 
-def report(doc):
+def report(doc, out="."):
     s, spec = doc["status"], doc.get("spec") or {}
     L = [f"# {spec.get('name') or doc.get('generator') or 'Request'}: {s}", "", f"{doc['label'][0].upper() + doc['label'][1:]}.", ""]
     if spec.get("text"):
@@ -27,8 +27,8 @@ def report(doc):
         if doc.get("generator"):
             L += [f"Made by the existing generator `{doc['generator']}`. Every requirement in its sealed record passes.", ""]
         else:
-            L += [f"The part meets every requirement checked: design `{doc['winner']}`, {_n(doc['mass_g'])} g of {spec.get('material')}. It is the lightest part this search found, which does not prove that no lighter one exists.", "",
-                  "Dimensions chosen by the search: " + (", ".join(f"{k} = {_n(v)}" for k, v in doc.get("params", {}).items()) or "none, all were given") + ".", ""]
+            L += [f"The part meets every requirement checked: design `{doc['winner']}`, {_n(doc['mass_g'])} g of {spec.get('material')}." + (" It is the lightest part this search found, which does not prove that no lighter one exists." if doc.get("params") else ""), "",
+                  "Dimensions chosen by the search: " + ", ".join(f"{k} = {_n(v)}" for k, v in doc["params"].items()) + "." if doc.get("params") else "Every dimension was given or assumed by the reading, so nothing was searched.", ""]
     elif s == "refused":
         L += [f"No part was made because the request was not accepted. {str(doc['reason'])[:1].upper() + str(doc['reason'])[1:]}.", ""]
     else:
@@ -55,7 +55,7 @@ def report(doc):
     if doc.get("candidates"):
         L += ["## Designs tried", ""] + [f"- {c['id']}: " + ("used" if c["won"] else c["why_lost"]) + (f" ({_n(c['best_mass_g'])} g)" if c.get("best_mass_g") else "") for c in doc["candidates"]] + [""]
     if any(v for v in doc["files"].values()):
-        L += ["## Files", ""] + [f"- {k}: `{os.path.basename(v)}`" for k, v in doc["files"].items() if isinstance(v, str)] + [""]
+        L += ["## Files", ""] + [f"- {k}: `{os.path.relpath(v, out)}`" for k, v in doc["files"].items() if isinstance(v, str)] + [""]
     L += ["## What this does not show", "", "- Nothing was built or tested. Strength and stiffness are linear elastic simulation with typical material values.",
           "- Fatigue, impact, corrosion, weld or print quality, and the screws themselves are checked only where a row above says so.", "- Tolerances on the drawing are defaults and need an engineer's review.", ""]
     return "\n".join(L)
@@ -63,5 +63,5 @@ def report(doc):
 
 def write_report(doc, path):
     with open(path, "w") as f:
-        f.write(report(doc))
+        f.write(report(doc, os.path.dirname(path) or "."))
     return path

@@ -148,9 +148,10 @@ def _notes(svg, dxf, cand, params, th):
     calls = [f"{t['count']}x {t['thread']} THREAD" + (f", DRILL DIA {t['d']:.4g}" if t["d"] else "") + (f", {t['depth']:.4g} DEEP" if t["depth"] else " THROUGH" if t["d"] else "") for t in th]
     L += [f'<text class="w" x="290" y="{194 + 4 * i}">{html.escape(c)}</text>' for i, c in enumerate(["THREADS (modelled as plain holes at drill size):"] + calls)] if calls else []
     s = open(svg).read()
-    for t in th:                                                  # the same words on the hole's own row of the hole table
-        if t["d"]:
-            s = re.sub(rf'(>\d+  hole dia {t["d"]:.2f}[^<]*)(</text>)', lambda m: m[1] + f"  {html.escape(t['thread'])}" + m[2], s)
+    for d in {round(t["d"], 2) for t in th if t["d"]}:            # the thread on its holes' own rows of the hole table, unless a plain hole of the same size makes that unsure
+        mine, rows = [t for t in th if t["d"] and round(t["d"], 2) == d], rf"(>\d+  hole dia {d:.2f}[^<]*)(</text>)"
+        if len({t["thread"] for t in mine}) == 1 and len(re.findall(rows, s)) == sum(t["count"] for t in mine):
+            s = re.sub(rows, lambda m: f"{m[1]}  {html.escape(mine[0]['thread'])}{m[2]}", s)
     open(svg, "w").write(s.replace("</svg>", "\n".join(L) + "\n</svg>"))
     if calls and dxf:
         import ezdxf

@@ -320,3 +320,27 @@ def test_runner_reads_answers_and_writes_the_retry(tmp_path):
     (reads / "a1" / "spec.2.json").write_text('{"name": "q"}')
     call("--reads", str(reads), "--out", str(out))
     assert json.loads((out / "a1" / "job.json").read_text())["try"] == 2 and (out / "a1.try1" / "make.json").exists()
+
+
+def boxed(t_free, hole_to_edge=10.0):
+    return {"id": "described", "family": "described", "why": "", "process": None, "flat": False, "walls": [], "interfaces": {}, "free": {"t": t_free}, "assumed": [], "design": {"params": {"t": t_free[0]}, "features": []}}
+
+
+def test_a_row_no_free_value_moves_ends_the_search_early():
+    calls = []
+
+    def judge(spec, cand, params, level="coarse"):
+        calls.append(params["t"])
+        rows = [{"name": "edge distance", "value": 1.11, "limit": 1.2, "op": ">=", "unit": "x d", "ok": False, "margin": 0.925, "source": "rule"},
+                {"name": "strength", "value": params["t"], "limit": 2.0, "op": ">=", "unit": "x", "ok": True, "margin": params["t"] / 2, "source": "assumed"}]
+        return {"rows": rows, "mass_g": params["t"]}
+    t = R.Topology(boxed([4, 24]), {"material": "6061_T6", "solid": [1]}, R.Judge(judge, lambda *a, **k: None, isolate=False), None)
+    t.screen()
+    t.search(40, 0)
+    assert t.fast == ["edge distance"] and len(calls) <= 5 and "whatever the free dimensions" in t.why
+
+
+def test_positions_given_as_expressions_reach_the_judge_as_numbers():
+    spec = {"dims": {"t": {"free": [4, 20], "why": "x"}, "p": {"value": 30, "why": "x"}}, "interfaces": [{"id": "a", "kind": "pad", "normal": "+z", "at": ["p/2", 0, "t"], "w_mm": "p", "quote": "p"}]}
+    got = R.in_numbers(spec, {"t": 7})["interfaces"][0]
+    assert got["at"] == [15, 0, 7] and got["w_mm"] == 30 and got["quote"] == "p"
