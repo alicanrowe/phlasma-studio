@@ -1,0 +1,75 @@
+# solid_buckling accuracy report (simulation only, nothing built)
+
+`phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
+stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 35 tests, 44 s). All sources read 1 Jan 2027.
+
+## Results
+
+| case | reference | ours coarse | error | ours fine | error |
+|---|---|---|---|---|---|
+| 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.62 (4 903) | +0.10 % |
+| 2 stepped rod, tension + compression | 22.50 published | 22.67 (899) | +0.74 % | 22.53 (3 176) | +0.12 % |
+| 3 square plate, mode 1 (N/mm) | 379.6 published | 391.3 (384) | +3.07 % | 380.2 (1 944) | +0.15 % |
+| 3 square plate, 2nd symmetric mode | 1054.44 published | 1124.8 | +6.68 % | 1058.2 | +0.36 % |
+| 4 ring, external pressure (psi) | 7.5 published | 7.549 (72) | +0.65 % | 7.502 (288) | +0.02 % |
+| 5 lateral buckling of a narrow cantilever | 0.018924 published (implied) | 0.01936 (1 008) | +2.28 % | 0.01912 (4 920) | +1.03 % |
+| 6 fixed-pinned column, mode 1 (N) | 165 909 closed form (Engesser) | 170 361 (120) | +2.68 % | 166 371 (1 920) | +0.28 % |
+| 6 fixed-pinned column, mode 2 (N) | 478 514 closed form (Engesser) | 500 577 | +4.61 % | 477 381 | -0.24 % |
+
+## Cases and sources
+
+1. **Fixed-free rod**, D 100, L 2000 mm, E 200 GPa, nu 0.3, 10 kN. Target 60.56; LS-DYNA's own solids give 60.39.
+   Ansys LS-DYNA Verification Manual 2026 R1, VM-LSDYNA-SOLVE-039, "Results Comparison" table:
+   https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/lsdyna_vm/vm-lsdyna-solve-039.html
+   The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). The coarse mesh is low, not high: about six curved
+   elements around give a section 0.5 % small, so convergence is not always from above on round parts.
+2. **Stepped rod**, D 11.982 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
+   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`). Reversed load: factor -9.60, no reference found.
+3. **Simply supported square plate**, 500 x 500 x 5 mm, E 210 GPa, nu 0.3, edge load. Code_Aster V3.03.110 SSLS110, section 3.3, p. 5: 379.600
+   and 1054.44 N/mm (thin-plate theory, k = 4.00 and 11.11; mode 2 of the quarter model is mode 3 of the plate):
+   https://ericca.uqtr.ca/fr13.6/man_v/v3/v3.03.110.pdf
+   How the support is modelled matters in 3D. Mid-plane line held: this table, with the edge tangent also held in the buckling step ("hard"
+   support, what plate theory means). Mid-plane line only ("soft"): 377.9, -0.45 % (17 866 dofs). Whole edge face held in z: 376.1, -0.9 %,
+   because it blocks Poisson thickening and prestresses the edge.
+4. **Thin ring**, mean radius 100 in, 1 x 1 in section, E 30e6 psi, nu 0. Abaqus Benchmarks Guide 1.2.2: exact 7.5 lb/in2 (0.05171 MPa):
+   https://ceae-server.colorado.edu/v2016/books/bmk/ch01s02ach15.html
+   Second mode / first mode = 5.00 (closed form: (n^2 - 1) = 15 / 3). With `"follower": false` the answer is 9.92, 32 % too high: the same
+   page warns that ignoring the follower effect overstates the load.
+5. **Cantilever** 100 x 5 x 0.2, E 1e4, nu 0, tip load (NAFEMS 3DNLG-4). Ansys VMR029-T4 lists results and ratios, not the target itself:
+   BEAM189 0.01893 at ratio 1.0003 implies 0.018924; its SOLID185 gives 0.02002 (+5.8 %), SOLSH190 0.01950 (+3.1 %):
+   https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/ans_vm/vmr029t4.html . The NAFEMS report itself was not read.
+   Against the closed form 4.013 sqrt(E Iy G J) / L^2 (eq. (1) in https://par.nsf.gov/servlets/purl/10410704) with the exact-section J we are
+   2.3 % high; finer meshes stay at 0.01910-0.01911. At twice the length the gap halves (1.3 %), which fits the clamped root stopping
+   warping, an effect the formula leaves out.
+6. **Fixed-pinned column** 200 x 20 x 10 mm, E 200 GPa, nu 0.3. CLOSED FORM, derived here from the column equation, not a published number:
+   Euler tan(kL) = kL (168 256 and 497 329 N); with Engesser shear, k^2 = P / (EI (1 - P/S)), tan(kL) = (1 - P/S) kL, S = Cowper k G A.
+   Against plain Euler the fine mesh is -1.1 % and -4.0 %, i.e. shear. Haringx was not evaluated.
+
+## What the check judges
+
+- **Elastic row**: lowest positive factor x `knockdown` >= `min_load_factor` (default 3, MY CHOICE, labelled as a default in the row).
+- **Yield row**: the AISC 360 E3 column curve in load factors (0.658^(Fy/Fe) Fy, or 0.877 Fe when Fy/Fe > 2.25), read in Purdue CE 470 notes ch. 4,
+  eqs. (4.3)-(4.4): https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf .
+  Always at or below the elastic row. A column rule used for every shape: conservative for flat plates, NOT enough for curved shells.
+- **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %.
+- **Solver row**: bound on the relative eigenvalue error <= 1e-4.
+- Pure tension gives "no elastic buckling" (value null) and is then judged on yield. Solver failure, NaN or unsettled mesh = fail.
+
+**Knock-down.** Linear buckling assumes a perfect part. NASA/SP-8007-2019 (REV), p. 16 eqs. (9)-(10), gives for axially compressed isotropic
+cylinders gamma = 1 - 0.901 (1 - exp(-sqrt(R/t)/16)), R/t < 1500: 0.58 at R/t 100, 0.45 at 200, 0.18 near 1500. Read in the preliminary copy at
+https://shellbuckling.com/papers/prelimNASA_SP-8007-2018-mwh-2019.07.24.pdf (the NTRS copy of Rev 2 would not download). The tool cannot tell
+whether a thin wall is curved: it warns when size / mean thickness > 40 and no `knockdown` is given, but it does not fail the part for that.
+
+## Solvers
+
+SuperLU with geometric nested dissection (26 580-dof cube: 5 s against 25 s with MMD ordering). Above 3 500 dofs in the largest separator:
+LOBPCG with a pyamg cycle as preconditioner. Same factor as the direct route (test: 1e-6; 551.34 both on a 39 690-dof block); a 183 750-dof
+block took 187 s. Slender parts stay on the direct route (91 476-dof cantilever: 26 s). If neither works: BucklingError, and the check fails.
+
+## Known limits
+
+Linear: no imperfections, plasticity, contact or shape change before buckling. Symmetric models find symmetric modes only (use `buckling_fixes` for
+the others). Pressure on a face with a free rim: only the symmetric part of its follower stiffness is used, with a warning. "Buckling stress" is the von
+Mises level exceeded in 1 % of the volume (MY CHOICE), so a tiny neck can hide from the yield row: the peak is reported as a warning, check it with
+solid_fea. Forces keep their direction. STL parts are faceted. No thin-shell benchmark was run.
