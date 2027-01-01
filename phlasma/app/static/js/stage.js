@@ -201,7 +201,7 @@ export class Stage {
     const peak = this.labels.find((l) => l.load.kind === 'peak'); this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
 
     const Y = sim.yield_mpa, c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = this.v.clipped || sim.peak_mpa > sim.max_mpa * 1.02, cases = sim.cases?.length > 1 ? sim.cases : null;
-    const bar = h('div', { class: 'ramp' }), key = h('div', { class: 'ramp-key' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => scale(this.v.scale === 'part' ? 'yield' : 'part') });
+    const bar = h('div', { class: 'ramp' }), key = h('div', { class: 'ramp-key' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => { this.pause(); scale(this.v.scale === 'part' ? 'yield' : 'part'); set(1); } });
     let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'yield'; // the load on show: every number is a straight multiple of the one that was solved
     const pct0 = Y ? (100 * sim.max_mpa) / Y : 100, little = pct0 * Math.max(1, ...(cases || []).map((q) => q.scale || 1)) < 100 && pct0 < 50;
     const words = () => { // one highest figure, the one in the picture. What the check's own formula gives is in the fold

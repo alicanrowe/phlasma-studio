@@ -291,6 +291,15 @@ def motor(frame, body, bore):
     flange, kb = (5.0, 0.30 * frame) if big else (0.0, k)          # a 23 has through holes in a flange, its corners cut back behind them to leave room for the nuts (StepperOnline drawing A1214)
     ob = [(-f + kb, -f), (f - kb, -f), (f, -f + kb), (f, f - kb), (f - kb, f), (-f + kb, f), (-f, f - kb), (-f, -f + kb)]
     core = [(x * 0.985, y * 0.985) for x, y in ob]
+    if big:                                                         # a square body with small chamfers; only behind the flange is each corner scooped out round its screw, to leave room for the nut
+        kb = 0.10 * frame
+        ob = [(-f + kb, -f), (f - kb, -f), (f, -f + kb), (f, f - kb), (f - kb, f), (-f + kb, f), (-f, f - kb), (-f, -f + kb)]
+        core = [(x * 0.985, y * 0.985) for x, y in ob]
+        q, far = 5.6, f - 23.57                                     # radius of the scoop, and how far its middle is from the two sides
+        t0 = math.asin(far / q)                                     # where it leaves the first side
+        arc = np.linspace(-math.pi / 2 + (math.pi / 2 - t0), -math.pi - (math.pi / 2 - t0), 13)
+        one = [(23.57 + q * math.cos(a), 23.57 + q * math.sin(a)) for a in arc]
+        scoop = [p for k_ in range(4) for p in [((x, y), (-y, x), (-x, -y), (y, -x))[k_] for x, y in one]]
     pilot, tall = (19.05, 1.6) if big else (11.0, 2.0)
     hole, pcd = (2.6, 23.57) if big else (1.5, 15.5)
     dot = [move(lathe([(hole, 0), (hole, -5)] if big else [(hole, 0), (hole, -3), (0, -3)], 16, 0.1, 0.1 + 2 * math.pi), x * pcd, y * pcd) for x in (-1, 1) for y in (-1, 1)]
@@ -303,7 +312,7 @@ def motor(frame, body, bore):
     if big:                                                         # the flange's back has the holes too
         nw = nv - len(o)
         front = front[0][:nw], front[1][(front[1] < nw).all(1)], front[2][:nw]
-        front = join(front, flat([polygon_inset(o, 0.6), *ring], (0, 0, -1), lambda p: np.c_[p, np.full(len(p), -flange)]), polygon(ob, bell - flange - 0.01, c=0.6, z=-bell))
+        front = join(front, flat([polygon_inset(o, 0.6), *ring], (0, 0, -1), lambda p: np.c_[p, np.full(len(p), -flange)]), move(sheet(scoop, [], bell - flange - 0.01), 0, 0, -bell))
     plug = box(-8, 8, -f - 5, -f, -body + 1.5, -body + 8, 0.5)
     return (join(polygon(core, body - 2 * bell - 2 * gap, z=-body + bell + gap), plug),
             join(front, face, *dot, polygon(ob, bell, c=0.6, z=-body), pipe(bore + 0.3, pilot, 0, tall, 0.3, 48)))
@@ -423,6 +432,24 @@ def bearing(d, D, B):
     n = max(6, round(0.6 * math.pi * 2 * mid / (2 * b)))
     a = np.arange(n) * 2 * math.pi / n
     return join(lathe(inner, 72, closed=True, crease=0.5), lathe(outer, 72, closed=True, crease=0.5), *[ball(b, mid * math.cos(x), mid * math.sin(x)) for x in a])
+
+
+@functools.lru_cache(maxsize=8)
+def thrust_bearing(d, high):
+    """a thrust ball bearing standing on z = 0 round a screw of this size: two washers and the balls between them. No check sizes it: drawn in the usual proportions"""
+    ro, b, w = 1.22 * d, 0.42 * high, 0.34 * high
+    ri, mid = d / 2 + 0.25, (d / 2 + 0.25 + ro) / 2
+    n = max(8, int(math.pi * mid / b / 0.62))
+    return join(pipe(ri, ro, 0, w, 0.06 * high, 64), pipe(ri, ro, high - w, high, 0.06 * high, 64), *[ball(0.999 * (high - 2 * w) / 2, mid * math.cos(a), mid * math.sin(a), high / 2, 14) for a in np.arange(n) * 2 * math.pi / n])
+
+
+def end_plate(d, D, high):
+    """a square plate with a bearing's seat and four screw holes: what holds the far end of a screw. Drawn in proportion to it"""
+    h, c, r = 0.78 * D, 0.16 * D, 0.09 * D
+    p = h - 1.9 * r
+    corner = [(h - c + c * math.cos(a), h - c + c * math.sin(a)) for a in np.linspace(0, math.pi / 2, 9)]
+    out = [q for k in range(4) for q in [((x, y), (-y, x), (-x, -y), (y, -x))[k] for x, y in corner]]
+    return sheet(out, [slot(0, 0, D / 2 + 0.02, n=32), *[slot(i * p, j * p, r) for i in (-1, 1) for j in (-1, 1)]], high)
 
 
 @functools.lru_cache(maxsize=8)

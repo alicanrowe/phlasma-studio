@@ -87,7 +87,7 @@ def notes(verb, job, s):
         solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
         return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a bore would leave too little metal. The shafts are sized for twist only.")
     return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. The flange check is a simple one; how the flange bends the thin wall isn't checked.",
-            "screw_jack": "The screw's file is a plain rod; the thread is drawn to its real size. The nut's file is bored for tapping. Wear of the nut isn't checked.",
+            "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The thrust bearing and the support at the top are drawn in proportion: pick them for the load. Wear of the nut isn't checked.",
             "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
@@ -122,7 +122,7 @@ def _by(items):
     return {x["id"]: x for x in items}
 
 
-START = 0.35          # the clamp is shown with its screw this far down the opening: it reads as a clamp, and fills less of the window than one wound right out
+START = 0.0           # the clamp is shown wound right out, so the opening is measured between two things that are there: the lower jaw and the pad
 
 
 def _dress_clamp(parts, joints, n, s, get):
@@ -144,7 +144,7 @@ def _dress_clamp(parts, joints, n, s, get):
     screw = P["screw"]
     low = k["lip"] + k["neck"]
     mesh = H.join(H.thread(d, pitch, k["lip"]), H.rod(k["neck_d"] / 2, k["lip"], low), H.move(H.thread(d, pitch, L - low), 0, 0, low))
-    n["start"] = slide["value"] = -round(START * O)
+    n["start"] = slide["value"] = -float(round(START * O)) + 0.0
     for q in parts:
         if q["id"] == "screw":
             q["pose"] = at_pose(q["pose"], z=slide["value"])
@@ -261,6 +261,11 @@ def screw_jack(job, s, man, get):
     if m:
         black, bells = H.motor(m["frame_mm"], m["body_mm"], d / 2)
         parts += [part("motor", f"Motor {s['motor']}", black, "motor", finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), hardware("motor_ends", "Motor end bells", bells, "cast_aluminium", finish="cast")]
+    room, D = SJ.END - 2.4, 2.5 * d                                                       # what fits between the motor, or the top end, and the nut at the end of its travel
+    parts.append(hardware("thrust_bearing", "Thrust bearing under the screw", H.thrust_bearing(d, room), "bearing_steel", at(z=1.9), finish="polished", grain=[0, 0, 1]))
+    if job.get("end_condition", "pinned") != "fixed_free":
+        top = long - SJ.END + 1.2
+        parts += [hardware("top_support", "Support at the top", H.end_plate(d, D, room), "6061_T6", at(z=top), finish="plate", grain=[1, 0, 0]), hardware("top_bearing", "Bearing in the top support", H.bearing(d, D, room - 0.6), "bearing_steel", at(z=top + room / 2), finish="polished")]
     return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, low), (0, 0, 1), 0, L), joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})]
 
 
@@ -296,6 +301,9 @@ def prism(outline, height, crease=0.5):
     return (np.concatenate(V), np.concatenate(F), np.concatenate(N).astype(float)), area * height
 
 
+PROUD = 1.3           # how far a gear's shaft is drawn past its face, in shaft radii
+
+
 def spur_gear(job, s, man, get):
     from ..cad.gear_profile import tooth_outline
     from ..cad.spur_gear import wheels
@@ -316,13 +324,13 @@ def spur_gear(job, s, man, get):
         w = W[name]
         if w["kind"] != "bore":
             continue
-        # the shaft's end stands just past the gear, its key seat open at that end and the key level with the gear's face: the keyway, the key and the seat are all in sight
+        # the shaft stands proud of the gear, its key seat open at that end and the key level with the gear's face: the keyway, the key and the seat are all in sight
         r, k, over = w["shaft_mm"] / 2, w["key"], 1.2 * w["shaft_mm"]
         up = F + w["hub_l"]
         lo = up - k["L"]
-        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + 0.15 * r, over + lo - 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + PROUD * r, over + lo - 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="polished", grain=[0, 0, 1]))
         y = r + k["t2"] - 0.1 - k["h"]                                                            # the key stands 0.1 mm clear of the top of its seat
-        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="zinc", grain=[0, 0, 1]))
+        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="blackoxide", grain=[0, 0, 1]))
         turn += [rides(f"{name}_{q}_turn", f"{name}_{q}", turn[p]) for q in ("shaft", "key")]
     return parts, turn
 
@@ -439,19 +447,20 @@ def shaft_key(job, s, man, get):
     seat = Pos(0, 0, d / 2)                                    # half the key in the shaft and half in the hub, as the crushing check takes it
     shaft = Cylinder(d / 2, stub).rotate(Axis.Y, 90) - seat * Box(L, b, h)
     ring = (Cylinder(ro, hub) - Cylinder(d / 2, hub + 2)).rotate(Axis.Y, 90) - seat * Box(hub + 2, b, h)
-    parts = [part("key", "Key", key, job.get("key_material", "1018_cold_drawn"), at(z=d / 2), f, finish="ground", grain=[1, 0, 0]), hardware("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0]),
+    parts = [part("key", "Key", key, job.get("key_material", "1018_cold_drawn"), at(z=d / 2), f, finish="ground", grain=[1, 0, 0]), hardware("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), finish="polished", grain=[1, 0, 0]),
              hardware("hub", "Hub, outside size not set", ring, job.get("hub_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0], cut=lambda: behind(ring))]
     return parts, []
 
 
-def coil(d, D, Na, L, turns=48, around=20):
-    """(vertices, faces, normals) of a closed and ground coil: one dead turn at the wire's own pitch at each end, the active turns between, the ends cut flat at 0 and L"""
+def coil(d, D, Na, L, turns=60, around=28):
+    """(vertices, faces, normals) of a closed and ground coil: one dead turn at the wire's own pitch at each end, the active turns between, the ends ground flat at 0 and L.
+    Where the grinding takes part of the wire away, its round side stops exactly at the flat, which is a face of its own: round stays round and flat stays flat."""
     import numpy as np
     n = int(round((Na + 2) * turns))
     u = np.linspace(0, Na + 2, n + 1)
     rise = (L - 2 * d) / Na
     z = np.where(u < 1, d * u, np.where(u > Na + 1, L - d * (Na + 2 - u), d + rise * (u - 1)))
-    a = 2 * np.pi * u
+    a, r = 2 * np.pi * u, d / 2
     slope = np.gradient(z, a)
     c = np.c_[D / 2 * np.cos(a), D / 2 * np.sin(a), z]
     out = np.c_[np.cos(a), np.sin(a), 0 * a]
@@ -459,25 +468,45 @@ def coil(d, D, Na, L, turns=48, around=20):
     tan /= np.linalg.norm(tan, axis=1)[:, None]
     up = np.cross(out, tan)
     up *= np.sign(up[:, 2:3])
-    w = np.linspace(0, 2 * np.pi, around, endpoint=False)
-    N = out[:, None] * np.cos(w)[None, :, None] + up[:, None] * np.sin(w)[None, :, None]
-    V = c[:, None] + d / 2 * N
-    low, high = V[..., 2] < 0, V[..., 2] > L
-    V[..., 2] = np.clip(V[..., 2], 0, L)
-    N[low], N[high] = (0, 0, -1), (0, 0, 1)
-    i, k = np.meshgrid(np.arange(n), np.arange(around), indexing="ij")
-    p, q = i * around + k, i * around + (k + 1) % around
-    F = np.concatenate([np.stack([p, p + around, q], -1).reshape(-1, 3), np.stack([q, p + around, q + around], -1).reshape(-1, 3)])
-    V, N = V.reshape(-1, 3), N.reshape(-1, 3)
-    ends = []
-    for ring, flip in ((0, False), (n, True)):                 # the cut faces at the two wire ends
-        r = ring * around + np.arange(1, around - 1)
-        t = np.c_[np.full(around - 2, ring * around), r, r + 1]
-        ends.append(t[:, ::-1] if flip else t)
-    F = np.concatenate([F, *ends])
-    tri = V[F]
-    if np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() < 0:
-        F = F[:, ::-1]
+    # how much of the circle is left: down to the angle where it meets the grinding plane, below (ends at w0) or above (ends at w1)
+    lift = r * up[:, 2]
+    w0 = -np.pi / 2 + np.pi * np.clip((u - 1) / Na, 0, 1)            # the grid's seam runs from the underside at the bottom to the top side at the top, where the flats open it
+    w1 = w0 + 2 * np.pi
+    low, high = z < lift, L - z < lift
+    w0[low] = np.arcsin(np.clip(-z[low] / lift[low], -1, 1))
+    w1[low] = np.pi - w0[low]
+    e = np.arcsin(np.clip((L - z[high]) / lift[high], -1, 1))
+    w0[high], w1[high] = np.pi - e, 2 * np.pi + e
+    w = w0[:, None] + (w1 - w0)[:, None] * np.linspace(0, 1, around + 1)[None]
+    N = out[:, None] * np.cos(w)[..., None] + up[:, None] * np.sin(w)[..., None]
+    V = c[:, None] + r * N
+    V[~(low | high), -1] = V[~(low | high), 0]
+    grid = lambda m, k: np.concatenate([np.c_[p, p + m, p + 1] for p in [(np.arange(k)[:, None] * m + np.arange(m - 1)[None]).ravel()]] + [np.c_[p + 1, p + m, p + m + 1] for p in [(np.arange(k)[:, None] * m + np.arange(m - 1)[None]).ravel()]])
+    vs, fs, ns, at_ = [V.reshape(-1, 3)], [grid(around + 1, n)], [N.reshape(-1, 3)], (n + 1) * (around + 1)
+
+    def face(v, f, nn):
+        nonlocal at_
+        g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        back = np.einsum("ij,j->i", g, nn) < 0
+        f = f.copy()
+        f[back] = f[back][:, ::-1]
+        vs.append(v)
+        fs.append(f + at_)
+        ns.append(np.tile(np.asarray(nn, float), (len(v), 1)))
+        at_ += len(v)
+    for cut, nn in ((low, (0, 0, -1.0)), (high, (0, 0, 1.0))):      # the ground flats, as far as they run and out to a point
+        k = np.flatnonzero(cut)
+        k = np.append(k, k[-1] + 1) if nn[2] < 0 else np.append(k[0] - 1, k)
+        v = np.stack([V[k, 0], V[k, -1]], 1).reshape(-1, 3)
+        face(v, grid(2, len(k) - 1), nn)
+    for i, s in ((0, -1.0), (n, 1.0)):                              # the two cut ends of the wire
+        m = around + 1
+        face(V[i].copy(), np.c_[np.zeros(m - 2, int), np.arange(1, m - 1), np.arange(2, m)], s * tan[i])
+    V, F, N = np.concatenate(vs), np.concatenate(fs), np.concatenate(ns)
+    k = len(fs[0])
+    g = np.cross(V[F[:k, 1]] - V[F[:k, 0]], V[F[:k, 2]] - V[F[:k, 0]])
+    back = np.einsum("ij,ij->i", g, N[F[:k]].sum(1)) < 0
+    F[:k][back] = F[:k][back][:, ::-1]
     return V, F, N
 
 

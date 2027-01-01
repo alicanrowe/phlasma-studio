@@ -240,7 +240,7 @@ def _spur_gear_places(job, s, n, P):
         r, turn = w["shaft_mm"] / 2, 0.0 if k == "pinion" else math.pi - math.pi / int(s["gear_teeth"])
         return _p(f"{k}_key" if out else f"{k}_shaft", c - out * r * math.sin(turn), out * r * math.cos(turn), F + w["hub_l"] + past * r)
     return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
-            **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.15)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
+            **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.9)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
             "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
 
 
