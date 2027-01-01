@@ -3,7 +3,7 @@
 `phlasma.cad.solid_contact`: each body its own Netgen mesh of 10-node tetrahedra, joined by segment-to-segment mortar contact with a
 continuous piecewise-linear pressure on the slave face, solved by a primal-dual active set. No penalty stiffness. Small displacement,
 small sliding, frictionless or Coulomb. Numbers come from `tests/test_solid_contact.py` unless marked (not in the test); 1 Jan 2027,
-Python 3.13; the whole test file (41 tests) took 58 s on a 4-core machine shared with other jobs (load 3-4).
+Python 3.13; the whole test file (41 tests) took 57 s on a 4-core machine shared with other jobs (load 3-4).
 
 ## Summary
 
@@ -178,15 +178,66 @@ the test, except the first):
 
 | part | elements (mm) | judged factor / asked | mesh change of the peaks | verdict |
 |---|---|---|---|---|
-| pad on a jaw, 10 MPa | 6 / 8 | 11.6 / 2 | 15 % | pass |
-| block on a block | 5 / 8 | 14.1 / 1.5 | 11 % | pass |
-| lug on a 10 mm pin, 1 kN | 3.5 / 2.1 | 5.0 / 1.5 | 19 % | pass |
-| same lug | 5 / 3 | 3.5 / 1.5 | 60 % | fail: 8 nodes in contact, peak unsettled |
+| pad on a jaw, 10 MPa | 6 / 8 | 7.9 / 2 | 15 % | pass |
+| block on a block | 5 / 8 | 10.7 / 1.5 | 11 % | pass |
+| lug on a 10 mm pin, 1 kN | 3.5 / 2.1 | 4.2 / 1.5 | 20 %, then settled | pass, after two extra meshes |
+| same lug | 5 / 3 | 3.5 / 1.5 before the error band | 60 % | fail: 8 nodes in contact, peak unsettled |
 
 **Thin web away from the contact.** A 0.4 mm web between two r 9.6 holes carries 167 MPa nominal. Straight-sided tets reported 100 MPa. With curved meshes
 and a second mesh that follows the strain energy, 18 settings (nine element sizes from 20 to 2 mm, `refine_factor` 1.5 and 2, mesh limit loosened to 30 %) all
-reject it at a yield of 130 MPa. The judged stress was 140-338 MPa. At 3 mm both meshes gave 140 where the finest gives 157, so a peak that looks settled can still be
-about 11 % low: do not run a part at a factor near 1.
+reject it at a yield of 130 MPa.
+
+## Known error of the peaks (not in the test, except where said)
+
+Peaks were computed at default settings from several starting sizes on parts with a known answer. "Raw" is the finer of the two meshes, "judged" is that value raised by
+the change between the meshes, which is what the check used before. Negative = too low = unsafe. All errors here are mesh error against the answer named.
+
+| von Mises peak | true (MPa) | starting sizes (mm) | raw error | judged error |
+|---|---|---|---|---|
+| thin web | 162.5, finest meshes (161.4-163.3) | 20, 10, 6, 5, 4, 3.5, 3, 2.5, 2 | -1, -5, -10, -22, -15, -16, -13, -12, -8 % | 0, 0, -3, -6, -7, +163, +3, +2, +7 % |
+| same web, as the STEP file of the review | 162.5 | 3 | -14 % | **-13.9 %**: both meshes say 140, change 0 % |
+| bar 20 wide, hole d 8 | 107.75, finest | 12, 8, 6, 5, 4, 3, 2 | 0, -1, -5, -6, -8, -4, -4 % | +9, +6, +3, -3, -6, +2, -3 % |
+| bar 40 wide, hole d 6 | 91.0, finest | 15, 10, 8, 6, 5, 4, 3 | -3, -1, -5, -6, -5, -1, -4 % | +4, +5, -2, -1, -4, +7, +6 % |
+| stepped bar 30 / 20, fillet r 2.5 | 84.5, finest | 12, 8, 6, 5, 4, 3, 2 | -2, -2, -8, -4, -3, -5, -7 % | +9, +9, -3, +4, +11, 0, -3 % |
+| shrink-fit hub | 175.0, Lame | 6, 5, 4, 3, 2 | +2, 0, 0, 0, 0 % | +4, +1, +2, +1, 0 % |
+| ball on block, below the surface | 1406.9, Hertz | 0.5 a to 0.2 a (six) | +11 to 0 % | +13 to +1 % |
+| NAFEMS punch, edge of the contact, CAD wedge | 510, finest (489-538) | 12, 10, 8, 6, 5, 4 | -39 to **-75 %** | -28 to **-73.5 %** |
+
+| contact pressure peak | true (MPa) | raw error | judged error |
+|---|---|---|---|
+| shrink fit | 75, Lame | +1 to +25 % | +1 to +39 % |
+| ball on block | 2269, Hertz | 0 to +30 % | +1 to +45 % |
+| roller on block | 3585, Hertz | +1 to +4 % | +1 to +10 % |
+| punch, at the edge | 925, finest (873-981) | -41 % at 3 mm, -44 % at 2 mm | -41 %, **-42.6 %** |
+
+Reference differences, kept apart from the mesh error:
+
+- Hole d 8: the handbook gives Kt 2.233 [8], 111.6 MPa. The finest mesh gives a largest principal stress of 110.5 (-1 %) and a von Mises of 107.75, which is lower because
+  the bar is thick enough to hold some stress across it. Hole d 6: 92.0 by the handbook against 91.0.
+- Fillet: Kt 2.076 [9], 83.0 MPa, against 84.5 from the finest mesh (+2 %).
+- Punch, stress on the axis (the published number): our meshes agree within 3 % from 3 mm down. The 7 % to the published value is the reference mesh, see section 3.
+
+**What the check does with it.** Every peak is raised by a band before it meets its limit. A spec can raise a band (`stress_error_band`, `pressure_error_band`), never lower it.
+
+| peak | two meshes | after a mesh that is finer at the peaks |
+|---|---|---|
+| von Mises | x 1.20 (worst found 1.16) | x 1.05 (worst found 1.01) |
+| von Mises at the edge of a contact the mesh does not resolve | x 4 (worst found 3.8) | x 2.5 (worst found 2.3) |
+| pressure | x 1.05 (never found low) | same |
+| pressure at the edge of a contact the mesh does not resolve | x 2 (worst found 1.74) | same |
+
+"Does not resolve": within three elements of a loaded point, a single element shows over 10 % more stress than the averaged peak; or the pressure beside the peak node
+is on average under 45 % of the peak. The punch is the only part with a finite edge peak I measured, so the two edge bands rest on one case. They were set from these parts
+and are not a proof for others.
+
+If only a band or an unsettled peak stands in the way, up to two more meshes are made with three times smaller elements at the peaks alone. On the web, holes and fillet that cut the raw
+error to at most 2.7 %. If that is not enough, the row says the result is INSIDE the known error band and what would clear it.
+
+Does it work? With the yield set so that the true factor is 0.99, all 32 runs I made were refused (web 9, fillet 7, holes 7, hub 2, ball 3,
+punch 4). With a true factor of 1.35, 22 of 28 runs on the same parts without the punch passed; the six refused were the web at starting sizes of 3.5 mm and above, whose overall
+displacement had not settled. The coarse punch was refused at a true factor of 3 as well, by the overlap row.
+
+**Cost.** The extra meshes took 2-15 s on the small parts, 40-80 s on the ball and about 4 minutes on the lug at 3.5 / 2.1 mm (95 k unknowns, machine busy with other jobs).
 
 **Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
 d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
@@ -225,3 +276,5 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 5. https://en.wikipedia.org/wiki/Contact_mechanics, "Contact between a sphere and a half-space"
 6. Code_Aster V6.04.104 (SSNV104), pages 2-5: https://ericca.uqtr.ca/fr13.6/man_v/v6/v6.04.104.pdf
 7. https://www.simscale.com/docs/validation-cases/hertzian-contact-between-two-spheres/ , Table 2
+8. https://amesweb.info/stress-concentration-factor-calculator/central-circular-hole-in-plate.aspx (after Pilkey, Formulas for Stress, Strain, and Structural Matrices, 2nd ed.)
+9. https://amesweb.info/stress-concentration-factor-calculator/shoulder-fillets-in-flat-bar.aspx (same book)
