@@ -91,10 +91,12 @@ export class Dims {
         const p = spots[k], q = boxAt(p[0], p[1], it); if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > low || taken.some((z) => hit(q, z))) continue;
         let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost) continue; // shortest way from the line to the words
         for (const poly of all) if (c < cost && over(q, poly)) c += 400; if (c >= cost) continue;
-        for (const o of this.items) { const l = geo.get(o); if (o !== it && !l.cloth && crosses(q, l.A, l.B)) c += 120; else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
+        for (const o of this.items) { const l = geo.get(o); if (!l.cloth && l.off && (crosses(q, l.a, l.A) || crosses(q, l.b, l.B))) c += 45; if (o !== it && !l.cloth && crosses(q, l.A, l.B)) c += 120; else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
         if (c < cost && p[4] > 12 && taken.some((z) => crosses(z, [p[2], p[3]], [p[0], p[1]]))) c += 150;
         if (c < cost) { cost = c; best = { p, q, k }; }
       }
+      // every place by the line is taken or on the part: the nearest clear patch of black, if there is one
+      if (ok && (!best || cost > 380)) { const [p] = spots; let far = 1e9, got = null; for (let y = it.hh / 2 + 6; y < low - it.hh / 2; y += 14) for (let x = it.w / 2 + 8; x <= v.w - it.w / 2 - 8; x += 18) { const d = Math.hypot(x - p[2], y - p[3]); if (d >= far) continue; const q = boxAt(x, y, it); if (taken.some((z) => hit(q, z)) || all.some((o) => over(q, o))) continue; far = d; got = { p: [x, y, p[2], p[3], 99], q, k: -2 }; } if (got && far < 420) best = got; else if (best && it.pr === 2) best = null; }
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(v.w - it.w / 2 - 8, Math.max(it.w / 2 + 8, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(it.hh / 2 + 6, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
       it.g.classList.toggle('behind', cloth && !g.cloth && v.hidden(it.d.a) && v.hidden(it.d.b));
