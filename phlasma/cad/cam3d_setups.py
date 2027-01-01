@@ -528,7 +528,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
             p[:, u], p[:, v], p[:, c] = m[0].ravel(), m[1].ravel(), b[e, c]
             add(p)
     # (c) lattice
-    s, ax = grid_points(block, lattice)
+    s, ax = grid_points(block, lattice, max(px, 0.1))
     cell = float(np.prod([x[1] - x[0] if len(x) > 1 else w for x, w in zip(ax, b[1] - b[0])]))
     p = np.empty([len(a) for a in ax] + [3])
     left = _lattice(ax, lambda p: stock_has(p, block, done, sure=False), p)

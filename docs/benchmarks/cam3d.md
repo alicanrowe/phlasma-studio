@@ -33,7 +33,7 @@ It still fails, because these are in the part (`features` in the job names them,
 | Feature | Stock left, deepest | Cause |
 |---|---|---|
 | flat pocket in the slot's ceiling, 40.1 x 36.2 x 1.7 mm | 1.82 mm, about 2170 mm3 | no direction sees it; closed on all sides inside a 7.9 mm slot |
-| plunger bore d 8.0 x 17.4 mm in the slot's floor | 4.12 mm, about 940 mm3 | its axis meets the wedge 8 mm above it |
+| plunger bore d 8.0 x 17.4 mm in the slot's floor | 4.12 mm, about 940 mm3 | the slot is its only opening, with 16 mm of wedge over that |
 | two insert holes d 5.6 x 5 mm behind a d 4.2 neck | 0.67 mm, 43 mm3 each | undercut from the only open side |
 | four long edges of the 36.45 x 7.9 mm slot | 0.83 to 1.68 mm (the upper two run into the pocket), 46 to 82 mm3 each | sharp internal corners: a 6 mm cutter leaves 1.24 mm, any cutter leaves 0.41 of its radius |
 | two ends of the 0.5 mm floor chamfer beside the round relief wall | 0.38 mm, under 0.3 mm3 each | needs a radius under about 0.67 mm at 22 mm depth |

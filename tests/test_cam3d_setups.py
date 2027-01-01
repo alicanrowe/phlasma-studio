@@ -26,7 +26,7 @@ def _field(setup, block, px, f):
 
 
 def _judge(mesh, block, done, px=0.1, **kw):
-    return S.judge_all(mesh, block, done, px, lattice=5e5, **kw)
+    return S.judge_all(mesh, block, done, px, lattice=3e5, **kw)
 
 
 # ---------------------------------------------------------------- poses
@@ -62,7 +62,7 @@ def _ball(ups, half_deg, r=R0, shift=0.0):
 
 @pytest.fixture(scope="module")
 def sphere():
-    return trimesh.creation.icosphere(6, R0)
+    return trimesh.creation.icosphere(5, R0)
 
 
 @pytest.mark.parametrize("ups,half", [(SIX[4:], 90.0), (SIX, 56.0)])
@@ -254,7 +254,7 @@ def _again(tilted, order=(0, 1, 2), twist=None):
         sim, _, mv = M.replay(files, "linuxcnc", pl, j)
         ev.append(sorted({e["check"] for e in sim.events}))
         done.append((real, S.swept(mv, pl["tools"], pl["points"], real, block, pl["px"])))
-    return ev, S.judge_all(mesh, block, done, pl["px"], 0.02, 0.05, lattice=5e5)
+    return ev, S.judge_all(mesh, block, done, pl["px"], 0.02, 0.05, lattice=3e5)
 
 
 def test_faults_between_setups_are_caught(tilted):
@@ -279,7 +279,7 @@ def test_setups_in_the_wrong_order_collide(tmp_path):
     m.export(tmp_path / "step.stl")
     step = {"up": [0, 1, 0], "cleanup": False, "ops": [{"op": "rough", "tool": 1, "stepdown": 6.0, "leave": 0.2}]}
     hole = {"up": [0, 0, 1], "region": {"holes": "auto"}, "ops": [{"op": "drill", "tool": 2}]}
-    job = {"_dir": str(tmp_path), "mesh": "step.stl", "controller": "linuxcnc", "stock": {"margin_mm": 1.0, "top_mm": 1.0, "bottom_mm": 1.0}, "sim": {"px_mm": 0.15},
+    job = {"_dir": str(tmp_path), "mesh": "step.stl", "controller": "linuxcnc", "stock": {"margin_mm": 1.0, "top_mm": 1.0, "bottom_mm": 1.0}, "sim": {"px_mm": 0.25},
            "tools": [_tool(1, "flat", 5.0, 20.0, holder=[[22.0, 50.0, 25.0]]), _tool(2, "drill", 3.0, 15.0, holder=[[15.5, 50.0, 4.0]])], "hold_min_mm": 0.0}
     good = M.cam3d({**job, "setups": [step, hole]}, str(tmp_path / "a"), LOG)["checks"]
     bad = M.cam3d({**job, "setups": [hole, step]}, str(tmp_path / "b"), LOG)["checks"]
@@ -348,28 +348,41 @@ def test_stepped_hole_stops_at_the_step(tmp_path):
 
 # ---------------------------------------------------------------- against the two-sided judge, and refusals
 
-def _plate(path):
-    a, b, c = trimesh.creation.box((24, 18, 6)), trimesh.creation.box((12, 8, 6)), trimesh.creation.cylinder(radius=3, height=6, sections=96)
+def _plate(path, square=True):
+    a, c = trimesh.creation.box((24, 18, 6)), trimesh.creation.cylinder(radius=3, height=6, sections=64)
+    b = trimesh.creation.box((12, 8, 6)) if square else trimesh.creation.cylinder(radius=4, height=6, sections=64)
     b.apply_translation([-3, 0, 4])
     c.apply_translation([7, 0, -4])
     trimesh.boolean.difference([a, b, c], engine="manifold").export(path / "plate.stl")
 
 
-def test_same_answer_as_the_two_sided_judge(tmp_path):
-    _plate(tmp_path)
-    ops = lambda sd: [{"op": "rough", "tool": 1, "stepdown": sd, "leave": 0.2}, {"op": "finish", "tool": 1, "scallop": 0.02}]  # noqa: E731
-    job = {"_dir": str(tmp_path), "mesh": "plate.stl", "controller": "linuxcnc", "stock": {"margin_mm": 1.0, "top_mm": 0.5, "bottom_mm": 0.5}, "sim": {"px_mm": 0.2},
+def _plate_checks(tmp_path, first, second, last):
+    """one job, its second setup written as `last` -> (all checks passed, metrics, report)"""
+    job = {"_dir": str(tmp_path), "mesh": "plate.stl", "controller": "linuxcnc", "stock": {"margin_mm": 1.0, "top_mm": 0.5, "bottom_mm": 0.5}, "sim": {"px_mm": 0.2, "gouge_tol_mm": 0.02},
            "tools": [_tool(1, "flat", 3.0, 12.0)], "cleanup": False}
-    for second, good in ((ops(2.0), True), (ops(2.0)[:1], False)):
-        old = M.cam3d({**job, "setups": [{"ops": ops(2.0)}, {"flip": "x", "floor_mm": -4.0, "ops": second}]}, str(tmp_path / "old"), LOG)
-        new = M.cam3d({**job, "setups": [{"up": [0, 0, 1], "ops": ops(2.0)}, {"up": [0, 0, -1], "floor_mm": -4.0, "ops": second}]}, str(tmp_path / "new"), LOG)
-        ok = [all(c["pass"] for c in r["checks"].values()) for r in (old, new)]
-        # the pocket's corners are sharp: 3 mm cutter, (sqrt 2 - 1) 1.5 mm left there, both must say so
-        assert ok == [False, False]
-        a, b = old["metrics"], new["metrics"]
-        assert b["worst_above_mm"] == pytest.approx(a["worst_above_mm"], abs=0.1) and a["worst_below_mm"] < 0.02 and b["worst_below_mm"] < 0.02
-        rep = json.load(open(new["outputs"]["report"]))["finished_part"]["leftover"]
-        assert (len(rep["islands"]) == 4 and {q["cause"] for q in rep["islands"]} == {"sharp_internal_corner"}) == good
+    r = M.cam3d({**job, "setups": [{**({"up": [0, 0, 1]} if "up" in last else {}), "ops": first}, {**last, "floor_mm": -4.0, "ops": second}]}, str(tmp_path / "o"), LOG)
+    return all(c["pass"] for c in r["checks"].values()), r["metrics"], json.load(open(r["outputs"]["report"]))
+
+
+OPS = [{"op": "rough", "tool": 1, "stepdown": 2.0, "leave": 0.2}, {"op": "finish", "tool": 1, "scallop": 0.02}]
+
+
+@pytest.mark.parametrize("second,good", [(OPS, True), (OPS[:1], False)])
+def test_same_answer_as_the_two_sided_judge(tmp_path, second, good):
+    _plate(tmp_path, False)
+    old, new = [_plate_checks(tmp_path, OPS, second, q) for q in ({"flip": "x"}, {"up": [0, 0, -1]})]
+    assert old[0] == new[0] == good, (old[2]["checks"], new[2]["checks"])
+    for k in ("worst_below_mm", "worst_above_mm"):
+        assert new[1][k] == pytest.approx(old[1][k], abs=0.01 if good else 0.1)
+
+
+def test_sharp_pocket_corners_are_named_as_such(tmp_path):
+    """3 mm cutter in square corners: (sqrt 2 - 1) 1.5 mm stays, in four places, and no cutter is small enough"""
+    _plate(tmp_path)
+    ok, _, rep = _plate_checks(tmp_path, OPS, OPS, {"up": [0, 0, -1]})
+    left = rep["finished_part"]["leftover"]["islands"]
+    assert not ok and len(left) == 4 and {q["cause"] for q in left} == {"sharp_internal_corner"} and all(0.2 < q["depth_mm"] < 0.63 for q in left)
+    assert all(c["pass"] for k, c in rep["checks"].items() if k != "leftover")
 
 
 @pytest.mark.parametrize("edit,msg", [({"up": [0, 0, 0]}, "direction"), ({"flip": "x"}, "takes"), ({"region": {"x": 1}}, "region takes"), ({"floor_mm": -99.0}, "floor_mm")])
