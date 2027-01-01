@@ -211,6 +211,23 @@ def _in_poly(P, Q):
     return (up & (P[:, :1] < x)).sum(1) % 2 == 1
 
 
+def left_alone(job, names):
+    """(piece, piece) pairs that cloth_contact.py must not touch: those with a stated order or cover, and, when the job names its
+    contact_pairs = [[piece name, piece name], ...], every pair that is not on that list (safe beside hold_order, whose layers start closer
+    than the contact gap)."""
+    num = {n: i for i, n in enumerate(names)}
+    held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+    held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+    want = job.get("contact_pairs")
+    if want:
+        bad = sorted({n for q in want for n in q} - set(num))
+        if bad:
+            raise ValueError(f"contact_pairs: no piece named {bad}")
+        on = {(num[a], num[b]) for a, b in want} | {(num[b], num[a]) for a, b in want}
+        held |= {(i, j) for i in num.values() for j in num.values() if i != j and (i, j) not in on}
+    return held
+
+
 def faced(Gv, meshes, pid, uv):
     """spec faced = {"G": N*m, "poly": [[x, y], ...] pattern mm}: a part of a piece that is two layers, such as a faced lapel cut in one with
     its front, bends with its own flexural rigidity G (only with sim bend_G). Gv per vertex, changed in place."""
@@ -507,6 +524,8 @@ def drape(job, out, log, **opts):
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
+    elif any(M["piece"].spec.get("faced") for M in G["meshes"]):
+        log("faced_ignored", level="warn", why="a faced area needs bend_G: without it the cloth has no real bending")
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
                density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, graph=o.get("graph"), **glue_kw, **bend_kw)
     if any(M["piece"].spec.get("glue_exact") for M in G["meshes"]):
@@ -543,13 +562,11 @@ def drape(job, out, log, **opts):
         from .start_order import StartOrder
         cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
         log("hold_order", pairs=cl.order.n)
-    if o.get("contact_all"):  # opt-in: no piece may pass through another one; pairs with a stated order or cover are left to those
+    if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
         from .cloth_contact import ClothContact
-        num = {M["name"]: i for i, M in enumerate(G["meshes"])}
-        held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
-        held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+        held = left_alone(job, [M["name"] for M in G["meshes"]])
         cl.contact = ClothContact(cl, tris, pid, held)
-        log("contact_all", left_to_other_rules=len(held))
+        log("contact_all" if not job.get("contact_pairs") else "contact_pairs", left_to_other_rules=len(held))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
         # double it), while plain seam ties are free hinges, so two stiff panels meet in a sharp fin. Value = flexural rigidity [N*m].

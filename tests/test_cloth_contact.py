@@ -63,3 +63,13 @@ def test_skipped_pairs_are_left_alone():
     off = ClothContact(cl, cl.contact.T, cl.contact.pid, skip=[(0, 1)])
     off.begin()
     assert off.n == 0
+
+
+def test_contact_pairs_leave_every_other_pair_alone():
+    from phlasma.garment.drape import left_alone
+    names = ["a", "b", "c"]
+    assert left_alone({}, names) == set()
+    assert left_alone({"contact_pairs": [["a", "b"]]}, names) == {(0, 2), (2, 0), (1, 2), (2, 1)}
+    assert (0, 1) in left_alone({"contact_pairs": [["a", "b"]], "order": [["a", "b"]]}, names)  # a stated order still wins
+    with pytest.raises(ValueError, match="no piece named"):
+        left_alone({"contact_pairs": [["a", "x"]]}, names)
