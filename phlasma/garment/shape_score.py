@@ -35,6 +35,7 @@ own pattern, not fitted to the reference, so a coat cut too short still reads sh
 Calibration, 1 Jan 2027: blind judges put the lead coat 1.7 points under this score, and named what it forgave. Hence: every detail is also graded on the HEIGHT of its
 top and bottom (`height`, no slack for a worn coat), the outline
 and taper of a worn coat are graded more strictly (`sil_assd_worn`, `taper_worn`), and a clean edge earns nothing for a wrong shape.
+A second round the same day found this score 2.6 points too kind to a coat whose chest panel was squeezed from 218 to 172 mm: a worn chest panel, pocket and flap are now also graded on their left and right edges (`side`).
 A pass of a worn coat (`score_both`) needs the numbers AND at least three blind judges with a median of 8 or more; without them `pass` is false and `numbers_pass` tells.
 
 Blind spot, by construction: a coat whose girth is wrong by the same share at every height is caught only by the chart, and a worn coat
@@ -92,7 +93,7 @@ TOL = {
     "assd": (3.0, 22.0), "iou": (0.10, 0.60), "frechet": (8.0, 60.0), "angle": (3.0, 25.0), "len_ratio": (0.06, 0.5),
     "point": (6.0, 40.0), "corner": (8.0, 30.0), "rise": (8.0, 35.0), "rough": (0.45, 1.3),
     "wiggle": (0.40, 1.3),
-    "height": (5.0, 30.0), "sil_assd_worn": (4.0, 20.0), "taper_worn": (6.0, 18.0),
+    "height": (5.0, 30.0), "side": (6.0, 30.0), "sil_assd_worn": (4.0, 20.0), "taper_worn": (6.0, 18.0),
 }
 
 
@@ -491,10 +492,13 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
     for grp, (_, names) in GROUPS.items():
         for k in names:
             if k in parts and not parts[k].get("missing") and not k.startswith(("hem", "epaulette")):
-                a, b = (np.array(q[k].exterior.coords)[:, 1] if isinstance(q[k], Polygon) else q[k][:, 1] for q in (R, C))
-                e = (abs(a.max() - b.max()) + abs(a.min() - b.min())) / 2
-                parts[k]["height"] = float(e)
-                parts[k]["score"] = 0.5 * parts[k]["score"] + 0.5 * grade(e, "height")
+                a, b = (np.array(q[k].exterior.coords) if isinstance(q[k], Polygon) else q[k] for q in (R, C))
+                side, e = (np.abs(a.max(0) - b.max(0)) + np.abs(a.min(0) - b.min(0))) / 2
+                parts[k]["height"], g = float(e), grade(e, "height")
+                if worn and k in ("d_panel", "pocket", "pocket_flap"):       # sewn on flat. A pocket squeezed 45 mm narrow keeps its outline close on three sides, so the mean gap hides it
+                    parts[k]["side"] = float(side)
+                    g = min(g, grade(side, "side"))
+                parts[k]["score"] = 0.5 * parts[k]["score"] + 0.5 * g
     # edges: on the candidate as given, before any pose change
     rough, wiggle = {}, {}
     for k, v in cand["parts"].items():
