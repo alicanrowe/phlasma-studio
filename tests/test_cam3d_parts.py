@@ -60,7 +60,7 @@ def test_step_facets_keep_the_stated_tolerance(tmp_path):
     assert Q._off_surface(c[k], b3.import_step(p).faces()) > 0.05
 
 
-def test_wide_cylinder_is_meshed_finer_by_angle(tmp_path):
+def test_wide_cylinder_is_meshed_finer_by_angle(tmp_path, monkeypatch):
     """radius 81.5: the mesher stays at r (1 - cos(0.025)) = 0.025 mm whatever chord tolerance it is given; only a smaller angle helps"""
     p = _save(tmp_path / "w.step", b3.Cylinder(81.5, 8))
     for tol in (0.02, 0.005):
@@ -70,7 +70,8 @@ def test_wide_cylinder_is_meshed_finer_by_angle(tmp_path):
         sag = 81.5 - min(np.hypot(*(0.5 * (e[:, 1:] + e[:, :-1])).reshape(-1, 2).T).min(), np.hypot(mid[:, 0], mid[:, 1]).min())
         assert m.is_watertight and sag <= tol and m.metadata["step_measured_mm"] == pytest.approx(sag, abs=2e-4)
     with pytest.raises(M.BadJob, match="over step_tol_mm"):
-        Q.load_step(p, 3e-5)
+        monkeypatch.setattr(Q, "_off_surface", lambda *a: 0.021)                        # never good enough: refused, not taken as it is
+        Q.load_step(p, 0.02)
 
 
 def test_holes_are_found_and_bosses_slots_and_cross_holes_are_not(tmp_path):

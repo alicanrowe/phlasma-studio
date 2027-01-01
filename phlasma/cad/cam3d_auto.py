@@ -332,7 +332,7 @@ def _by_reach(crib):
     best = {}
     for t in _mills(crib):
         k = (t["kind"], t["d"])
-        L = min(z for z, r, _ in _tool(t).body() if r > 0.5 * t["d"] + 1e-9)
+        L = min((z for z, r, _ in _tool(t).body() if r > 0.5 * t["d"] + 1e-9), default=1e3)
         if k not in best or L > best[k][0]:
             best[k] = (L, t)
     first = {6.0: 0, 3.0: 1, 10.0: 2, 2.0: 3, 1.0: 4, 16.0: 5}
@@ -834,7 +834,7 @@ def _trace(P, at, n):
     wide = 0.5 * HOLDER_D
     tip = v.over(q[None], m[None], t, bodies=False)[0]
     need = max(0.0, float(v._surf(wide, 0.0).z(q[None, :2])[0]) - q[2]) + 0.0 * tip
-    have = max((t_["holder"][0][0] for t_ in crib if t_["d"] <= best[0] + 1e-6), default=0.0)
+    have = max((t_["holder"][0][0] if t_["holder"] else t_["flute_len"] for t_ in crib if t_["d"] <= best[0] + 1e-6), default=0.0)
     return {"cause": "too_deep", "setup": None, "possible": False, "needs_d_mm": round(best[0], 3), "needs_reach_mm": round(need, 2), "up": v.up,
             "text": f"{where}: needs {need:.1f} mm of reach with a cutter of at most {best[0]:.2f} mm, from {up}; the crib's longest neck that thin is {have:.1f} mm"}
 
@@ -875,6 +875,7 @@ def run(job, out, log=None):
     with open(os.path.join(out, "cam3d_report.json")) as f:
         rep = json.load(f)
     rep["pass"] = all(c["pass"] for c in r["checks"].values())
+    rep["outputs"] = r["outputs"]
     return rep
 
 
@@ -1035,3 +1036,46 @@ def explain(res):
         out.append("no program was tried: over 5 % of the surface is out of reach")
     more = 0 if res["report"] is None else res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
     return [f"{res['result']}:"] + [f"check failed: {k}" for k in res["failed_checks"]] + out + ([f"and {more} more places"] if more > 0 else [])
+
+
+# ---------------------------------------------------------------- verb
+
+KEYS = {"mesh", "controller", "stock", "crib", "sim", "step_tol_mm", "rounds", "trial"}
+
+
+def cam3d_auto(job, out, log, **opts):
+    """verb: mesh or STEP alone -> setups, tools and ops chosen by reach, machine code, and the plan as a cam3d job; replayed, judged and repaired. Result: pass, impossible (each feature that no cutter of the crib gets at, with the size or reach it needs) or fail; only pass is ok (simulation only, nothing run on a machine)"""
+    import json
+    import os
+    from . import cam_posts as posts
+    from ..core.jobs import BadJob
+    bad = sorted(k for k in set(job) - KEYS if not k.startswith("_"))
+    if bad:
+        raise BadJob(f"cam3d_auto takes {sorted(KEYS)}; not {bad}")
+    if not isinstance(job.get("mesh"), str):
+        raise BadJob('cam3d_auto: give "mesh", an STL or STEP file')
+    path, cid, crib = os.path.join(job.get("_dir", "."), job["mesh"]), job.get("controller", "linuxcnc"), job.get("crib")
+    if cid not in posts.CONTROLLERS:
+        raise BadJob(f"cam3d_auto: unknown controller {cid}; have {sorted(posts.CONTROLLERS)}")
+    if crib is not None:
+        if not isinstance(crib, list) or not all(isinstance(t, dict) and t.get("kind") in ("flat", "ball", "drill") and float(t.get("d", 0)) > 0 for t in crib):
+            raise BadJob('cam3d_auto: crib is a list of tools as in a cam3d job, each with d and kind "flat", "ball" or "drill"')
+        if not any(t["kind"] == "flat" for t in crib):
+            raise BadJob("cam3d_auto: the crib needs at least one flat cutter, to rough with")
+        crib = [{"flute_len": 2.5 * t["d"], "shank_d": t["d"], "holder": [], **({"point_deg": 118.0} if t["kind"] == "drill" else {}), **{k: v for k, v in t.items() if k != "id"}} for t in crib]
+    os.makedirs(out, exist_ok=True)
+    res = solve(path, out, crib, cid, job.get("stock"), job.get("sim"), rounds=int(job.get("rounds", 4)), log=log, trial=bool(job.get("trial", False)), step_tol_mm=float(job.get("step_tol_mm", 0.005)))
+    rep, lines = res["report"], explain(res)
+    outs = dict(rep["outputs"]) if rep else {}
+    plan = {**res["job"], "mesh": os.path.relpath(path, out)}        # runs from where it lies: phlasma cad cam3d cam3d_job.json
+    if job.get("crib") is not None:
+        plan["assumed_inputs"] = "tools as given in the job; nothing holds the part in this model"
+    no = [{k: v for k, v in c.items() if k in ("cause", "at", "text", "needs_d_mm", "needs_reach_mm", "smallest_in_crib_mm", "depth_mm")} for c in res["causes"] if not c["possible"]]
+    full = {"note": NOTE, "result": res["result"], "text": lines, "impossible": no, "left_by_the_planner": [c["at"] for c in res["causes"] if c["possible"]],
+            "program_tried": rep is not None, "rounds": res["rounds"], "setups": [s["up"] for s in res["job"]["setups"]], "tools": res["tools"], "assumed_inputs": plan["assumed_inputs"]}
+    for k, name, x in (("job", "cam3d_job.json", plan), ("auto_report", "cam3d_auto_report.json", full)):
+        outs[k] = os.path.join(out, name)
+        with open(outs[k], "w") as f:
+            json.dump(x, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    checks = {"every_feature_has_a_cutter": {"pass": not no, "features": [c["text"] for c in no]}, **(rep["checks"] if rep else {}), "result": {"pass": res["result"] == "pass", "value": res["result"]}}
+    return {"outputs": outs, "checks": checks, "metrics": {"result": res["result"], "setups": len(res["job"]["setups"]), "tools": len(res["tools"]), "repairs": max(0, len(res["rounds"]) - 1), "note": NOTE}}

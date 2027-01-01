@@ -1,4 +1,5 @@
 """cam3d_auto: directions, reach, cover, tools, repair and the claim "impossible", each with an input that has to go wrong. Small invented parts, simulation only."""
+import json
 import math
 import os
 import sys
@@ -221,3 +222,27 @@ def test_second_opinion_can_say_no(sharp):
     for c in sharp["causes"]:
         if not c["possible"]:
             assert Z.second_opinion(m, c["spot"], 2.0, 2.0)[0] != "refuted"
+
+
+# ---------------------------------------------------------------- verb
+
+def test_verb_writes_code_plan_and_report_and_an_impossible_part_is_not_ok(tmp_path):
+    from phlasma.cad import cam3d as M, verbs
+    from phlasma.core.jobs import BadJob
+    log = lambda *a, **k: None  # noqa: E731
+    run = lambda m, o, **k: verbs.VERBS["cam3d_auto"]({"_dir": str(tmp_path), "mesh": m, "controller": "grbl", "stock": SAWN, **k}, str(tmp_path / o), log)  # noqa: E731
+    save(pocket(1.5, 0.7), tmp_path, "good.stl")
+    r = run("good.stl", "a")
+    assert all(c["pass"] for c in r["checks"].values()) and r["metrics"]["result"] == "pass", r["checks"]
+    assert os.path.getsize(r["outputs"]["setup1_code_1"]) > 200
+    plan = json.load(open(r["outputs"]["job"]))
+    again = M.cam3d({**plan, "_dir": str(tmp_path / "a")}, str(tmp_path / "again"), log)               # the plan is a cam3d job that stands on its own
+    assert all(c["pass"] for c in again["checks"].values())
+    assert open(again["outputs"]["setup1_code_1"]).read() == open(r["outputs"]["setup1_code_1"]).read()
+    save(trimesh.boolean.difference([trimesh.creation.box((12, 12, 12)), trimesh.creation.box((6, 6, 6))], engine="manifold"), tmp_path, "hollow.stl")
+    r = run("hollow.stl", "b", crib=[{"d": 3.0, "kind": "flat", "flutes": 2, "vc_m_min": 100.0, "fz_mm": 0.02, "max_rpm": 20000, "flute_len": 9.0}])
+    c, rep = r["checks"], json.load(open(r["outputs"]["auto_report"]))
+    assert not c["result"]["pass"] and not c["every_feature_has_a_cutter"]["pass"] and rep["result"] == "impossible" and rep["impossible"] and not rep["program_tried"]
+    for job in ({"mesh": "good.stl", "ops": []}, {}, {"mesh": "good.stl", "controller": "x"}, {"mesh": "none.stl"}, {"mesh": "good.stl", "crib": [{"d": 1.0, "kind": "ball"}]}):
+        with pytest.raises(BadJob):
+            verbs.VERBS["cam3d_auto"]({"_dir": str(tmp_path), **job}, str(tmp_path / "c"), log)
