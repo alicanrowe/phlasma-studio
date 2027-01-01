@@ -1,11 +1,13 @@
 """Verb `laser_p3`: cut files for the xTool P3 (80 W CO2) through xTool Studio, judged by re-reading the written files. Simulation only; nothing is cut.
 Job: {"material", "thickness_mm", "kerf_mm" (leave out = assumed and flagged), "sheet": {"w_mm", "h_mm", "grain": "x"|"y"|null, "margin_mm", "max_sheets"}, "gap_mm", "lead_in_mm", "nest_in_holes",
       "tabs": {"count", "width_mm"}, "limits": {"edge_tol_mm", "min_web_mm", "min_skeleton_mm"}, "settings": {"cut"|"score"|"engrave": {"speed_mm_s", "power_pct", "passes", "line_mm", "source"}},
-      "parts": [{"name", "qty", "grain", "outline": CONTOUR | "dxf": path, "holes": [CONTOUR], "features" (see cut_nest), "score": [CONTOUR], "engrave": [CONTOUR], "tabs"}],
+      "parts": [{"name", "qty", "grain", "outline": CONTOUR, "holes": [CONTOUR], "features" (see cut_nest), "score": [CONTOUR], "engrave": [CONTOUR], "tabs"}
+                | {"name", "file": a DXF or SVG (also "dxf"), "units", "layers": {name or colour: "cut"|"score"|"engrave"|"ignore"}, "ignore_entities", "join_gap_mm", "kerf_in_file_mm", ...}],      (see laser_import; a file with several parts gives several)
+      "slats": {"pitch_mm", "tabs": {"count", "width_mm"}}, "test_only": true (needed for a source marked DO_NOT_CUT; the output then says so and fails),
       "generate": [{"finger_box": {...}} | {"coupon": {...}}]}
 CONTOUR: [[x,y] or [x,y,bulge], ...] (DXF bulge = tan(sweep/4)) or {"circle": [cx,cy,r]}, {"rrect": [x,y,w,h,r]}, {"slot": [x0,y0,x1,y1,width]}, {"path": [...], "closed": bool}.
 Algorithms: contours are flattened to a 0.5 um sagitta, offset by lasercut.kerf_path, and the offset vertices that sit on a known source circle (radius +- kerf/2) are put back together as true arcs. Nesting is
-lasercut.nest repeated per sheet (greedy); small parts may first be centred in the hole scrap of big ones. Each contour gets a nesting depth; layers run ENGRAVE, SCORE, then CUT_Dn ... CUT_D0 (deepest first, so
+laser_nest.nest per sheet (true shape, holes of big parts included). Each contour gets a nesting depth; layers run ENGRAVE, SCORE, then CUT_Dn ... CUT_D0 (deepest first, so
 a part lying in scrap is done before the scrap comes loose), nearest neighbour inside a layer. One colour per layer, because Studio makes its layers from the stroke colour and can run them top to bottom ("By layer").
 Judge (`replay`): own SVG and DXF text readers, independent of the writers; the kerf is swept along the paths, the sheet minus the swept area gives the freed pieces, and those are compared with the designed parts.
 Limits: kerf is a constant-width slot (no taper, no heat-affected zone, no charring); Studio's own path planning is not modelled; the time estimate has no acceleration."""
@@ -19,7 +21,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from ..core.jobs import BadJob
-from .lasercut import _angles, kerf_path, nest, part_polygon
+from .laser_import import read_file
+from .laser_nest import nest, offcut
+from .lasercut import _angles, kerf_path, part_polygon
 
 NOTE = "SIMULATION ONLY. NOTHING HAS BEEN CUT. Cut the coupon on an offcut and measure it before any full sheet."
 # "The maximum processing area is 915 mm x 458 mm"; vector speed up to 400 mm/s; M lens (standard) spot 0.2 x 0.2 mm; "It can work with xTool Studio (PC version) only. Lightburn ... not supported".
@@ -40,6 +44,10 @@ RANK = {o[0]: i for i, o in enumerate(OPS)}
 COLOUR = {o[0]: o[1] for o in OPS}
 MAX_DEPTH = 5
 SAG = 5e-4                # flattening sagitta used when writing, mm
+# "For thick, heavy materials, consider increasing the tab size to 1mm": xTool, "How to Set Tab Generation", updated 4 Sep 2025, https://support.xtool.com/article/2431 . The count of 2 is a project choice.
+AUTO_TABS = {"count": 2, "width_mm": 1.0}
+# Slat pitch: no xTool page found that gives it. "The package equips 17 slats, and they cannot cover the whole slat panel. You can move the slats to adapt to different-sized materials" (P3 FAQ, same page as BED): the user sets and
+# measures it. A span of two pitches is the shortest that always rests on two slats, wherever it lies; slat direction isn't assumed, so the shorter side of the part counts.
 LIMITS = {"edge_tol_mm": 0.02, "min_skeleton_mm": 1.0}     # project limits, set by the user; no published source. min_web_mm defaults to half the thickness (same status)
 
 
@@ -177,64 +185,54 @@ def _as_circle(verts, closed):
     return None
 
 
-def dxf_contours(path):
-    """closed contours of a source DXF with arcs kept (LINE, ARC, CIRCLE, LWPOLYLINE with bulges; other curves are flattened to 2 um), chained at 0.01 mm, units from $INSUNITS (mm or inch; unitless = mm)"""
-    import ezdxf
-    from ezdxf import path as epath
-    doc = ezdxf.readfile(path)
-    u = {0: 1.0, 1: 25.4, 4: 1.0, 5: 10.0}.get(doc.header.get("$INSUNITS", 0))
-    if u is None:
-        raise BadJob(f"laser_p3: DXF unit code {doc.header.get('$INSUNITS')} not handled in {path}")
-    closed, runs = [], []
-    for e in doc.modelspace():
-        t = e.dxftype()
-        if t == "CIRCLE":
-            closed.append(contour({"circle": [e.dxf.center.x * u, e.dxf.center.y * u, e.dxf.radius * u]})[0])
-        elif t == "LINE":
-            runs.append([(e.dxf.start.x * u, e.dxf.start.y * u, 0.0), (e.dxf.end.x * u, e.dxf.end.y * u, 0.0)])
-        elif t == "ARC":
-            sw = math.radians((e.dxf.end_angle - e.dxf.start_angle) % 360)
-            a, cx, cy, r = math.radians(e.dxf.start_angle), e.dxf.center.x * u, e.dxf.center.y * u, e.dxf.radius * u
-            runs.append([(cx + r * math.cos(a + sw * i / 2), cy + r * math.sin(a + sw * i / 2), math.tan(sw / 8) if i < 2 else 0.0) for i in range(3)])
-        elif t == "LWPOLYLINE":
-            v = [(p[0] * u, p[1] * u, p[2]) for p in e.get_points("xyb")]
-            (closed if e.closed else runs).append(v)
-        elif t in ("SPLINE", "ELLIPSE"):
-            runs.append([(p.x * u, p.y * u, 0.0) for p in epath.make_path(e).flattening(0.002 / u)])
-    while runs:
-        r = runs.pop()
-        while math.dist(r[0][:2], r[-1][:2]) > 0.01 or len(r) < 3:
-            for i, q in enumerate(runs):
-                if math.dist(q[0][:2], r[-1][:2]) <= 0.01 or math.dist(q[-1][:2], r[-1][:2]) <= 0.01:
-                    q = q if math.dist(q[0][:2], r[-1][:2]) <= 0.01 else _reverse(q)
-                    r = r[:-1] + [q[0]] + q[1:]
-                    runs.pop(i)
-                    break
-            else:
-                raise BadJob(f"laser_p3: open outline in {path} near ({r[-1][0]:.2f}, {r[-1][1]:.2f})")
-        closed.append(r[:-1])
-    if not closed:
-        raise BadJob(f"laser_p3: no closed outline in {path}")
-    return sorted(closed, key=lambda c: -_poly(c).area)
-
-
 def _poly(verts):
     from shapely.geometry import Polygon
     return Polygon(flatten(verts, True))
 
 
-def _part(spec, base):
-    """-> {"poly": finished polygon (fine chords), "arcs": [(cx, cy, r)], "score": [(verts, closed)], "engrave": [verts]} in part coordinates"""
+def _part(spec, base, cs=None, back=0.0):
+    """-> {"poly": finished polygon (fine chords), "arcs": [(cx, cy, r)], "score": [(verts, closed)], "engrave": [verts]} in part coordinates. cs: contours from a file; back: the kerf those already hold, taken off again"""
     from shapely.geometry import Polygon
-    if spec.get("dxf"):
-        cs = dxf_contours(spec["dxf"] if os.path.isabs(spec["dxf"]) else os.path.join(base, spec["dxf"]))
-    else:
-        cs = [contour(spec["outline"])[0]] + [contour(h)[0] for h in spec.get("holes", [])]
-    poly = part_polygon({"outline": flatten(cs[0], True), "holes": [flatten(h, True) for h in cs[1:]], "features": spec.get("features", [])}, base)
+    cs = cs or [contour(spec["outline"])[0]] + [contour(h)[0] for h in spec.get("holes", [])]
+    for c in cs:
+        v = [x for p in c for x in p]
+        if not all(map(math.isfinite, v)):
+            raise BadJob(f"laser_p3: part {spec.get('name')} has a coordinate that isn't a number")
+    poly = Polygon(flatten(cs[0], True), [flatten(h, True) for h in cs[1:]])
+    poly = kerf_path(poly, -back) if back else poly
+    if spec.get("features"):
+        poly = part_polygon({"outline": list(poly.exterior.coords), "holes": [list(h.coords) for h in poly.interiors], "features": spec["features"]}, base)
     if not isinstance(poly, Polygon) or not poly.is_valid or poly.area <= 0:
         raise BadJob(f"laser_p3: part {spec.get('name')} is not one valid closed shape")
-    arcs = {tuple(round(v, 9) for v in _arc(*s)[:3]) for c in cs for s in _segs(c, True) if abs(s[2]) > 1e-12}
+    arcs = {tuple(round(v, 9) for v in (x, y, r + d)) for c in cs for s in _segs(c, True) if abs(s[2]) > 1e-12 for x, y, r in [_arc(*s)[:3]] for d in ((-back / 2, back / 2) if back else (0.0,)) if r + d > 0}
+    if back:                                                                                # of the two offsets of each arc keep the one the outline has
+        V = np.vstack([np.asarray(r.coords) for r in [poly.exterior, *poly.interiors]])
+        arcs = {(x, y, r) for x, y, r in arcs if np.sum(np.abs(np.hypot(V[:, 0] - x, V[:, 1] - y) - r) < 3e-3) > 2}
     return {"poly": poly, "arcs": sorted(arcs), "score": [(v, bool(c)) for v, c in map(contour, spec.get("score", []))], "engrave": [contour(c)[0] for c in spec.get("engrave", [])]}
+
+
+def _parts(spec, base, test_only=False):
+    """every part a spec stands for: [(name, part)], notes of the import. A source whose folder holds a DO_NOT_CUT note is refused unless the job is marked test_only."""
+    f = spec.get("file") or spec.get("dxf")
+    if not f:
+        return [(spec["name"], _part(spec, base))], None
+    f = f if os.path.isabs(f) else os.path.join(base, f)
+    d = os.path.dirname(f) or "."
+    stop = [n for n in (os.listdir(d) if os.path.isdir(d) else []) if re.match(r"do[_ -]?not[_ -]?cut", n, re.I)]
+    if stop and not test_only:
+        raise BadJob(f"laser_p3: {os.path.basename(f)} sits next to {stop[0]}; it isn't released for cutting. \"test_only\": true makes files for checking only")
+    back = float(spec.get("kerf_in_file_mm", 0))
+    got, note = read_file(f, spec.get("units"), spec.get("layers"), spec.get("ignore_entities", ()), spec.get("join_gap_mm"))
+    if len(got) > 1 and any(spec.get(k) for k in ("features", "score", "engrave")):
+        raise BadJob(f"laser_p3: {spec['name']} holds {len(got)} parts; features, score and engrave can only be added to a file with one")
+    out, used = [], set()
+    for i, p in enumerate(got, 1):
+        n = spec["name"] if len(got) == 1 else f"{spec['name']}_{p['label'] or i}"
+        n = n if n not in used else f"{n}_{i}"
+        used.add(n)
+        sp = {**spec, "name": n, "score": [*p["score"], *spec.get("score", [])], "engrave": [*(e["path"] for e in p["engrave"]), *spec.get("engrave", [])]}
+        out.append((n, _part(sp, base, [p["outline"]] + p["holes"], back)))
+    return out, {"part": spec["name"], "parts_found": len(got), **note, **({"do_not_cut": stop[0]} if stop else {})}
 
 
 # ---------------------------------------------------------------- generators
@@ -308,39 +306,9 @@ def _move(ang, dx, dy):
     return lambda v: [(c * p[0] - s * p[1] + dx, s * p[0] + c * p[1] + dy, *p[2:]) for p in v]
 
 
-def _host(flat, sheet_grain, gap):
-    """centre small parts in the holes of bigger ones (one per hole, grain kept for every rotation the host may take); returns {guest index: (host index, angle, dx, dy)}"""
-    from shapely import affinity
-    guests, busy = {}, set()
-    order = sorted(range(len(flat)), key=lambda i: -flat[i]["path"].area)
-    for h in order:
-        for hole in flat[h]["path"].interiors:
-            room = _ringpoly(hole).buffer(-gap)
-            if room.is_empty or h in guests:
-                continue
-            for g in order:
-                if g == h or g in guests or g in busy or flat[g]["path"].area > room.area:
-                    continue
-                ok = next((r for r in (0, 90, 180, 270) if all((a + r) % 360 in _angles(flat[g]["grain"], sheet_grain) for a in _angles(flat[h]["grain"], sheet_grain))
-                           and room.contains(_centred(affinity.rotate(flat[g]["path"], r, origin=(0, 0)), room)[0])), None)
-                if ok is not None:
-                    _, dx, dy = _centred(affinity.rotate(flat[g]["path"], ok, origin=(0, 0)), room)
-                    guests[g] = (h, ok, dx, dy)
-                    busy.add(h)
-                    break
-    return guests
-
-
 def _ringpoly(r):
     from shapely.geometry import Polygon
     return Polygon(r)
-
-
-def _centred(p, room):
-    from shapely import affinity
-    (a, b, c, d), (e, f, g, h) = p.bounds, room.bounds
-    dx, dy = (e + g - a - c) / 2, (f + h - b - d) / 2
-    return affinity.translate(p, dx, dy), dx, dy
 
 
 def _lead(verts, L, outer, clear):
@@ -367,19 +335,23 @@ def _lead(verts, L, outer, clear):
 
 
 def _tab_runs(verts, n, width, kerf):
-    """open runs that leave n bridges of `width`: the beam eats kerf/2 into each end, so the gap on the path is width + kerf. Bridges go to the nearest straight stretch that holds them."""
+    """open runs that leave n bridges of `width`: the beam eats kerf/2 into each end, so the gap on the path is width + kerf. Bridges go to the nearest straight stretch that holds them, or to an arc when no straight one is left."""
     segs = _segs(verts, True)
     lens = [_seg_len(s) for s in segs]
     pos = np.concatenate([[0], np.cumsum(lens)])
     g, T = width + kerf, pos[-1]
     spans = [(pos[i] + g / 2 + 1.0, pos[i + 1] - g / 2 - 1.0) for i in range(len(segs)) if abs(segs[i][2]) < 1e-12 and lens[i] > g + 2.0]
+    bent = [(pos[i] + g / 2 + 0.2, pos[i + 1] - g / 2 - 0.2) for i in range(len(segs)) if abs(segs[i][2]) > 1e-12 and lens[i] > g + 0.4 and _arc(*segs[i])[2] > 3 * g]
     at = []
     for i in range(n):
         want = (i + 0.5) * T / n
-        c = [min(max(want, a), b) for a, b in spans]
-        c = [v for v in c if all(min(abs(v - o), T - abs(v - o)) > g + 2.0 for o in at)]
+        for sp in (spans, bent):
+            c = [min(max(want, a), b) for a, b in sp]
+            c = [v for v in c if all(min(abs(v - o), T - abs(v - o)) > g + 2.0 for o in at)]
+            if c:
+                break
         if not c:
-            raise BadJob(f"laser_p3: no straight stretch for tab {i + 1} of {n}")
+            raise BadJob(f"laser_p3: no room for tab {i + 1} of {n}")
         at.append(min(c, key=lambda v: abs(v - want)))
     at.sort()
     return [_sub(verts, True, a + g / 2, (at[i + 1] if i + 1 < n else at[0] + T) - g / 2) for i, a in enumerate(at)]
@@ -396,7 +368,8 @@ def _plan(placed, kerf, lead, W, H, skeleton):
     for p in placed:
         arcs = [(x, y, r + d) for x, y, r in p["arcs"] for d in (k, -k) if r + d > 0]
         for i, r in enumerate([p["path"].exterior] + list(p["path"].interiors)):
-            cs.append({"part": p["name"], "outer": i == 0, "verts": _ring(r.coords, arcs), "area": _ringpoly(r), "tabs": p["tabs"] if i == 0 else None})
+            a, b, c, d = r.bounds
+            cs.append({"part": p["name"], "outer": i == 0, "verts": _ring(r.coords, [q for q in arcs if q[0] + q[2] > a - 0.01 and q[0] - q[2] < c + 0.01 and q[1] + q[2] > b - 0.01 and q[1] - q[2] < d + 0.01]), "area": _ringpoly(r), "tabs": p["tabs"] if i == 0 else None})
     items, skipped, need, lines = [], 0, 0, [c["area"].exterior for c in cs]
     for p in placed:
         items += [{"op": "ENGRAVE", "part": p["name"], "verts": v, "closed": True} for v in p["engrave"]] + [{"op": "SCORE", "part": p["name"], "verts": v, "closed": c} for v, c in p["score"]]
@@ -537,6 +510,9 @@ def read_svg(path):
         if e.get("transform"):
             raise ValueError("transform not expected")
         t = tag(e)
+        odd = set(e.attrib) - {"id", "stroke", "stroke-width", "fill", "cx", "cy", "r", "d"} - ({"width", "height", "viewBox", "version"} if e is root else set())
+        if odd and t not in ("text", "tspan"):
+            raise ValueError(f"attribute {sorted(odd)[0]} on {t} not expected")                  # style, class, display, clip-path ... can hide, recolour or move a line
         if t in ("svg", "g"):
             for c in e:
                 walk(c, stroke)
@@ -609,7 +585,7 @@ def read_dxf(path):
     """an ASCII DXF straight from its group codes (no ezdxf): LINE, ARC, CIRCLE, LWPOLYLINE in file order, layer = operation, scaled by $INSUNITS. Raises on other entities."""
     raw = open(path, encoding="utf-8", errors="replace").read().splitlines()
     g = [(int(raw[i]), raw[i + 1].strip()) for i in range(0, len(raw) - 1, 2)]
-    head, sec, ents, i = {}, None, [], 0
+    head, sec, ents, i, lays = {}, None, [], 0, {}
     while i < len(g):
         c, v = g[i]
         if c == 0 and v == "SECTION":
@@ -623,6 +599,14 @@ def read_dxf(path):
             while j < len(g) and g[j][0] not in (0, 9):
                 head.setdefault(v, {})[g[j][0]] = g[j][1]
                 j += 1
+            i = j
+            continue
+        elif sec == "TABLES" and c == 0 and v == "LAYER":
+            j, L = i + 1, {}
+            while j < len(g) and g[j][0] != 0:
+                L[g[j][0]] = g[j][1]
+                j += 1
+            lays[L.get(2, "")] = L
             i = j
             continue
         elif sec == "ENTITIES":
@@ -642,6 +626,18 @@ def read_dxf(path):
         if t in ("TEXT", "MTEXT"):
             out["text"] += 1
             continue
+        if float(d.get(230, 1)) < 0 or abs(float(d.get(210, 0))) + abs(float(d.get(220, 0))) > 1e-9:
+            raise ValueError(f"a mirrored or tilted {t}")
+        lay = d.get(8, "0")
+        L = lays.get(lay, {})
+        if d.get(67, "0") != "0" or d.get(60, "0") != "0" or int(L.get(62, 7)) < 0 or int(L.get(70, 0)) & 1:
+            raise ValueError(f"a hidden {t} on layer {lay} (paper space, invisible, or its layer is off or frozen)")
+        if lay in RANK:                                                                     # the colour must say the same as the layer: Studio goes by colour
+            aci = d.get(62, "256")
+            aci = L.get(62) if aci in ("0", "256") else aci
+            tc = d.get(420, L.get(420) if d.get(62, "256") == "256" else None)
+            if aci != str(next(o[2] for o in OPS if o[0] == lay)) or tc is not None and int(tc) != int(COLOUR[lay][1:], 16):
+                lay = f"?{lay} in another colour"
         if t == "LINE":
             pts, closed = [(F(10), F(20)), (F(11), F(21))], False
         elif t in ("CIRCLE", "ARC"):
@@ -675,7 +671,7 @@ def read_dxf(path):
                     pts.append(tuple(b[:2]))
         else:
             raise ValueError(f"entity {t} not expected")
-        out["paths"].append({"layer": d.get(8, "0"), "xy": np.array(pts), "closed": closed})
+        out["paths"].append({"layer": lay, "xy": np.array(pts), "closed": closed})
     return out
 
 
@@ -730,8 +726,9 @@ def replay(rd, want):
     xy = np.vstack([p["xy"] for _, p in cuts])
     fw, fh = np.ptp(xy, axis=0)
     ww, wh = wb[2] - wb[0], wb[3] - wb[1]
+    mb = unary_union([p["poly"].buffer(k, join_style=2, mitre_limit=10.0) for p in want["parts"]]).bounds           # a mitred path runs further past a sharp tip than the beam's round edge
     slack = 2 * want["lead"] + 0.05
-    bad = abs(fw - ww) > slack or abs(fh - wh) > slack
+    bad = not (ww - 0.05 <= fw <= mb[2] - mb[0] + slack and wh - 0.05 <= fh <= mb[3] - mb[1] + slack)
     C["true_scale"] = {"pass": bool(not bad and rd["true_unit"] and rd["aspect_ok"] and abs(rd["w"] - W) < 0.01 and abs(rd["h"] - H) < 0.01), "file_mm": [round(float(fw), 3), round(float(fh), 3)], "designed_mm": [round(ww, 3), round(wh, 3)], "unit": rd["unit"],
                        "sheet_in_file_mm": [round(rd["w"], 3), round(rd["h"], 3)], **({"looks_like": _scale_name(float((fw + fh) / (ww + wh)))} if bad else {})}
     allxy = np.vstack([p["xy"] for p in rd["paths"]])
@@ -752,14 +749,25 @@ def replay(rd, want):
         for p in _polys(g):
             for h in p.interiors:
                 late += [(int(j), i) for j in tree.query(_ringpoly(h), predicate="contains") if j > i or (j != i and rk[j] == rk[i])]
-    C["order"] = {"pass": not falls and not late, "layer_order_breaks": falls[:5], "cut_after_its_piece_came_loose": sorted(set(late))[:5]}
+    # the cut sheet names one colour per nesting depth; a path in another cut colour may still be in a safe order, but nobody is told to set that colour
+    from shapely import prepare
+    rings = [(_ringpoly(r), i > 0) for p in want["parts"] for i, r in enumerate([p["poly"].exterior, *p["poly"].interiors])]
+    for g, _ in rings:
+        prepare(g)
+    rt, off = STRtree([g for g, _ in rings]), []
+    for i, p in cuts:
+        q = pts[i]
+        d = sum(1 - (rings[j][1] and rings[j][0].exterior.distance(q) < k + 0.5) for j in rt.query(q, predicate="within"))
+        if p["layer"] != f"CUT_D{min(d, MAX_DEPTH)}":
+            off.append(i)
+    C["order"] = {"pass": not falls and not late and not off, "not_the_layer_of_its_depth": off[:5], "layer_order_breaks": falls[:5], "cut_after_its_piece_came_loose": sorted(set(late))[:5]}
     # crossing and double lines
     tr = STRtree(lines)
     a, b = tr.query(lines, predicate="crosses")
     cross = sorted({(int(i), int(j)) for i, j in zip(a, b) if i < j})
     over = [(p["name"], q["name"]) for i, p in enumerate(want["parts"]) for q in want["parts"][i + 1:] if p["poly"].intersects(q["poly"]) and p["poly"].intersection(q["poly"]).area > 1e-6]
     C["no_overlap"] = {"pass": not cross and not over, "crossing_paths": cross[:5], "overlapping_parts": over[:5]}
-    dbl = _double([p["xy"] for _, p in cuts])
+    dbl = sum(_double(q) for q in ([p["xy"] for p in rd["paths"] if (p["layer"].startswith("CUT_D") if op == "CUT" else p["layer"] == op)] for op in ("CUT", "SCORE", "ENGRAVE")) if q)
     C["no_double_cuts"] = {"pass": dbl < 0.2, "length_mm": round(dbl, 3)}
     # sweep the kerf
     swept = unary_union(bufs)
@@ -867,8 +875,9 @@ def replay(rd, want):
             mw = min(mw, d - 2 * k)
         else:
             ms = min(ms, d - 2 * k)
-    near = [x for x, v in (("part", mw < want["min_web"] - 1e-3), ("skeleton", ms < want["min_skeleton"] - 1e-3)) if v]
-    C["no_thin_webs"] = {"pass": not thin and not near, "parts": thin, "between_cuts": near, "min_web_in_part_mm": None if mw == math.inf else round(mw, 3), "min_web_in_skeleton_mm": None if ms == math.inf else round(ms, 3),
+    me = min(min(xy[:, 0].min(), xy[:, 1].min(), W - xy[:, 0].max(), H - xy[:, 1].max()) for xy in (p["xy"] for _, p in cuts)) - k
+    near = [x for x, v in (("sheet edge", me < want["min_skeleton"] - 1e-3), ("part", mw < want["min_web"] - 1e-3), ("skeleton", ms < want["min_skeleton"] - 1e-3)) if v]
+    C["no_thin_webs"] = {"pass": not thin and not near, "parts": thin, "between_cuts": near, "min_web_in_part_mm": None if mw == math.inf else round(mw, 3), "min_web_in_skeleton_mm": None if ms == math.inf else round(ms, 3), "min_web_to_sheet_edge_mm": round(float(me), 3),
                          "limits_mm": [want["min_web"], want["min_skeleton"]], "status": "limits set by the user or by project default; not from a published source"}
     # score and engrave lines where they should be
     bad = {}
@@ -926,7 +935,7 @@ def _time(sheets, settings):
     return r
 
 
-def _cut_sheet(path, job, sheets, sizes, kerf, assumed, settings, tm, W, H, failed):
+def _cut_sheet(path, job, sheets, sizes, kerf, assumed, settings, tm, W, H, failed, imports, pitch, parts):
     def row(o):
         s = settings.get(o, {})
         f = lambda key, u="": f"{s[key]:g}{u}" if s.get(key) is not None else "test first"     # noqa: E731
@@ -934,7 +943,12 @@ def _cut_sheet(path, job, sheets, sizes, kerf, assumed, settings, tm, W, H, fail
     used = [o for o in ("ENGRAVE", "SCORE") if any(i["op"] == o for s in sheets for i in s)]
     o = [f"# Cut sheet: {job.get('material', 'material not given')}, {job['thickness_mm']:g} mm, xTool P3", "", NOTE, ""]
     o += ["**CHECKS FAILED, do not cut: " + ", ".join(failed) + "**", ""] if failed else []
-    o += [f"- Sheets: {len(sheets)} of {W:g} x {H:g} mm. Grain: {job['sheet'].get('grain') or 'none'}.", f"- Kerf in the files: {kerf:g} mm" + (" **(ASSUMED from the lens spot size. Cut the coupon, measure, put kerf_mm in the job.)**" if assumed else " (from the job)."), "",
+    o += [f"- Sheets: {len(sheets)} of {W:g} x {H:g} mm. Grain: {job['sheet'].get('grain') or 'none'}.", f"- Kerf in the files: {kerf:g} mm" + (" **(ASSUMED from the lens spot size. Cut the coupon, measure, put kerf_mm in the job.)**" if assumed else " (from the job)."),
+          "" if not imports else "- From drawings: " + "; ".join(f"{n['file']}: {n['parts_found']} part{'s' if n['parts_found'] > 1 else ''}" + "".join(f", {n[k]} {w}" for k, w in (("duplicates_dropped", "doubled lines dropped"), ("zero_length_dropped", "empty lines dropped"), ("gaps_joined", "gaps joined")) if n[k])
+          + (", left out: " + ", ".join(n["ignored_layers"]) if n["ignored_layers"] else "") for n in imports) + ".",
+          (f"- Slats {pitch:g} mm apart (from the job). Tabs hold {sum(bool(p['tabs']) for s in parts for p in s)} small parts; snap them off by hand." if pitch else
+           "- **Slat spacing not checked.** It can be changed by moving slats and xTool gives no number. " + (f"Smallest part side {min(min(p['poly'].bounds[2] - p['poly'].bounds[0], p['poly'].bounds[3] - p['poly'].bounds[1]) for s in parts for p in s):.1f} mm: " if parts and parts[0] else "")
+           + "a part with a side under two slat spacings can tip or drop. Measure the spacing and put slats.pitch_mm in the job to get tabs."), "",
           "| Operation | Speed | Power | Passes | Source |", "|---|---|---|---|---|"] + [row(x) for x in [u.lower() for u in used] + ["cut"]]
     o += ["", "## In xTool Studio", "1. Import one file per sheet, SVG or DXF, not both. In the editor settings set \"Imported image too large for the canvas\" to \"Keep its size\", and turn on \"Auto-detect units if possible\" for DXF. Keep the DXF auto-close tolerance below the lead-in and tab lengths.",
           "2. Select everything and read W and H. They must match this table. If not, change the SVG DPI in the import settings or use the DXF; don't drag the corner.", "", "| Sheet | W x H must read | dpi 96 taken as 72 | dpi 72 taken as 96 | mm taken as 96 dpi pixels |", "|---|---|---|---|---|"]
@@ -977,25 +991,41 @@ def laser_p3(job, out, log=print, **opts):
         specs += {"finger_box": finger_box, "coupon": coupon}[kind](**{"thickness_mm": t, **a})
     if not specs or len({s["name"] for s in specs}) != len(specs):
         raise BadJob("laser_p3: parts are missing or share a name")
-    flat = []
+    slats = job.get("slats") or {}
+    pitch = float(slats["pitch_mm"]) if slats.get("pitch_mm") else None
+    if slats and not (pitch and pitch > 0):
+        raise BadJob("laser_p3: slats needs pitch_mm, measured on the machine")
+    flat, imports, big = [], [], []
     for sp in specs:
-        p = _part(sp, base)
-        try:
-            p["path"] = kerf_path(p["poly"], kerf)
-        except AttributeError:
-            raise BadJob(f"laser_p3: a hole or outline of {sp['name']} pinches into pieces at {kerf} mm kerf") from None
+        got, note = _parts(sp, base, bool(job.get("test_only")))
+        imports += [note] if note else []
         q = int(sp.get("qty", 1))
-        flat += [{**p, "name": sp["name"] + (f"_{i + 1}" if q > 1 else ""), "grain": sp.get("grain", "free"), "tabs": sp.get("tabs", job.get("tabs"))} for i in range(q)]
+        if q < 1:
+            raise BadJob(f"laser_p3: qty of {sp['name']} must be at least 1")
+        for name, p in got:
+            try:
+                p["path"] = kerf_path(p["poly"], kerf)
+            except AttributeError:
+                raise BadJob(f"laser_p3: a hole or outline of {name} pinches into pieces at {kerf} mm kerf") from None
+            (a, b, c, d), grain = p["path"].bounds, sp.get("grain", "free")
+            if not any((c - a if r % 180 == 0 else d - b) <= BED[0] and (d - b if r % 180 == 0 else c - a) <= BED[1] for r in _angles(grain, sheet.get("grain"))):
+                x0, y0, x1, y1 = p["poly"].bounds
+                big.append(f"{name} is {x1 - x0:.1f} x {y1 - y0:.1f} mm" + (f" (grain {grain} fixes how it lies)" if min(c - a, d - b) <= BED[1] and max(c - a, d - b) <= BED[0] else ""))
+            tabs = sp.get("tabs", job.get("tabs"))
+            if tabs is None and pitch and "tabs" not in sp and min(c - a, d - b) < 2 * pitch:
+                tabs = _auto_tabs(p, kerf, {**AUTO_TABS, **slats.get("tabs", {})})
+            flat += [{**p, "name": name + (f"_{i + 1}" if q > 1 else ""), "grain": grain, "tabs": tabs} for i in range(q)]
+    if big:
+        raise BadJob(f"laser_p3: bigger than the P3's {BED[0]:g} x {BED[1]:g} mm with the kerf, so it can't be cut in one piece: " + "; ".join(big[:20]) + (f"; and {len(big) - 20} more" if len(big) > 20 else ""))
     if len({f["name"] for f in flat}) != len(flat):
         raise BadJob("laser_p3: two parts end up with the same name")
-    guests = _host(flat, sheet.get("grain"), max(gap, 2 * lead)) if job.get("nest_in_holes", True) else {}
-    left, sheets, by = [f for i, f in enumerate(flat) if i not in guests], [], {f["name"]: f for f in flat}
+    left, sheets, by, nests = flat, [], {f["name"]: f for f in flat}, []
     unplaced = []
     while left:
         if len(sheets) >= int(sheet.get("max_sheets", 50)):
             unplaced = [f["name"] for f in left]
             break
-        placed, un, _ = nest([{"name": f["name"], "poly": f["path"], "grain": f["grain"]} for f in left], sheet, kerf, gap)
+        placed, un, how = nest([{"name": f["name"], "poly": f["path"], "grain": f["grain"]} for f in left], sheet, kerf, gap, holes=job.get("nest_in_holes", True))
         if not placed:
             unplaced = un
             break
@@ -1005,10 +1035,9 @@ def laser_p3(job, out, log=print, **opts):
             r = affinity.rotate(f["path"], q["angle_deg"], origin=(0, 0)).bounds
             mv = [(q["angle_deg"], q["geom"].bounds[0] - r[0], q["geom"].bounds[1] - r[1])]
             sh.append((f, mv))
-            sh += [(flat[g], [(a, dx, dy)] + mv) for g, (h, a, dx, dy) in guests.items() if flat[h] is f]
+        nests.append({**how, "free_strip_mm2": round(offcut(placed, W, H, float(sheet.get("margin_mm", 5.0))))})
         sheets.append([_place(f, mv) for f, mv in sh])
         left = [f for f in left if f["name"] in un]
-    unplaced += [flat[g]["name"] for g, v in guests.items() if flat[v[0]]["name"] in unplaced]
     os.makedirs(out, exist_ok=True)
     outputs, per, plans, sizes, lead_info = {}, {}, [], [], {"leads_wanted": 0, "leads_without_room": 0}
     for n, parts in enumerate(sheets, 1):
@@ -1033,6 +1062,11 @@ def laser_p3(job, out, log=print, **opts):
     bad = [p["name"] for s in sheets for p in s if p["angle"] not in _angles(p["grain"], sheet.get("grain"))]
     checks["all_parts_placed"] = {"pass": not unplaced and bool(sheets), "unplaced": unplaced}
     checks["grain_respected"] = {"pass": not bad, "parts": bad}
+    if pitch:
+        loose = [p["name"] for s in sheets for p in s if min(p["path"].bounds[2] - p["path"].bounds[0], p["path"].bounds[3] - p["path"].bounds[1]) < 2 * pitch and not p["tabs"]]
+        checks["small_parts_held"] = {"pass": not loose, "parts": loose, "slat_pitch_mm": pitch, "means": "a part with a side under two slat pitches may rest on one slat or none, and has no tabs"}
+    if any("do_not_cut" in n for n in imports) or job.get("test_only"):
+        checks["released_for_cutting"] = {"pass": False, "why": "the job is marked test_only" + "".join(f"; {n['file']} sits next to {n['do_not_cut']}" for n in imports if "do_not_cut" in n)}
     settings = {k: dict(v) for k, v in job.get("settings", {}).items()}
     mat = str(job.get("material", "")).lower()
     for (m, th), v in SETTINGS.items():
@@ -1040,15 +1074,30 @@ def laser_p3(job, out, log=print, **opts):
             settings["cut"] = dict(v)
     tm = _time(plans, settings)
     failed = [c for c, v in checks.items() if not v["pass"]]
-    outputs["cut_sheet"] = _cut_sheet(os.path.join(out, "cut_sheet.md"), {**job, "thickness_mm": t}, plans, sizes, kerf, assumed, settings, tm, W, H, failed)
+    outputs["cut_sheet"] = _cut_sheet(os.path.join(out, "cut_sheet.md"), {**job, "thickness_mm": t}, plans, sizes, kerf, assumed, settings, tm, W, H, failed, imports, pitch, sheets)
     used = sum(p["poly"].area for s in sheets for p in s) / (W * H * max(1, len(sheets)))
-    metrics = {"sheets": len(sheets), "parts": sum(map(len, sheets)), "kerf_mm": kerf, "kerf_assumed": assumed, "utilisation": round(used, 4), "parts_in_hole_scrap": len(guests), "time": tm, **lead_info,
+    small = round(min((min(p["poly"].bounds[2] - p["poly"].bounds[0], p["poly"].bounds[3] - p["poly"].bounds[1]) for s in sheets for p in s), default=0.0), 2)
+    metrics = {"sheets": len(sheets), "parts": sum(map(len, sheets)), "kerf_mm": kerf, "kerf_assumed": assumed, "utilisation": round(used, 4), "parts_in_hole_scrap": sum(any(_ringpoly(h).contains(q["path"]) for p in s if p is not q for h in p["path"].interiors) for s in sheets for q in s), "nest": nests, "imports": imports,
+               "smallest_part_side_mm": small, "slat_pitch_mm": pitch, "parts_with_tabs": sum(bool(p["tabs"]) for s in sheets for p in s), "time": tm, **lead_info,
                "worst_outside_dimension_error_mm": max((x.get("worst_outside_dimension_error_mm", 0.0) for x in per.get("size", {}).values()), default=None), "limits": lim}
     rep = {"note": NOTE, "checks": checks, "metrics": metrics, "settings": settings or "none given and none sourced: test first",
            "placed": [[{"name": p["name"], "angle_deg": p["angle"], "bounds_mm": [round(v, 3) for v in p["poly"].bounds]} for p in s] for s in sheets]}
     outputs["report"] = os.path.join(out, "laser_p3.json")
     json.dump(rep, open(outputs["report"], "w"), indent=1, default=float)
     return {"outputs": outputs, "checks": checks, "metrics": metrics}
+
+
+def _auto_tabs(p, kerf, want):
+    """the wanted tabs, or fewer when the outline has no room; None when not even one fits (the slat check then fails)"""
+    arcs = [(x, y, r + d) for x, y, r in p["arcs"] for d in (kerf / 2, -kerf / 2) if r + d > 0]
+    v = _ring(p["path"].exterior.coords, arcs)
+    for n in range(int(want["count"]), 0, -1):
+        try:
+            _tab_runs(v, n, float(want["width_mm"]), kerf)
+            return {"count": n, "width_mm": float(want["width_mm"])}
+        except BadJob:
+            continue
+    return None
 
 
 def _place(f, moves):

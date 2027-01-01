@@ -3,8 +3,9 @@
 **Simulation only. Nothing has been cut and no file has been opened in xTool Studio. Cut the coupon on an offcut first.**
 
 `phlasma/cad/laser_p3.py` turns parts into kerf-compensated, ordered, true-scale SVG and DXF sheets, then reads both files back with its own
-text readers, sweeps the kerf along the paths and compares the freed pieces with the designed parts. Tests: `tests/test_laser_p3.py`, 57 tests, 8 s
-on one core (1 Jan 2027, this VM). Example jobs: `examples/cad/laser_p3/` (`box`, `strap`, `coupon`, `coupon_leather`).
+text readers, sweeps the kerf along the paths and compares the freed pieces with the designed parts. Drawings come in through
+`laser_import.py`, parts are nested by `laser_nest.py`. Tests: `tests/test_laser_p3.py` (57) and `tests/test_laser_p3_files.py` (81), about 36 s
+together on one core (1 Jan 2027, this VM). Example jobs: `examples/cad/laser_p3/` (`box`, `strap`, `coupon`, `coupon_leather`).
 
 ## What the maker says (pages opened 1 Jan 2027)
 
@@ -72,19 +73,74 @@ The finger joints of the box parts mate with no overlap and half the clearance o
 | `no_double_cuts` | outline twice; half an edge twice, drawn backwards |
 | `on_the_bed` | sheet shifted so the kerf leaves it |
 | `no_overlap`, `parts_intact` | one part moved into another; line through a part; lead-in on the finished side |
-| `order` | outlines first; hole last; hole in the outline layer; score last; "holes before outlines" with a part nested in scrap |
+| `order` | cut colour that isn't the one of its depth; outlines first; hole last; hole in the outline layer; score last; "holes before outlines" with a part nested in scrap |
 | `no_thin_webs` | 1 mm from hole to edge, between notches, tongue, between holes; 0.8 mm of skeleton |
 | `tabs_hold` | bridge cut through; bridge 0.3 instead of 0.6 mm; no bridges |
 | `arcs_kept`, `marks_in_place`, `layers_known`, `no_stray_pieces` | chords; score moved or relabelled; unknown colour, text; extra square |
 | `grain_respected`, `all_parts_placed` | part turned across the grain; part too long for the sheet |
+
+## Real drawings in (1 Jan 2027)
+
+Every flat DXF and SVG in `examples/mech/stinger_r14`, plus private project files that are not copied here.
+
+| Files | Result |
+|---|---|
+| stinger `scs`, 31 DXF | 28 pass all checks at 1 mm stock. `base_plate` (520 x 848 mm) is refused as bigger than the bed. `stone_pan` is refused until its `bend` layer is given a meaning, then passes. `tower_upright` imports and **fails**: next to its 3.5 mm corner arc at (73.0, 249.2) the drawing leaves a sliver of slot narrower than the kerf |
+| stinger `jigs` (6 SVG) and `laser` (2 SVG, 10 parts) | pass |
+| stinger `drawings`, 15 SVG | refused: no real size in the file (they are drawing sheets in pixels) |
+| laser-boxes sheets, 3 DXF in inches and the same 3 as SVG (30, 24 and 84 parts) | pass; the SVGs need their two colours explained, and `kerf_in_file_mm` takes off the kerf they already hold |
+| jacket patterns, 8 DXF and 8 SVG | refused. First for unexplained layers; with those given, because outlines cross themselves (7 patterns) or have no area (1). These are faults in the drawings |
+| a leather pattern marked DO_NOT_CUT, test input only | refused because of the note; with `test_only` it imports, and every output says it must not be cut |
+
+The importer refuses, with the place in mm: no unit, unit against the job, unexplained layers or colours, hidden layers, text and other things that aren't lines, open outlines (with the size of the gap), branches, crossings,
+tilted or 3D entities, missing blocks, clipped SVG objects. It drops and counts exact duplicates and empty lines. It joins ends within 0.01 mm; `join_gap_mm` allows up to 0.5.
+Colours are never guessed: blue means "inside cuts" in one project and "stitch marks" in another.
+
+Fixed on the way: entities mirrored by extrusion (0,0,-1) came in on the wrong side; blocks and old-style POLYLINE were skipped; unitless files were taken as mm; a file with several parts gave an unclear error.
+
+## Foreign renderers
+
+Chromium (headless screenshot, 0.066 mm per pixel) drew the five full sheets made from the boxes and the stinger plates. No designed line was further than 0.07 mm from ink and no ink further than 0.10 mm from a
+designed line; the stroke is 0.1 mm wide. ezdxf's audit found 0 errors and 0 repairs in each DXF. xTool Studio itself is still untested.
+
+## Nest: before and after
+
+Same parts, 914.4 x 457.2 mm sheets, 6.35 mm margin, 2.54 mm gap, grain fixed.
+
+| Parts | `cut_nest` greedy | `laser_nest` | Time |
+|---|---|---|---|
+| Tusk box, 30 | 2 sheets, 38.6 % | 1 sheet, 77.2 % | 4 s |
+| Lap box, 24 | 2 sheets, 39.2 % | 1 sheet, 78.5 % | 3 s |
+| Course box, 84 | 2 sheets, 39.3 % | 1 sheet, 78.6 % | 6 s |
+| All three, 138 | 4 sheets, 58.6 % | 3 sheets, 78.1 % | 16 s |
+
+Not an optimum. The work is a fixed amount, never a time limit, so the same job always gives the same sheet. The greedy result stays a candidate, so it is never worse per sheet. Sheets with thousands of holes are slower: 15 leather pieces
+with 4051 holes took 135 s in all.
+
+## Small parts, slats and scrap
+
+- xTool gives no slat spacing. The P3 FAQ only says 17 slats come with it and can be moved. Measure it and set `slats.pitch_mm`.
+- A part with a side under two pitches may rest on one slat or none. With a pitch given it gets 2 tabs of 1 mm, and `small_parts_held` fails for any that has none. The 1 mm is xTool's figure for thick, heavy material; the 2 is a project choice.
+  Without a pitch the cut sheet says the spacing was not checked.
+- Strips of scrap between two cuts, and now between a cut and the sheet edge, must be at least `min_skeleton_mm` wide after the kerf.
+- A tabbed part lying in another part's hole is held only by that hole's slug, which comes loose itself.
+
+## Fuzzing the written files
+
+Six jobs, 1,628 edited files: each path moved by 0.05, 0.3 and 2 mm, dropped, doubled, opened by 0.3 and 1 mm, resized by 1 %, given every other colour, moved first or last; whole sheets mirrored, rescaled by 72/96 and by 0.1 %, reversed.
+What passes is harmless: a symmetric path or part mirrored onto itself, and outlines swapped within their own layer.
+
+Found and fixed: a hole in a cut colour the cut sheet doesn't list; a DXF path whose colour disagrees with its layer; hidden, paper-space or mirrored DXF entities; doubled score lines; SVG `style`, `display` or `class` on a path; a false scale
+alarm on sharp tips.
 
 ## Limits
 
 - Edge tolerance 0.02 mm, minimum web in a part (half the thickness) and minimum skeleton (1 mm) are project limits the user can set. No source found for them.
 - The kerf is a constant slot. Taper, charring, flare-ups, warped stock, wood movement and parts tipping on the slats are not modelled.
 - The time estimate has no acceleration, so it is a lower bound. Without a cut speed it only gives lengths and a table.
-- The nest is the greedy one from `cut_nest`. Parts go into hole scrap one per hole, centred.
-- The source DXF reader takes LINE, ARC, CIRCLE, LWPOLYLINE, SPLINE and ELLIPSE; the last two become chords.
+- The nest turns parts in steps of 90 degrees only. Scrap tongues inside a notch of one part are not checked for width.
+- Splines, ellipses and Beziers become chords within 0.002 mm. SVG styles are read from attributes and plain tag, class and id rules only.
+- Sharp tips count as thin material, so a pointed part can fail `no_thin_webs` until `min_web_mm` is lowered.
 
 ## Sources
 
