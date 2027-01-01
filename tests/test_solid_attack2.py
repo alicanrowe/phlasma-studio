@@ -1,4 +1,4 @@
-"""Adversarial review of solid_plastic, solid_bolted_fe and the error band of solid_contact, 1 Jan 2027. Every test states the RIGHT answer and fails today (strict xfail): remove the
+"""Adversarial review of solid_plastic, solid_bolted_fe and the error band of solid_contact, 1 Jan 2027. Every test states the RIGHT answer; the ones marked strict xfail still fail: remove the
 mark with the fix. Simulation only, nothing built."""
 import math
 
@@ -87,7 +87,6 @@ def joint(top, load, maxh=12.0, preload=20000.0, **kw):
 PAD = (-30, -30, 0, 30, 30, 16)
 
 
-@pytest.mark.xfail(strict=True, reason="finding 3: bolted_fe judges part stress without solid_contact's error band, and excuses a 22 % mesh change")
 def test_3_thin_ligaments_past_yield():
     """an arm with two r 9.6 holes in 20 mm width (0.4 mm ligaments), 400 N: converged peak 159 MPa (0.6 / 0.4 / 0.28 mm elements: 158.7, 158.4, 159.3), yield 125: factor 0.79"""
     arm = box(29, -10, 0, 85, 10, 6) - rod(9.6, -1, 7, 47.2) - rod(9.6, -1, 7, 66.8)
@@ -95,15 +94,13 @@ def test_3_thin_ligaments_past_yield():
     assert not res["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 5: tightening with friction creeps and hits MAX_ITER when a part is long")
 def test_5_joint_with_an_arm_is_solved():
-    """20 N on a 20 x 3 arm 100 mm long: 2.6 Nm against a 19 kN clamp, 67 MPa in the arm. Sound, but 'NOT CONVERGED: the joint slides or opens without limit'"""
+    """20 N on a 20 x 3 arm 100 mm long: 2.6 Nm against a 19 kN clamp, 67 MPa in the arm. Sound; it was 'NOT CONVERGED: the joint slides or opens without limit'"""
     s = joint(box(*PAD) + box(29, -10, 0, 130, 10, 3), [{"select": at("x", 130), "force": [0, 0, 20]}])
     con, own, bolts, _, _ = SB._normalise(s)
     assert SB.solve(con, own, bolts, ".")[1]["converged"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 6: scatter 1.6 is applied as max / min = 2.08")
 def test_6_tightening_factor_is_max_over_min():
     """VDI 2230 alpha_A = F_max / F_min. 85 Nm on M12 8.8 (35.4 kN, about 75 % of proof) gives 27.2 to 43.6 kN, which passes when typed as preload_range_n"""
     s = joint(box(*PAD), [{"select": at("x", v), "force": [0, 0, 2000]} for v in (30, -30)], bolt={"preload_n": None, "torque_nm": 85, "tightening_scatter": 1.6})
@@ -111,7 +108,6 @@ def test_6_tightening_factor_is_max_over_min():
     assert b.Fmin == pytest.approx(27244, rel=1e-3) and np.isclose(b.Fmax / b.Fmin, 1.6)
 
 
-@pytest.mark.xfail(strict=True, reason="finding 7: a load typed in kN leaves no trace in the rows")
 def test_7_a_load_that_does_nothing_is_named():
     """2 N instead of 2 kN on an M12 joint passes, and no row says that the load is next to nothing (solid_plastic has a warning, outside its rows)"""
     res = SB.bolted_fe_check(joint(box(*PAD), [{"select": at("x", 30), "force": [0, 0, 2.0]}], bolt_mesh_mm=7))
