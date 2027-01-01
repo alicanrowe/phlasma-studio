@@ -1,6 +1,6 @@
 """Request text -> a job, with what was assumed and what is missing. No language model: a fixed vocabulary of nouns, units and cue words.
 
-phlasma.request.parse (the request module) is used when it is installed and names a verb the window has; otherwise the adapter here answers, with the
+A kind of part the window knows is read by the adapter here. What it does not know goes to phlasma.request.parse, whose answer is used when it names a verb the window has. Both give the
 same shape: {"verb", "module", "job", "assumed": [{"key", "value", "why"}], "missing": [{"key", "question"}], "refused": null | reason}, plus
 "unread": the numbers in the text that no input took. A key can be in both `job` and `assumed`: the job holds the value, `assumed` says how it was read.
 
@@ -74,19 +74,22 @@ NUM = re.compile(r"(?<![\w.,/])(?P<sign>-\s?)?(?:(?P<whole>\d+)[\s-]+(?P<n>\d+)\
 
 
 def parse(text):
-    """a garment when one is named; then the request module's answer when it has one the window can use, else the adapter's"""
+    """a garment when one is named; then a kind of part the adapter knows; then the request module's answer when the window can use it"""
     from .garment_cues import parse as garment
     g = garment(text)
     if g:
         return g
+    mine = adapter(text)
+    if mine.get("verb"):
+        return mine
     try:
         from ..request.parse import parse as real
         r = real(text)
-        if isinstance(r, dict) and isinstance(r.get("job"), dict) and (r.get("verb") in CATALOG or (r.get("refused") and not r.get("verb"))):
+        if r.get("verb") == "make" and "make" in CATALOG and not r.get("refused") and isinstance(r.get("job"), dict):
             return r
-    except Exception:  # noqa: BLE001 - not installed, or it failed: the adapter still answers
+    except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
-    return adapter(text)
+    return mine
 
 
 def _clean(text):

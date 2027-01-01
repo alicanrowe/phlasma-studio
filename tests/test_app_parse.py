@@ -147,7 +147,7 @@ def test_shape_for_any_text():
                 assert k in ins and (ins[k]["type"] == "choice" or ins[k]["min"] <= v <= ins[k]["max"])
 
 
-def test_falls_back_when_the_request_module_names_a_verb_the_window_lacks(monkeypatch):
+def test_the_request_module_is_asked_only_about_what_the_window_does_not_know(monkeypatch):
     import sys
     import types
     m = types.ModuleType("phlasma.request.parse")
@@ -155,15 +155,16 @@ def test_falls_back_when_the_request_module_names_a_verb_the_window_lacks(monkey
     pk.__path__ = []
     monkeypatch.setitem(sys.modules, "phlasma.request", pk)
     monkeypatch.setitem(sys.modules, "phlasma.request.parse", m)
-    ok = {"verb": "clamp", "module": "cad", "job": {"opening_mm": 33}, "assumed": [], "missing": [], "refused": None}
+    ok = {"verb": "make", "module": "cad", "job": {"spec": {}}, "assumed": [], "missing": [], "refused": None}
+    monkeypatch.setitem(P.CATALOG, "make", P.CATALOG.get("make", {}))
     m.parse = lambda t: ok
-    assert P.parse("a clamp that opens 80 mm") == ok
-    m.parse = lambda t: {**ok, "verb": "rocket"}
-    assert P.parse("a clamp that opens 80 mm")["job"] == {"opening_mm": 80}
+    assert P.parse("a flat plate 80 by 40 mm") == ok and P.parse("a clamp that opens 80 mm")["job"] == {"opening_mm": 80}
+    for other in ({"verb": "rocket"}, {"verb": "spring"}, {"refused": "No."}):
+        m.parse = lambda t, other=other: {**ok, **other}
+        assert P.parse("a flat plate 80 by 40 mm")["refused"] == P.adapter("a flat plate 80 by 40 mm")["refused"]
 
     def boom(t):
         raise RuntimeError
     m.parse = boom
     assert P.parse("a clamp that opens 80 mm")["verb"] == "clamp"
-    m.parse = lambda t: {**ok, "verb": None, "job": {}, "refused": "No."}
-    assert P.parse("a toaster")["refused"] == "No."
+    assert P.parse("a toaster")["refused"]
