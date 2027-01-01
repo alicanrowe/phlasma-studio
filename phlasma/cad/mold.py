@@ -39,7 +39,10 @@ def load_parts(job):
     import trimesh
     d = job["mold"]
     parts = {}
+    seal = [k for k, v in job.get("parts", {}).items() if v.get("role") == "seal"]
     for p in sorted(glob.glob(os.path.join(d, "*.stl"))):
+        if any(re.search(k, os.path.basename(p)) for k in seal):
+            continue                  # cord, clay, tape: stops the pour in moldcheck, carries nothing here
         parts[os.path.basename(p).split("_")[0]] = trimesh.load(p)
     return parts
 

@@ -8,6 +8,8 @@ using volumetric techniques"; distance-transform wall thickness after Hildebrand
 Physics (closed form, each cited):
   form_pressure     fluid pressure p = rho g h for flowable premix (ACI 347R-14 s.5, fluid limit; GFRC premix is poured and
                     vibrated, so the fluid assumption is the safe one). Sums to the push-off along every part's pull and the core uplift.
+  seals             job "parts" role "seal": gasket cord, clay or tape as solids of their own. They close the seams for the fill and are left out of every
+                    other check. A seam that is open in the STLs and has no seal part still leaks, and fails.
   shell_plate       a mold wall between bolts, as a rectangular plate with fixed edges under uniform pressure (Roark's Formulas
                     for Stress and Strain 8th ed., Table 11.4 case 8a, long-side coefficients), max deflection and stress.
   bolts_missing     the bolts counted for a piece are not drilled in its STL (through holes from the Euler characteristic).
@@ -181,6 +183,13 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
             continue
         occ, _ = vx.rasterize(m, grid)
         solid |= occ
+    # what the builder puts in the seams (cord, clay, tape) is a part of its own with role "seal": it stops the pour, it is not a mold piece
+    seals = [n for n in mold_names if vx.role_of(n, sp) == "seal"]
+    mold_names = [n for n in mold_names if n not in seals]
+    if seals:
+        rep["seals"] = {"count": len(seals), "volume_cm3": round(sum(rep["parts"][n]["volume_cm3"] for n in seals), 1), "not_closed": [n for n in seals if not rep["parts"][n]["closed_solid"]]}
+        for n in seals:
+            rep["parts"].pop(n)
     empty = ~solid
     r_big = 0.75 * wall
     de = ndimage.distance_transform_edt(empty, sampling=res)
@@ -390,6 +399,14 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
         a_w = MG.washer_area(W)
         Bm = P["bridge"]
         bm = beam_centre(R["count"] * load, Bm["span_mm"], Bm["E_mpa"], Bm["b_mm"], Bm["h_mm"])
+        if Bm.get("part"):                                   # a tube or a pair of planks: the section is measured on the part, not typed
+            m_ = next((solid_parts[n] for n in solid_parts if re.search(Bm["part"], n)), None)
+            sec = MG.beam_section(m_) if m_ is not None else None
+            if sec is None:
+                flag("holddown_unchecked", "bridge", f"no part {Bm['part']!r} to measure the bridge section on")
+            else:
+                M_ = bm["moment_nmm"]
+                bm = {"moment_nmm": M_, "stress_mpa": M_ / sec["S_mm3"], "deflection_mm": R["count"] * load * Bm["span_mm"] ** 3 / (48 * Bm["E_mpa"] * sec["I_mm4"]), **sec}
         end = (Bm["length_mm"] - 2 * R["x_mm"]) / 2.0
         rep["holddown"].update({"rod_stress_mpa": round(sigma_rod, 1), "rod_yield_margin": round(R["fy_mpa"] / sigma_rod, 2),
                                 "washer_bearing_mpa": round(load / a_w, 2), "washer_allow_mpa": W["fc_perp_mpa"],

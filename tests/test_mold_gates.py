@@ -170,6 +170,19 @@ def test_shrink_stress_equal_to_strength_fails(tmp_path):
     assert "shrink_crack" not in kinds(1.95)
 
 
+def test_open_seam_leaks_until_a_seal_part_closes_it(tmp_path):
+    d = str(tmp_path / "m")
+    cored(d, gap=6.0)
+    kinds = lambda **k: {f["kind"] for f in MC.analyse(_cored_job(d, **k))["flags"]}
+    assert "leak" in kinds() or "no_pour_path" in kinds()
+    for i, y in enumerate((-50, 50)):
+        box(-3.2, 3.2, y - 6, y + 6, 0, 100).export(f"{d}/SEAL_cord_{i}.stl")
+    r = MC.analyse(_cored_job(d, parts={"^SEAL": {"role": "seal"}}))
+    assert not {"leak", "no_pour_path"} & {f["kind"] for f in r["flags"]} and r["seals"]["count"] == 2 and not any(k.startswith("SEAL") for k in r["parts"])
+    assert not any("SEAL" in str(f["where"]) for f in r["flags"])
+    assert all(not k.startswith("SEAL") for k in MO.load_parts(_cored_job(d, parts={"^SEAL": {"role": "seal"}})))
+
+
 # ---------------------------------------------------------------- joints
 def test_lift_is_shared_and_tipping_goes_to_the_far_bolts():
     X = np.array([[-100, 0], [100, 0]], float)
@@ -270,11 +283,11 @@ def test_short_bolt_narrow_seat_and_washer_count():
 
 def test_fasteners_are_tested_against_each_other():
     # two fasteners that share the same space: no way round is a fault; a second way round for one of them is taken
-    shut = [{"at": np.zeros(3), "a": "A1", "b": "B1", "problems": [], "ways": [("A1", MG._cyl(np.zeros(3), np.array([0, 0, 1.0]), 8, 10))]} for _ in range(2)]
+    shut = [{"at": np.zeros(3), "a": "A1", "b": "B1", "problems": [], "ways": [("A1", MG._cyl(np.zeros(3), np.array([0, 0, 1.0]), 8, 10), {})]} for _ in range(2)]
     MG._choose_sides(shut)
     assert all("overlaps the bolt" in b["problems"][0] for b in shut)
     shut[0]["problems"], shut[1]["problems"] = [], []
-    shut[1]["ways"].append(("B1", MG._cyl(np.array([0, 0, 50.0]), np.array([0, 0, 1.0]), 8, 10)))
+    shut[1]["ways"].append(("B1", MG._cyl(np.array([0, 0, 50.0]), np.array([0, 0, 1.0]), 8, 10), {}))
     MG._choose_sides(shut)
     assert not shut[0]["problems"] and not shut[1]["problems"] and shut[1]["head_on"] == "B1" and not shut[1]["either_way"]
 
@@ -282,6 +295,55 @@ def test_fasteners_are_tested_against_each_other():
 def test_an_unmatched_hole_is_not_a_bolt():
     P = {"A1": box(-60, 60, -60, 60, 0, 7.6, ONE), "B1": box(-60, 60, -60, 60, 7.6, 15.2)}
     assert MC.bolt_holes(P["A1"]) == 1 and gates(P)[1]["hardware"]["bolts"] == 0
+
+
+def _hexpocket(turns=True, low=7.6, rim=5.6, lid=None):
+    """two flanges, the upper one 13.2 mm deep with an 11.5 mm hex pocket cut down to `low` - 2.6 mm over the seam"""
+    P = plates()
+    b = mf.Manifold.cube([120, 120, 5.0 + rim]).translate([-60, -60, 7.6]) - mf.Manifold.cylinder(60, 3.55, 3.55, 48).translate([0, 0, 0])
+    b = b - (MG._hex(np.array([0, 0, 12.6]), np.array([0, 0, 1.0]), 11.5, 30, 0) if turns else mf.Manifold.cylinder(30, 6.9, 6.9, 48).translate([0, 0, 12.6]))
+    o = b.to_mesh()
+    P["B1"] = trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts))
+    if lid is not None:
+        P["X0"] = box(-60, 60, -60, 60, lid, lid + 8)
+    return P
+
+
+def test_captive_nut_is_measured_not_believed():
+    rule = {"bolt_rules": [{"pair": "^A1/B1$", "head_on": "^A1", "head_washers": 2, "nut": "pocket"}]}
+    msg, b = _problems(_hexpocket(), rule)
+    assert msg == "" and b["nut"] == "pocket" and abs(b["nut_seat_mm"] - 5.0) < 0.05
+    assert gates(_hexpocket(), rule)[1]["hardware"]["flat_washers"] == 2                  # none under the nut
+    assert "turning" in _problems(_hexpocket(turns=False), rule)[0]                       # a round hole holds no nut
+    assert "turning" in _problems(_hexpocket(rim=2.4), rule)[0]                           # 2.4 mm of hex is not enough
+    assert "way into its pocket" in _problems(_hexpocket(lid=7.6 + 10.6 + 3), rule)[0]    # 3 mm over the rim: a 5.8 mm nut cannot get in
+    far = [{**rule["bolt_rules"][0], "head_on": "^B1"}]
+    assert _problems(_hexpocket(), {"bolt_rules": far})[0]                                # head on the pocket side: the nut would need a pocket in the other piece
+
+
+def test_a_rule_may_give_its_own_bolt_length():
+    rule = lambda n: {"bolt_rules": [{"pair": "^A1/B1$", "len_mm": n}]}
+    assert "shorter than its stack" in _problems(plates(t=9.5), rule(31.75))[0] and _problems(plates(t=9.5), rule(38.1))[0] == ""
+
+
+def test_hole_axis_comes_from_the_hole_when_the_seam_leans():
+    P = plates(t=10)
+    for k, sg in (("A1", 1), ("B1", -1)):                                     # the seam faces lean 5 degrees, the bolt stays upright
+        m = mf.Manifold.cube([300, 300, 100]).translate([-150, -150, 0 if sg > 0 else -100]).rotate([5, 0, 0]).translate([0, 0, 10])
+        b = mf.Manifold.cube([120, 120, 20]).translate([-60, -60, 0]) - mf.Manifold.cylinder(60, 3.55, 3.55, 48).translate([0, 0, -10]) - m
+        o = b.to_mesh()
+        P[k] = trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts))
+    _, _, bolts = gates(P)
+    assert len(bolts) == 1 and abs(bolts[0]["axis"][2]) > 0.9999
+
+
+def test_bridge_section_is_measured_on_the_part():
+    b, h, t = 50.8, 76.2, 3.05
+    tube = box(-200, 200, -b / 2, b / 2, 10, 10 + h).difference(box(-201, 201, -b / 2 + t, b / 2 - t, 10 + t, 10 + h - t))
+    I = (b * h ** 3 - (b - 2 * t) * (h - 2 * t) ** 3) / 12
+    s = MG.beam_section(tube)
+    assert abs(s["I_mm4"] / I - 1) < 1e-6 and abs(s["S_mm3"] / (I / (h / 2)) - 1) < 1e-6
+    assert MG.beam_section(tube, at=500.0) is None
 
 
 # ---------------------------------------------------------------- release
