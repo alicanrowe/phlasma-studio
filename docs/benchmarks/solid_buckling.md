@@ -2,18 +2,18 @@
 
 `phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
 stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
-(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 43 tests, 51 s). All sources read 1 Jan 2027.
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 60 tests, 48-50 s). All sources read 1 Jan 2027.
 
 ## Results
 
 | case | reference | ours coarse | error | ours fine | error |
 |---|---|---|---|---|---|
 | 1 uniform rod, load multiplier | 60.56 published | 60.13 (1 537 tets) | -0.70 % | 60.63 (3 280) | +0.11 % |
-| 2 stepped rod, tension + compression | 22.50 published | 22.67 (899) | +0.74 % | 22.53 (3 176) | +0.12 % |
+| 2 stepped rod, tension + compression | 22.50 published | 23.05 (459) | +2.44 % | 22.56 (1 613) | +0.27 % |
 | 3 square plate, mode 1 (N/mm) | 379.6 published | 391.3 (384) | +3.07 % | 380.2 (1 944) | +0.15 % |
 | 3 square plate, 2nd symmetric mode | 1054.44 published | 1124.8 | +6.68 % | 1058.2 | +0.36 % |
 | 4 ring, external pressure (psi) | 7.5 published | 7.549 (72) | +0.65 % | 7.502 (288) | +0.02 % |
-| 5 lateral buckling of a narrow cantilever | 0.018924 published (implied) | 0.01936 (1 008) | +2.28 % | 0.01913 (3 720) | +1.09 % |
+| 5 lateral buckling of a narrow cantilever | 0.018924 published (implied) | 0.01936 (1 008) | +2.28 % | 0.01916 (2 820) | +1.23 % |
 | 6 fixed-pinned column, mode 1 (N) | 165 909 closed form (Engesser) | 170 361 (120) | +2.68 % | 166 371 (1 920) | +0.28 % |
 | 6 fixed-pinned column, mode 2 (N) | 478 514 closed form (Engesser) | 500 577 | +4.61 % | 477 381 | -0.24 % |
 
@@ -25,7 +25,8 @@ stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. 
    The Euler value is 60.56, Engesser with Cowper's circle factor 60.49 (closed form). The coarse mesh is low, not high: about six curved
    elements around give a section 0.5 % small, so convergence is not always from above on round parts.
 2. **Stepped rod**, D 11.982 x 200 then D 10 x 100 mm, +1000 N at the free end, -2000 N at the step. Target 22.50 (Roark 7th ed. table
-   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`). Reversed load: factor -9.60, no reference found.
+   15.1 case 2a, as quoted there); LS-DYNA 22.56. VM-LSDYNA-SOLVE-040, same manual (`...-040.html`). A finer mesh (3 176 tets) gives 22.53, +0.12 %. Reversed load:
+   factor -9.60 on that mesh, no reference found.
 3. **Simply supported square plate**, 500 x 500 x 5 mm, E 210 GPa, nu 0.3, edge load. Code_Aster V3.03.110 SSLS110, section 3.3, p. 5: 379.600
    and 1054.44 N/mm (thin-plate theory, k = 4.00 and 11.11; mode 2 of the quarter model is mode 3 of the plate):
    https://ericca.uqtr.ca/fr13.6/man_v/v3/v3.03.110.pdf
@@ -67,14 +68,28 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
 ## What the check judges
 
 - A spec without a yield stress is bad input; the stand-alone verb still runs such a job and writes its modes, but the yield check fails.
+- **Judged values are moved down by the whole change between the two meshes** (buckling factors usually converge from above); each row gives both numbers.
+  The tables above use the raw finer-mesh value.
 - **Elastic row**: lowest positive factor x `knockdown` >= `min_load_factor` (default 3, MY CHOICE, labelled as a default in the row).
 - **Yield row**: the AISC 360 E3 column curve in load factors (0.658^(Fy/Fe) Fy, or 0.877 Fe when Fy/Fe > 2.25), read in Purdue CE 470 notes ch. 4,
   eqs. (4.3)-(4.4): https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf .
   Always at or below the elastic row. A column rule used for every shape: conservative for flat plates, NOT enough for curved shells.
+  The stress in it is the larger of the von Mises level exceeded in 1 % of the volume and the level exceeded in 10 % of the strain energy of the
+  buckling mode, so a slim strut on a big block is judged on its own stress.
+- **Peak-yield row**: the worst spot must stay below yield at the limit (`min_peak_yield_factor`, default = `min_load_factor`), all loads together. Elements
+  touching the rim of a support, a point support or a sharp inside corner count with their volume-mean stress, all others with their highest corner.
+  Peaks at holes count in full, which is strict: lower the key if local yield is acceptable there.
+- **Constant-load row**, when there is a constant load: that load alone must be the same factor away from buckling.
+- **Small-strain row**, only when it fails: typical stress / E at the required load above 5 % (rubber) is outside what this method means.
+- **Symmetry row**, only when it fails: a flat face (square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
+  every combination of the planes is also solved antisymmetric and the lowest mode is judged. A rigid motion this frees is pinned at single nodes (with
+  a warning), which can only stiffen. false = a real frictionless guide. Cut faces at other angles are not detected.
+- **Pressure on a face with a free rim** is not conservative. When the dropped part exceeds 5 %, the dead-load answer is solved too and the lower is judged;
+  flutter cannot be found by an eigenvalue solve of this kind.
+- Several solids in one file need `bonded`: true. Unknown or mistyped keys at any level are refused.
 - **Mesh row**: two meshes, the second with at least 1.5 x the elements (curvature can otherwise fix the mesh whatever maxh is); default 5 %.
 - **Solver row**: bound on the relative eigenvalue error <= 1e-4.
-- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the factor where the typical stress reaches
-  0.1 E, if lower). It is proved by a symmetric factorisation of K + lambda Ks without row exchanges: all pivots positive there, and positive definite at
+- **No positive factor** (pure tension): the elastic row reports a finite LOWER BOUND, 10 x the limit (or the end of the search, if lower). It is proved by a symmetric factorisation of K + lambda Ks without row exchanges: all pivots positive there, and positive definite at
   lambda = 0, so positive definite in between (the lowest eigenvalue is concave in lambda). The test confirms it with a dense eigenvalue solve. The
   same pivot count just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
   factorisation, so the bound rests on the converged eigensolve, and the row says so. Yield is judged as usual.
@@ -92,6 +107,18 @@ R/t 4.5 tube do not; of the 16 stinger_r14/cnc parts only `drum_core` trips it (
 a true 12.8. It errs to the safe side: it also trips on thin curved parts where imperfections matter little (a ring, a shallow arch). STL has no exact
 curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube with fewer than 8 flats is taken as flat walls.
 
+## False passes found by an independent reviewer, now regression tests (1 Jan 2027)
+
+| finding | hand value | before | now judged |
+|---|---|---|---|
+| 8 mm pin at 600 MPa on a big block, yield 250 | 0.42 (load / area) | 5.16, pass | 0.35 with yield, 0.27 at the worst spot, fail |
+| pressure on the free end of a cantilever | 3.66 (Euler) | 14.0, pass | 3.65, fail at 5 |
+| rubber stub, E 5 MPa | 1.2 (Engesser) | "no elastic buckling" | 1.19, fail |
+| constant load at 98 % of buckling, scaled load pulls | 1.02 | pass | constant-load row 1.02, fail |
+| half model of a 20 x 10 x 300 strut | 1.50 (full strut) | 5.99, pass | fails without `symmetry`; 1.505 with it |
+| `"constant": "false"` | | read as true | bad input |
+| two loose blocks in one file | | welded, pass | bad input without `bonded` |
+
 ## Solvers
 
 SuperLU with geometric nested dissection (26 580-dof cube: 5 s against 25 s with MMD ordering). Above 3 500 dofs in the largest separator:
@@ -101,6 +128,5 @@ block took 187 s. Slender parts stay on the direct route (91 476-dof cantilever:
 ## Known limits
 
 Linear: no imperfections, plasticity, contact or shape change before buckling. Symmetric models find symmetric modes only (use `buckling_fixes` for
-the others). Pressure on a face with a free rim: only the symmetric part of its follower stiffness is used, with a warning. "Buckling stress" is the von
-Mises level exceeded in 1 % of the volume (MY CHOICE), so a tiny neck can hide from the yield row: the peak is reported as a warning, check it with
-solid_fea. Forces keep their direction. STL parts are faceted. No thin-shell benchmark was run.
+the others). Modes are searched up to a typical stress of 0.1 E or 4 x yield. "Buckling stress" is the von
+Mises level described above (MY CHOICES: 1 % and 10 %); a peak at a sharp inside corner is averaged over its element, so check fillets with solid_fea. Forces keep their direction. STL parts are faceted. No thin-shell benchmark was run.

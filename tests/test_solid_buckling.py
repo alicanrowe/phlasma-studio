@@ -51,7 +51,7 @@ def test_uniform_rod_lsdyna_039():
     rod = bd.Plane.YZ * bd.Cylinder(50, 2000, align=MINX)
     e = []
     for h in (80, 60):
-        M, r = SB.run(rod, h, curvature=120 / h, fixes=[at("x", 0)], loads=[push(2000, -1e4)], E=2e5, nu=0.3)
+        M, r = SB.run(rod, h, curvature=120 / h, fixes=[at("x", 0)], loads=[push(2000, -1e4)], E=2e5, nu=0.3, reverse=False)
         assert M.loads[0]["resultant_n"][0] == pytest.approx(-1e4, rel=1e-9)  # curved end face: the full load goes in
         e.append(err(r, 60.56))
         assert r["factors"][1] == pytest.approx(r["factors"][0], rel=2e-3)   # round section: the first mode is a pair
@@ -62,8 +62,8 @@ def test_uniform_rod_lsdyna_039():
 def test_stepped_rod_lsdyna_040():
     rod = bd.Plane.YZ * bd.Cylinder(5.991, 200, align=MINX) + bd.Plane.YZ.offset(200) * bd.Cylinder(5, 100, align=MINX)
     e = []
-    for h in (10, 6):
-        _, r = SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3)
+    for h in (12, 8):
+        _, r = SB.run(rod, h, curvature=10 / h, fixes=[at("x", 0)], loads=[push(300, 1000.0), push(200, -2000.0)], E=2e5, nu=0.3, modes=1)
         e.append(err(r, 22.50))
         assert r["reverse_factor"] < 0  # mixed tension and compression: the reversed load buckles too
     assert abs(e[1]) < 0.005 and abs(e[1]) < abs(e[0]), e
@@ -75,7 +75,7 @@ def plate(n):
            {"select": {"box": [[0, 250, 2.5], [250, 250, 2.5]]}, "dofs": "z", "on": "points"}]
     g = np.linspace(0, 250, n + 1)
     # in the buckling step the edges also keep their tangent (Kirchhoff "hard" simple support); held statically that would block Poisson growth
-    return SB.run(mesh=block(g, g, [0, 5]), fixes=sym + mid, loads=[push(250, -250.0)], E=2.1e5, nu=0.3, modes=2,
+    return SB.run(mesh=block(g, g, [0, 5]), fixes=sym + mid, loads=[push(250, -250.0)], E=2.1e5, nu=0.3, modes=2, reverse=False,
                   buckling_fixes=sym + [at("x", 250, "yz"), at("y", 250, "xz")])[1]
 
 
@@ -106,7 +106,7 @@ def test_ring_external_pressure_abaqus_1_2_2():
 
 def test_lateral_buckling_narrow_cantilever_nafems_3dnlg4():
     e = []
-    for half, n in (([0, 1.25, 2.5], 40), ([0, 0.8, 1.6, 2.2, 2.4, 2.5], 60)):
+    for half, n in (([0, 1.25, 2.5], 40), ([0, 0.8, 1.6, 2.2, 2.4, 2.5], 45)):
         z = [-v for v in half[:0:-1]] + half
         _, r = SB.run(mesh=block(np.r_[0, 0.3, 0.8, np.linspace(1.6, 100, n)], [-0.1, 0.1], z), fixes=[at("x", 0)],
                       loads=[{"select": {"plane": "x", "at": 100}, "force": [0, 0, -1]}], E=1e4, nu=0.0, modes=1)
@@ -137,7 +137,7 @@ def strut(loads, **k):
 
 def test_iterative_route_matches_direct():
     g = block(np.linspace(0, 300, 7), np.linspace(0, 200, 5), np.linspace(0, 200, 5))
-    r = [SB.run(mesh=g, fixes=[at("x", 0)], loads=[push(300, -1e6)], E=2e5, nu=0.3, modes=2, solver=s)[1] for s in ("direct", "amg")]
+    r = [SB.run(mesh=g, fixes=[at("x", 0)], loads=[push(300, -1e6)], E=2e5, nu=0.3, modes=2, solver=s, reverse=False)[1] for s in ("direct", "amg")]
     assert "pyamg" in r[1]["solver"]["kind"] and "direct" in r[0]["solver"]["kind"]
     assert np.allclose(r[0]["factors"], r[1]["factors"], rtol=1e-6)
 
@@ -214,7 +214,7 @@ def parts(tmp_path_factory):
 
 
 def spec(**k):
-    return {"name": "strut", "geometry": "slim.step", "maxh_mm": 10, "refine": 6, "E_mpa": 70e3, "nu": 0.33, "yield_mpa": 270, "min_load_factor": 2,
+    return {"name": "strut", "geometry": "slim.step", "maxh_mm": 14, "refine": 9, "E_mpa": 70e3, "nu": 0.33, "yield_mpa": 270, "min_load_factor": 2,
             "fixes": [at("x", 0)], "loads": [push(200, -100.0)], **k}
 
 
@@ -224,14 +224,17 @@ PCR = math.pi ** 2 * 70e3 * (20 * 4 ** 3 / 12) / (4 * 200 ** 2)  # free-end colu
 def test_check_passes_and_rejects(parts):
     ok = SB.buckling_check(spec(), parts)
     assert ok["pass"], ok["rows"]
-    assert ok["rows"][0]["value"] == pytest.approx(PCR / 100, rel=0.02)
+    j = ok["result"]["judged"]
+    raw, coarse = (q["factors"][0] for q in ok["result"]["runs"][::-1])
+    assert raw == pytest.approx(PCR / 100, rel=0.02) and j["elastic_finer_mesh"] == raw
+    assert ok["rows"][0]["value"] == pytest.approx(raw - abs(coarse - raw)) and f"{raw:.3g} on the finer mesh" in ok["rows"][0]["text"]
     assert ok["rows"][1]["value"] == pytest.approx(0.877 * ok["rows"][0]["value"], rel=1e-6)  # slender: AISC elastic branch
     for r in ok["rows"]:
         assert set(r) == {"text", "plain", "pass", "value", "limit", "op", "unit", "method", "assumes"} and r["op"] in (">=", "<=")
     assert "imperfections" in ok["rows"][0]["assumes"] and "NO imperfection knock-down" in ok["rows"][0]["assumes"]
     json.dumps(ok)
     bad = SB.buckling_check(spec(loads=[push(200, -300.0)]), parts)  # 300 N on a 461 N strut: factor 1.5
-    assert not bad["pass"] and [r["pass"] for r in bad["rows"]] == [False, False, True, True]
+    assert not bad["pass"] and [r["pass"] for r in bad["rows"]] == [False, False, True, True, True]
     kd = SB.buckling_check(spec(knockdown=0.4), parts)
     assert not kd["rows"][0]["pass"] and kd["rows"][0]["value"] == pytest.approx(0.4 * ok["rows"][0]["value"])
 
@@ -263,7 +266,7 @@ def test_tension_with_an_unconverged_solver_still_fails(parts, monkeypatch):
 
 def test_thin_curved_shell_needs_a_knockdown(parts):
     bd.export_step(bd.Plane.YZ * (bd.Cylinder(20, 30, align=MINX) - bd.Cylinder(18.5, 30, align=MINX)), os.path.join(parts, "tube.step"))
-    s = spec(geometry="tube.step", maxh_mm=8, refine=5.5, loads=[push(30, -10e3)], max_mesh_change=1.0)
+    s = spec(geometry="tube.step", maxh_mm=10, refine=7, loads=[push(30, -10e3)], max_mesh_change=1.0)
     r = SB.buckling_check(s, parts)
     bad = [q for q in r["rows"] if not q["pass"]]
     assert not r["pass"] and len(bad) == 1 and "knockdown" in bad[0]["text"] and 10 < bad[0]["value"] < 20  # R/t is 12.8
@@ -287,7 +290,7 @@ def test_shell_detector_flat_and_solid_parts_do_not_trip():
 
 def test_check_fails_when_mesh_unsettled_or_solver_fails(parts, monkeypatch):
     r = SB.buckling_check(spec(max_mesh_change=1e-5), parts)
-    assert not r["pass"] and [q["pass"] for q in r["rows"]] == [True, True, False, True]
+    assert not r["pass"] and [q["pass"] for q in r["rows"]] == [True, True, True, False, True]
     r = SB.buckling_check(spec(loads=[push(200, -600.0, constant=True), push(200, -1.0)]), parts)
     assert not r["pass"] and "constant load alone" in r["rows"][0]["text"]
     monkeypatch.setattr(SB, "MAX_RESIDUAL", 1e-30)
@@ -295,10 +298,87 @@ def test_check_fails_when_mesh_unsettled_or_solver_fails(parts, monkeypatch):
     assert not r["pass"] and r["rows"][0]["value"] is None and "NOT FOUND" in r["rows"][0]["text"]
 
 
+# ---------------------------------------------------------------- false passes found by the independent reviewer, 1 Jan 2027
+def rows_of(r):
+    return dict(zip(r["result"]["row_names"], r["rows"]))
+
+
+@pytest.fixture(scope="module")
+def bar(parts):
+    """10 x 10 x 150 mm cantilever, E 200 GPa: Euler 18 277 N"""
+    bd.export_step(bd.Box(150, 10, 10, align=(bd.Align.MIN,) * 3), os.path.join(parts, "bar.step"))
+    return {"geometry": "bar.step", "maxh_mm": 16, "refine": 10, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 5000, "min_load_factor": 3, "fixes": [at("x", 0)]}
+
+
+def test_review_small_overloaded_member_fails(parts):
+    """A5: an 8 mm pin at 600 MPa (yield 250) on a big block, 0.1 % of the volume, used to pass with 5.16; load / area gives 0.42"""
+    low = (bd.Align.CENTER, bd.Align.CENTER)
+    bd.export_step(bd.Box(50, 50, 30, align=(*low, bd.Align.MAX)) + bd.Cylinder(4, 12, align=(*low, bd.Align.MIN)), os.path.join(parts, "pin.step"))
+    load = {"select": {"plane": "z", "at": 12}, "force": [0, 0, -600 * 16 * math.pi]}
+    s = {"geometry": "pin.step", "maxh_mm": 14, "refine": 11, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "min_load_factor": 2, "max_mesh_change": 0.3,
+         "fixes": [at("z", -30)], "loads": [load]}
+    r = rows_of(SB.buckling_check(s, parts))
+    assert not r["peak_yield"]["pass"] and r["peak_yield"]["value"] < 0.43
+    assert not r["load_factor_with_yield"]["pass"] and r["load_factor_with_yield"]["value"] < 0.43
+    M, q = SB.run(os.path.join(parts, "pin.step"), 11, fixes=s["fixes"], loads=[{**load, "force": [0, 0, 600 * 16 * math.pi]}], E=2e5, nu=0.3, reverse=False)
+    assert 600 * 0.95 < q["peak_von_mises_mpa"] < 600 * 1.6  # in tension there is no buckling mode to point at the pin: the peak still does
+
+
+def test_review_pressure_on_a_free_end_is_judged_as_dead_load(parts, bar):
+    """A6: the follower model alone said 14.0; a real press pushes along a fixed line: 3.66"""
+    r = SB.buckling_check({**bar, "min_load_factor": 5, "loads": [{"select": {"plane": "x", "at": 150}, "pressure": 50}]}, parts)
+    fine = r["result"]["runs"][-1]
+    assert not r["pass"] and r["rows"][0]["value"] == pytest.approx(3.655, rel=0.02)
+    assert fine["pressure_model_judged"] == "dead" and "flutter" in r["rows"][0]["assumes"]
+
+
+def test_review_soft_stub_is_not_told_it_cannot_buckle(parts):
+    """A7: E 5 MPa, yield 15 MPa: buckles at 1.26 x load (stress 0.1 E), which the old 0.1 E search limit hid"""
+    bd.export_step(bd.Box(10, 10, 11, align=(bd.Align.MIN,) * 3), os.path.join(parts, "rubber.step"))
+    s = {"geometry": "rubber.step", "maxh_mm": 6, "refine": 4, "E_mpa": 5.0, "nu": 0.49, "yield_mpa": 15.0, "fixes": [at("z", 0)],
+         "loads": [{"select": {"plane": "z", "at": 11}, "force": [0, 0, -0.1057 * 5 * 100 / 1.2]}], "max_mesh_change": 0.2}
+    r = SB.buckling_check(s, parts)
+    assert not r["pass"] and 1.0 < r["result"]["judged"]["elastic"] < 1.35 and not rows_of(r)["small_strain"]["pass"]
+
+
+def test_review_constant_load_close_to_buckling_fails(parts, bar):
+    """A8: 98 % of the buckling load is always there and the scaled load pulls: only the constant-load row can see it"""
+    r = SB.buckling_check({**bar, "loads": [push(150, -0.98 * 18277, constant=True), push(150, 2000.0)]}, parts)
+    c = rows_of(r)["constant_load_factor"]
+    assert not r["pass"] and rows_of(r)["load_factor"]["pass"] and not c["pass"] and c["value"] == pytest.approx(1.02, abs=0.02)
+    r = SB.buckling_check({**bar, "loads": [push(150, -0.2 * 18277, constant=True), push(150, 2000.0)]}, parts)
+    assert r["pass"] and rows_of(r)["constant_load_factor"]["value"] == pytest.approx(5.0, rel=0.02)
+
+
+def test_review_half_model_needs_symmetry_and_finds_the_weak_mode(parts):
+    """A14: a 20 x 10 x 300 strut cut in half (5 mm): the cut face hides the weak mode, factor 5.99 instead of 1.51"""
+    bd.export_step(bd.Box(300, 20, 5, align=(bd.Align.MIN,) * 3), os.path.join(parts, "half.step"))
+    s = {"geometry": "half.step", "maxh_mm": 20, "refine": 12, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 1000, "fixes": [at("x", 0), at("z", 0, "z")],
+         "loads": [push(300, -9138.5 / 3)]}
+    r = SB.buckling_check(s, parts)
+    assert not r["pass"] and [n for n, q in rows_of(r).items() if not q["pass"]] == ["symmetry_given"]
+    r = SB.buckling_check({**s, "symmetry": True}, parts)
+    assert not r["pass"] and r["rows"][0]["value"] == pytest.approx(1.5, rel=0.02) and r["result"]["judged"]["supports"] == "antisymmetric about z = 0"
+    assert SB.buckling_check({**s, "symmetry": False}, parts)["pass"]  # a real frictionless guide
+
+
+def test_review_two_loose_blocks_are_not_welded(parts):
+    """A12"""
+    two = [bd.Pos(x, 0, 0) * bd.Box(50, 10, 10, align=(bd.Align.MIN,) * 3) for x in (0, 50)]
+    bd.export_step(bd.Compound(children=two), os.path.join(parts, "stack.step"))
+    s = spec(geometry="stack.step", loads=[push(100, -100.0)])
+    with pytest.raises(BadJob, match="bonded"):
+        SB.buckling_check(s, parts)
+    assert SB.buckling_check({**s, "bonded": True}, parts)["pass"]
+
+
 @pytest.mark.parametrize("change", [
-    {"geometry": "missing.step"}, {"geometry": None}, {"maxh_mm": -1}, {"maxh_mm": "x"}, {"refine": 10}, {"yield_mpa": None}, {"nu": 0.5},
+    {"geometry": "missing.step"}, {"geometry": None}, {"maxh_mm": -1}, {"maxh_mm": "x"}, {"refine": 13}, {"yield_mpa": None}, {"nu": 0.5},
     {"min_load_factor": float("nan")}, {"knockdown": 1.5}, {"loads": []}, {"fixes": [at("x", 999)]}, {"fixes": [at("x", 0, "x")]},
     {"loads": [{"select": {"plane": "x", "at": 200}}]}, {"loads": [push(200, -1.0, constant=True)]}, {"loads": [{"gravity": [0, 0, -9.81]}]},
+    {"loads": [push(200, -1.0, constant="false")]}, {"loads": [{**push(200, -1.0), "follower": "no"}]}, {"reversible": "false"}, {"symmetry": True},
+    {"loads": [push(200, float("nan"))]}, {"loads": [push(0, -1.0)]}, {"loads": [push(200, -1.0, forse=2)]}, {"fixes": [{**at("x", 0), "on": "point"}]},
+    {"fixes": [{"select": {"plane": "x", "at": 0, "tolerance": 1}}]}, {"density_kg_m3": 2.7}, {"fixes": [at("x", 0, "xq")]},
     {"material": "unobtainium"}, {"typo": 1}, {"reversible": True, "loads": [push(200, -1.0), push(200, 1.0, constant=True)]}])
 def test_bad_input(parts, change):
     with pytest.raises(BadJob):
@@ -327,7 +407,7 @@ def old_meshes():
 
 @pytest.fixture(scope="module")
 def old_buck(old_meshes):
-    return {h: SB.run(mesh=m, fixes=[{"select": {"plane": "x", "at": 0.0}}], loads=[push(200.0, -1.0)], E=200e3, nu=0.3, modes=4)[1]["factors"]
+    return {h: SB.run(mesh=m, fixes=[{"select": {"plane": "x", "at": 0.0}}], loads=[push(200.0, -1.0)], E=200e3, nu=0.3, modes=3, reverse=False)[1]["factors"]
             for h, m in old_meshes.items()}
 
 
