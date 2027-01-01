@@ -79,7 +79,7 @@ export function when(t) {
   return { day: date, time: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) };
 }
 
-export const nice = (x) => { const t = String(x ?? '').replace(/[_-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+export const nice = (x) => { const t = String(x ?? '').replace(/_+|-+(?!\w*\d)/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
 /** lower-case the first word, unless it's a name like X or M6 */
 export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 /** how many times what's needed, the one way every margin is said. A failure never rounds up to enough */

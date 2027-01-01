@@ -382,20 +382,25 @@ HOW = {"a (?:little )?bit|a little|slightly|somewhat|a touch|a tad": 0, "much|fa
 BY = ((1.1, 1.25, 1.5), (1.25, 1.5, 2.0))          # a size or a load; a safety margin
 PLAIN = set("""a an the it its it's this that these those to of in by for with and or but then also make made making be is are was should can could would will you please i i'd i'll we want need like me my our us have has give gives set change let get put use using go up down out so if at from on off as into than now just same only instead rather
     about around maybe perhaps bit little much lot far way slightly somewhat very too touch tad great deal considerably part piece thing one some all any new value number size sizes there here when while which what ok okay yes no not do does don't keep leave stay still again next try bring take turn turned add build built design called each both per
-    increase raise extend lengthen widen deepen open reduce lower decrease shorten cut drop more less hold held holding let's made from material version another different""".split())
+    increase raise extend lengthen widen deepen open reduce lower decrease shorten cut drop more less hold held holding fix fixed unfix let's made from material version another different""".split())
 TIMES = {"double": 2.0, "twice": 2.0, "triple": 3.0, "halve": 0.5, "half": 0.5}
 PARTS = {"clamp": {"a_mm": r"frame(?: width)?|spine|arms?", "t_mm": r"plate(?: thickness)?"}}          # sizes the generator picks, which a person may hold
+
+
+def held_now(job):
+    from .words import held_sizes
+    return [h["key"] for h in held_sizes(job)]
 
 
 def _held(t, verb):
     """"make the frame 30 mm wide", "plate 10 mm thick", "let go of the frame width" -> ({key: [v, v] or None}, the text without it)"""
     out = {}
     for k, name in PARTS.get(verb, {}).items():
-        m = re.search(rf"\b(?:let go of|release|free|stop holding|unlock)\s+(?:the\s+)?(?:{name})\b(?: width| thickness)?", t)
+        m = re.search(rf"\b(?:let go of|release|free|stop holding|unlock|unfix)\s+(?:the\s+)?(?:{name})\b(?: width| thickness)?", t)
         if m:
             out[k], t = None, t[:m.start()] + " ; " + t[m.end():]
             continue
-        m = re.search(rf"\b(?:{name})\b(?:\s+(?:is|to|be|at|of|width|thickness|held))*\s+(\d+(?:\.\d+)?\s*[a-z\"]*)(?:\s+(?:wide|thick))?|(\d+(?:\.\d+)?\s*[a-z\"]*)\s+(?:wide |thick )?(?:{name})\b", t)
+        m = re.search(rf"\b(?:{name})\b(?:\s+(?:is|to|be|at|of|width|thickness|held|fixed))*\s+(\d+(?:\.\d+)?\s*[a-z\"]*)(?:\s+(?:wide|thick))?|(\d+(?:\.\d+)?\s*[a-z\"]*)\s+(?:wide |thick )?(?:{name})\b", t)
         q = m and next((q for q in _numbers(" " + (m[1] or m[2]) + " ") if q["kind"] in ("length", "bare")), None)
         if q and q["v"] > 0:
             v = round(q["v"] * 2) / 2
@@ -427,6 +432,9 @@ def edit(text, verb, job):
     put, missing, notes, unread = {}, [], {}, []
     held, t = _held(t, verb)
     put.update(held)
+    m = (words.MARGIN.get(verb) in spec) and re.search(r"\b(?:safety|margin|factor)(?:\s+(?:margin|factor|of|safety|to|at|is))*\s+(\d+(?:\.\d+)?)(?:\s*(?:x|times))?(?![\w.]*\d)|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|times)?\s+(?:safety(?:\s+(?:margin|factor))?|margin|factor of safety)\b", t)
+    if m:          # the number of times over, said by its name
+        put[words.MARGIN[verb]], t = float(m[1] or m[2]), t[:m.start()] + " ; " + t[m.end():]
 
     t = re.sub(rf"\b({GROW}|{SHRINK}|looser|roomier|tighter|slimmer)\s+by\s+(\d[^,;]*?)(?=\s*(?:$|[,;]|\.\s|\b(?:and|then|but)\b))", r"\2 \1", t)          # "deeper by 10 mm" is "10 mm deeper"
 
@@ -489,6 +497,10 @@ def edit(text, verb, job):
     left = t if CATALOG[verb]["module"] == "garment" else re.sub(r"(?<![\w.])-?\d[\d./]*\s*(?:" + "|".join({f"(?:{rx.pattern})" for rx, _, _ in UNITS}) + ")?", lambda m: " ; " if m[0].strip() else m[0], t)
     used = set(put)
     left, sized = _bare(left, verb, spec, now, used, key_near, compared, re.search(r"\d", t))
+    kept = sized.pop("refused", "")
+    if kept and held_now(job) and not put:          # a size someone fixed is the one thing that can keep it heavier than it needs to be
+        put.update(dict.fromkeys(held_now(job)))
+        kept = ""
     for k, (v, why) in sized.items():
         put[k], notes[k] = v, why
     unread += _leftover(left, verb, spec)
@@ -506,8 +518,24 @@ def edit(text, verb, job):
     diff = words.changes(verb, job, new, unit)
     same = [words.low(spec[k]["label"]) for k in put if k in spec and now[k] == put[k]]
     said = (words.label(diff) + "." if len(diff) < 3 else words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
-    why = None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
-    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": _unread_say(unread), "refused": why}
+    why = kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
+    return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": " ".join(x for x in (kept[kept.rfind("The ") :] if said and kept else "", _unread_say(unread)) if x), "refused": why}
+
+
+def _no_less(word, verb, i, now):
+    """what "lighter" and "weaker" get instead of a smaller safety margin"""
+    from .words import joined, low
+    names = {q["key"]: low(q["label"]).split(",")[0] for q in CATALOG[verb]["inputs"]}
+    ask = [names[k] for k in LESS.get(verb, ()) if k in names]
+    metal = next((k for k in ("frame_material", "material") if k in names), None)
+    other = " or make it from aluminium" if metal and now.get(metal) != "6061_T6" else ""
+    keep = f"The {low(i['label'])} stays at {now[i['key']]:g} times."
+    if word == "weaker":
+        return f"{keep} To change it, say the number you want."
+    return f"It's already the lightest that holds what you asked for. To go lighter, ask for a smaller {joined(ask)}{other}. {keep}".replace(" and ", " or ", 1)
+
+
+LESS = {"clamp": ("throat_mm", "opening_mm", "force_n"), "spur_gear": ("torque_nm",), "pressure_vessel": ("inner_diameter_mm", "pressure_mpa"), "shaft_key": ("torque_nm",), "screw_jack": ("load_n",), "stage": ("payload_kg",)}
 
 
 def _bare(left, verb, spec, now, used, key_near, compared, numbers):
@@ -530,7 +558,11 @@ def _bare(left, verb, spec, now, used, key_near, compared, numbers):
         i, was, margin = spec[k], now[k], spec[k]["unit"] == "x"
         f = BY[margin][next((n for rx, n in HOW.items() if m[1] and re.fullmatch(rx, m[1])), 1)]
         down = bool(re.fullmatch(SHRINK + "|tighter|slimmer", word))
-        floor = max(i["min"], min(was, 1.2)) if margin and down else i["min"]
+        if margin and down:          # a looser word never buys less safety: that has to be asked for by its number
+            left = blank
+            out["refused"] = _no_less(word, verb, i, now)
+            continue
+        floor = i["min"]
         step = 0.5 if margin else i["step"]
         to = min(i["max"], max(floor, round(was * (1 / f if down else f) / step) * step))
         to = round(to, 4)

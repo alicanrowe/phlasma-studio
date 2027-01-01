@@ -30,6 +30,7 @@ from . import catalog, fixes, instance, parse, preview, progress, runs, sims, wo
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
+FOLDER = {"cut": "1 Cut/", "send": "2 Send to a shop/", "print": "1 Print/", "buy": "", "proof": "", "more": "More formats/"}      # inside "Save all"
 MAX_BODY = 4_000_000
 MAX_THUMB = 400_000
 mimetypes.add_type("text/javascript", ".js")
@@ -274,6 +275,9 @@ class Handler(BaseHTTPRequestHandler):
             ready = fixes.adopt(b["parent"], verb, b["job"], {k: b[k] for k in ("request", "stated", "why") if k in b}) if b.get("parent") else None
             if ready:      # the fix search already made exactly this part
                 return self._send(201, runs.info(ready))
+            old = None if b.get("again") else runs.find_same(verb, b["job"], b.get("parent"), b.get("stated"))
+            if old:      # solved before with these numbers: that version is the answer
+                return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.CATALOG[verb]["title"])
             self.server.pool.submit(rid)
             return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
@@ -375,10 +379,10 @@ class Handler(BaseHTTPRequestHandler):
         buf, used = io.BytesIO(), {"job.json"}
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
-            for f in words.files(v):
-                src, name = inside(root, *f["path"].split("/")), f["group"] + "/" + f["save_as"]
+            for f in words.files(v, root):
+                src, name = inside(root, *f["path"].split("/")), FOLDER[f["group"]] + f["save_as"]
                 while name in used:
-                    name = name.replace("/", "/_", 1)
+                    name = f"{name.rpartition('/')[0]}/_{name.rpartition('/')[2]}".lstrip("/")
                 if src:
                     used.add(name)
                     z.write(src, name)

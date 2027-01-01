@@ -62,8 +62,8 @@ def say(job, size):
     from .words import HELD, exact, held_sizes, joined
     held = held_sizes(job)
     if len(held) == len(HELD):
-        return "This is the frame at the sizes you held. It fails, so there is nothing to cut."
+        return "This is the frame at the sizes you fixed. It fails, so there is nothing to cut."
     w = f"{exact(size['a'])} mm wide in {exact(size['t'])} mm plate"
     if held:
-        return f"With the {joined([h['label'].lower() for h in held])} held, no frame passes. This is the nearest one, {w}. It fails, so there is nothing to cut."
+        return f"With the {joined([h['label'].lower() for h in held])} fixed, no frame passes. This is the nearest one, {w}. It fails, so there is nothing to cut."
     return f"No frame passes at these numbers. This is the nearest one, {w}. It fails, so there is nothing to cut."

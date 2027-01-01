@@ -21,7 +21,7 @@ export class Dims {
     this.items = (dims || []).filter((d) => d.a && d.b).map((d) => {
       const live = !!(d.input || d.pin), old = was.get(d.id), changed = old != null && Math.abs(old - d.value) > 1e-3, [v, u] = say(d, d.value), deg = u === 'deg' || u === '°';
       const lab = h(live ? 'button' : 'div', { class: `dim${live ? ' live' : ''}${d.held ? ' held' : ''}`, type: live ? 'button' : null, data: { dim: d.id, key: d.input || '' }, onclick: live ? () => this.onPick?.(d, lab) : null, title: live ? `Change ${d.label.toLowerCase()}` : null },
-        h('span', { class: 'dim-name', text: d.label }), ' ', changed ? h('s', { text: say(d, old)[0] }) : null, h('b', { text: `${d.kind === 'diameter' ? '⌀\u2009' : ''}${v}${deg ? '°' : `\u2009${u}`}` }), d.held ? h('em', { text: 'held' }) : null);
+        h('span', { class: 'dim-name', text: d.label }), ' ', changed ? h('s', { text: say(d, old)[0] }) : null, h('b', { text: d.text && !changed ? d.text : `${d.kind === 'diameter' ? '⌀\u2009' : ''}${v}${deg ? '°' : `\u2009${u}`}` }), d.held ? h('em', { text: 'fixed' }) : null);
       const g = s('g', {}, s('path', { class: 'under' }), s('path', { class: 'ext' }), s('path', { class: 'run' }), s('path', { class: 'ticks' }), s('path', { class: 'lead' }));
       this.svg.append(g); this.box.append(lab);
       return { d, lab, g, pr: d.input ? 0 : d.pin ? 1 : 2, spot: spot.get(d.id) ?? null };
@@ -138,7 +138,7 @@ export class Dims {
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(x1 - it.w / 2 - 2, Math.max(x0 + it.w / 2 + 2, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(y0 + it.hh / 2 + 2, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
       it.g.classList.toggle('behind', cloth && !g.cloth && v.hidden(it.d.a) && v.hidden(it.d.b));
       it.lab.style.visibility = it.g.style.visibility = best ? '' : 'hidden'; if (!best) { it.spot = null; continue; }
-      it.lab.classList.toggle('slid', it.spot != null && it.spot !== best.k); it.spot = best.k; taken.push(best.q);
+      it.lab.classList.toggle('slid', !!it.set && it.spot != null && it.spot !== best.k); it.spot = best.k; it.set = true; taken.push(best.q);
       it.lab.style.transform = `translate(${f1(best.q[0])}px,${f1(best.q[1])}px)`; this.draw(it, g, best);
     }
   }

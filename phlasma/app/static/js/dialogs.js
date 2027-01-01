@@ -1,13 +1,13 @@
 // The files for a part, the versions of a part, and the wall of everything made so far.
 import { api } from './api.js';
 import { h, mark } from './dom.js';
-import { bytes, count, low, plural, regroup, when } from './format.js';
+import { bytes, count, low, plural, regroup, when, withUnit } from './format.js';
 import { picture } from './thumbs.js';
 
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 /** the kind of file first, because that is what a shop asks for: "DXF: the outline…" -> DXF, The outline… */
 function kindOf(f) { const m = /^([A-Z0-9]{2,5}): (.*)$/s.exec(f.about || ''); const ext = m?.[1] || (/\.([a-z0-9]+)$/i.exec(f.path)?.[1] || '').toUpperCase().replace(/^STP$/, 'STEP'), name = f.label.replace(new RegExp(`^${ext} `), ''); return { ext, name: cap(name), use: cap(m ? m[2] : f.about || '') }; }
-const isBuy = (f) => /(^|\/)buy\.(json|csv)$/.test(f.path), isDrawing = (f) => /\.svg$/i.test(f.path);
+const isBuy = (f) => /(^|\/)buy\.(json|csv)$/.test(f.path);
 
 export class Files {
   constructor() {
@@ -18,27 +18,31 @@ export class Files {
   }
   edge() { this.body.classList.toggle('more', this.body.scrollHeight - this.body.clientHeight - this.body.scrollTop > 6); }
   open(view, saved = false) {
-    const proof = view.files.filter((f) => f.group === 'proof'), buy = view.files.filter(isBuy), groups = new Map(); for (const f of view.files) if (!proof.includes(f) && !buy.includes(f)) groups.set(f.part, [...(groups.get(f.part) || []), f]); // the server has them in the order to show
-    const row = (f) => { const k = kindOf(f); return h('li', {}, h('a', { href: `${api.file(view.id, f.path)}?download`, download: f.save_as || f.name }, h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) }))); };
-    const pic = h('span', { class: 'f-pic' }), made = [...groups].map(([k, l]) => h('section', { class: 'f-part' }, this.sheet(view, l.find(isDrawing)), h('div', {}, h('h2', { text: k }), h('ul', { class: 'files' }, l.map(row)))));
-    const shop = h('section', { hidden: !buy.length }, h('h2', { text: 'Shopping list' }), h('ul', { class: 'buy' }), buy.length ? h('ul', { class: 'files' }, buy.filter((f) => /csv$/.test(f.path) || buy.length === 1).map(row)) : null);
+    const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
+    const url = (f) => `${api.file(view.id, f.path)}?download`, link = (f, kids, c) => h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids);
+    /** one file on a line of its own: what it is, then how big */
+    const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
+    /** one part on a line, with its files side by side */
+    const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => link(f, [kindOf(f).ext, h('span', { class: 'sr', text: `, ${p}, ${kindOf(f).name}` })], 'f-kind')))))); };
+    const sec = (title, say, body) => h('section', {}, h('h2', { text: title }), say ? h('p', { class: 'f-say', text: say }) : null, body), cut = take('cut'), send = take('send'), print = take('print'), more = take('more'), proof = take('proof'), made = [];
+    if (cut.length) made.push(sec('Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : 'The outline at full size, for a laser, waterjet or router.', byPart(cut)));
+    if (print.length) made.push(sec(cloth ? 'Print it at home' : 'Print it', '', h('ul', { class: 'files' }, print.map(row))));
+    if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.'].filter(Boolean).join(' '), byPart(send)));
+    const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
-    this.cloth = view.module === 'garment'; this.top.textContent = view.status === 'failed' ? 'Files from a version that fails' : 'Files for this part';
+    this.top.textContent = bad ? 'Files from a version that fails' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
     this.body.replaceChildren(...[
-      h('div', { class: 'f-top' }, pic, h('div', {}, view.status === 'failed' ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check. Look at these files, but don’t make the part from them.') : h('p', { class: 'f-gist', text: this.gist(groups, buy) }), h('a', { class: 'solid', href: api.zip(view.id), download: '', autofocus: true, text: `Save all ${plural(view.files.length, 'file')}` }))),
+      h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check. Look at these files, but don’t make the part from them.') : null, h('a', { class: 'solid', href: api.zip(view.id), download: '', autofocus: true, text: 'Save them all' }), h('p', { class: 'f-say', text: `${plural(view.files.length, 'file')} in one folder, sorted as below.` }))),
       ...made, shop,
-      left.length ? h('section', {}, h('h2', { text: todo.length ? 'What you still have to do' : 'Before you make it' }), h('ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
-      proof.length ? h('section', {}, h('h2', { text: 'The checks' }), h('ul', { class: 'files' }, proof.map(row))) : null,
-      h('p', { class: 'dim-text last' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')].filter(Boolean));
+      left.length ? sec(todo.length ? 'Do by hand' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
+      proof.length ? sec('Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
+      more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More formats' }), h('p', { class: 'f-say', text: 'The same things again, for other programs.' }), byPart(more), h('p', { class: 'f-say' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')) : null].filter(Boolean));
+    this.body.querySelector('.f-more')?.addEventListener('toggle', () => this.edge());
     this.d.showModal(); this.body.scrollTop = 0; this.edge();
     if (view.parts?.length) picture(view.id, (u) => { if (u && pic.isConnected) pic.replaceChildren(h('img', { src: u, alt: '' })); }, saved);
     const said = view.shopping || view.buy, list = Array.isArray(said) ? Promise.resolve(said) : buy.some((f) => /json$/.test(f.path)) ? fetch(api.file(view.id, buy.find((f) => /json$/.test(f.path)).path)).then((r) => r.json()) : Promise.resolve([]);
     list.then((l) => { if (!Array.isArray(l) || !l.length) return; shop.hidden = false; shop.querySelector('.buy').replaceChildren(...l.map((x) => h('li', {}, h('b', { text: `${x.qty ?? 1} ×` }), h('span', {}, regroup(x.name), x.spec || x.note ? h('small', { text: regroup([x.spec, x.note].filter(Boolean).join('. ')) }) : null)))); this.edge(); }).catch(() => {});
   }
-  /** the drawing itself, small, so it's plain which part is which */
-  sheet(view, f) { if (!f) return null; const u = api.file(view.id, f.path); return h('a', { class: 'f-sheet', href: u, target: '_blank', rel: 'noopener', 'aria-label': 'Open the drawing' }, h('img', { src: u, alt: '', loading: 'lazy', onerror: (e) => e.target.parentElement.remove() })); }
-  /** what there is, said first: how many parts to make and in which kinds of file */
-  gist(groups, buy) { const n = groups.size, ext = [...new Set([...groups.values()].flat().map((f) => kindOf(f).ext))]; if (!n) return 'The record of the checks.'; const made = [...groups.values()].filter((l) => l.some((f) => f.group === 'make')).length === n && n < 7, one = (x) => (x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x.at(-1)}` : x[0]); if (!made || this.cloth) return `${cap(one([...groups.keys()].map((k) => low(k))))}, as ${one(ext)}.`; return `${cap(count(n))} ${n === 1 ? 'part' : 'parts'} to make: ${one([...groups.keys()].map((k) => low(k)))}. ${n === 1 ? 'It comes' : 'They come'} as ${one(ext)}${buy.length ? ', with a shopping list for the rest' : ''}.`; }
 }
 
 export const WORD = { queued: 'Waiting', running: 'Working', verified: 'Passes', failed: 'Fails a check', refused: 'Can’t be built', error: 'Didn’t finish', cancelled: 'Stopped', done: 'Finished' };
@@ -55,12 +59,13 @@ export const familyOf = (runs, id) => [...family(runs).values()].find((l) => l.s
 export const versionName = (r) => regroup(r.label);
 export function versionFrom(l, r) { const n = l.indexOf(r), p = r.from_version ? r.from_version - 1 : l.findIndex((x) => x.id === r.parent); return p >= 0 && p !== n - 1 ? `from version ${p + 1}` : ''; }
 
+const at = (r) => { const w = when(r.created); return w.day === 'Today' ? w.time : `${w.day === 'Yesterday' ? 'yesterday' : w.day} at ${w.time}`; };
 /** the list of versions, opened from the line that says which one this is */
 export class Versions {
   constructor({ onOpen, onCompare }) { this.onOpen = onOpen; this.onCompare = onCompare; this.el = h('div', { class: 'vers', popover: 'auto', id: 'versions', role: 'dialog', 'aria-label': 'Versions of this part' }); document.body.append(this.el); }
   open(from, l, now) {
     this.el.replaceChildren(h('ol', {}, [...l].reverse().map((r) => h('li', { class: r.id === now ? 'now' : null },
-      h('button', { type: 'button', class: 'vers-go', 'aria-current': r.id === now ? 'true' : null, onclick: () => { this.el.hidePopover(); this.onOpen(r.id); } }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `Version ${l.indexOf(r) + 1}` }), versionName(r) === 'First version' ? '' : ` ${versionName(r)}`, versionFrom(l, r) ? h('small', { text: versionFrom(l, r) }) : null), h('span', { class: 'vers-at', text: r.id === now ? 'on screen' : when(r.created).time })),
+      h('button', { type: 'button', class: 'vers-go', 'aria-current': r.id === now ? 'true' : null, onclick: () => { this.el.hidePopover(); this.onOpen(r.id); } }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `Version ${l.indexOf(r) + 1}` }), versionName(r) === 'First version' ? '' : ` ${versionName(r)}`, h('small', { text: [r.status === 'cancelled' ? 'stopped' : '', versionFrom(l, r), r.weight ? withUnit(r.weight.value, r.weight.unit) : '', at(r), r.id === now ? 'on screen' : ''].filter(Boolean).join(', ') }))),
       r.id !== now && ['verified', 'failed', 'done'].includes(r.status) ? h('button', { type: 'button', class: 'link', onclick: () => { this.el.hidePopover(); this.onCompare(r.id); }, 'aria-label': `Compare with: ${versionName(r)}`, text: 'Compare' }) : h('span')))));
     this.el.showPopover({ source: from }); const r = from.getBoundingClientRect();
     Object.assign(this.el.style, { left: `${Math.max(12, Math.min(innerWidth - this.el.offsetWidth - 12, r.left))}px`, top: `${Math.min(innerHeight - this.el.offsetHeight - 12, r.bottom + 8)}px` });
@@ -87,7 +92,7 @@ export class Wall {
   }
   title(top) { return regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', ')); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
-  apart(l, top, twin) { const n = l.length, w = when(top.created); return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
+  apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
     const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show) pic.style.setProperty('--ph', `url(/img/${top.verb}.webp)`); if (show) this.see.observe(pic);

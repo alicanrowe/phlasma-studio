@@ -3,7 +3,7 @@
 import { exact, num, shown, shownUnit, unit } from './format.js';
 
 const T = {
-  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n}', tail: 'Tightened by hand with {hand_torque_nm} of torque, built to hold {n_frame} the load, and cut from {frame_material}' },
+  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
   stage: { main: 'A two-axis stage with {x_travel_mm} by {y_travel_mm} of travel, carrying {payload_kg} at {max_speed_mm_s}',
     tail: 'Speeding up at {accel_mm_s2}, against {process_force_n}, in steps of {resolution_mm}, with motors {required_margin} as strong as needed' },
   spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },
@@ -23,7 +23,9 @@ export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
-const split = (text) => text.split(/(\{\w+\})/).filter(Boolean).map((t) => (t[0] === '{' ? { key: t.slice(1, -1) } : { text: t }));
+const split = (text) => text.split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
+/** what an amount feels like, said right after it in the sentence */
+export const feel = (k, v) => (k === 'hand_torque_nm' && v > 0 ? `(${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : '');
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {
@@ -57,6 +59,7 @@ export function compose(verb, title, inputs) {
 function drop(toks, by) {
   const out = []; let gone = false;
   for (const t of toks.map((x) => ({ ...x }))) {
+    if (t.feel && !by.has(t.feel)) continue;
     if (t.key && !by.has(t.key)) { const l = out.at(-1); if (l?.text) { l.text = l.text.includes(',') ? l.text.slice(0, l.text.lastIndexOf(',')) : ''; if (!l.text) out.pop(); } gone = true; continue; }
     if (gone && t.text) { const n = t.text.indexOf(','); t.text = n < 0 ? '' : t.text.slice(n); gone = false; if (!t.text) continue; } // the rest of a clause goes with its quantity
     out.push(out.length || !t.text ? t : { text: t.text.replace(/^[\s,]*(?:and\s)?(.)/, (_, c) => c.toUpperCase()) });
@@ -77,7 +80,7 @@ export function choiceLabel(input, v) {
 /** the sentence as plain text, kept as the request of an edited run */
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
-  const say = (t) => { if (t.text) return t.text; const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
+  const say = (t) => { if (t.text) return t.text; if (t.feel) return feel(t.feel, by.get(t.feel)?.value); const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('');
 }
 
@@ -92,7 +95,7 @@ const MEANS = {
   n_frame: 'How many times the load the frame could take before it stays bent.', design_factor: 'How many times the load the teeth could take before they stay bent.', yield_factor: 'How many times the pressure it could take before it stays bent.', safety_factor: 'How many times the load it could take before it stays bent.', strength_factor: 'How many times the load the screw could take before it stays bent.', margin: 'How many times more turning force the motor must have than lifting needs.', required_margin: 'How many times more turning force the motors must have than the move needs.',
 };
 const FEEL = {
-  'N m': (v) => (v <= 8 ? `${num(v)} N m is ${v < 1 ? 'a fingertip twist' : v < 3 ? 'a light twist of the wrist' : 'a firm hand on a short bar'}.` : `${num(v)} N m is ${num(Number((v / 9.81 / 0.5).toPrecision(2)))} kg hanging from a half-metre spanner.`),
+  'N m': (v) => (v <= 8 ? `${num(v)} N m is ${v < 1 ? 'a fingertip twist' : v < 3 ? 'a light twist of the wrist' : 'a firm pull'}: ${num(Number((v / 9.81 / 0.1).toPrecision(2)))} kg on the end of a 10 cm handle.` : `${num(v)} N m is ${num(Number((v / 9.81 / 0.5).toPrecision(2)))} kg hanging from a half-metre spanner.`),
   N: (v) => (v >= 5 ? `${num(v)} N is the weight of about ${num(Number((v / 9.81).toPrecision(2)))} kg.` : ''), MPa: (v) => (v ? `${num(v)} MPa is ${num(v * 10)} bar. A car tyre holds about 2.4.` : ''),
 };
 export const means = (i, v) => [i.hint || i.help || MEANS[i.key], typeof v === 'number' && i.type !== 'choice' ? FEEL[i.unit]?.(v) : ''].filter(Boolean).join(' ');

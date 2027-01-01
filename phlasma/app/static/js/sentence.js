@@ -3,7 +3,7 @@
 import { api } from './api.js';
 import { h, say } from './dom.js';
 import { exact, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
-import { compose, choiceLabel, means, offWord, unitText } from './templates.js';
+import { compose, choiceLabel, feel, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 let uid = 0;
@@ -21,8 +21,8 @@ export function judge(i, text) {
 
 export class Sentence {
   /** onDraft(key, value) while a number is moving, onCommit() when the person asks for it to be solved */
-  constructor({ onDraft, onCommit, onRelease, onHeld, onPeek, room, small = false, auto = true }) {
-    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, onPeek, room, auto, small, boxes: new Map(), drafts: {}, wrong: {} }); // wrong: {key: {text, msg}}, entries that can't be used, kept as they were typed
+  constructor({ onDraft, onCommit, onRelease, onHeld, onPeek, perch, small = false, auto = true }) {
+    Object.assign(this, { onDraft, onCommit, onRelease, onHeld, onPeek, perch, auto, small, boxes: new Map(), drafts: {}, wrong: {} }); // wrong: {key: {text, msg}}, entries that can't be used, kept as they were typed
     this.main = h(small ? 'p' : 'h1', { class: 'say-main' });
     this.tail = h('p', { class: 'say-tail' });
     this.note = h('p', { class: 'say-note' });
@@ -38,10 +38,11 @@ export class Sentence {
     this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, i]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
+    for (const el of this.el.querySelectorAll('.feel')) el.textContent = feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value);
     const assumed = model.inputs.some((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
-      ...(held.length ? [h('span', { class: 'held' }, 'You’re holding ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the held ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'let go' }), ')']), '.')] : []),
+      ...(held.length ? [h('span', { class: 'held' }, 'You fixed ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the fixed ${x.label.toLowerCase()}`, text: withUnit(x.value, x.unit) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Unfix the ${x.label.toLowerCase()}`, text: 'unfix' }), ')']), '.')] : []),
       ...(assumed ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), 'assumed, not asked for')] : []));
   }
 
@@ -50,6 +51,7 @@ export class Sentence {
     this.boxes.clear();
     // a quantity keeps the punctuation that follows it, so a comma never starts a line
     const lay = (toks) => toks.flatMap((t, n) => {
+      if (t.feel) return h('span', { class: 'feel', data: { feel: t.feel } });
       if (t.key) { const p = /^[,.]/.exec(toks[n + 1]?.text || ''); return this.token(this.by.get(t.key), p?.[0] || (n === toks.length - 1 ? '.' : '')); }
       return (toks[n - 1]?.key ? t.text.replace(/^[,.]/, '') : t.text) + (n === toks.length - 1 ? '.' : '');
     });
@@ -182,16 +184,17 @@ export class Sentence {
       this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), i.step || 1)); });
       kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), shownUnit(i)) })));
     }
-    kids.push(this.err); this.solve = null;
-    if (this.auto) { this.solve = h('button', { type: 'button', class: 'solid', onpointerdown: (e) => e.preventDefault(), onclick: () => { if (this.read(k, b) && !Object.keys(this.wrong).length) this.commit(); }, text: 'Solve' }); kids.push(h('div', { class: 'peek-go' }, this.solve, h('span', { text: 'or press Enter. Esc puts it back.' }))); }
+    kids.push(this.err);
+    if (this.auto) kids.push(h('p', { class: 'peek-go', text: 'Enter solves it. Esc puts it back.' }));
     this.help.replaceChildren(...kids);
     b.el.parentElement.after(this.help); this.help.showPopover?.(); this.syncPeek(); this.position(); this.onPeek?.();
   }
-  syncPeek() { if (this.solve) this.solve.disabled = this.boxes.get(this.peekAt)?.half || Object.keys(this.wrong).length > 0 || (!Object.keys(this.drafts).length && !this.model.staged); if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
+  syncPeek() { if (this.slide && this.peekAt) { const v = this.drafts[this.peekAt] ?? this.by.get(this.peekAt).value; this.slide.value = v; const { min, max } = this.slide; this.slide.style.setProperty('--at', `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`); } }
   position() {
     const r = this.boxes.get(this.peekAt)?.el.getBoundingClientRect();
     if (!r) return;
-    const w = this.help.offsetWidth, room = this.room?.(), far = this.auto && innerWidth > 900, edge = far ? (room?.right ?? this.el.getBoundingClientRect().right) - w - 20 : r.left - 2, x = Math.max(12, Math.min(innerWidth - w - 12, edge)); // on the work page it keeps to the edge, clear of the part and never over the checks
+    if (this.auto && this.perch && innerWidth > 900) return this.perch(this.help, this.boxes.get(this.peekAt).el); // on the work page it stands clear of every size and of the checks
+    const w = this.help.offsetWidth, x = Math.max(12, Math.min(innerWidth - w - 12, r.left - 2));
     const foot = this.auto ? Math.max(r.bottom, this.el.getBoundingClientRect().bottom - 4) : r.bottom, below = foot + 12 + this.help.offsetHeight < innerHeight; // under the whole sentence, never over it
     Object.assign(this.help.style, { left: `${x}px`, top: `${below ? foot + 12 : Math.max(8, r.top - this.help.offsetHeight - 10)}px` });
   }

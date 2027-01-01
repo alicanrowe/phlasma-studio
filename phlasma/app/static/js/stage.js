@@ -133,6 +133,7 @@ export class Stage {
   solid(view) { return this.sliced && view.section ? view.parts.map((p) => (p.section_glb ? { ...p, glb: p.section_glb, context: false } : p)) : view.parts; }
   async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) this.v.draw(); }
   setDims(view, prev) {
+    if (this.edit_) prev = null;
     const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
     this.dims.set(list, before); this.dims.light(this.lit || new Set());
   }
@@ -318,14 +319,16 @@ export class Stage {
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
-    this.shown = null; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */
   async unsketch() { if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
 
   /** a part whose new shape can't be drawn ahead of its checks keeps the old one, and says so */
-  before(on) { if (this.old_ === on || (this.tab !== 'part' && on)) return; this.old_ = on; if (this.tab === 'part') this.caption('', on ? 'The shape from before your change. It’s drawn again when you solve.' : ''); this.v.draw(); }
+  before(on, words = 'The shape from before your change. It’s drawn again when you solve.') { const w = on ? words : ''; if ((this.old_ || '') === w || !this.gl || (this.tab !== 'part' && on)) return; this.old_ = w; if (this.tab === 'part') this.caption('', w); this.v.draw(); }
+  /** while something is being changed or worked out, a size is only ever compared with the version on screen */
+  editing(on) { if (!!this.edit_ === on) return; this.edit_ = on; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   async toggleOld() {
     const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;

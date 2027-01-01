@@ -14,7 +14,7 @@ from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
     "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
-    "Gears are not too wide": "Gears are narrow enough"}
+    "Gears are not too wide": "Gear width suits the tooth size"}
 OLD = {v: k for k, v in NEW.items()}
 TIGHT, MORE = 1.03, 1.25          # a pass with less than this is called what it is; a pass with less than this can be given more margin in one click
 MARGIN = {"clamp": "n_frame", "stage": "required_margin", "screw_jack": "strength_factor", "spur_gear": "design_factor", "pressure_vessel": "yield_factor", "shaft_key": "safety_factor"}      # the input that is a kind of part's safety margin
@@ -75,6 +75,7 @@ PLAIN = {  # garments name their checks in block.py; id -> what the window calls
 MATCH = {  # about being as asked or as drawn, where "how many times over" says nothing: the words round the number that was reached, and round what is allowed
     "Seams are closed": ("{} apart", "within {}"), "Sewn edges match": ("{} apart", "within {}"), "Cloth stays outside the body": ("{} of it inside", "at most {}"), "Length is what you asked for": ("{}", "within {}"), "Room round the chest is as asked": ("{}", "within {}"), "Room round the waist is as asked": ("{}", "within {}"),
     "Teeth are the right thickness": ("{}", "within {}"), "Teeth mesh without clashing": ("{} overlapping", "at most {}"), "Ratio is what you asked for": ("{}", "within {}"), "Pushes hard enough with the softest wire": ("{}", "within {}"), "Not too strong with the stiffest wire": ("{}", "within {}")}
+NEAR, NEAR_SHARE = {"Seams are closed": "closed", "Sewn edges match": "they match", "Cloth stays outside the body": "none inside", "Teeth are the right thickness": "matches", "Teeth mesh without clashing": "no overlap"}, 0.2          # what a figure this small a share of what is allowed is called
 ASKED = {"Length is what you asked for": "length_mm", "Room round the chest is as asked": "ease_mm", "Room round the waist is as asked": "waist_ease_mm"}
 
 
@@ -132,6 +133,9 @@ def short(c):
 def match(c, job, unit, verb):
     """`actual_text` and `asked_text` of a check that is about being as asked or as drawn: "62.5 cm", "asked 62, within 1 cm\""""
     now, most = MATCH[c["name"]]
+    if c["name"] in NEAR and 0 <= c["value"] <= NEAR_SHARE * c["limit"]:          # five thousandths of a millimetre is closed to anyone who sews
+        c["actual_text"], c["asked_text"] = NEAR[c["name"]], most.format(c["limit_text"].removeprefix("at most "))
+        return
     fig, far = c["value_text"], c["limit_text"].removeprefix("at most ")
     key, raw = ASKED.get(c["name"]), (c.get("sealed") or c).get("method") or ""
     if key and isinstance(job.get(key, 0), (int, float)):
@@ -154,6 +158,11 @@ def held_sizes(job):
     return [{"key": k, "label": HELD[k], "value": v[0], "unit": "mm"} for k, v in (job or {}).items() if k in HELD and isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1]]
 
 
+def fixed(job):
+    """the same as words, for a list: "frame width fixed at 14 mm\""""
+    return joined([f"{h['label'].lower()} fixed at {exact(h['value'])} mm" for h in held_sizes(job)])
+
+
 FRAME = ("Back of the frame holds the load", "Top arm holds the load", "Back of the frame survives over-tightening", "Top arm survives over-tightening", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
 THICK = ("Enough metal beside the screw hole",)                 # only the plate's thickness moves it
 WIDE = ("Frame threads don't strip", "Screw reaches the full opening")          # only the frame's width does
@@ -161,8 +170,8 @@ WIDE = ("Frame threads don't strip", "Screw reaches the full opening")          
 
 def _check(c, job, unit, verb=None):
     c["name"] = NEW.get(c["name"], c["name"])
-    if c["name"] == "Gears are narrow enough":
-        c["question"] = "Are the gears narrow enough to carry the load across their whole width?"
+    if c["name"] == "Gear width suits the tooth size":
+        c["question"] = "Is the gear no wider than teeth this size can share the load across?"
     if c["id"] in PLAIN:
         c["name"], c["question"] = PLAIN[c["id"]]
     if c["id"] == "at_rest":
@@ -201,13 +210,36 @@ def _check(c, job, unit, verb=None):
 
 
 def more(verb, job, c):
-    """one click that gives the closest check more room: a larger safety margin, when it is one that this check follows; else None"""
+    """one click that gives the closest check more room: a larger safety margin, when it is one that this check follows; else a stouter part or a tenth less asked of it; else None"""
     i = next((i for i in catalog.CATALOG.get(verb, {}).get("inputs", []) if i["unit"] == "x" and i["key"] in c["inputs"]), None)
-    if not i or not re.search(r"holds|survives|strong enough|shear|crush", c["name"]) or any(h["key"] in c["inputs"] for h in held_sizes(job)):
+    if any(h["key"] in c["inputs"] for h in held_sizes(job)):
         return None
+    if not i or not re.search(r"holds?\b|survives?\b|strong enough|shear|crush|suits the tooth", c["name"]):
+        return ease(verb, job, c)
     k, now = i["key"], job.get(i["key"], i["default"])
     to = min(i["max"], math.ceil(now * 1.25 * 2 - 1e-9) / 2)
     return {"text": f"Build it with more margin: {low(i['label'])} {num(now)}\u00d7 \u2192 {num(to)}\u00d7", "key": k, "set": {k: _whole(to)}} if to > now else None
+
+
+EASE = {"shaft_bearing": ("min_bore_mm", "required_life_h")}          # what to move first, where the order in fixes.HELPS isn't the kindest
+
+
+def ease(verb, job, c):
+    """one input moved about a tenth the way that helps this check: {text, key, set}, or None. It is offered as a change to look at, not as a promise"""
+    from .fixes import DOWN, HELPS, UP
+    if verb == "spring":        # the lightest spring that passes is always near one limit: a wider hole, a softer push or a shorter squeeze each came out at 1.00 to 1.06 times again
+        return None
+    spec, ways = {i["key"]: i for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}, HELPS.get(verb, {})
+    for k in [*(k for k in EASE.get(verb, ()) if k in ways or k in c["inputs"]), *(k for k in c["inputs"] if k in ways)]:
+        i, now = spec[k], job.get(k, spec[k]["default"])
+        up = k in ("min_bore_mm", "max_od_mm") or ways.get(k) == UP
+        if not (up or ways.get(k) == DOWN or k in EASE.get(verb, ())) or not isinstance(now, (int, float)) or not now:
+            continue
+        n = max(1, round(abs(now) * 0.1 / i["step"]))
+        to = round(min(i["max"], max(i["min"], now + (n if up else -n) * i["step"])), 6)
+        if to != now:
+            return {"text": f"{i['label']} {value_of(i, now)} \u2192 {value_of(i, to)}", "key": k, "set": {k: _whole(to)}}
+    return None
 
 
 def _whole(v):
@@ -253,7 +285,7 @@ def _clamp(job, m, say):
 
 
 def _frame(job, m, say):
-    held = [f"{h['label'].lower()} held at {exact(h['value'])} mm" for h in held_sizes(job)]
+    held = [f"{h['label'].lower()} fixed at {exact(h['value'])} mm" for h in held_sizes(job)]
     return f"No frame here takes {say('force_n')} with a {say('throat_mm')} throat{' and the ' + joined(held) if held else ''}.", ["force_n", "throat_mm", "hand_torque_nm", "frame_material"], None
 
 
@@ -347,7 +379,7 @@ def changes(verb, old, new, unit=None):
     for k, label in HELD.items():
         a, b = was.get(k), now.get(k)
         if a != b:
-            text = f"{label} held at {exact(b)} mm" if a is None else f"{label} no longer held" if b is None else f"{label} {exact(a)} \u2192 {exact(b)} mm"
+            text = f"{label} fixed at {exact(b)} mm" if a is None else f"{label} no longer fixed" if b is None else f"{label} {exact(a)} \u2192 {exact(b)} mm"
             out.append({"key": k, "label": label, "from": "" if a is None else f"{exact(a)} mm", "to": "" if b is None else f"{exact(b)} mm", "text": text})
     return out
 
@@ -411,11 +443,21 @@ def about(seconds):
 
 # ---------------------------------------------------------------- files
 NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring"}
-SOLID = "What a machine shop or another CAD program asks for."
+GROUPS = ("cut", "send", "print", "buy", "proof", "more")          # where a file stands in the window, in this order: what cuts it, what a shop asks for, what is printed at home, what is bought, the checks, and the same things in other formats
+SOLID = "The 3D solid. What a machine shop or another CAD program asks for."
 CUT = "The outline at full size, for a laser, waterjet or router."
 PROOF = "Every check with its numbers, method and source, to print or read."
-EVERY = {"pattern.dxf": ("Pattern pieces", "make", "DXF cutting file", "Every piece at full size, for a laser or knife cutter."), "pattern.svg": ("Pattern pieces", "drawing", "SVG pattern to print", "Every piece at full size, with seams and grain."),
-         "garment.glb": ("Whole garment", "drawing", "GLB 3D model", "The draped shape, for a viewer or a render.")}
+EVERY = {"pattern.dxf": ("Pattern pieces", "cut", "DXF cutting file", "Every piece at full size, for a laser or knife cutter."), "pattern.pdf": ("Pattern", "print", "PDF pattern to print at home", "Full size on A4. Print at 100%, tape the sheets together and cut round the line."),
+         "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "Every piece at full size, with seams and grain."), "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render.")}
+
+
+def _sheets(root, path):
+    """how many pages a PDF has, from the PDF itself; 0 when it can't be told"""
+    try:
+        with open(os.path.join(root, *path.split("/")), "rb") as f:
+            return len(re.findall(rb"/Type\s*/Page\b", f.read()))
+    except (OSError, TypeError):
+        return 0
 
 
 def _nice(s):
@@ -423,10 +465,16 @@ def _nice(s):
     return s[:1].upper() + s[1:]
 
 
+def _to_buy(out):
+    """the rows of buy.json. A generator marks a figure of its own with "(ours)", which is for whoever reads the source, not for whoever goes shopping"""
+    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    return [{k: v.replace(" (ours)", "") if isinstance(v, str) else v for k, v in r.items()} for r in rows]
+
+
 def shopping(out):
     """a generator's buy.json [{name, qty, spec, note}] as buy.csv beside it; -> the rows"""
     import csv
-    rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    rows = _to_buy(out)
     path = os.path.join(out, "buy.csv")
     if rows and not os.path.exists(path):
         with open(path + ".part", "w", newline="", encoding="utf-8") as f:
@@ -440,41 +488,73 @@ def shopping(out):
 def to_do(root):
     """(what is still to be done by hand, what is still to be bought), as the generator wrote them"""
     out = os.path.join(root, "out")
-    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
+    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], _to_buy(out)
 
 
-def files(v):
-    """the files again, with what each is: {part, label, about, save_as} and the right group. A cutting file is only ever the outline of a flat plate;
-    a drawing's DXF is the same views as the drawing, to scale. Grouped by part, in the order the parts are drawn, cutting file first."""
-    out = []
+def files(v, root=None):
+    """the files again, with what each is: {part, label, about, save_as} and the group it stands in (GROUPS). A cutting file is only ever the outline of a flat plate;
+    a drawing's DXF is the same views as the drawing, to scale. By group, then part, in the order the parts are drawn. A generator that names its own group and label keeps them."""
+    out, gear = [], v["verb"] == "spur_gear"
+    outlines = {f["path"].split("/cut/")[1].split("/")[0] for f in v.get("files") or [] if "/cut/" in f["path"]}
     for f in v.get("files") or []:
-        path, name = f["path"], f["name"]
-        if f["group"] == "make" and v.get("status") == "failed" and v["verb"] in catalog.CATALOG:
-            continue          # a part that fails its checks is there to be looked at, not to be cut
+        path, name, own = f["path"], f["name"], f["group"] in GROUPS and f["group"] not in ("proof", "buy") and not f.get("part")
         stem, ext = os.path.splitext(name)
+        if (f["group"] in ("make", "cut", "print") or f["group"] == "send" and ext not in (".pdf", ".svg")) and v.get("status") == "failed" and v["verb"] in catalog.CATALOG:
+            continue          # a part that fails its checks is there to be looked at, not to be cut
         if name in EVERY:
             part, group, lab, what = EVERY[name]
+            n = _sheets(root, path) if name == "pattern.pdf" and root else 0
+            lab += f", {n} sheets" if n > 1 else ""
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
-            part, group, lab, what = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"], "make", "DXF cutting file", CUT
+            part, group, lab, what = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"], "cut", "DXF cutting file", CUT
         elif name == "buy.csv":
-            part, group, lab, what = "To buy", "make", "CSV shopping list", "Everything to buy, with how many and what size. Opens in a spreadsheet."
+            part, group, lab, what = "To buy", "buy", "CSV shopping list", "Everything to buy, with how many and what size. Opens in a spreadsheet."
         elif name == "sealed_record.json":
-            part, group, lab, what = "Proof", "proof", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered."
+            part, group, lab, what = "Checks", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered."
         elif name == v["verb"] + ".json":
-            part, group, lab, what = "Proof", "proof", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
+            part, group, lab, what = "Checks", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
         elif ext == ".html":
-            part, group, lab, what = "Proof", "proof", "HTML check report", PROOF
+            part, group, lab, what = "Checks", "proof", "HTML check report", PROOF
         else:
             part = NAMES.get(stem, _nice(stem))
-            flat = ext == ".dxf" and v["verb"] == "spur_gear"          # a gear's DXF is its true outline, not views
-            group, lab, what = {".step": ("make", "STEP solid", SOLID), ".stl": ("make", "STL mesh", "For a 3D printer."), ".nc": ("make", "G-code toolpath", "For the machine it was made for. Read it through before running it."), ".svg": ("drawing", "SVG drawing", "Views and sizes, to print."), ".pdf": ("drawing", "PDF drawing", "Views and sizes, to print or send to a shop."),
-                                ".dxf": ("make", "DXF outline", "The tooth outline at full size, for wire cutting or a laser.") if flat else ("drawing", "DXF drawing", "The same views, to scale, for a CAD program. Not a cutting file."),
-                                ".glb": ("drawing", "GLB 3D model", "For a viewer or a render.")}.get(ext, (f["group"], f["label"], ""))
-        out.append({**f, "part": part, "group": group, "label": lab, "about": what, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy") else "") + lab.split(" ", 1)[-1]).lower() + ext})          # the ending says the format
+            flat = ext == ".dxf" and gear          # a gear's DXF is its true outline, not views
+            group, lab, what = {".step": ("send", "STEP solid", SOLID), ".stl": ("print", "STL mesh", "For a 3D printer."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."), ".svg": ("more", "SVG drawing", "Views and sizes, to print."), ".pdf": ("send", "PDF drawing", "Views and sizes, to print or send to a shop."),
+                                ".dxf": ("more" if stem in outlines else "cut", "DXF outline", "The tooth outline at full size, for wire cutting or a laser.") if flat else ("more", "DXF drawing", "The same views, to scale, for a CAD program. Not a cutting file."),
+                                ".glb": ("more", "GLB 3D model", "For a viewer or a render.")}.get(ext, (f["group"] if f["group"] in GROUPS else "more", f["label"], ""))
+        if own:
+            group, lab = f["group"], f["label"]
+        out.append({**f, "part": part, "group": group, "label": lab, "about": f.get("about") or what, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Checks", "To buy", "Pattern") else "") + re.sub(r"^(?:DXF|STEP|STL|PDF|SVG|GLB|CSV|JSON|HTML) ", "", lab)).strip("-").lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
-    rank = ["CSV shopping list", "DXF cutting file", "DXF outline", "STEP solid", "STL mesh", "G-code toolpath", "PDF drawing", "SVG drawing", "SVG pattern to print", "DXF drawing", "GLB 3D model", "HTML check report"]
-    return sorted(out, key=lambda f: (["make", "drawing", "proof"].index(f["group"]), order[f["part"]], rank.index(f["label"]) if f["label"] in rank else 99))
+    rank = ["CSV shopping list", "DXF cutting file", "DXF outline", "STEP solid", "STL mesh", "G-code toolpath", "PDF drawing", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model", "HTML check report"]
+    return sorted(out, key=lambda f: (GROUPS.index(f["group"]), order[f["part"]], rank.index(f["label"]) if f["label"] in rank else 99))
+
+
+CAVEAT = {  # the one thing about a kind of part that its checks leave out and that matters before anyone uses it: (a check that would cover it, the sentence), said beside the verdict
+    "pressure_vessel": (r"$^", "This isn't a pressure vessel code calculation. Test it with water, never air, before anyone stands near it."),
+    "spur_gear": (r"pit|wear", "Wear of the tooth faces isn't checked. Gears that run for hours can need to be larger than this."),
+    "screw_jack": (r"bearing", "The motor's own bearings aren't checked for this load. Put a thrust bearing under the screw.")}
+
+
+def caveat(v):
+    """what the proof does not cover, when it is important: the generator's own words first"""
+    rx, say = CAVEAT.get(v.get("verb"), ("", ""))
+    return v.get("caveat") or ("" if not say or v.get("status") != "verified" or any(re.search(rx, c["name"], re.I) for c in v.get("checks") or []) else say)
+
+
+def thread_sizes(v):
+    """a screw is called by its thread, M6 or Tr10x2, not by a diameter: `text` on its size"""
+    name = next((str(r["value"]).split(",")[0] for r in v.get("results") or [] if r.get("label") == "Screw"), "")
+    for d in v.get("dims") or []:
+        if d.get("label") == "Screw" and d.get("kind") == "diameter" and re.match(rf"(?:M|Tr){num(d['value'])}(?!\d)", name):
+            d["text"] = name.replace("x", "\u00d7")
+
+
+def once(note, compare):
+    """a simulation's note without the sentence that only says the comparison beside it again"""
+    if not note or not compare or compare.get("simulated") is None:
+        return note
+    return re.sub(r"^[^.]*(?:\.\d[^.]*)*?(?:hand calculation|formula) in the record(?:[^.]|\.\d)*\.(?:\s+|$)", "", note, count=1)
 
 
 # ---------------------------------------------------------------- what can be made
@@ -504,7 +584,7 @@ def _cause(v, job, fixes):
     freed = [k for f in fixes for k, x in f["set"].items() if k in held]
     first = next((c for c in v["checks"] if c["status"] == "fail"), None)
     k = next(iter(freed), None) or next((k for k in (first or {}).get("inputs", []) if k in held), None)
-    return {**held[k], "held": True, "text": f"{held[k]['label']} is held at {exact(held[k]['value'])} mm."} if k and first else None
+    return {**held[k], "held": True, "text": f"You fixed the {held[k]['label'].lower()} at {exact(held[k]['value'])} mm."} if k and first else None
 
 
 def dress(v, root):
@@ -521,6 +601,8 @@ def dress(v, root):
         if "place" not in c and here:
             c["place"] = here
     v["closest"] = closest(v.get("checks") or [], verb, job)
+    v["caveat"] = caveat(v)
+    thread_sizes(v)
     if v.get("checks"):
         r = v.get("record") or {}
         kept = r.setdefault("sealed", {k: r.get(k) or [] for k in ("limits", "skipped")}) if r else {}
@@ -532,9 +614,11 @@ def dress(v, root):
     for s in v.get("sims") or []:
         if s.get("kind") == "chart":
             charts.lay(s)
+        elif s.get("note"):
+            s["note"] = once(s["note"], s.get("compare"))
     if v.get("files"):
-        v["files"] = files(v)
-        v["files_say"] = "Get the files" if any(q["group"] == "make" for q in v["files"]) else "Get the report"
+        v["files"] = files(v, root)
+        v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
     f = v.get("failure")
     if f and v["status"] == "failed":
         f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")

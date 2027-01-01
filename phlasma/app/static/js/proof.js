@@ -5,8 +5,9 @@ import { count, low, regroup, times } from './format.js';
 import { answer, checkWords, ratio, working } from './plain.js';
 
 const MOST = 7, LINE = 0.4; // where the limit sits across the bars
-/** even up to the limit; past it the bar slows down, and ten times is the edge */
-const at = (r) => (r == null ? 0 : r <= 1 ? Math.max(0, r) * LINE : Math.min(1, LINE + (1 - LINE) * Math.log10(r)));
+/** an even scale from nothing: a bar twice as long is twice as strong. What goes past the edge is drawn broken, and its figure says how far it goes */
+const at = (r) => (r == null ? 0 : Math.min(1, Math.max(0, r) * LINE)), broken = (r) => r * LINE > 1;
+const scale = () => h('div', { class: 'scale', 'aria-hidden': 'true' }, h('span', { class: 'zero', text: '0' }), h('span', { class: 'need', style: { '--x': `${LINE * 100}%` }, text: 'what’s needed' }), h('span', { style: { '--x': `${LINE * 200}%` }, text: 'twice that' }));
 
 const match = (c) => c.kind === 'match';
 /** the one figure beside a check: how many times what's needed, or what it came to */
@@ -28,7 +29,7 @@ export class Proof {
     const bars = near.length > MOST + 1 ? near.filter((x, n) => n < MOST || !pass(x)) : near, far = near.filter((x) => !bars.includes(x));
     const bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c)), ok = rest.filter((x) => pass(x) && !match(x.c));
     if (bad.length) kids.push(h('ol', { class: 'plainrows' }, bad.map((x) => this.row(x, before.get(x.c.name)))));
-    if (bars.length) kids.push(h('div', { class: 'scale', 'aria-hidden': 'true', style: { '--x': `${LINE * 100}%` } }, h('span', { text: 'what’s needed' })), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, bars.map((x) => this.row(x, before.get(x.c.name)))));
+    if (bars.length) kids.push(scale(), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, bars.map((x) => this.row(x, before.get(x.c.name)))));
     if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name)))));
     const kept = far.length + ok.length;
     if (kept) {
@@ -42,13 +43,13 @@ export class Proof {
   }
 
   row({ c, r, w }, old) {
-    const open = this.sel === c.id, fail = c.status === 'fail', bar = !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x = at(r), id = `check-${c.id}`, fig = figure(c);
+    const open = this.sel === c.id, fail = c.status === 'fail', bar = !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
     const was = old && figure(old) !== fig ? figure(old) : '';
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
-      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null,
+      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, c.reason ? h('span', { class: `check-ask${bar ? ' flush' : ''}`, text: regroup(c.reason) }) : null,
       bar ? h('span', { class: 'track', 'aria-hidden': 'true' },
-        h('span', { class: 'bar', style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
+        h('span', { class: `bar${broken(x0) ? ' broken' : ''}`, style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
         fail ? h('span', { class: 'gap', style: { left: `${x * 100}%`, width: `${Math.max(0, LINE - x) * 100}%` } }) : null) : null);
     const li = h('li', { class: `check ${c.status}${open ? ' open' : ''}${bar ? ' has-bar' : ''}`, data: { check: c.id } }, btn);
     if (open) li.append(this.detail(c, w, id));
@@ -58,7 +59,7 @@ export class Proof {
   detail(c, w, id) {
     const on = c.inputs || [], held = this.held.filter((x) => on.includes(x.key)), keys = on.map((k) => this.view.inputs.find((i) => i.key === k)).filter(Boolean);
     const frame = c.place?.part === 'frame' || /\b(frame|arm|spine|plate)\b|beside the screw/i.test(c.name), sizes = this.sizes.filter((d) => on.includes(d.pin) || (c.sizes || []).includes(d.pin) || frame); // sizes the solver chose can be changed here too
-    const all = [...held.map((x) => ({ key: x.key, label: `${x.label.toLowerCase()} (held)`, held: true })), ...sizes.map((d) => ({ key: d.pin, label: low(d.label) })), ...keys.map((i) => ({ key: i.key, label: low(i.label) }))], wk = c.method || c.assumes ? working(c) : null;
+    const all = [...held.map((x) => ({ key: x.key, label: `${x.label.toLowerCase()} (fixed)`, held: true })), ...sizes.map((d) => ({ key: d.pin, label: low(d.label) })), ...keys.map((i) => ({ key: i.key, label: low(i.label) }))], wk = c.method || c.assumes ? working(c) : null;
     return h('div', { class: 'check-body', id },
       h('p', {}, c.question ? `${regroup(c.question)} ` : '', h('strong', { text: answer(c) })),
       w.why && w.why !== c.question ? h('p', { class: 'check-why', text: w.why }) : null,
