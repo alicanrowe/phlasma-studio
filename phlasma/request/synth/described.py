@@ -186,6 +186,7 @@ def _walls(feats, P):
         L = f["size"] if f["type"] == "box" else [f["depth"]]
         low = min(FT._num(v, R, "size") for v in L)
         out += [v for v in L if v in P and (abs(R[v] - low) < 1e-9 and (f["type"] == "box" or THIN.fullmatch(v)))]
+    out += [v for f in feats if f["type"] == "box" and f.get("mode") == "cut" for v in f["min"] if v in P]          # a pocket set in by this much leaves a wall of it
     out += [n for n in P if THIN.fullmatch(n) and isinstance(R[n], (int, float))]
     return list(dict.fromkeys(out))
 

@@ -344,3 +344,98 @@ def test_random_brackets_build_with_the_predicted_volume(seed):
     want += fil(2, d - 5 * n)
     got = a["solid"].volume + 2 * fil(1.5, t) + 2 * fil(1.5, h)      # the four rounded uprights, put back
     assert got == pytest.approx(want, abs=3.0)      # where a fillet runs into a rib or an upright it ends a little short or long
+
+
+# ---- round 2: directions, polygons, gears, arcs, threads, uneven patterns
+
+@pytest.mark.parametrize("deg,kw", [(15, {}), (40, {}), (15, {"csk": {"d": 12, "angle_deg": 90}}), (20, {"cbore": {"d": 13, "depth": 4}})])
+def test_a_slanted_hole_opens_its_whole_mouth(deg, kw):
+    s, h = good([box(size=(60, 50, 30)), {"id": "h", "type": "hole_at", "at": [20, 25, 30], "dir": ["sind(a)", 0, "-cosd(a)"], "d": 8, "through": True, **kw}], a=deg)
+    plain = math.pi * 16 * 30 / math.cos(math.radians(deg))
+    assert -h["h"]["delta_mm3"] == pytest.approx(plain, rel=1e-5) if not kw else -h["h"]["delta_mm3"] > plain
+    top = [f for f in s.faces() if f.geom_type.name == "PLANE" and f.center().Z > 30 - 1e-6]
+    R = (kw.get("csk") or kw.get("cbore") or {"d": 8})["d"] / 2
+    assert len(top) == 1 and 60 * 50 - top[0].area >= math.pi * 16 / math.cos(math.radians(deg)) * (1 - 1e-6) and 60 * 50 - top[0].area <= math.pi * R * R * 1.8          # no sliver of the face left over the hole
+    assert cyl_faces(s, 4)
+
+
+def test_directions_are_checked():
+    c = {"id": "c", "type": "cylinder", "base": [0, 0, 0], "d": 6, "length": 20}
+    s, _ = good([{**c, "dir": [3, 4, 0]}])
+    assert s.volume == pytest.approx(math.pi * 9 * 20, rel=1e-9) and tuple(s.center()) == pytest.approx((6, 8, 0), abs=1e-6)
+    bad([{**c, "dir": [0, 0, 0]}], "c", "dir must not be zero")
+    bad([{**c, "dir": [0, 0, 1], "axis": "+z"}], "c", "not both")
+
+
+@pytest.mark.parametrize("ax", AX)
+def test_regular_prism_has_its_flats_on_u(ax):
+    i = [abs(v) for v in AX[ax]].index(1)
+    s, _ = good([{"id": "h", "type": "regular_prism", "n": 6, "across_flats": 12, "at": [0, 0, 0], "axis": ax, "length": 7}])
+    want = {i: 7, UV["xyz"[i]][0]: 12, UV["xyz"[i]][1]: 24 / math.sqrt(3)}
+    b = bb(s)
+    assert [b[j + 3] - b[j] for j in range(3)] == pytest.approx([want[j] for j in range(3)], abs=1e-5) and s.volume == pytest.approx(7 * 72 * math.sqrt(3), rel=1e-9)
+
+
+@pytest.mark.parametrize("m,N", [(2, 24), (1, 12), (1, 60), (3, 17)])
+def test_gear_is_the_outline_of_gear_profile(m, N):
+    from shapely.geometry import Polygon
+    from phlasma.cad.gear_profile import tooth_outline
+    s, _ = good([{"id": "g", "type": "gear", "at": [0, 0, 0], "axis": "+z", "module": m, "teeth": N, "face": 5}])
+    A = [Polygon(tooth_outline(m, N, n_flank=k)).area for k in (100, 200)]          # its root arcs are 4 chords, so it stays a little smaller than the true circle arcs
+    assert A[1] * 5 < s.volume < A[1] * 5 * 1.0006 and bb(s)[3] == pytest.approx(m * (N + 2) / 2, abs=1e-5)
+    bad([{"id": "g", "type": "gear", "at": [0, 0, 0], "axis": "+z", "module": 1, "teeth": 4, "face": 5}], "g", "at least 6")
+
+
+@pytest.mark.parametrize("n", "xyz")
+def test_rounded_and_arched_profiles(n):
+    P = {"id": "p", "type": "prism", "normal": n, "from": 1, "depth": 5}
+    R4 = [[0, 0], [40, 0], [40, 20], [0, 20]]
+    for pts, kw, area in ((R4, {"round": 4}, 800 - (4 - math.pi) * 16), (R4, {"round": 10}, 400 + 100 * math.pi), (R4[:2] + [[40, 20, 6], [0, 20, 0]], {"round": 3}, 800 - (1 - math.pi / 4) * (36 + 18)),
+                          (R4[:2] + [{"via": [50, 10], "to": [40, 20]}, [0, 20]], {}, 800 + 50 * math.pi), (R4[:2] + [{"via": [30, 10], "to": [40, 20]}, [0, 20]], {}, 800 - 50 * math.pi),
+                          ([[0, 0], [30, 0], [0, 30]], {"round": 2}, 450 - 4 * (1 - math.pi / 4) - 2 * 4 * (1 / math.tan(math.pi / 8) - 3 * math.pi / 8))):
+        for order in (pts, None if any(isinstance(q, dict) for q in pts) else pts[::-1]):
+            if order:
+                s, _ = good([{**P, "points": order, **kw}])
+                assert s.volume == pytest.approx(5 * area, rel=1e-6), (order, kw)
+    bad([{**P, "points": R4, "round": 11}], "p", "needs 22.000 mm of an edge 20.000 mm long")
+    bad([{**P, "points": R4[:2] + [{"via": [40, 10], "to": [40, 20]}]}], "p", "lie on a line")
+    torus = [[15, 0], {"via": [10, 5], "to": [5, 0]}, {"via": [10, -5], "to": [15, 0]}]
+    s, _ = good([{"id": "t", "type": "revolve", "axis": n, "at": [0, 0, 0], "profile": torus}])
+    assert s.volume == pytest.approx(2 * math.pi ** 2 * 10 * 25, rel=1e-6)
+
+
+def test_thread_tables_make_sense_and_are_called_out():
+    from fractions import Fraction
+    from phlasma.cad import threads as T
+    for tab in (T.UNC, T.UNF):
+        for size, (tpi, d) in tab.items():
+            D = 0.06 + 0.013 * int(size[1:]) if size[0] == "#" else float(Fraction(size))
+            assert 64 < (D - d) * tpi / 1.299 * 100 < 84, size          # thread depth in per cent of the full 0.6495 P a side: shops aim at 60 to 80
+            assert T.tap_drill(f"{size}-{tpi}")["drill_mm"] == pytest.approx(d * 25.4, abs=1e-4)
+    for size, (tpi, d, od) in T.NPT.items():
+        small = od - (0.05 * od + 1.1) / tpi - 0.8 / tpi          # minor diameter at the small end: pitch diameter E0 = D - (0.05 D + 1.1) P (ASME B1.20.1), less the 0.8 P thread height
+        assert abs(d - small) < 0.6 / tpi, size
+    assert [T.tap_drill(x)["drill_mm"] for x in ("M5", "M10x1.25", "M6", "1/8 NPT", "1/4-20 UNC", "G 1/4")] == pytest.approx([4.2, 8.75, 5.0, 8.4328, 5.1054, 11.8])
+    for x in ("M5x2", "#10", "1/4", "M4.3", "5/3 NPT", "wood screw"):
+        with pytest.raises(ValueError):
+            T.tap_drill(x)
+    hole = {"id": "h", "type": "hole_at", "at": [10, 10, 10], "axis": "-z", "thread": "M6", "depth": 8}
+    for fast in (False, True):
+        r = run([box(), hole, {"id": "p", "type": "pattern_rect", "of": "h", "du": [40, 0, 0], "dv": [0, 20, 0], "nu": 2, "nv": 2}], fast=fast)
+        t, = r["threads"]
+        assert (t["callout"], t["count"], t["drill_mm"], t["depth_mm"]) == ("M6x1", 4, 5.0, 8) and sorted(map(tuple, t["at"])) == pytest.approx([(10, 10, 10), (10, 30, 10), (50, 10, 10), (50, 30, 10)])
+    bad([box(), {**hole, "d": 5}], "h", "d or thread, not both")
+    bad([box(), {**hole, "thread": "M6x9"}], "h", "not an ISO metric size")
+
+
+def test_copies_that_differ_need_uneven():
+    step = [box(), box("s", (40, 0, 10), (20, 40, 5)), {"id": "h", "type": "hole_at", "at": [10, 20, 15], "axis": "-z", "d": 5, "through": True}]
+    for pat in ({"type": "pattern_rect", "du": [20, 0, 0], "dv": [0, 0, 0], "nu": 3, "nv": 1}, {"type": "pattern_linear", "step": [20, 0, 0], "count": 3}):
+        for fast in (False, True):
+            r = run([*step, {"id": "p", "of": "h", **pat}], fast=fast)
+            assert not r["ok"] and "copy 3 of 3" in r["error"] and "uneven" in r["error"]
+        s, h = good([*step, {"id": "p", "of": "h", **pat, "uneven": True}])
+        assert h["p"]["delta_mm3"] == pytest.approx(-math.pi * 6.25 * 25, rel=1e-5)
+        twice = {**pat, "uneven": True, **({"du": [0, 0, 0]} if "du" in pat else {"step": [0, 0, 0]})}
+        r = run([*step, {"id": "p", "of": "h", **twice}])
+        assert not r["ok"] and "no material" in r["error"]
