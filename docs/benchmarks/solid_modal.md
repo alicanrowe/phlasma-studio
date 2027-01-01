@@ -2,7 +2,7 @@
 
 `phlasma.cad.solid_modal`: Netgen tet mesh -> 10-node tetrahedra with mid-edge nodes on the CAD surface, consistent mass (integrated exactly: order 4 straight, 7 curved) -> K phi = w^2 M phi by
 shift-invert Lanczos with a Sturm count, or LOBPCG + pyamg on large models. It replaces the 17 Dec 2026 `solid_fea_eigen` (section 7). Measured 1 Jan 2027, Python 3.13, one thread, on a 4-core
-machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (61 tests, 46 s) re-runs the cases, except the rows marked
+machine shared with other jobs (load 4 to 8). `tests/test_solid_modal.py` (73 tests, 55 s) re-runs the cases, except the rows marked
 "not in the test". All sources below were read on 1 Jan 2027. The NAFEMS books themselves were not read; targets are as quoted by the vendors.
 Material in every case: E 200 GPa, nu 0.3, 8000 kg/m3. These tables give the raw finite element values, not the lowered ones a check judges (section 8). No tolerance was tuned to a result; errors are (ours / published - 1).
 
@@ -108,14 +108,18 @@ Effective mass of mode 1: 61.1 % against 61.3 % for an Euler beam; axial mode 80
 
 ## 6. Solvers
 
-| case | free dofs | Lanczos + Sturm | LOBPCG + pyamg |
-|---|---|---|---|
-| bulky block, free, 10 elastic modes | 43 380 | 49 s, 2.0 GB | 35 s, 0.8 GB |
-| FV52 plate, 7 modes | 18 927 | 4.6 s | 10 s |
-| FV52 plate, 7 modes | 75 903 | not run | 63 s, 1.3 GB |
-| slender bar, 8 modes | 68 196 | 23 s, 1.8 GB | 74 s, 1.1 GB (older, tighter tolerance) |
+The direct route is chosen by the largest separator of a nested dissection of the mesh (at most 2 500 unknowns), not by the total: a thin sheet with
+100 000 unknowns is cheap to factor, a cube is not. Thin parts use minimum degree order, bulky ones the dissection itself. Load on the machine: 2 to 3.
 
-`auto` switches at 45 000 free dofs. Both give the same frequencies to all printed digits. Largest residual: 3e-8 (Lanczos), 3e-6 (LOBPCG); limit 1e-4.
+| case | unknowns | largest separator | Lanczos + Sturm | LOBPCG + pyamg |
+|---|---|---|---|---|
+| bulky block, free, 10 elastic modes | 43 200 | 2 175 | 41 s | 35 s |
+| the same, finer | 78 339 | 3 114 | 103 s | 49 s (chosen) |
+| bent 2 mm sheet with a 1 mm bend radius, 6 modes | 47 148 | 642 | 5 s | stalls, then 115 s in all before this rule |
+| the same, second mesh | 105 429 | 1 068 | 37 s | not run |
+
+The whole check of that bent sheet takes 55 s; it took 318 s when the number of unknowns alone made the choice. Both routes give the same frequencies to
+all printed digits. Largest residual: 4e-7 (Lanczos), 6e-6 (LOBPCG); limit 1e-4.
 
 ## 7. Cross-check against the older solver, same meshes
 
@@ -164,15 +168,22 @@ Reference: 62.5 Hz with a 0.2 mm local mesh at the web (91 389 unknowns; 63.5 Hz
 
 In the last row the judged value is still 1.1 % above the reference: the correction is an estimate, not a bound.
 
+## 9. Half models
+
+With `"symmetry": true` every combination of symmetric and antisymmetric supports on the flagged planes is solved and the lowest mode judged.
+200 x 10 x 40 mm plate clamped at one end: whole part 206.1 Hz, half cut at mid-thickness 205.8 Hz (antisymmetric); the symmetric half alone gives
+794.8 Hz. An eighth of the free block of section 4 returns the 6 rigid-body motions and all five published modes within 0.5 %.
+
 ## Known limits
 
 - No preload or stress stiffening, no damping, no contact; supports are perfectly stiff. Bolted joints lower real frequencies.
-- Above 45 000 dofs "no mode missed" is strong evidence (residuals plus a deflated search), not proof; the check row says which it was.
+- On the iterative route "no mode missed" is strong evidence (residuals plus a deflated search), not proof; the check row says which it was.
 - Point and edge supports have no mesh limit in 3D (section 2). The 5 % convergence row does not catch that slow drift; fix faces instead.
 - Frequencies converge from above; the judged value is corrected by the last mesh change, which can leave 1 % or so (section 8). Leave margin near a limit.
 - An STL stays as faceted as it is, and a curved element that would fold is left straight (`straightened_elements` counts them). One isotropic material per part.
 - A `box` or `near` selector picks whole boundary triangles, so the held area, and the frequency with it, can shift by a percent or two between meshes.
-- A symmetry cut finds only symmetric modes. The check asks for `"symmetry": true` and warns; it does not run the antisymmetric case itself.
+- A symmetry cut must lie square to an axis (supports act along x, y, z); a turned one is recognised up to 10 degrees and refused. At most 3 planes.
+  Attached masses: give the share that sits on the modelled half. A face held only along its two tangents (an antisymmetry cut) is not asked about.
 - Several solids in one file are welded where they touch; the spec must say `"bonded": true`.
 - Nearly incompressible material (nu 0.4999 and above) fails the residual row: rejected, not misjudged.
 - An attached body (`at`) follows the average motion of its face and adds no stiffness: real motors stiffen the face, so this errs low,
