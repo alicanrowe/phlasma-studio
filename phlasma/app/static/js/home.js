@@ -1,7 +1,7 @@
 // The first page: say what you need, see it understood, or start from a request that is known to work.
 import { api } from './api.js';
 import { h } from './dom.js';
-import { lengthUnit, low, regroup } from './format.js';
+import { count, lengthUnit, low, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 
 export function inputsFrom(spec, parsed, text) {
@@ -26,14 +26,14 @@ export class Home {
     this.form = h('form', { class: 'ask', onsubmit: (e) => { e.preventDefault(); this.submit(); } }, h('label', { for: 'ask', text: 'What do you need made?' }), this.ta, h('div', { class: 'under' }, this.got, this.go), this.err);
     this.got.append(this.hint());
     this.grid = h('ul', { class: 'examples' });
-    this.el = h('main', { class: 'home', id: 'main' }, this.form, h('section', { 'aria-labelledby': 'ex' }, h('h2', { id: 'ex', text: 'Or open one of these' }), this.grid), this.foot = h('p', { class: 'dim-text home-foot', hidden: true }));
+    this.el = h('main', { class: 'home', id: 'main' }, this.form, h('section', { 'aria-labelledby': 'ex' }, this.ex = h('h2', { id: 'ex' }), this.grid), this.foot = h('p', { class: 'dim-text home-foot', hidden: true }));
     this.ta.addEventListener('input', () => { this.size(); this.err.textContent = ''; clearTimeout(this.t); this.t = setTimeout(() => this.parse(), 260); });
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.' }); }
+  hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, n ? h('b', { text: `Phlasma makes ${count(n)} kinds of part so far, shown below. ` }) : null, 'Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.'); }
   size() { this.ta.style.height = 'auto'; this.ta.style.height = `${this.ta.scrollHeight}px`; }
-  catalog(cat) { this.cat = cat; this.examples(); }
+  catalog(cat) { this.cat = cat; this.ex.textContent = 'Open one to start from it'; if (!this.ta.value.trim()) this.got.replaceChildren(this.hint()); this.examples(); }
   /** what this computer can't do yet, said once */
   lacks(list) { this.foot.hidden = !list?.length; this.foot.textContent = (list || []).join(' '); }
   /** an example that has already been made opens finished; one that hasn't is made */
@@ -60,12 +60,12 @@ export class Home {
     this.parsed = p; this.err.textContent = '';
     const spec = this.cat?.find((c) => c.verb === p.verb);
     if (!spec || p.refused) { this.form.classList.remove('ready'); this.got.replaceChildren(this.cant(text, p)); return p; }
-    this.sentence.drafts = {};
+    this.sentence.settle();
     this.inputs = inputsFrom(spec, p, text); this.spec = spec;
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
     this.got.replaceChildren(h('p', { class: 'got-lead', text: 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
-    if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `Not used: ${p.unread.join(', ')}. If that matters, put it into one of the values above.`));
+    if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `I didn’t understand ${p.unread.map((x) => `“${x}”`).join(' or ')}. If that matters, put it into one of the values above.`));
     this.form.classList.add('ready');
     return p;
   }
@@ -84,6 +84,7 @@ export class Home {
     const job = { ...p.job }, why = {};
     for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
     Object.assign(job, drafts);
+    const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
     const stated = Object.keys(job).filter((k) => !(k in why));
     this.go.disabled = true;
     try { await this.onStart({ verb: p.verb, job, request: text, stated, why }); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }

@@ -32,9 +32,21 @@ export class Stage {
       this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onFit: () => this.mode !== 'trial' && (this.view || this.cmp) && this.frame(false) });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
-    new ResizeObserver(() => { if (this.fig) this.drawFigure(); }).observe(this.main);
+    new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
   }
+
+  /** the whole window is the picture's, with the words over it: cover says how much of each side they take */
+  cover(side = this.side) {
+    this.side = side; if (!side) return; const V = this.v, full = !!V?.cover && innerWidth > 900 && this.el.isConnected; this.el.classList.toggle('full', full); if (!V?.cover) return;
+    const m = this.main.getBoundingClientRect(), to = full ? { left: 0, top: Math.round(m.top), right: Math.round(innerWidth - side.getBoundingClientRect().left), bottom: Math.round(innerHeight - m.bottom) } : { left: 0, top: 0, right: 0, bottom: 0 }, sig = JSON.stringify([full, to, innerWidth, innerHeight]);
+    if (sig === this.coverSig) return; this.coverSig = sig; V.cover(to); V.resize(); if ((this.view || this.cmp) && V.size && !V.orbit.moved && V.w && this.mode !== 'trial' && this.canvas.style.visibility !== 'hidden') this.frame(false); V.draw();
+  }
+  /** the label of one size on the part, to open its box where it stands */
+  labelOf(id) { const el = id && this.over.querySelector(`[data-dim="${CSS.escape(id)}"]`); return el && el.style.visibility !== 'hidden' && el.offsetWidth ? el : null; }
+
+  /** the part's outline box on the page */
+  partBox() { if (!this.gl || !this.v.size) return null; const r = this.canvas.getBoundingClientRect(), q = this.v.screenBox(); return [q[0] + r.left, q[1] + r.top, q[2] + r.left, q[3] + r.top]; }
 
   blank() { this.labels = []; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
   clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
@@ -181,28 +193,37 @@ export class Stage {
     this.labels = this.v.loads.slice(0, 8).map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { load: l, el }; });
     this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
 
-    const Y = sim.yield_mpa, pct = Y ? (100 * sim.max_mpa) / Y : null, bend = sim.max_disp_mm ? (this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : ', drawn at true size') : '';
-    const c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = sim.peak_mpa > sim.max_mpa * 1.02;
-    this.caption(pct == null ? `Highest stress ${withUnit(sim.max_mpa, 'MPa')}` : pct > 100 ? `${num(Math.round(pct))}% of what this metal can take, so it stays bent` : `${pct < 1 ? 'Under 1' : num(Math.round(pct))}% of what would bend it for good`,
-      `${withUnit(sim.max_mpa, 'MPa')} at the most${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sim.max_disp_mm ? ` It moves ${sim.max_disp_mm < 0.01 ? 'less than 0.01\u2009mm' : withUnit(sim.max_disp_mm, 'mm')}${bend}.` : ''}`,
-      off != null || sharp || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Against the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: sim.note }) : null) : null);
-
-    // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
-    const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', text: 'Show small differences', onclick: () => scale(this.v.scale === 'part' ? 'yield' : 'part') });
-    const scale = (k) => {
-      this.v.stressScale(k); const y = this.v.yieldAt, top = this.v.scaleTop, mark = (x, text, cls = '') => h('span', { class: cls, style: { left: `${x * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
-      bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), k === 'yield' && y ? mark(y, `${withUnit(Y, 'MPa')}, stays bent`, 'mid') : mark(1, `${withUnit(top, 'MPa')}, the most here`, 'end'));
-      sw.setAttribute('aria-pressed', String(k === 'part')); sw.textContent = k === 'part' ? 'Colour up to where it bends' : 'Show small differences';
+    const Y = sim.yield_mpa, c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = this.v.clipped || sim.peak_mpa > sim.max_mpa * 1.02, cases = sim.cases?.length > 1 ? sim.cases : null;
+    const bar = h('div', { class: 'ramp' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => scale(this.v.scale === 'part' ? 'yield' : 'part') });
+    let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'yield'; // the load on show: every number is a straight multiple of the one that was solved
+    const words = () => {
+      const top = sim.max_mpa * k, pct = Y ? (100 * top) / Y : null, move = sim.max_disp_mm * k, bend = this.v.bend > 1 ? `, drawn ${num(this.v.bend)} times larger` : '', sh = sim.shift, where = sharp ? ', away from the sharp corners' : '';
+      this.caption(pct == null ? `${withUnit(top, 'MPa')} at the most` : pct > 100 ? `${num(Math.round(pct))}% of what this metal can take, so it stays bent` : `${pct < 1 ? 'Under 1' : num(Math.round(pct))}% of what would bend it for good`,
+        `${at ? `${regroup(at.label)}: ` : ''}${withUnit(top, 'MPa')} at the most${where}${Y ? `; this metal gives way at ${withUnit(Y, 'MPa')}` : ''}.${sh?.value != null ? ` ${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? ` The furthest point moves ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(move, 'mm')}${bend}.` : ''}${Y && kind === 'part' ? ' The colours are spread over this small range.' : ''}`,
+        off != null || sim.note ? h('details', { class: 'working' }, h('summary', { text: 'Compare with the hand calculation' }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula the check uses. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null, sim.note ? h('p', { text: regroup(sim.note) }) : null) : null);
     };
-    scale(Y ? 'yield' : 'part');
-    const set = (k) => this.v.load(k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
-    this.ctl.replaceChildren(...[this.picker(t), h('div', { class: 'legend' }, bar, ends), Y ? sw : null, go].filter(Boolean));
-    this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
+    // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
+    const scale = (x) => {
+      kind = x; this.v.stressScale(x); const y = this.v.yieldAt, top = this.v.scaleTop * (x === 'part' ? k : 1), mark = (p, text, cls = '') => h('span', { class: cls, style: { left: `${p * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
+      bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), x === 'yield' && y ? mark(y, `${withUnit(Y, 'MPa')}, stays bent`, 'mid') : mark(1, `${withUnit(top, 'MPa')}, the most here`, 'end'));
+      sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour up to where it bends' : 'Show small differences';
+    };
+    const pick = cases && h('div', { class: 'picker', role: 'group', 'aria-label': 'Load' }, cases.map((q) => h('button', { type: 'button', onclick: () => this.setCase(q), text: regroup(q.label), 'aria-pressed': 'false' })));
+    const set = (x) => { this.times_ = kind === 'yield' ? 1 : k; this.v.load(x * (kind === 'yield' ? k : 1)); }, go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Stop']);
+    const loads = () => { for (const l of this.labels) if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
+    this.setCase = (q) => { if (this.item !== sim.id || this.mode !== 'stress') return; this.pause(); at = q; k = q?.scale ?? 1; pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === q))); scale(kind); loads(); set(1); this.onFrame?.(); };
+    scale(Y && sim.max_mpa * k >= 0.08 * Y ? 'yield' : 'part'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
+    this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, bar, ends), Y ? sw : null, go].filter(Boolean));
+    if (k !== 1) loads(); this.frame(false); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
+  /** the load the open check is about, or the one that was asked for */
+  caseFor(cases) { const l = this.check?.load; if (!cases) return null; return (l && (cases.find((c) => c.id === l.id || c.label === l.label) || cases.find((c) => l.value && c.value && Math.abs(c.value - l.value) < 1))) || cases[0]; }
+  /** the open check decides which load the stress is shown at */
+  follow(check) { if (this.check?.id === check?.id && this.check === check) return; this.check = check; if (this.mode !== 'stress' || !check) return; const s = this.view?.sims?.find((x) => x.id === this.item), q = this.caseFor(s?.cases?.length > 1 ? s.cases : null); if (q) this.setCase?.(q); }
   /** the stress under the pointer */
   probe(e) {
     if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }
-    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = withUnit(v.mpa, 'MPa'); this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = `${v.clipped ? 'over ' : ''}${withUnit(v.mpa * (this.times_ || 1), 'MPa')}`; this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
   }
 
   placeTags() {

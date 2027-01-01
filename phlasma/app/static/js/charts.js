@@ -1,4 +1,5 @@
-// A chart as a figure on the page: direct labels, one limit line, one marked point, and a reading line under the pointer.
+// A chart as a figure on the page: every line named at its end, one limit line, one marked point, and a reading line under the pointer.
+// No dashes here: on this page a dashed line means something was assumed.
 import { h, s } from './dom.js';
 import { num, regroup, withUnit } from './format.js';
 
@@ -9,29 +10,45 @@ const ticks = (a, b, n) => {
 };
 const withU = (v, u) => withUnit(v, u);
 
+let pen_;
+const wide = (text, px, bold) => { pen_ ||= document.createElement('canvas').getContext('2d'); pen_.font = `${bold ? 600 : 400} ${px}px "DM Sans",sans-serif`; return pen_.measureText(text).width; };
+/** a label broken into lines no wider than lim */
+const wrap = (text, px, lim) => { const out = []; for (const w of text.split(' ')) { const l = out.length ? `${out.at(-1)} ${w}` : w; if (out.length && wide(l, px) <= lim) out[out.length - 1] = l; else out.push(w); } return out; };
+
 export function chart(sim, W, H) {
-  const X = sim.x.values, [x0, x1] = sim.range.x, [y0, y1] = sim.range.y, L = 64, R = 30, T = 34, B = 54, px = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), py = (v) => H - B - ((v - y0) / (y1 - y0)) * (H - T - B);
-  const svg = s('svg', { class: `chart${sim.limit?.met === false ? ' miss' : ''}`, viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${sim.title}. ${sim.y.label} against ${sim.x.label}.` });
-  const t = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: cls, 'text-anchor': anchor }, text), names = [];
-  const name = (q, cls, gap = 9) => { const a = q.at; if (!a) return; const end = a.align === 'end' ? 'end' : a.align === 'middle' ? 'middle' : 'start', dx = { start: gap - 1, end: 1 - gap, middle: 0 }[end]; names.push(t(px(a.x) + dx, py(a.y) + (a.side === 'below' ? gap + 12 : -gap), regroup(q.label), cls, end)); };
-  for (const v of ticks(y0, y1, 5)) svg.append(s('path', { class: 'grid', d: `M${L} ${py(v)}H${W - R}` }), t(L - 12, py(v) + 4, num(v), 'tick', 'end'));
-  for (const v of ticks(x0, x1, Math.max(3, Math.floor((W - L - R) / 110)))) svg.append(t(px(v), H - B + 22, num(v), 'tick', 'middle'));
-  const alone = sim.series.length === 1 && sim.series[0].label === sim.y.label; // said once, on the axis
-  svg.append(t(L - 12, 16, `${sim.y.label}${sim.y.unit && sim.y.unit !== 'x' ? `, ${sim.y.unit}` : ''}`, 'axis', 'start'), t(W - R, H - 8, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
-  sim.series.forEach((q, n) => {
-    let d = '', pen = 'M';
-    q.values.forEach((v, i) => { if (v == null || !isFinite(v)) { pen = 'M'; return; } d += `${pen}${px(X[i]).toFixed(1)} ${py(v).toFixed(1)}`; pen = 'L'; });
-    svg.append(s('path', { class: `series s${n % 4}`, d })); if (!alone) name(q, 'name');
-  });
-  if (sim.limit) { svg.append(s('path', { class: 'limit', d: `M${L} ${py(sim.limit.value)}H${W - R}` })); name(sim.limit, 'name lim'); }
-  if (sim.point) { svg.append(s('circle', { class: 'point', cx: px(sim.point.x), cy: py(sim.point.y), r: 5 })); name(sim.point, 'point-name', 13); }
-  svg.append(...names);
+  const F = Math.max(13, parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.87), lh = F * 1.25, X = sim.x.values, [x0, x1] = sim.range.x, all = sim.series.flatMap((q) => q.values).filter((v) => v != null && isFinite(v)), lim = sim.limit?.value;
+  // a need far below what there is would lie on the floor of an even scale: then each step up is ten times the one below
+  const log = sim.y.scale === 'log' || (sim.y.scale !== 'linear' && lim > 0 && all.length && Math.min(...all) > 0 && Math.max(...all) > 12 * lim && lim < 0.1 * sim.range.y[1]), y0 = log ? 10 ** Math.floor(Math.log10(Math.min(lim, ...all) * 0.999)) : sim.range.y[0], y1 = log ? 10 ** Math.ceil(Math.log10(Math.max(...all, lim) * 1.001)) : sim.range.y[1], f = log ? Math.log10 : (v) => v;
+  const alone = sim.series.length === 1 && (sim.series[0].label === sim.y.label || !sim.series[0].label), ends = []; // said once, on the axis
+  sim.series.forEach((q, n) => { if (!alone) { let k = q.values.length - 1; while (k > 0 && (q.values[k] == null || !isFinite(q.values[k]))) k--; ends.push({ text: regroup(q.label), v: q.values[k], x: X[k], cls: `name n${n % 4}` }); } });
+  if (sim.limit) ends.push({ text: regroup(sim.limit.label), v: lim, x: x1, cls: 'name lim' });
+  for (const e of ends) { e.lines = wrap(e.text, F, Math.max(90, Math.min(190, W * 0.2))); e.h = e.lines.length * lh; e.w = Math.max(...e.lines.map((l) => wide(l, F))); }
+  const ys = log ? Array.from({ length: Math.round(Math.log10(y1 / y0)) + 1 }, (_, k) => Number((y0 * 10 ** k).toPrecision(6))) : ticks(y0, y1, 5), L = Math.max(...ys.map((v) => wide(num(v), F))) + 16, R = ends.length ? Math.max(...ends.map((e) => e.w)) + 18 : 30, T = lh * 2.2, B = lh * 3.2;
+  const px = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), py = (v) => H - B - ((f(Math.max(v, log ? y0 : -1e99)) - f(y0)) / (f(y1) - f(y0))) * (H - T - B);
+  const svg = s('svg', { class: `chart${sim.limit?.met === false ? ' miss' : ''}`, viewBox: `0 0 ${W} ${H}`, width: W, height: H, style: `font-size:${F}px`, role: 'img', 'aria-label': `${sim.title}. ${sim.y.label} against ${sim.x.label}.` });
+  const t = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: cls, 'text-anchor': anchor }, text);
+  for (const v of ys) svg.append(s('path', { class: 'grid', d: `M${L} ${py(v)}H${W - R}` }), t(L - 12, py(v) + F * 0.33, num(v), 'tick', 'end'));
+  for (const v of ticks(x0, x1, Math.max(3, Math.floor((W - L - R) / 110)))) svg.append(t(px(v), H - B + lh * 1.35, num(v), 'tick', 'middle'));
+  svg.append(t(0, F, `${sim.y.label}${sim.y.unit && sim.y.unit !== 'x' ? `, ${sim.y.unit}` : ''}${log ? '. Each line is ten times the one below' : ''}`, 'axis'), t(W - R, H - 6, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
+  if (sim.limit) svg.append(s('path', { class: 'limit', d: `M${L} ${py(lim)}H${W - R}` }));
+  sim.series.forEach((q, n) => { let d = '', pen = 'M'; q.values.forEach((v, i) => { if (v == null || !isFinite(v)) { pen = 'M'; return; } d += `${pen}${px(X[i]).toFixed(1)} ${py(v).toFixed(1)}`; pen = 'L'; }); svg.append(s('path', { class: `series s${n % 4}`, d })); });
+  for (const e of ends.filter((q) => px(q.x) < W - R - 60)) { ends.splice(ends.indexOf(e), 1); e.lines = [e.text]; svg.append(t(px(e.x) + 8, py(e.v) + F * 1.15, e.text, e.cls)); } // a line that stops early is named where it stops
+  // names stand at the end of their lines, pushed apart where two lines end close together
+  ends.sort((a, b) => py(a.v) - py(b.v)); let y = T - lh; for (const e of ends) { e.y = Math.max(y, py(e.v) - e.h / 2); y = e.y + e.h + 4; }
+  y = H - B + lh * 0.6; for (const e of [...ends].reverse()) { e.y = Math.min(e.y, y - e.h); y = e.y - 4; }
+  for (const e of ends) { const at = px(e.x), x = W - R + 12, mid = e.y + e.h / 2; if (Math.abs(mid - py(e.v)) > 5 || at < W - R - 3) svg.append(s('path', { class: 'tie', d: `M${at + 3} ${py(e.v)}L${x - 4} ${mid}` })); e.lines.forEach((l, k) => svg.append(t(x, e.y + lh * k + F * 0.98, l, e.cls))); }
+  if (sim.point) {
+    const P = sim.point, cx = px(P.x), cy = py(P.y), text = regroup(P.label), w = wide(text, F, true), g = 12; // beside its dot, on whichever side is clear of the lines
+    const spots = [[cx - g - w, cy - g], [cx + g, cy - g], [cx + g, cy + g + F * 0.8], [cx - g - w, cy + g + F * 0.8], [cx - w / 2, cy - g - 6], [cx - w / 2, cy + g + F + 6], ...[6, 20, 36].flatMap((d) => [[Math.max(L + 6, cx - w / 2), cy + g + F + d], [Math.max(L + 6, cx - w / 2), cy - g - d]])];
+    const clash = ([x, b]) => { const q = [x - 4, b - F - 2, x + w + 4, b + 5]; let n = q[0] < L || q[2] > W - R || q[1] < T - lh ? 400 : 0; if (sim.limit && py(lim) > q[1] && py(lim) < q[3]) n += 30; for (const o of sim.series) for (let i = 1; i < X.length; i++) { const a = o.values[i - 1], c = o.values[i]; if (a == null || c == null) continue; for (let k = 0; k <= 8; k++) { const u = px(X[i - 1] + ((X[i] - X[i - 1]) * k) / 8), v = py(a + ((c - a) * k) / 8); if (u > q[0] && u < q[2] && v > q[1] && v < q[3]) n++; } } return n; };
+    const [x, b] = spots.map((p, k) => [p, clash(p) + k * 0.1]).sort((a, c) => a[1] - c[1])[0][0]; svg.append(s('circle', { class: 'point', cx, cy, r: 5 }), t(x, b, text, 'point-name'));
+  }
   const rule = s('path', { class: 'rule' }), read = t(0, T - 8, '', 'read'); svg.append(rule, read);
   svg.addEventListener('pointermove', (e) => {
     const b = svg.getBoundingClientRect(), v = x0 + (((e.clientX - b.left) * (W / b.width) - L) / (W - L - R)) * (x1 - x0);
     let i = 0; X.forEach((x, k) => { if (Math.abs(x - v) < Math.abs(X[i] - v)) i = k; });
-    rule.setAttribute('d', `M${px(X[i])} ${T}V${H - B}`); read.setAttribute('x', Math.min(px(X[i]) + 8, W - R - 160));
-    read.textContent = `${withU(X[i], sim.x.unit)}: ${sim.series.map((q) => withU(q.values[i], sim.y.unit)).join(', ')}`; svg.classList.add('reading');
+    rule.setAttribute('d', `M${px(X[i])} ${T}V${H - B}`); read.textContent = `${withU(X[i], sim.x.unit)}: ${sim.series.filter((q) => q.values[i] != null).map((q) => withU(q.values[i], sim.y.unit)).join(', ')}`;
+    read.setAttribute('x', Math.max(L, Math.min(px(X[i]) + 8, W - wide(read.textContent, F) - 8))); svg.classList.add('reading');
   });
   svg.addEventListener('pointerleave', () => svg.classList.remove('reading'));
   return svg;

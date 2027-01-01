@@ -5,7 +5,7 @@ const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times',
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
 export const THIN = '\u2060\u2009\u2060';
 /** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
-export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
+export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line
 
 export function num(v) {
   if (v == null || v === '') return '';
@@ -19,8 +19,32 @@ export function num(v) {
 
 /** exactly what was entered, without rounding away what the person typed */
 export const exact = (v) => (typeof v === 'number' ? group(Number(v.toPrecision(10))) : String(v ?? ''));
-/** what a person typed, as a number: "2,000" is two thousand, "2,5" is two and a half */
-export const typed = (t) => { const x = String(t).trim().replace(/\s+/g, ''); return x === '' ? NaN : Number(/^-?\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, '') : x.replace(',', '.')); };
+/** units people type, in the unit the job keeps */
+const IN = {
+  mm: { mm: 1, cm: 10, m: 1000, in: 25.4, inch: 25.4, inches: 25.4, '"': 25.4, '”': 25.4, ft: 304.8, foot: 304.8, feet: 304.8, "'": 304.8, '’': 304.8 },
+  N: { n: 1, kn: 1000, lbf: 4.44822, lb: 4.44822, lbs: 4.44822, kgf: 9.80665, kg: 9.80665 },
+  'N m': { nm: 1, 'n m': 1, 'n·m': 1, ncm: 0.01, 'n cm': 0.01, 'lb ft': 1.35582, 'ft lb': 1.35582, 'lb in': 0.112985, 'in lb': 0.112985 },
+  MPa: { mpa: 1, bar: 0.1, kpa: 0.001, psi: 0.00689476, pa: 1e-6 }, kg: { kg: 1, g: 0.001, lb: 0.453592, lbs: 0.453592 },
+  'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'm/min': 1000 / 60, 'in/s': 25.4 }, rpm: { rpm: 1 }, h: { h: 1, hour: 1, hours: 1, hr: 1, hrs: 1, day: 24, days: 24, year: 8760, years: 8760 },
+};
+/** what a person typed in a size field: "2,000", "2,5", "80+15", "4 in", "3 1/2 in", "9 cm - 5 mm" -> {value, plain} in the unit the job keeps, or {bad} with the piece that can't be read.
+ *  base is the job's unit, k what a bare number is worth in it */
+export function measure(text, base, k = 1) {
+  const src = String(text).trim().toLowerCase().replace(/[×✕]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\s+/g, ' '), U = IN[base] || { [String(base || '').toLowerCase()]: 1 }; if (!src) return { value: NaN, empty: true };
+  const names = Object.keys(U).filter(Boolean).sort((a, b) => b.length - a.length); let at = 0, units = 0, ops = 0;
+  const gap = () => { while (src[at] === ' ') at++; }, eat = (re) => { gap(); const m = re.exec(src.slice(at)); if (m) at += m[0].length; return m; }, stop = () => { throw src.slice(at).trim() || src; };
+  const plain = (x) => Number(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, '') : x.replace(',', '.'));
+  const word = () => { gap(); const rest = src.slice(at), n = names.find((x) => rest.startsWith(x) && !/^[a-z]/.test(/[a-z]$/.test(x) ? rest.slice(x.length) : '')); if (n) { at += n.length; units++; return U[n]; } return null; };
+  const atom = () => {
+    if (eat(/^\(/)) { const v = sum(); if (!eat(/^\)/)) stop(); return v; }
+    if (eat(/^-/)) { const v = atom(); return { n: -v.n, u: v.u }; }
+    const f = eat(/^(?:(\d+) )?(\d+)\/(\d+)(?= ?(?:in|ft|"|”|inch))/); if (f) { const u = word(); return { n: (Number(f[1] || 0) + f[2] / f[3]) * (u ?? k), u: true }; }
+    const m = eat(/^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d*)?|[.,]\d+)(?:e-?\d+)?/); if (!m) stop(); const u = word(); return u == null ? { n: plain(m[0]), u: false } : { n: plain(m[0]) * u, u: true };
+  };
+  const times = () => { let a = atom(), o; while ((o = eat(/^[*/x]/))) { ops++; const b = atom(); if (a.u && b.u) stop(); a = { n: o[0] === '/' ? a.n / b.n : a.n * b.n, u: a.u || b.u }; } return a; };
+  const sum = () => { let a = times(), o; while ((o = eat(/^[+-]/))) { ops++; const b = times(), s = o[0] === '-' ? -1 : 1; if (a.u !== b.u) { if (!a.u) a = { n: a.n * k, u: true }; if (!b.u) b.n *= k; } a = { n: a.n + s * b.n, u: a.u }; } return a; };
+  try { const v = sum(); gap(); if (at < src.length) stop(); const value = Number((v.u ? v.n : v.n * k).toPrecision(10)); return isFinite(value) ? { value, plain: !units && !ops } : { value: NaN, bad: src }; } catch (e) { return { value: NaN, bad: typeof e === 'string' ? e : src }; }
+}
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
 export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
@@ -58,4 +82,8 @@ export function when(t) {
 export const nice = (x) => { const t = String(x ?? '').replace(/[_-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
 /** lower-case the first word, unless it's a name like X or M6 */
 export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+/** how many times what's needed, the one way every margin is said. A failure never rounds up to enough */
+export const times = (r) => (r == null ? '' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
+const ONES = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+export const count = (n) => ONES[n] || String(n);
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
