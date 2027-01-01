@@ -176,7 +176,7 @@ function sizeBox(d, el) {
 function hint(v, n) {
   if (n) { tellIn.placeholder = 'Enter to solve, or say another change'; return; }
   const i = v?.inputs?.find((x) => x.type !== 'choice' && x.source === 'stated' && x.value > 0) || v?.inputs?.find((x) => x.type !== 'choice' && x.value > 0); if (!i) return;
-  const st = i.step || 1, x = Math.min(i.max, Math.round((i.value * 1.1) / st) * st); tellIn.placeholder = `Or say the change: “${i.label.toLowerCase()} ${withUnit(shown(i, x), shownUnit(i))}”`;
+  const st = i.step || 1, x = Math.min(i.max ?? Infinity, Math.max(i.value + st, Math.round((i.value * 1.1) / st) * st)); tellIn.placeholder = `Or say the change: “${i.label.toLowerCase()} ${withUnit(shown(i, x), shownUnit(i))}”`;
 }
 async function told() {
   const text = tellIn.value.trim(), v = get().view; if (!v) return; if (!text) { if (staged() || stuck()) solve(); return; }

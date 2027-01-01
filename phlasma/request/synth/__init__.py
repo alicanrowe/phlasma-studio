@@ -1,6 +1,7 @@
 """Part families. Each module here has match(spec) -> None | reason and make(spec) -> [Candidate]; see ../CONTRACT.md section 3."""
 import importlib
 import pkgutil
+import re
 
 
 def families():
@@ -12,6 +13,8 @@ def candidates(spec):
     for f in families():
         if f.match(spec) is None:
             out += f.make(spec)
+    if any((spec.get("size_mm") or {}).get(a, {}).get("eq") for a in "xyz") and re.search(r"plate|disc|disk|lid|cover|panel", str(spec.get("name") or "")):
+        out = [c for c in out if c["id"] != "round_flanged"] or out          # "a plate 5 mm thick" is 5 mm thick all over: a thin disc whose hub alone is 5 mm high is not what was asked for
     return out
 
 

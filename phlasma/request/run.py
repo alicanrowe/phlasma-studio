@@ -478,6 +478,7 @@ class Topology:
         self.space = Space(self.vars) if self.vars else None
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
         self.why, self.stop_at, self.fast = None, 0, []
+        self.round = 0.0                                          # the smallest inside radius to offer, once the final judge has shown that the quick mesh cannot be trusted at a smaller one
 
     def key(self, p):
         return tuple((k, p[k]) for k in sorted(p))
@@ -495,7 +496,10 @@ class Topology:
         return self.seen[k]
 
     def g(self, rec):
-        return {"build": 10.0} if "error" in rec else violations(rec["rows"], self.floors)
+        if "error" in rec:
+            return {"build": 10.0}
+        r = rec["params"].get("r")
+        return {**violations(rec["rows"], self.floors), **({"round": 1.0 - r / self.round} if isinstance(r, (int, float)) and r < self.round else {})}
 
     def rank(self, rec):
         v = sum(max(0.0, x) for x in self.g(rec).values())
@@ -735,20 +739,29 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.why = f"its {t.finals} lightest designs failed the final judge"
             continue
         coarse = {r["name"]: r for r in rec["rows"]}
-        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %, and 6 % more for each time it failed here before (MY CHOICE; the limits themselves stay)
+        least = {}
+        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 5 %, and 10 % more for each time it failed here before (MY CHOICE; the limits themselves stay)
             c = coarse.get(r["name"])
             if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
-                t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), (1.02 + 0.06 * (t.finals - 1)) * c["margin"] / r["margin"])
+                least[r["name"]] = max(t.floors.get(r["name"], 1.0), (1.05 + 0.1 * (t.finals - 1)) * c["margin"] / r["margin"])
+                t.floors[r["name"]] = max(least[r["name"]], QUICK_LOW if r["name"].startswith("strength") else 1.0)
         if any(r["name"].startswith("mesh convergence") for r in bad):          # a stress that still climbs on the finer mesh sits in a corner that is too sharp or a spot that is too thin: more margin takes both away
-            for n, c in coarse.items():
-                if n.startswith("strength") and c.get("margin"):
-                    t.floors[n] = max(t.floors.get(n, 1.0), 1.08 * c["margin"] / (c.get("required") or 1.0) if c["margin"] < 1.5 else 1.0)
+            for nm, c in coarse.items():
+                if nm.startswith("strength") and c.get("margin"):
+                    t.floors[nm] = max(t.floors.get(nm, 1.0), 1.08 * c["margin"] / (c.get("required") or 1.0) if c["margin"] < 1.5 else 1.0)
+        r, top = rec["params"].get("r"), max((v["free"]["r"] for v in t.seen.values() if "r" in v.get("free", {})), default=None)
+        if top and r and any(w["name"].startswith(("strength", "mesh convergence")) for w in bad):          # the peak sits in the inside corner, and the smaller its radius the lower the quick mesh reads it
+            t.round = max(t.round, min(1.5 * r, top))
         if t.space and "error" not in fin:                        # a short search with the raised need, from the design that just failed: the nearest design that holds is a little heavier
             t.pattern(len(t.seen) + RETRY_BUDGET, start=rec)
+        if not t.feasible():                                      # nothing has that much to spare: then only what this failure showed is needed
+            t.floors.update(least)
+            t.round = 0.0
         push(t)
     return _stout(tops, judge, log, fails)
 
 
+QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
 

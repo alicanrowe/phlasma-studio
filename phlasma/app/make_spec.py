@@ -49,6 +49,10 @@ def _nice(s):
 
 def title(spec):
     n = _nice((spec or {}).get("name") or "part")
+    n = re.sub(r"^Mount (?=plate|bracket|block)", "Mounting ", n)
+    motor = re.search(r"\bnema[ -]?(\d+)\b", str((spec or {}).get("text") or ""), re.I)
+    if motor and "nema" not in n.lower():
+        n = f"NEMA {motor[1]} {n[:1].lower()}{n[1:]}"
     return re.sub(r"\bnema\b", "NEMA", re.sub(r"^(L|U|T|Z) ", lambda m: m[1] + " ", n), flags=re.I)
 
 
@@ -634,9 +638,22 @@ def edit(text, job):
 def reading(r, text):
     """the request module's answer as the window takes it: the job with its spec, the live values, and what was assumed in plain words"""
     spec = r["job"].get("spec") or {}
+    no = _unlike(spec, text)
+    if no:
+        return {"verb": None, "module": None, "title": None, "job": {}, "inputs": [], "assumed": [], "missing": [], "unread": [], "refused": no}
     job = {"text": text, "spec": spec, **({"facts": r["job"]["facts"]} if r["job"].get("facts") else {})}
     ins = inputs(job)
     return {"verb": "make", "module": "cad", "title": title(spec), "job": job, "inputs": ins, "assumed": [{"key": i["key"], "value": i["value"], "why": i["why"]} for i in ins if i["source"] == "assumed"], "missing": [], "unread": [], "refused": None}
+
+
+def _unlike(spec, text):
+    """a shape that was named but would not come out: said before anything is made, so that a plain block is never handed over under its name"""
+    m = re.search(r"\b([TZ])[- ]?(?:shaped? |section )?(bracket|plate|profile|beam|section|bar)\b", text or "")
+    if m:
+        return f"I can\u2019t make a {m[1]} {m[2]} yet. I can make an L bracket, a flat plate or a U channel."
+    if "channel" in str(spec.get("name") or "").lower() and not spec.get("loads") and any(a not in (spec.get("size_mm") or {}) for a in "xyz"):
+        return "How high and how long is the channel, and how thick are its walls? For example \u201c50 mm wide, 30 mm high, 3 mm wall, 100 mm long\u201d."
+    return None
 
 
 def unread(r, text):

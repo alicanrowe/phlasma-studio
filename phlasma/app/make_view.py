@@ -109,6 +109,8 @@ def told(r, N):
         lab, key = N.axes[m[1]].split(",")[0], [k for k in N.keys if k.startswith(f"size_{m[1]}")] or [k for k in N.keys if k == "outside_d"]
         if m[2] == "error":
             want = (N.spec["size_mm"].get(m[1]) or {}).get("eq")
+            if key == ["outside_d"]:          # a round part is as wide as it is deep: one line for its diameter
+                return {"name": "Outside diameter is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model.", "one": True}
             return {"name": f"{lab} is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model."}
         return {"name": f"{lab} stays {'under' if m[2] == 'max' else 'over'} the limit", "question": q.replace(f" in {m[1]}", f" in {lab.lower()}"), "inputs": key, "say": "Measured on the finished model."}
     m = re.match(r"make \((.*)\)$", name)
@@ -155,7 +157,7 @@ def told(r, N):
             lab = make_spec.WHAT.get(d["what"]) or make_spec._nice(d["what"])
             key = ["outside_d"] if d["what"] == "outer_diameter" and "outside_d" in N.keys else [f"dim_{n}"]
             if d.get("op", "eq") == "eq":
-                return {"name": f"{lab} is as asked", "question": f"Is it {_mm(d['value'])}?", "inputs": key, "said": _size(r, d["value"]), "say": "Measured on the finished model."}
+                return {"name": f"{lab} is as asked", "question": f"Is it {_mm(d['value'])}?", "inputs": key, "said": _size(r, d["value"]), "say": "Measured on the finished model.", "one": key == ["outside_d"]}
             return {"name": f"{lab} stays {'under' if d['op'] == 'max' else 'over'} the limit", "question": q, "inputs": key, "say": "Measured on the finished model."}
     return {"name": make_spec._nice(name), "question": q, "inputs": [], "say": ""}
 
@@ -287,6 +289,28 @@ def _world(f):
     return at, [at + float(a) * u + float(b) * v for a, b in pts], n, u, v
 
 
+def settle(spec, solid):
+    """the spec with the places the search chose: a bore that was asked for without saying how far out is where the finished part has it"""
+    if solid is None or not any(f.get("kind") == "bore" and None in (f.get("at") or []) for f in spec.get("interfaces") or []):
+        return spec
+    from build123d import GeomType
+    holes = []
+    for f in solid.faces().filter_by(GeomType.CYLINDER):
+        ax = f.axis_of_rotation
+        holes.append((float(f.radius), list(ax.position), [abs(x) for x in ax.direction]))
+    out = {**spec, "interfaces": [dict(f) for f in spec["interfaces"]]}
+    for f in out["interfaces"]:
+        at = list(f.get("at") or [])
+        if f.get("kind") != "bore" or None not in at or not isinstance(f.get("d_mm"), (int, float)):
+            continue
+        k = "xyz".index(f["normal"][1])
+        fit = [h for h in holes if h[2][k] > 0.999 and -0.01 <= 2 * h[0] - f["d_mm"] <= 0.05 * f["d_mm"] + 0.5 and all(at[q] is None or q == k or abs(h[1][q] - at[q]) < 0.05 for q in range(3))]
+        if fit:
+            c = min(fit, key=lambda h: abs(2 * h[0] - f["d_mm"]))[1]
+            f["at"] = [(c[q] if x is None and q != k else x) for q, x in enumerate(at)]
+    return out
+
+
 def spots(spec, design, params, box):
     """{what a row is about: world point}: the middle of each face, its first hole, and the thinnest wall the design has"""
     out = {"": None}
@@ -334,7 +358,7 @@ def dims(spec, design, params, box, N, holds):
     """the sizes drawn on the part: overall, the holes, the reach and the thicknesses the search chose"""
     import numpy as np
     lo, hi = (np.array(x, float) for x in box)
-    g = anchors.span(*(hi - lo))
+    g = min(anchors.span(*(hi - lo)), max(2.5, 0.22 * float(max(hi - lo))))          # a small part keeps its lines close
     D, out, ends = anchors.dim, [], {}
     by = {i["key"]: i for i in N.ins}
     size = hi - lo
@@ -359,12 +383,20 @@ def dims(spec, design, params, box, N, holds):
         if key == "outside_d":
             ends["od"] = True
             mid = (lo + hi) / 2
+            if k == 0 and abs(size[0] - size[1]) < 0.01:          # a round part standing up: in front of its foot, and its height beside its left edge as it is first seen
+                a0, b0 = np.array([lo[0], mid[1], lo[2]]), np.array([hi[0], mid[1], lo[2]])
+                out.append(D("outside", "Outside", size[k], a0, b0, (0, -size[1] / 2 - g, 0), key))
+                continue
             a0, b0 = a0.copy(), b0.copy()
             for q in range(3):          # across the middle of the round face nearest the viewer
                 if q != k:
                     a0[q] = b0[q] = hi[q] if size[q] < 0.999 * size[k] or q == 2 else mid[q]
-            out.append(D("outside", "Outside", size[k], a0, b0, (0, -size[1] / 2 - g, 0) if k == 0 and abs(size[0] - size[1]) < 0.01 else off, key))
+            out.append(D("outside", "Outside", size[k], a0, b0, off, key))
             continue
+        if k == 2 and "od" in ends and abs(size[0] - size[1]) < 0.01:
+            r, c = size[0] / 2, (lo + hi) / 2
+            a0[:2] = b0[:2] = (c[0] - 0.83 * r, c[1] - 0.56 * r)
+            off = (-0.83 * g, -0.56 * g, 0)
         out.append(D(f"size_{a}", lab, size[k], a0, b0, off, key))
     for f in spec.get("interfaces") or []:
         n = N.fs.get(f["id"], (None,))[0]
@@ -380,7 +412,8 @@ def dims(spec, design, params, box, N, holds):
         depth = next((b["size"][kn] for b in boxes(design, params) if abs((b["min"][kn] if nn[kn] < 0 else b["min"][kn] + b["size"][kn]) - at[kn]) < 0.01 and all(b["min"][q] - 0.01 <= (holes[0] if holes else at)[q] <= b["min"][q] + b["size"][q] + 0.01 for q in range(3) if q != kn)), None)
         if f["kind"] in ("bolt_pattern", "bore"):
             seen = at.copy()
-            seen[kn] = at[kn] - nn[kn] * depth if depth else far
+            back = at[kn] - nn[kn] * depth if depth else far
+            seen[kn] = min(at[kn], back) if kn == 1 else max(at[kn], back)          # the first view looks from the front, the right and above
         lift = seen - face
         if f["kind"] == "bolt_pattern" and len(holes) > 1:
             P = [h + lift for h in holes]
@@ -410,7 +443,7 @@ def dims(spec, design, params, box, N, holds):
                 txt = {"text": f"{len(holes)} \u00d7 {f['screw']}" if len(holes) > 1 else f["screw"]} if f.get("screw") else {"text": f"{len(holes)} \u00d7 {_mm(hd)}"} if len(holes) > 1 else {}
                 out.append(D(f"{f['id']}_d", "Holes" if len(holes) > 1 else "Hole", hd, h - ax * hd / 2, h + ax * hd / 2, tuple(0.0 * ax), next((k for k in (f"i{n}_screw", f"i{n}_d") if k in by), None), kind="diameter", **txt))
         if f["kind"] == "bore" and isinstance(d, (int, float)):
-            ax = u if abs(u[2]) < 0.5 else v
+            ax = u if abs(u[2]) > 0.5 or abs(nn[2]) > 0.5 else v          # upright across a hole that is seen from the front
             c = at + lift
             out.append(D(f"{f['id']}_d", "Bore" if N.bore(f["id"]) == "Bore" else N.bore(f["id"]), d, c - ax * d / 2, c + ax * d / 2, tuple(0.0 * ax), f"i{n}_d" if f"i{n}_d" in by else None, kind="diameter"))
         if f"i{n}_reach" in by:
@@ -541,6 +574,7 @@ def build(root, a, run):
             solid, step, design, free = solid_of(m, out)
             if solid is not None:
                 spec = in_numbers(spec, {**_plain(design.get("params") or {}), **(params or {})})
+                spec = settle(spec, solid)
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
                 finish = "plate" if spec.get("process") in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
@@ -722,6 +756,7 @@ def sketch(root, job, sub):
     solid = make(c, params)
     parts, joints = view.write_parts([assembly.part("part", make_spec.title(spec), solid, spec["material"])], [], root, sub)
     spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
+    spec = settle(spec, solid)
     N = Names(spec, make_spec.inputs(job))
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
 

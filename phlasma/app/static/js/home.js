@@ -41,7 +41,7 @@ export class Home {
   examples(runs = this.runs) {
     this.runs = runs; if (!this.cat) return;
     const same = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
-    const list = this.cat.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), sig = JSON.stringify(list.map((x) => [x.c.verb, x.run?.id])); if (sig === this.sig) return; this.sig = sig;
+    const order = [...this.cat].sort((a, b) => (b.verb === this.cat[0].verb) - (a.verb === this.cat[0].verb) || !!b.free - !!a.free), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), sig = JSON.stringify(list.map((x) => [x.c.verb, x.run?.id])); if (sig === this.sig) return; this.sig = sig;
     this.grid.replaceChildren(...list.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
       h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.free ? 'Makes it now, in a minute or two' : c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
