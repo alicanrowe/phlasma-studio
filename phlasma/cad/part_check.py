@@ -88,12 +88,13 @@ def _end(inside, c, d, r, n=12):
     """what lies past the end of a hole at axis point c, looking along d: 'open', 'bottom' (+ distance to it on the axis) or 'shoulder' (a smaller coaxial hole goes on)"""
     u, w = _ring(d)
     rim = [u * math.cos(2 * math.pi * k / n) + w * math.sin(2 * math.pi * k / n) for k in range(n)]
-    for s in [0.005 * r] + [0.05 * r * k for k in range(1, 25)]:
-        if inside(c + d * s):
-            return "bottom", s
-        if sum(inside(c + d * s + 1.05 * r * q) for q in rim) < n / 2:
+    steps = [0.005 * r] + [0.05 * r * k for k in range(1, 25)]
+    for i, s in enumerate(steps):
+        if inside(c + d * s) or sum(inside(c + d * s + 0.97 * r * q) for q in rim) >= n / 2:         # material closes in on the bore: a floor, a drill point or a step
+            return next((("bottom", x) for x in steps[i:] if inside(c + d * x)), ("shoulder", None))
+        if sum(inside(c + d * s + 1.01 * r * q) for q in rim) < n / 2:                                # the wall ends before anything closes the bore
             return "open", s
-    return "shoulder", None
+    return "open", None
 
 
 def measure(shape):

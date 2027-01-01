@@ -13,7 +13,7 @@ A hole `select` is {"d_mm", "at": [x, y, z] (a point anywhere on its axis), "axi
 A face `select` is {"kind": "plane"|"cylinder"|"cone"|"torus", "r_mm" (cylinder or torus tube), "R_mm" (torus), "axis"/"normal", "offset_mm", "at" (on the axis, or for a plane
 on the face), "within": [[min], [max]] (the whole face lies in this box), "count"}. count defaults to 1; any other number of matches is refused with the candidates listed.
 Checks on the re-read file: each operation left the feature it says (`op_1` ...), valid solid, same number of bodies, volume accounted for, and everything outside the operations'
-own boxes unchanged (`unchanged_elsewhere`: every face clear of the boxes is matched one to one, every face that reaches into one is sampled outside it)."""
+own boxes unchanged (`unchanged_elsewhere`: a face clear of the boxes must have its twin; one that reaches into a box, or has no twin, is sampled outside the boxes)."""
 import json
 import os
 
@@ -27,6 +27,7 @@ KEYS = {"resize_hole": {"select", "d_mm"}, "move_hole": {"select", "by"}, "remov
         "move_face": {"select", "by_mm"}, "remove_faces": {"select"}, "fillet": {"select", "r_mm"}, "chamfer": {"select", "r_mm"}}
 SEL = {"hole": {"d_mm", "at", "axis"}, "face": {"kind", "r_mm", "R_mm", "axis", "normal", "offset_mm", "at", "within", "count"}, "edge": {"d_mm", "at", "axis", "count"}}
 PAD = 0.01
+NOISE = 3e-6        # OpenCascade's volume integral of a whole part is good to about 1e-6 of it (0.26 mm3 seen on a 297162 mm3 casting), which a small edit has to be read through
 
 
 def _sel(op, kind, tag):
@@ -129,7 +130,7 @@ def _defeature(shape, faces, tag):
     for f in faces:
         b.AddFaceToRemove(f.wrapped)
     b.Build()
-    if not b.IsDone() or b.HasErrors():
+    if not b.IsDone() or (hasattr(b, "HasErrors") and b.HasErrors()):
         raise BadJob(f"{tag}: the faces cannot be removed: their neighbours do not meet when extended")
     from build123d import Compound
     s = b.Shape()
@@ -227,21 +228,24 @@ def apply(shape, op, tag):
         if abs(want) < 1e-6:
             raise BadJob(f"{tag}: the {k} changes nothing ({'the shape is already there' if k == 'add' else 'the cutter misses the part'})")
         out = shape + tool if k == "add" else shape - tool
-        row = {"pass": abs(out.volume - v0 - want) <= 1e-4 * abs(want) + 1e-3, "delta_mm3": round(out.volume - v0, 4), "tool_minus_overlap_mm3": round(want, 4)}
+        row = {"pass": abs(out.volume - v0 - want) <= 1e-4 * abs(want) + 1e-3 + NOISE * v0, "delta_mm3": round(out.volume - v0, 4), "tool_minus_overlap_mm3": round(want, 4)}
         return out, [_box(tool)], lambda s: row
     if k == "move_face":
         fs, by = _faces(shape, op, tag), float(op["by_mm"])
         if abs(by) < 1e-6:
             raise BadJob(f"{tag}: by_mm is zero")
         from build123d import Vector, extrude
-        out, boxes, want = shape, [], 0.0
+        out, boxes, want, hit = shape, [], 0.0, 0.0
         for x in fs:
             tool = extrude(x["face"], amount=abs(by), dir=Vector(*(x["axis"] * np.sign(by))))
             boxes.append(_box(tool))
             want += x["area"] * by
+            both = shape & tool
+            over = sum(s.volume for s in both.solids()) if both else 0.0
+            hit += over if by > 0 else tool.volume - over
             out = out + tool if by > 0 else out - tool
-        row = {"pass": abs(out.volume - v0 - want) <= 1e-3 * abs(want), "delta_mm3": round(out.volume - v0, 4), "area_x_distance_mm3": round(want, 4), "faces": len(fs),
-               "note": "the walls round the face are carried on straight; where they lean or run into something the volume says so"}
+        row = {"pass": hit <= 1e-3 * abs(want) and abs(out.volume - v0 - want) <= 1e-3 * abs(want) + NOISE * v0, "delta_mm3": round(out.volume - v0, 4), "area_x_distance_mm3": round(want, 4),
+               "ran_into_mm3": round(hit, 4), "faces": len(fs), "note": "the walls round the face are carried on straight, and the space moved through must be empty (or, moving in, solid)"}
         return out, boxes, lambda s: row
     if k == "remove_faces":
         fs = [x for s in (op["select"] if isinstance(op["select"], list) else [op["select"]]) for x in _faces(shape, {**op, "select": s}, tag)]
@@ -266,9 +270,17 @@ def _touches(f, boxes):
     return any(np.all(lo <= b) and np.all(hi >= a) for a, b in boxes)
 
 
-def _probe(faces, other, boxes, n=5, eps=0.01):
-    """points of these faces clear of the boxes, stepped eps to both sides: the other solid must have material behind and none in front. Returns (points tried, misses)"""
-    A, T, inside = occ("BRepAdaptor"), occ("BRepTopAdaptor"), PC.Inside(other)
+def _probe(faces, own, other, boxes, n=5, eps=0.01):
+    """points of these faces clear of the boxes, stepped eps to both sides: the other solid must have material behind and none in front.
+    A point where the faces' own solid fails that test too (a loose edge, a wall thinner than eps) says nothing and is left out.
+    A miss is confirmed by distance (the first six are; after that the part has plainly changed). Returns (points tried, misses)"""
+    A, T, inside, home = occ("BRepAdaptor"), occ("BRepTopAdaptor"), PC.Inside(other), PC.Inside(own)
+    X, V, shells = occ("BRepExtrema"), occ("BRepBuilderAPI"), other.shells()
+
+    def off(q):
+        """distance from a point to the other solid's skin: OpenCascade's in/out test answers "out" on both sides of some B-spline faces, so a miss is only a miss when the skin is not there either"""
+        v = V.BRepBuilderAPI_MakeVertex(gp.gp_Pnt(*map(float, q))).Vertex()
+        return min(X.BRepExtrema_DistShapeShape(v, h.wrapped).Value() for h in shells)
     gp, IN, REV = occ("gp"), occ("TopAbs").TopAbs_State.TopAbs_IN, occ("TopAbs").TopAbs_Orientation.TopAbs_REVERSED
     tried, miss = 0, []
     for f in faces:
@@ -286,7 +298,7 @@ def _probe(faces, other, boxes, n=5, eps=0.01):
                     continue
                 nr = nr / np.linalg.norm(nr) * (-1 if f.wrapped.Orientation() == REV else 1)
                 tried += 1
-                if not inside(q - eps * nr) or inside(q + eps * nr):
+                if (not inside(q - eps * nr) or inside(q + eps * nr)) and home(q - eps * nr) and not home(q + eps * nr) and (len(miss) >= 6 or off(q) > eps):
                     miss.append(q.round(3).tolist())
     return tried, miss
 
@@ -303,24 +315,22 @@ def unchanged(old, new, boxes):
                 return q
         return None
     fo, fn = list(old.faces()), list(new.faces())
-    clear_o, clear_n = [f for f in fo if not _touches(f, boxes)], [f for f in fn if not _touches(f, boxes)]
-    pool, lost = [key(f) for f in fn], []
-    for f in clear_o:
-        q = near(key(f), pool)
-        if q is None:
-            lost.append(list(map(str, key(f))))
-        else:
-            pool.remove(q)
-    pool, came = [key(f) for f in fo], []
-    for f in clear_n:
-        q = near(key(f), pool)
-        if q is None:
-            came.append(list(map(str, key(f))))
-        else:
-            pool.remove(q)
-    t1, m1 = _probe([f for f in fo if _touches(f, boxes)], new, boxes)
-    t2, m2 = _probe([f for f in fn if _touches(f, boxes)], old, boxes)
-    return {"pass": not (lost or came or m1 or m2), "faces_clear_of_the_edit": len(clear_o), "lost": lost[:6], "new": came[:6], "points_sampled": t1 + t2, "moved_points": (m1 + m2)[:6]}
+
+    def split(mine, theirs):
+        """(faces clear of the boxes, faces to sample: those that reach into a box, and clear ones with no twin, which a kernel may only have cut or joined differently)"""
+        clear, pool, ask = [f for f in mine if not _touches(f, boxes)], [key(f) for f in theirs], [f for f in mine if _touches(f, boxes)]
+        for f in clear:
+            q = near(key(f), pool)
+            if q is None:
+                ask.append(f)
+            else:
+                pool.remove(q)
+        return clear, ask
+    co, ao = split(fo, fn)
+    _, an = split(fn, fo)
+    t1, m1 = _probe(ao, old, new, boxes)
+    t2, m2 = _probe(an, new, old, boxes)
+    return {"pass": not m1 and not m2, "faces_clear_of_the_edit": len(co), "faces_sampled": len(ao) + len(an), "points_sampled": t1 + t2, "moved_points": (m1 + m2)[:6], "moved": len(m1 + m2)}
 
 
 def step_edit(job, out, log, **opts):
@@ -350,7 +360,10 @@ def step_edit(job, out, log, **opts):
     path = os.path.join(out, f"{job.get('name', 'edited')}.step")
     export_step(cur, path)
     new = PC.read_step(path)                          # everything below is measured on the file, not on the shape in memory
-    dv = new.volume - start.volume
+    export_step(start, path + ".in")                  # the input written and read the same way: a STEP round trip alone moves some B-spline parts by a few 1e-5 of their volume
+    base = PC.read_step(path + ".in").volume
+    os.remove(path + ".in")
+    dv = new.volume - base
     checks = {}
     for i, (n, chk, b, then) in enumerate(after):       # an operation that a later one works over again is judged as it left the part; the rest on the re-read file
         over = any(np.all(a0 <= b1) and np.all(a1 >= b0) for a0, a1 in b for x in after[i + 1:] for b0, b1 in x[2])
@@ -368,5 +381,5 @@ def step_edit(job, out, log, **opts):
     rep = os.path.join(out, "step_edit.json")
     with open(rep, "w") as f:
         json.dump({"ops": job["ops"], "checks": checks, "may_change_inside_mm": [[a.round(3).tolist(), b.round(3).tolist()] for a, b in boxes]}, f, indent=1, default=str)
-    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(start.volume, 4), "volume_after_mm3": round(new.volume, 4), "volume_delta_mm3": round(dv, 4),
+    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(base, 4), "volume_after_mm3": round(new.volume, 4), "volume_delta_mm3": round(dv, 4),
                                                                                   "result_stated": bool(ex or "requirements" in job)}}
