@@ -45,7 +45,14 @@ def work(root):
         if a["module"] == "garment" and a["verb"] in ("vest", "skirt"):
             from . import garment_view
             garment_view.cloth(root, a["job"])
-        run_verb(a["module"], a["verb"], verbs(a["module"])[a["verb"]], job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
+        fn = verbs(a["module"])[a["verb"]]
+        if a["verb"] == "make":
+            from . import make_view
+            job, a["opts"], bad = make_view.ready(root, a)
+            if bad:          # numbers that can't be put together are refused in the same way as any other
+                def fn(*_, **__):
+                    raise bad
+        run_verb(a["module"], a["verb"], fn, job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
     finish(root)
 
 

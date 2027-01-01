@@ -64,8 +64,8 @@ export class Sentence {
     const label = h('span', { class: 'sr', text: `${i.label} ` });
     const b = { old: h('s', { class: 'was' }) };
     if (i.type === 'choice') {
-      b.input = h('select', { id: `q${++uid}`, name: i.key }, (i.choices || []).map((o) => h('option', { value: o.value, text: choiceLabel(i, o.value) })));
-      b.input.addEventListener('change', () => this.draft(i.key, b.input.value));
+      b.input = h('select', { id: `q${++uid}`, name: i.key }, (i.choices || []).map((o) => h('option', { value: o.value ?? '', text: choiceLabel(i, o.value) })));
+      b.input.addEventListener('change', () => this.draft(i.key, (i.choices || []).find((o) => String(o.value ?? '') === b.input.value)?.value)); // a number stays a number
     } else {
       b.input = h('input', { id: `q${++uid}`, name: i.key, type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', role: 'spinbutton', enterkeyhint: 'done', 'aria-invalid': 'false' });
       this.wire(i.key, b);
@@ -88,7 +88,7 @@ export class Sentence {
     const text = i.type === 'choice' ? choiceLabel(i, v) : exact(shown(i, v)), none = offWord(i, v);
     if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = bad && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
-    if (!editing) { b.input.value = i.type === 'choice' ? v : text; b.fit.dataset.v = text || '?'; }
+    if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
     b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
@@ -144,7 +144,7 @@ export class Sentence {
   reject(k, text, msg) { const b = this.boxes.get(k); if (!b) return; this.wrong[k] = { text, msg }; delete this.drafts[k]; b.half = true; b.input.value = b.fit.dataset.v = text; this.bad(k, b, msg); this.paint(k, b); this.syncPeek(); this.onDraft?.(k); }
   /** the server reads more ways of writing a number than the page does; when it can, its reading stands in for the refusal */
   async ask(k, text) {
-    const i = this.by.get(k), r = await api.value(this.model.verb, k, text, i.show_unit).catch(() => null), v = r?.value;
+    const i = this.by.get(k), r = await api.value(this.model.verb, k, text, i.show_unit, this.model.verb === 'make' ? { label: i.label, unit: i.unit, default: i.default } : undefined).catch(() => null), v = r?.value;
     if (typeof v !== 'number' || v < i.min || v > i.max || this.wrong[k]?.text !== text || this.by.get(k) !== i) return;
     const b = this.boxes.get(k); b.typing = b.half = false; this.bad(k, b, ''); this.draft(k, v); this.reads(`${text.trim()} is ${withUnit(shown(i, v), shownUnit(i))}.`);
   }

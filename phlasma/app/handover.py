@@ -44,6 +44,12 @@ def files(v):
         elif f["name"] == "pattern.pdf":
             n = f.get("sheets")
             part, group, label, about = "Pattern pieces", "print", "PDF pattern to print" + (f" at home, {n} sheets" if n else " at home"), "Full size on A4, to tape together. Print at 100%, then measure the square on the first sheet."
+        elif v.get("verb") == "make":
+            part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
+            if ext == ".dxf" and not stem.endswith(".drawing"):
+                group, label, about = "cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router."
+            elif ext == ".stl" and now == "fdm":
+                group, label, about = "print", "STL for a 3D printer", "The part itself, in mm. Open it in your printer\u2019s slicer."
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
             part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
@@ -93,7 +99,7 @@ def report(root):
     try:
         v = view.working(words.dress(v, root), root)
         out = nearest.folder(root)
-        rec = _obj(os.path.join(out, "verify", "seal", "sealed_record.json")) or unsealed(v)
+        rec = {**_obj(os.path.join(out, "seal", "sealed_record.json")), **unsealed(v)} if v.get("verb") == "make" else _obj(os.path.join(out, "verify", "seal", "sealed_record.json")) or unsealed(v)
         found = _read(os.path.join(out, "verify", "verify", "verification.json"), None)
         found = found if isinstance(found, list) else found.get("findings") if isinstance(found, dict) else None
         return R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))

@@ -547,10 +547,11 @@ function spread(parts, joints) {
 }
 
 /** a flattering three-quarter view for the shape of the thing */
-export function viewFor(verb, ext) {
+export function viewFor(verb, ext, low) {
   const V = { clamp: { az: -Math.PI / 2 - 0.5, elev: 0.2, up: 'y' }, stage: { az: -2.15, elev: 0.48 }, drape: { az: Math.PI / 2 - 0.42, elev: 0.06 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
   if (V) return V;
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
+  if (verb === 'make') return { az: -0.98, elev: low ? -0.34 : flat ? 0.72 : 0.36 }; // low: its arm would hide the screws from above. Its wall stands at x = 0 with the part in front of it, so it is looked at from the free side
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };
 }
 export function webglWorks() {

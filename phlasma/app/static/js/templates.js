@@ -39,7 +39,7 @@ function listed(inputs, lead) {
 
 /** -> {main: [token], tail: [token]} where a token is {text} or {key} */
 export function compose(verb, title, inputs) {
-  const t = T[verb], by = new Map(inputs.map((i) => [i.key, i]));
+  const t = inputs[0]?.sentence || T[verb], by = new Map(inputs.map((i) => [i.key, i])); // a made part brings the words round its own values
   if (!t) {
     const first = inputs.filter((i) => i.required), rest = inputs.filter((i) => !i.required);
     const lead = first.length ? first : rest, tail = first.length ? rest : [];
@@ -74,7 +74,8 @@ export function unitText(input) {
 }
 
 export function choiceLabel(input, v) {
-  return low((input.choices || []).find((c) => c.value === v)?.label ?? String(v));
+  const t = (input.choices || []).find((c) => c.value === v)?.label ?? String(v ?? 'not said');
+  return input.key === 'material' ? t : low(t); // a material's name keeps its capital
 }
 
 /** the sentence as plain text, kept as the request of an edited run */

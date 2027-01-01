@@ -139,8 +139,8 @@ def engine():
 def plain_job(verb, job):
     """a job as one string, with what was left out filled in: two requests for the same thing read the same"""
     from . import catalog
-    full = {**{i["key"]: i["default"] for i in catalog.CATALOG.get(verb, {}).get("inputs", [])}, **{k: v for k, v in (job or {}).items() if v is not None and not k.startswith("_")}}
-    full = {k: [v, v] if k in HELD.get(verb, ()) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in full.items()}
+    full = {**{i["key"]: i["default"] for i in catalog.inputs(verb, job)}, **{k: v for k, v in (job or {}).items() if v is not None and not k.startswith("_")}}
+    full = {k: [v, v] if (k in HELD.get(verb, ()) or k.startswith("hold_")) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in full.items()}
     return json.dumps(full, sort_keys=True, default=str).replace(".0,", ",").replace(".0]", "]").replace(".0}", "}")
 
 
@@ -158,7 +158,7 @@ def find_same(verb, job, parent=None, stated=()):
 
 def new_run(module, verb, job, **meta):
     """make the folder and app.json, held by this process until release(); -> (id, run folder root)"""
-    job = {k: [v, v] if k in HELD.get(verb, ()) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in job.items()}
+    job = {k: [v, v] if (k in HELD.get(verb, ()) or k.startswith("hold_")) and isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in job.items()}
     now = time.time()
     rid = time.strftime("%y%m%d-%H%M%S-", time.localtime(now)) + f"{int(now % 1 * 4096):03x}{secrets.randbelow(4096):03x}"  # sorts by time within a second too
     root = os.path.join(runs_dir(), rid)

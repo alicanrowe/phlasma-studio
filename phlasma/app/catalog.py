@@ -63,6 +63,8 @@ def public():
 
 def inputs_for(verb, job, stated=(), why=None):
     """every input of a verb with its current value and where that value came from"""
+    if verb == "make":
+        return inputs(verb, job)
     out = []
     for s in CATALOG.get(verb, {}).get("inputs", []):
         k = s["key"]
@@ -87,3 +89,21 @@ CATALOG["skirt"] = {"module": "garment", "title": "A-line skirt", "noun": ["a-li
                     "inputs": [num("waist_mm", "Waist", "mm", 760, 560, 1200, 5, True), num("length_mm", "Length, waist to hem", "mm", 550, 300, 900, 5, True), num("hip_mm", "Hips", "mm", 1000, 760, 1520, 5), choice("form", "Body form", "curved", _FORMS), num("ease_mm", "Room round the hips", "mm", 40, 20, 200, 5),
                                num("waist_ease_mm", "Room round the waist", "mm", 20, 10, 80, 5), num("flare_mm", "Extra width at the hem", "mm", 180, 0, 1200, 20, zero="none", zero_say="no extra width"), choice("material", "Material", "leather", _MATERIALS), choice("colour", "Colour", "black", _COLOURS),
                                num("allowance_mm", "Seam allowance", "mm", 10, 0, 25, 1), num("width_mm", "Hide or cloth width", "mm", 1500, 500, 2000, 10)]}
+
+
+# ---- anything else (phlasma/request): its inputs are the ones its own request gave it, worked out by make_spec.py
+CATALOG["make"] = {"module": "cad", "title": "Bracket, plate or holder", "noun": [], "blurb": "Brackets, plates, spacers, boxes and holders, shaped to the sizes, holes and load you give.",
+                   "example": "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts", "slow": True, "free": True, "inputs": []}
+
+
+def of(verb, job=None):
+    """a kind's entry, with the inputs this job has"""
+    c = CATALOG.get(verb) or {}
+    if verb == "make" and job:
+        from . import make_spec
+        return {**c, "title": make_spec.title(job.get("spec")), "inputs": make_spec.inputs(job)}
+    return c
+
+
+def inputs(verb, job=None):
+    return of(verb, job).get("inputs", [])

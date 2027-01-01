@@ -148,8 +148,8 @@ def test_a_follow_up_is_not_guessed_and_a_new_part_is_a_new_part():
 
 
 def test_a_refused_request_says_what_can_be_made():
-    r = parse.parse("A shelf bracket for 20 kg")
-    assert r["refused"] == "I can't make a shelf bracket yet." and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
+    r = parse.parse("A brass doorknob 50 mm wide")
+    assert r["refused"].startswith("I can\u2019t make a brass doorknob yet.") and "brackets, plates" in r["refused"] and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
     for c in r["can"]:
         assert parse.parse(c["example"])["verb"] == c["verb"]
     assert parse.parse("bevel gears, 3 to 1")["can"][0]["verb"] == "spur_gear"
@@ -163,25 +163,6 @@ def test_chart_words_sit_clear_of_each_other_and_of_the_limit():
     assert len({(s["x"], s["y"], s["align"], s["side"]) for s in spots}) == 4
     c["point"]["y"] = 2
     assert charts.lay(c)["limit"]["met"] is False
-
-
-MAKE = {"status": "verified", "reason": None, "title": "shelf bracket", "files": ["bracket.step"], "requirements": {"load_n": 200, "reach_mm": 150}, "rows": [{"name": "bending at the root", "value": 2.4, "limit": 2, "op": ">=", "unit": "x", "pass": True, "source": "beam formula"}]}
-
-
-@pytest.mark.parametrize("change, status", [({}, "verified"), ({"rows": [{"name": "bending", "value": 1, "limit": 2, "pass": False}]}, "failed"), ({"status": "refused", "reason": "nothing that long fits", "files": [], "rows": []}, "refused")])
-def test_a_made_part_gets_a_basic_view(tmp_path, monkeypatch, change, status):
-    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
-    rid, root = runs.new_run("cad", "make", {"text": "a bracket"}, request="a bracket")
-    out = os.path.join(root, "out")
-    if status != "refused":
-        bd = pytest.importorskip("build123d")
-        bd.export_step(bd.Box(10, 20, 30), os.path.join(out, "bracket.step"))
-    for name, o in (("make.json", {**MAKE, **change}), ("run.json", {"status": "ok"})):
-        with open(os.path.join(out, name), "w") as f:
-            json.dump(o, f)
-    v = W.dress(view.write(root), root)
-    assert v["status"] == status and v["view_error"] is None and len(v["parts"]) == (status != "refused") and len(v["checks"]) == len({**MAKE, **change}["rows"])
-    assert (v["failure"] or {}).get("reason", "") == {"refused": "Nothing that long fits.", "failed": "Bending? No: it gets to 1 and needs at least 2.", "verified": ""}[status]
 
 
 def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeypatch):

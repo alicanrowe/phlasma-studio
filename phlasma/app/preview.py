@@ -87,6 +87,14 @@ def build(root, verb, job):
     """-> {"parts", "joints", "dims"} with meshes in <root>/preview/<n>/, or {"unsupported": true, "why"}"""
     from ..core.jobs import BadJob
     from . import anchors, assembly, nearest, view
+    if verb == "make":
+        from . import make_view
+        try:
+            got = make_view.sketch(root, job, f"preview/{time.time_ns() // 1000}")
+        except Exception:  # noqa: BLE001 - as below
+            got = {"unsupported": True, "why": "These sizes don't make a shape."}
+        _sweep(root)
+        return got
     out = nearest.folder(root)
     s = _read(os.path.join(out, verb + ".json"))
     if verb not in RESIZE or not s:
@@ -113,9 +121,15 @@ def build(root, verb, job):
         return {"unsupported": True, "why": view.plain(str(e), verb)}
     except Exception:  # noqa: BLE001 - sizes that don't make a shape have no preview; the run itself says why
         return {"unsupported": True, "why": "These sizes don't make a shape."}
-    for old in sorted(os.listdir(os.path.join(root, "preview")))[:-3]:       # the window may still be loading the one before
-        shutil.rmtree(os.path.join(root, "preview", old), ignore_errors=True)
+    _sweep(root)
     return {"parts": parts, "joints": joints, "dims": dims}
+
+
+def _sweep(root):
+    """keep the last three: the window may still be loading the one before"""
+    top = os.path.join(root, "preview")
+    for old in sorted(os.listdir(top))[:-3] if os.path.isdir(top) else []:
+        shutil.rmtree(os.path.join(top, old), ignore_errors=True)
 
 
 class Previewer:

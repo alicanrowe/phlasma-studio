@@ -1,0 +1,225 @@
+"""Parts made from a free request, as the window shows them. tests/data/make_bracket.json is the real answer of a run: an L bracket in 6061 that holds 200 N at 80 mm."""
+import copy
+import json
+import os
+import re
+import sys
+
+import pytest
+
+from phlasma.app import catalog, make_spec, make_view, parse, progress, reader, runs, view
+from phlasma.app import words as W
+from phlasma.request import run as R
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLATE = "An aluminium plate 100 by 60 mm, 6 mm thick, with four M5 clearance holes 80 by 40 mm apart"
+BRACKET = "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts"
+
+
+def now(job):
+    return {i["key"]: i["value"] for i in make_spec.inputs(job)}
+
+
+@pytest.fixture(scope="module")
+def made():
+    with open(os.path.join(HERE, "data", "make_bracket.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------- the sentence and its values
+def test_a_plate_is_read_into_values_with_stated_and_assumed_apart():
+    r = parse.parse(PLATE)
+    by = {i["key"]: i for i in r["inputs"]}
+    assert r["verb"] == "make" and r["title"] == "Plate" and {k: by[k]["value"] for k in ("size_x", "size_y", "size_z", "i0_count", "i0_screw", "i0_dx", "i0_dy")} == {"size_x": 100, "size_y": 60, "size_z": 6, "i0_count": 4, "i0_screw": "M5", "i0_dx": 80, "i0_dy": 40}
+    assert by["size_x"]["source"] == by["i0_dx"]["source"] == "stated" and by["process"]["source"] == "assumed"
+    s = by[r["inputs"][0]["key"]]["sentence"]
+    assert all(k in by for k in re.findall(r"{(\w+)}", s["main"] + s["tail"]))
+
+
+def test_a_known_kind_keeps_the_first_say_and_a_bracket_for_a_motor_is_not_a_clamp():
+    assert parse.parse("a C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N")["verb"] == "clamp"
+    assert parse.parse("A NEMA 17 motor mounting plate in aluminium, 5 mm thick")["title"] == "NEMA 17 mounting plate"
+    assert parse.parse(BRACKET)["title"] == "L bracket" and catalog.CATALOG["make"]["free"]
+
+
+@pytest.mark.parametrize("text, word", [("a steel T bracket that holds 100 N at 50 mm from the wall, two M6 bolts", "T bracket"), ("A steel U channel 50 mm wide", "how thick are its walls"), ("an aluminium hinge 60 by 40 mm", "more than one"), ("a brass doorknob 50 mm wide", "doorknob")])
+def test_a_shape_that_would_not_come_out_is_refused_before_anything_is_made(text, word):
+    r = parse.parse(text)
+    assert r["verb"] is None and word in r["refused"] and "_" not in r["refused"]
+
+
+@pytest.mark.parametrize("text, want", [("A steel flange 120 mm outside, 40 mm bore, 10 mm thick, six M8 holes on a 90 mm circle", {"outside_d": 120, "i0_bcd": 90, "i0_count": 6}), ("an aluminium tube 30 mm outside, 20 mm bore, 100 mm long", {"outside_d": 30, "size_z": 100}), ("A PLA holder for a 32 mm tube, two M4 screws", {"i1_d": 32, "i0_screw": "M4"})])
+def test_ordinary_wording_is_read(text, want):
+    got = now(parse.parse(text)["job"])
+    assert {k: got.get(k) for k in want} == want
+
+
+def test_an_edit_changes_the_spec_and_nothing_else():
+    job = parse.parse(PLATE)["job"]
+    e = parse.edit("make it 120 mm long and 8 mm thick", "make", job)
+    assert e["set"] == {"size_x": 120, "size_z": 8} and not e["unread"]
+    s, had = make_spec.resolve(e["job"])["spec"], job["spec"]
+    assert s["size_mm"] == {"x": {"eq": 120}, "y": {"eq": 60.0}, "z": {"eq": 8}} and s["interfaces"] == had["interfaces"] and s["material"] == had["material"] and had["size_mm"]["x"] == {"eq": 100.0}
+    assert parse.edit("make it gold plated", "make", job)["unread"] and now(e["job"])["i0_dx"] == 80
+
+
+def test_a_load_edit_keeps_its_direction():
+    job = parse.parse(BRACKET)["job"]
+    e = parse.edit("holds 300 N", "make", job)
+    f, g = (make_spec.resolve(j)["spec"]["loads"][0]["force_n"] for j in (job, e["job"]))
+    assert sum(x * x for x in g) ** 0.5 == pytest.approx(300) and [x / 300 for x in g] == pytest.approx([x / 200 for x in f])
+
+
+# ---------------------------------------------------------------- one part all the way, by the code the window's worker runs
+def test_a_plate_is_made_shown_and_handed_over(tmp_path, monkeypatch):
+    import numpy as np
+    from phlasma.app import worker
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    job = parse.parse(PLATE)["job"]
+    _, root = runs.new_run("cad", "make", job, request=PLATE)
+    worker.work(root)
+    with open(os.path.join(root, "view", "view.json"), encoding="utf-8") as f:
+        v = json.load(f)
+    by = {i["key"]: i for i in v["inputs"]}
+    assert v["status"] == "verified" and v["view_error"] is None and v["sims"] == [] and "strength" in v["caveat"]
+    assert v["parts"][0]["volume_mm3"] == pytest.approx(100 * 60 * 6 - 4 * np.pi * 2.75 ** 2 * 6, rel=1e-3)
+    for d in v["dims"]:
+        a, b, off = (np.array(d[k]) for k in ("a", "b", "off"))
+        assert np.linalg.norm(b - a) == pytest.approx(d["value"], abs=2e-3) and abs(off @ (b - a)) < 1e-9 and (d["input"] is None or d["input"] in by)
+        if d["input"] and by[d["input"]]["type"] == "number":
+            assert d["value"] == pytest.approx(by[d["input"]]["value"], abs=2e-3)
+    assert {"size_x", "size_y", "size_z", "i0_dx", "i0_dy", "i0_screw"} <= {d["input"] for d in v["dims"]}
+    groups = {f["group"] for f in W.dress(v, root)["files"]}
+    assert "send" in groups and all(os.path.isfile(os.path.join(root, f["path"])) for f in v["files"])
+    p = make_view.sketch(root, parse.edit("length 130 mm", "make", job)["job"], "preview/1")
+    assert p["parts"][0]["bbox"][1][0] - p["parts"][0]["bbox"][0][0] == pytest.approx(130)
+
+
+# ---------------------------------------------------------------- the view of a real answer
+@pytest.fixture
+def seen(made, tmp_path, monkeypatch):
+    bd = pytest.importorskip("build123d")
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+
+    def go(**change):
+        m = {**copy.deepcopy(made), **change}
+        rid, root = runs.new_run("cad", "make", parse.parse(BRACKET)["job"], request=BRACKET)
+        out = os.path.join(root, "out")
+        if m["status"] == "verified":
+            bd.export_step(bd.Box(90.5, 64.94, 24.94, align=(bd.Align.MIN, bd.Align.CENTER, bd.Align.CENTER)), os.path.join(out, os.path.basename(m["files"]["step"])))
+        for n, o in (("make.json", m), ("run.json", {"status": "ok"})):
+            with open(os.path.join(out, n), "w", encoding="utf-8") as f:
+                json.dump(o, f)
+        return W.dress(view.write(root), root)
+    return go
+
+
+def test_a_made_bracket_is_shown_with_plain_checks_and_its_tightest(seen, made):
+    v = seen()
+    assert v["status"] == "verified" and v["view_error"] is None and v["title"] == "L bracket" and len(v["parts"]) == 1 and v["low"] in (True, False)
+    names = [c["name"] for c in v["checks"]]
+    assert len(names) == len(set(names)) and "Holds the load" in names and "Holes are in the right places" in names and not [n for n in names if re.search(r"[_:]|\(main\)", n)]
+    hold = next(c for c in v["checks"] if c["name"] == "Holds the load")
+    assert "holds the load" in json.dumps(v["closest"]).lower() and "MPa" in hold["method"] and "load0" in hold["inputs"]
+    assert {n["id"] for n in v["notes"]} >= {"assumed"} and [d for d in v["dims"] if d["input"] == "i0_dx"]
+    shown = json.dumps([[{k: x for k, x in c.items() if k != "sealed"} for c in v["checks"]], v["notes"], v["failure"]])
+    assert "MY CHOICE" not in shown and "matdb" not in shown
+
+
+def test_a_check_that_fails_is_never_shown_as_a_pass(seen, made):
+    rows = copy.deepcopy(made["rows"])
+    bad = next(r for r in rows if r["name"].startswith("strength"))
+    bad.update(ok=False, margin=0.8, value=bad["limit"] * 0.8)
+    v = seen(rows=rows)
+    assert v["status"] == "failed" and v["failure"]["checks"]
+
+
+def test_a_refused_request_keeps_its_reason(seen):
+    v = seen(status="refused", reason="not supported: nothing that long fits", rows=[], files={}, winner=None, params=None)
+    assert v["status"] == "refused" and "long fits" in v["failure"]["reason"] and not v["parts"] and not v["checks"]
+
+
+def test_a_bore_is_drawn_where_the_search_put_it():
+    bd = pytest.importorskip("build123d")
+    solid = bd.Box(60, 10, 40) - bd.Pos(12, 0, 3) * bd.Rot(90, 0, 0) * bd.Cylinder(8, 20)
+    spec = {"interfaces": [{"id": "held", "kind": "bore", "normal": "+y", "at": [None, 0, 3], "d_mm": 16.0}]}
+    assert make_view.settle(spec, solid)["interfaces"][0]["at"] == pytest.approx([12, 0, 3]) and spec["interfaces"][0]["at"][0] is None
+
+
+def test_progress_says_what_is_being_tried():
+    p = progress.Progress("make") if hasattr(progress, "Progress") else None
+    if p is None:
+        p = next(c for c in vars(progress).values() if isinstance(c, type) and hasattr(c, "_make"))("make")
+    a = p._make("candidates", {"ids": ["a", "b"]})
+    b = p._make("judged", {"candidate": "a", "level": "coarse", "n": 3, "mass_g": 80.2, "failed": []})
+    c = p._make("judged", {"candidate": "a", "level": "final", "n": 3, "mass_g": 80.2, "failed": ["strength (main)"]})
+    assert a["detail"] == "2 shapes can do this" and "lightest passing 80 g" in b["detail"] and "stouter" in c["detail"]
+
+
+# ---------------------------------------------------------------- the search and its final judge
+def test_a_corner_the_quick_mesh_reads_low_is_rounded_more_and_the_limits_stay():
+    """the quick judge says every radius holds; the final one only from 3 mm. The next try has a larger radius, and what is returned passed the final judge"""
+    spec, tried = {"name": "x"}, []
+
+    def judge(spec, cand, p, level="coarse"):
+        r, final = p["r"], level == "final"
+        m = (1 + 0.15 * r) * (1 if not final else 0.95 if r >= 3 else 0.7)
+        tried.extend([r] if final else [])
+        return {"rows": [{"name": "strength (main)", "ok": m >= 1, "value": m, "limit": 1.0, "op": ">=", "unit": "x", "margin": m, "required": 1.0}], "mass_g": 50.0 + r, "solid": None, "detail": {}}
+    judge.late = lambda: False
+    t = R.Topology({"id": "a", "free": {"r": [1.0, 6.0]}, "design": {}}, spec, judge, lambda *a, **k: None)
+    for r in (1.0, 2.0, 3.0, 4.0, 6.0):
+        t.ev({"r": r})
+    won, rec, fin = R.finalists([t], judge, lambda *a, **k: None)
+    assert won is t and rec["params"]["r"] >= 3 and fin["rows"][0]["ok"] and tried == sorted(tried)
+
+
+def test_a_plate_with_a_thickness_is_that_thick_all_over():
+    from phlasma.request import synth
+    spec = R.defaults(make_spec.resolve(parse.parse("A NEMA 17 motor mounting plate in aluminium, 5 mm thick")["job"])["spec"])
+    assert "round_flanged" not in {c["id"] for c in synth.candidates(spec)}
+
+
+def test_only_a_shape_that_has_the_held_size_is_tried():
+    cands = [{"id": "a", "free": {"t": [1, 5]}}, {"id": "b", "free": {"w": [1, 5]}}]
+    assert R._held(cands, {"t": 3}) == [{"id": "a", "free": {"t": [3.0, 3.0]}}]
+    with pytest.raises(R.Refused):
+        R._held(cands, {"q": 3})
+
+
+# ---------------------------------------------------------------- an outside reader, which is a script here
+TEXT = 'Bronze spacer block 2 inch long, 30 x 20 mm, two 6.5 mm holes 1-1/4" apart, rounded edges'
+FAKE = '''import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+p = sys.stdin.read()
+facts = "list the facts that must be true" in p
+with open(os.path.join(here, "asked.txt"), "a") as f:
+    f.write(("facts" if facts else "spec") + (" saw-spec" if facts and "pattern_linear" in p else "") + "\\\\n")
+print(open(os.path.join(here, "facts.json" if facts else "spec.json")).read())
+'''.replace("\\\\n", "\\n")
+
+
+def test_an_outside_reader_is_off_until_it_is_named(monkeypatch):
+    monkeypatch.delenv(reader.ENV, raising=False)
+    assert reader.command() == []
+    monkeypatch.setenv(reader.ENV, "some-model -p")
+    assert reader.command() == ["some-model", "-p"]
+
+
+def test_an_outside_reader_is_asked_twice_and_its_facts_never_see_the_spec(tmp_path, monkeypatch):
+    from tests.request.test_describe import FACTS, SPEC
+    (tmp_path / "fake.py").write_text(FAKE)
+    (tmp_path / "spec.json").write_text(json.dumps(SPEC))
+    (tmp_path / "facts.json").write_text(json.dumps(FACTS))
+    monkeypatch.setenv(reader.ENV, f'"{sys.executable}" "{tmp_path / "fake.py"}"')
+    assert parse.parse(TEXT)["verb"] is None
+    r = reader.read(TEXT)
+    assert r["verb"] == "make" and r["reader"] == reader.SAYS and now(r["job"])["d_L"] == 50.8 and r["job"]["facts"]
+    assert (tmp_path / "asked.txt").read_text().split("\n")[:2] == ["spec", "facts"]
+
+
+def test_a_reader_that_answers_nonsense_or_not_at_all_is_a_plain_refusal(monkeypatch):
+    r = reader.read(TEXT, call=lambda p: "no idea")
+    assert r["verb"] is None and r["refused"].startswith("A language model read this too")
+    monkeypatch.setenv(reader.ENV, "/nowhere/at-all")
+    assert reader.ENV in reader.read(TEXT)["refused"]

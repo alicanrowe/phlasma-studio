@@ -12,6 +12,7 @@
 Dimensions are rounded INSIDE the search: a free length moves on a 0.5 mm grid, a laser or sheet thickness is picked from the vendor stock list.
 The judge runs in a worker process: a crash, a hang or a segfault in one design is logged and counts as a design that failed, never as a pass.
 Counts, not clock time, limit the search, so a run repeats exactly for one seed (the one exception is a judge call killed at CALL_TIMEOUT_S; it is logged)."""
+import contextlib
 import copy
 import hashlib
 import heapq
@@ -118,11 +119,33 @@ def in_numbers(spec, params):
     return {**spec, "interfaces": [num(i) for i in spec.get("interfaces") or []]}
 
 
+def field_name(cand_id, params):
+    """the file a design's stress field goes by"""
+    return hashlib.sha1(json.dumps([cand_id, {k: float(v) if isinstance(v, (int, float)) else v for k, v in params.items()}], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()[:16] + ".npz"
+
+
+def _keep_field(cand, params, level):
+    """with $PHLASMA_STRESS_DIR set, the final judge's own stress on the part's surface is kept there, for a picture of it. Nothing is solved again and no row changes. -> call it when the judge is done"""
+    from . import judge as J
+    top = os.environ.get("PHLASMA_STRESS_DIR")
+    J.FIELD = {} if top and level == "final" else None
+
+    def done():
+        got, J.FIELD = J.FIELD, None
+        if got:
+            import numpy as np
+            with contextlib.suppress(OSError):
+                np.savez_compressed(os.path.join(top, field_name(cand["id"], params)), **{f"{n}|{k}": v for n, (case, d) in enumerate(got.items()) for k, v in {**d, "case": case}.items()})
+    return done
+
+
 def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
     """runs in the worker; the solid stays there (it does not pickle). The facts of the second reading are measured on the same solid as the spec's own rows"""
     try:
         spec = in_numbers(spec, params)
+        field = _keep_field(cand, params, level)
         r = fn(spec, cand, params, level=level)
+        field()
         rows = r["rows"]
         if facts is not None and r.get("mass_g") is not None:
             extra = facts_fn(r, facts, spec, cand, params, level)
@@ -157,6 +180,8 @@ class Judge:
         self.facts, self.facts_fn, self.stop_at, self.stopped = facts, facts_fn, math.inf, False
         self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0, "coarse_s": 0.0, "final_s": 0.0}
 
+        self.watch = False          # True: one log line for each design judged, for a window that shows the work
+
     def __call__(self, spec, cand, params, level="coarse"):
         key = hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
         if key not in self.cache:
@@ -166,6 +191,8 @@ class Judge:
             self.calls[level + "_s"] = round(self.calls[level + "_s"] + time.time() - t0, 1)
             if "error" in r:
                 self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
+            if self.watch:
+                self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"))
             self.cache[key] = r
         return self.cache[key]
 
@@ -451,6 +478,7 @@ class Topology:
         self.space = Space(self.vars) if self.vars else None
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
         self.why, self.stop_at, self.fast = None, 0, []
+        self.round = 0.0                                          # the smallest inside radius to offer, once the final judge has shown that the quick mesh cannot be trusted at a smaller one
 
     def key(self, p):
         return tuple((k, p[k]) for k in sorted(p))
@@ -468,7 +496,10 @@ class Topology:
         return self.seen[k]
 
     def g(self, rec):
-        return {"build": 10.0} if "error" in rec else violations(rec["rows"], self.floors)
+        if "error" in rec:
+            return {"build": 10.0}
+        r = rec["params"].get("r")
+        return {**violations(rec["rows"], self.floors), **({"round": 1.0 - r / self.round} if isinstance(r, (int, float)) and r < self.round else {})}
 
     def rank(self, rec):
         v = sum(max(0.0, x) for x in self.g(rec).values())
@@ -708,13 +739,50 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.why = f"its {t.finals} lightest designs failed the final judge"
             continue
         coarse = {r["name"]: r for r in rec["rows"]}
-        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %
+        least, corner = {}, isinstance(rec["params"].get("r"), (int, float))
+        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %, and 3 % more for each time it failed here before, or 5 % and 10 % in a part with a free inside corner, where the quick mesh is worst (MY CHOICE; the limits themselves stay)
             c = coarse.get(r["name"])
             if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
-                t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), 1.02 * c["margin"] / r["margin"])
+                least[r["name"]] = max(t.floors.get(r["name"], 1.0), ((1.05 + 0.1 * (t.finals - 1)) if corner else (1.02 + 0.03 * (t.finals - 1))) * c["margin"] / r["margin"])
+                t.floors[r["name"]] = max(least[r["name"]], QUICK_LOW if corner and r["name"].startswith("strength") else 1.0)
+        if any(r["name"].startswith("mesh convergence") for r in bad):          # a stress that still climbs on the finer mesh sits in a corner that is too sharp or a spot that is too thin: more margin takes both away
+            for nm, c in coarse.items():
+                if nm.startswith("strength") and c.get("margin"):
+                    t.floors[nm] = max(t.floors.get(nm, 1.0), 1.08 * c["margin"] / (c.get("required") or 1.0) if c["margin"] < 1.5 else 1.0)
+        r, top = rec["params"].get("r"), max((v["free"]["r"] for v in t.seen.values() if "r" in v.get("free", {})), default=None)
+        if top and r and any(w["name"].startswith(("strength", "mesh convergence")) for w in bad):          # the peak sits in the inside corner, and the smaller its radius the lower the quick mesh reads it
+            t.round = max(t.round, min(1.5 * r, top))
         if t.space and "error" not in fin:                        # a short search with the raised need, from the design that just failed: the nearest design that holds is a little heavier
             t.pattern(len(t.seen) + RETRY_BUDGET, start=rec)
+        if not t.feasible():                                      # nothing has that much to spare: then only what this failure showed is needed
+            t.floors.update(least)
+            t.round = 0.0
         push(t)
+    return _stout(tops, judge, log, fails)
+
+
+QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
+STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
+
+
+def _stout(tops, judge, log, fails):
+    """the lightest designs sit right at the limit, where the finer mesh of the final judge can turn each of them down. So before giving up: the lightest design already found that has strength to spare.
+    It meets the same limits under the same judge, and weighs a little more"""
+    if not fails or not all(r["name"].startswith(("strength", "mesh convergence", "deflection")) for f in fails for r in f["rows"]) or any(f.get("error") for f in fails):
+        return None, None, fails
+    for want in STOUT:
+        fit = [(r["mass_g"], t.cand["id"], k, t, r) for t in tops for k, r in t.seen.items() if "error" not in r and not r.get("unjudged") and k not in t.barred and all(w["ok"] for w in r["rows"])
+               and all(w["margin"] >= want * (w.get("required") or 1.0) for w in r["rows"] if w["name"].startswith("strength") and w.get("margin"))]
+        if not fit:
+            continue
+        *_, t, rec = min(fit, key=lambda f: f[:3])
+        fin = judge(t.spec, t.cand, rec["params"], "final")
+        bad = [] if "error" in fin else [r for r in fin["rows"] if not r["ok"]]
+        missing = [] if "error" in fin else [r["name"] for r in rec["rows"] if r["name"] not in {w["name"] for w in fin["rows"]}]
+        log("final_judge", candidate=t.cand["id"], params=rec["params"], mass_g=fin.get("mass_g"), failed=[r["name"] for r in bad], not_checked=missing, error=fin.get("error"), stout=want)
+        if "error" not in fin and not bad and not missing:
+            return t, rec, fin
+        t.barred.add(t.key(rec["params"]))
     return None, None, fails
 
 
@@ -1182,6 +1250,16 @@ def _made_by(doc, res):
                       for a in doc["assumed"]] + [{"key": "how", "value": n, "why": "the making rows count on it"} for n in (res.get("detail") or {}).get("process_notes") or []]
 
 
+def _held(cands, hold):
+    """the candidates with the sizes someone holds taken out of the search. Only a shape that has such a size can hold it"""
+    if not hold:
+        return cands
+    keep = [c for c in cands if all(n in c["free"] for n in hold)]
+    if not keep:
+        raise Refused(f"no shape here has the size that is held: {', '.join(sorted(hold))}")
+    return [{**c, "free": {**c["free"], **{n: [float(v), float(v)] for n, v in hold.items()}}} for c in keep]
+
+
 def _make(spec, doc, out, log, stages, judge, opts):
     spec = defaults(spec)
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
@@ -1194,17 +1272,19 @@ def _make(spec, doc, out, log, stages, judge, opts):
         why = stages["why_none"](spec)
         raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
     cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
+    cands = _held(cands, opts.get("hold") or {})
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
-    budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
+    budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
+    search_s, grade_s, judge.watch = more * SEARCH_S, more * GRADE_S, bool(opts.get("watch"))
     t0, grades, others = time.time(), [], open_grades(spec)
     while True:
-        judge.stop_at = time.time() + (SEARCH_S if not grades else max(0.0, t0 + SEARCH_S + GRADE_S - time.time()))
+        judge.stop_at = time.time() + (search_s if not grades else max(0.0, t0 + search_s + grade_s - time.time()))
         tops = search_all(spec, cands, judge, log, budget, seed)
-        win, rec, fin = finalists(tops, judge, log)
+        win, rec, fin = finalists(tops, judge, log, seconds=more * FINAL_S)
         grades.append({"material": spec.get("material"), "passes": win is not None, "why": None if win is not None else diagnose(tops, fin)["reason"]})
         if grades[1:]:
             log("grade", material=spec["material"], passes=win is not None)
-        nxt = None if win is not None or time.time() > t0 + SEARCH_S + GRADE_S else next_grade(spec, tops, fin, others)
+        nxt = None if win is not None or time.time() > t0 + search_s + grade_s else next_grade(spec, tops, fin, others)
         if nxt is None:
             break
         others = others[others.index(nxt) + 1:]
@@ -1230,7 +1310,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         elif fixed:                                               # the described numbers themselves break a rule: no limit, envelope or material changes that
             d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it" if spec.get("solid") else ". No shape tried can meet it, whatever its free dimensions"
         elif str(opts.get("relax", True)).lower() not in ("false", "0"):
-            judge.stop_at = time.time() + RELAX_S
+            judge.stop_at = time.time() + more * RELAX_S
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
             m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)
             if m and (d.get("blocking") or {}).get("name") == "mass":

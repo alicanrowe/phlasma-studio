@@ -9,7 +9,7 @@ CHECKING = {
     "bearing_bolted": "Checking bearings and bolts", "formulas": "Checking strength and size", "fatigue": "Checking for cracks from repeated use", "thermal": "Checking temperature", "tolerance": "Checking how tolerances add up",
     "electrical": "Checking the electronics"}
 FIRST = {"clamp": "Choosing the screw", "stage": "Choosing the motors", "spring": "Choosing the wire", "shaft_bearing": "Choosing the bearings", "screw_jack": "Choosing the screw and motor", "spur_gear": "Choosing the teeth",
-         "pressure_vessel": "Choosing the wall and bolts", "shaft_key": "Choosing the key"}
+         "pressure_vessel": "Choosing the wall and bolts", "shaft_key": "Choosing the key", "make": "Reading the request"}
 
 
 def _picked(e):
@@ -31,6 +31,7 @@ def _picked(e):
 class Progress:
     def __init__(self, verb):
         self.verb, self.tried = verb, 0
+        self.best, self.grades, self.shapes, self.relaxing = None, 0, set(), False          # of a made part
 
     def start(self):
         return {"stage": FIRST.get(self.verb, "Working"), "pct": None, "detail": ""}
@@ -44,6 +45,8 @@ class Progress:
         if not isinstance(e, dict):
             return None
         ev, first = e.get("ev"), FIRST.get(self.verb, "Working")
+        if self.verb == "make" and ev != "drawing":
+            return self._make(ev, e)
         if ev == "screw":
             return {"stage": first, "pct": None, "detail": f"{e['name']} screw: your hand can make {e['f_hand_n']:.0f} N with it"}
         if ev == "picked":
@@ -65,3 +68,35 @@ class Progress:
         if ev == "drawing":
             return {"stage": "Drawing the parts", "pct": None, "detail": ""}
         return None
+
+    def _make(self, ev, e):
+        """a made part: shapes are tried, then sizes of the promising ones, then the lightest goes through the full check. How many it will take isn't known beforehand, so there is no percentage"""
+        say = lambda stage, detail="", **kw: {"stage": stage, "pct": None, "detail": detail, **kw}
+        if ev == "candidates":
+            n = len(e.get("ids") or [])
+            return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
+        if ev == "judged":
+            self.tried = e.get("n") or self.tried + 1
+            self.shapes.add(e.get("candidate"))
+            m = e.get("mass_g")
+            if e.get("level") == "final":
+                return say("Checking the lightest on a finer mesh", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", tried=self.tried)
+            if m and not e.get("failed") and not e.get("error") and not self.relaxing:
+                self.best = min(m, self.best or m)
+            if self.relaxing:
+                return say("Looking for what would make it pass", f"{self.tried} designs tried", tried=self.tried)
+            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), tried=self.tried)
+        if ev == "grade" and not e.get("passes"):
+            self.best = None
+            return say("Trying a stronger grade", "The more common one doesn't hold")
+        if ev == "final_judge" and (e.get("failed") or e.get("error") or e.get("not_checked")):
+            self.best = None
+        if ev == "relaxations":
+            return say("Writing up why", "")
+        if ev == "files" or ev == "verify_stage":
+            return say("Writing the files and the record", "")
+        return None
+
+
+def _weight(g):
+    return f"{g / 1000:.2f} kg" if g >= 1000 else f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"

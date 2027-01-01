@@ -15,6 +15,11 @@ MATERIAL = {  # what each material looks like (real metals, linear base colour) 
     "bearing_steel": ("bearing steel", [0.66, 0.66, 0.67], 1.0, 0.14),
     "steel_zinc": ("zinc-plated steel", [0.60, 0.61, 0.62], 1.0, 0.30), "rail_steel": ("hardened steel", [0.60, 0.60, 0.61], 1.0, 0.18), "cast_aluminium": ("cast aluminium", [0.52, 0.52, 0.53], 1.0, 0.45),
     "black_plastic": ("black plastic", [0.022, 0.022, 0.023], 0.0, 0.48), "rubber": ("rubber", [0.018, 0.018, 0.018], 0.0, 0.70),
+    "5052_H32": ("5052 aluminium", [0.76, 0.77, 0.78], 1.0, 0.38), "7075_T6": ("7075-T6 aluminium", [0.77, 0.78, 0.79], 1.0, 0.33), "316_annealed": ("316 stainless", [0.62, 0.61, 0.59], 1.0, 0.26),
+    "A36": ("A36 steel", [0.50, 0.51, 0.52], 1.0, 0.36), "A1008_CS": ("cold-rolled sheet steel", [0.55, 0.56, 0.57], 1.0, 0.32), "4140_annealed": ("4140 steel", [0.52, 0.53, 0.54], 1.0, 0.30), "S235": ("S235 steel", [0.50, 0.51, 0.52], 1.0, 0.36), "S355": ("S355 steel", [0.50, 0.51, 0.52], 1.0, 0.36),
+    "C45": ("C45 steel", [0.53, 0.54, 0.55], 1.0, 0.31), "galvanised_CS": ("galvanised sheet steel", [0.60, 0.61, 0.62], 1.0, 0.44), "brass_C360": ("C360 brass", [0.74, 0.55, 0.24], 1.0, 0.26), "bronze_C932": ("C932 bronze", [0.62, 0.40, 0.20], 1.0, 0.32), "Ti_6Al_4V": ("Ti-6Al-4V titanium", [0.50, 0.48, 0.46], 1.0, 0.36),
+    "cfrp_plate": ("carbon fibre plate", [0.022, 0.022, 0.024], 0.1, 0.36), "delrin": ("acetal plastic", [0.60, 0.60, 0.58], 0.0, 0.42), "acrylic_cast": ("cast acrylic", [0.66, 0.68, 0.68], 0.0, 0.10), "PLA": ("PLA", [0.36, 0.36, 0.36], 0.0, 0.58), "PETG": ("PETG", [0.10, 0.10, 0.105], 0.0, 0.38),
+    "ABS": ("ABS", [0.18, 0.18, 0.18], 0.0, 0.55), "nylon_PA6": ("PA6 nylon", [0.55, 0.54, 0.51], 0.0, 0.62), "birch_ply": ("birch plywood", [0.60, 0.44, 0.27], 0.0, 0.62), "white_oak": ("white oak", [0.46, 0.31, 0.17], 0.0, 0.58),
     "bronze": ("bronze", [0.62, 0.40, 0.20], 1.0, 0.30), "motor": ("stepper motor", [0.03, 0.03, 0.03], 0.6, 0.45)}
 
 def _nice(s):
@@ -243,6 +248,8 @@ def plainly(v, root):
 def working(v, root):
     """each measured check's formula, set as a textbook sets it and with the run's own numbers in it: `working` = [{kind: formula | numbers, html}]. The HTML is typeset.py's: escaped, and only span, i, sub, sup"""
     from ..assure import typeset as T
+    if v.get("verb") == "make":          # its rows are measurements and a simulation, told in words (make_view.py)
+        return v
     plainly(v, root)
     cs = [c for c in v.get("checks") or [] if (c.get("sealed") or {}).get("method") and not c.get("yes_no")]
     rec = _read(os.path.join(root, "out", "verify", "seal", "sealed_record.json"), {}) if cs else {}

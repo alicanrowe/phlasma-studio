@@ -1,6 +1,6 @@
 # The PHLASMA window
 
-A page in your browser, served by a small program on your own machine. Nothing leaves the machine and the page works with the network unplugged. Everything it shows comes from simulation; nothing it designs has been built.
+A page in your browser, served by a small program on your own machine. Nothing leaves the machine (unless you set up an outside reader, below) and the page works with the network unplugged. Everything it shows comes from simulation; nothing it designs has been built.
 
 ## Install, open, close
 
@@ -15,6 +15,26 @@ It needs Python 3.11 or newer. Download the script first to see what it would do
 Closing the browser tab leaves PHLASMA running in the background, so it opens at once the next time. There is one per person and machine: opening it again brings up the same one.
 
 On Linux with an ARM processor there is no ready-made mesher (and one solver package has to be compiled), so stress maps are unavailable there. The rest works.
+
+## What you can ask for
+
+Ten kinds of machine and garment have their own generator. Anything else is read as one part out of one piece of material: brackets, plates, flanges, spacers, tubes, pipe holders, hooks, boxes, motor plates. It reads best in this order: the part, its sizes, its holes or screws, then the load and where it acts.
+
+- "An aluminium plate 100 by 60 mm, 6 mm thick, with four M5 clearance holes 80 by 40 mm apart"
+- "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts"
+- "A PLA holder for a 32 mm tube, two M4 screws"
+
+What you said is underlined, what was assumed has a dashed line, and both can be changed. A part without a load takes about ten seconds. With a load it takes one to five minutes, because its strength is worked out for every size that is tried. A request that isn't understood is refused, with the words that were in the way.
+
+### An outside reader for free wording
+
+The built-in reader is plain code and knows a limited set of phrases. If you have a language model with a command line, PHLASMA can ask it about the requests the built-in reader can't read. This is off until you name the command, which must take a prompt on its standard input and print the answer:
+
+```
+PHLASMA_READER="claude -p" phlasma app
+```
+
+The window then offers it beside a refusal, and says so when a part was read that way. Your request goes to that program, and from there wherever it sends things. It is asked twice: one answer describes the part, the other lists what must be true of it without having seen the first. The part is checked against both, by the same code as any other part. The model never designs, and never decides whether something passes.
 
 ## Where things are
 
