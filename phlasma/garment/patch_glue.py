@@ -12,7 +12,8 @@ pocket lip that stands open stays open.
 import numpy as np
 import warp as wp
 
-from .layer_order import cover, k_move
+from .exact_sum import fixed, k_move, totals
+from .layer_order import cover
 
 
 START_REACH = 0.02  # m: a patch vertex higher than this over its host at the start is left free
@@ -20,7 +21,7 @@ START_REACH = 0.02  # m: a patch vertex higher than this over its host at the st
 
 @wp.kernel
 def k_patch(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i),
-            b: wp.array(dtype=wp.vec3), gap: wp.array(dtype=float), share: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
+            b: wp.array(dtype=wp.vec3), gap: wp.array(dtype=float), share: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3i)):
     k = wp.tid()
     i, f, c = v[k], t[k], b[k]
     p0, p1, p2 = x[f[0]], x[f[1]], x[f[2]]
@@ -30,9 +31,9 @@ def k_patch(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dt
     if s <= 0.0:
         return
     d = d * (share[k] / s)
-    wp.atomic_add(dx, i, d * w[i])
+    wp.atomic_add(dx, i, fixed(d * w[i]))
     for j in range(3):
-        wp.atomic_add(dx, f[j], -d * (w[f[j]] * c[j]))
+        wp.atomic_add(dx, f[j], fixed(-d * (w[f[j]] * c[j])))
 
 
 def nearest(P, X, T, k=12):
@@ -110,5 +111,5 @@ class PatchGlue:
     def project(self):
         if self.n:
             c = self.cl
-            wp.launch(k_patch, self.n, [c.x, c.w, self.v, self.t, self.b, self.g, self.share, c.dx], device=c.dev)
-            wp.launch(k_move, c.n, [c.x, c.dx, c.cnt], device=c.dev)
+            wp.launch(k_patch, self.n, [c.x, c.w, self.v, self.t, self.b, self.g, self.share, totals(c)], device=c.dev)
+            wp.launch(k_move, c.n, [c.x, totals(c), c.cnt], device=c.dev)
