@@ -294,6 +294,12 @@ def _():
     return fea(s, pull_plate(35, 40, min_factor_of_safety=1.3))
 
 
+@case("finer-mesh-reads-lower", S, "bad", "12 x 36 in plate, 1 in hole, 1000 psi: 3018 psi at the hole, and the job asks factor 1 of a 2900 psi yield (true 0.96). Asked for 0.8 the mesher still puts three flat facets on the quarter hole and the averaged peak reads 2589; asked for 2 it reads 3055", source="Ansys Workbench Verification Manual 2026 R1, VM-WB-MECH-086 (Roark, 4th ed.)")
+def _():
+    q = bd.Box(18, 6, 1, align=LOW) - bd.Cylinder(0.5, 1, align=MIDXY)
+    return fea(q, {**own(E_mpa=30e6, nu=0.3, yield_mpa=2900), "maxh_mm": 0.8, "min_factor_of_safety": 1.0, "fixes": [{"select": {"plane": a, "at": 0}, "dofs": a} for a in "xyz"], "loads": [{"select": {"plane": "x", "at": 18}, "pressure": -1000}]})
+
+
 @case("sharp-inside-corner", S, "bad", "an L bracket with no radius: the elastic stress at the corner has no finite value (Williams), so a factor from any one mesh is an accident of the mesh size")
 def _():
     s = bd.Box(60, 10, 10, align=LOW) + bd.Box(10, 10, 60, align=LOW)

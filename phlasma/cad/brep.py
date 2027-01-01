@@ -1,7 +1,8 @@
 """JSON feature tree -> OpenCascade solid (build123d). Lets an agent build exact parts without writing Python.
 
 A node is a dict with either "prim" (a primitive) or "op" (an operation on child nodes). Every node may carry
-"at": [x, y, z] and "rot": [rx, ry, rz] (degrees, applied X then Y then Z, then moved to "at").
+"at": [x, y, z] and "rot": [rx, ry, rz] (degrees, then moved to "at"): X, then Y, then Z about the
+node's OWN turning axes, i.e. about the fixed axes Z first, then Y, then X. [90, 90, 0] stands a sketch's x on Y, its y on Z and its height on X.
 
 prims:  box {size:[x,y,z]}            centred on the origin
         cylinder {r, h}               axis Z, base at z=0 (centre:true to centre)
