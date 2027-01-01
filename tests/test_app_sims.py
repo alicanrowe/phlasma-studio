@@ -33,6 +33,8 @@ def make(tmp_path, monkeypatch):
         if st.get("section"):
             mech, _ = DS.build_design(json.load(open(os.path.join(man["_dir"], man["design"]))), man.get("params"))
             json.dump([LC.section_check(s, mech, mech._design_names) for s in st["section"]], open(os.path.join(w, "section.json"), "w"), default=float)
+        if st.get("formulas"):
+            json.dump(LC.eval_formulas(st["formulas"], DS.build_design(json.load(open(os.path.join(man["_dir"], man["design"]))), man.get("params"))[0]._design_names if man.get("design") else {}), open(os.path.join(w, "formulas.json"), "w"), default=float)
         if st.get("fatigue"):
             json.dump([LC.fatigue_check(s) for s in st["fatigue"]], open(os.path.join(w, "fatigue.json"), "w"), default=float)
         ok = all(r["pass"] for r in (runs._read(os.path.join(w, "section.json")) or []))
@@ -70,15 +72,16 @@ def test_clamp_frame_stress_matches_the_beam_formula(make, tmp_path):
     K = (1 / math.log(3.5) - 0.4) / (6 * (0.9 - 1 / math.log(3.5)) * 0.4)                     # Winkler, a corner of radius 0.4 a in an arm of depth a
     assert s["corner"]["formula"] == pytest.approx(2000 / (14 * 12.5) + K * 6 * 2000 * 67 / (12.5 * 14 ** 2), rel=1e-4)
     assert 0.75 < s["corner"]["simulated"] / s["corner"]["formula"] < 1.0          # the record's corner row is on the safe side of the simulation
-    assert [c["id"] for c in s["cases"]] == ["asked", "hand"] and s["cases"][1]["scale"] == pytest.approx(25 / 12, abs=1e-3) and not s["cases"][1]["holds"]
+    assert [c["id"] for c in s["cases"]] == ["asked", "hand"] and s["cases"][1]["scale"] == pytest.approx(5000 / (0.2 * 8) / 2000, abs=1e-3)          # an M8 from 5 N m: 3125 N
+    assert not s["cases"][1]["holds"] and s["governs"]["mpa"] == pytest.approx(s["corner"]["formula"], abs=0.01) and s["governs"]["from"] == "check"          # the harsher number stands for the corner
     assert s["disp"]["value"] < s["max_disp_mm"]          # how far the jaws open at the screw, not how far the frame's far corner moves
     at = glb_attributes(path)
     assert at["_VON_MISES"]["type"] == "SCALAR" and at["_DISP"]["type"] == "VEC3" and at["_VON_MISES"]["count"] == at["POSITION"]["count"]
     import trimesh
     m = trimesh.load(path, force="mesh", process=True, merge_norm=True)
-    assert m.bounds[0] == pytest.approx([0, 0, 0], abs=1e-3) and m.bounds[1] == pytest.approx([88, 117, 12.5], abs=1e-3)      # whole part, own frame, mm
+    assert m.bounds[0] == pytest.approx([0, 0, 0], abs=1e-3) and m.bounds[1] == pytest.approx([88, 118, 12.5], abs=1e-3)      # whole part, own frame, mm
     m.merge_vertices(merge_norm=True, merge_tex=True)
-    assert m.volume == pytest.approx(12.5 * (14 * 117 + 2 * 74 * 14), rel=0.015)      # closed and facing outwards, less the screw hole
+    assert m.volume == pytest.approx(12.5 * (14 * 118 + 2 * 74 * 14 - 4 * (1 - math.pi / 4) * 5.6 ** 2) - math.pi * 3.4 ** 2 * 14, rel=0.005)      # closed and facing outwards, less the 6.8 mm hole for M8 and six outside corners, plus two inside ones
 
 
 def test_tube_and_cap(make, tmp_path):
@@ -116,7 +119,7 @@ def test_charts_pass_through_the_recorded_point(make, verb, job):
     if verb != "clamp":
         assert all(c["point"]["y"] <= c["limit"]["value"] * (1 + 1e-9) for c in got if c["limit"]["good"] == "below")
     else:
-        assert got[0]["point"]["y"] < got[0]["limit"]["value"]      # the chart shows the failure
+        assert "inside corners" in got[0]["title"] and got[0]["point"]["y"] < got[0]["limit"]["value"]      # the chart shows the check that fails
     assert any(progress.Progress(verb).feed(x) for x in lines)
 
 

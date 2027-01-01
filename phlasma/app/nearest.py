@@ -42,9 +42,9 @@ def _clamp(job, out, near):
     from ..cad import clamp as C, design as DS, verify as VF
     from ..cad.materials import MATERIALS
     found = _read(os.path.join(out, "search", "optimize_free.json"))
-    screw = C.pick_screw(float(job["force_n"]), float(job["hand_torque_nm"]), fatigue_force_n=float(job["force_n"]))
+    screw = C.screw_for(job)
     design, man, study, _, _ = C.build_jobs(job, screw)
-    size = {k: min(C._round_up(found["optimum"][k]), study["free"][k][1]) for k in ("a", "t")}          # to the half millimetre, as the generator does, and never past what was held
+    size = {k: float(found["optimum"][k]) for k in ("a", "t")}
     man["params"] = size
     os.makedirs(near, exist_ok=True)
     _write(os.path.join(near, man["design"]), design)

@@ -29,16 +29,17 @@ def test_smallest_move_is_on_the_grid_and_on_the_safe_side():
 def test_refused_clamp():
     got = find("clamp", REFUSED)
     assert got["Hand torque from 5 to 8 N m"]["set"] == {"hand_torque_nm": 8}                    # M8: 5000 N x 0.2 x 8 mm = 8 N m
-    assert got["Clamp force from 5000 to 3100 N"]["set"] == {"force_n": 3100}
+    assert got["Clamp force from 5000 to 2800 N"]["set"] == {"force_n": 2800}                       # M8 makes 3125 N from 5 N m; 2800 leaves 1.1 times
     with fixes.Quick("clamp") as q:
-        assert not q.works({**REFUSED, "hand_torque_nm": 7.5}) and not q.works({**REFUSED, "force_n": 3150})
+        assert not q.works({**REFUSED, "hand_torque_nm": 7.5}) and not q.works({**REFUSED, "force_n": 3150}) and q.works({**REFUSED, "force_n": 2850}) and not q.works({**REFUSED, "force_n": 2850}, room=True)
 
 
 def test_a_held_size_is_let_go():
     got = find("clamp", HELD)
     c = got["Let PHLASMA choose the plate thickness again (held at 8 mm)"]
     assert c["set"] == {"t_mm": None} and c["change"] == 0 and "t_mm" not in fixes.merged(HELD, c["set"])
-    assert got["Plate thickness from 8 to 12 mm"]["set"] == {"t_mm": [12, 12]}                   # the wall beside an M6 hole needs 3 mm each side
+    assert got["Plate thickness from 8 to 16 mm"]["set"] == {"t_mm": [16, 16]}                   # the wall beside an M8 hole needs 4 mm each side, and 16 mm is sold
+    assert fixes.stock_move(lambda t: t >= 12.5, 8, 50) == [15] and fixes.stock_move(lambda t: t <= 7, 8, 50) == [6]
 
 
 def test_safety_factors_are_never_offered():
@@ -80,10 +81,10 @@ def test_a_fix_is_run_in_full_and_handed_over(tmp_path, monkeypatch):
     fixes.search(root)
     got = fixes.read(root)
     f = got["fixes"][0]
-    assert got["state"] == "done" and f["result"] == "verified" and f["text"] == "Largest outside diameter from 20 to 28 mm"
+    assert got["state"] == "done" and f["result"] == "verified" and f["text"] == "Largest outside diameter from 20 to 30.5 mm"
     assert [i["id"] for i in runs.listing()] == [rid]                                            # the search's own runs stay out of the list
-    assert fixes.adopt(rid, "spring", {**job, "max_od_mm": 29}, {}) is None
-    assert fixes.adopt(rid, "spring", {**job, "max_od_mm": 28}, {"stated": ["max_od_mm"]}) == f["run"]
+    assert fixes.adopt(rid, "spring", {**job, "max_od_mm": 31}, {}) is None
+    assert fixes.adopt(rid, "spring", {**job, "max_od_mm": 30.5}, {"stated": ["max_od_mm"]}) == f["run"]
     assert {i["id"] for i in runs.listing()} == {rid, f["run"]} and runs.info(f["run"])["status"] == "verified"
     json.load(open(os.path.join(runs.root_of(f["run"]), "view", "view.json")))
 
@@ -97,3 +98,13 @@ def test_a_fix_stays_near_the_request_and_says_how_sure_it_is(tmp_path):
     for rows, title in (([f], "This should fix it"), ([f, f], "These should fix it"), ([{**f, "result": "verified"}] * 2, "Any one of these fixes it"), ([], "No small change fixes it")):
         fixes._write(fixes._path(str(tmp_path)), {"state": "done", "fixes": rows})
         assert fixes.read(str(tmp_path))["title"] == title
+
+
+def test_one_number_governs_and_notes_stand_beside_the_checks():
+    from phlasma.app import checks, sims
+    low, high = sims._governs(124.3, 113.0, "why"), sims._governs(100.0, 113.0, "why")
+    assert (low["mpa"], low["from"]) == (124.3, "check") and "why" in low["reason"] and (high["mpa"], high["from"]) == (113.0, "picture")          # never the smaller of the two
+    job = {"max_od_mm": 100}
+    assert "84.0 mm of play" in checks.caveat("spring", job, {"hole_play_mm": 84.0}) and checks.caveat("spring", {"max_od_mm": 16}, {"hole_play_mm": 0.8}) == ""
+    assert "13 mm isn't" in checks.caveat("clamp", {}, {"rounded": {"t": 13.0}, "stock_plate": False}) and "13 mm" not in checks.caveat("clamp", {}, {"rounded": {"t": 15.0}, "stock_plate": True})
+    assert "isn't checked" in checks.caveat("spur_gear", {"material": "6061_t6"}, {}) and checks.caveat("spur_gear", {}, {"surface_strength_mpa": 413.0}) == ""

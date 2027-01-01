@@ -100,7 +100,7 @@ def screw_jack(job, out, log, **opts):
     chosen = motor = None
     strong = 0
     last = None
-    for d, P in SCREWS:
+    for room, (d, P) in [(r, x) for r in (1.1, 1.0) for x in SCREWS]:          # 1.1 times what is needed first (a choice made here), then a plain pass
         g = geometry(d, P)
         T = FR.power_screw_torque(F, P, g["d2"], mu_hi)               # N m, worse end
         sig = 4 * F / (math.pi * g["d3"] ** 2)
@@ -108,7 +108,7 @@ def screw_jack(job, out, log, **opts):
         vm = math.sqrt(sig ** 2 + 3 * tau ** 2)
         Icr = math.pi * g["d3"] ** 4 / 64.0
         Pcr = math.pi ** 2 * m["E"] * 1000.0 * Icr / (K * L) ** 2
-        if not (m["sy"] / vm >= nf and Pcr / F >= nf):
+        if not (m["sy"] / vm >= nf * room and Pcr / F >= nf * room):
             continue
         if math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P:
             continue                                                  # would not self-lock at the better friction end: its own record row would fail
@@ -119,7 +119,7 @@ def screw_jack(job, out, log, **opts):
             if mt.get("output_is_gearbox"):
                 continue
             avail = V.pullout_nm(name, rpm, 0.7 * mt["rated_a"])
-            if avail >= margin * T:
+            if avail >= margin * T * room:
                 motor = (name, avail)
                 break
         if motor:

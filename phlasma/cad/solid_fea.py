@@ -62,7 +62,7 @@ def _glued(geo):
     return OCCGeometry(Glue(list(sh.solids)))
 
 
-def _mesh_here(src, maxh, grading):
+def _mesh_here(src, maxh, grading, finer=()):
     """mesh a CAD file path or a netgen.occ shape in this process"""
     from netgen.occ import OCCGeometry
     if isinstance(src, str):
@@ -76,54 +76,59 @@ def _mesh_here(src, maxh, grading):
             raise ValueError(f"solid_fea: unknown geometry file type {ext!r}")
     else:
         geo = OCCGeometry(src)
-    p, t, f, fid = _netgen_mesh_to_arrays(_glued(geo).GenerateMesh(maxh=float(maxh), grading=float(grading)))
+    from netgen.meshing import MeshingParameters
+    mp = MeshingParameters(maxh=float(maxh), grading=float(grading))
+    for x, y, z, h in finer:
+        mp.RestrictH(x=float(x), y=float(y), z=float(z), h=float(h))
+    p, t, f, fid = _netgen_mesh_to_arrays(_glued(geo).GenerateMesh(mp))
     if len(t) == 0:
         raise ValueError("solid_fea: the mesher produced no tetrahedra (is the geometry a closed solid?)")
     return {"points": p, "tets": t, "faces": f, "face_ids": fid}
 
 
-_CHILD = """import importlib.util, sys
+_CHILD = """import importlib.util, json, sys
 import numpy as np
 spec = importlib.util.spec_from_file_location("solid_fea_mesher", sys.argv[1])          # by file: the package would load build123d
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 try:
-    r = m._mesh_here(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]))
+    r = m._mesh_here(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]), json.loads(sys.argv[6]))
 except Exception as e:
     sys.exit(f"{type(e).__name__}: {e}")
 np.savez(sys.argv[5], **r)
 """
 
 
-def _mesh_apart(path, maxh, grading):
+def _mesh_apart(path, maxh, grading, finer=()):
     """the same mesh from a process of its own. build123d and Netgen each bring a copy of OpenCASCADE and both name its classes (gp_Pnt) in one shared table:
     on macOS the second one loaded fails to import, and on Linux the wrong load order crashes the interpreter."""
     import importlib.util
+    import json
     import subprocess
     import sys
     if importlib.util.find_spec("netgen") is None:
         raise ImportError("solid_fea needs Netgen for meshing: pip install netgen-mesher (LGPL-2.1)")
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "mesh.npz")
-        r = subprocess.run([sys.executable, "-c", _CHILD, os.path.abspath(__file__), os.path.abspath(path), repr(float(maxh)), repr(float(grading)), out], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = subprocess.run([sys.executable, "-c", _CHILD, os.path.abspath(__file__), os.path.abspath(path), repr(float(maxh)), repr(float(grading)), out, json.dumps([[float(c) for c in q] for q in finer])], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             raise ValueError("solid_fea: " + ((r.stderr.strip().splitlines() or [f"the mesher stopped with code {r.returncode}"])[-1]).replace("ValueError: solid_fea: ", ""))
         with np.load(out) as z:
             return {k: z[k] for k in ("points", "tets", "faces", "face_ids")}
 
 
-def mesh_geometry(src, maxh, grading=0.3):
+def mesh_geometry(src, maxh, grading=0.3, finer=()):
     """tet-mesh a STEP/BREP/STL path, a build123d shape or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids).
-    Files and build123d shapes are meshed in a separate process (see _mesh_apart)."""
+    Files and build123d shapes are meshed in a separate process (see _mesh_apart). `finer`: [(x, y, z, h)], points round which the mesh is no coarser than h."""
     if isinstance(src, (str, os.PathLike)):
-        return _mesh_apart(str(src), maxh, grading)
+        return _mesh_apart(str(src), maxh, grading, finer)
     if hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: hand over through a STEP file
         from build123d import export_step
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "shape.step")
             export_step(src, path)
-            return _mesh_apart(path, maxh, grading)
-    return _mesh_here(src, maxh, grading)
+            return _mesh_apart(path, maxh, grading, finer)
+    return _mesh_here(src, maxh, grading, finer)
 
 
 # ---------------------------------------------------------------- selectors

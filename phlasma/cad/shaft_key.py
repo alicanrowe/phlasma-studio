@@ -47,13 +47,13 @@ def shaft_key(job, out, log, **opts):
     weak = min(sy_parts, key=sy_parts.get)
     b, h = key_for(d)
     chosen = None
-    for L in LENGTHS:
+    for room, L in [(r, x) for r in (1.1, 1.0) for x in LENGTHS]:          # 1.1 times what is needed first (a choice made here), then a plain pass
         if L < float(req.get("min_key_length_mm", 0)):
             continue
         if L > hub:
-            break
+            continue
         tau, sig = stresses(T, d, b, h, L)
-        if 0.577 * mk["sy"] / tau >= n and sy_parts[weak] / sig >= n:
+        if 0.577 * mk["sy"] / tau >= n * room and sy_parts[weak] / sig >= n * room:
             chosen = L
             break
     if chosen is None:

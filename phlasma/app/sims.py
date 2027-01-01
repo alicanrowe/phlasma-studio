@@ -20,6 +20,7 @@ from . import nearest
 from .runs import _read, _write
 
 MAX_TETS = 9000       # keeps one solve to a few seconds on one core (about 45 000 unknowns)
+FINE = 8.0            # elements to a corner radius at the two places a clamp frame is stressed most
 STALE_S = 180.0       # a placeholder older than this has lost its worker
 
 
@@ -29,9 +30,9 @@ def _size(want, volume):
     return max(want, (volume * 6 * math.sqrt(2) / MAX_TETS) ** (1 / 3))
 
 
-def _model(shape, h, scale_r=None):
+def _model(shape, h, scale_r=None, finer=()):
     from ..cad import solid_fea as SF
-    m = SF.mesh_geometry(shape, h)
+    m = SF.mesh_geometry(shape, h, finer=finer)
     if scale_r:       # straight-sided tets cut the corners off a round bar: widen it until the mesh holds the bar's true volume
         import numpy as np
         p, t = m["points"], m["tets"]
@@ -139,7 +140,9 @@ def _clamp_frame(job, out, s, k=1.0):
     step = os.path.join(out, "frame.step")          # a frame that failed has no file to cut from (nearest.py): the same solid, from its design
     half = (import_step(step) if os.path.exists(step) else build_design(P, {"a": a, "t": t})[1]["frame"]["solid"]) & Pos(0, 0, t / 4) * Box(big, big, t / 2)
     r = ROUND * a
-    M = _model(half, _size(k * min(a / 3.5, t / 3.5, r / 3), half.volume))
+    fine = k * r / FINE          # the worst stress sits in the two inside corners: small elements there, coarse ones where nothing changes quickly
+    arc = [(a + r * (1 - math.cos(q)), (a + r * (1 - math.sin(q))) if low else (a + G - r * (1 - math.sin(q))), z) for low in (True, False) for q in (math.pi / 2 * i / 6 for i in range(7)) for z in (0.0, t / 4, t / 2)]
+    M = _model(half, max(k * min(a / 3.5, t / 3.5), (half.volume * 6 * math.sqrt(2) / (0.7 * MAX_TETS)) ** (1 / 3)), finer=[(*q, fine) for q in arc])
     M.fix({"plane": "z", "at": t / 2}, "z")
     rb = sd / 2                                                      # the hole is drawn at the tap drill size, a little under this
     M.fix(lambda x, y, z: (y > a + G - 0.01) & (np.hypot(x - xs, z - t / 2) < rb + 0.01) & (np.hypot(x - xs, z - t / 2) > 0.7 * rb))
@@ -156,11 +159,17 @@ def _clamp_frame(job, out, s, k=1.0):
     hand, corner = F / (a * t) + bend, F / (a * t) + K_CORNER * bend          # the manifest's spine row, and its inside corners
     hard = float(s["screw"]["f_hand_n"])
     note = (f"At the inside of the spine the simulation gives {fea:.0f} MPa and the hand calculation in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. "
-            f"The stress is highest in the rounded inside corners: {top:.0f} MPa here, {corner:.0f} MPa in the record. "
+            f"The stress is highest in the rounded inside corners: {top:.0f} MPa here, {corner:.0f} MPa in the record, which takes the bending out to the middle of the spine. The higher one counts. "
             f"The jaws open by about {spread:.1f} mm at the screw under the full force" + (f", and {spread * hard / F:.1f} mm if the screw is turned as hard as a hand can, which puts {hard:,.0f} N on it." if hard > 1.02 * F else "."))
     return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + G + a / 2, t], "label": "Held by the screw thread"}],
                  {"label": "Stress at the inside of the spine", "unit": "MPa", "simulated": fea, "formula": hand}, note, peak_mpa=round(float(vm.max()), 2), peak_at=[round(float(c), 2) for c in M.mesh.p[:, int(vm.argmax())]],
-                 disp={"label": "Jaws open at the screw", "value": round(spread, 3), "unit": "mm"}, cases=_cases(F, hard, top, sy), corner={"simulated": round(float(top), 2), "formula": round(corner, 2)})
+                 disp={"label": "Jaws open at the screw", "value": round(spread, 3), "unit": "mm"}, cases=_cases(F, hard, max(top, corner), sy), governs=_governs(corner, top, "it takes the bending out to the middle of the frame's back"), corner={"simulated": round(float(top), 2), "formula": round(corner, 2)})
+
+
+def _governs(check, seen, why):
+    """the one number that stands for a place that both the record's formula and the picture measure: the higher of the two, with a line on why they differ"""
+    return {"mpa": round(float(max(check, seen)), 2), "from": "check" if check >= seen else "picture",
+            "reason": f"This is the check's number, a little harsher than the picture: {why}." if check >= seen else "This is the picture's number, which is higher than the check's own formula gives here."}
 
 
 def _cases(F, hard, top, sy):
@@ -233,7 +242,7 @@ def _cap(job, out, s, k=1.0):
     note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
             "The simulation also has the rim outside the bolts, which stiffens it a little. Bolt holes are not modelled.")
     return _done(M, vm, u, [(0, 0.0), (1, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
-                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note)
+                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"))
 
 
 def _shaft(job, out, s, k=1.0):

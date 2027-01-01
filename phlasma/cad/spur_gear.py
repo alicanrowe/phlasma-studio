@@ -1,11 +1,14 @@
-"""Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built.
+"""Requirements in, a screened spur gear pair out (Lewis bending, Hertz contact where the surface strength is known). Simulation only, nothing built.
 Requirements (JSON): torque_nm at the pinion (or power_kw with pinion_rpm), pinion_rpm, ratio (gear teeth / pinion teeth), material (default 1018_cold_drawn) or yield_mpa, profile ("milled" default; "cast", "hobbed", "ground"),
 design_factor (default 3, Shigley's "moderate applications" example), ratio_tolerance (default 0.03), name.
 Method (Shigley ch. 14 as reproduced in a lecture set, 20 degree full-depth teeth): tangential load Wt = 2 T / d; bending stress sigma = Kv Wt / (F m Y) (Lewis with the Barth velocity factor, metric form of eq. 14-8),
 Kv = (A + V) / A with A = 3.05 cast, 6.1 cut or milled, 3.56 hobbed or shaped, 5.56 shaved or ground (V pitch-line speed in m/s); Y from Table 14-2 (12 teeth 0.245 up to a rack 0.485, linear in between and between the tabulated counts);
 the smallest module in a preferred series, then the fewest pinion teeth (17 or more, the 20 degree undercut limit), then the narrowest face width of 3, 4 or 5 circular pitches for which BOTH gears keep sigma <= Sy / design_factor.
 Surface strength from hardness: give hardness_hb (Brinell, 180 to 400, the softer gear) and steel_grade (1 default, or 2) for a through-hardened steel pair and Sc = 2.22 HB + 200 MPa (grade 1) or 2.41 HB + 237 MPa (grade 2), the AGMA contact fatigue strength at 1e7 cycles and 99 % reliability (Shigley fig. 14-5, equations as printed in a lecture set; a recalled US-unit form 322 HB + 29100 psi agrees); no life or reliability factor is applied, so use it for 1e7 cycles or more only.
-Optional contact (pitting) check: give allowable_contact_mpa (the surface strength Sc of the weaker gear, from hardness; this tool does not estimate it) and optionally elastic_modulus_gpa and poissons_ratio (both gears, default steel 207 GPa and 0.292,
+Left out, a material with a listed Brinell hardness (1018) is still held to contact: Sc from JGMA 402-01's allowable Hertz stress for normalized structural steel (HB 120 to 210, as KHK's Gear
+Guide prints it in table 10.12, for 1e7 turns or more), with the safety factor of 1.15 on stress that the same guide asks for at least. Other materials have no figure here, and the summary says so.
+Of the sizes that pass, one with 1.1 times what each strength row needs is taken first (ROOM, a choice made here).
+Contact (pitting) check by your own figure: give allowable_contact_mpa (the surface strength Sc of the weaker gear, from hardness; this tool does not estimate it) and optionally elastic_modulus_gpa and poissons_ratio (both gears, default steel 207 GPa and 0.292,
 Shigley table A-5). The Hertz stress at the pitch point is sigma_c = Cp sqrt(Kv Wt / (F cos(phi)) (1/r1 + 1/r2)), r = d sin(phi) / 2 (Shigley eq. 14-11 to 14-14, Cp from eq. 14-13); it needs (Sc / sigma_c)^2 >= design_factor, a load-based factor as in Shigley example 14-3.
 Shafts: pinion_bore_mm and gear_bore_mm (optional) are the bores; left out, each is the next stock size that carries its torque in a 1018 shaft at 0.577 Sy x 0.75 (a quarter off for the key seat,
 the ASME transmission-shaft rule) over design_factor, torsion only. Each bore has a DIN 6885-1 key seat, and a boss when the key needs more length than the face. Where a bore would leave less
@@ -65,6 +68,20 @@ def contact_stress(Wt, F, d1, d2, Kv, Cp, phi_deg=20.0):
     return Cp * math.sqrt(Kv * Wt / (F * math.cos(ph)) * (1.0 / r1 + 1.0 / r2))
 
 
+# KHK Gear Guide (khkgears.us, gear_guide1.pdf, read 1 Jan 2027) table 10.12, "Gears without surface hardening", normalizing structural steel: Brinell -> allowable Hertz stress, kgf/mm2 (JGMA 402-01)
+SOFT_STEEL = [(120, 41.5), (130, 42.5), (140, 44.0), (150, 45.0), (160, 46.5), (170, 47.5), (180, 49.0), (190, 50.0), (200, 51.5), (210, 52.5)]
+SH_MIN = 1.15          # "it is advised that a factor of at least 1.15 be used": the same guide, sec. (3)-15
+ROOM = 1.1
+
+
+def soft_steel_strength(hb):
+    """allowable Hertz stress of a normalized structural steel, MPa, linear between the table's rows"""
+    for (a, x), (b, y) in zip(SOFT_STEEL, SOFT_STEEL[1:]):
+        if a <= hb <= b:
+            return 9.80665 * (x + (y - x) * (hb - a) / (b - a))
+    raise BadJob(f"spur_gear: no surface strength is listed for Brinell {hb:g}; the table runs from {SOFT_STEEL[0][0]} to {SOFT_STEEL[-1][0]}")
+
+
 OVERLAP_LIMIT = 0.01
 
 
@@ -100,7 +117,7 @@ def wheel(tag, m, N, F, T, sy, nd, bore=None):
     need = (16000.0 * T / (math.pi * allow)) ** (1 / 3)
     root = m * (N / 2 - 1.25)
     want = f"{tag}_bore_mm"
-    d = float(bore) if bore else next((x for x in STOCK if x >= need), None)
+    d = float(bore) if bore else next((x for k in (ROOM, 1.0) for x in STOCK if x >= need * k ** (1 / 3)), None)
     if d is None:
         raise BadJob(f"spur_gear: the {tag}'s shaft would have to be {need:.0f} mm for {T:.0f} N m, over the {STOCK[-1]} mm this key table covers")
     if bore and d < need - 1e-9:
@@ -116,7 +133,7 @@ def wheel(tag, m, N, F, T, sy, nd, bore=None):
         if d > 2 * root:
             raise BadJob(f"spur_gear: the {tag} needs a {d:g} mm shaft, wider than its own {2 * root:.1f} mm root; lower the torque or the ratio, or ask for stronger steel")
         return {**w, "kind": "shaft", "stub": 2.5 * d}
-    L = next((x for x in SK.LENGTHS if x >= 4000.0 * T * 2.0 / (d * h * min(sy, sh))), None)      # crushing on half the key's height, factor 2 as shaft_key takes it
+    L = next((x for k in (ROOM, 1.0) for x in SK.LENGTHS if x >= k * 4000.0 * T * 2.0 / (d * h * min(sy, sh))), None)      # crushing on half the key's height, factor 2 as shaft_key takes it
     if L is None:
         raise BadJob(f"spur_gear: no single key up to {SK.LENGTHS[-1]} mm carries {T:g} N m on the {tag}'s {d:g} mm shaft; give a bigger {want}")
     deep = KEY_T2[b]
@@ -231,38 +248,45 @@ def spur_gear(job, out, log, **opts):
     sc = float(req["allowable_contact_mpa"]) if "allowable_contact_mpa" in req else None
     if sc is None and "hardness_hb" in req:
         sc = surface_strength_from_hardness(float(req["hardness_hb"]), int(req.get("steel_grade", 1)))
+    wear, sc_from = nd, "given by the user"          # the load factor the faces are held to
+    if sc is None and "yield_mpa" not in req and MAT.MATERIALS[mat].get("hb"):
+        hb = MAT.MATERIALS[mat]["hb"]
+        sc, wear, sc_from = soft_steel_strength(hb), SH_MIN ** 2, f"for {mat} at Brinell {hb:g}, 1e7 turns or more (JGMA 402-01 as printed in KHK's Gear Guide, table 10.12), safety factor {SH_MIN:g} on stress from the same guide"
     Eg_, nu_ = float(req.get("elastic_modulus_gpa", 207.0)) * 1000.0, float(req.get("poissons_ratio", 0.292))
     Cp = elastic_coefficient(Eg_, nu_, Eg_, nu_)
     pick = None
     tried = 0
-    for m in MODULES:
-        for Np in PINION_TEETH:
-            Ng = round(ratio * Np)
-            if abs(Ng / Np - ratio) / ratio > tol:
-                continue
-            if GP.contact_ratio(m, Np, Ng) < MIN_CONTACT_RATIO:
-                continue
-            d1, d2 = m * Np, m * Ng
-            V = math.pi * d1 / 1000.0 * n1 / 60.0
-            Wt = 2000.0 * T / d1
-            cp = math.pi * m
-            for k in (3, 4, 5):
-                F = min(math.ceil(k * cp), math.floor(5 * cp))      # whole millimetres, never past 5 circular pitches (a plain ceil gave 24 mm against a 23.56 mm limit)
-                if F < 3 * cp:
+    for room in (ROOM, 1.0):
+        for m in MODULES:
+            for Np in PINION_TEETH:
+                Ng = round(ratio * Np)
+                if abs(Ng / Np - ratio) / ratio > tol:
                     continue
-                tried += 1
-                s1 = bending_stress(Wt, F, m, lewis_y(Np), V, a)
-                s2 = bending_stress(Wt, F, m, lewis_y(Ng), V, a)
-                sigc = contact_stress(Wt, F, d1, d2, (a + V) / a, Cp) if sc is not None else None
-                if max(s1, s2) <= allow and (sc is None or (sc / sigc) ** 2 >= nd):
-                    pick = dict(sigc=sigc, m=m, Np=Np, Ng=Ng, F=F, k=k, d1=d1, d2=d2, V=V, Wt=Wt, s1=s1, s2=s2, Y1=lewis_y(Np), Y2=lewis_y(Ng))
+                if GP.contact_ratio(m, Np, Ng) < MIN_CONTACT_RATIO:
+                    continue
+                d1, d2 = m * Np, m * Ng
+                V = math.pi * d1 / 1000.0 * n1 / 60.0
+                Wt = 2000.0 * T / d1
+                cp = math.pi * m
+                for k in (3, 4, 5):
+                    F = min(math.ceil(k * cp), math.floor(5 * cp))      # whole millimetres, never past 5 circular pitches (a plain ceil gave 24 mm against a 23.56 mm limit)
+                    if F < 3 * cp:
+                        continue
+                    tried += 1
+                    s1 = bending_stress(Wt, F, m, lewis_y(Np), V, a)
+                    s2 = bending_stress(Wt, F, m, lewis_y(Ng), V, a)
+                    sigc = contact_stress(Wt, F, d1, d2, (a + V) / a, Cp) if sc is not None else None
+                    if max(s1, s2) * room <= allow and (sc is None or (sc / sigc) ** 2 >= wear * room):
+                        pick = dict(sigc=sigc, m=m, Np=Np, Ng=Ng, F=F, k=k, d1=d1, d2=d2, V=V, Wt=Wt, s1=s1, s2=s2, Y1=lewis_y(Np), Y2=lewis_y(Ng))
+                        break
+                if pick:
                     break
             if pick:
                 break
         if pick:
             break
     if pick is None:
-        contact_note = f" and a contact load factor of {nd:g} on Sc {sc:g} MPa" if sc is not None else ""
+        contact_note = f" and a contact load factor of {wear:.3g} on Sc {sc:.4g} MPa" if sc is not None else ""
         raise BadJob(f"spur_gear: no module up to {MODULES[-1]:g} mm with 17 to {PINION_TEETH[-1]} pinion teeth and a face of 3 to 5 circular pitches keeps both gears under Sy / {nd:g} = {allow:.0f} MPa in bending{contact_note} at {T:.1f} N m and ratio {ratio:g}")
     p = pick
     log("picked", sizes_tried=tried, module_mm=p["m"], teeth=[p["Np"], p["Ng"]], face_mm=p["F"])
@@ -275,8 +299,8 @@ def spur_gear(job, out, log, **opts):
                 "source": f"sigma = Kv Wt / (F m Y), Wt {p['Wt']:.0f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y1']:.3f} ({p['Np']} teeth, Shigley table 14-2), V {p['V']:.2f} m/s, Kv {(a + p['V']) / a:.3f} ({prof}); Sy {sy:g} MPa over {nd:g}"},
                {"name": "gear Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s2']}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f}"},
-               *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {nd}", "limit": 1.0, "op": ">=", "unit": "x",
-                   "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:g} MPa given by the user (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
+               *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {wear}", "limit": 1.0, "op": ">=", "unit": "x",
+                   "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:.4g} MPa {sc_from} (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
                {"name": "contact ratio at least the chosen minimum", "expr": f"{mesh['contact_ratio']} / {MIN_CONTACT_RATIO}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": "mc = (sqrt(ra1^2 - rb1^2) + sqrt(ra2^2 - rb2^2) - C sin phi) / (pi m cos phi), Shigley; the minimum 1.2 is my choice"},
                {"name": "meshed outlines do not overlap over one tooth pitch", "expr": f"{OVERLAP_LIMIT} / max({mesh['max_overlap_fraction']}, 1e-12)", "limit": 1.0, "op": ">=", "unit": "x",
@@ -292,7 +316,7 @@ def spur_gear(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     summary = {"requirements": req, "module_mm": p["m"], "pinion_teeth": p["Np"], "gear_teeth": p["Ng"], "face_width_mm": p["F"], "face_in_circular_pitches": p["F"] / (math.pi * p["m"]),
                "pitch_diameters_mm": [p["d1"], p["d2"]], "centre_distance_mm": (p["d1"] + p["d2"]) / 2, "pitch_line_speed_ms": p["V"], "tangential_load_n": p["Wt"],
-               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"], "wheels": W,
+               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_load_factor": wear if sc is not None else None, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"], "wheels": W,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
     files = {}

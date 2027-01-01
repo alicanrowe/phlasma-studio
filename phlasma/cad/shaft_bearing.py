@@ -31,6 +31,9 @@ BEARINGS = {
 SKF_CR = {"6000": 4750.0, "6002": 5850.0, "6004": 9950.0}
 
 
+ROOM = 1.1
+
+
 def design_cr(name):
     """dynamic rating used for life: the lower of the NSK and (where read) SKF values, so a pick does not depend on which maker's catalogue is believed."""
     b = BEARINGS[name]
@@ -224,22 +227,25 @@ def shaft_bearing(job, out, log, **opts):
         secs = [(0.0, L, dd)] if Db is None else [(0.0, min(xs, L / 2), dd), (min(xs, L / 2), L - min(xs, L / 2), Db), (L - min(xs, L / 2), L, dd)]
         return beam_deflection(F, a, L, Emod, secs)
 
-    def shaft_ok(dd):
+    def shaft_ok(dd, room=1.0):
         if Db is not None and not Db > dd:
             return False
         s1, s2, y = deflection(dd)
-        if max(s1, s2) > max_slope or (max_defl is not None and y > max_defl):
+        if max(s1, s2) * room > max_slope or (max_defl is not None and y * room > max_defl):
             return False
         body = Db if Db is not None else dd
         _, sb_, tau_ = shaft_stress(F, a, L, T, body)
-        if m0["sy"] / math.sqrt(sb_ ** 2 + 3 * tau_ ** 2) < 1.5:
+        if m0["sy"] / math.sqrt(sb_ ** 2 + 3 * tau_ ** 2) < 1.5 * room:
             return False
         try:
             specs = fatigue_specs(dd)
         except ValueError:
             return False
-        return all(LC.fatigue_check(sp)["pass"] for sp in specs)
-    name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)), shaft_ok)
+        return all(LC.fatigue_check({**sp, "required_n": sp["required_n"] * room})["pass"] for sp in specs)
+    try:          # 1.1 times what each row needs, where a listed bearing gives it (a choice made here); else a plain pass
+        name, bl = pick_bearing(max(R1, R2), rpm, life * ROOM, float(req.get("min_bore_mm", 10)), lambda dd: shaft_ok(dd, ROOM))
+    except BadJob:
+        name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)), shaft_ok)
     b = BEARINGS[name]
     d = float(b["d"])
     log("picked", bearing=name, bore_mm=d)

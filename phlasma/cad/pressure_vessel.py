@@ -3,10 +3,12 @@ Requirements (JSON): pressure_mpa (internal gauge pressure), inner_diameter_mm, 
 yield_factor (default 2.0, a chosen factor on yield, NOT a code factor), bolt_d_mm / bolt_pitch_mm (default M6 x 1.0, class 8.8), min_wall_mm (default 2.0, a manufacturing choice), n_bolts (default: smallest even count >= 4 that passes), name.
 Steps: (1) wall from the Lame thick-wall equations for a closed cylinder (inner-wall hoop sigma_t = p (ro^2 + ri^2) / (ro^2 - ri^2), axial sigma_a = p ri^2 / (ro^2 - ri^2), radial -p),
 the smallest wall in 0.5 mm steps whose von Mises stress at the bore is within yield / yield_factor; (2) cap thickness from the simply supported flat circular plate under uniform pressure,
-loaded inside the bore and held at the bolt circle outside the tube (cap_stress), smallest in 1 mm steps;
+loaded inside the bore and held at the bolt circle outside the tube (cap_stress), the thinnest that is sold;
 (3) bolts: the end force p pi ri^2 shared by n bolts, preload from torque, VDI 2230 simplified rows (the existing bolted stage); (4) a verify manifest with the formulas and bolted stages, sealed with explain.md;
 (5) STEP files and drawings of the tube (one piece with its flanges, an O-ring groove in each face, bolt holes) and the cap (bolt holes), a shopping list and what is left to do.
 Flange: starts at 8 mm and grows in 1 mm steps until a strip of it, as long as the tube's outside is round, holds its share of the end force as a cantilever from the tube to the bolt circle.
+Room: the wall, cap, flange and bolts are sized for 1.1 times what each strength row needs where that can be had (ROOM, a choice made here); what passes stays as it was. The cap is cut from a
+plate thickness that is sold (clamp.PLATE), or to the whole millimetre above 40.
 Seal: the largest O-ring cord that fits between the bore and the bolt holes, in the groove Parker's O-Ring Handbook (ORD 5700, Design Chart 4-3, face seals, liquids) gives for it. The pressure
 is taken to act out to the groove's outer edge, not only over the bore, for the cap and for the bolts.
 Limits: static pressure only (no fatigue from pressure cycling, no thermal stress), the force to squeeze the O-ring and prying at the bolts not taken, the bend the flange puts into the thin wall not checked, no
@@ -22,6 +24,7 @@ from . import deliver as DL, generator_contract as GC
 
 # O-ring cord -> gland depth, groove width and groove corner radius, mm: the middle of each range in Parker O-Ring Handbook ORD 5700, Design Chart 4-3 (face seal glands, liquids), read 1 Jan 2027
 GLANDS = {3.53: (2.64, 4.62, 0.4), 2.62: (1.96, 3.53, 0.25), 1.78: (1.32, 2.64, 0.25)}
+ROOM = 1.1
 LAND = 1.0                  # mm of flat face left on each side of the groove, a layout choice
 
 
@@ -104,10 +107,15 @@ def pressure_vessel(job, out, log, **opts):
     allow = m["sy"] / nf
     nu = float(req.get("poisson", 0.33 if not m["steel"] else 0.29))
     t = float(req.get("min_wall_mm", 2.0))       # a stated manufacturing minimum, not a strength result
-    while lame(p, ri, ri + t)[3] > allow:
-        t += 0.5
-        if t > 2 * ri:
-            raise BadJob("pressure_vessel: no wall within twice the bore holds this pressure in this material")
+    t0 = t
+    for room in (ROOM, 1.0):
+        t = t0
+        while lame(p, ri, ri + t)[3] * room > allow and t <= 2 * ri:
+            t += 0.5
+        if lame(p, ri, ri + t)[3] * room <= allow:
+            break
+    else:
+        raise BadJob("pressure_vessel: no wall within twice the bore holds this pressure in this material")
     ro = ri + t
     st, sa, sr, vm = lame(p, ri, ro)
     # cap spans the bolt circle: bolt circle radius = ro + 1.5 d_bolt (bolts in a flange ring outside the tube), cap treated as simply supported at that radius
@@ -117,12 +125,14 @@ def pressure_vessel(job, out, log, **opts):
     rbc = bolt_circle(ri, ro, d_b, hole)
     seal = gland(ri, rbc - hole / 2)
     rs = seal["outer_radius_mm"]                  # pressure can reach this far out between the cap and the flange
-    tc = 1.0
-    while cap_stress(p, rs, rbc, tc, nu) > allow:       # loaded out to the seal, held at the bolts: taking the bore as the span left a 2.0 factor at 1.3
-        tc += 1.0
+    from .clamp import PLATE
+    sold = iter([*PLATE, *range(int(PLATE[-1]) + 1, 1000)])
+    tc = next(sold)
+    while cap_stress(p, rs, rbc, tc, nu) * ROOM > allow:       # loaded out to the seal, held at the bolts: taking the bore as the span left a 2.0 factor at 1.3
+        tc = float(next(sold))
     F_end = p * math.pi * rs * rs
     tf, root = 8.0, 2.0
-    while flange_stress(F_end, ro, rbc, tf) > allow:
+    while flange_stress(F_end, ro, rbc, tf) * ROOM > allow:
         tf += 1.0
     if L - 2 * tf < 2 * nut_room(d_b, pitch):
         raise BadJob(f"pressure_vessel: length_mm = {L:g} leaves no room for the nuts between the two {tf:g} mm flanges; it must be at least {math.ceil(2 * tf + 2 * nut_room(d_b, pitch)):g}")
@@ -130,15 +140,18 @@ def pressure_vessel(job, out, log, **opts):
     sy_b = MAT.MATERIALS["8.8_steel"]["sy"]
     n = int(req.get("n_bolts", 0)) or None
     bolted = []
-    for nb in ([n] if n else range(4, 33, 2)):
-        if 2 * math.pi * rbc / nb < 3 * d_b:          # the record's own layout row: bolts closer than 3 diameters do not fit
-            break
-        spec = {"name": f"cap bolt M{d_b:g} x {nb}", "d_mm": d_b, "pitch_mm": pitch, "grade_sp_mpa": sp, "grade_sy_mpa": sy_b, "grip_mm": tc + tf, "torque_nm": float(req.get("bolt_torque_nm", 6.0)),
-                "axial_n": F_end / nb, "shear_n": 0.0, "E_plate_gpa": m["E"]}
-        from . import lifecycle as LC
-        r = LC.bolted_joint(spec)
-        if r["pass"]:
-            bolted = [spec]
+    from . import lifecycle as LC
+    for room in (ROOM, 1.0):
+        for nb in ([n] if n else range(4, 33, 2)):
+            if 2 * math.pi * rbc / nb < 3 * d_b:          # the record's own layout row: bolts closer than 3 diameters do not fit
+                break
+            spec = {"name": f"cap bolt M{d_b:g} x {nb}", "d_mm": d_b, "pitch_mm": pitch, "grade_sp_mpa": sp, "grade_sy_mpa": sy_b, "grip_mm": tc + tf, "torque_nm": float(req.get("bolt_torque_nm", 6.0)),
+                    "axial_n": F_end / nb, "shear_n": 0.0, "E_plate_gpa": m["E"]}
+            r = LC.bolted_joint(spec)
+            if r["pass"] and all(q["value"] >= q["need"] * room for q in r["rows"].values()):
+                bolted = [spec]
+                break
+        if bolted:
             break
     if not bolted:
         raise BadJob("pressure_vessel: no bolt count that fits the bolt circle (3 diameters apart, at most 32) passes the bolted-joint rows; use a larger bolt or torque")

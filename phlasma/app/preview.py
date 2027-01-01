@@ -20,12 +20,12 @@ from .runs import _read
 # ---- new sizes from a base run's numbers: (job, summary, manifest, design) -> (summary, manifest, design, params)
 def _clamp(job, s, man, design):
     from ..cad import clamp as C
-    screw = C.pick_screw(float(job["force_n"]), float(job["hand_torque_nm"]), fatigue_force_n=float(job["force_n"]))
+    screw = C.screw_for(job)
     new, _, _, _, _ = C.build_jobs(job, screw)
     size = {}
     for k in ("a", "t"):
         lo, hi = job.get(k + "_mm") or (0, 1)
-        size[k] = C._round_up(lo) if lo == hi else s["rounded"][k]
+        size[k] = lo if lo == hi else s["rounded"][k]
     return {"screw": screw, "rounded": size, "corner_radius_mm": C.ROUND * size["a"]}, man, new, size
 
 
