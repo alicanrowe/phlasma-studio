@@ -83,6 +83,22 @@ def seam(pieces, a, ea, b, eb, kind="plain", flip=True, a0=0.0, a1=1.0, b0=0.0, 
     return {"a": i, "la": pieces[i].edges.index(ea), "a0": a0, "a1": a1, "b": j, "lb": pieces[j].edges.index(eb), "b0": b0, "b1": b1, "kind": kind, "edges": [ea, eb]}
 
 
+def shoulder_fit(ridge, nx, sx):
+    """(neck point, slope) of the shoulder seam. ridge = [(mm from the centre, mm high)] along the top of the body's shoulder: the neck point goes out
+    until the seam's straight line no longer climbs the side of the neck, where the whole garment would hang from that one point, and the slope is the
+    body's own. At most 25 mm wider than drafted (ours). Without a ridge: the average slope of the size table."""
+    if ridge is None:
+        return nx, float(np.radians(F.TABLE["shoulderSlope"][0][1]))
+    x, z = np.asarray(ridge, float).T
+
+    def h(a):
+        return float(np.interp(a, x, z))
+    end = sx - 0.12 * (sx - nx)
+    xs = np.arange(nx, nx + 25.1, 1.0)
+    n = next((a for a in xs if (h(a - 5) - h(a + 5)) / 10.0 <= (h(a) - h(end)) / (end - a)), xs[-1])
+    return float(n), float(np.arctan((h(n) - h(end)) / (end - n)))
+
+
 def vest(m):
     """m: chest, waist, hip, ease, length, shoulder, neck, neck_drop, neckline ("v" or "round"), zip -> (pieces, seams, facts)"""
     f = m["chest"] / F.TABLE["chest"][0][1]
@@ -90,8 +106,8 @@ def vest(m):
     armpit = F.proportion("waistToArmpit", f)
     quarter = (m["chest"] + m["ease"]) / 4.0
     nx = 1.05 * m["neck"] / 4.8
-    slope = np.radians(F.TABLE["shoulderSlope"][0][1])
     sx = m["shoulder"] / 2.0
+    nx, slope = shoulder_fit(m.get("ridge"), nx, sx)
     hps, tip = np.array([nx, 0.0]), np.array([sx, -(sx - nx) * np.tan(slope)])
     u = (tip - hps) / np.linalg.norm(tip - hps)
     L = np.linalg.norm(tip - hps)
@@ -99,9 +115,13 @@ def vest(m):
     under_y = -(waist_y - 0.905 * armpit)
     dart = take = min(24.0, max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 12.0)  # per edge: Wahid's `wr12`
     nb = 0.05 * m["neck"]
-    hem_y = -(nb + m["length"])  # length is measured down the centre back, from the neckline to the hem
-    level = np.interp(-hem_y, [waist_y, waist_y + 0.36 * waist_y], [m["waist"], m["hip"]])  # body girth where the hem falls
-    hipq = float(np.clip(1.06 * level / 4.0 + dart / 2.0, quarter - take, quarter + 12.0))
+    fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
+    hem_y = hps_i[1] - m["length"]
+    for _ in range(4):  # length: from the neck point straight down the front to its hem
+        level = np.interp(-hem_y, [waist_y, waist_y + 0.36 * waist_y], [m["waist"], m["hip"]])  # body girth where the hem falls
+        hipq = float(np.clip(1.06 * level / 4.0 + dart / 2.0, quarter - take, quarter + 12.0))
+        shut = hipq - (2 * dart if dart > 3 and hem_y < -waist_y - 30 else 0.0)
+        hem_y = hps_i[1] - m["length"] + fall * (0.5 + 0.5 * np.cos(np.pi * hps_i[0] / shut))
 
     def side():
         """hem -> underarm, taken in at the waist; the same curve front and back so the seam matches by construction"""
@@ -137,7 +157,7 @@ def vest(m):
     full = [("side_r", s), ("armhole_r", ab), ("shoulder_r", np.array([tip_i, hps_i])), ("neck", chain(back_neck, back_neck[::-1] * fl)), ("shoulder_l", np.array([hps_i, tip_i]) * fl), ("armhole_l", ab[::-1] * fl),
             ("side_l", s[::-1] * fl), ("hem", np.array([[-hipq, hem_y], [hipq, hem_y]]))]
     wl = length(s[: int(np.argmin(np.abs(s[:, 1] + waist_y))) + 1]) / length(s)
-    notch = [("side_r", wl), ("side_l", 1 - wl)]
+    notch = [("side_r", wl), ("side_l", 1 - wl), ("shoulder_r", 0.5), ("shoulder_l", 0.5), ("neck", 0.5), ("hem", 0.5)]
     g = [[0.0, hem_y + 80], [0.0, -nb - 80]]
     half = 2 * quarter
     a, b = half / np.pi * 1.12, half / np.pi * 0.90
@@ -146,7 +166,6 @@ def vest(m):
     dc, top = quarter * 0.5, -waist_y + 0.35 * waist_y  # dart centre and tip: Wahid's `constructMainDart`
     leg = chain(np.array([[dc - dart, hem_y], [dc - dart, -waist_y - 20]]), bez([dc - dart, -waist_y - 20], [dc - dart, -waist_y + 0.35 * (top + waist_y)], [dc - 0.15 * dart, top - 0.35 * (top + waist_y)], [dc, top]))
     leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
-    fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
 
     def hem(xa, xb):
         """heights follow the hem with the dart closed, so it sews up without a step"""
@@ -158,8 +177,9 @@ def vest(m):
     leg = leg + np.c_[np.zeros(len(leg)), np.where(np.arange(len(leg)) == 0, hem(dc - dart, dc - dart)[0, 1] - hem_y, 0.0)]
     leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
     hemline = [("hem_f", np.vstack([hem(0.0, dc - dart)[:-1], leg[:1]])), ("dart_f", leg), ("dart_s", leg2), ("hem_s", chain(leg2[-1:], hem(dc + dart, hipq)[1:]))] if dart else [("hem", hem(0.0, hipq))]
+    gx = 0.55 * (dc - dart)  # the grain arrow: between the zip and the dart, square to the hem
     fr = Piece("front right", [*hemline, ("side", s), ("armhole", af), ("shoulder", np.array([tip_i, hps_i])), ("neck", fn[::-1]), ("front", np.array([cf, [0.0, hem_y - fall]]))],
-               [[quarter * 0.5, hem_y + 80], [quarter * 0.5, under_y - 20]], [("side", wl)])
+               [[gx, hem_y + 60], [gx, -drop - 30.0]], [("side", wl), ("shoulder", 0.5), *([("hem_f", 1.0), ("hem_s", 0.0)] if dart else [])])
     flp = mirrored(fr, "front left")
     # bearing: the back's +x is the wearer's left (engine convention), so the front whose side sits at +x is measured from centre front
     fr.spec["wrap"] = {**wrap, "x0": half / 1000}
@@ -170,7 +190,7 @@ def vest(m):
          seam(P, "front right", "front", "front left", "front", kind="zip")]
     if len(hemline) > 1:
         S += [seam(P, n, "dart_f", n, "dart_s", kind="dart") for n in ("front right", "front left")]
-    return P, S, {"underarm_y": under_y, "waist_y": -waist_y, "hem_y": hem_y, "quarter": quarter, "take_in": take, "back_neck_y": -nb, "hps": hps_i.tolist(), "tip": tip_i.tolist()}
+    return P, S, {"underarm_y": under_y, "waist_y": -waist_y, "hem_y": hem_y, "quarter": quarter, "take_in": take, "back_neck_y": -nb, "front_hem_y": hps_i[1] - m["length"], "hps": hps_i.tolist(), "tip": tip_i.tolist()}
 
 
 def skirt(m):
@@ -194,13 +214,13 @@ def skirt(m):
     a, b = W / (2 * np.pi) * 1.10, W / (2 * np.pi) * 0.92
     wr = {"apex": [0.0, r0 / 1000], "span": ang / 2, "r0": r0 / 1000, "a": a / 1000, "b": b / 1000, "clear": 0.012}
     nd = (D) / L
-    front = Piece("front", [("hem", arc(R, -q, q)), ("side_r", ray(q, R, r0)), ("waist", arc(r0, q, -q)), ("side_l", ray(-q, r0, R))], [[0.0, -L + 60], [0.0, -60]], [("side_r", 1 - nd), ("side_l", nd)], wrap={**wr, "bearing": float(np.pi)})
+    front = Piece("front", [("hem", arc(R, -q, q)), ("side_r", ray(q, R, r0)), ("waist", arc(r0, q, -q)), ("side_l", ray(-q, r0, R))], [[0.0, -L + 60], [0.0, -60]], [("side_r", 1 - nd), ("side_l", nd), ("side_r", 0.25), ("side_l", 0.75), ("waist", 0.5), ("hem", 0.5)], wrap={**wr, "bearing": float(np.pi)})
     gx = np.sin(q / 2) * (r0 + L / 2)
-    bl = Piece("back left", [("hem", arc(R, 0, q)), ("side", ray(q, R, r0)), ("waist", arc(r0, q, 0)), ("back", ray(0.0, r0, R))], [[gx, -L + 60], [gx, -60]], [("side", 1 - nd)], wrap={**wr, "bearing": 0.0})
+    bl = Piece("back left", [("hem", arc(R, 0, q)), ("side", ray(q, R, r0)), ("waist", arc(r0, q, 0)), ("back", ray(0.0, r0, R))], [[gx, -L + 60], [gx, -60]], [("side", 1 - nd), ("side", 0.25), ("back", nd)], wrap={**wr, "bearing": 0.0})
     br = mirrored(bl, "back right")
     h = m["band"]
     band = Piece("waistband", [("low", np.array([[0.0, 0.0], [W / 4, 0], [3 * W / 4, 0], [W, 0.0]])), ("end_b", np.array([[W, 0.0], [W, h]])), ("top", np.array([[W, h], [0.0, h]])), ("end_a", np.array([[0.0, h], [0.0, 0.0]]))],
-                 [[W * 0.3, h / 2], [W * 0.7, h / 2]], [("low", 0.25), ("low", 0.75)], wrap={"half": W / 2000, "a": a / 1000, "b": b / 1000, "clear": 0.012}, stiff=4.0, stay=["low", "top"])
+                 [[W * 0.3, h / 2], [W * 0.7, h / 2]], [("low", 0.25), ("low", 0.5), ("low", 0.75), ("top", 0.5)], 2, wrap={"half": W / 2000, "a": a / 1000, "b": b / 1000, "clear": 0.012}, stiff=4.0, stay=["low", "top"])
     P = [front, bl, br, band]
     # th = pi * x / half on the band, pi * angle / span + bearing on the panels: +x and +angle turn the same way
     S = [seam(P, "waistband", "low", "back left", "waist", a0=0.0, a1=0.25), seam(P, "waistband", "low", "front", "waist", a0=0.25, a1=0.75), seam(P, "waistband", "low", "back right", "waist", a0=0.75, a1=1.0),

@@ -123,12 +123,13 @@ class Skin:
     def faces(self):
         return self.F if self.sign > 0 else self.F[:, ::-1]
 
-    def solid(self, P, N, piece=None):
-        """-> (V, VN, F, uv): outer face, inner face and cut edge of one piece (or all), metres. A seam is pressed into a shallow groove."""
+    def solid(self, P, N, piece=None, flat=None, lift=0.0, uv=None):
+        """-> (V, VN, F, uv): outer face, inner face and cut edge of one piece (or all), metres. A seam is pressed into a groove, except at the points in
+        the mask `flat`; `lift` = how far a piece that lies on top of the others is raised"""
         keep = np.ones(self.N, bool) if piece is None else self.pid == piece
         idx = np.cumsum(keep) - 1
         T = self.t / 2
-        out = np.where(self.sewn, 0.25, 1.0)[:, None] * T
+        out = np.where(self.sewn if flat is None else self.sewn & ~flat, 0.1, 1.0)[:, None] * T + lift
         F = idx[self.faces()[keep[self.F[:, 0]]]]
         R = self.rim[keep[self.rim[:, 0]]]
         R = R if self.sign > 0 else R[:, ::-1]
@@ -141,8 +142,9 @@ class Skin:
         rf = np.vstack([np.c_[q, q + 2 * m, q + m], np.c_[q + m, q + 2 * m, q + 3 * m]])
         V = np.vstack([O[keep], I[keep], A.reshape(-1, 3)])
         VN = np.vstack([N[keep], -N[keep], np.tile(rn, (4, 1))])
-        u = self.uv[keep]
-        return V, VN, np.vstack([F, F[:, ::-1] + k, rf]), np.vstack([u, u, np.vstack([self.uv[R[:, 0]], self.uv[R[:, 1]]] * 2)])
+        uv = self.uv if uv is None else uv
+        u = uv[keep]
+        return V, VN, np.vstack([F, F[:, ::-1] + k, rf]), np.vstack([u, u, np.vstack([uv[R[:, 0]], uv[R[:, 1]]] * 2)])
 
     def at(self, piece, Q):
         """(triangle, weights) of pattern points Q (metres) in a piece; points outside get triangle -1"""
@@ -179,7 +181,7 @@ def girth(skin, P, lines):
     return L * 1000.0
 
 
-def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00042):
+def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00048):
     """thread: dashes along rows (piece number, pattern polyline in metres) lying on the outer face -> (V, VN, F)"""
     Vs, Ns, Fs, n = [], [], [], 0
     a = np.linspace(0, 2 * np.pi, 5)[:-1]
@@ -194,7 +196,7 @@ def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00042):
         good = (w[0].reshape(-1, 4) >= 0).all(1)
         X, M = skin.put(P, w), skin.put(N, w)
         M /= np.maximum(np.linalg.norm(M, axis=1, keepdims=True), 1e-9)
-        X = X + M * (skin.t / 2) + M * (np.tile([-0.0003, 0.0002, 0.0002, -0.0003], k)[:, None])
+        X = X + M * (skin.t / 2) + M * (np.tile([-0.0002, 0.00035, 0.00035, -0.0002], k)[:, None])
         X, M = X.reshape(-1, 4, 3)[good], M.reshape(-1, 4, 3)[good]
         t = X[:, 3] - X[:, 0]
         t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
@@ -208,43 +210,6 @@ def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00042):
         Vs.append(V.reshape(-1, 3)), Ns.append(ring.reshape(-1, 3))
         n += 16 * m
     return (np.vstack(Vs), np.vstack(Ns), np.vstack(Fs)) if Vs else None
-
-
-def zipper(C, M, pitch=0.0026, slider=True):
-    """a closed metal zip along C (metres) with outward normals M -> (V, F): alternating teeth, a slider and its pull at the first point"""
-    import trimesh
-    d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-    s = np.arange(0.004, d[-1] - 0.002, pitch)
-    X = np.c_[[np.interp(s, d, C[:, k]) for k in range(3)]].T
-    N = np.c_[[np.interp(s, d, M[:, k]) for k in range(3)]].T
-    N /= np.linalg.norm(N, axis=1, keepdims=True)
-    T = np.gradient(X, axis=0)
-    T -= N * (T * N).sum(1, keepdims=True)
-    T /= np.linalg.norm(T, axis=1, keepdims=True)
-    B = np.cross(N, T)
-    out = []
-
-    def block(size, x, b, t, n, bevel=0.0):
-        m = trimesh.creation.box(extents=size)
-        A = np.eye(4)
-        A[:3, :3], A[:3, 3] = np.c_[b, t, n], x
-        m.apply_transform(A)
-        out.append(m)
-    for i in range(len(X)):
-        block((0.0034, 0.0013, 0.0016), X[i] + B[i] * (0.0009 if i % 2 else -0.0009) + N[i] * 0.0010, B[i], T[i], N[i])
-    if slider and len(X) > 8:
-        i = 3
-        block((0.0085, 0.0105, 0.0030), X[i] + N[i] * 0.0022, B[i], T[i], N[i])
-        dn = T[i]
-        ring = trimesh.creation.annulus(r_min=0.0021, r_max=0.0036, height=0.0012, sections=28)
-        A = np.eye(4)
-        A[:3, :3], A[:3, 3] = np.c_[B[i], dn, N[i]], X[i] + N[i] * 0.0045 + dn * 0.0050
-        ring.apply_transform(A)
-        out.append(ring)
-        block((0.0046, 0.0170, 0.0011), X[i] + N[i] * 0.0042 + dn * 0.0165, B[i], dn, N[i])
-    m = trimesh.util.concatenate(out)
-    m.unmerge_vertices()
-    return np.asarray(m.vertices), np.asarray(m.faces), np.repeat(np.asarray(m.face_normals), 3, 0)
 
 
 def write_glb(path, V, F, VN=None, uv=None):
@@ -293,7 +258,7 @@ def grain_map(path, kind="leather", n=1024, seed=3):
     Image.fromarray(np.uint8(N * 127.5 + 127.5)).save(path, quality=90)
 
 
-STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s). Ours
+STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s), and three times what 95 % of them may. Ours
 
 
 class Live:
@@ -301,11 +266,11 @@ class Live:
 
     def __init__(self, root, log, skin, body_glb, every=12, rel="out/live"):
         self.root, self.log, self.skin, self.body_glb, self.every, self.rel = root, log, skin, body_glb, every, rel
-        self.frames, self.moves, self.last = [], [], None
+        self.frames, self.moves, self.most, self.last = [], [], [], None
         os.makedirs(root, exist_ok=True)
 
     def still(self):
-        return not self.moves or self.moves[-1] < STILL
+        return not self.moves or self.moves[-1] < STILL and self.most[-1] < STILL / 3
 
     def start(self, X, total, **_):
         self.skin.orient(X)
@@ -321,7 +286,8 @@ class Live:
             f.write(((P + N * self.skin.t / 2) * 1000.0).astype("<f4").tobytes())
         self.frames.append(f"{self.rel}/{name}")
         if self.last is not None:
-            self.moves.append(float(np.linalg.norm(X - self.last, axis=1).max()) * 1000.0)
+            m = np.linalg.norm(X - self.last, axis=1) * 1000.0
+            self.moves.append(float(m.max())), self.most.append(float(np.percentile(m, 95)))
         self.last = X
         self.of = max(self.of, len(self.frames))  # settling may run on until the cloth hangs still
         self.log("frame", sim="drape", i=len(self.frames) - 1, of=self.of, url=self.frames[-1])

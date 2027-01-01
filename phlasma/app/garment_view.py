@@ -14,7 +14,7 @@ def _materials(root, m):
     grain_map(os.path.join(root, name), m["grain"])
     rgb = m["rgb"]
     return {"cloth": {"id": m["id"], "label": f"{m['colour']} {m['label']}", "color": rgb, "metalness": 0, "roughness": m["rough"], "normal_map": name, "tile_mm": m["tile_mm"], "double_sided": True},
-            "thread": {"id": "thread", "label": "thread", "color": [min(1.0, 1.8 * c + 0.02) for c in rgb], "metalness": 0, "roughness": 0.7}, "metal": {"id": "nickel", "label": "nickel zip", "color": [0.60, 0.60, 0.58], "metalness": 1, "roughness": 0.3}}
+            "thread": {"id": "thread", "label": "thread", "color": [min(1.0, 2.6 * c + 0.05) for c in rgb], "metalness": 0, "roughness": 0.7}, "tape": {"id": "thread", "label": "woven zip tape", "color": [0.012, 0.012, 0.013], "metalness": 0, "roughness": 0.9, "double_sided": True}, "metal": {"id": "nickel", "label": "nickel zip", "color": [0.60, 0.60, 0.58], "metalness": 1, "roughness": 0.3}}
 
 
 def cloth(root, job):
@@ -39,7 +39,7 @@ def _inputs(a, sm):
 
 def _files(root, verb):
     out = []
-    for name, label, group in (("pattern.dxf", "Cut file, full size", "make"), ("pattern.svg", "Pattern drawing, full size", "drawing"), ("garment.glb", "Draped garment", "drawing"), (f"{verb}.json", "Measurements and checks", "proof")):
+    for name, label, group in (("pattern.pdf", "Pattern to print, full size on A4", "make"), ("pattern.dxf", "Cut file, full size", "make"), ("pattern.svg", "Pattern drawing, full size", "drawing"), ("garment.glb", "Draped garment", "drawing"), (f"{verb}.json", "Measurements and checks", "proof")):
         p = os.path.join(root, "out", name)
         if os.path.exists(p):
             out.append({"name": name, "label": label, "path": f"out/{name}", "size": os.path.getsize(p), "group": group})
@@ -64,8 +64,8 @@ def build(root, a, run):
         b = _glb_box(os.path.join(root, "out", "live", "body.glb"))
         parts = [{"id": "body", "name": "Body", "glb": "out/live/body.glb", "context": True, "material": FORM, "bbox": b, "pose": ONE, "step": None, "volume_mm3": None}]
         parts += [{"id": p["id"], "name": p["name"], "glb": "out/" + p["glb"], "material": mat[p["kind"]], "bbox": p["bbox"], "pose": ONE, "step": None, "volume_mm3": None} for p in sm["parts"]]
-        sims = [{"id": "drape", "kind": "drape", "title": "Sewn and hung", "body_glb": "out/live/body.glb", "glb": "out/live/cloth.glb", "frames": sm["frames"], "dt": sm["frame_dt"], "material": mat["cloth"]}]
-        pattern = {"unit": "mm", "pieces": [{"name": p["name"][:1].upper() + p["name"][1:], "outline": p["cut"], "seam": p["outline"], "grain": p["grain"], "size": [float(x) for x in np.ptp(np.array(p["cut"]), axis=0).round(1)]} for p in sm["pieces"]]}
+        sims = [{"id": "drape", "kind": "drape", "title": "Sewn and hung", "body_glb": "out/live/body.glb", "glb": "out/live/cloth.glb", "frames": sm["frames"], "dt": sm["frame_dt"], "material": mat["cloth"], "strain": sm.get("strain")}]
+        pattern = {"unit": "mm", "pieces": [{"name": p["name"][:1].upper() + p["name"][1:], "outline": p["cut"], "seam": [*p["outline"], p["outline"][0]], "grain": p["grain"], "count": p.get("count", 1), "notches": p.get("notches", []), "size": [float(x) for x in np.ptp(np.array(p["cut"]), axis=0).round(1)]} for p in sm["pieces"]]}
     failed = [c for c in checks if c["status"] == "fail"]
     n = len(checks)
     return {"id": a["id"], "title": spec.get("title") or verb, "module": a["module"], "verb": verb, "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request"),

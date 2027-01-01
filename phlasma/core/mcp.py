@@ -73,7 +73,7 @@ def _call(t, a):
     else:
         run, out, rid = agent.run(m, v, fn, job, opts, **meta)
     run["out"] = out
-    return {**_summary(run), **({"run_id": rid} if rid else {}), "run": run}, run.get("status") not in ("ok",)
+    return {**_summary(run), **({"run_id": rid} if rid else {}), "run": run}, run.get("status") not in ("ok", "not_fully_checked")
 
 
 def _own_stdout():
