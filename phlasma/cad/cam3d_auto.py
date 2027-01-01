@@ -377,7 +377,7 @@ def cover(mesh, crib, S, free, log=None):
     slack = max(2, int(0.0007 * need.sum()))                         # one or two odd samples do not buy a setup; if they are real the judge brings them back
     D = directions(mesh)
     pairs = [[D[2 * i], D[2 * i + 1]] for i in range(3)]
-    for p in sorted(pairs, key=lambda p: -round(sum(resting(mesh, -u)[0] for u in p))):       # one or two opposite sides are enough for most parts: stop there
+    for p in sorted(pairs, key=lambda p: -round(max(resting(mesh, -u)[0] for u in p), 1)):       # one or two opposite sides are enough for most parts: stop there
         look(p)
         if min((need & ~reach[-1]).sum(), (need & ~reach[-2]).sum(), (need & ~(reach[-1] | reach[-2])).sum()) <= slack:
             break
@@ -589,7 +589,12 @@ def setup_ops(mesh, view, S, own, crib, stock, drilled, name_id, opts):
     ops.append({"op": "finish", "tool": name_id(f), "scallop": opts["scallop"]})
     for t in ch["extra"]:
         name_id(t)
-    return {"up": [float(v) for v in view.up], "floor_mm": round(floor, 4), "ops": ops}, ch, new
+    return {"up": [float(v) for v in view.up], "floor_mm": _up(floor), "ops": ops}, ch, new
+
+
+def _up(z):
+    """a height G-code can write, not under z"""
+    return math.ceil(1e4 * z - 1e-6) / 1e4
 
 
 def block_of(stock, mesh):
@@ -812,10 +817,11 @@ def run(job, out, log=None):
 
 def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rounds=4, log=None, **opts):
     """plan a part, try it, add what is missing, try again (at most `rounds` repairs). -> dict(result: "pass" | "impossible" | "fail", job, report, causes, rounds).
-    "impossible": every check but leftover passes and every place left is one that nothing in the crib gets at from any direction tried. "fail": anything else, with the reason."""
+    "impossible": every check but leftover passes and at least one place left is one that nothing in the crib gets at from any direction tried (others that the planner
+    left are in causes with possible = True). "fail": anything else, with the reason."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
-    tried, hist = set(), []
+    tried, hist, before = set(), [], None
     for r in range(rounds + 1):
         job = P.job()
         rep = run(job, out)
@@ -825,9 +831,11 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
         hist.append({"failed": bad, "islands": left["count"], "fixable": sum(c["possible"] for c in cs)})
         say("cam3d_auto_round", round=r, **hist[-1])
         todo = [c for c in cs if c["possible"]]
-        if rep["pass"] or not todo or r == rounds or not _repair(P, todo, tried):
+        now = sorted((*[round(v, 1) for v in c["at"]], round(c["depth_mm"], 2)) for c in cs)
+        if rep["pass"] or not todo or r == rounds or now == before or not _repair(P, todo, tried):
             break
-    res = "pass" if rep["pass"] else "impossible" if not bad and cs and not todo and left["count"] == len(cs) else "fail"
+        before = now
+    res = "pass" if rep["pass"] else "impossible" if not bad and len(todo) < len(cs) else "fail"
     return {"result": res, "job": job, "report": rep, "causes": cs, "failed_checks": bad, "rounds": hist, "tools": {i: n for n, i in P.ids.items()}, "note": NOTE, "crib": CRIB_NOTE, "plan": P}
 
 
@@ -854,7 +862,7 @@ def _repair(P, todo, tried):
             b = _box_in(p, c["box"], c["tool"]["d"] + 0.5)
             d = P.id(c["tool"])
             sd = _stepdown(c["tool"])
-            P.setups.insert(0, {"up": [float(x) for x in c["up"]], "floor_mm": round(max(z, z0), 4), "region": {"box": b},
+            P.setups.insert(0, {"up": [float(x) for x in c["up"]], "floor_mm": _up(max(z, z0)), "region": {"box": b},
                                 "ops": [{"op": "rough", "tool": d, "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.1}, {"op": "finish", "tool": d, "scallop": P.opts["scallop"]}]})
             P.choice.insert(0, {"rough": [], "extra": [c["tool"]], "finish": c["tool"]})
             return True
@@ -867,7 +875,7 @@ def _repair(P, todo, tried):
         p = S3.on_part(S3.orient(s["up"]), P.mesh)
         floor = min(float(p.to_setup(np.array(c["at"]))[2]) for c in cs) - 2 * P.opts["lim"]
         if floor < s["floor_mm"] - 1e-6:
-            s["floor_mm"] = round(max(floor, float(p.to_setup(P.mesh.vertices)[:, 2].min())), 4)
+            s["floor_mm"] = _up(max(floor, float(p.to_setup(P.mesh.vertices)[:, 2].min())))
             new = True
         if fresh:                                                    # the cleanup of the setup will use it
             new = True
