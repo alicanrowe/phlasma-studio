@@ -1108,6 +1108,7 @@ _laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut f
 
 from ..request.run import make as _make  # noqa: E402 - run.py imports the other stages and the CAD kernel only when it runs
 from .part_check import part_check as _part_check  # noqa: E402
+from .read_sheet import read_sheet as _read_sheet  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
 
 # One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
@@ -1151,6 +1152,7 @@ VERBS = {
     "pour_flow": _pour_flow,
     "pour_plan": _pour_plan,
     "pressure_vessel": _pressure_vessel,
+    "read_sheet": _read_sheet,
     "remesh": remesh,
     "render_mech": render_mech,
     "schema": schema,
