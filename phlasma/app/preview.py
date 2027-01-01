@@ -26,12 +26,13 @@ def _clamp(job, s, man, design):
     for k in ("a", "t"):
         lo, hi = job.get(k + "_mm") or (0, 1)
         size[k] = C._round_up(lo) if lo == hi else s["rounded"][k]
-    return {"screw": screw, "rounded": size}, man, new, size
+    return {"screw": screw, "rounded": size, "corner_radius_mm": C.ROUND * size["a"]}, man, new, size
 
 
 def _stage(job, s, man, design):
     from ..cad import stage as S
-    return s, man, S.build_design({**job, "_base_thickness_mm": design["params"]["bt"]}), None
+    plates, holes = S.undrilled(S.build_design({**job, "_base_thickness_mm": design["params"]["bt"]}, s.get("rail_blocks")))
+    return {**s, "drill": holes}, man, plates, None
 
 
 def _spring(job, s, man, design):
@@ -42,10 +43,11 @@ def _spring(job, s, man, design):
 
 
 def _shaft_bearing(job, s, man, design):
-    from ..cad.shaft_bearing import BEARINGS
+    from ..cad.shaft_bearing import BEARINGS, housing_size
     if float(job.get("min_bore_mm", 10)) > s["shaft_diameter_mm"]:
         name = next(k for k, b in BEARINGS.items() if b["d"] >= float(job["min_bore_mm"]))
         s = {**s, "bearing": name, "bearing_data": BEARINGS[name], "shaft_diameter_mm": float(BEARINGS[name]["d"])}
+    s = {**s, "housing": housing_size(s["bearing_data"], float(job["span_mm"]), max(s["shaft_diameter_mm"], s.get("body_diameter_mm") or 0))}
     return s, man, None, None
 
 
@@ -56,14 +58,19 @@ def _screw_jack(job, s, man, design):
 def _spur_gear(job, s, man, design):
     m, n1 = s["module_mm"], s["pinion_teeth"]
     n2 = round(float(job["ratio"]) * n1)
-    return {**s, "gear_teeth": n2, "pitch_diameters_mm": [m * n1, m * n2], "centre_distance_mm": m * (n1 + n2) / 2, "ratio": n2 / n1}, man, None, None
+    from ..cad.spur_gear import wheels
+    T = float(job["torque_nm"]) if job.get("torque_nm") else 9549.3 * float(job["power_kw"]) / float(job["pinion_rpm"])
+    return {**s, "wheels": wheels(job, m, n1, n2, s["face_width_mm"], T), "gear_teeth": n2, "pitch_diameters_mm": [m * n1, m * n2], "centre_distance_mm": m * (n1 + n2) / 2, "ratio": n2 / n1}, man, None, None
 
 
 def _pressure_vessel(job, s, man, design):
     was, least = float(s["requirements"].get("min_wall_mm", 2.0)), float(job.get("min_wall_mm", 2.0))
     t = least if s["wall_mm"] == was else max(least, s["wall_mm"])          # a wall set by the floor follows it; one set by the pressure does not
     ro = float(job["inner_diameter_mm"]) / 2 + t
-    return {**s, "wall_mm": t, "outer_radius_mm": ro, "bolt_circle_radius_mm": ro + 1.5 * float(job.get("bolt_d_mm", 6.0))}, man, None, None
+    from ..cad import pressure_vessel as PV
+    d, hole = float(job.get("bolt_d_mm", 6.0)), s["bolt_hole_mm"]
+    rb = PV.bolt_circle(ro - t, ro, d, hole)
+    return {**s, "wall_mm": t, "outer_radius_mm": ro, "bolt_circle_radius_mm": rb, "cap_radius_mm": rb + 1.5 * d, "seal": PV.gland(ro - t, rb - hole / 2)}, man, None, None
 
 
 def _shaft_key(job, s, man, design):

@@ -67,14 +67,18 @@ def test_clamp_frame_stress_matches_the_beam_formula(make, tmp_path):
     assert s["compare"]["formula"] == pytest.approx(hand)
     assert s["compare"]["ratio"] == pytest.approx(1.0, abs=0.02)
     assert s["max_mpa"] > s["yield_mpa"] and "stay bent" in s["note"]
-    assert s["peak_mpa"] > s["max_mpa"]                     # the sharp corner is reported, not passed off as the answer
+    K = (1 / math.log(3.5) - 0.4) / (6 * (0.9 - 1 / math.log(3.5)) * 0.4)                     # Winkler, a corner of radius 0.4 a in an arm of depth a
+    assert s["corner"]["formula"] == pytest.approx(2000 / (14 * 12.5) + K * 6 * 2000 * 67 / (12.5 * 14 ** 2), rel=1e-4)
+    assert 0.75 < s["corner"]["simulated"] / s["corner"]["formula"] < 1.0          # the record's corner row is on the safe side of the simulation
+    assert [c["id"] for c in s["cases"]] == ["asked", "hand"] and s["cases"][1]["scale"] == pytest.approx(25 / 12, abs=1e-3) and not s["cases"][1]["holds"]
+    assert s["disp"]["value"] < s["max_disp_mm"]          # how far the jaws open at the screw, not how far the frame's far corner moves
     at = glb_attributes(path)
     assert at["_VON_MISES"]["type"] == "SCALAR" and at["_DISP"]["type"] == "VEC3" and at["_VON_MISES"]["count"] == at["POSITION"]["count"]
     import trimesh
     m = trimesh.load(path, force="mesh", process=True, merge_norm=True)
-    assert m.bounds[0] == pytest.approx([0, 0, 0], abs=1e-3) and m.bounds[1] == pytest.approx([88, 108, 12.5], abs=1e-3)      # whole part, own frame, mm
+    assert m.bounds[0] == pytest.approx([0, 0, 0], abs=1e-3) and m.bounds[1] == pytest.approx([88, 117, 12.5], abs=1e-3)      # whole part, own frame, mm
     m.merge_vertices(merge_norm=True, merge_tex=True)
-    assert m.volume == pytest.approx(12.5 * (14 * 108 + 2 * 74 * 14), rel=0.01)      # closed and facing outwards, less the screw hole
+    assert m.volume == pytest.approx(12.5 * (14 * 117 + 2 * 74 * 14), rel=0.015)      # closed and facing outwards, less the screw hole
 
 
 def test_tube_and_cap(make, tmp_path):

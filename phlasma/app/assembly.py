@@ -1,9 +1,9 @@
 """A run's numbers and solids -> the whole thing in place: parts with poses, and the joints that move. Shape of both: CONTRACT.md.
 
 Parts the run wrote as STEP are loaded from those files and drawn at exactly those sizes; the one thing added is the thread on a screw, which the files leave as
-a plain rod at the same diameter. Parts the run only sized (a bearing, a motor, a bolt, a guide block) are drawn from the sizes it used and the maker's or
-standard's dimensions (hardware.py). Whatever is there only so that the thing can be recognised (a handle, a pad, hubs, flanges, rails) is marked
-`shown="context"`, and NOTES says it once in plain words. Rebuilding for a preview calls the same functions with new numbers and no STEP files (preview.py).
+a plain rod at the same diameter. Everything the run asks someone to make is drawn from its file. What they buy (a bearing, a motor, a bolt, a guide block, a rail) is
+drawn from the sizes the run used and the maker's or standard's dimensions (hardware.py); what of that no check sized is marked `shown="context"`, and NOTES says
+the rest once in plain words. Rebuilding for a preview calls the same functions with new numbers and no STEP files (preview.py).
 
 Nothing may sit inside anything else, beyond the fits named in OVERLAPS (tests/test_app_hardware.py measures it)."""
 import math
@@ -11,7 +11,7 @@ import os
 
 from . import hardware as H
 
-NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "frame": "Frame", "screw": "Screw", "xmove": "X travel", "ymove": "Y travel", "screw_travel": "Screw travel"}
+NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "frame": "Frame", "screw": "Screw", "xmove": "X travel", "ymove": "Y travel", "screw_travel": "Screw travel", "pad": "Swivel pad", "handle_hub": "Handle hub", "handle_bar": "Handle bar"}
 I4 = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
 
 
@@ -71,24 +71,24 @@ def hardware(id_, name, mesh, material, pose=None, **kw):
 SECTION = {"pressure_vessel": {"label": "See inside", "on": False}, "shaft_bearing": {"label": "Cut the housing open", "on": True}, "shaft_key": {"label": "Cut the hub open", "on": True}}
 
 # what may sit inside what, and why: {verb: [(part, part, why)]}
-OVERLAPS = {"clamp": [("frame", "screw", "the screw's thread in its tapped hole")],
-            "pressure_vessel": [("cap_1", "bolts_1", "the cap's file has no bolt holes"), ("cap_2", "bolts_2", "the cap's file has no bolt holes"),
-                                ("flange_1", "bolts_1", "drawn without the holes the bolts fill"), ("flange_2", "bolts_2", "drawn without the holes the bolts fill")],
+OVERLAPS = {"clamp": [("frame", "screw", "the screw's thread in its tapped hole"), ("handle_hub", "screw", "the same thread in the hub"), ("handle_bar", "handle_balls", "the bar's ends screwed into the balls")],
+            "screw_jack": [("nut", "screw", "the nut's file is bored to the core of the thread it is tapped with")],
             "shaft_bearing": [("housing", "bearing_1", "pressed in"), ("housing", "bearing_2", "pressed in")]}
 
 
 def notes(verb, job, s):
     """the one quiet sentence about what is drawn but not checked"""
     if verb == "clamp":
-        d = float((s.get("screw") or {}).get("d", 6))
-        return f"The handle and swivel pad are drawn for scale and aren't checked. This pad would take {H.swivel_pad(d)[1]:.0f} mm of the opening. The screw's file is a plain rod; cut the thread on it."
+        return "The pad and the handle have files, but they aren't checked. The whole opening is there with the pad on. The screw's file is a plain rod; cut the thread on it."
     if verb == "stage":
         up = sum(H.RAIL[s["rail_blocks"][x]][0] for x in "xy") if s.get("rail_blocks") else 0
-        return f"The guide blocks and motors are the sizes the checks chose. Rails, lead screws and mounts are drawn to fit them and aren't checked; the rails lift the top by {up:g} mm."
-    return {"spur_gear": "The hubs and shafts are drawn for scale and aren't checked. The gear files are solid discs with no bore: cut it to fit your shaft.",
-            "pressure_vessel": "The bolt check counts on a flange at each end. The tube and cap files don't have the flanges, bolt holes or the seal drawn here.",
-            "screw_jack": "The screw's file is a plain rod; the thread is drawn to its real size. The nut is drawn as a plain block.",
-            "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing has 1 mm of air round the shaft and no mounting holes yet.",
+        return f"The guide blocks and motors are the sizes the checks chose. The plates have the holes for the rails and blocks. Screw supports and motor mounts are drawn to fit and have no holes yet. Rails and blocks lift the top by {up:g} mm."
+    if verb == "spur_gear":
+        solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
+        return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a bore would leave too little metal. The shafts are sized for twist only.")
+    return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. The flange check is a simple one; how the flange bends the thin wall isn't checked.",
+            "screw_jack": "The screw's file is a plain rod; the thread is drawn to its real size. The nut's file is bored for tapping. Wear of the nut isn't checked.",
+            "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
 
@@ -114,7 +114,7 @@ def from_design(design, params, out=None, verb=None, job=None, summary=None):
     names = dict(mech._design_names)
     dress = {"clamp": _dress_clamp, "stage": _dress_stage}.get(verb)
     if dress and {p["id"] for p in parts} >= {"clamp": {"frame", "screw"}, "stage": {"base", "ycar", "xcar"}}[verb]:
-        parts, joints = dress(parts, joints, names, summary or {})
+        parts, joints = dress(parts, joints, names, summary or {}, Files(out))
     return parts, joints, names
 
 
@@ -122,20 +122,44 @@ def _by(items):
     return {x["id"]: x for x in items}
 
 
-def _dress_clamp(parts, joints, n, s):
-    """the thread on the screw, a sliding T-bar at its top and a pad that swivels at its tip. The pad slides; the screw and the bar turn in it."""
-    from ..cad.clamp import ISO_COARSE
+START = 0.35          # the clamp is shown with its screw this far down the opening: it reads as a clamp, and fills less of the window than one wound right out
+
+
+def _dress_clamp(parts, joints, n, s, get):
+    """the thread on the screw, the pad on its tip and the handle on its top. The pad slides; the screw and the handle turn in it."""
+    from ..cad import clamp as C
     P, slide = _by(parts), joints[0]
     d, L, O = float(n["d"]), float(n["L"]), float(n["O"])
-    pitch = (s.get("screw") or {}).get("pitch") or next(p for _, x, p, _ in ISO_COARSE if x == d)
+    pitch = (s.get("screw") or {}).get("pitch") or next(p for _, x, p, _ in C.ISO_COARSE if x == d)
+    torque = float(n["Th"]) / 1000.0
+    k = C.trim(d, torque)
+    made = {}
+
+    def fitting(name, key):
+        """from its file, or made by the generator's own function; both are the same shape"""
+        def make():
+            made.update(made or C.fittings(d, torque))
+            return made[key]
+        return get(name, make)
     screw = P["screw"]
-    screw.update(volume_mm3=float(screw["solid"].volume), solid=H.thread(d, pitch, L), thread={"d": d, "pitch": pitch, "length": L}, finish="blackoxide")
+    low = k["lip"] + k["neck"]
+    mesh = H.join(H.thread(d, pitch, k["lip"]), H.rod(k["neck_d"] / 2, k["lip"], low), H.move(H.thread(d, pitch, L - low), 0, 0, low))
+    n["start"] = slide["value"] = -round(START * O)
+    for q in parts:
+        if q["id"] == "screw":
+            q["pose"] = at_pose(q["pose"], z=slide["value"])
+    screw.update(volume_mm3=float(screw["solid"].volume), solid=mesh, thread={"d": d, "pitch": pitch, "length": L}, finish="blackoxide")
     P["frame"].update(finish="plate", grain=[0, 1, 0] if n["H"] >= n["W"] else [1, 0, 0])
-    pad, h = H.swivel_pad(d)
-    parts += [hardware("handle", "T-bar handle", H.handle(d, 12 * d), "steel_zinc", at_pose(screw["pose"], z=L), finish="zinc"), hardware("pad", "Swivel pad", pad, "steel_zinc", list(screw["pose"]), finish="zinc")]
-    slide.update(child="pad", min=-(O - h))
+    hub_z, steel = L - k["hub_in"], "1018_cold_drawn"
+    reach = k["bar_l"] / 2 + math.sqrt((k["ball"] / 2) ** 2 - (k["bar"] / 2) ** 2)
+    balls = H.join(*[H.ball(k["ball"] / 2, x, 0, 0, 36) for x in (-reach, reach)])
+    for id_, name, key, z, fin in (("pad", "Swivel pad", "pad", -k["floor"], "zinc"), ("handle_hub", "Handle hub", "hub", hub_z, "zinc"), ("handle_bar", "Handle bar", "bar", hub_z + k["bar_z"], "zinc")):
+        solid, step = fitting(id_, key)
+        parts.append(part(id_, name, solid, steel, at_pose(screw["pose"], z=z), step, finish=fin, **({"grain": [1, 0, 0]} if key == "bar" else {})))
+    parts.append(hardware("handle_balls", "Ball knobs", balls, "black_plastic", at_pose(screw["pose"], z=hub_z + k["bar_z"]), finish="painted"))
+    slide.update(child="pad", min=-O)
     turn = dict(kind="revolute", origin=slide["origin"], axis=slide["axis"])
-    return parts, [slide, rides("screw_turn", "screw", slide, 360.0 / pitch, parent="pad", **turn), rides("handle_turn", "handle", slide, 360.0 / pitch, parent="pad", **turn)]
+    return parts, [slide, *[rides(j, c, slide, 360.0 / pitch, parent="pad", **turn) for j, c in (("screw_turn", "screw"), ("handle_turn", "handle_hub"), ("handle_bar_turn", "handle_bar"), ("handle_balls_turn", "handle_balls"))]]
 
 
 def at_pose(pose, x=0.0, y=0.0, z=0.0):
@@ -146,13 +170,17 @@ def at_pose(pose, x=0.0, y=0.0, z=0.0):
     return p
 
 
-def _dress_stage(parts, joints, n, s):
+def _dress_stage(parts, joints, n, s, get):
     """rails, blocks, lead screws and motors between the plates, at the sizes the run chose. The plates move up by the height of the guides; their own sizes stay."""
     if not s.get("chosen") or not s.get("rail_blocks"):
         return parts, joints
     from ..cad.materials import MOTORS
+    from ..cad.stage import drill, guides
     P, J = _by(parts), _by(joints)
+    for k, holes in (s.get("drill") or {}).items():          # a preview leaves the holes to here
+        P[k]["solid"] = drill(P[k]["solid"], holes)
     up = {a: float(H.RAIL[s["rail_blocks"][a]][0]) for a in "xy"}
+    at_ = guides(tuple(float(n[k]) for k in ("bd", "yw", "yd", "xw", "xd")), s["rail_blocks"])          # where the generator put the holes
     n.update(rise_x=up["x"], rise_y=up["y"])
     for k, dz in (("ycar", up["y"]), ("xcar", up["y"] + up["x"])):
         P[k]["pose"] = at_pose(P[k]["pose"], z=dz)
@@ -160,13 +188,12 @@ def _dress_stage(parts, joints, n, s):
     J["xmove"]["origin"][2] += up["y"] + up["x"]
     for k, (w, d) in (("base", ("bw", "bd")), ("ycar", ("yw", "yd")), ("xcar", ("xw", "xd"))):
         P[k].update(finish="plate", grain=[1, 0, 0] if n[w] >= n[d] else [0, 1, 0])
-    for a, low, top, run, across in (("y", "base", "ycar", float(n["bd"]), float(n["yw"])), ("x", "ycar", "xcar", float(n["yw"]), float(n["xd"]))):
+    for a, run in (("y", float(n["bd"])), ("x", float(n["yw"]))):
         size, c, lead = s["rail_blocks"][a], s["chosen"][a], float(s["chosen"][a]["lead_mm"])
-        h, _, W, _, Lb, *_ = H.RAIL[size]
+        h = H.RAIL[size][0]
         z0 = float(n["bt"]) if a == "y" else float(n["bt"] + n["yt"]) + up["y"]                     # the face the rails are bolted to
         under = float(n["bt"]) if a == "y" else float(n["yt"])
-        reach = float(n["yd"] if a == "y" else n["xw"]) / 2 - Lb / 2 - 2                         # blocks sit just inside the plate's ends
-        side = across / 2 - W / 2 - (8 if a == "y" else 5)
+        reach, side = at_[a]["reach"], at_[a]["side"]
         rot = ((0, -1, 0), (1, 0, 0), (0, 0, 1)) if a == "y" else ((-1, 0, 0), (0, -1, 0), (0, 0, 1))  # drawn along +X with the motor at that end; Y's motor goes to the back, X's to the left
         pose = at(z=z0, rot=rot)
         rail, screws = H.rail(size, run - 10)
@@ -218,25 +245,22 @@ def _nice(s):
 
 # ---- the rest: from the numbers in the run's summary
 def shaft_bearing(job, s, man, get):
-    from build123d import Box, Cylinder, Pos, Axis
     b, d, L = s["bearing_data"], float(s["shaft_diameter_mm"]), float(job["span_mm"])
     D, B = float(b["D"]), float(b["B"])
-    bore = float(s.get("body_diameter_mm") or d) + 2          # 1 mm of air round the shaft, as the generator cuts it
-
-    def block():
-        h = Box(L + 2 * B + 20, D + 16, D + 16)
-        for x in (-L / 2, L / 2):
-            h = h - Pos(x, 0, 0) * Cylinder(D / 2, B).rotate(Axis.Y, 90)
-        return h - Cylinder(bore / 2, L + 2 * B + 30).rotate(Axis.Y, 90)
-    shaft, f1 = get("shaft", lambda: Cylinder(d / 2, L + 2 * B + 10))
-    housing, f2 = get("housing", block)
+    from ..cad import shaft_bearing as SB
+    Db = s.get("body_diameter_mm")
+    h = SB.housing_size(b, L, max(d, float(Db or 0)))
+    shaft, f1 = get("shaft", lambda: SB.shaft_solid(d, L, B, Db and float(Db), float(job.get("fillet_radius_mm") or 0), float(job.get("shoulder_offset_mm") or 10)))
+    housing, f2 = get("housing", lambda: SB.housing_solid(h, L))
     ring, cage = H.bearing(float(b["d"]), D, B), H.cage(float(b["d"]), D, B)
     full = (D * D - float(b["d"]) ** 2) * math.pi / 4 * B
     lie = lambda x: at(x, rot=Z_TO_X)
     parts = [part("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), lie(0), f1, finish="ground", grain=[0, 0, 1]),
              part("bearing_1", f"Bearing {s['bearing']}, end 1", ring, "bearing_steel", lie(-L / 2), glb="bearing", finish="ground", volume_mm3=full), part("bearing_2", f"Bearing {s['bearing']}, end 2", ring, "bearing_steel", lie(L / 2), glb="bearing", finish="ground", volume_mm3=full),
              hardware("cage_1", "Ball cage, end 1", cage, "steel_zinc", lie(-L / 2), glb="cage", finish="zinc"), hardware("cage_2", "Ball cage, end 2", cage, "steel_zinc", lie(L / 2), glb="cage", finish="zinc"),
-             part("housing", "Housing block", housing, "1018_cold_drawn", None, f2, context=True, finish="ground", grain=[1, 0, 0], cut=lambda: behind(housing))]
+             part("housing", "Bearing housing", housing, "1018_cold_drawn", None, f2, context=True, finish="ground", grain=[1, 0, 0], cut=lambda: behind(housing))]
+    clip, mid = H.snap_ring(D, h["ring_d"], h["ring_w"] - 0.1), h["length"] / 2 - h["edge"] - h["ring_w"] / 2
+    parts += [hardware(f"ring_{i}", f"Retaining ring, end {i}", clip, "music_wire", lie(x), glb="ring", finish="blackoxide") for i, x in ((1, -mid), (2, mid))]
     return parts, [joint("turn", "Shaft", "revolute", "shaft", (0, 0, 0), (1, 0, 0), -180, 180)]
 
 
@@ -248,19 +272,19 @@ def behind(solid):
 
 
 def screw_jack(job, s, man, get):
-    from build123d import Box, Cylinder
+    from ..cad import screw_jack as SJ
     from ..cad.materials import MOTORS
     d, P, L = float(s["geometry"]["d"]), float(s["geometry"]["P"]), float(job["stroke_mm"])
-    long = L + 40
-    screw, f1 = get("screw", lambda: Cylinder(d / 2, long))                          # drawn standing on the motor's face, with its thread
-    nut, f2 = get("nut", lambda: Box(2.5 * d, 2.5 * d, 1.5 * d) - Cylinder(d / 2, 1.5 * d + 2))
+    long, low = SJ.rod_length(d, L), SJ.END + SJ.nut_size(d)["length"] / 2
+    screw, f1 = get("screw", lambda: SJ.rod_solid(d, P, long))                          # drawn standing on the motor's face, with its thread
+    nut, f2 = get("nut", lambda: SJ.nut_solid(d, P))
     parts = [part("screw", f"{s['screw']} screw", H.thread(d, P, long, "trap"), job.get("screw_material", "1018_cold_drawn"), None, f1, volume_mm3=float(screw.volume), finish="turned", thread={"d": d, "pitch": P, "length": long}),
-             part("nut", "Nut", nut, job.get("nut", "bronze"), at(z=(long - L) / 2), f2, finish="bronze", grain=[0, 0, 1])]
+             part("nut", "Nut", nut, job.get("nut", "bronze"), at(z=low), f2, finish="bronze", grain=[0, 0, 1])]
     m = MOTORS.get(s["motor"])
     if m:
         black, bells = H.motor(m["frame_mm"], m["body_mm"], d / 2)
         parts += [part("motor", f"Motor {s['motor']}", black, "motor", finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), hardware("motor_ends", "Motor end bells", bells, "cast_aluminium", finish="cast")]
-    return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, (long - L) / 2), (0, 0, 1), 0, L), joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})]
+    return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, low), (0, 0, 1), 0, L), joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})]
 
 
 def prism(outline, height, crease=0.5):
@@ -297,52 +321,115 @@ def prism(outline, height, crease=0.5):
 
 def spur_gear(job, s, man, get):
     from ..cad.gear_profile import tooth_outline
+    from ..cad.spur_gear import wheels
     m, n1, n2, F, C = float(s["module_mm"]), int(s["pinion_teeth"]), int(s["gear_teeth"]), float(s["face_width_mm"]), float(s["centre_distance_mm"])
+    W = s.get("wheels") or wheels(job, m, n1, n2, F, float(job["torque_nm"]) if job.get("torque_nm") else 9549.3 * float(job["power_kw"]) / float(job["pinion_rpm"]))
 
     def wheel(name, n):
-        # the same outline and width the run's files hold, as a mesh: reading a gear's STEP back takes about 10 ms a face, and a gear has thousands
-        mesh, vol = prism(tooth_outline(m, n), F)
+        # the same outline, width, bore and boss the run's files hold, as a mesh: reading a gear's STEP back takes about 10 ms a face, and a gear has thousands
+        mesh, vol = toothed(tooth_outline(m, n), F, W[name])
         return {"solid": mesh, "volume_mm3": vol, "step": get.has(name)}
     mat = job.get("material", "1018_cold_drawn")
     parts = [{**part("pinion", f"Pinion, {n1} teeth", None, mat), **wheel("pinion", n1)}, {**part("gear", f"Gear, {n2} teeth", None, mat, at(C, rot=spin(math.pi - math.pi / n2))), **wheel("gear", n2)}]      # the same phase the run's mesh check used
     for p in parts:
         p.update(finish="ground")
     turn = [joint("pinion_turn", "Pinion", "revolute", "pinion", (0, 0, 0), (0, 0, 1), -180, 180), joint("gear_turn", "Gear", "revolute", "gear", (C, 0, 0), (0, 0, 1), -180.0 * n1 / n2, 180.0 * n1 / n2, ratio_of={"joint": "pinion_turn", "ratio": -n1 / n2})]
-    for p, n in ((0, n1), (1, n2)):
-        root = m * (n / 2 - 1.25)
-        R = min(0.66 * root, root - 1.5 * m) if n == min(n1, n2) else min(0.5 * root, 0.9 * m * (min(n1, n2) / 2 - 1.25))      # the large gear's shaft is a little stouter than the small one's
+    for p in (0, 1):
         name = parts[p]["id"]
-        parts.append(hardware(f"{name}_hub", f"{name.capitalize()} hub and shaft", gear_hub(R, F), mat, parts[p]["pose"], finish="turned"))
-        turn.append(rides(f"{name}_hub_turn", f"{name}_hub", turn[p]))
+        w = W[name]
+        if w["kind"] != "bore":
+            continue
+        r, k, over = w["shaft_mm"] / 2, w["key"], 1.2 * w["shaft_mm"]
+        up = F + w["hub_l"]
+        c = 0.06 * r
+        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, up + 2 * over, over, up), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        y = r + k["t2"] - 0.1 - k["h"]                                                            # the key stands 0.1 mm clear of the top of its seat
+        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], up / 2 - k["L"] / 2, up / 2 + k["L"] / 2, min(c, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        turn += [rides(f"{name}_{q}_turn", f"{name}_{q}", turn[p]) for q in ("shaft", "key")]
     return parts, turn
 
 
-def gear_hub(R, F):
-    """a hub and its shaft as they show outside a gear's two faces (the gear itself is a solid disc), a set screw in the hub"""
-    r, h = 0.58 * R, 0.4 * F
-    c = 0.05 * R
-    front = H.lathe([(0, F), (R, F), (R, F + h - c), (R - c, F + h), (r + c, F + h), (r, F + h - c), (r, F + h + 0.35 * F - c), (r - c, F + h + 0.35 * F), (0, F + h + 0.35 * F)], 64)
-    back = H.lathe([(0, -0.4 * F), (r - c, -0.4 * F), (r, -0.4 * F + c), (r, 0), (0, 0)], 64)
-    return H.join(front, back)
+def toothed(outline, F, w):
+    """(mesh, volume) of a gear on z = 0 to F with its bore, key seat and boss, or in one piece with its shaft: the same solid the generator writes"""
+    import numpy as np
+    from ..cad.spur_gear import bore_outline
+    (V, T, N), vol = prism(outline, F)
+    sides = (T < 2 * (len(outline) + 1)).all(1)                                                # the two fanned faces go: they get a hole
+    teeth = V, T[~sides], N
+    ring = lambda r, n=72: r * np.c_[np.cos(np.arange(n) * 2 * np.pi / n), np.sin(np.arange(n) * 2 * np.pi / n)]
+    face = lambda loops, z, nz: H.flat(loops, (0, 0, nz), lambda q: np.c_[q, np.full(len(q), z)])
+    r = w["shaft_mm"] / 2
+    if w["kind"] == "shaft":
+        b, c = w["stub"], 0.06 * r
+        ends = [H.lathe([(r, F), (r, F + b - c), (r - c, F + b), (0, F + b)], 72), H.lathe([(0, -b), (r - c, -b), (r, -b + c), (r, 0)], 72)]
+        return H.join(teeth, face([outline, ring(r)], 0, -1), face([outline, ring(r)], F, 1), *ends), vol + 2 * b * math.pi * r * r
+    hole, hub, R = np.array(bore_outline(w)), w["hub_l"], w["hub_d"] / 2
+    out = [teeth, face([outline, hole], 0, -1), well(hole, 0, F + hub), face([outline, ring(R)] if hub else [outline, hole], F, 1)]
+    if hub:
+        out += [H.lathe([(R, F), (R, F + hub)], 72), face([ring(R), hole], F + hub, 1)]
+    P, Q = hole, np.roll(hole, -1, 0)
+    area = 0.5 * float((P[:, 0] * Q[:, 1] - Q[:, 0] * P[:, 1]).sum())
+    return H.join(*out), vol - area * (F + hub) + hub * math.pi * R * R
+
+
+def well(loop, z0, z1):
+    """the inside wall of a hole, its outline counter-clockwise, smooth where it curves"""
+    import numpy as np
+    P, Q = loop, np.roll(loop, -1, 0)
+    E = Q - P
+    n = np.c_[-E[:, 1], E[:, 0]] / np.linalg.norm(E, axis=1)[:, None]                          # towards the middle
+    last, nxt = np.roll(n, 1, 0), np.roll(n, -1, 0)
+    a, b = ((np.where(((n * q).sum(1) > 0.9)[:, None], n + q, n)) for q in (last, nxt))
+    k = len(P)
+    V = np.concatenate([np.c_[xy, np.full(k, z)] for xy in (P, Q) for z in (z0, z1)])
+    N = np.concatenate([np.c_[q / np.linalg.norm(q, axis=1)[:, None], np.zeros(k)] for q in (a, a, b, b)])
+    i = np.arange(k)
+    return H._face(V, np.concatenate([np.c_[i, i + 2 * k, i + 3 * k], np.c_[i, i + 3 * k, i + k]]), N)
+
+
+def keyed_bar(r, k, length, z0, up):
+    """a shaft from z = 0 with the seat for its key cut in, the key centred on a hub that runs from z0 to z0 + up"""
+    import numpy as np
+    b, c, mid = k["b"] / 2, 0.06 * r, z0 + up / 2
+    lo, hi, floor = mid - k["L"] / 2 - 0.1, mid + k["L"] / 2 + 0.1, r + k["t2"] - 0.1 - k["h"] - 0.02
+    b += 0.02
+    a = math.asin(b / r)
+    arc = np.linspace(math.pi / 2 + a, 2.5 * math.pi - a, 73)
+    open_ = np.c_[r * np.cos(arc), r * np.sin(arc)]
+    top = np.linspace(math.pi / 2 - a, math.pi / 2 + a, 9)
+    cap = np.c_[r * np.cos(top), r * np.sin(top)]
+    whole = np.r_[open_, cap[1:-1]]
+    seat = np.r_[open_, [[b, floor], [-b, floor]]]
+
+    wall = lambda loop, z0, z1: well(loop[::-1], z0, z1)                                       # a hole's wall, turned inside out: the outside of a bar
+    face = lambda loop, z, nz: H.flat([loop], (0, 0, nz), lambda q: np.c_[q, np.full(len(q), z)])
+    plug = np.r_[[[-b, floor], [b, floor]], cap]
+    tip = whole * (1 - c / r)
+    k = len(whole)
+    i = np.arange(k)
+    cone = [H._face(np.r_[np.c_[p, np.full(k, z0)], np.c_[q, np.full(k, z1)]], np.r_[np.c_[i, np.roll(i, -1), k + np.roll(i, -1)], np.c_[i, k + np.roll(i, -1), k + i]], np.tile(np.c_[whole / r, np.full(k, nz)] / math.hypot(1, nz), (2, 1)))
+            for p, q, z0, z1, nz in ((tip, whole, 0.0, c, -1.0), (whole, tip, length - c, length, 1.0))]
+    return H.join(wall(whole, c, lo), wall(seat, lo, hi), wall(whole, hi, length - c), face(plug, lo, 1), face(plug, hi, -1), *cone, face(tip, 0, -1), face(tip, length, 1))
 
 
 def pressure_vessel(job, s, man, get):
-    from build123d import Cylinder
-    ro, t, tc, L, rbc, n = float(s["outer_radius_mm"]), float(s["wall_mm"]), float(s["cap_thickness_mm"]), float(job["length_mm"]), float(s["bolt_circle_radius_mm"]), int(s["bolts"])
+    from ..cad import pressure_vessel as PV
+    ro, tc, tf, L, rbc, n, g = float(s["outer_radius_mm"]), float(s["cap_thickness_mm"]), float(s["flange_thickness_mm"]), float(job["length_mm"]), float(s["bolt_circle_radius_mm"]), int(s["bolts"]), s["seal"]
     bolt = (((man or {}).get("stages") or {}).get("bolted") or [{}])[0]
-    d, pitch, grip = float(bolt.get("d_mm", 6.0)), float(bolt.get("pitch_mm", 1.0)), float(bolt.get("grip_mm", tc + 8.0))
-    rc, lip = rbc + 1.5 * d, grip - tc                         # the bolt check clamps the cap to this much more metal: a flange the tube's own file does not have
-    tube, f1 = get("tube", lambda: Cylinder(ro, L) - Cylinder(ro - t, L + 2))
-    cap, f2 = get("cap", lambda: Cylinder(rc, tc))
+    d, pitch = float(bolt.get("d_mm", 6.0)), float(bolt.get("pitch_mm", 1.0))
+    grip, lip, top = tc + tf, tf, L / 2
+    made = {}
+
+    def solid(k_):
+        made.update(made or PV.solids(s, job))
+        return made[k_]
+    tube, f1 = get("tube", lambda: solid("tube"))
+    cap, f2 = get("cap", lambda: solid("cap"))
     mat = job.get("material", "6061_T6")
     half = {"a0": 0.0, "a1": math.pi}
-    top = L / 2
-    seal, cs = ro + 0.5 * (rbc - 0.55 * d - ro), 1.5            # an O-ring between the wall and the bolts: 3 mm cord, squeezed a fifth into its groove
-    cs = min(cs, 0.35 * (rbc - 0.55 * d - ro), 0.35 * lip if lip > 0 else 0.0)
-
-    def flange(**kw):
-        g, deep = 1.15 * cs, 1.6 * cs
-        return H.lathe([(ro, top - lip), (rc - 0.5, top - lip), (rc, top - lip + 0.5), (rc, top), (seal + g, top), (seal + g, top - deep), (seal - g, top - deep), (seal - g, top), (ro, top)], 96, closed=True, **kw)
+    rz = g["depth_mm"] / 2                                     # the O-ring squeezed to the groove's depth, its section kept, against the groove's outer wall as pressure holds it
+    rr = min(g["cord_mm"] ** 2 / 4 / rz, 0.48 * g["width_mm"])
+    seal = lambda **kw: H.torus(g["outer_radius_mm"] - rr - 0.02, rr, 0.99 * rz, top - rz, **kw)
     _, k, m, _, w = H.hexes(d)
     reach = grip + 2 * w + m + 2 * pitch                       # through both washers and the nut, two threads past it
     over = top + tc + w
@@ -351,13 +438,11 @@ def pressure_vessel(job, s, man, get):
     def bolts(side=0):                                         # side: leave out the bolts in front of the cut, whole ones stay, as on a section drawing
         turns = [a for a in (2 * math.pi * i / n for i in range(n)) if side * math.sin(a) > -0.01]
         return H.join(*[H.move(one, rbc * math.cos(a), rbc * math.sin(a), 0, spin(a + math.pi / 6)) for a in turns])
-    parts = [part("tube", "Tube", tube, mat, None, f1, finish="turned", cut=lambda: H.pipe(ro - t, ro, -top, top, n=96, **half)),
-             *[part(f"cap_{i}", f"End cap, {w}", cap, mat, at(z=z), f2, glb="cap", finish="turned", cut=lambda: H.lathe([(0, -tc / 2), (rc, -tc / 2), (rc, tc / 2), (0, tc / 2)], 96, **half)) for i, w, z in ((1, "top", top + tc / 2), (2, "bottom", -top - tc / 2))],
-             *[part(f"bolts_{i}", f"{w} bolts, {n} of M{d:g}", bolts(), "8.8_steel", at(rot=r), glb="bolts", finish="blackoxide", cut=(lambda: bolts(1)) if i == 1 else (lambda: bolts(-1)), cut_key=f"bolts_{i}") for i, w, r in ((1, "Top", None), (2, "Bottom", TURN_OVER))]]
-    if lip > 0:
-        ring = H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs)
-        parts += [hardware(f"flange_{i}", f"Flange the bolts need, {w}", flange(), mat, at(rot=r), glb="flange", finish="turned", cut=(lambda: flange(**half)) if i == 1 else (lambda: flange(a0=math.pi, a1=2 * math.pi)), cut_key=f"flange_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
-        parts += [hardware(f"seal_{i}", f"O-ring, {w}", ring, "rubber", at(rot=r), glb="seal", finish="rubber", cut=(lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, **half)) if i == 1 else (lambda: H.torus(seal, 1.05 * cs, 0.79 * cs, top - 0.8 * cs, a0=math.pi, a1=2 * math.pi)), cut_key=f"seal_{i}") for i, w, r in ((1, "top", None), (2, "bottom", TURN_OVER))]
+    turned = lambda i: None if i == 1 else TURN_OVER
+    parts = [part("tube", "Tube with flanges", tube, mat, None, f1, finish="turned", cut=lambda: behind(tube)),
+             *[part(f"cap_{i}", f"End cap, {w}", cap, mat, at(z=z), f2, glb="cap", finish="turned", cut=lambda: behind(cap)) for i, w, z in ((1, "top", top + tc / 2), (2, "bottom", -top - tc / 2))],
+             *[part(f"bolts_{i}", f"{w} bolts, {n} of M{d:g}", bolts(), "8.8_steel", at(rot=turned(i)), glb="bolts", finish="blackoxide", cut=(lambda: bolts(1)) if i == 1 else (lambda: bolts(-1)), cut_key=f"bolts_{i}") for i, w in ((1, "Top"), (2, "Bottom"))],
+             *[hardware(f"seal_{i}", f"O-ring, {w}", seal(), "rubber", at(rot=turned(i)), glb="seal", finish="rubber", cut=(lambda: seal(**half)) if i == 1 else (lambda: seal(a0=math.pi, a1=2 * math.pi)), cut_key=f"seal_{i}") for i, w in ((1, "top"), (2, "bottom"))]]
     return parts, []
 
 

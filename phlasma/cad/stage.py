@@ -8,15 +8,16 @@ Steps:
      rolling friction, power-screw torque for both nut friction values, and the motor's pull-out torque at the speed the move needs, from vendor.py's chart, scaled to the run current).
      Motors are tried smallest first; among the screws that pass, the one with the best margin is chosen. A candidate past the end of the chart fails;
   3. verify on the chosen design: clash over both travels, the chosen drives, motor winding heat, and the step resolution;
-  4. STEP files, cut files (DXF) of the three plates and a table of every candidate's margins.
+  4. STEP files and drawings of the three plates with the holes for the chosen rails and blocks, cut files (DXF) of their outlines, a shopping list, what is left to do, and a table of every candidate's margins.
 Simulation only: nothing is built; nut friction and rolling friction are the stated assumptions (the same as the Stinger drive checks), torque scales linearly with current, and no
 bearing, coupling or frame stiffness is modelled."""
 import copy
 import json
+import math
 import os
 
 from ..core.jobs import BadJob
-from . import generator_contract as GC
+from . import deliver as DL, generator_contract as GC
 
 LEADS = [(2.0, 2.0), (4.0, 2.0), (8.0, 2.0)]      # (lead mm, thread pitch mm): T8x2, T8x4 (P2), T8x8 (P2); pitch diameter from vendor.trapezoidal_pitch_diameter_mm
 
@@ -32,16 +33,79 @@ def _plate(prefix):
     return {"params": {}, "features": [_rect("s1", prefix + "w", prefix + "d", prefix + "hw", prefix + "hd"), {"id": "plate", "type": "extrude", "sketch": "s1", "outer": ["ab", "bc", "cd", "da"], "depth": f"${prefix}t"}]}
 
 
-def build_design(req):
+# HIWIN MG blocks and rails (MG series catalogue; the same rows as app/hardware.py, which draws them): block width W and length L; the block's M3 holes, B across and C along (HIWIN's B x C
+# pattern as listed by Oyostepper's MGN manual and NJSKT, read 1 Jan 2027); the rail's hole pitch P and counterbore D.
+GUIDES = {"MGN9C": (20, 28.9, 15, 10, 20, 6.0), "MGN9H": (20, 39.9, 15, 16, 20, 6.0), "MGN12C": (27, 34.7, 20, 15, 25, 6.0), "MGN12H": (27, 45.4, 20, 20, 25, 6.0), "MGN15C": (32, 42.1, 25, 20, 40, 6.0), "MGN15H": (32, 58.8, 25, 25, 40, 6.0)}
+TAP_M3, CLEAR_M3, BORE_M3, SINK_M3 = 2.5, 3.4, 6.5, 3.4          # M3: tap drill (ISO 68-1, 0.5 mm pitch), ISO 273 medium hole, counterbore for an ISO 4762 head (5.5 wide, 3 high)
+
+
+def guides(sizes, rails):
+    """{"x": {...}, "y": {...}}: where the rails and blocks sit and every hole they need, as (x, y) in the plates' own frames. `sizes`: the plates' (bd, yw, yd, xw, xd)."""
+    bd, yw, yd, xw, xd = sizes
+    out = {}
+    for a, run, across, plate in (("x", yw, xd, xw), ("y", bd, yw, yd)):
+        W, L, B, C, P, D = GUIDES[rails[a]]
+        length = run - 10
+        n = max(1, int((length - 1.2 * D) // P) + 1)
+        side, reach = across / 2 - W / 2 - (8 if a == "y" else 5), plate / 2 - L / 2 - 2
+        out[a] = {"length": length, "side": side, "reach": reach, "B": B, "C": C, "rail": [((i - (n - 1) / 2) * P, sy * side) for sy in (-1, 1) for i in range(n)]}
+    for a in "xy":
+        g = out[a]
+        while True:                                          # on the middle plate one axis's rail holes must miss the other's block holes: move the blocks in until they do
+            g["block"] = [(sx * g["reach"] + i * g["C"] / 2, sy * g["side"] + k * g["B"] / 2) for sx in (-1, 1) for sy in (-1, 1) for i in (-1, 1) for k in (-1, 1)]
+            if a == "x" or all(math.hypot(-y - u, x - v) >= (BORE_M3 + TAP_M3) / 2 + 1.0 for x, y in g["block"] for u, v in out["x"]["rail"]) or g["reach"] < 20:
+                break
+            g["reach"] -= 1.0
+    for k in ("rail", "block"):
+        out["y"][k] = [(-y, x) for x, y in out["y"][k]]      # the Y axis lies along the plates' Y
+    return out
+
+
+def _holes(name, pts, dia, **how):
+    """a sketch of equal holes and the cut that makes them"""
+    k = {f"{name}{i}": xy for i, xy in enumerate(pts)}
+    return [{"id": "s_" + name, "type": "sketch", "plane": "XY", "offset": how.get("offset", 0.0), "points": {c: list(xy) for c, xy in k.items()}, "circles": {"k" + c: [c, dia / 2] for c in k},
+             "constraints": [q for c, (x, y) in k.items() for q in ({"type": "fix", "p": c, "x": x, "y": y}, {"type": "radius", "circle": "k" + c, "r": dia / 2})]},
+            {"id": name, "type": "hole", "sketch": "s_" + name, "circles": ["k" + c for c in k], **({"depth": how["depth"]} if "depth" in how else {"through": True})}]
+
+
+def build_design(req, rails=None):
+    """`rails`: {"x": block, "y": block}, once they are chosen: the plates then get the holes those need"""
     tx, ty = float(req["x_travel_mm"]), float(req["y_travel_mm"])
     xw = xd = 120.0
     P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": 10.0, "yw": "tx + xw + 20", "yd": 140.0, "yt": 12.0, "bw": "yw + 40", "bd": "ty + yd + 20", "bt": float(req.get("_base_thickness_mm", 15.0))}
     for p, (w, d) in (("x", ("xw", "xd")), ("y", ("yw", "yd")), ("b", ("bw", "bd"))):
         P[p + "hw"], P[p + "hd"] = f"{w} / 2", f"{d} / 2"
+    F = {"base": _plate("b"), "ycar": _plate("y"), "xcar": _plate("x")}
+    if rails:
+        yw = tx + xw + 20
+        g = guides((ty + 160.0, yw, 140.0, xw, xd), rails)
+        sunk = lambda n, pts, t: _holes(n, pts, CLEAR_M3) + _holes(n + "_heads", pts, BORE_M3, offset=t - SINK_M3, depth=SINK_M3 + 1)
+        F["base"]["features"] += _holes("y_rail_holes", g["y"]["rail"], TAP_M3)
+        F["ycar"]["features"] += sunk("y_block_holes", g["y"]["block"], P["yt"]) + _holes("x_rail_holes", g["x"]["rail"], TAP_M3)
+        F["xcar"]["features"] += sunk("x_block_holes", g["x"]["block"], P["xt"])
     return {"name": req.get("name", "xy_stage"), "params": P,
-            "parts": {"base": {"features": _plate("b"), "material": "aluminium"}, "ycar": {"features": _plate("y"), "material": "aluminium"}, "xcar": {"features": _plate("x"), "material": "aluminium"}},
+            "parts": {k: {"features": F[k], "material": "aluminium"} for k in ("base", "ycar", "xcar")},
             "joints": [{"name": "ymove", "kind": "prismatic", "parent": "base", "child": "ycar", "origin": [0, 0, "bt"], "axis": [0, 1, 0], "limits": [-ty / 2, ty / 2]},
                        {"name": "xmove", "kind": "prismatic", "parent": "ycar", "child": "xcar", "origin": [0, 0, "yt"], "axis": [1, 0, 0], "limits": [-tx / 2, tx / 2]}]}
+
+
+def undrilled(design):
+    """-> (the same plates without their holes, {plate: [(x, y, z0, depth, radius)]}): a preview cuts all of a plate's holes in one go, several times quicker than feature by feature"""
+    parts, holes = {}, {}
+    for n, p in design["parts"].items():
+        job = p["features"]
+        cut = {f["sketch"]: f for f in job["features"] if f["type"] == "hole"}
+        parts[n] = {**p, "features": {**job, "features": [f for f in job["features"] if f["type"] != "hole" and f["id"] not in cut]}}
+        holes[n] = [(*f["points"][c], f["offset"], cut[f["id"]].get("depth"), r) for f in job["features"] if f["id"] in cut for c, r in f["circles"].values()]
+    return {**design, "parts": parts}, holes
+
+
+def drill(solid, holes):
+    from build123d import Cylinder, Pos
+    if not holes:
+        return solid
+    return solid.cut(*(Pos(x, y, z if d is None else z + d / 2) * Cylinder(r, d or 1e3) for x, y, z, d, r in holes))
 
 
 def _spec(req, axis, motor, lead, pitch, moving_parts, payload, mass_moving, cur):
@@ -163,6 +227,8 @@ def stage(job, out, log, **opts):
                                  "source": f"process force {Fp:g} N at {float(h_mm):g} mm above the rail gives {M:.3f} N m, against the four blocks' summed static {mname} rating {V.RAIL_BLOCKS[pick][mk]} N m each (HIWIN G99TE24-2410) divided by the chosen factor {fs:g}; a loose bound (couple over the block spacing not used)"})
         formulas.append({"name": f"{ax} guide block static utilisation ({pick})", "expr": f"{P_blk} * {fs} / {V.RAIL_BLOCKS[pick]['C0_kN'] * 1000.0}", "limit": 1.0, "op": "<=", "unit": "",
                          "source": f"HIWIN {pick} basic static load rating C0 {V.RAIL_BLOCKS[pick]['C0_kN']} kN (catalogue G99TE24-2410) against {P_blk:.1f} N per block (4 blocks) times a chosen static factor {fs:g}; the factor is not from the catalogue, moments and life are not checked"})
+    design = build_design(req, rails)                        # the same plates with their holes. The weights above leave the holes out, which is the heavy side
+    mech, built = DS.build_design(design)
     man = {"name": design["name"], "revision": "r1", "design": design["name"] + ".design.json", "requirements": [],
            "stages": {"clash": {"n": 9, "allow": [{"a": "base", "b": "ycar", "max_mm3": 0.0, "why": "the Y carriage rides on the base plate (no rails modelled)"}, {"a": "ycar", "b": "xcar", "max_mm3": 0.0, "why": "the X carriage rides on the Y carriage"}]},
                       "drives": [chosen[a]["spec"] for a in ("x", "y")],
@@ -173,11 +239,20 @@ def stage(job, out, log, **opts):
     json.dump(man, open(os.path.join(out, design["name"] + ".verify.json"), "w"), indent=1)
     json.dump([{k: v for k, v in r.items() if k != "spec"} for r in table], open(os.path.join(out, "stage_candidates.json"), "w"), indent=1)
     ver = VF.verify({**man, "_dir": out}, os.path.join(out, "verify"), log)
-    from build123d import export_step
     files = {}
+    gd = guides(tuple(float(mech._design_names[k]) for k in ("bd", "yw", "yd", "xw", "xd")), rails)
+    what = {"base": f"Tap {len(gd['y']['rail'])} holes M3 for the Y rails.", "ycar": f"{len(gd['y']['block'])} holes {CLEAR_M3:g} mm, counterbored {BORE_M3:g} by {SINK_M3:g} deep, for the Y blocks. Tap {len(gd['x']['rail'])} holes M3 for the X rails.",
+            "xcar": f"{len(gd['x']['block'])} holes {CLEAR_M3:g} mm, counterbored {BORE_M3:g} by {SINK_M3:g} deep, for the X blocks."}
     for pn in built:
-        export_step(built[pn]["solid"], os.path.join(out, f"{pn}.step"))
-        files[f"{pn}_step"] = os.path.join(out, f"{pn}.step")
+        nm = mech._design_names
+        w, d, t_ = (float(nm[pn[0] + k]) for k in "wdt")
+        dims = [DL.size("Width", w, (-w / 2, -d / 2, t_), (w / 2, -d / 2, t_), "bottom"), DL.size("Depth", d, (w / 2, -d / 2, t_), (w / 2, d / 2, t_), "right"), DL.size("Thickness", t_, (-w / 2, -d / 2, 0), (-w / 2, -d / 2, t_), "left")]
+        if pn != "xcar":
+            a, flip = ("y", True) if pn == "base" else ("x", False)
+            sd, pts = gd[a]["side"], sorted(gd[a]["rail"])
+            dims.append(DL.size(f"Between {a.upper()} rails", 2 * sd, (-sd, pts[0][1], t_) if flip else (pts[0][0], -sd, t_), (sd, pts[0][1], t_) if flip else (pts[0][0], sd, t_), "top" if flip else "left"))
+        f, _ = DL.part(out, pn, built[pn]["solid"], {"base": "Base plate", "ycar": "Y carriage", "xcar": "X carriage"}[pn], dims, info=what[pn] + " Break sharp edges 0.5 mm.", log=log, material="6061_T6", thickness=t_)
+        files.update(f)
         names = mech._design_names
         w, d = names[pn[0] + "w"], names[pn[0] + "d"]
         sk = {"points": {"a": [-w / 2, -d / 2], "b": [w / 2, -d / 2], "c": [w / 2, d / 2], "d": [-w / 2, d / 2]}, "lines": {"ab": ["a", "b"], "bc": ["b", "c"], "cd": ["c", "d"], "da": ["d", "a"]},
@@ -186,9 +261,27 @@ def stage(job, out, log, **opts):
         os.makedirs(os.path.join(out, "cut", pn), exist_ok=True)
         r = VB.sketch(sk, os.path.join(out, "cut", pn), log)
         files[f"{pn}_cut_dxf"] = r["outputs"].get("profile_dxf")
+    files.update(_lists(out, chosen, rails, gd, mech._design_names))
     ok = bool(ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"])
     summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "rail_blocks": rails, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload},
                "verified": ok, "files": files, "verify_outputs": ver["outputs"], "candidates": len(table)}
     json.dump(summary, open(os.path.join(out, "stage.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "stage.json"), "candidates": os.path.join(out, "stage_candidates.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": {"stage_verified": {"pass": ok}}, "metrics": {a: f"{c['motor']} lead {c['lead_mm']} margin {c['margin']:.2f}" for a, c in chosen.items()}}
+
+
+def _lists(out, chosen, rails, gd, n):
+    buy = []
+    for a in "xy":
+        A, size, c, run = a.upper(), rails[a], chosen[a], gd[a]["length"] + 10
+        buy += [DL.item(f"{A} guide rail {size[:-1]}", 2, f"HIWIN {size[:-1]}R, {gd[a]['length']:g} mm long"), DL.item(f"{A} guide block {size}", 4, f"HIWIN {size}", "Two on each rail."),
+                DL.item(f"{A} lead screw", 1, f"Tr8, {c['lead_mm']:g} mm lead, about {run + 3:g} mm long"), DL.item(f"{A} lead screw nut", 1, f"Tr8, {c['lead_mm']:g} mm lead, bronze"), DL.item(f"{A} motor", 1, f"{c['motor']}, with a driver set to {c['run_current_a']:g} A"),
+                DL.item(f"{A} motor bracket, screw supports and nut bracket", 1, f"for that motor and an 8 mm screw {float(_rise(size)) / 2:g} mm above the plate"), DL.item(f"{A} shaft coupling", 1, "motor shaft to 8 mm"),
+                DL.item("Cap screw M3, for the rails", len(gd[a]["rail"]), "M3 x 10, ISO 4762"), DL.item("Cap screw M3, for the blocks", 16, f"M3 x {10 if a == 'x' else 12}, ISO 4762", "Check they stop short of the bottom of the block's holes.")]
+    todo = ["Drill and tap the plates after cutting: the cutting files hold the outlines only, the solids and drawings have the holes.", "Drill the plates for the motor brackets, screw supports and nut brackets you buy. Their hole patterns are not in these files.",
+            "Fix the Y blocks to the middle plate first, then the X rails on top of it: the rails cover some of the screws.", "Set each pair of rails parallel before you tighten them fully."]
+    return DL.lists(out, buy, todo)
+
+
+def _rise(size):
+    return {"MGN9": 10, "MGN12": 13, "MGN15": 16}[size[:-1]]          # height of block and rail together, HIWIN MG catalogue

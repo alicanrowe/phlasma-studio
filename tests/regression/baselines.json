@@ -15,9 +15,9 @@
  "clamp": {
   "verified": true,
   "screw": "M6",
-  "a_mm": 23.5,
-  "t_mm": 12.5,
-  "mass_kg": 0.261
+  "a_mm": 30.5,
+  "t_mm": 13.0,
+  "mass_kg": 0.348
  },
  "honing_guide": {
   "verified": true,

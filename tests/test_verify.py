@@ -268,11 +268,17 @@ def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
     sig = 1500 / (a * t) + 1500 * (40 + a / 2) * (a / 2) / (t * a ** 3 / 12)
     assert spine["safety_factor"] == pytest.approx(276.0 / sig, rel=0.02) and spine["safety_factor"] >= 2.0
     # a smaller arm than the search's optimum must fail the same judge: the search is not leaving margin on the table by accident
-    mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 6.0, "t": t})
-    from phlasma.cad import lifecycle as LC
+    # (the rounded inside corners govern now, held as curved beams, so the spine alone would still pass: work the corner by hand, Winkler with ri = 0.4 a)
+    def corner(a_):
+        ri, rn = 0.4 * a_, a_ / math.log(1.4 / 0.4)
+        M, e = 1500 * (40 + a_ / 2), 0.9 * a_ - rn
+        return 276.0 / (1500 / (a_ * t) + M * (rn - ri) / (a_ * t * e * ri))
+    assert corner(a) >= 2.0 > corner(a - 3.0)
+    mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 3.0, "t": t})
+    from phlasma.cad import optimize as OP
     man = json.load(open(tmp_path / "o" / "c_clamp.verify.json"))
-    low = LC.section_check(man["stages"]["section"][0], mech, mech._design_names)
-    assert low["safety_factor"] < 2.0
+    low = {r["name"]: r for r in OP.evaluate({**man, "_dir": str(tmp_path / "o")}, mech, set())}
+    assert low["formula inside corners hold the load"]["margin"] * 2.0 == pytest.approx(corner(a - 3.0), rel=2e-3)
     assert os.path.exists(tmp_path / "o" / "cut" / "profile.dxf") and os.path.exists(tmp_path / "o" / "frame.svg")
 
 
@@ -292,7 +298,7 @@ def test_declared_function_and_fit_rows_fail_on_substance_and_clash_is_in_the_se
     ok = V.verify({**man, "_dir": str(out)}, str(out / "v1"), lambda *a, **k: None)
     assert ok["checks"]["no_requirement_failed"]["pass"]
     c = json.load(open(out / "v1" / "work" / "clash.json"))["checks"]
-    assert c["function"]["checks"]["workpiece of the full opening fits under the retracted screw"]["measured_mm"] == pytest.approx(50.0, abs=0.01)
+    assert c["function"]["checks"]["workpiece of the full opening fits under the retracted screw"]["measured_mm"] == pytest.approx(52.5, abs=0.01)          # to the screw's tip, which stands 2.5 mm above the pad's face: 50 mm is left under the pad
     assert c["fits"]["fits"]["screw/frame"]["max_gap_mm"] == pytest.approx(-0.541, abs=0.02)      # the thread depth 0.541 P of an M6x1, measured on the built solids
     bad = json.loads(json.dumps(man))
     bad["stages"]["clash"]["function"][0]["expect"] = [59.95, 60.05]
@@ -642,14 +648,19 @@ def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_pat
     assert s["stresses_mpa"]["axial"] == pytest.approx(3.0 * 900 / (ro ** 2 - 900), rel=1e-9)
     # thin-wall check: hoop is within 5 % of p ri / t + p/2 for a thin tube; here the von Mises fits yield / 2 = 138 MPa and the next thinner step would not
     assert s["stresses_mpa"]["von_mises"] <= 138.0 and (t == 2.0 or lame(3.0, 30, 30 + t - 0.5)[3] > 138.0)
-    # the cap: simply supported on the bolt circle a, pressure on the bore c = 30 only. Centre moment (c^2 p / 4) [1.33 ln(a/c) + 1 - 0.67 c^2 / (4 a^2)], stress 6 M / t^2;
+    # the cap: simply supported on the bolt circle a, pressure out to the O-ring's outer edge c, which it can reach. Centre moment (c^2 p / 4) [1.33 ln(a/c) + 1 - 0.67 c^2 / (4 a^2)], stress 6 M / t^2;
     # the older 3 (3 + nu) p c^2 / (8 t^2) put the support at the bore, which the bolts do not do, and read low
     a = s["bolt_circle_radius_mm"]
-    M = 900 * 3.0 / 4 * (1.33 * math.log(a / 30) + 1 - 0.67 * 900 / (4 * a * a))
+    c = s["seal"]["outer_radius_mm"]
+    assert 30 < s["seal"]["inner_radius_mm"] < c < a - 3.3          # the groove lies between the bore and the bolt holes
+    M = c * c * 3.0 / 4 * (1.33 * math.log(a / c) + 1 - 0.67 * c * c / (4 * a * a))
     assert s["cap_stress_mpa"] == pytest.approx(6 * M / s["cap_thickness_mm"] ** 2, rel=1e-9)
     assert s["cap_stress_mpa"] > 3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2)
-    assert cap_stress(3.0, 30, s["bolt_circle_radius_mm"], s["cap_thickness_mm"] - 1, 0.33) > 138.0
-    assert s["end_force_n"] == pytest.approx(3.0 * math.pi * 900, rel=1e-9)
+    assert cap_stress(3.0, c, s["bolt_circle_radius_mm"], s["cap_thickness_mm"] - 1, 0.33) > 138.0
+    assert s["end_force_n"] == pytest.approx(3.0 * math.pi * c * c, rel=1e-9)
+    # the flange: a strip 2 pi ro long, its arm out to the bolts
+    tf = s["flange_thickness_mm"]
+    assert s["flange_stress_mpa"] == pytest.approx(6 * s["end_force_n"] * (a - ro) / (2 * math.pi * ro * tf * tf), rel=1e-9) and s["flange_stress_mpa"] <= 138.0
     assert s["verified"] is True and (tmp_path / "o" / "tube.step").exists()
     # a pressure no wall can hold fails loudly
     job["pressure_mpa"] = 5000.0

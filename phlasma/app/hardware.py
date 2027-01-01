@@ -343,17 +343,10 @@ def cage(d, D, B):
     return join(*out)
 
 
-def handle(d, length):
-    """a sliding T-bar with ball ends in a turned head, standing on z = 0: the head's axis along Z, the bar along X"""
-    r, h, b = 1.05 * d, 2.4 * d, 0.36 * d
-    hub = lathe([(0, 0), (0.72 * d, 0), (r, 0.35 * d), (r, h - 0.2 * d), (r - 0.2 * d, h), (0, h)], 48)
-    lie = ((0, 0, 1), (0, 1, 0), (-1, 0, 0))
-    z = 0.35 * d + (h - 0.35 * d) / 2
-    x = length / 2
-    return join(hub, move(rod(b, -x, x, n=32), 0, 0, z, lie), *[ball(1.75 * b, s * x, 0, z, 28) for s in (-1, 1)])
-
-
-def swivel_pad(d):
-    """a pressure pad hanging under a screw's tip at z = 0; -> (mesh, height)"""
-    R, h = 1.15 * d, 0.62 * d
-    return lathe([(0, -h), (R - 0.06 * d, -h), (R, -h + 0.06 * d), (R, -h + 0.24 * d), (0.62 * d, -0.12 * d), (0.56 * d, 0), (0, 0)], 56, crease=0.3), h
+def snap_ring(D, groove, t):
+    """an internal retaining ring (DIN 472) about Z, centred, sitting in its groove: open at the bottom, with its two lugs. Its depth and lugs have no size in the run."""
+    R, r, gap = groove / 2 - 0.05, D / 2 - 0.07 * D, 0.16
+    a0, a1 = -math.pi / 2 + gap, 1.5 * math.pi - gap
+    ring = lathe([(r, -t / 2), (R, -t / 2), (R, t / 2), (r, t / 2)], 72, a0, a1, closed=True)
+    lug = [lathe([(r - 0.07 * D, -t / 2), (r - 0.01, -t / 2), (r - 0.01, t / 2), (r - 0.07 * D, t / 2)], 72, a, b, closed=True) for a, b in ((a0, a0 + 0.35), (a1 - 0.35, a1))]
+    return join(ring, *lug)

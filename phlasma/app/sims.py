@@ -20,7 +20,6 @@ from . import nearest
 from .runs import _read, _write
 
 MAX_TETS = 9000       # keeps one solve to a few seconds on one core (about 45 000 unknowns)
-CORNER = 0.4          # a perfectly sharp inside corner has no finite stress: max_mpa is read at least this fraction of the arm width away from it (my choice)
 STALE_S = 180.0       # a placeholder older than this has lost its worker
 
 
@@ -130,34 +129,46 @@ def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, **kw):
 def _clamp_frame(job, out, s, k=1.0):
     import numpy as np
     from build123d import Box, Pos, import_step
+    from ..cad.clamp import K_CORNER, LIFT, ROUND
     from ..cad.design import build_design
     d = next(f for f in sorted(os.listdir(out)) if f.endswith(".design.json"))
     P = _read(os.path.join(out, d))
-    a, t, O, T, F, sd = (float(x) for x in (s["rounded"]["a"], s["rounded"]["t"], P["params"]["O"], P["params"]["T"], P["params"]["F"], P["params"]["d"]))
+    a, t, G, T, F, sd = (float(x) for x in (s["rounded"]["a"], s["rounded"]["t"], s.get("jaw_gap_mm") or float(job["opening_mm"]) + s["trim"]["pad_h"] + LIFT, P["params"]["T"], P["params"]["F"], P["params"]["d"]))
     E, nu, sy = _material(P["parts"]["frame"]["material"])
-    xs, big = a + T, 4 * (O + T + 2 * a)
+    xs, big = a + T, 4 * (G + T + 2 * a)
     step = os.path.join(out, "frame.step")          # a frame that failed has no file to cut from (nearest.py): the same solid, from its design
     half = (import_step(step) if os.path.exists(step) else build_design(P, {"a": a, "t": t})[1]["frame"]["solid"]) & Pos(0, 0, t / 4) * Box(big, big, t / 2)
-    M = _model(half, _size(k * min(a, t) / 3.5, half.volume))
+    r = ROUND * a
+    M = _model(half, _size(k * min(a / 3.5, t / 3.5, r / 3), half.volume))
     M.fix({"plane": "z", "at": t / 2}, "z")
     rb = sd / 2                                                      # the hole is drawn at the tap drill size, a little under this
-    M.fix(lambda x, y, z: (y > a + O - 0.01) & (np.hypot(x - xs, z - t / 2) < rb + 0.01) & (np.hypot(x - xs, z - t / 2) > 0.7 * rb))
+    M.fix(lambda x, y, z: (y > a + G - 0.01) & (np.hypot(x - xs, z - t / 2) < rb + 0.01) & (np.hypot(x - xs, z - t / 2) > 0.7 * rb))
     pad = min(sd, t / 2)
     _push(M, {"plane": "y", "at": a}, lambda x, y, z: np.maximum(0.0, 1 - ((x - xs) ** 2 + (z - t / 2) ** 2) / pad ** 2), 1, -F / 2)
     M.solve(E, nu)
     vm, u = _results(M)
     x, y, z = M.mesh.p
-    corner = np.minimum(np.hypot(x - a, y - a), np.hypot(x - a, y - a - O))
-    at_thread = (y > a + O - 0.01) & (np.hypot(x - xs, z - t / 2) < rb + 0.25 * sd)
-    top = vm[(corner > CORNER * a) & ~at_thread].max()
-    fea = float(M.stress_at([[a - 0.01, a + O / 2, t / 2 - 0.01]])[0, 1, 1])
+    at_thread = (y > a + G - 0.01) & (np.hypot(x - xs, z - t / 2) < rb + 0.25 * sd)          # the thread's own first turn is held rigid here, which makes a false peak at its rim
+    top = vm[~at_thread].max()
+    fea = float(M.stress_at([[a - 0.01, a + G / 2, t / 2 - 0.01]])[0, 1, 1])
     spread = -float(M.displacement_at([[xs, a - 0.01, t / 2 - 0.01]])[0, 1])
-    hand = F / (a * t) + 6 * F * (T + a / 2) / (t * a * a)           # the manifest's spine row: F/A + M c / I on an a x t section
+    bend = 6 * F * (T + a / 2) / (t * a * a)
+    hand, corner = F / (a * t) + bend, F / (a * t) + K_CORNER * bend          # the manifest's spine row, and its inside corners
+    hard = float(s["screw"]["f_hand_n"])
     note = (f"At the inside of the spine the simulation gives {fea:.0f} MPa and the hand calculation in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. "
-            f"Full force springs the jaws open by about {spread:.1f} mm at the screw. The two inside corners are drawn perfectly sharp, so the stress right at them has no true value: it keeps climbing "
-            "as the mesh gets finer. The highest stress quoted here is read away from them, and the record does not check them. Cut them with a radius.")
-    return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + O + a / 2, t], "label": "Held by the screw thread"}],
-                 {"label": "Stress at the inside of the spine", "unit": "MPa", "simulated": fea, "formula": hand}, note, peak_mpa=round(float(vm.max()), 2), peak_at=[round(float(c), 2) for c in M.mesh.p[:, int(vm.argmax())]])
+            f"The stress is highest in the rounded inside corners: {top:.0f} MPa here, {corner:.0f} MPa in the record. "
+            f"The jaws open by about {spread:.1f} mm at the screw under the full force" + (f", and {spread * hard / F:.1f} mm if the screw is turned as hard as a hand can, which puts {hard:,.0f} N on it." if hard > 1.02 * F else "."))
+    return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + G + a / 2, t], "label": "Held by the screw thread"}],
+                 {"label": "Stress at the inside of the spine", "unit": "MPa", "simulated": fea, "formula": hand}, note, peak_mpa=round(float(vm.max()), 2), peak_at=[round(float(c), 2) for c in M.mesh.p[:, int(vm.argmax())]],
+                 disp={"label": "Jaws open at the screw", "value": round(spread, 3), "unit": "mm"}, cases=_cases(F, hard, top, sy), corner={"simulated": round(float(top), 2), "formula": round(corner, 2)})
+
+
+def _cases(F, hard, top, sy):
+    """the same linear field at the loads a clamp really sees: {"id", "label", "scale", "max_mpa"}; scale multiplies stress and movement alike"""
+    out = [{"id": "asked", "label": f"Your {F:,.0f} N", "scale": 1.0}]
+    if hard > 1.02 * F:
+        out.append({"id": "hand", "label": f"Over-tightened by hand, {hard:,.0f} N", "scale": round(hard / F, 4)})
+    return [{**c, "max_mpa": round(float(top) * c["scale"], 1), "holds": bool(top * c["scale"] <= sy)} for c in out]
 
 
 def _vessel(job, s):
@@ -170,25 +181,29 @@ def _vessel(job, s):
 
 def _tube(job, out, s, k=1.0):
     import numpy as np
-    from build123d import Align, Cylinder
+    from build123d import Align, Cylinder, Pos, fillet
     p, ri, ro, L, E, nu, sy = _vessel(job, s)
+    tf, rb, R, F = float(s["flange_thickness_mm"]), float(s["bolt_circle_radius_mm"]), float(s["cap_radius_mm"]), float(s["end_force_n"])
     c = (Align.CENTER, Align.CENTER, Align.MIN)
-    part = _quarter(Cylinder(ro, L / 2, align=c) - Cylinder(ri, L / 2, align=c), ro, L)
+    half = Cylinder(ro, L / 2, align=c) + Pos(0, 0, L / 2 - tf) * Cylinder(R, tf, align=c)
+    half = fillet(half.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE" and abs(e.radius - ro) < 1e-6 and abs(e.center().Z - L / 2 + tf) < 1e-6), float(s["flange_root_mm"]))
+    part = _quarter(half - Cylinder(ri, L / 2, align=c), R, L)
     area = math.pi * ri * L / 4
     M = _model(part, max(k * min(math.sqrt(0.16 * ri * (ro - ri)), ri / 4, L / 6), math.sqrt(4.5 * area / (0.43 * MAX_TETS))))
     for ax in "xyz":
         M.fix({"plane": ax, "at": 0.0}, ax)
     M.load(lambda x, y, z: np.hypot(x, y) < ri + 0.3 * (ro - ri), pressure=p)
-    _push(M, {"plane": "z", "at": L / 2}, lambda x, y, z: 1 + 0 * x, 2, p * math.pi * ri * ri / 4)
+    w = 0.9 * float(job.get("bolt_d_mm", 6.0))                       # the nuts pull on the back of the flange, in a band as wide as a washer
+    _push(M, {"plane": "z", "at": L / 2 - tf}, lambda x, y, z: np.maximum(0.0, 1 - ((np.hypot(x, y) - rb) / w) ** 2), 2, F / 4)
     M.solve(E, nu)
     vm, u = _results(M)
     bore = (np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri + 1e-3) & (M.mesh.p[2] < L / 4)
     fea, hand = float(vm[bore].mean()), float(s["stresses_mpa"]["von_mises"])
     note = (f"At the bore the simulation gives {fea:.1f} MPa and the thick-wall formula in the record gives {hand:.1f} MPa: {_agree(fea / hand)}. "
-            "The ends are pulled as closed caps would pull them. Bolt holes, seals and the joint to the caps are not modelled.")
-    F = p * math.pi * ri * ri
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [0, 0, L / 2], "vec": [0, 0, F], "label": f"End pull, {F:.0f} N"},
-                 {"at": [0, 0, -L / 2], "vec": [0, 0, -F], "label": f"End pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note)
+            f"The nuts pull the flanges out as the pressure pushes the caps, and that bends the wall where each flange meets it: {vm.max():.0f} MPa there, which the record doesn't check. "
+            "The cap is left out, so the flange bends more here than it would bolted up. Bolt holes and the O-ring groove are not modelled.")
+    return _done(M, vm, u, [(0, 0.0), (1, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note)
 
 
 def _quarter(shape, r, h):
@@ -201,16 +216,16 @@ def _cap(job, out, s, k=1.0):
     from build123d import Compound, Cylinder
     p, ri, ro, _, E, nu, sy = _vessel(job, s)
     t, rbc = float(s["cap_thickness_mm"]), float(s["bolt_circle_radius_mm"])
-    R = rbc + 1.5 * float(job.get("bolt_d_mm", 6.0))
-    rings = [(0.0, ri), (ri, rbc), (rbc, R)]
-    part = Compound([_quarter(Cylinder(b, t) - Cylinder(a, 2 * t) if a else Cylinder(b, t), R, t) for a, b in rings])      # cut at the bore edge and the bolt circle so the mesh has nodes there
+    R, rs = float(s["cap_radius_mm"]), float(s["seal"]["outer_radius_mm"])          # pressure reaches the O-ring, as the record takes it
+    rings = [(0.0, rs), (rs, rbc), (rbc, R)]
+    part = Compound([_quarter(Cylinder(b, t) - Cylinder(a, 2 * t) if a else Cylinder(b, t), R, t) for a, b in rings])      # cut at the O-ring and the bolt circle so the mesh has nodes there
     h = _size(k * min(1.2 * t, ri / 5), math.pi * R * R * t / 4)
 
     M = _model(part, h)
     M.fix({"plane": "x", "at": 0.0}, "x")
     M.fix({"plane": "y", "at": 0.0}, "y")
     M.fix(lambda x, y, z: (np.abs(np.hypot(x, y) - rbc) < 0.02 * ri) & (z > t / 2 - 1e-6), "z", on="points")
-    M.load(lambda x, y, z: (z < -t / 2 + 1e-6) & (np.hypot(x, y) < ri + 1e-3), pressure=p)
+    M.load(lambda x, y, z: (z < -t / 2 + 1e-6) & (np.hypot(x, y) < rs + 1e-3), pressure=p)
     M.solve(E, nu)
     vm, u = _results(M)
     fea = float(vm[np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri / 2].max())          # the peak of the plate formula is at the middle; the thin line support has its own false peak
