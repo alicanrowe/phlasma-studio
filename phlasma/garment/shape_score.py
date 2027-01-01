@@ -72,6 +72,7 @@ DROP_X = (1.0, 1.04)    # pattern length / drop when worn; more than this is clo
 GIRTH_RATIO = 1.15      # flat / hanging width assumed for a worn coat scored without its pattern
 RAMP = (-40.0, -250.0)  # mm, height range over which the factor comes in (shoulder line to underarm)
 PASS_SIL, PASS_GROUP = 9.0, 8.0
+HUNG_WIDTH = 0.05        # a hung coat against a picture of a hung coat: the fitted width may be off by this much
 JUDGES, PASS_JUDGES = 3, 8.0     # blind judges needed, and their median out of 10
 
 GROUPS = {              # group: (weight, parts)
@@ -362,10 +363,12 @@ def _hem_facts(line):
 
 
 # ---------------------------------------------------------------- scoring
-def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, through=()):
+def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, through=(), hung=False):
     """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}.
     through: pieces found passing through each other, each a fault.
     pattern_length: length of a worn coat's own flat pattern, back-neck seam to lowest hem, mm (see "Scale of a worn coat").
+    hung: the coat and the reference both hang empty, so no body explains a difference in width. The parts are still compared after
+    the width step, but a fitted width further than HUNG_WIDTH from 1 is a fault.
     posed: a dict to fill with the candidate layout as it was compared, after the pose and width steps (for the overlay)."""
     check(ref)
     check(cand)
@@ -388,6 +391,8 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
     raw, fx = _fit_factor(width_profile(R["body"], ys), width_profile(C["body"], ys), lim)
     if abs(raw - fx) > 0.03:
         faults.append(f"width factor {raw:.2f} is outside {lim[0]}..{lim[1]}: the body is too {'wide' if raw < fx else 'narrow'} below the cuffs")
+    if hung and worn and abs(raw - 1.0) > HUNG_WIDTH:
+        faults.append(f"hangs {abs(1 - 1 / raw) * 100:.0f} % too {'narrow' if raw > 1 else 'wide'} below the cuffs, against a reference that hangs too")
     sl = ("sleeve_wR", "sleeve_wL")
     if abs(fx - 1.0) > 0.005:
         r_to = 1.0 / girth_ratio if worn else fx
@@ -546,12 +551,12 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
             "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "drop_scale": round(dx, 3), "drop_scale_raw": round(drop_raw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
 
 
-def score_both(ref, flat, worn, posed=None, judges=(), through=()):
+def score_both(ref, flat, worn, posed=None, judges=(), through=(), hung=False):
     """A drape and the pattern it came from: both must pass, the lower total counts.
     judges: overall marks (0..10) of blind judges who saw the reference and the coat; through: pieces found passing through each other (`crossing_faults`)."""
     a = score(ref, flat)
     b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed,
-              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]), through=through)
+              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]), through=through, hung=hung)
     n, med = len(judges), float(np.median(judges)) if len(judges) else None
     num = a["pass"] and b["pass"]
     why = [] if num else ["numbers"]
@@ -609,6 +614,7 @@ def main(argv=None):
     a.add_argument("reference")
     a.add_argument("candidate", help="layout JSON, or a garment job JSON (flat pattern; add --state for its drape)")
     a.add_argument("--state", help="garment_state.npz of the job's drape")
+    a.add_argument("--hung", action="store_true", help="the drape and the reference both hang empty: a wrong width below the cuffs is a fault")
     a.add_argument("--parts-map", help='JSON piece-name to part map, e.g. {"chest_D*": "d_panel"}')
     a.add_argument("--judges", type=float, nargs="*", default=[], help="overall marks 0..10 of blind judges; a drape passes only with at least three")
     a.add_argument("--json")
@@ -629,7 +635,7 @@ def main(argv=None):
             for n in d.get("notes", []):
                 print("note:", n)
     if worn:
-        r = score_both(ref, cand, worn, posed, judges=o.judges, through=crossing_faults(job, o.state))
+        r = score_both(ref, cand, worn, posed, judges=o.judges, through=crossing_faults(job, o.state), hung=o.hung)
         print("FLAT PATTERN\n" + report(r["flat"]) + "\nDRAPE\n" + report(r["worn"]))
         print(f"COMBINED {r['total']:.1f} / 10  {'PASS' if r['pass'] else 'NOT PASSED: ' + '; '.join(r['not_passed_because'])}")
     else:
