@@ -172,9 +172,9 @@ def clamp(job, out, log, **opts):
     for pn in ("frame", "screw"):
         export_step(built[pn]["solid"], os.path.join(out, f"{pn}.step"))
         files[f"{pn}_step"] = os.path.join(out, f"{pn}.step")
-    d = screw["d"]
+    d1 = names["D1"]          # the frame's hole is drawn at the tap drill size, not the screw's major diameter: asking for d left the position callout off the sheet
     G_frame = {"datums": {"A": "-z", "B": "-x"},
-               "holes": [{"d_min": d, "d_max": d + 0.2, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
+               "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
                "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]}
     G_screw = {"datums": {"A": "-z"}, "faces": [{"face": "+z", "parallelism": 0.1, "datum": "A"}]}
     sheets = {}
@@ -196,5 +196,6 @@ def clamp(job, out, log, **opts):
                "verified": ok, "drawings": {k: ({"holes": len(v.get("holes", []))} if "error" not in v else v) for k, v in sheets.items()}, "files": files, "verify_outputs": ver["outputs"]}
     json.dump(summary, open(os.path.join(out, "clamp.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "clamp.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
-            "checks": {"clamp_verified": {"pass": ok}, "search_feasible": sr["checks"]["feasible_optimum"], "cut_sketch_fully_constrained": skr["checks"]["sketch"]},
+            "checks": {"clamp_verified": {"pass": ok}, "search_feasible": sr["checks"]["feasible_optimum"], "cut_sketch_fully_constrained": skr["checks"]["sketch"],
+                       "drawings_written": {"pass": not any("error" in v for v in sheets.values()), "errors": {k: v["error"] for k, v in sheets.items() if "error" in v}}},
             "metrics": {"screw": screw["name"], "a_mm": a, "t_mm": t, "mass_kg": summary["frame_mass_kg"], "evaluations": sr["metrics"]["evaluations"]}}

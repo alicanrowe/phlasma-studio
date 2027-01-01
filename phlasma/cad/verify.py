@@ -268,7 +268,7 @@ class _StageCache:
                         r["verify"] = dict(r["verify"], method=r["verify"].get("method", "") + " [replayed from the cache of an identical earlier run: same inputs, same code]")
                     replay.append(r)
                 new_files, new_summary = list(c["file_names"]), dict(c["summary"])
-                if not replay:
+                if not replay and not (stage == "clash" and "clash.json" in c["files"]):       # clash is saved before its rows are written: they are rebuilt from clash.json
                     raise ValueError("no rows")
                 for n, txt in c["files"].items():
                     os.makedirs(os.path.dirname(os.path.join(self.work, n)), exist_ok=True)

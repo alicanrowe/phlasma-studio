@@ -174,6 +174,6 @@ def honing_guide(job, out, log, **opts):
                "max_abs_error_deg": max(abs(v) for v in errs.values()), "verified": ok, "drawing": sh if "error" in sh else {"holes": len(sh.get("holes", []))}, "files": files, "verify_outputs": ver["outputs"]}
     json.dump(summary, open(os.path.join(out, "honing_guide.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "honing_guide.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
-            "checks": {"guide_verified": {"pass": ok}, "table_within_tolerance": {"pass": summary["max_abs_error_deg"] <= tol}, "cut_sketch_fully_constrained": skr["checks"]["sketch"],
+            "checks": {"drawing_written": {"pass": "error" not in sh, **({"error": sh["error"]} if "error" in sh else {})}, "guide_verified": {"pass": ok}, "table_within_tolerance": {"pass": summary["max_abs_error_deg"] <= tol}, "cut_sketch_fully_constrained": skr["checks"]["sketch"],
                        **({"matches_published_fit": {"pass": bool(agree <= 0.02)}} if agree is not None else {})},
             "metrics": {"ou": round(ou, 3), "ov": round(ov, 3), "max_abs_error_deg": summary["max_abs_error_deg"], "max_difference_to_published_deg": agree}}

@@ -1019,3 +1019,20 @@ def test_pour_plan_matches_hand_calculations_and_fails_bad_plans(tmp_path):
     for bad in ({"mix_pot_life_min": 8}, {"vent_diameters_mm": [0.3]}, {"cure_temperature_c": 5}, {"demold_after_h": 10}):
         assert run({**base, **bad}, "bad")[1]["plan_passes"] is False, bad
     assert "needs vents" in (lambda x: x[0].stdout + x[0].stderr)(run({k: v for k, v in base.items() if k != "vent_diameters_mm"}, "nv"))
+
+
+def test_a_generator_whose_drawing_fails_says_so(tmp_path, monkeypatch):
+    """The clamp's frame drawing used to fail (or lose its position callout) with the run still reported as clean."""
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import clamp as CL, drawing as DR
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    r = CL.clamp(req, str(tmp_path / "a"), lambda *a, **k: None)
+    assert r["checks"]["drawings_written"]["pass"] and "4.9" in open(tmp_path / "a" / "frame.svg").read()
+
+    def broken(*a, **k):
+        raise ValueError("no projection")
+    monkeypatch.setattr(DR, "sheet", broken)
+    r = CL.clamp(req, str(tmp_path / "b"), lambda *a, **k: None)
+    assert not r["checks"]["drawings_written"]["pass"] and "no projection" in r["checks"]["drawings_written"]["errors"]["frame"]
