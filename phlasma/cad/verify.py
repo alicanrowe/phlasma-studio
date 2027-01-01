@@ -7,9 +7,17 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
   drives       every driven joint's motor against the vendor's pull-out chart at the commanded speed, with inertia, load and friction (drives.py)
   tolerance    a dimension chain with datums (gdt.py) or a sketch/design stack-up (tolerance.py) against its limit
   electrical   the electronics checks (phlasma.elec) on a netlist
+  modal        list of solid_modal specs: natural frequencies of a solid part against the frequencies that excite it (solid_modal.py)
+  buckling     list of solid_buckling specs: linear buckling load factor of a solid part (solid_buckling.py)
+  contact      list of solid_contact specs: contact between solid parts (solid_contact.py)
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
+The last three take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
+when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
+is a FAILED row; bad input, an empty list or a missing package stops the run without a record.
 Every stage becomes requirement rows of the evidence record (kind imported, `this_run`), so a failed or missing check shows as failed or unverified.
 """
+import copy
+import importlib
 import json
 import math
 import os
@@ -29,6 +37,50 @@ def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=Non
     if assumes:
         v["assumes"] = assumes
     rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": "phlasma verify", "plain": plain, "verify": v})
+
+
+SOLID_STAGES = ("modal", "buckling", "contact")
+
+
+def _file_hashes(spec, base):
+    """{path: sha256} of every string in a spec that names an existing file, wherever it lies: the stage cache only watches the manifest's own folder"""
+    from .evidence import _sha
+    if isinstance(spec, dict):
+        spec = list(spec.values())
+    if isinstance(spec, (list, tuple)):
+        return {k: h for v in spec for k, h in _file_hashes(v, base).items()}
+    p = os.path.join(base, spec) if isinstance(spec, str) else ""
+    return {spec: _sha(p)} if os.path.isfile(p) else {}
+
+
+def _solid_rows(rows, stage, name, res):
+    """evidence rows of one solid check. evidence.py judges value against limit only (an infinite value would pass), so anything else that is wrong becomes a 0 >= 1 row, which fails. Returns True when every row passes"""
+    src, method = f"work/{stage}.json (this run)", f"solid_{stage} (P2 tetrahedra, two meshes)"
+
+    n0 = len(rows)
+
+    def failed(why, r=None):
+        r = r or {}
+        _row(rows, f"{r.get('text') or stage + ' check ' + repr(name)} [FAILED: {why}]", r.get("plain") or f"Did the {stage} check of {name} give a usable pass?", False, src,
+             r.get("method") or method, r.get("assumes"))
+    got = (res.get("rows") if isinstance(res, dict) else None) or []
+    for r in got:
+        try:
+            v, lim, op = float(r["value"]), float(r["limit"]), r["op"]
+        except (KeyError, TypeError, ValueError):
+            v = lim = op = math.nan
+        if not (math.isfinite(v) and math.isfinite(lim) and op in (">=", "<=")):
+            failed("no finite value, limit and comparison", r)
+        elif not r.get("pass") and (v >= lim if op == ">=" else v <= lim):
+            failed(f"the check reports a fail although {v:.4g} {op} {lim:.4g}", r)
+        else:
+            _row(rows, r.get("text") or f"{stage} check '{name}'", r.get("plain") or r.get("text") or f"Does {name} pass its {stage} check?", bool(r.get("pass")), src, r.get("method") or method, r.get("assumes"),
+                 value=v, limit=lim, op=op, unit=r.get("unit") or "")
+    if not got:
+        failed("the check returned no rows")
+    elif not res.get("pass") and all(r.get("pass") for r in got):
+        failed("the check reports a fail that none of its rows shows")
+    return all(q["value"] >= q["limit"] if q["op"] == ">=" else q["value"] <= q["limit"] for q in (x["verify"] for x in rows[n0:]))
 
 
 def _apply_clash_cfg(mech, cfg):
@@ -133,14 +185,15 @@ class _StageCache:
         return False
 
     def _tree(self):
-        return {os.path.relpath(os.path.join(r, f), self.work) for r, _, fs in os.walk(self.work) for f in fs}
+        """(file, mtime): a file written again in a reused output folder counts as this stage's output"""
+        return {(os.path.relpath(os.path.join(r, f), self.work), os.stat(os.path.join(r, f)).st_mtime_ns) for r, _, fs in os.walk(self.work) for f in fs}
 
     def save(self):
         if not self.enabled or self.mark is None:
             return
         n0, f0, s0, nf0 = self.mark
         try:
-            new = {n: open(os.path.join(self.work, n)).read() for n in self._tree() - f0}        # text files only; a stage that writes binaries is not cached
+            new = {n: open(os.path.join(self.work, n)).read() for n, _ in self._tree() - f0}        # text files only; a stage that writes binaries is not cached
         except UnicodeDecodeError:
             return
         try:
@@ -163,6 +216,9 @@ def verify(job, out, log, **opts):
     base = job.get("_dir", ".")
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
+    for old in ("seal/sealed_record.json", "report/report.html", "report/report.md"):      # a run that stops early must not leave an earlier run's verdict standing
+        if os.path.exists(os.path.join(out, old)):
+            os.remove(os.path.join(out, old))
     timing, rows, files, summary = {}, [], [], {}
     clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
     t0 = time.time()
@@ -403,6 +459,37 @@ def verify(job, out, log, **opts):
             _row(rows, f"Thermal '{r['name']}': {r['value']:.4g} {r['unit']} {op} {r['limit']}", f"Is '{r['name']}' within its limit when the temperature changes?", r["pass"], "work/thermal.json (this run)", r["what"],
                  "temperature change, coefficients and convection coefficient are the manifest's", value=float(r["value"]), limit=float(r["limit"]), op=op, unit=r["unit"])
         clk("thermal", t0)
+
+    for stage in SOLID_STAGES:
+        if stage not in stages:
+            continue
+        specs = stages[stage]
+        if not isinstance(specs, list) or not specs or not all(isinstance(sp, dict) for sp in specs):
+            raise BadJob(f"verify: stage {stage!r} must be a non-empty list of specs")
+        if CK.load(stage, {"specs": specs, "geometry": _file_hashes(specs, base)}):
+            continue
+        t0 = time.time()
+        results, good, crashed = [], {}, False
+        for spec in specs:
+            ts, name = time.time(), str(spec.get("name", stage))
+            try:
+                r = getattr(importlib.import_module("phlasma.cad.solid_" + stage), stage + "_check")(copy.deepcopy(spec), base)
+            except BadJob:
+                raise
+            except ImportError as e:
+                raise BadJob(f"verify: stage {stage!r} needs Netgen and scikit-fem (pip install -e .[cad,fea]): {e}")
+            except Exception as e:  # noqa: BLE001 - a solver that dies is a failed requirement, not a missing one
+                r, good[name], crashed = {"name": name, "pass": False, "rows": [], "error": repr(e)}, False, True
+                _row(rows, f"{stage} check '{name}' runs to an answer [FAILED: {e!r}]", f"Did the {stage} check of {name} finish?", False, f"work/{stage}.json (this run)", f"solid_{stage}")
+            else:
+                good[name] = _solid_rows(rows, stage, name, r)
+            results.append({**(r if isinstance(r, dict) else {"returned": repr(r)}), "name": name, "seconds": round(time.time() - ts, 2)})
+        _dump(os.path.join(work, stage + ".json"), results)
+        files.append(stage + ".json")
+        summary[stage] = good
+        clk(stage, t0)
+        if not crashed:          # a crash may be passing (memory), so it is tried again next time
+            CK.save()
 
     for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
         t0 = time.time()
