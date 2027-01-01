@@ -74,7 +74,11 @@ NUM = re.compile(r"(?<![\w.,/])(?P<sign>-\s?)?(?:(?P<whole>\d+)[\s-]+(?P<n>\d+)\
 
 
 def parse(text):
-    """the request module's answer when it has one the window can use, else the adapter's"""
+    """a garment when one is named; then the request module's answer when it has one the window can use, else the adapter's"""
+    from .garment_cues import parse as garment
+    g = garment(text)
+    if g:
+        return g
     try:
         from ..request.parse import parse as real
         r = real(text)

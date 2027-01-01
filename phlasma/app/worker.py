@@ -21,6 +21,8 @@ def main():
     from . import runs, sims, view
     a = runs._read(os.path.join(root, "app.json"))
     job = {**a["job"], "_dir": a.get("job_dir") or root}
+    if a["module"] == "garment" and a.get("parent") and runs.root_of(a["parent"]):
+        job["_parent"] = os.path.join(runs.root_of(a["parent"]), "out")  # an edited garment starts from the one it was edited from
     V = verbs(a["module"])
     run = run_verb(a["module"], a["verb"], V[a["verb"]], job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
     log = RunLog(os.path.join(root, "out", "log.jsonl"), echo=False)

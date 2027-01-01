@@ -15,3 +15,7 @@ base mesh (`makehuman/data/3dobjs/base.obj`) and the compiled macro morph target
 - Part ratings come from manufacturer datasheets (Trinamic TMC2209, ams AS5600, Avia HX711, Allegro A1104, Mean Well LRS-150-24, JST XH, Molex Micro-Fit); numbers only.
 - `printer.cfg` (Klipper, GPL-3.0) is read as a text file format by our own parser; no Klipper code is used.
 - The netlist is written in the KiCad `.net` S-expression format by our own writer (KiCad is GPL-3.0; none of its code is used). SKiDL (MIT) can read these netlists but is not a dependency.
+
+## Garment blocks (`phlasma/garment/draft.py`, `form.py`)
+
+- Drafting steps, default options and body proportions follow FreeSewing's Brian, Wahid and `models` packages (https://github.com/freesewing/freesewing), rewritten in Python. MIT License, Copyright (c) 2022 Joost De Cock. Permission is granted, free of charge, to deal in the software without restriction provided this notice is kept; it is provided "as is", without warranty of any kind. Each rule taken is named beside the code that uses it.

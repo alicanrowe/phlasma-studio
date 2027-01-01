@@ -58,11 +58,16 @@ _BODY = None  # a mesh body (garment/body_mesh.py) in place of the parametric ma
 
 
 def use_body(path=None):
-    """Select a mesh body from an npz (see body_mesh.py), or None for the parametric mannequin. Returns its rest arm angle."""
+    """Select a mesh body from an npz (see body_mesh.py), a made-to-measure tailor's form from a dict of girths (see form.py), or None
+    for the parametric mannequin. Returns its rest arm angle."""
     global _BODY
     if path is None:
         _BODY = None
         return None
+    if isinstance(path, dict):
+        from .form import Form
+        _BODY = Form(**path)
+        return _BODY.rest_arm_angle()
     from .body_mesh import Body
     _BODY = Body(path)
     return _BODY.rest_arm_angle()

@@ -68,3 +68,19 @@ def inputs_for(verb, job, stated=(), why=None):
         src = "stated" if k in stated else ("assumed" if given and why and k in why else ("set" if given else "default"))
         out.append({**s, "value": job.get(k, s["default"]), "source": src, "why": (why or {}).get(k, "")})
     return out
+
+
+# ---- garments (phlasma/garment/block.py); words and sizes in a request are read by garment_cues.py
+_MATERIALS = [{"value": "leather", "label": "Leather, 1.2 mm"}, {"value": "twill", "label": "Cotton twill, 8 oz"}]
+_COLOURS = [{"value": v, "label": v.capitalize()} for v in ("black", "oxblood", "natural", "brown", "navy", "stone")]
+CATALOG["vest"] = {"module": "garment", "title": "Sleeveless vest", "noun": ["vest", "waistcoat", "gilet"], "blurb": "Drafted to your chest, sewn and hung on a body your size.",
+                   "example": "A sleeveless leather vest for a 100 cm chest, 62 cm long", "slow": True,
+                   "inputs": [num("chest_mm", "Chest", "mm", 1000, 760, 1400, 5, True), num("length_mm", "Length, neck to hem", "mm", 620, 400, 900, 5, True), num("waist_mm", "Waist", "mm", 880, 560, 1360, 5), num("hip_mm", "Hips", "mm", 1000, 760, 1520, 5),
+                              num("ease_mm", "Room round the chest", "mm", 80, 30, 250, 5), num("shoulder_mm", "Shoulder width", "mm", 450, 340, 580, 5), choice("neckline", "Neckline", "v", [{"value": "v", "label": "V"}, {"value": "round", "label": "Round"}]),
+                              num("neck_drop_mm", "Neckline depth", "mm", 200, 70, 330, 5), choice("material", "Material", "leather", _MATERIALS), choice("colour", "Colour", "black", _COLOURS), num("allowance_mm", "Seam allowance", "mm", 10, 0, 25, 1),
+                              num("width_mm", "Hide or cloth width", "mm", 1500, 500, 2000, 10)]}
+CATALOG["skirt"] = {"module": "garment", "title": "A-line skirt", "noun": ["a-line skirt", "a line skirt", "skirt"], "blurb": "No darts: a cone cut to clear your hips, zip at the back.",
+                    "example": "An A-line skirt, 76 cm waist, 55 cm long", "slow": True,
+                    "inputs": [num("waist_mm", "Waist", "mm", 760, 560, 1200, 5, True), num("length_mm", "Length, waist to hem", "mm", 550, 300, 900, 5, True), num("hip_mm", "Hips", "mm", 1000, 760, 1520, 5), num("ease_mm", "Room round the hips", "mm", 40, 20, 200, 5),
+                               num("waist_ease_mm", "Room round the waist", "mm", 20, 10, 80, 5), num("flare_mm", "Extra width at the hem", "mm", 0, 0, 1200, 20), choice("material", "Material", "leather", _MATERIALS), choice("colour", "Colour", "black", _COLOURS),
+                               num("allowance_mm", "Seam allowance", "mm", 10, 0, 25, 1), num("width_mm", "Hide or cloth width", "mm", 1500, 500, 2000, 10)]}

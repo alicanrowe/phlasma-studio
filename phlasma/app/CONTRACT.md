@@ -11,7 +11,7 @@
 | `GET /api/runs` | `[Info]`, newest first. Agent runs (MCP, CLI) appear here too, `origin: "agent"` |
 | `GET /api/runs/ID` | Info: `{id, module, verb, title, request, origin, created, parent, status, seconds, headline}` |
 | `GET /api/runs/ID/view` | View (below). While the run is live: Info plus `inputs` |
-| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` (below), `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info) as soon as the verdict is in, then `sim` (Sim) for each stress simulation as it lands, then `end` `{}`. Leaving at `done` is fine; stay to `end` to get the simulations without a reload |
+| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` (below), `frame` `{sim, i, of, url}` (after one `drape_start`, see Live drape), `log` (raw line, not for people), `done` (Info) as soon as the verdict is in, then `sim` (Sim) for each stress simulation as it lands, then `end` `{}`. Leaving at `done` is fine; stay to `end` to get the simulations without a reload |
 | `POST /api/runs/ID/cancel {}` | stop it |
 | `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value or null}, result: "verified" or "buildable", run: id or null, change}], tried?, note?}`: single changes that were really run and cure a failed or refused run, smallest `change` first. The first call starts the search; ask again every second or so until `done`. Fixes appear as they are found and turn from buildable to verified |
 | `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, joints, dims}`, or `{unsupported: true, why}`, or `{superseded: true}` when a newer request for the same run overtook it (ignore it). See Preview |
@@ -35,7 +35,7 @@ Fixes: `set` goes over the run's own job; null removes the key (it lets go of a 
  checks:  [{id, name, question, status: "pass"|"fail"|"open", value, limit, op, unit, margin, yes_no, method, source, assumes, inputs: [keys that move it]}],
  failure: null or {title, reason, checks: [ids], fixes: []},
  sims:    [Sim], files: [{name, label, path, size, group: "make"|"drawing"|"proof"}],
- pattern: null or {pieces: [{name, outline: [[x, y]], grain?: [[x, y], [x, y]], seam?: [[x, y]]}], unit: "mm"},
+ pattern: null or {pieces: [{name, outline: [[x, y]], grain?: [[x, y], [x, y]], seam?: [[x, y]], size?: [w, h]}], unit: "mm"},
  record:  {status, digest, sealed_at, limits: [text], skipped: [name]}, view_error}
 ```
 Geometry is millimetres, Z up, right-handed. A dim with `input` edits that input. A dim with `pin` is a size the solver chose: editing it sends `{[pin]: [v, v]}` in the job, which holds it.
@@ -53,6 +53,15 @@ Sim, one of:
 - `{id, kind: "stress", title, part, state: "running"|"done"|"failed", glb, max_mpa, yield_mpa, max_disp_mm, loads: [{at, vec, label, kind?: "pressure"|"torque"}], fixed: [{at, label}], note, compare: {label, unit, simulated, formula, ratio}, peak_mpa?, peak_at?, disp_limit_mm?, allowed_mpa?, held_at_bolts_mpa?, compare_disp?, elements, seconds}`. `running` and `failed` have only id, kind, title, part, state (and a note when failed): view.json is written with `running`, and each is replaced when it lands. The GLB carries per-vertex `_VON_MISES` (MPa) and `_DISP` (mm, vec3), which three's GLTFLoader gives as `_von_mises` and `_disp`. The GLB, `at` and `vec` are in the part's own frame: apply the part's pose. Colour from 0 to `max_mpa` and clamp above it: where a part has perfectly sharp inside corners, `peak_mpa` at `peak_at` is higher but has no true value. `vec` is N, N m for a torque, a bare direction for a pressure. `compare` sets the simulation beside the record's own hand calculation.
 - `{id, kind: "chart", title, x: {label, unit, values}, series: [{label, values}], y: {label, unit}, limit: null or {label, value, good: "above"|"below"|"near"}, point: null or {x, y, label}, note}`. A null value is a gap. `good` is the side of the limit that passes. `state` is absent: charts are ready with the verdict.
 - `{id, kind: "drape", title, body_glb, glb (topology and final shape), frames: [url of raw little-endian float32 xyz in the GLB's vertex order, mm], dt}`
+
+### Garments (`vest`, `skirt`)
+- Live drape: one `drape_start` `{sim: "drape", body, glb, of}` as soon as the pieces stand round the body: `body` is the body's GLB (it never moves), `glb` the cloth's outer surface with its pieces still apart. Then `frame` `{sim, i, of, url}` about 45 to 90 times (a slow hanging cloth runs on until it is still, so `of` can grow; use the latest): raw little-endian float32 xyz, mm, in `glb`'s vertex order. Write it into the position attribute and recompute normals. All urls are under `/api/runs/ID/files/`. `progress` events give the stage in plain words and a percentage.
+- A part with `"context": true` is there to be looked past (the body): not listed as something to make, not in the export, drawn quietly.
+- `material` may also have `double_sided: true`, and `normal_map` (url) with `tile_mm`: the GLB's UVs are the flat pattern in mm, so set the texture's repeat to `1 / tile_mm`, wrapping both ways.
+- A dim may have `kind: "girth"`: `path` is the line the tape takes on the draped cloth (world mm) and `value` the body's measurement. `a` and `b` are its outermost points, for a plain label. Other dims may carry a `path` too, the same length followed along the cloth.
+- `pattern.pieces[i]`: `outline` is the cut line, `seam` the stitch line (a dart is part of the stitch line only), `grain` the grain arrow, `size` its width and height.
+- A drape sim has `material` (the cloth) so a replay looks like the result. Its `glb` holds the final shape, its `frames` the way there.
+- `parent` matters: an edited garment whose pieces have the same cut starts from its parent's drape and is done in about half the time.
 
 ## Look (binding)
 Black ground (`#000`). Real materials under neutral light, no green or other tint on parts. Fonts served from `/fonts`: Space Grotesk (display), DM Sans (text), IBM Plex Mono (figures). Text is HTML over the canvas, never drawn in the render. No debug readouts: no raw keys, ids, hashes, JSON, fps, axis gizmo clutter or log lines on screen; the sealed record's digest is behind a disclosure. Plain English, sentence case. Everything is vendored: the page works with the network unplugged.
