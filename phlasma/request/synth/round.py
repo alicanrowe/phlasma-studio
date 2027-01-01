@@ -87,7 +87,7 @@ def plan(spec):
     if ask.feature("rib") or ask.feature("cutout"):
         raise No("a rib or an unplaced cutout is not turned")
     floor = ask.dim("floor_thickness", "end_thickness")
-    bore_L = max([float(it["i"]["min_length_mm"]) for it in st.items if it["kind"] == "bore" and it["i"].get("min_length_mm")] or [0.0])
+    bore_L = max([st.bore_need(it) for it in st.items] or [0.0])
     L = st.t_pin
     if floor:
         if len(cups) != 1:
