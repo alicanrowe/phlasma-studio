@@ -242,5 +242,210 @@ def g142():
             "uncertain": "one leader of detail A has lost its text at the edge of the view (it points at the bulge), and another shows only '9.9', read as R19.9 because 99.8, 142 and 69.6 give 19.85"}
 
 
-JOBS = {147: g147, 142: g142}
+# ------------------------------------------------------------------------------------------------ 116: cast bracket with a cylinder tower
+def g116():
+    """x and y as in the front view, z towards the viewer: 0 at the lug's back, 65 the arm's front, 75 the rim's front. The tower's axis is parallel to y through (7.5, 35). The sheet marks a section A-A
+    through the tower and the two pockets and does not show it, so every depth along that section is a guess and is named below"""
+    s5, c5 = math.sin(5 * DEG), math.cos(5 * DEG)
+    L0, RL = (-102.05, 10.34), 117.5 - 102.05
+    yc = (-s5 * L0[0] + c5 * L0[1] + RL + 35 + s5 * -77.5) / c5          # centre of the R35, which touches x = -42.5 and the 5 degree line
+    t35, tl = (-77.5 + 35 * s5, yc - 35 * c5), (L0[0] - RL * s5, L0[1] + RL * c5)
+    low = (-112.6, L0[1] - math.sqrt(RL ** 2 - (112.6 + L0[0]) ** 2))
+    H, B, TW = (-30.5, 62.5), (45.5, 6.5), (7.5, 35.0)
+    F, n = [], {}
+
+    def ex(i, loop, depth, **k):
+        m = {q: k.pop(q) for q in ("mode", "allow_overlap") if q in k}
+        f, nn = sketch(i + "_s", {"p": loop}, **k)
+        F.extend([f, {"id": i, "type": "extrude", "sketch": i + "_s", "outer": nn["p"], "depth": depth, **m}])
+    cut = lambda i, lo, hi: F.append({"id": i, "type": "box", "min": list(lo), "size": [b - a for a, b in zip(lo, hi)], "mode": "cut"})
+    bore = lambda i, p, a, d, l: F.append({"id": i, "type": "cylinder", "base": list(p), "axis": a, "d": d, "length": l, "mode": "cut"})
+    tap = lambda i, p, a, th, dp: F.append({"id": i, "type": "hole_at", "at": list(p), "axis": a, "thread": th, **({"depth": dp} if dp else {"through": True})})
+    ex("body", [(-112.6, -5.5), (*B[:1], -5.5, B, 1), (57.5, 6.5), (57.5, 67, (50, 67), 1), (50, 74.5), (-34.5, 74.5, (-34.5, 66.5), 1), (-42.5, 66.5), (-42.5, yc, (-77.5, yc), -1), t35, (*tl, L0, 1), low], 60, offset=5)
+    cut("step", (-120, -10, 4), (-99.5, 30, 10))
+    a0 = 20 * DEG
+    ex("rim", [(45.5, -5.5, B, 1), (57.5, 6.5), (57.5, 69, (50, 69), 1), (50 - math.sqrt(26), 74.5), (-34.5, 74.5, (-34.5, 66.5), 1), (-42.5, 66.5), (-42.5, yc, H, 1),
+               (-18.5, H[1] - math.sqrt(144 + (yc - 62.5) ** 2 - 144)), (-18.5, 66.5), (41.1, 66.5), (49.5, 59.2), (49.5, 18.5), (37.5, 18.5, (37.5, 14.5), 1), (33.5, 14.5), (33.5, 6.5, B, 1)], 10, offset=65)
+    ex("bump", [(57.5, 67), (57.5, 69, (50, 69), 1), (50 - math.sqrt(26), 74.5), (50, 74.5, (50, 67), -1)], 15, offset=50)
+    ex("lug", [(40, -5.5), (102.5, -5.5, (102.5, 9.5), 1), (102.5, 24.5), (72.5, 24.5, (72.5, 39.5), -1), (57.5, 39.5), (40, 39.5)], 43)
+    ex("sweepdown", [(62.5, 43, (87.5, 43), 1), (87.5, 18), (130, 18), (130, 60), (62.5, 60)], 60, plane="XZ", offset=-50, mode="cut")
+    ex("pad", [(33.5, -5.5), (45, -5.5), (45, 34.5), (33.5, 34.5)], 5)
+    cut("padtop", (30, 34.5, -1), (90, 60, 5))
+    # tower: a D, 60 wide, round at the back; flared R8 into the body
+    X = lambda u: TW[0] + u
+    ex("tower", [(X(-30), 65), (X(-30), 35, TW, 1), (X(30), 35), (X(30), 65)], 70, plane="XZ", offset=5.5)
+    F.append({"id": "flare", "type": "revolve", "axis": "y", "at": [7.5, 0, 35], "profile": [[25, -13.5], [30, -13.5], {"via": [38 - 8 * math.sqrt(.5), -13.5 + 8 * math.sqrt(.5)], "to": [38, -5.5]}, [25, -5.5]]})
+    cut("flare_back", (-40, -14, -10), (60, -5.5, 0))
+    cut("flare_back2", (-40, -14, 0), (60, -5.5, 5))
+    cut("flare_front", (-40, -14, 65), (60, -5.5, 80))
+    for i, k in (("flare_l", -1), ("flare_r", 1)):
+        loop = [(X(30 * k), -5.5), (X(30 * k), -13.5, (X(38 * k), -13.5), -k), (X(38 * k), -5.5)]
+        ex(i, loop, 30, offset=35)
+    q = math.sqrt(35 ** 2 - 29 ** 2)
+    half = [(14, 0, (14, 10), 1), (24, 10), (24, 35 - q, (29, 35 - q), -1), (30 * 29 / 35, 35 - 30 * q / 35, (0, 35), 1), (30, 35), (30, 49, (35, 49), -1), (31, 52, (23, 58), 1), (29, 66), (17, 66), (14, 65)]
+    other = []
+    for j in range(len(half) - 1, -1, -1):          # the mirrored half, run backwards: an arc belongs to the corner it leaves, which is now its other end
+        p = half[j]
+        arc = half[j - 1][2:] if j else ()
+        other.append((X(-p[0]), p[1], *(((X(-arc[0][0]), arc[0][1]), arc[1]) if arc else ())))
+    ex("flange", [(X(p[0]), p[1], *(((X(p[2][0]), p[2][1]), p[3]) if len(p) > 2 else ())) for p in half] + other, 10, plane="XZ", offset=65.5)
+    F.append({"id": "lip", "type": "cylinder", "base": [7.5, -75.5, 35], "axis": "-y", "d": 44, "length": 1})
+    bore("bore", (7.5, -80, 35), "+y", 40, 94.5)
+    # pockets
+    rr = lambda x0, y0, x1, y1, r: [(x0 + r, y0), (x1 - r, y0, (x1 - r, y0 + r), 1), (x1, y0 + r), (x1, y1 - r, (x1 - r, y1 - r), 1), (x1 - r, y1), (x0 + r, y1, (x0 + r, y1 - r), 1), (x0, y1 - r), (x0, y0 + r, (x0 + r, y0 + r), 1)]
+    up = lambda i, loop, z0, z1: ex(i, loop, z1 - z0, offset=z0, mode="cut")
+    up("pocket26", rr(-18.5, 38.5, 7.5, 66.5, 3), 25, 65)
+    up("pocket34", [(18.5, 38.5), (46.5, 38.5, (46.5, 41.5), 1), (49.5, 41.5), (49.5, 59.2), (41.1, 66.5), (18.5, 66.5, (18.5, 63.5), 1), (15.5, 63.5), (15.5, 41.5, (18.5, 41.5), 1)], 25, 65)
+    a, b, d = (-81.64, 14.59), (-39.5, 18.27), (-39.5, 14.59 - 3.68)
+    w = math.atan2(b[1] - a[1], b[0] - a[0])
+    o = lambda p, q: (p[0] + 5 * math.cos(q), p[1] + 5 * math.sin(q))
+    up("wedge", [(*o(a, w + math.pi / 2), a, 1), o(a, -w - math.pi / 2), (*o(d, -w - math.pi / 2), d, 1), o(d, 0), (*o(b, 0), b, 1), o(b, w + math.pi / 2)], 61, 65)
+    cut("band", (-87.5, -8, 5), (-32.5, -2.5, 65))
+    ex("under", [(x, z, *c) for x, z, *c in rr(-87.5, 13, -32.5, 45, 5)], 5.5, plane="XZ", offset=-3, mode="cut")
+    up("window44", rr(-14.5, -57.5, 29.5, -13.5, 5), 64.5, 65)
+    up("window", rr(-2.5, -48.4, 17.5, -28.4, 5), 50, 64.5)
+    up("square", rr(-2.5, -5.5, 17.5, 14.5, 4), 64.5, 65)
+    # holes
+    bore("h14", (*L0, 70), "-z", 14, 50)
+    F.append({"id": "h14tip", "type": "revolve", "axis": "z", "at": [*L0, 0], "profile": [[0, 20], [7, 20], [0, 20 - 7 / math.tan(59 * DEG)]], "mode": "cut"})
+    bore("h14r", (102.5, 9.5, -1), "+z", 14, 30)
+    bore("h155", (*B, -1), "+z", 15.5, 80)
+    bore("h155b", (*H, 0), "+z", 15.5, 80)
+    bore("h13", (-30.5, 43.5, 70), "-z", 13, 35)
+    tap("m6a", (11.5, 69.5, 75), "-z", "M6", 15)
+    tap("m8", (50, 69.5, 75), "-z", "M8", None)
+    tap("m3", (37.5, 14.5, 75), "-z", "M3", 7)
+    tap("m6b", (-12.5, 8.5, 65), "-z", "M6", 15)
+    tap("m6c", (-25.5, 1.5, 65), "-z", "M6", 15)
+    for k in (-1, 1):
+        bore(f"m8f{k + 1}", (X(14 * k), -75.5, 10), "+y", 6.8, 20)
+        bore(f"m10f{k + 1}", (X(23 * k), -75.5, 58), "+y", 8.5, 20)
+    bore("side", (-15.5, -71, 66), "-z", 4.2, 8)
+    tap("m4a", (-93.4, -5.5, 10.1), "+y", "M4", 8)
+    tap("m4b", (-107.3, -5.5, 17.2), "+y", "M4", 8)
+    # ---- the dimension list
+    X1, Y1, Z1 = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    neg = lambda v: tuple(-t for t in v)
+    hz = lambda c, z, r, **k: round_(c[0], c[1], z, r, False, **k)
+    hy = lambda x, z, y, r, **k: round_(x, y, z, r, False, "y", **k)
+    end = lambda p, v: [(*[q + E * t for q, t in zip(p, v)], True), (*[q - E * t for q, t in zip(p, v)], False)]          # a blind hole's end, v = the direction it was drilled in
+    cyl = lambda c, z, r, A, solid=True: [q for a_ in A for q in round_(c[0], c[1], z, r, solid, n=1, a0=a_)]
+    cy = lambda u, zc, y, r, A, solid=True: [q for a_ in A for q in round_(X(u), y, zc, r, solid, "y", n=1, a0=a_)]
+    line = lambda p, a_, t, z: face((p[0] + t * math.cos(a_), p[1] + t * math.sin(a_), z), (-math.sin(a_), math.cos(a_), 0))
+    wedge_lo = [(x, y, z, not m) for t in (10, 30) for x, y, z, m in face((*[p + t * q for p, q in zip(o(a, -w - math.pi / 2), (math.cos(w), -math.sin(w)))], 63), (-s5, -c5, 0))]
+    wedge_hi = [(x, y, z, not m) for t in (10, 30) for x, y, z, m in face((*[p + t * q for p, q in zip(o(a, w + math.pi / 2), (math.cos(w), math.sin(w)))], 63), (-s5, c5, 0))]
+    flip = lambda P: [(x, y, z, not m) for x, y, z, m in P]
+    probes = [("117.5 left", face((-117.5, 10.34, 40), neg(X1))), ("117.5 right", face((117.5, 9.5, 9), X1)), ("235", face((-117.5, 10.34, 40), neg(X1)) + face((117.5, 9.5, 9), X1)),
+              ("102.05, 10.34, dia 14, 45 deep", hz(L0, 40, 7) + [(L0[0] + 6.96, L0[1], 20 + E, False), (L0[0] + 6.96, L0[1], 20 - E, True)]), ("102.5, 9.5, dia 14", hz((102.5, 9.5), 9, 7)),
+              ("81.64, 14.59, R5", cyl(a, 63, 5, (110, 180, 250), False)), ("39.5, 18.27", cyl(b, 63, 5, (10, 45, 80), False)), ("5 deg, wedge", wedge_hi + wedge_lo), ("5 deg, arm", line(tl, 5 * DEG, 8, 40) + line(tl, 5 * DEG, 24, 40)),
+              ("42.5", face((-42.5, 64.8, 40), neg(X1))), ("49.5", flip(face((49.5, 30, 70), X1))), ("50, 69.5, M8 through", hz((50, 69.5), 74, 3.4) + hz((50, 69.5), 40, 3.4) + hz((50, 69.5), 6, 3.4)),
+              ("11.5, 69.5, M6 15 deep", hz((11.5, 69.5), 65, 2.5) + end((11.5 + 2, 69.5, 60), neg(Z1))), ("30.5 and 62.5", hz(H, 70, 7.75) + hz(H, 8, 7.75)), ("30.5 and 43.5", hz((-30.5, 43.5), 50, 6.5)),
+              ("28", flip(face((0, 38.5, 60), neg(Y1)) + face((0, 66.5, 60), Y1))), ("26", flip(face((-18.5, 50, 60), neg(X1)) + face((7.5, 50, 60), X1))), ("34", flip(face((15.5, 50, 60), neg(X1)) + face((49.5, 50, 60), X1))),
+              ("37.5, 14.5, M3 7 deep", hz((37.5, 14.5), 71, 1.25) + end((37.5 + .9, 14.5, 68), neg(Z1))), ("R15", cyl((72.5, 39.5), 30, 15, (200, 215), False) + cyl((72.5, 39.5), 12, 15, (200, 235, 260), False)),
+              ("R35", cyl((-77.5, yc), 40, 35, (-80, -50, -20, -5), False)), ("74.5", face((0, 74.5, 40), Y1)), ("153", face((50, 76.5, 70), Y1) + face((7.5 + 21, -76.5, 35), neg(Y1))), ("76.5", face((7.5 + 21, -76.5, 35), neg(Y1))),
+              ("8.5, 12.5, M6", hz((-12.5, 8.5), 58, 2.5)), ("1.5, 25.5 (M6)", hz((-25.5, 1.5), 58, 2.5)), ("dia 5, 15 deep, 2x", end((-12.5 + 2, 8.5, 50), neg(Z1)) + end((-25.5 + 2, 1.5, 50), neg(Z1))), ("6.5, dia 15.5", hz(B, 5, 7.75) + hz(B, 40, 7.75) + hz(B, 72, 7.75)),
+              ("71, 15.5", round_(-15.5, -71, 64, 2.1, False)), ("R8", flip([q for k in (-1, 1) for t in (20, 45, 70) for q in face((X(k * (38 - 8 * math.cos(t * DEG))), -13.5 + 8 * math.sin(t * DEG), 50), (-k * math.cos(t * DEG), math.sin(t * DEG), 0))])),
+              ("11 flange", face((X(31.5), -65.5, 58), Y1)), ("22.5", face((-22.5, -40, 50), neg(X1))), ("37.5", face((37.5, -40, 50), X1)), ("25.5", face((-25.5, -70, 58), neg(X1))), ("40.5", face((40.5, -70, 58), X1)),
+              ("75", face((45.5 + 9.5, 6.5, 75), Z1) + face((55, 6.5, 0), neg(Z1))), ("65", face((-60, 25, 65), Z1)), ("5 pad", face((20, 30, 5), neg(Z1)) + face((40, 20, 0), neg(Z1))), ("5 step", face((-105, 0, 10), neg(Z1)) + face((-95, 0, 5), neg(Z1))),
+              ("18", face((95, 20, 18), Z1)), ("R25", flip([(x, y, z, m) for t in (200, 225, 250) for x, y, z, m in face((87.5 + 25 * math.cos(t * DEG), 10, 43 + 25 * math.sin(t * DEG)), (math.cos(t * DEG), 0, math.sin(t * DEG)))])),
+              ("23, 23, M10 20 deep", hy(X(-23), 58, -62, 4.25) + hy(X(23), 58, -62, 4.25) + end((X(-23) + 3, -55.5, 58), Y1) + end((X(23) + 3, -55.5, 58), Y1)), ("21.5, 14, M8 20 deep", hy(X(14), 10, -70, 3.4) + hy(X(-14), 10, -70, 3.4) + [(X(14 * k), y, 10 + 2.5, m) for k in (-1, 1) for y, m in ((-55.5 - E, False), (-55.5 + E, True))]),
+              ("7.5, dia 40", hy(7.5, 35, -72, 20) + hy(7.5, 35, -25, 20, n=3, a0=170)), ("dia 44", round_(7.5, -76, 35, 22, True, "y")), ("60 and 8.5: recess in the underside", flip(face((-60, 0, 13), neg(Z1)) + face((-60, 0, 45), Z1))), ("55 wide", flip(face((-87.5, 0, 29), neg(X1)) + face((-32.5, 0, 29), X1))),
+              ("32", flip(face((-50, 0, 13), neg(Z1)) + face((-50, 0, 45), Z1))), ("R5 recess", flip([q for x, z, s_, t_ in ((-82.5, 18, -1, -1), (-37.5, 40, 1, 1)) for q in face((x + s_ * 5 * math.sqrt(.5), 0, z + t_ * 5 * math.sqrt(.5)), (s_ * math.sqrt(.5), 0, t_ * math.sqrt(.5)))])),
+              ("R10 flange top", cy(14, 10, -70, 10, (-80, -45, -10)) + cy(-14, 10, -70, 10, (190, 225, 260))), ("R10 flange ears", cy(23, 58, -70, 10, (-25, 10, 40)) + cy(-23, 58, -70, 10, (140, 170, 205))),
+              ("R5, upper", cy(29, 35 - q, -70, 5, (165, 155), False) + cy(-29, 35 - q, -70, 5, (15, 25), False)), ("R5, lower", cy(35, 49, -70, 5, (170, 155), False) + cy(-35, 49, -70, 5, (10, 25), False)),
+              ("55 high", face((-105, 0, 10), neg(Z1)) + face((-105, 0, 65), Z1)), ("60 high", face((-95, 0, 5), neg(Z1)) + face((-95, 0, 65), Z1)), ("70", face((20, 30, 5), neg(Z1)) + face((20, 70, 75), Z1)),
+              ("M4, 8 deep, 2x", hy(-93.4, 10.1, -2, 1.65) + hy(-107.3, 17.2, -2, 1.65) + end((-93.4 + 1, 2.5, 10.1), Y1) + end((-107.3 + 1, 2.5, 17.2), Y1))]
+    reqs = [{"id": "overall", "type": "bbox", "min_mm": [-117.5, -76.5, 0], "max_mm": [117.5, 76.5, 75]}, {"type": "bodies", "count": 1}, {"id": "2 x dia 15.5", "type": "holes", "d_mm": 15.5, "axis": "z", "count": 2, "through": True},
+            {"id": "2 x dia 14", "type": "holes", "d_mm": 14, "axis": "z", "count": 2}, {"id": "bore", "type": "holes", "d_mm": 40, "axis": "y", "count": 1}, {"id": "lip", "type": "bosses", "d_mm": 44, "axis": "y", "count": 1}]
+    reqs += [{"id": i, "type": "holes", "d_mm": d_, "axis": ax, "count": k, **({"depth_mm": dp} if dp else {"through": True})} for i, d_, ax, k, dp in
+             (("M8 front", 6.8, "y", 2, 20), ("M10", 8.5, "y", 2, 20), ("M4", 3.3, "y", 2, 8), ("M8 through", 6.75, "z", 1, None), ("dia 13", 13, "z", 1, 30), ("M6", 5, "z", 3, 15), ("dia 4.2 into an M10", 4.2, "z", 1, None), ("M3", 2.5, "z", 1, 7))]
+    reqs.append({"id": "volume by adding up level slices", "type": "volume", "value_mm3": _slices116(yc, a, b, d), "tol_pct": 0.5})
+    return {"verb": "feature_tree", "job": {"name": "g116", "features": F, "requirements": reqs}, "probes": probes,
+            "unstated": "everything only section A-A would show: depth of the bore (to y = 14.5), of the two pockets (40), of the underside recess (5) and of the three shallow windows; dia 13 and its depth, dia 15.5 of the upper "
+                        "hole, the small hole at 15.5 / 71 (4.2), places of the M4 and M10 / M8 holes along z, step x = 62.5 and height 43, rim and corner radii (measured off the sheet). Left out: the small chamfers at the holes and "
+                        "front edges, the recess with a round mark on the tower's side, the round mark under the left boss",
+            "uncertain": "section A-A is marked on the sheet but not drawn, so the inside is a guess; 69.50-2X is read as the M6 and the M8, though the M8's centre mark looks 0.4 lower"}
+
+
+def _slices116(yc, a, b, d, h=.25):
+    """volume of 116 from areas of level slices, drawn with shapely from the sheet's numbers and not from the features; taps and the taps' points are in it as plain cylinders"""
+    from shapely.geometry import Point, Polygon, box
+    from shapely.ops import unary_union
+    disc = lambda c, r: Point(*c).buffer(r, 64)
+    arm = unary_union([disc((-102.05, 10.34), 15.45), box(-112.6, -5.5, -32.5, 10.34)]).union(Polygon([(-102.05, -5.5), (-40, -5.5), (-40, 25.79 + (62.05 + 1.35) * math.tan(5 * DEG) + .06), (-103.4, 25.73)]))
+    arm = arm.difference(box(-120, -10, -112.6, 5)).union(box(-42.5, -5.5, 57.5, 74.5))
+    web = box(-77.5, 20, -42.5, yc).difference(disc((-77.5, yc), 35))          # under the R35
+    arm = arm.union(web)
+    corner = lambda x, y, sx, sy, r: box(min(x, x + sx * r), min(y, y + sy * r), max(x, x + sx * r), max(y, y + sy * r)).difference(disc((x + sx * r, y + sy * r), r))
+    arm = arm.difference(corner(-42.5, 74.5, 1, -1, 8)).difference(corner(57.5, -5.5, -1, 1, 12))
+    plain = arm.difference(corner(57.5, 74.5, -1, -1, 7.5))
+    bumped = plain.union(disc((50, 69), 7.5)).union(box(50, 60, 57.5, 69))
+    inner = Polygon([(-18.5, 66.5), (41.1, 66.5), (49.5, 59.2), (49.5, 18.5), (37.5, 18.5), (33.5, 18.5), (33.5, -5.5), (-18.5, -5.5)])
+    rim = bumped.difference(box(-130, -10, -42.5, 80)).difference(inner).difference(box(-42.5, -10, -18.5, 62.5)).union(disc((-30.5, 62.5), 12)).union(disc((37.5, 14.5), 4)).union(box(33.5, 6.5, 45.5, 14.5))
+    rim = rim.union(disc((45.5, 6.5), 12)).difference(box(-18.5, -10, 33.5, 30)).difference(disc((-130, 0), 1))
+    lug = unary_union([box(40, -5.5, 102.5, 24.5), disc((102.5, 9.5), 15), box(40, 24.5, 57.5, 39.5), corner(57.5, 24.5, 1, 1, 15)])
+    rnd = lambda x0, y0, x1, y1, r: box(x0 + r, y0 + r, x1 - r, y1 - r).buffer(r, 64)
+    wedge = unary_union([disc(p, 5) for p in (a, b, d)]).convex_hull
+    p34 = rnd(15.5, 38.5, 49.5, 66.5, 3).difference(Polygon([(41.1, 66.5), (49.5, 59.2), (60, 59.2), (60, 80), (41.1, 80)]))
+    half = lambda r, z: math.sqrt(max(0, r * r - (z - 35) ** 2))
+    total, z = 0.0, h / 2
+    while z < 75:
+        S = Polygon()
+        if 5 < z < 65:
+            S = (bumped if z > 50 else plain).difference(box(-130, -10, -99.5, 40) if z < 10 else Polygon())
+            S = S.difference(box(-87.5, -8, -32.5, -2.5))
+            w = 30 if z > 35 else half(30, z)
+            S = S.union(box(7.5 - w, -75.5, 7.5 + w, -5.5))
+            if z > 35:
+                S = unary_union([S, corner(37.5, -5.5, 1, -1, 8), corner(-22.5, -5.5, -1, -1, 8)])
+            else:          # the flare turned about the tower's axis
+                n = 40
+                S = S.union(unary_union([box(7.5 - q, -13.5 + 8 * k / n, 7.5 + q, -5.5) for k in range(n) for q in [half(38 - math.sqrt(64 - (8 * (k + .5) / n) ** 2), z)] if q > 0]))
+            x = -87.5, -32.5
+            if 13 < z < 45:
+                t = min(5, z - 13, 45 - z)
+                e = 5 - math.sqrt(25 - (5 - t) ** 2)
+                S = S.difference(box(x[0] + e, -3, x[1] - e, 2.5))
+            if z > 25:
+                S = S.difference(rnd(-18.5, 38.5, 7.5, 66.5, 3)).difference(p34)
+            if z > 61:
+                S = S.difference(wedge)
+            if z > 64.5:
+                S = S.difference(rnd(-14.5, -57.5, 29.5, -13.5, 5)).difference(rnd(-2.5, -5.5, 17.5, 14.5, 4))
+            if z > 50:
+                S = S.difference(rnd(-2.5, -48.4, 17.5, -28.4, 5))
+                S = S.difference(disc((-12.5, 8.5), 2.5)).difference(disc((-25.5, 1.5), 2.5))
+            if z > 35:
+                S = S.difference(disc((-30.5, 43.5), 6.5))
+            if z > 20:
+                S = S.difference(disc((-102.05, 10.34), 7))
+        if z > 65:
+            S = rim
+        if z < 43:
+            L = lug.intersection(box(0, -10, 62.5 if z > 43 else 87.5 - math.sqrt(625 - (43 - z) ** 2) if z > 18 else 130, 34.5 if z < 5 else 60))
+            S = S.union(L).union(box(33.5, -5.5, 45, 34.5) if z < 5 else Polygon())
+        if z < 66:          # flange: widest half width at this height
+            w = 14 + half_(10, z - 10) if z < 10 else 24 if z < 15.4 else max(29 - half_(5, z - 15.404) if z < 18.3 else 0, half(30, z) if z < 35 else 30, 35 - half_(5, z - 49) if 49 < z < 52 else 0, 23 + half_(10, z - 58) if z > 52 else 0)
+            F_ = box(7.5 - w, -75.5, 7.5 + w, -65.5)
+            S = S.union(F_.difference(box(7.5 - 14 - 3 * (z - 65), -80, 7.5 + 14 + 3 * (z - 65), -60)) if z > 65 else F_)
+            S = S.union(box(7.5 - half(22, z), -76.5, 7.5 + half(22, z), -75.5)) if abs(z - 35) < 22 else S
+            if abs(z - 35) < 20:
+                S = S.difference(box(7.5 - half(20, z), -80, 7.5 + half(20, z), 14.5))
+            for u, zc, r, y0, y1 in ((-14, 10, 3.4, -75.5, -55.5), (14, 10, 3.4, -75.5, -55.5), (-23, 58, 4.25, -75.5, -55.5), (23, 58, 4.25, -75.5, -55.5), (-100.9, 10.1, 1.65, -5.5, 2.5), (-114.8, 17.2, 1.65, -5.5, 2.5)):
+                if abs(z - zc) < r:
+                    S = S.difference(box(7.5 + u - half_(r, z - zc), y0, 7.5 + u + half_(r, z - zc), y1))
+        S = S.difference(disc((45.5, 6.5), 7.75)).difference(disc((-30.5, 62.5), 7.75)).difference(disc((102.5, 9.5), 7)).difference(disc((50, 69.5), 3.375))
+        if z > 60:
+            S = S.difference(disc((11.5, 69.5), 2.5))
+        if z > 68:
+            S = S.difference(disc((37.5, 14.5), 1.25))
+        total, z = total + S.area * h, z + h
+    return total
+
+
+def half_(r, q):
+    return math.sqrt(max(0, r * r - q * q))
+
+
+JOBS = {147: g147, 142: g142, 116: g116}
 NOT_BUILT = {}
