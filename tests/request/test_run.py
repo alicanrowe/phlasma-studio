@@ -411,3 +411,15 @@ def test_the_facts_reader_learns_nothing_of_the_other_reading():
     s, f = R.feedback(doc)
     assert any("470.2" in x for x in s)
     assert len(f) == 1 and "18 inches" in f[0] and not any(w in f[0] for w in ("470", "13", "secret_dim", "C45", "described", "size_mm"))
+
+
+def test_a_load_onto_the_ground_behind_the_bolts_is_said():
+    s = lambda f, n="-z": {"interfaces": [{"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": n}], "loads": [{"on": "p", "force_n": f}]}
+    assert "stands clear on its bolts" in R._on_ground(s([0, 0, -490]))[0]
+    assert R._on_ground(s([0, 0, 490])) == [] and R._on_ground(s([0, 0, -490], "-y")) == []      # a pull off the ceiling, a shelf on a wall
+
+
+def test_the_process_said_is_the_one_judged():
+    d = {"assumed": [{"key": "process", "value": "cnc", "why": "none named"}]}
+    R._made_by(d, {"detail": {"process": "laser", "process_notes": ["keyway is broached"]}})
+    assert d["assumed"][0]["value"] == "laser" and "cnc" in d["assumed"][0]["why"] and d["assumed"][1]["value"] == "keyway is broached"

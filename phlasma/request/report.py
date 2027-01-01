@@ -12,7 +12,7 @@ def _cell(x):
 
 def _row(r):
     if isinstance(r.get("value"), (int, float)) and isinstance(r.get("limit"), (int, float)) and r.get("unit") not in ("pass", None):
-        a, b = f"{_n(r['value'])} {r.get('unit') or ''}".strip(), f"{r.get('op', '')} {_n(r['limit'])} {r.get('unit') or ''}".strip()
+        a, b = f"{_n(r['value'])} {r.get('unit') or ''}".strip() if abs(r["value"]) < 1e8 else "none in the part", f"{r.get('op', '')} {_n(r['limit'])} {r.get('unit') or ''}".strip()
     else:
         a, b = ("yes" if r["ok"] else "no") if r.get("unit") in ("pass", None) else _n(r.get("value")), "pass" if r.get("limit") is None or r.get("unit") in ("pass", None) else _n(r["limit"])
     return f"| {_cell(r.get('name'))} | {_cell(a)} | {_cell(b)} | {('yes, warning' if r.get('warning') else 'yes') if r['ok'] else '**NO**'} | {_cell(r.get('source') or '')} |"

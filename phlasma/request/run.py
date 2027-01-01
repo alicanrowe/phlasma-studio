@@ -1153,9 +1153,33 @@ def make(job, out, log, **opts):
 
 def _warned(doc, res):
     """what passed with a remark, and the facts no measuring tool could check: both go beside the verdict, so neither is missed in the table"""
-    doc["warnings"] = list(dict.fromkeys([str(r["warning"]) for r in res.get("rows") or [] if r.get("warning")] + [str(w) for w in (res.get("detail") or {}).get("warnings") or []]))
+    doc["warnings"] = list(dict.fromkeys([str(r["warning"]) for r in res.get("rows") or [] if r.get("warning")] + [str(w) for w in (res.get("detail") or {}).get("warnings") or []] + _on_ground(doc.get("spec") or {})))
     both = [*((doc.get("facts") or {}).get("unmeasured") or []), *(res.get("unmeasured") or [])]
     doc["unmeasured"] = [u for n, u in enumerate(both) if u not in both[:n]]
+
+
+def _on_ground(spec):
+    """the judge puts a flat wall behind the whole of a bolted face. A load that presses the part into that wall goes straight through to it, so strength and sag look far better than for a
+    part that stands clear on its bolts. Half the force along the normal: MY CHOICE"""
+    out = []
+    for i in spec.get("interfaces") or []:
+        n = str(i.get("normal") or "")
+        if i.get("role") != "fixed" or i.get("kind") != "bolt_pattern" or not re.fullmatch(r"[+-][xyz]", n):
+            continue
+        k, sg = "xyz".index(n[1]), 1 if n[0] == "+" else -1
+        for L in spec.get("loads") or []:
+            F = L.get("force_n") or [0, 0, 0]
+            if all(isinstance(v, (int, float)) for v in F) and F[k] * sg > 0.5 * math.hypot(*F):
+                out.append(f"{L.get('case') or 'main'}: this load presses the part onto what it is bolted to, and strength and deflection were worked out with flat, solid backing behind the whole face. "
+                           "If the part stands clear on its bolts or on spacers, they do NOT hold: it will bend more")
+    return list(dict.fromkeys(out))
+
+
+def _made_by(doc, res):
+    """the judge may take another process than the one assumed here when the shape suits it better: say the one the rows are for"""
+    used = (res.get("detail") or {}).get("process")
+    doc["assumed"] = [{**a, "value": used, "why": f"{a.get('why') or ''}; the judge found that this shape suits {used} better than {a['value']}"} if used and isinstance(a, dict) and a.get("key") == "process" and a.get("value") != used else a
+                      for a in doc["assumed"]] + [{"key": "how", "value": n, "why": "the making rows count on it"} for n in (res.get("detail") or {}).get("process_notes") or []]
 
 
 def _make(spec, doc, out, log, stages, judge, opts):
@@ -1224,6 +1248,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         return
     from . import files as F
     _warned(doc, fin)
+    _made_by(doc, fin)
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
