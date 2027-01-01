@@ -183,4 +183,118 @@ def first():
     return J
 
 
-TABLES = {"A1": ("A", first)}
+# ------------------------------------------------------------------------------------------------ set B: feature histories (feature_tree), using what was added after set A
+def sketch(i, pts, lines=(), arcs=None, circles=None, free=(), **k):
+    """every point fixed, except the second end of an arc: its circle already holds it, and `free` gives the one constraint that is left"""
+    arcs, circles = arcs or {}, circles or {}
+    ends = {a[2] for a in arcs.values()}
+    return {"id": i, "type": "sketch", "points": {n: list(p) for n, p in pts.items()}, "lines": {n: list(n) for n in lines}, "arcs": arcs, "circles": circles,
+            "constraints": [{"type": "fix", "p": n} for n in pts if n not in ends] + [{"type": "radius", "circle": c, "r": v[1]} for c, v in circles.items()] + list(free), **k}
+
+
+SIDES = ["ab", "bc", "cd", "da"]
+
+
+def block(i, x, y, h, z=0.0, at=(0, 0), **k):
+    """a centred x by y outline at height z, extruded h"""
+    (u, v), a, b = at, x / 2, y / 2
+    return [sketch("s_" + i, {"a": (u - a, v - b), "b": (u + a, v - b), "c": (u + a, v + b), "d": (u - a, v + b)}, SIDES, offset=z), {"id": i, "type": "extrude", "sketch": "s_" + i, "outer": SIDES, "depth": h, **k}]
+
+
+def rounds(i, d, h, z=0.0, at=((0, 0),), type="extrude", **k):
+    """circles of diameter d at height z, extruded h; type="hole" cuts them right through"""
+    return [sketch("s_" + i, {f"p{n}": p for n, p in enumerate(at)}, circles={f"c{n}": [f"p{n}", d / 2] for n in range(len(at))}, offset=z),
+            {"id": i, "type": type, "sketch": "s_" + i, "circles": [f"c{n}" for n in range(len(at))], **({"through": True} if h is None else {"depth": h}), **k}]
+
+
+def tree(i, features, size, vol, more=(), reading=None):
+    j = job(i, None, size, vol, more, reading)
+    return {"verb": "feature_tree", "reading": reading, "job": {"name": f"c{i}", "features": features, "requirements": j["job"]["requirements"]}}
+
+
+def second():
+    J = {}
+
+    def T(i, *a, **k):
+        J[i] = tree(i, *a, **k)
+    c = lambda d: PI * d * d / 4
+    L, W, H, r = .70588, .40809, .22059, .08
+    T("00004154", block("base", L, W, H) + [{"id": "round", "type": "fillet", "edges": [{"of": "base", "side": list("abcd")}], "r": r}], [L, W, H], (L * W - (4 - PI) * r * r) * H,
+      [{"id": "corners", "type": "radius", "r_mm": r, "kind": "convex", "count": 4}])
+    L, W, H, r = .74999, .73843, .11078, .038
+    T("00521969", block("base", L, W, H) + [{"id": "round", "type": "fillet", "edges": [{"of": "base", "side": list("abcd")}], "r": r}], [L, W, H], (L * W - (4 - PI) * r * r) * H,
+      [{"id": "corners", "type": "radius", "r_mm": r, "kind": "convex", "count": 4}], "the fillet is on the four upright edges, which is what makes the square rounded")
+    T("00004495", rounds("tube", .85714, .75) + rounds("bore", .535714, None, type="hole"), [.85714, .85714, .75], (c(.85714) - c(.535714)) * .75, [hole(.535714, [(0, 0, 0)], through=True), boss(.85714, .75, count=1)])
+    T("00670817", rounds("disc", 1.5, .113636) + rounds("bore", .738636, None, type="hole"), [1.5, 1.5, .113636], (c(1.5) - c(.738636)) * .113636, [hole(.738636, [(0, 0, 0)], through=True), boss(1.5, .113636, count=1)])
+    x, y = .75 - .263507, 1.02857 / 2 - .219429
+    p = [(x, y), (-x, y), (-x, -y), (x, -y)]
+    T("00006578", block("plate", 1.5, 1.02857, .17143) + rounds("holes", .095635, None, at=p, type="hole"), [1.5, 1.02857, .17143], (1.5 * 1.02857 - 4 * c(.095635)) * .17143,
+      [hole(.095635, [(*q, 0) for q in p], through=True)], "the insets run to the hole centres; the holes go through")
+    T("00008315", block("bar", .75, .0075, .075, -.0375), [.75, .0075, .075], .75 * .0075 * .075, [{"id": "centred", "type": "bbox", "min_mm": [-.375, -.00375, -.0375], "max_mm": [.375, .00375, .0375]}])
+    T("00009863", block("plate", 1.5, .83721, .07849), [1.5, .83721, .07849], 1.5 * .83721 * .07849, [{"id": "on the origin", "type": "bbox", "min_mm": [-.75, -.418605, 0], "max_mm": [.75, .418605, .07849]}])
+    a, b = .206758, .186082
+    T("00031637", block("bar", 1.05964, .56859, .26362) + block("step", a + .1, .7, b + .1, .26362 - b, (1.05964 / 2 - a + (a + .1) / 2, 0), mode="cut"), [1.05964, .56859, .26362], (1.05964 * .26362 - a * b) * .56859,
+      reading="a step at the upper right; the stated lengths are used, not the quarter and three quarters they are said to be")
+    T("00037161", block("plate", 1.5, 1.5, .0255) + block("window", .12, .24, .1, -.03, mode="cut"), [1.5, 1.5, .0255], (2.25 - .12 * .24) * .0255)
+    a = .06 - .009
+    T("00670259", block("bar", .06, .06, .75) + block("inside", a, a, 1.0, -.1, mode="cut"), [.06, .06, .75], (.0036 - a * a) * .75)
+    b = .70248 - (.825 - .70248) / 2
+    T("00039012", rounds("pipe", .70248, .75) + rounds("flange", .825, .01125, -.01125) + rounds("bore", b, 1.0, -.1, type="hole"), [.825, .825, .76125], c(.70248) * .75 + c(.825) * .01125 - c(b) * .76125,
+      [hole(b, [(0, 0, 0)], through=True), boss(.70248, .75, count=1), boss(.825, .01125, count=1)], "no bore is given: the wall is taken as half the flange's overhang; .70248 is the outside of the pipe")
+    T("00982481", rounds("post", .681818, .681818) + rounds("disc", 1.5, .252273, .681818), [1.5, 1.5, .934091], c(.681818) * .681818 + c(1.5) * .252273, [boss(.681818, .681818, count=1), boss(1.5, .252273, count=1)],
+      "the wide disc stands on the top face")
+    b1, b2, b3 = (1.5, 1.2, .147638), (1.25274, .982742, .041339), (.059055, .11811, .088583)
+    x, y = b2[0] / 2 - .390573 - b3[0] / 2, b2[1] / 2 - .314204 - b3[1] / 2
+    z = b1[2] / 2
+    T("00522865", block("base", *b1, -z) + block("hollow", .975, .675, .11811 + .1, -z - .1, mode="cut") + block("step", *b2, z) + block("post", *b3, z + b2[2], (x, y)) + block("post2", *b3, z + b2[2], (-x, y)),
+      [1.5, 1.2, b1[2] + b2[2] + b3[2]], 1.5 * 1.2 * b1[2] - .975 * .675 * .11811 + b2[0] * b2[1] * b2[2] + 2 * b3[0] * b3[1] * b3[2],
+      reading="the hollow opens underneath: from above, the second block would seal it; the second post is mirrored end to end")
+    d, g = .301003, .050167
+    hx = [.75 - .446488 - d / 2 - n * (d + g) for n in range(3)]
+    zc = .546823 - g - d / 2
+    T("00984033", [sketch("s", {"a": (-.75, 0), "b": (.75, 0), "c": (.75, .546823), "d": (-.75, .546823), **{f"p{n}": (q, zc) for n, q in enumerate(hx)}}, SIDES, circles={f"c{n}": [f"p{n}", d / 2] for n in range(3)}, plane="XZ"),
+                   {"id": "plate", "type": "extrude", "sketch": "s", "outer": SIDES, "circles": ["c0", "c1", "c2"], "depth": .017559, "symmetric": True}], [1.5, .017559, .546823], (1.5 * .546823 - 3 * c(d)) * .017559,
+      [hole(d, [(q, 0, zc) for q in hx], "y", through=True)], "both edge distances run to the rim of the first hole: to its centre, the hole would break out of the top edge")
+    R, r = .702675 / 2, .702675 / 2 - .049281
+    T("00995686", [sketch("s", {"m": (0, 0), "a": (0, R), "b": (R, 0), "c": (r, 0), "d": (0, r)}, ["bc", "da"], {"out": ["m", "a", "b"], "in": ["m", "d", "c"]}, free=[{"type": "horizontal", "a": "b", "b": "m"}, {"type": "horizontal", "a": "c", "b": "m"}]),
+                   {"id": "pipe", "type": "extrude", "sketch": "s", "outer": ["out", "bc", "in", "da"], "depth": .75}], [2 * R, 2 * R, .75], .75 * PI * (R * R - r * r) * .75,
+      [{"id": "outside", "type": "radius", "r_mm": R, "kind": "convex", "count": 1}, {"id": "inside", "type": "radius", "r_mm": r, "kind": "concave", "count": 1}], "one corner of the cutting box is on the axis, so a quarter is removed")
+    L, w, r1, r2, q, h = .848067, .197368 / 2, .157782, .196626, .094737, .1
+    u, v = math.sqrt(r1 * r1 - w * w), math.sqrt(r2 * r2 - w * w)
+    lobe = lambda R, e: R * R * (PI - math.asin(w / R)) + w * e                 # a disc less the segment the handle covers, as far as its chord
+    T("00997229", [sketch("s", {"m": (0, 0), "n": (L, 0), "a": (u, -w), "b": (L - v, -w), "c": (L - v, w), "d": (u, w)}, ["ab", "cd"], {"big": ["n", "b", "c"], "small": ["m", "d", "a"]}, {"h1": ["m", q], "h2": ["n", q]},
+                          [{"type": "vertical", "a": "c", "b": "b"}, {"type": "vertical", "a": "a", "b": "d"}]),
+                   {"id": "wrench", "type": "extrude", "sketch": "s", "outer": ["ab", "big", "cd", "small"], "circles": ["h1", "h2"], "depth": h}], [L + r1 + r2, 2 * r2, h], (lobe(r1, u) + lobe(r2, v) + 2 * w * (L - u - v) - 2 * PI * q * q) * h,
+      [hole(2 * q, [(0, 0, 0), (L, 0, 0)], through=True)], "the three round sizes are taken as radii: as diameters the ends would be narrower than the handle, which the prompt rules out; no thickness is given, .1 is taken")
+    B, H, D, t = .037173, .759401, .015931, .005
+    k = 1 - t / ((B + H - math.hypot(B, H)) / 2)
+    T("00980412", [sketch("s", {"a": (0, 0), "b": (B, 0), "c": (0, H)}, ["ab", "bc", "ca"]), {"id": "body", "type": "extrude", "sketch": "s", "outer": ["ab", "bc", "ca"], "depth": D},
+                   sketch("i", {"a": (t, t), "b": (t + k * B, t), "c": (t, t + k * H)}, ["ab", "bc", "ca"], offset=-.1), {"id": "window", "type": "extrude", "sketch": "i", "outer": ["ab", "bc", "ca"], "depth": .3, "mode": "cut"}],
+      [B, H, D], B * H / 2 * (1 - k * k) * D, reading="no wall is given: .005 all round")
+    W, t, h1, h2, r = .440093, .440093 - .382387, .143395, .131228, .017381
+    L, a = .721321 + t, .382387
+    T("00998749", block("base", L, W, h1 + h2, at=(L / 2 - .030417, W / 2 - .030417 + .001564)) + block("inside", .721321, a, h2 + .1, h1, (L / 2 - .030417, W / 2 - .030417 + .001564), mode="cut")
+      + [{"id": "round", "type": "fillet", "edges": [{"of": "inside", "side": list("abcd")}], "r": r}], [L, W, h1 + h2], L * W * (h1 + h2) - (.721321 * a - (4 - PI) * r * r) * h2,
+      [{"id": "inside corners", "type": "radius", "r_mm": r, "kind": "concave", "count": 4}], "the base is as long as the inside of the wall asks for, with the same wall thickness all round; base and wall heights add up, as written")
+    d = .374906
+    J["00857821"] = job("00857821", add(ext([[0, 0], [d * .7 + .01883 - .0001, d], [0, d]], .1875, (0, 0, -.09375)), cyl(d, .1875, (d / 2, 2 * d - .187124, -.09375))), [d, 2 * d - .187124 + d / 2, .1875],
+                        (c(d) + d * (d * .7 + .01873) / 2) * .1875, [boss(d, .1875, count=1)], "literal: with these numbers the circle stops .0003 short of the polygon, so there are two bodies")
+    J["00857821"]["job"]["requirements"][2]["count"] = 2
+    J["00857821"]["job"]["parts"][0]["bodies"] = 2
+    # a pillow block, all of it one section in XZ carried across the full width
+    L, W, H = 1.10769, .474725, .18989
+    D, q, zt, zc = L / 2, .194358, H / 2, H / 2 + W / 2
+    xz = {"plane": "XZ"}
+    R = lambda i, x0, x1, z0, z1, **k: [sketch("s_" + i, {"a": (x0, z0), "b": (x1, z0), "c": (x1, z1), "d": (x0, z1)}, SIDES, **xz), {"id": i, "type": "extrude", "sketch": "s_" + i, "outer": SIDES, "depth": W, "symmetric": True, **k}]
+    O = lambda i, d, **k: [sketch("s_" + i, {"m": (0, zc)}, circles={"c": ["m", d / 2]}, **xz), {"id": i, "type": "extrude", "sketch": "s_" + i, "circle": "c", "depth": W, "symmetric": True, **k}]
+    arm = {"a": (0, .316484), "b": (-.056, .483119), "c": (L / 2, .613244), "d": (L / 2, .434708)}
+    from shapely.geometry import Point, Polygon, box as rect
+    disc = lambda d: Point(0, zc).buffer(d / 2, quad_segs=4096)
+    sec = (rect(-L / 2, -zt, L / 2, zt).union(rect(-D / 2, zt, D / 2, zc)).union(disc(D)).difference(disc(q)).difference(rect(-q / 2, zc - q, q / 2, zc))).union(Polygon(list(arm.values())))
+    T("00520638", R("base", -L / 2, L / 2, -zt, zt) + R("connector", -D / 2, D / 2, zt - .01, zc) + O("barrel", D) + O("bore", q, mode="cut") + R("slot", -q / 2, q / 2, zc - q, zc, mode="cut")
+      + [sketch("s_arm", arm, SIDES, **xz), {"id": "arm", "type": "extrude", "sketch": "s_arm", "outer": SIDES, "depth": W, "symmetric": True}], [L, W, zc + D / 2 + zt if zc + D / 2 > .613244 else .613244 + zt], sec.area * W,
+      reading="a pillow block: the connector fills in between base and barrel; the slot runs down from the bore")
+    return J
+
+
+TABLES = {"A1": ("A", first), "B1": ("B", second)}
