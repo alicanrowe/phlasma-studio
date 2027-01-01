@@ -211,6 +211,18 @@ def _in_poly(P, Q):
     return (up & (P[:, :1] < x)).sum(1) % 2 == 1
 
 
+def skip_seams(names, skip, a, b):
+    """Which seams (piece numbers a[i], b[i]) bend_seam_flat_skip leaves out. An entry is the start of a piece name (every seam of that piece:
+    a collar on its stand is no flat seam) or two of them (the seams between those pieces: a sleeve meets the body at an angle, but its own
+    long seams are flat)."""
+    out = np.zeros(len(a), bool)
+    for q in skip or ():
+        u, v = (q, "") if isinstance(q, str) else q
+        A, B = (np.array([n.startswith(w) for n in names]) for w in (u, v))
+        out |= (A[a] & B[b]) | (A[b] & B[a])
+    return out
+
+
 def _stack(hinges, uv, X):
     """arguments of SeamBending for several sets of hinges at once: a garment has one SeamBending"""
     H, G, turn, flat = (np.concatenate(z) for z in zip(*hinges))
@@ -581,10 +593,7 @@ def drape(job, out, log, **opts):
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, seam_hinges
         H6 = [seam_hinges(tris, pid, G["pairs"], np.arange(len(G["meshes"])) == i) for i in range(len(G["meshes"]))]
         H6 = np.vstack([h[pid[h[:, 4]] > i] for i, h in enumerate(H6) if len(h)])  # each seam once
-        bare = tuple(o.get("bend_seam_flat_skip") or ())  # pieces (by the start of their name) whose seams stay as they were: a collar sewn to a stand is no flat seam
-        if bare:
-            off = np.array([M["name"].startswith(bare) for M in G["meshes"]])
-            H6 = H6[~(off[pid[H6[:, 0]]] | off[pid[H6[:, 4]]])]
+        H6 = H6[~skip_seams([M["name"] for M in G["meshes"]], o.get("bend_seam_flat_skip"), pid[H6[:, 0]], pid[H6[:, 4]])]
         if len(H6):
             held = {tuple(sorted(e)) for h in hinges for e in np.vstack([h[0][:, [0, 1]], h[0][:, [4, 5]]]).tolist()}  # the collar seam above keeps its own angle
             H6 = H6[[tuple(sorted(e)) not in held for e in H6[:, :2].tolist()]]

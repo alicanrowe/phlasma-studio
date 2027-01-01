@@ -196,3 +196,13 @@ def test_flat_seams_keep_the_folds(monkeypatch, tmp_path):
     drape.drape(j, str(tmp_path), QUIET, h=0.012, sew_s=0.01, pose_s=0.0, settle_s=0.01, iters=2, render=False, bend_G=0.004, bend_seam_flat=0.004)
     p = np.abs(np.degrees(seen[-1].phi0.numpy()))
     assert (p > 179.9).sum() >= 4 and ((p > 60) & (p < 150)).sum() >= 4
+
+
+def test_skipped_seams():
+    pytest.importorskip("warp")
+    from phlasma.garment.drape import skip_seams
+    names = ["collar", "front", "sleeve_a", "sleeve_b"]
+    a, b = np.array([0, 1, 2]), np.array([1, 2, 3])                            # collar-front, front-sleeve, sleeve-sleeve
+    assert skip_seams(names, None, a, b).tolist() == [False] * 3
+    assert skip_seams(names, ["collar"], a, b).tolist() == [True, False, False]
+    assert skip_seams(names, [["sleeve", "front"]], a, b).tolist() == [False, True, False]
