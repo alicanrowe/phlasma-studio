@@ -65,8 +65,12 @@ export function lamps() {
 }
 
 /** wide, even shadow edges: many fixed samples over a disc, so there is no grain and no stair where one part shades another */
-const SOFT = ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[\s\S]*?\) \* 0\.2;/, 'shadow = 0.0; for (int i = 0; i < 24; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, 24, 0.4) * radius, shadowCoord.z)); shadow /= 24.0;');
-const soften = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
+const SOFT = ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[\s\S]*?\) \* 0\.2;/, 'shadow = 0.0; for (int i = 0; i < uTaps; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, uTaps, 0.4) * radius, shadowCoord.z)); shadow /= float(uTaps);').replace('#ifdef USE_SHADOWMAP', 'uniform int uTaps;\n#ifdef USE_SHADOWMAP');
+/** samples per lamp: 20 for a still picture, fewer while a slow machine is moving it */
+export const TAPS = { value: 20 };
+/** three would look the shadows up once for each lamp and the metal again for what it reflects: here the metal looks once */
+const ONCE = ShaderChunk.lights_fragment_begin.replace(/#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS \)/g, '#if 0');
+const soften = (sh) => { sh.uniforms.uTaps = TAPS; sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
 
 const GRAIN = `
 float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -90,7 +94,7 @@ const FINISH = {
   drawn: { mode: 3, flat: 0.24, side: 0.24, lay: 0.50, mark: 0.10 },     // wire and bar pulled through a die
   blackoxide: { mode: 2, flat: 0.40, side: 0.38, lay: 0.25, mark: 0.08, color: [0.055, 0.056, 0.060] },
   zinc: { mode: 2, flat: 0.32, side: 0.30, lay: 0.10, mark: 0.03, color: [0.60, 0.61, 0.63] },
-  bronze: { mode: 2, flat: 0.27, side: 0.30, lay: 0.30, mark: 0.012, color: [0.62, 0.325, 0.12] },
+  bronze: { mode: 2, flat: 0.23, side: 0.22, lay: 0.55, mark: 0.05, color: [0.60, 0.395, 0.215] },
   painted: { mode: 0, flat: 0.42, side: 0.42, lay: 0, mark: 0.05, metalness: 0, color: [0.018, 0.018, 0.019], coat: 0.35 },
   cast: { mode: 4, flat: 0.44, side: 0.44, lay: 0, mark: 0.10, color: [0.52, 0.525, 0.535] },   // die cast: a fine skin with no direction
   rubber: { mode: 4, flat: 0.80, side: 0.80, lay: 0, mark: 0.06, metalness: 0, color: [0.020, 0.020, 0.021] },
@@ -125,7 +129,7 @@ export function surface(m, cloth = false, fin = null) {
   mat.userData.grain = u.uGrain;
   mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, NEAR);
+    Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
@@ -157,11 +161,12 @@ export function surface(m, cloth = false, fin = null) {
         #endif
         // no cut face is perfectly flat: the marks tip it a little, and a slow wave lets reflections drift
         normal = normalize(normal + normalize(normalMatrix * cross(oN, phDir) + 1e-5) * mark * uRough.z * 0.22 + 0.012 * vec3(ph_n(sp * 0.05 + 3.1) - 0.5, ph_n(sp * 0.065 + 17.7) - 0.5, 0.0));`)
+      .replace('#include <lights_fragment_begin>', ONCE)
       // light from overhead is blocked where parts sit on one another, and so is what the metal reflects
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
  float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02); reflectedLight.indirectSpecular *= mix(1.0, 0.34, cutF); reflectedLight.directSpecular *= mix(1.0, 0.3, cutF);
 #endif
-float shut = mix(1.0, 0.16 + 0.84 * getShadowMask(), smoothstep(0.35, 0.8, vUp)); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3; // the lamps are for shadows; the softboxes make the shine`);
+float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.16 + 0.84 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3; // the lamps are for shadows; the softboxes make the shine`);
     sh.fragmentShader = `#define PH_MODE ${fin.mode}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
@@ -176,7 +181,9 @@ function hide(mat, wear = 1) {
   const u = { uWear: { value: wear } };
   mat.customProgramCacheKey = () => 'phlasma-hide';
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u); soften(sh);
+    Object.assign(sh.uniforms, u, NEAR); soften(sh);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; uniform vec3 uMidW; uniform float uInv;').replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''));
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uWear;${GRAIN}${BUMP}
       float hd_cell(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(ph_h(i + g), ph_h(i + g + 37.3)) * 0.85, r = g + o - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a)); }
       float hd_fold(vec2 p){ float n = ph_n(p) * 0.65 + ph_n(p * 2.13 + 5.7) * 0.35; return 1.0 - smoothstep(0.0, 0.10, abs(n - 0.5)); }
@@ -187,6 +194,16 @@ function hide(mat, wear = 1) {
       .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(1.2, 3.2, hw), 1.0);
         float roughnessFactor = clamp(roughness + 0.13 * (ph_n(hp * 0.021) - 0.5) + 0.10 * (ph_n(hp * 0.075 + 4.0) - 0.5) + 0.05 * (1.0 - hon.x), 0.2, 1.0);`)
       .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))), faceDirection); }`);
+  };
+  return mat;
+}
+/** how far the cloth is stretched, from neutral to warm, with the folds still shaded. top: the stretch in % at the warm end */
+export function strainSurface(top) {
+  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.55, side: DoubleSide }), u = { uTop: { value: top } }; mat.customProgramCacheKey = () => 'phlasma-strain';
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u); soften(sh);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float _strain; varying float vT;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvT = _strain;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vT; uniform float uTop;${RAMP_GLSL}`).replace('#include <color_fragment>', 'diffuseColor.rgb = ramp(max(vT, 0.0) / uTop) * 0.34;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.5;');
   };
   return mat;
 }
@@ -235,8 +252,7 @@ export function stressSurface(top, yieldMpa) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; attribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
       .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vPhW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad; varying vec3 vPhW; uniform vec3 uMidW; uniform float uInv;
-      vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
-      vec3 ramp(float t){ t = clamp(t, 0.0, 1.0) * ${(RAMP.length - 1).toFixed(1)}; ${RAMP.slice(0, -1).map((c, i) => `if (t < ${i + 1}.0) return lin(mix(${glsl(c)}, ${glsl(RAMP[i + 1])}, t - ${i}.0));`).join(' ')} return lin(${glsl(RAMP[RAMP.length - 1])}); }`)
+${RAMP_GLSL}`)
       .replace('#include <color_fragment>', `vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
         float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.72;`)
@@ -247,6 +263,9 @@ export function stressSurface(top, yieldMpa) {
 }
 const RAMP = ['#5c5d60', '#6e5a4b', '#9c6a3a', '#d6953a', '#f8dc86'], PAST = '#ff2f1f';
 function glsl(h) { return `vec3(${[1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(',')})`; }
+const RAMP_GLSL = `
+      vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+      vec3 ramp(float t){ t = clamp(t, 0.0, 1.0) * ${(RAMP.length - 1).toFixed(1)}; ${RAMP.slice(0, -1).map((c, i) => `if (t < ${i + 1}.0) return lin(mix(${glsl(c)}, ${glsl(RAMP[i + 1])}, t - ${i}.0));`).join(' ')} return lin(${glsl(RAMP[RAMP.length - 1])}); }`;
 /** the same scale for the page: grey to straw, and one red for anything past the point where it bends for good */
 export const rampCSS = (yieldAt) => { const end = yieldAt > 0 && yieldAt < 1 ? yieldAt : 1, stops = RAMP.map((c, i) => `${c} ${((100 * end * i) / (RAMP.length - 1)).toFixed(1)}%`); if (end < 1) stops.push(`${PAST} ${(100 * end).toFixed(1)}%`, `${PAST} 100%`); return `linear-gradient(90deg,${stops.join(',')})`; };
 export const RAMP_CSS = rampCSS();
