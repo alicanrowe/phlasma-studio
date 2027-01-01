@@ -7,12 +7,25 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
   drives       every driven joint's motor against the vendor's pull-out chart at the commanded speed, with inertia, load and friction (drives.py)
   tolerance    a dimension chain with datums (gdt.py) or a sketch/design stack-up (tolerance.py) against its limit
   electrical   the electronics checks (phlasma.elec) on a netlist
+  modal        list of solid_modal specs: natural frequencies of a solid part against the frequencies that excite it (solid_modal.py)
+  buckling     list of solid_buckling specs: linear buckling load factor of a solid part (solid_buckling.py)
+  contact      list of solid_contact specs: contact between solid parts (solid_contact.py)
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
+The last three take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
+when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
+is a FAILED row; bad input, an empty list or a missing package stops the run without a record. Each of these specs runs in its own Python process, so a crash inside Netgen is a
+FAILED row too, and so is one that takes longer than its time limit: "time_limit_s" in the spec, else "solid_time_limit_s" in the manifest, else 1800 s.
+A stage or manifest key this file does not know is an error (keys starting with "_" are notes), and a manifest that checks nothing is a failed record.
 Every stage becomes requirement rows of the evidence record (kind imported, `this_run`), so a failed or missing check shows as failed or unverified.
 """
+import copy
+import importlib
 import json
 import math
 import os
+import subprocess
+import sys
+import tempfile
 import time
 
 from ..core.jobs import BadJob
@@ -23,9 +36,9 @@ def _dump(path, obj):
         json.dump(obj, f, indent=1, default=float)
 
 
-# Every key each stage reads. A key that is not here (and is not a comment) is refused by name: a misspelled stage or "required" used to be skipped in silence, and the record read "verified".
+# Every key each stage reads: a new stage or key has to be added to KEYS (top-level keys to TOP). A key that is not here (and is not a comment) is refused by name: a misspelled stage or "required" used to be skipped in silence, and the record read "verified".
 _T = lambda s: set(s.split())
-TOP = _T("name revision signer model set step design params loads stages recorded requirements ground mate_overrides infer infer_limits press_overlap_mm3 cache_dir no_cache data_class")
+TOP = _T("name revision signer model set step design params loads stages recorded requirements ground mate_overrides infer infer_limits press_overlap_mm3 cache_dir no_cache data_class solid_time_limit_s")
 KEYS = {
     "clash": _T("n open fits function allow"),
     "mates": _T("n mobility sweep tolerance_mm tolerance_deg at step_at"),
@@ -48,6 +61,8 @@ SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "functi
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),
        ("tolerance", "links"): _T("name type nominal sign tol datum position zone modifier mmc lmc actual")}
+SOLID_STAGES = ("modal", "buckling", "contact")
+KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py) refuses a key it does not know
 ONE = ("clash", "mates", "statics", "electrical")              # one spec; every other stage is a list of them
 # what a check assumes when the manifest does not say: written into the row, so a default is never mistaken for an input
 DEFAULTS = {
@@ -88,7 +103,7 @@ def _validate(job):
     """refuse a manifest that asks for something verify would not do"""
     _known(job, TOP, "the manifest")
     stages = job.get("stages", {})
-    _known(stages, set(KEYS), "'stages'")
+    _known(stages, set(KEYS), "'stages' (a new stage is registered in KEYS in phlasma/cad/verify.py)")
     for st, specs in stages.items():
         if _comment(st):
             continue
@@ -98,8 +113,12 @@ def _validate(job):
             raise BadJob(f"verify: stage '{st}' is {'empty' if not specs else 'not a list'}: it was asked for and would check nothing")
         for i, sp in enumerate(specs):
             where = f"stage '{st}'" + ("" if st in ONE else f" [{i}] {sp.get('name', '') if isinstance(sp, dict) else ''}".rstrip())
-            _known(sp, KEYS[st], where)
             _finite(sp, where)
+            if KEYS[st] is None:
+                if not isinstance(sp, dict):
+                    raise BadJob(f"verify: {where} must be an object, got {type(sp).__name__}")
+                continue
+            _known(sp, KEYS[st], where)
             for k, v in sp.items():
                 if (st, k) in SUB:
                     for d in (v if isinstance(v, list) else [v]):
@@ -139,6 +158,123 @@ def _row(rows, text, plain, ok, src, method, assumes=None, value=None, limit=Non
     rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": "phlasma verify", "plain": plain, "verify": v})
     if value is not None and not ok and (v["value"] <= v["limit"] if op == "<=" else v["value"] >= v["limit"]):       # the check has a second limit its headline number does not show: that failure gets its own row
         _row(rows, text + ": another limit of this check is missed (see the work file)", plain, False, src, method, assumes)
+
+
+SOLID_TIME_LIMIT_S = 1800.0          # MY CHOICE: the slowest sound part seen so far took 318 s (a bent sheet angle, modal, review of 1 Jan 2027)
+
+
+def _unique(name, taken):
+    """name, or "name #2" and so on when an earlier spec of the stage has it, so that neither result hides the other"""
+    n, k = str(name), 2
+    while n in taken:
+        n, k = f"{name} #{k}", k + 1
+    return n
+
+
+def _time_limit(v, where):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not (math.isfinite(v) and v > 0):
+        raise BadJob(f"verify: {where} must be a number of seconds above 0, got {v!r}")
+    return float(v)
+
+
+def _solid_check(stage, spec, base):
+    return getattr(importlib.import_module("phlasma.cad.solid_" + stage), stage + "_check")(spec, base)
+
+
+def _solid_child(path):
+    """what the separate process runs: the question is in the file at `path`, the answer goes to the same name with .out added"""
+    with open(path) as f:
+        q = json.load(f)
+    try:
+        ans = {"ok": _solid_check(q["stage"], q["spec"], q["base"])}
+    except Exception as e:  # noqa: BLE001 - told to the parent, which decides
+        ans = {"error": "BadJob" if isinstance(e, BadJob) else "ImportError" if isinstance(e, ImportError) else "", "text": str(e) if isinstance(e, (BadJob, ImportError)) else repr(e)}
+    _dump(path + ".out", ans)
+
+
+CHILD = [sys.executable, "-P", "-c", "import sys; from phlasma.cad.verify import _solid_child; _solid_child(sys.argv[1])"]
+
+
+def _solid_isolated(stage, spec, base, limit=SOLID_TIME_LIMIT_S):
+    """_solid_check in its own process: Netgen can take the whole interpreter down (seen on an STL plate with holes), and that must cost one row, not the run"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([root] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))}
+    with tempfile.TemporaryDirectory() as tmp:
+        q = os.path.join(tmp, "spec.json")
+        try:
+            with open(q, "w") as f:
+                json.dump({"stage": stage, "spec": spec, "base": os.path.abspath(base)}, f)
+        except (TypeError, ValueError) as e:
+            raise BadJob(f"verify: stage {stage!r}: the spec is not plain JSON: {e}")
+        try:
+            p = subprocess.run([*CHILD, q], env=env, capture_output=True, text=True, errors="replace", timeout=limit)
+        except subprocess.TimeoutExpired:          # run() has killed the process by now
+            raise RuntimeError(f"no answer within the time limit of {limit:g} s; the solver was stopped (time_limit_s in the spec sets another limit)") from None
+        if p.returncode or not os.path.exists(q + ".out"):
+            tail = (p.stderr or p.stdout).strip().splitlines()[-1:] or ["no message"]
+            raise RuntimeError(f"the solver process died with exit code {p.returncode}: {tail[0][:200]}")
+        with open(q + ".out") as f:
+            ans = json.load(f)
+    if "ok" in ans:
+        return ans["ok"]
+    raise {"BadJob": BadJob, "ImportError": ImportError}.get(ans["error"], RuntimeError)(ans["text"])
+
+
+def _versions():
+    import importlib.metadata as md
+    out = {}
+    for p in ("netgen-mesher", "scikit-fem", "scipy", "numpy", "pyamg"):
+        try:
+            out[p] = md.version(p)
+        except md.PackageNotFoundError:
+            out[p] = None
+    return out
+
+
+def _file_hashes(spec, base):
+    """{path: sha256} of every string in a spec that names an existing file, wherever it lies: the stage cache only watches the manifest's own folder"""
+    from .evidence import _sha
+    if isinstance(spec, dict):
+        spec = list(spec.values())
+    if isinstance(spec, (list, tuple)):
+        return {k: h for v in spec for k, h in _file_hashes(v, base).items()}
+    p = os.path.join(base, spec) if isinstance(spec, str) else ""
+    return {spec: _sha(p)} if os.path.isfile(p) else {}
+
+
+def _solid_rows(rows, stage, name, res):
+    """evidence rows of one solid check. evidence.py judges value against limit only (an infinite value would pass), so anything else that is wrong becomes a 0 >= 1 row, which fails. Returns True when every row passes"""
+    src, method = f"work/{stage}.json (this run)", f"solid_{stage} (P2 tetrahedra, two meshes)"
+
+    n0 = len(rows)
+
+    def failed(why, r=None):
+        r = r or {}
+        _row(rows, f"{r.get('text') or stage + ' check ' + repr(name)} [FAILED: {why}]", r.get("plain") or f"Did the {stage} check of {name} give a usable pass?", False, src,
+             r.get("method") or method, r.get("assumes"))
+    got = (res.get("rows") if isinstance(res, dict) else None) or []
+    details = res.get("result") if isinstance(res, dict) else None
+    warn = (details.get("warnings") if isinstance(details, dict) else None) or []
+    if got and warn:          # otherwise a warning would be read only by someone who opens the stage's JSON
+        got = [{**got[0], "text": f"{got[0].get('text') or stage + ' check'} WARNING: {'; '.join(str(w) for w in warn)}."}, *got[1:]]
+    for r in got:
+        try:
+            v, lim, op = float(r["value"]), float(r["limit"]), r["op"]
+        except (KeyError, TypeError, ValueError):
+            v = lim = op = math.nan
+        if not (math.isfinite(v) and math.isfinite(lim) and op in (">=", "<=")):
+            failed("no finite value, limit and comparison", r)
+        elif r.get("pass") not in (True,) and (v >= lim if op == ">=" else v <= lim):
+            failed(f"the check reports a fail although {v:.4g} {op} {lim:.4g}", r)
+        else:
+            text = r.get("text") or f"{stage} check"
+            _row(rows, text if name in text else f"{name}: {text}", r.get("plain") or f"Does {name} pass its {stage} check?", r.get("pass") in (True,), src, r.get("method") or method, r.get("assumes"),
+                 value=v, limit=lim, op=op, unit=r.get("unit") or "")
+    if not got:
+        failed("the check returned no rows")
+    elif res.get("pass") not in (True,) and all(r.get("pass") in (True,) for r in got):
+        failed("the check reports a fail that none of its rows shows")
+    return all(q["value"] >= q["limit"] if q["op"] == ">=" else q["value"] <= q["limit"] for q in (x["verify"] for x in rows[n0:]))
 
 
 def _apply_clash_cfg(mech, cfg):
@@ -284,14 +420,15 @@ class _StageCache:
         return False
 
     def _tree(self):
-        return {os.path.relpath(os.path.join(r, f), self.work) for r, _, fs in os.walk(self.work) for f in fs}
+        """(file, mtime): a file written again in a reused output folder counts as this stage's output"""
+        return {(os.path.relpath(os.path.join(r, f), self.work), os.stat(os.path.join(r, f)).st_mtime_ns) for r, _, fs in os.walk(self.work) for f in fs}
 
     def save(self):
         if not self.enabled or self.mark is None:
             return
         n0, f0, s0, nf0 = self.mark
         try:
-            new = {n: open(os.path.join(self.work, n)).read() for n in self._tree() - f0}        # text files only; a stage that writes binaries is not cached
+            new = {n: open(os.path.join(self.work, n)).read() for n, _ in self._tree() - f0}        # text files only; a stage that writes binaries is not cached
         except UnicodeDecodeError:
             return
         try:
@@ -326,6 +463,9 @@ def verify(job, out, log, **opts):
     base = job.get("_dir", ".")
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
+    for old in ("seal/sealed_record.json", "report/report.html", "report/report.md"):      # a run that stops early must not leave an earlier run's verdict standing
+        if os.path.exists(os.path.join(out, old)):
+            os.remove(os.path.join(out, old))
     timing, rows, files, summary = {}, [], [], {}
     clk = lambda name, t0: timing.__setitem__(name, round(time.time() - t0, 3))
     t0 = time.time()
@@ -365,7 +505,7 @@ def verify(job, out, log, **opts):
     if job.get("step"):
         reads.files = {sp} if not job.get("model") else getattr(reads, "files", set())
     CK = _StageCache(job, base, work, rows, files, summary, reads=getattr(reads, "files", ()))
-    cosmetic = ("name", "revision", "signer", "stages", "recorded", "requirements", "cache_dir", "no_cache", "data_class")
+    cosmetic = ("name", "revision", "signer", "stages", "recorded", "requirements", "cache_dir", "no_cache", "data_class", "solid_time_limit_s")
     ckey = lambda *names: {**{k: v for k, v in job.items() if k not in cosmetic and not k.startswith("_")}, "stages": {n: stages.get(n) for n in names}}
 
     if "clash" in stages:
@@ -450,7 +590,9 @@ def verify(job, out, log, **opts):
                  value=float(r.get("margin_exact", r["margin"])), limit=float(r.get("required_margin", 1.5)), op=">=", unit="x margin")
         _dump(os.path.join(work, "drives.json"), results)
         files.append("drives.json")
-        summary["drives"] = {r["name"]: r["margin"] for r in results}
+        summary["drives"] = {}
+        for r in results:
+            summary["drives"][_unique(r["name"], summary["drives"])] = r["margin"]
         clk("drives", t0)
         CK.save()
 
@@ -621,9 +763,43 @@ def verify(job, out, log, **opts):
                  "temperature change, coefficients and convection coefficient are the manifest's" + _assumed("thermal", sp), value=float(r["value"]), limit=float(r["limit"]), op=op, unit=r["unit"])
         clk("thermal", t0)
 
+    for stage in SOLID_STAGES:
+        if stage not in stages:
+            continue
+        specs = stages[stage]
+        limits = [_time_limit(sp.get("time_limit_s", job.get("solid_time_limit_s", SOLID_TIME_LIMIT_S)), "time_limit_s") for sp in specs]
+        specs = [{k: v for k, v in sp.items() if k != "time_limit_s"} for sp in specs]          # the checks refuse keys they do not know
+        if CK.load(stage, {"specs": specs, "geometry": _file_hashes(specs, base), "versions": _versions()}):
+            continue
+        t0 = time.time()
+        results, good, crashed = [], {}, False
+        for spec, limit in zip(specs, limits):
+            ts, name = time.time(), _unique(spec.get("name", stage), good)
+            try:
+                r = _solid_isolated(stage, copy.deepcopy(spec), base, limit)
+            except BadJob:
+                raise
+            except ImportError as e:
+                raise BadJob(f"verify: stage {stage!r} needs Netgen and scikit-fem (pip install -e .[cad,fea]): {e}")
+            except Exception as e:  # noqa: BLE001 - a solver that dies is a failed requirement, not a missing one
+                r, good[name], crashed = {"name": name, "pass": False, "rows": [], "error": repr(e)}, False, True
+                _row(rows, f"{stage} check '{name}' runs to an answer [FAILED: {e!r}]", f"Did the {stage} check of {name} finish?", False, f"work/{stage}.json (this run)", f"solid_{stage}")
+            else:
+                good[name] = _solid_rows(rows, stage, name, r)
+            results.append({**(r if isinstance(r, dict) else {"returned": repr(r)}), "name": name, "seconds": round(time.time() - ts, 2)})
+        _dump(os.path.join(work, stage + ".json"), results)
+        files.append(stage + ".json")
+        summary[stage] = good
+        clk(stage, t0)
+        if not crashed:          # a crash may be passing (memory), so it is tried again next time
+            CK.save()
+
+    ran = []
     for spec in stages.get("run", []):     # any other PHLASMA verb, run for real; each of its checks becomes a row
         t0 = time.time()
-        sub = os.path.join(work, spec.get("name", spec["verb"]).replace(" ", "_"))
+        name = _unique(spec.get("name", spec["verb"]), ran)
+        ran.append(name)
+        sub = os.path.join(work, name.replace(" ", "_"))
         os.makedirs(sub, exist_ok=True)
         from ..core.jobs import load_job
         label = spec.get("name", spec["verb"])
@@ -644,15 +820,15 @@ def verify(job, out, log, **opts):
         r = fn(j, sub, log)
         if not r.get("checks"):
             raise BadJob(f"verify: run '{label}': {spec['module']} {spec['verb']} returned no checks, so it proves nothing here")
-        _dump(os.path.join(work, spec.get("name", spec["verb"]) + ".checks.json"), r.get("checks", {}))
-        files.append(spec.get("name", spec["verb"]) + ".checks.json")
+        _dump(os.path.join(work, name + ".checks.json"), r.get("checks", {}))
+        files.append(name + ".checks.json")
         openby = _open(spec, r["checks"], label, not_covered)
-        for name, c in r.get("checks", {}).items():
-            if name in openby:
+        for chk, c in r.get("checks", {}).items():
+            if chk in openby:
                 continue
-            _row(rows, f"{spec.get('name', spec['verb'])}: check '{name}' passes", f"Does '{name}' pass?", bool(c.get("pass")), f"work/{spec.get('name', spec['verb'])}.checks.json (this run)",
+            _row(rows, f"{name}: check '{chk}' passes", f"Does '{chk}' pass?", bool(c.get("pass")), f"work/{name}.checks.json (this run)",
                  spec.get("method", f"phlasma {spec['module']} {spec['verb']}"), spec.get("assumes"))
-        clk("run_" + spec.get("name", spec["verb"]), t0)
+        clk("run_" + name, t0)
 
     for extra in job.get("recorded", []):   # results from a run elsewhere (tower, Spark): shown as imported, with where they came from, not re-run
         v = {"kind": "imported", "value": float(extra["value"]), "limit": float(extra["limit"]), "op": extra.get("op", "<="), "unit": extra.get("unit", ""),

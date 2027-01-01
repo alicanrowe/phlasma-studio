@@ -2,7 +2,13 @@
 
 Simulation only, nothing built or measured. 1 Jan 2027, warp-lang 1.20.1 on CPU. Cases: `tests/breakit/cases_garment.py` (52: 30 dev, 22 held out),
 garments: `tests/breakit/garments.py` (own patterns: pullover with sleeves and stand collar, vest, pinned skirt; 35 mm mesh), prototype:
-`tools/garment_truth_check.py`. Nothing in `phlasma/garment/` was changed.
+`tools/garment_truth_check.py`. The text below describes PHLASMA before the fix.
+
+**Since then (1 Jan 2027, later the same day):** the prototype is `phlasma/garment/truth_check.py` and runs inside every `drape`; put what was asked for under `"spec"` in the job. All 26 open garment
+cases are closed (25 drapes and one loose-tile surface in `phlasma.cad.shape`), with no false alarm on the 7 good drapes. Differences from the prototype: the settled check reads the
+last 0.25 s of the run itself (limit 25 mm/s p95, set after seeing both splits: good garments 1 to 17, falling 450); one piece passing through another is a new check; seam lengths and unsewn lines are
+judged only against a stated seam list; the depth limit between vertices follows the mesh size. Without a spec 9 of 40 wrong drapes still pass, listed under `not_checked`.
+On three fine-mesh coats (25,000 vertices) the checks take under a second and fail all three, on peak stretch and on sleeve undersides passing through the body at the armpit.
 
 ## What "ok" means today
 
