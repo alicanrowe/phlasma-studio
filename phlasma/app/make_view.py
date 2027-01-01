@@ -30,6 +30,9 @@ def ready(root, a):
         r = make_spec.resolve(job)
     except BadJob as e:
         return {}, opts, e
+    start = _known(a.get("parent"))
+    if start:
+        opts["start"] = start
     if r["hold"]:
         opts["hold"] = r["hold"]
     if r.get("facts") is not None:
@@ -768,6 +771,16 @@ def sketch(root, job, sub):
         now = had.get(k, (lo + hi) / 2 if isinstance(lo, (int, float)) else lo)
         params[k] = r["hold"].get(k, min(max(now, lo), hi) if isinstance(now, (int, float)) else now)
     return _drawn(root, spec, c, params, sub, make_spec.inputs(job))
+
+
+def _known(parent):
+    """the designs the version before this one found good, and the ones it saw pass with one change: the new search begins from them, so a change it offered holds when it is chosen"""
+    from . import runs
+    root = runs.root_of(parent) if parent else None
+    m = _obj(os.path.join(root, "out", "make.json")) if root else {}
+    d = m.get("diagnosis") or {}
+    got = [{"candidate": m.get("winner"), "params": m.get("params")}, {"candidate": d.get("candidate"), "params": d.get("params")}, *({k: x.get(k) for k in ("candidate", "params")} for x in d.get("would_pass_with") or [])]
+    return [g for g in got if g["candidate"] and isinstance(g["params"], dict)]
 
 
 class Tries:

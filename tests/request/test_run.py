@@ -424,3 +424,12 @@ def test_the_process_said_is_the_one_judged():
     d = {"assumed": [{"key": "process", "value": "cnc", "why": "none named"}]}
     R._made_by(d, {"detail": {"process": "laser", "process_notes": ["keyway is broached"]}})
     assert d["assumed"][0]["value"] == "laser" and "cnc" in d["assumed"][0]["why"] and d["assumed"][1]["value"] == "keyway is broached"
+
+
+def test_a_design_an_earlier_run_proved_is_found_again(tmp_path, nofiles):
+    """a change that run offered has to hold when it is chosen, however few designs the new search may judge"""
+    known = {"candidate": "plate", "params": go(tmp_path / "a")["params"]}
+    say = lambda *a, **k: None
+    J = R.Judge(judge, say, isolate=False)
+    tops = R.search_all(spec(), [cand()], J, say, 1, 0, start=[known, {"candidate": "plate", "params": {"t": 999}}])
+    assert tops[0].known[0]["params"] == known["params"] and len(tops[0].known) == 1 and R.finalists(tops, J, say)[1]["params"] == known["params"]

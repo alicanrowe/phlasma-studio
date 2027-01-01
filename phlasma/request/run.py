@@ -616,7 +616,7 @@ class Topology:
         self.vars, self.fixed, self.notes = variables(cand, spec)
         self.space = Space(self.vars) if self.vars else None
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
-        self.why, self.stop_at, self.fast = None, 0, []
+        self.why, self.stop_at, self.fast, self.known = None, 0, [], []
         self.corner = CORNER if "r" in (cand.get("free") or {}) else 1.0
         self.round = 0.0                                          # the smallest inside radius to offer, once the final judge has shown that the quick mesh cannot be trusted at a smaller one
 
@@ -673,6 +673,20 @@ class Topology:
         r = self.ev(self.point(SCREEN_U[0]))
         if self.space:
             self.ev(self.point(SCREEN_U[2] if self.rank(r)[0] == 0 else SCREEN_U[1]))
+
+    def begin(self, params):
+        """judge a design of an earlier run, when it lies on this search's grid and in its ranges"""
+        free = {}
+        for s in self.space.specs:
+            v = params.get(s["name"])
+            try:
+                i = self._index(s, v)
+            except (TypeError, ValueError):
+                return
+            if not 0 <= i < s["_bins"]:
+                return
+            free[s["name"]] = self._value(s, i)
+        self.known.append(self.ev(free))
 
     def diagonal(self, steps=2):
         """halve the gap between the thinnest box fraction that holds and the thickest that does not: a good start for the pattern search at one call a step"""
@@ -874,20 +888,23 @@ class Topology:
         return s["choices"][i] if s["type"] == "cat" else s["low"] + i if s["type"] == "int" else round(s["low"] + i * float(s["step"]), 12)
 
 
-def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
-    """screen every topology, search the promising ones. -> [Topology] in rank order"""
-    def start(c):
+def search_all(spec, cands, judge, log, budget, seed, keep=KEEP, start=()):
+    """screen every topology, search the promising ones. -> [Topology] in rank order. start: [{candidate, params}], designs an earlier run already found good; they are judged like any other"""
+    def first(c):
         if judge.late():
             log("candidate_skipped", "warning", candidate=c.get("id"), why="time limit")
             return None
         try:
             t = Topology(c, spec, judge, log)
             t.screen()
+            for d in start:
+                if d.get("candidate") == c["id"] and t.space:
+                    t.begin(d.get("params") or {})
             return t
         except Exception as e:  # noqa: BLE001 - a malformed candidate loses, it does not stop the others
             log("candidate_error", "error", candidate=c.get("id"), error=f"{type(e).__name__}: {e}")
             return None
-    tops = [t for t in _together(start, cands, judge) if t is not None]
+    tops = [t for t in _together(first, cands, judge) if t is not None]
     for t in tops:
         b = t.best()
         log("screened", candidate=t.cand["id"], best=t.rank(b), params=b["params"], error=b.get("error"))
@@ -904,7 +921,7 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
         if i >= len(share):
             t.why = "not searched further: screening ranked it behind the topologies that were"
             return
-        t.search(min(int(left * share[i] / sum(share)), 8 + 4 * len(t.vars)), seed, beat)          # a shape with few sizes is known after few designs. MY CHOICE
+        t.search(min(int(left * share[i] / sum(share)), 12 + 6 * len(t.vars)), seed, beat)          # a shape with few sizes is known after few designs. MY CHOICE
         b = t.best()
         log("searched", candidate=t.cand["id"], judged=len(t.seen), best=t.rank(b), params=b["params"], error=b.get("error"))
     _together(search, list(enumerate(tops)), judge)
@@ -976,6 +993,16 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.floors.update(least)
             t.round, t.corner = 0.0, 1.0
         push(t)
+    for t in tops:                                                # a design that an earlier run proved, which the raised needs above may have kept out of the line
+        for rec in t.known:
+            if t.key(rec["params"]) in t.barred or "error" in rec or any(not w["ok"] for w in rec["rows"]):
+                continue
+            fin = judge(t.spec, t.cand, rec["params"], "final")
+            ok = "error" not in fin and all(w["ok"] for w in fin["rows"]) and {w["name"] for w in rec["rows"]} <= {w["name"] for w in fin["rows"]}
+            log("final_judge", candidate=t.cand["id"], params=rec["params"], mass_g=fin.get("mass_g"), failed=[w["name"] for w in fin.get("rows") or [] if not w["ok"]], not_checked=[], error=fin.get("error"), known=True)
+            if ok:
+                return t, rec, fin
+            t.barred.add(t.key(rec["params"]))
     return _stout(tops, judge, log, fails)
 
 
@@ -1508,7 +1535,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
     t0, grades, others = time.time(), [], open_grades(spec)
     while True:
         judge.stop_at = time.time() + (search_s if not grades else max(0.0, t0 + search_s + grade_s - time.time()))
-        tops = search_all(spec, cands, judge, log, budget, seed)
+        tops = search_all(spec, cands, judge, log, budget, seed, start=opts.get("start") or ())
         win, rec, fin = finalists(tops, judge, log, seconds=more * FINAL_S)
         grades.append({"material": spec.get("material"), "passes": win is not None, "why": None if win is not None else diagnose(tops, fin)["reason"]})
         if grades[1:]:
