@@ -11,6 +11,8 @@ followed through the draped cloth. Three numbers, all as a share of its length:
 Limits (chosen from one coat, ikiya-parts-n2-1, 1 Jan 2027): two runs that hung straight against two whose right front
 buckled. Worst straight run: zip wiggle 2.9 %, zip shortfall 2.3 %, welt shortfall 0.9 %. The bad runs: hand zip 4.3-5.9 % and
 3.2-4.3 %, one welt 1.4 %. Main zip bow: 0.6 % straight (1.4 % on another coat, ikiya_lapel_v34), 2.5 and 4.1 % bad. They sit between the two and rest on that little evidence.
+Three runs of ikiya_lapel_v34 (old solver, new solver, new solver with a 1.5 % smaller step) bow its front zip 1.4, 2.3 and 1.9 %, so on
+that coat a result near the 2 % line is within run-to-run variation: look at the picture before acting on it.
 """
 import numpy as np
 
