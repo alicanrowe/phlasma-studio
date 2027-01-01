@@ -20,8 +20,8 @@ import math
 
 import numpy as np
 
-from . import cam3d_parts as Q, cam_finish as F
-from .cam3d_core import NOTE, Tool3, height_field, cl_surface
+from . import cam3d_parts as Q, cam3d_setups as S3, cam_finish as F
+from .cam3d_core import NOTE, HeightField, Tool3, cl_surface, height_field
 
 HOLDER_D, HOLDER_L = 28.0, 40.0                                      # assumed: a slim ER collet nut / shrink holder
 CRIB_NOTE = "crib is assumed, not a maker's catalogue: diameters, flute and neck lengths, shanks, holder, speeds and chip loads"
@@ -159,7 +159,7 @@ def directions(mesh, extra=False):
 
 # ---------------------------------------------------------------- samples and reach
 
-def samples(mesh, lim, n=2500, seed=0):
+def samples(mesh, lim, n=1600, seed=0):
     """-> dict(q (m, 3) points lim off the surface, n normals, w areas, edge flags). Edge samples stand lim off both faces of a concave edge"""
     import trimesh
     g = np.random.default_rng(seed)
@@ -167,7 +167,7 @@ def samples(mesh, lim, n=2500, seed=0):
     ok = mesh.face_adjacency[mesh.face_adjacency_angles < math.radians(20)]
     lab = trimesh.graph.connected_component_labels(ok, node_count=len(A))
     area = np.bincount(lab, A)
-    cnt = np.ceil(np.maximum(n * area / area.sum(), min(40, 4 * n / len(area)) * (area > 1e-4))).astype(int)
+    cnt = np.ceil(np.maximum(n * area / area.sum(), min(20, 1.5 * n / len(area)) * (area > 1e-4))).astype(int)
     per = cnt[lab] * A / np.maximum(area[lab], 1e-12)
     face = []
     for r in np.flatnonzero(cnt):
@@ -180,12 +180,12 @@ def samples(mesh, lim, n=2500, seed=0):
     P = T[face, 0] * (1 - u)[:, None] + T[face, 1] * (u * (1 - v))[:, None] + T[face, 2] * (u * v)[:, None]
     nn, w = N[face], area[lab[face]] / cnt[lab[face]]
     k = np.flatnonzero(~mesh.face_adjacency_convex & (mesh.face_adjacency_angles > math.radians(20)) & (mesh.face_adjacency_angles < math.radians(175)))
-    E, EN = [], []
+    E, EN, EG = [], [], []
     a, b = (mesh.vertices[mesh.face_adjacency_edges[k, i]] for i in (0, 1))
     n1, n2 = (N[mesh.face_adjacency[k, i]] for i in (0, 1))
     off = (n1 + n2) / np.maximum(1 + (n1 * n2).sum(1), 0.05)[:, None]
     L = np.linalg.norm(b - a, axis=1)
-    step = max(0.5, L.sum() / 1500)
+    step = max(0.5, L.sum() / 500)
     acc = 0.0
     for i in np.argsort(-L, kind="stable"):
         if L[i] < 0.3:                                              # short pieces of a curved edge: one every `step`
@@ -195,21 +195,25 @@ def samples(mesh, lim, n=2500, seed=0):
             acc, t = 0.0, [0.5]
         else:
             e = min(lim / L[i], 0.5)
-            t = np.r_[e, np.linspace(0, 1, 2 + int(L[i] / step))[1:-1], 1 - e]
+            t = np.r_[e, np.linspace(0, 1, 2 + int(L[i] / step))[1:-1], 1 - e] if L[i] > 2 * lim else [0.5]
         for s in t:
             E.append(a[i] + s * (b[i] - a[i]) + lim * off[i])
             EN.append(off[i] / np.linalg.norm(off[i]))
+            EG.append(i)
     q = P + lim * nn
     out = {"q": np.vstack([q, np.reshape(E, (-1, 3))]), "n": np.vstack([nn, np.reshape(EN, (-1, 3))]), "w": np.r_[w, np.zeros(len(E))],
-           "edge": np.r_[np.zeros(len(q), bool), np.ones(len(E), bool)]}
-    return out
+           "edge": np.r_[np.zeros(len(q), bool), np.ones(len(E), bool)], "group": np.r_[np.full(len(q), -1), np.array(EG, int)],
+           "region": np.r_[lab[face], np.full(len(E), -1)]}
+    solid = S3.Solid(mesh, np.concatenate(mesh.bounds + [[-1], [1]]))  # nearer than lim to another face: stock may stay there
+    ok = (solid.dist(out["q"], 2 * lim) > 0.98 * lim) & ~solid.inside(out["q"])
+    return {**{k: v[ok] for k, v in out.items()}, "label": lab}
 
 
 class View:
     """the part turned so that direction `up` is +Z, its triangles indexed for the drop-cutter; tests reach"""
 
     def __init__(self, mesh, up):
-        self.up, self.R = np.asarray(up, float), rot_to_z(up)
+        self.up, self.R = np.asarray(up, float), S3.orient(up).R
         self.tri = mesh.triangles @ self.R.T
         self.mesh = F.Mesh(self.tri)
         self.top, self.bot = float(self.tri[..., 2].max()), float(self.tri[..., 2].min())
@@ -324,7 +328,7 @@ def _by_reach(crib):
     best = {}
     for t in _mills(crib):
         k = (t["kind"], t["d"])
-        L = max([z for z, r, _ in _tool(t).body() if r > 0.5 * t["d"] + 1e-9] or [0])
+        L = min(z for z, r, _ in _tool(t).body() if r > 0.5 * t["d"] + 1e-9)
         if k not in best or L > best[k][0]:
             best[k] = (L, t)
     first = {6.0: 0, 3.0: 1, 10.0: 2, 2.0: 3, 1.0: 4, 16.0: 5}
@@ -354,7 +358,7 @@ def cover(mesh, crib, S, free, log=None):
     samples; then every choice is dropped again that the others make up for; ties go to the direction with the larger resting face"""
     tools, drills = _by_reach(crib), [t for t in crib if t["kind"] == "drill"]
     views, reach, holes = [], [], []
-    need = ~free
+    need, few = ~free, [t for t in tools if t["kind"] == "flat" and t["d"] in (16.0, 6.0, 3.0, 1.0)] or tools
 
     def look(D):
         for u in D:
@@ -363,7 +367,10 @@ def cover(mesh, crib, S, free, log=None):
             h = setup_holes(mesh, v)
             q, _ = v.points(S["q"], S["n"])
             d, _ = drill_cover(v, h, drills, q, 0.05)
-            r[need] = reach_any(v, S["q"][need], S["n"][need], tools)[...] >= 0
+            i = np.flatnonzero(need & ~d)
+            r[i] = reach_any(v, S["q"][i], S["n"][i], few) >= 0
+            i = np.flatnonzero(need & ~d & ~r & ~(np.any(reach, 0) if reach else False))    # the whole crib only for what no direction gets so far
+            r[i] = reach_any(v, S["q"][i], S["n"][i], tools) >= 0
             views.append(v)
             holes.append(h)
             reach.append(r | d & need)
@@ -379,10 +386,13 @@ def cover(mesh, crib, S, free, log=None):
         if (need & ~np.any(reach, 0)).any():
             look([u for u in directions(mesh, True) if max(float(u @ v.up) for v in views) < 1 - 1e-6])
     M = np.array(reach)
+    lost = need & ~M.any(0)                                          # an edge with a place that nothing gets into is lost: no setup for the rest of it
+    lost |= need & np.isin(S["group"], np.unique(S["group"][lost & S["edge"]])) & S["edge"]
+    need = need & ~lost
     rest = np.array([resting(mesh, -v.up)[0] for v in views])
     w = S["w"] + 0.02 * S["w"].sum() / max(len(need), 1)
     left, pick = need & M.any(0), []
-    while left.sum() > slack:
+    while left.sum() > slack and len(pick) < 6:                      # cam3d takes six setups
         gain = (M[:, left] * w[left]).sum(1)
         k = max(range(len(views)), key=lambda i: (round(gain[i] / w[left].sum(), 3), round(rest[i]), -i))
         if not (M[k] & left).any():
@@ -401,7 +411,8 @@ def cover(mesh, crib, S, free, log=None):
         if a in pick and b in pick and c:
             pick = o + [max(c, key=lambda i: (round(rest[i]), -i))]
             break
-    return {"views": views, "holes": holes, "reach": M, "pick": pick, "rest": rest, "need": need, "hidden": need & ~M.any(0), "slack": slack}
+    return {"views": views, "holes": holes, "reach": M, "pick": pick, "rest": rest, "need": need, "hidden": lost, "slack": slack,
+            "missed": need & M.any(0) & ~M[pick].any(0) if pick else need & M.any(0)}
 
 
 def resting(mesh, down):
@@ -432,3 +443,428 @@ def order(mesh, C, stock):
         if best is None or s > best[0]:
             best = (s, p, f)
     return [C["pick"][k] for k in best[1]], [round(x, 1) for x in best[2]]
+
+
+# ---------------------------------------------------------------- tools and ops of one setup
+
+def _left_by(T, tool, pad_low):
+    """HeightField of the lowest surface a cutter can leave on the sampled part T (closing with the cutter; shank and holder as bodies over the same part)"""
+    n = int(math.ceil(tool.r / T.px)) + 1
+    P = HeightField(T.x0 - n * T.px, T.y0 - n * T.px, T.px, np.pad(T.z, n, constant_values=pad_low))
+    cl = cl_surface(P, tool).z
+    for zl, r, _ in tool.body():
+        if zl < T.z.max() - T.z.min() and r > tool.r + 1e-9:
+            cl = np.maximum(cl, cl_surface(P, Tool3(0, 2 * r, 1, "flat")).z - zl)
+    return T.like(-cl_surface(P.like(-cl), tool).z[n:-n, n:-n])
+
+
+def _rough_ladder(T, top, mills, finest, biggest, share=0.9):
+    """flats to rough with, big to small: the largest that takes `share` of what the finest takes, then smaller ones only where more than 0.6 of their diameter stands that
+    the one before left over at least a few cutter areas. T: the part seen from above, floor included"""
+    flats = [t for t in mills if t["kind"] == "flat" and t["d"] <= biggest + 1e-9]
+    flats = flats or [min((t for t in mills if t["kind"] == "flat"), key=lambda t: t["d"])]
+    low = float(T.z.min())
+    best = {}
+    for t in flats:                                                  # short or long: whichever takes more, the short one on a tie
+        z = _left_by(T, _tool(t), low).z
+        v = float(np.maximum(top - z, 0).sum())
+        if t["d"] not in best or v > 1.005 * best[t["d"]][0]:
+            best[t["d"]] = (v, t, z)
+    all_ = max(v for v, _, _ in best.values())
+    sizes = sorted(best, reverse=True)
+    first = next((d for d in sizes if best[d][0] >= share * all_), sizes[-1])
+    out, z = [best[first][1]], best[first][2]
+    for d in sizes:
+        if d < 0.7 * out[-1]["d"] and d >= finest - 1e-9:
+            more = z - best[d][2] > max(0.6 * d, 0.3)
+            if more.sum() * T.px ** 2 > 1.5 * d * d:
+                out.append(best[d][1])
+                z = np.minimum(z, best[d][2])
+    return out[:4]
+
+
+def _classes(mesh, view, S, own):
+    """(share of curved slopes, share of plane slopes) in the area of the samples `own`"""
+    nz = S["n"][own] @ view.up
+    w, sl = S["w"][own], (np.abs(nz) > 0.02) & (nz < 0.9995)
+    if not w.sum() > 0:
+        return 0.0, 0.0
+    flat = np.zeros(len(nz), bool)
+    for n, _ in planes(mesh, 0.001, 60):
+        flat |= S["n"][own] @ n > 1 - 1e-6
+    return float(w[sl & ~flat].sum() / w.sum()), float(w[sl & flat].sum() / w.sum())
+
+
+def choose_tools(mesh, view, S, own, crib, T, top, biggest):
+    """-> dict(rough [tool], finish tool, extra [tool], unreached (samples) bool). own: samples this setup has to make"""
+    mills = _mills(crib)
+    i = np.flatnonzero(own)
+    if len(i) > 1500:
+        i = i[np.linspace(0, len(i) - 1, 1500).astype(int)]
+    q, n = view.points(S["q"][i], S["n"][i])
+    w = S["w"][i] + 0.3 * S["w"][i].sum() / max(len(i), 1)
+    got = {}
+
+    def reach(t):
+        if t["name"] not in got:
+            got[t["name"]] = view.over(q, n, _tool(t)) <= 1e-3
+        return got[t["name"]]
+    curved, plane = _classes(mesh, view, S, own)
+    kind = "ball" if curved > 0.03 or plane > 0.25 else "flat"
+    line = sorted([t for t in mills if t["d"] <= biggest + 1e-9], key=lambda t: (-t["d"], t["flute_len"] < 2 * t["d"]))       # big first, short before long neck
+    line = line or sorted(mills, key=lambda t: t["d"])[:2]
+    mine = [t for t in line if t["kind"] == kind and t["d"] >= 1.0]
+    part = {t["name"]: float(w[reach(t)].sum()) for t in mine}
+    best = max(part.values(), default=0.0)
+    fin = next((t for t in mine if part[t["name"]] >= 0.96 * best), line[0])
+    have, extra = reach(fin).copy(), []
+    while not have.all() and len(extra) < 5:
+        gain = [(float(w[reach(t) & ~have].sum()), int((reach(t) & ~have).sum()), t) for t in line]
+        m = max(g for g, _, _ in gain)
+        if m <= 0:
+            break
+        t = next(t for g, c, t in gain if g >= 0.85 * m)
+        have |= reach(t)
+        extra.append(t)
+    small = min([fin["d"]] + [t["d"] for t in extra])
+    un = np.zeros(len(own), bool)
+    un[i[~have]] = True
+    return {"rough": _rough_ladder(T, top, mills, max(small, 1.0), biggest), "finish": fin, "extra": extra, "unreached": un, "kind": kind}
+
+
+def _stepdown(t):
+    return round(min(0.5 * t["d"], 0.8 * t["flute_len"], 4.0), 3)
+
+
+def setup_ops(mesh, view, S, own, crib, stock, drilled, name_id, opts):
+    """ops of one setup in cam3d's words -> (setup entry, tool choice, holes drilled [part-frame point])"""
+    pose = S3.on_part(S3.orient(view.up), mesh)
+    block = block_of(stock, mesh)
+    low = S3.frame(pose, block, 1.0)[4]
+    z0 = float(pose.to_setup(mesh.vertices)[:, 2].min())
+    q = pose.to_setup(S["q"][own])
+    ext = np.ptp(pose.to_setup(mesh.vertices), axis=0)
+    biggest = max(3.0, min(16.0, 0.45 * min(ext[0], ext[1]))) if opts.get("biggest") is None else opts["biggest"]
+    need = max(z0, float(q[:, 2].min()) - 2 * opts["lim"]) if len(q) else z0
+    for r in np.unique(S["region"][own]):                            # a slope that is this setup's own goes down to its lowest corner, between the samples too
+        f = S["label"] == r
+        if r >= 0 and own[S["region"] == r].mean() > 0.8 and (mesh.face_normals[f] @ view.up > 0.02).any():
+            need = min(need, max(z0, float(pose.to_setup(mesh.triangles[f].reshape(-1, 3))[:, 2].min())))
+    if need < z0 + 0.3:
+        need = z0
+    b = pose.to_setup(S3.corners(block))
+    top = float(b[:, 2].max())
+    px = max(0.1, min(0.5, math.sqrt(np.prod(np.ptp(b, axis=0)[:2]) / 4e4)))
+    tri = pose.to_setup(mesh.triangles)
+    T = height_field(tri, (*b.min(0)[:2], *b.max(0)[:2]), px, need)
+    ch = choose_tools(mesh, view, S, own, crib, T, top, biggest)
+    floor = need
+    if ch["finish"]["kind"] == "ball" and need <= z0 + 1e-6:          # so that the ball's side, not its nose, meets the lowest edge
+        floor = max(need - 0.5 * ch["finish"]["d"], low)
+    ops = []
+    for t in ch["rough"]:
+        sd = _stepdown(t)
+        ops.append({"op": "rough", "tool": name_id(t), "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.2 if t["d"] >= 2 else 0.1})
+    new = []
+    drills = [t for t in crib if t["kind"] == "drill"]
+    posed = mesh.copy()
+    posed.vertices = pose.to_setup(mesh.vertices)
+    holes = [{**h, "top_z": top} for h in Q.find_holes(posed)]
+    by = {}
+    for h in holes:
+        t = match_drill(h, drills, holes)
+        p = pose.to_part([h["x"], h["y"], 0.5 * (h["z_top"] + h["z_bottom"])])
+        if t is None or any(np.linalg.norm(p - o) < 0.05 for o in drilled) or h["z_bottom"] < floor - 50:
+            continue
+        depth = h["z_top"] - h["z_bottom"]
+        if h["d"] > 6 and depth < h["d"]:                           # wide and shallow: a mill is there anyway
+            continue
+        by.setdefault(t["name"], (t, []))[1].append([round(float(v), 4) for v in p])
+        new.append(p)
+    for t, H in by.values():
+        ops.append({"op": "drill", "tool": name_id(t), "holes": H, "peck": round(t["d"], 2), "breakthrough_mm": 0.1})
+    f = ch["finish"]
+    ops.append({"op": "finish", "tool": name_id(f), "scallop": opts["scallop"]})
+    for t in ch["extra"]:
+        name_id(t)
+    return {"up": [float(v) for v in view.up], "floor_mm": round(floor, 4), "ops": ops}, ch, new
+
+
+def block_of(stock, mesh):
+    m = stock["margin_mm"]
+    lo, hi = mesh.bounds
+    return (lo[0] - m, lo[1] - m, lo[2] - stock["bottom_mm"], hi[0] + m, hi[1] + m, hi[2] + stock["top_mm"])
+
+
+# ---------------------------------------------------------------- the job
+
+class Plan:
+    """what auto_job decided, and the handles the repair loop needs"""
+
+    def __init__(self, mesh, path, crib, controller, stock, sim, opts):
+        self.mesh, self.path, self.crib, self.controller, self.stock, self.sim, self.opts = mesh, path, crib, controller, stock, sim, opts
+        self.ids, self.setups, self.choice, self.cover, self.S = {}, [], [], None, None
+        self.by_name = {t["name"]: t for t in crib}
+
+    def id(self, t):
+        return self.ids.setdefault(t["name"], len(self.ids) + 1)
+
+    def job(self):
+        tools = [{**{k: v for k, v in self.by_name[n].items() if k != "name"}, "id": i} for n, i in self.ids.items()]
+        return {"mesh": self.path, **({"rotate": self.rotate} if self.rotate else {}), "controller": self.controller, "stock": dict(self.stock), "tools": tools, "setups": self.setups,
+                "sim": dict(self.sim), "plan_px_mm": self.opts["plan_px"], "assumed_inputs": CRIB_NOTE + "; nothing holds the part in this model"}
+
+
+def _posed(path, rotate, tol):
+    """the mesh as cam3d.load_part will hold it: turned, XY centre 0, top Z0"""
+    from . import cam3d as M
+    return M.load_part({"mesh": path, "rotate": rotate, "step_tol_mm": tol})[1]
+
+
+def make_plan(path, crib=None, controller="linuxcnc", stock=None, sim=None, step_tol_mm=0.005, **opts):
+    """-> Plan for a mesh or STEP file. stock: margin_mm, top_mm, bottom_mm (default 1, 0.5, 0.5; 0 = that face of the blank is the finished face)"""
+    crib = default_crib() if crib is None else [{**t, "name": t.get("name") or f"{t['kind']} {t['d']:g} #{i + 1}"} for i, t in enumerate(crib)]
+    stock = {"margin_mm": 1.0, "top_mm": 0.5, "bottom_mm": 0.5, **(stock or {})}
+    raw = _posed(path, [], step_tol_mm)
+    rotate = euler_xyz(own_frame(raw))
+    mesh = _posed(path, rotate, step_tol_mm) if rotate else raw
+    size = float(np.sort(mesh.extents)[-2:].max())
+    sim = {"px_mm": 0.1 if size <= 60 else 0.15 if size <= 150 else 0.2, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05, **(sim or {})}
+    lim = float(sim["leftover_limit_mm"])
+    P = Plan(mesh, path, crib, controller, stock, sim, {"lim": lim, "scallop": 0.35 * lim, "plan_px": 0.25, **opts})
+    P.rotate, P.step_tol = rotate, step_tol_mm
+    P.S = samples(mesh, lim)
+    P.cover = cover(mesh, crib, P.S, free_samples(mesh, P.S, lim, stock["margin_mm"], stock["top_mm"], stock["bottom_mm"]))
+    P.order, P.rest = order(mesh, P.cover, stock)
+    build(P)
+    return P
+
+
+def build(P):
+    """ops of every setup, in order; each makes the samples it reaches that no earlier one made"""
+    C, done = P.cover, np.zeros(len(P.S["q"]), bool)
+    P.setups, P.choice, drilled = [], [], []
+    for k in P.order:
+        own = C["need"] & C["reach"][k] & ~done
+        s, ch, new = setup_ops(P.mesh, C["views"][k], P.S, own, P.crib, P.stock, drilled, P.id, P.opts)
+        done |= C["reach"][k]
+        drilled += new
+        P.setups.append(s)
+        P.choice.append(ch)
+    P.opts["plan_px"] = round(max(0.1, min(0.25, 0.2 * min(t["d"] for c in P.choice for t in c["rough"]))), 3)
+
+
+def auto_job(mesh, crib=None, controller="linuxcnc", stock=None, sim=None, **opts):
+    """a complete cam3d job for a mesh or STEP file (path), planned but not yet tried: solve() tries and repairs it"""
+    return make_plan(mesh, crib, controller, stock, sim, **opts).job()
+
+
+# ---------------------------------------------------------------- try, trace, repair
+
+LAST = ("sharp_internal_corner", "tool_too_big", "too_deep", "wall_hidden")
+
+
+def _fit(view, q, n, tools, bodies=True):
+    """index of the first tool that reaches the one point, or None"""
+    for i, t in enumerate(tools):
+        if view.over(q[None], n[None], _tool(t), bodies=bodies)[0] <= 1e-3:
+            return i
+    return None
+
+
+def _largest(view, q, n, kind, hi):
+    """largest diameter of a bare cutter (no shank, no holder) that reaches the point, 0 = under 0.02 mm"""
+    f = lambda d: view.over(q[None], n[None], Tool3(0, d, 1, kind), bodies=False)[0] <= 1e-3
+    if not f(0.02):
+        return 0.0
+    lo = 0.02
+    while hi - lo > 0.02 * max(lo, 0.5):
+        m = math.sqrt(lo * hi)
+        lo, hi = (m, hi) if f(m) else (lo, m)
+    return lo
+
+
+def trace(P, at):
+    """why stock is left at a place (part frame): dict(cause, setup (index) | None, tool, text). Tools of the job in the setups there are, then the crib in them, then the
+    crib from every candidate direction; only when all of that fails is the place called impossible, with the size and reach it would take"""
+    solid = S3.Solid(P.mesh, np.concatenate(P.mesh.bounds + [[-1], [1]]))
+    import trimesh
+    at = np.asarray(at, float)
+    p, d, f = trimesh.proximity.closest_point(P.mesh, at[None])
+    n = (at - p[0]) / max(float(d[0]), 1e-9) if d[0] > 1e-6 else P.mesh.face_normals[f[0]]
+    del solid
+    crib = sorted(_mills(P.crib), key=lambda t: (-t["d"], t["kind"] == "ball", t["flute_len"] < 2 * t["d"]))
+    mine = [t for t in crib if t["name"] in P.ids]
+    views = [P.cover["views"][k] for k in P.order]
+    seen = []
+    for lot, cause in ((mine, "rest_missing"), (crib, "tool_too_big")):
+        for i, v in enumerate(views):
+            q, m = v.points(at[None], n[None])
+            if v.visible(q)[0]:
+                seen.append(i)
+                k = _fit(v, q[0], m[0], lot)
+                if k is not None:
+                    return {"cause": cause, "setup": i, "tool": lot[k], "possible": True}
+    have = [v.up for v in views]
+    others = [v for v in P.cover["views"] if max(float(v.up @ u) for u in have) < 1 - 1e-6]
+    others += [View(P.mesh, u) for u in directions(P.mesh, True) if max([float(u @ v.up) for v in P.cover["views"]]) < 1 - 1e-6]
+    small = [t for t in crib if t["d"] <= 6]
+    sight = [(v, *v.points(at[None], n[None])) for v in views + others]
+    sight = [(v, q[0], m[0]) for v, q, m in sight if v.visible(q)[0]]
+    for v, q, m in sight[len(set(seen)):]:
+        k = _fit(v, q, m, small)
+        if k is not None:
+            return {"cause": "wall_hidden", "setup": None, "up": v.up, "tool": small[k], "possible": True}
+    where = "feature at (%.2f, %.2f, %.2f)" % tuple(at)
+    if not sight:
+        return {"cause": "wall_hidden", "setup": None, "possible": False, "text": f"{where}: no straight line to it from any of {len(views) + len(others)} directions tried"}
+    best = max(((_largest(v, q, m, k, 16.0), -i, k) for i, (v, q, m) in enumerate(sight) for k in ("flat", "ball")))
+    dmin = min(t["d"] for t in crib)
+    v, q, m = sight[-best[1]]
+    up = "(%.2f, %.2f, %.2f)" % tuple(v.up)
+    if best[0] < dmin:
+        near = _corner(P.mesh, at)
+        text = f"{where}: needs a cutter of {best[0]:.2f} mm or less" if best[0] > 0 else f"{where}: no cutter of any size gets in"
+        return {"cause": "sharp_internal_corner" if near else "tool_too_big", "setup": None, "possible": False, "needs_d_mm": round(best[0], 3), "smallest_in_crib_mm": dmin, "up": v.up,
+                "text": text + (" (a sharp internal corner: within the limit only, never exactly)" if near else "") + f"; smallest in the crib is {dmin:g} mm"}
+    t = Tool3(0, max(dmin, min(best[0], 3.0)), 1, best[2])
+    wide = 0.5 * HOLDER_D
+    tip = v.over(q[None], m[None], t, bodies=False)[0]
+    need = max(0.0, float(v._surf(wide, 0.0).z(q[None, :2])[0]) - q[2]) + 0.0 * tip
+    have = max((t_["holder"][0][0] for t_ in crib if t_["d"] <= best[0] + 1e-6), default=0.0)
+    return {"cause": "too_deep", "setup": None, "possible": False, "needs_d_mm": round(best[0], 3), "needs_reach_mm": round(need, 2), "up": v.up,
+            "text": f"{where}: needs {need:.1f} mm of reach with a cutter of at most {best[0]:.2f} mm, from {up}; the crib's longest neck that thin is {have:.1f} mm"}
+
+
+def _corner(mesh, at, sharp=20.0, near=0.6):
+    """is the place at a sharp concave edge"""
+    k = ~mesh.face_adjacency_convex & (mesh.face_adjacency_angles > math.radians(sharp))
+    if not k.any():
+        return False
+    a, b = (mesh.vertices[mesh.face_adjacency_edges[k, i]] for i in (0, 1))
+    u = b - a
+    t = np.clip(((at - a) * u).sum(1) / np.maximum((u * u).sum(1), 1e-18), 0, 1)
+    return bool(np.linalg.norm(a + t[:, None] * u - at, axis=1).min() < near)
+
+
+def _boxes(B, most=10):
+    """boxes [x0, y0, x1, y1] merged until none overlap and there are at most `most`"""
+    B = [list(b) for b in B]
+    while True:
+        best = None
+        for i, j in itertools.combinations(range(len(B)), 2):
+            a, b = B[i], B[j]
+            u = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+            grow = (u[2] - u[0]) * (u[3] - u[1]) - sum((q[2] - q[0]) * (q[3] - q[1]) for q in (a, b))
+            if best is None or grow < best[0]:
+                best = (grow, i, j, u)
+        if best is None or best[0] > 0 and len(B) <= most:
+            return B
+        B = [b for k, b in enumerate(B) if k not in best[1:3]] + [best[3]]
+
+
+def run(job, out, log=None):
+    """plan, post, replay, judge -> cam3d's report (dict)"""
+    import json
+    import os
+    from . import cam3d as M
+    r = M.cam3d(job, out, log or (lambda *a, **k: None))
+    with open(os.path.join(out, "cam3d_report.json")) as f:
+        rep = json.load(f)
+    rep["pass"] = all(c["pass"] for c in r["checks"].values())
+    return rep
+
+
+def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rounds=4, log=None, **opts):
+    """plan a part, try it, add what is missing, try again (at most `rounds` repairs). -> dict(result: "pass" | "impossible" | "fail", job, report, causes, rounds).
+    "impossible": every check but leftover passes and every place left is one that nothing in the crib gets at from any direction tried. "fail": anything else, with the reason."""
+    say = log or (lambda *a, **k: None)
+    P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
+    tried, hist = set(), []
+    for r in range(rounds + 1):
+        job = P.job()
+        rep = run(job, out)
+        left = rep["finished_part"]["leftover"]
+        bad = [k for k, c in rep["checks"].items() if not c["pass"] and k != "leftover"]
+        cs = [{**trace(P, i["at"]), "at": i["at"], "depth_mm": i["depth_mm"], "area_mm2": i.get("area_mm2"), "box": i["box"]} for i in left["islands"]]
+        hist.append({"failed": bad, "islands": left["count"], "fixable": sum(c["possible"] for c in cs)})
+        say("cam3d_auto_round", round=r, **hist[-1])
+        todo = [c for c in cs if c["possible"]]
+        if rep["pass"] or not todo or r == rounds or not _repair(P, todo, tried):
+            break
+    res = "pass" if rep["pass"] else "impossible" if not bad and cs and not todo and left["count"] == len(cs) else "fail"
+    return {"result": res, "job": job, "report": rep, "causes": cs, "failed_checks": bad, "rounds": hist, "tools": {i: n for n, i in P.ids.items()}, "note": NOTE, "crib": CRIB_NOTE, "plan": P}
+
+
+def _repair(P, todo, tried):
+    """add the pass, tool or setup that each leftover asks for. -> something new was added"""
+    new, by = False, {}
+    for c in todo:
+        if c["setup"] is None:
+            k = next((i for i, v in enumerate(P.cover["views"]) if v.up @ c["up"] > 1 - 1e-9), None)
+            if k is None:
+                v = View(P.mesh, c["up"])
+                q, n = v.points(P.S["q"], P.S["n"])
+                P.cover["views"].append(v)
+                P.cover["reach"] = np.vstack([P.cover["reach"], np.zeros((1, len(q)), bool)])
+                P.cover["rest"] = np.r_[P.cover["rest"], resting(P.mesh, -v.up)[0]]
+                k = len(P.cover["views"]) - 1
+            if k in P.order or len(P.order) >= 6:
+                continue
+            P.id(c["tool"])
+            p = S3.on_part(S3.orient(c["up"]), P.mesh)
+            z = float(p.to_setup(S3.corners(np.array(c["box"])))[:, 2].min()) - 2 * P.opts["lim"]
+            P.order.insert(0, k)                                     # first, while the blank still has its faces to hold it by
+            z0 = float(p.to_setup(P.mesh.vertices)[:, 2].min())
+            b = _box_in(p, c["box"], c["tool"]["d"] + 0.5)
+            d = P.id(c["tool"])
+            sd = _stepdown(c["tool"])
+            P.setups.insert(0, {"up": [float(x) for x in c["up"]], "floor_mm": round(max(z, z0), 4), "region": {"box": b},
+                                "ops": [{"op": "rough", "tool": d, "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.1}, {"op": "finish", "tool": d, "scallop": P.opts["scallop"]}]})
+            P.choice.insert(0, {"rough": [], "extra": [c["tool"]], "finish": c["tool"]})
+            return True
+        by.setdefault((c["setup"], c["tool"]["name"]), []).append(c)
+    for (i, name), cs in by.items():
+        t = P.by_name[name]
+        fresh = name not in P.ids
+        P.id(t)
+        s = P.setups[i]
+        p = S3.on_part(S3.orient(s["up"]), P.mesh)
+        floor = min(float(p.to_setup(np.array(c["at"]))[2]) for c in cs) - 2 * P.opts["lim"]
+        if floor < s["floor_mm"] - 1e-6:
+            s["floor_mm"] = round(max(floor, float(p.to_setup(P.mesh.vertices)[:, 2].min())), 4)
+            new = True
+        if fresh:                                                    # the cleanup of the setup will use it
+            new = True
+        for b in _boxes([_box_in(p, c["box"], t["d"] + 0.5) for c in cs]):
+            key = (i, name, tuple(round(v) for v in b))
+            if key in tried:
+                continue
+            tried.add(key)
+            new = True
+            sd = min(_stepdown(t), 1.0)
+            deep = max(c["depth_mm"] for c in cs) > 0.3
+            if deep:
+                s["ops"].append({"op": "rough", "tool": P.id(t), "stepdown": sd, "stepup": sd, "leave": 0.05, "region": {"box": b}})
+            s["ops"].append({"op": "finish", "tool": P.id(t), "scallop": P.opts["scallop"], "region": {"box": b}})
+    return new
+
+
+def _box_in(pose, box, grow):
+    q = pose.to_setup(S3.corners(np.array(box)))[:, :2]
+    return [round(float(v), 3) for v in (*(q.min(0) - grow), *(q.max(0) + grow))]
+
+
+def explain(res):
+    """plain lines: what passes, or what is left, where, why and what it would take"""
+    if res["result"] == "pass":
+        n = len(res["job"]["setups"])
+        return [f"passes in {n} setup{'s' * (n > 1)} with {len(res['tools'])} tools (simulation only)"]
+    out = []
+    for c in sorted(res["causes"], key=lambda c: -c["depth_mm"]):
+        t = c.get("text") or "feature at (%.2f, %.2f, %.2f): " % tuple(c["at"]) + (
+            f"{c['tool']['name']} gets there from setup {c['setup'] + 1}, the planner did not" if c["setup"] is not None else
+            f"{c['tool']['name']} gets there from ({', '.join(f'{v:.2f}' for v in c['up'])}), which is not among the setups")
+        out.append(f"{t} [{c['cause']}; {c['depth_mm']:.3f} mm left]")
+    more = res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
+    return [f"{res['result']}:"] + [f"check failed: {k}" for k in res["failed_checks"]] + out + ([f"and {more} more places"] if more > 0 else [])
