@@ -53,3 +53,15 @@ def test_move_face_names_the_walls_it_would_leave_behind(shape, steps):
 def test_an_outline_that_is_not_a_corner_is_refused():
     with pytest.raises(BadJob, match="outline"):
         SE.apply(block(), {"op": "fillet", "select": {"face": {"normal": "+z", "offset_mm": 20}, "loop": "inner"}, "r_mm": 1}, "t")
+
+
+@pytest.mark.parametrize("by", [2, -2])
+def test_move_face_leaves_other_split_faces_alone(by):
+    """two boxes side by side with the seam kept: pushing the top of a boss must not merge the faces either side of the seam, and must leave the boss's own walls in one piece"""
+    with bd.SkipClean():
+        two = bd.Pos(0, 0, 10) * bd.Box(80, 60, 20) + bd.Pos(80, 0, 10) * bd.Box(80, 60, 20)
+        part = two + bd.Pos(0, 0, 25) * bd.Box(30, 20, 10)
+    out = SE.apply(part, {"op": "move_face", "select": {"normal": "+z", "offset_mm": 30}, "by_mm": by}, "t")[0]
+    assert len(out.faces()) == len(part.faces()) > 11
+    assert volume(out)[0] - volume(part)[0] == pytest.approx(600 * by, rel=1e-9)
+    assert out.volume == pytest.approx(volume(out)[0], rel=1e-9)            # the next operation reads it

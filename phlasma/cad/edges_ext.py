@@ -67,3 +67,24 @@ def boxes_along(edge, pad, step):
     n = max(1, min(400, math.ceil(edge.length / step)))
     P = [np.array(tuple(edge.position_at(i / n))) for i in range(n + 1)]
     return [(np.minimum(a, b) - pad, np.maximum(a, b) + pad) for a, b in zip(P, P[1:])]
+
+
+def join(shape, tool, faces, add):
+    """tool (the space a flat face of shape moves through) fused on or cut away, and the walls beside those faces joined up again, but no others. build123d's + and - merge every pair of matching
+    faces in the whole part, which re-fits edges far from the edit: 10 mm3 of change on a casting where the edit itself was 95 mm3 (CADGenBench 243)"""
+    from build123d import Compound, SkipClean
+    from ._occ import occ
+    with SkipClean():
+        raw = shape + tool if add else shape - tool
+
+    def key(e):
+        return (*(round(float(v), 5) for v in e.position_at(.5)), round(e.length, 5))
+    keep = {key(e) for e in shape.edges()} - {key(e) for x in faces for e in x.edges()} - {key(e) for x in faces for _, f in beside(shape, x) for e in f.edges()}
+    u = occ("ShapeUpgrade").ShapeUpgrade_UnifySameDomain(raw.wrapped, True, True, True)
+    u.AllowInternalEdges(False)
+    for e in raw.edges():
+        if key(e) in keep:
+            u.KeepShape(e.wrapped)
+    u.Build()
+    got = Compound(u.Shape()).solids()
+    return got[0] if len(got) == 1 else Compound(list(got))

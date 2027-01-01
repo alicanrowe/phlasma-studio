@@ -37,7 +37,7 @@ def volume(shape, rel=1e-4):
     return _sum([f for s in shape.solids() for f in s.faces()], at, rel)
 
 
-def volume_change(old, new, rel=1e-6):
+def volume_change(old, new, rel=1e-5):
     """(mm3, error estimate) of new minus old. Faces both have cancel and are not integrated, so a small edit of a large casting is not read through the noise of the whole"""
     at = _mid(old)
 

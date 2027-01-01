@@ -250,7 +250,7 @@ def apply(shape, op, tag):
             both = shape & tool
             over = sum(s.volume for s in both.solids()) if both else 0.0
             hit += over if by > 0 else tool.volume - over
-            out = out + tool if by > 0 else out - tool
+            out = X.join(out, tool, [x["face"]], by > 0)
         dv, err = volume_change(shape, out)
         row = {"pass": (not ledge or bool(op.get("allow_step"))) and hit <= 1e-3 * abs(want) and abs(dv - want) <= 1e-3 * abs(want) + min(err, NOISE * v0), "delta_mm3": round(dv, 4), "area_x_distance_mm3": round(want, 4),
                "ran_into_mm3": round(hit, 4), "faces": len(fs), "step_left_beside": ledge[:12], "steps": len(ledge), "note": "the walls round the face are carried on straight, and the space moved through must be empty (or, moving in, solid)"}
