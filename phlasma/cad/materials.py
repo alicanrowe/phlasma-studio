@@ -17,6 +17,13 @@ MATERIALS = {
                 "checked": "read for strength and fatigue; alpha, k textbook"},
 }
 
+# Range of Young's modulus by class, GPa: M. Ashby, Material property data for engineering materials, 5th ed., ANSYS, Oct 2021, table A11, p. 29,
+# printed there for range-checking data (read 1 Jan 2027).
+# https://www.ansys.com/content/dam/amp/2021/august/webpage-requests/education-resources-dam-upload-batch-2/material-property-data-for-eng-materials-BOKENGEN21.pdf
+E_CLASS_GPA = {"metal_ferrous": (70, 220), "metal_nonferrous": (4.6, 570), "technical_ceramic": (91, 1000), "glass": (47, 83), "thermoplastic": (0.1, 4.1), "thermoset": (2.5, 10),
+               "elastomer": (0.0005, 0.1), "foam": (0.00001, 2), "metal_matrix_composite": (81, 180), "polymer_matrix_composite": (2.5, 240), "wood_along_grain": (1.8, 34), "wood_across_grain": (0.1, 18)}
+E_ALL_SOLIDS_GPA = (0.00001, 1000)
+
 # Motor winding data read from the StepperOnline product pages, 12 Dec 2026 (page text "Phase Resistance", "Insulation Class: B 130 C").
 # Frame and body length give the outer area used for convection: 2 W^2 + 4 W L.
 MOTORS = {

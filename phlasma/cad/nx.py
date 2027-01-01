@@ -21,6 +21,8 @@ import re
 
 import numpy as np
 
+from ..core.jobs import BadJob
+
 SCHEMA_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
 MATERIAL_RGB = {
     "aluminium": (0.72, 0.74, 0.77), "aluminum": (0.72, 0.74, 0.77), "steel": (0.45, 0.47, 0.50),
@@ -376,7 +378,7 @@ def read_assembly(path):
     for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode, r.SetGDTMode):
         f(True)
     if not str(r.ReadFile(path)).endswith("RetDone"):
-        raise ValueError(f"cannot read STEP: {path}")
+        raise BadJob(f"cannot read STEP (cut short, or not a STEP file): {path}")
     if not r.Transfer(doc):
         raise ValueError(f"STEP transfer failed: {path}")
     main = doc.Main()

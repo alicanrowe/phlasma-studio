@@ -6,6 +6,7 @@
   revolve  {"sketch", "outer", "axis": a line of the sketch, "angle_deg": 360, "mode"}: counter-clockwise seen from the far end of the axis line.
   loft     {"sections": [{"sketch", "outer"} or {"sketch", "circle"}, ...], "mode"}: flat (ruled) sides between parallel sketches. Line k of one outline meets line k of the next.
   fillet / chamfer   "edges": [{"of": feature, "cap": "start"|"end", "lines"|"arcs"|"circles": [names]}, {"of": feature, "side": [points]}], with "r" or "d".
+           {"of": feature, "meets": feature} is every edge where the surfaces of those two meet (a boss on a plate, a hole through a curved wall), which no sketch draws.
            "cap" is the sketch plane (start) or the far face (end) of that extrude. "side" is the edge a sketch point sweeps. With "hole": feature the names are taken from that feature's sketch
            instead: the rim a hole leaves in the cap. An edge is found again from its sketch, so it cannot drift to another one; if it is no longer on the body the rebuild stops.
 
@@ -239,7 +240,23 @@ def named_edges(solid, specs, made):
     E = [(e, [np.array(tuple(e.position_at(t))) for t in (0, .25, .5, .75, 1)]) for e in solid.edges()]
     for q in specs:
         if not isinstance(q, dict):
-            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side}")
+            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets}")
+        if "meets" in q:
+            if set(q) != {"of", "meets"}:
+                raise ExtError(f"edge {q}: 'meets' goes with 'of' and nothing else")
+            bodies = []
+            for k in ("of", "meets"):
+                if "tool" not in made.get(q[k], {}):
+                    raise ExtError(f"no earlier solid feature named {q[k]!r} to take an edge from")
+                bodies.append(made[q[k]]["tool"])
+            from .edges_ext import meeting
+            on = meeting(solid, *bodies)
+            hits = [k for k, (e, _) in enumerate(E) if any(e.wrapped.IsSame(x.wrapped) for x in on)]
+            if not hits:
+                raise ExtError(f"edge {q['of']} meets {q['meets']}: the two share no edge on the body")
+            got += [E[k][0] for k in hits if k not in seen]
+            seen |= set(hits)
+            continue
         odd = sorted(set(q) - {"of", "cap", "side", "lines", "arcs", "circles", "hole"})
         if odd or ("cap" in q) == ("side" in q):
             raise ExtError(f"edge {q}: " + (f"unknown keys {odd}" if odd else "give either cap or side"))

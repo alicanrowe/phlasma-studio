@@ -11,6 +11,8 @@ hardwood-furniture-cad skill (in inches, converted for metric models):
   blind mortise to the stick's far face            >= 1/8 in
   mortise from the end of a leg or stile           >= 1/2 in (fill the gap with a haunch, not a thin end)
   tenon fills its mortise: same height, fit clearance only, bottom clearance <= 1/16 in
+And, from the shapes as they are (not the stock sizes), the rail's shoulder meets the post: within 0.004 in, the side clearance mortise_tenon uses,
+over at least half its area. Both numbers are this module's choice, not from a book; contact under 90 % is listed as not checked.
 """
 import numpy as np
 from build123d import Box, Location
@@ -83,12 +85,34 @@ def box_gap(a, b):
     return float(np.linalg.norm(g))
 
 
+def _volume(s):
+    return sum(x.volume for x in s.solids()) if s else 0.0
+
+
+def shoulder_contact(m, j, tol):
+    """share of the rail's shoulder (its section just behind the tenon, less every mortise in this post) with the post's wood within tol in front of it"""
+    a, s = j["axis"], j["sign"]
+    R, P = m.get(j["rail"]), m.get(j["post"])
+    root = j["tenon"][0][a] if s > 0 else j["tenon"][1][a]
+    b = R.mesh().bounds
+    lo, hi = b[0] - 1.0, b[1] + 1.0
+    lo[a], hi[a] = sorted((root - 2 * tol * s, root - tol * s))
+    step = [0.0, 0.0, 0.0]
+    step[a] = 3 * tol * s                                 # the slice now lies tol to 2 tol past the shoulder: inside the post unless a gap is wider than tol
+    face = (R.shape & _box(lo, hi)).moved(Location(tuple(step)))
+    for k in m.meta.get("joints", []):
+        if k["post"] == j["post"] and k["rail"] == j["rail"] and k["axis"] == a:
+            face = face - _box(*k["mortise"])
+    want = _volume(face)
+    return _volume(face & P.shape) / want if want > 0 else 1.0          # no shoulder at all (a rail let in whole): nothing to meet
+
+
 def check(m):
     unit_in = 1.0 if m.units == "in" else IN / m.mm
     W, WEB, FAR, END = 0.25 * unit_in, 0.25 * unit_in, 0.125 * unit_in, 0.5 * unit_in
     CLEAR = unit_in / 16
     tol = 1e-6
-    out, ok = [], True
+    out, ok, part = [], True, {}
     joints = m.meta.get("joints", [])
     for j in joints:
         P = m.get(j["post"])
@@ -123,7 +147,12 @@ def check(m):
                 flags.append(f"open_{'xyz'[i]}")    # mortise breaks out of the stick
         if end_dist is not None and end_dist < END - tol and not j["haunch"]:
             flags.append("near_end")
-        rec = {"joint": f"{j['rail']}->{j['post']}", "walls": walls, "end_dist": None if end_dist is None else round(end_dist, 4),
+        sh = shoulder_contact(m, j, 0.004 * unit_in)
+        if sh < 0.5:
+            flags.append("shoulder_gap")
+        elif sh < 0.9:
+            part[f"{j['rail']}->{j['post']}"] = f"the shoulder meets the post over {100 * sh:.0f} % of its area; whether that is meant was not judged"
+        rec = {"shoulder_contact_pct": round(100 * sh, 1), "joint": f"{j['rail']}->{j['post']}", "walls": walls, "end_dist": None if end_dist is None else round(end_dist, 4),
                "flags": flags}
         ok &= not flags
         out.append(rec)
@@ -138,4 +167,4 @@ def check(m):
                 webs.append({"post": joints[i]["post"], "a": joints[i]["rail"], "b": joints[k]["rail"], "web": round(d, 4)})
     ok &= not webs
     return {"pass": bool(ok), "joints": out, "thin_webs": webs,
-            "rules": {"wall": W, "web": WEB, "far_face": FAR, "from_end": END, "units": m.units}}
+            "rules": {"wall": W, "web": WEB, "far_face": FAR, "from_end": END, "units": m.units}, **({"not_checked": part} if part else {})}
