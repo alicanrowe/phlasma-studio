@@ -431,6 +431,24 @@
   "detail": "['history']",
   "commit": "a5b2e11"
  },
+ "cadtests/clockwise-outline-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['stands on the sketch']",
+  "commit": "789358e"
+ },
+ "cadtests/clockwise-pocket-good": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['volume', 'floor']",
+  "commit": "789358e"
+ },
  "cadtests/draft-closes": {
   "area": "feature_tree",
   "truth": "bad",
