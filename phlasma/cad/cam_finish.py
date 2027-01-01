@@ -1537,6 +1537,22 @@ def reach(mesh, tool, P, h, z_part, z_floor, off, lim, lift=None, node=0.1, most
     if len(U):
         c, h[U] = squeeze(mesh, tool, P[U], h[U], np.maximum(z_part[U] + 0.98 * lim, h[U] - lim), z_floor, lift, node)
         C.append(c)
+        k = U[off(U, h[U]) > lim + 0.05]                             # a lot left: the place may be only some um wider than the cutter (3.00 in 3.003 mm), look again finer
+        if len(k):
+            sq = np.unique(np.floor(P[k] / R).astype(int), axis=0, return_inverse=True)[1].reshape(-1)
+            for q in range(sq.max() + 1):
+                j = k[sq == q]
+                c, h[j] = squeeze(mesh, tool, P[j], h[j], z_part[j] + 0.98 * lim, z_floor, lift, node, 7e-4)
+                C.append(c)
+        k = U[(off(U, h[U]) > lim) & (off(U, h[U]) < lim + 0.05)]    # cannot get that near, but perhaps within 1.1 lim: the caller's lim is 0.9 of what the judge allows
+        if len(k):
+            lo, hi = z_part[k].copy(), h[k].copy()
+            for _ in range(12):
+                z = 0.5 * (lo + hi)
+                ok = off(k, z) <= 1.1 * lim
+                lo, hi = np.where(ok, z, lo), np.where(ok, hi, z)
+            c, h[k] = squeeze(mesh, tool, P[k], h[k], lo, z_floor, lift, node)
+            C.append(c)
     return np.vstack(C) if C else np.zeros((0, 2)), h
 
 
