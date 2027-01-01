@@ -79,7 +79,8 @@ def test_a_word_cut_off_before_its_number():
 def test_wrong_feed_needs_the_plan(base):
     """a feed is not a geometry error: the replay passes it, same_program does not"""
     f = post(base, "linuxcnc", lambda t: t.replace("F954.9", "F9549", 1))
-    assert Z.judged(f, "linuxcnc", base)[0] == []
+    rep = M.judge_files(f, "linuxcnc", base["pl"], base["job"])[0]
+    assert rep["pass"] and {q["code"] for q in rep["controller_rules"]} == {"not_the_plan"}       # geometry is fine; only the comparison with the plan objects
     bad = P.same_program(base["pl"]["prog"], f, "linuxcnc")
     assert bad and bad[0]["code"] == "not_the_plan" and "9549" in bad[0]["msg"]
     f = post(base, "linuxcnc", lambda t: "\n".join(t.splitlines()[:-400]))
@@ -172,9 +173,17 @@ def test_shank_stays_off_walls_taller_than_the_flutes(tmp_path):
     assert rep["checks"]["shank"] == "FAIL"
 
 
+def _load_rough_tests():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("cam_rough_replay", pathlib.Path(__file__).with_name("test_cam_rough.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def _engaged(prog, tool, box, top, heights):
     """largest engagement of the roughing moves at each height above the tip, by the replay of tests/test_cam_rough.py"""
-    import test_cam_rough as TR
+    TR = _load_rough_tests()
     x0, y0, nx, ny = K.grid_for(box, TR.FINE)
     pts, kind, tag = TR.samples(prog.moves)
     on, out = (kind == 1) & np.isin(tag, ("rough", "rough_wall", "rough_link")), []

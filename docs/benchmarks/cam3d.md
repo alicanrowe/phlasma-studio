@@ -9,11 +9,11 @@ Times: one thread, 4-core container with other jobs running.
 
 | Job | Part | Setups, tools | Pixel | Worst below | Worst above | Limits below / above | Result | Time |
 |---|---|---|---|---|---|---|---|---|
-| `flange_plate` | reducer_flange_plate.step, 85 x 85 x 10 mm: recess, bore, 8 through holes, 4 counterbores from behind | 2; flat 8, flat 4, drills 4.2 and 6.6 | 0.10 mm | 0.000 mm | 0.027 mm | 0.02 / 0.05 | pass | 37 s |
-| `moving_jaw` | moving_jaw_0.step, 7.7 x 40 x 10.15 mm: chamfers all round, two flat 4.2 mm pockets | 2; flat 6, flat 2 | 0.05 mm | 0.002 mm | 0.014 mm | 0.02 / 0.05 | pass | 21 s |
-| `freeform_pebble` | demo surface, 50 x 50 mm, convex and concave | 1; flat 6, ball 6 | 0.10 mm | 0.0003 mm | 0.026 mm | 0.02 / 0.05 | pass | 22 s |
-| `guide_wedge` | guide_wedge_0.stl, 86 x 64 x 56 mm: 61 deg flanks, concave top | 1 (`other_side`); flat 12, ball 8 | 0.20 mm | 0.0004 mm | 3.09 mm | 0.03 / 0.06 | **fails** | 52 s |
-| `tower_plate` | tower_top_plate.step, 148 x 110 x 8 mm: stepped bore, 12 holes, 4 counterbores from below | 2; flat 10, flat 5, drills 2.5, 3.4, 4.5 | 0.15 mm | 0.000 mm | 0.465 mm | 0.02 / 0.05 | **fails** | 44 s |
+| `flange_plate` | reducer_flange_plate.step, 85 x 85 x 10 mm: recess, bore, 8 through holes, 4 counterbores from behind | 2; flat 8, flat 4, drills 4.2 and 6.6 | 0.10 mm | 0.000 mm | 0.027 mm | 0.02 / 0.05 | pass | 50 s |
+| `moving_jaw` | moving_jaw_0.step, 7.7 x 40 x 10.15 mm: chamfers all round, two flat 4.2 mm pockets | 2; flat 6, flat 2 | 0.05 mm | 0.002 mm | 0.014 mm | 0.02 / 0.05 | pass | 20 s |
+| `freeform_pebble` | demo surface, 50 x 50 mm, convex and concave | 1; flat 6, ball 6 | 0.10 mm | 0.0003 mm | 0.026 mm | 0.02 / 0.05 | pass | 20 s |
+| `guide_wedge` | guide_wedge_0.stl, 86 x 64 x 56 mm: 61 deg flanks, concave top | 1 (`other_side`); flat 12, ball 8 | 0.20 mm | 0.0004 mm | 3.09 mm | 0.03 / 0.06 | **fails** | 69 s |
+| `tower_plate` | tower_top_plate.step, 148 x 110 x 8 mm: stepped bore, 12 holes, 4 counterbores from below | 2; flat 10, flat 5, drills 2.5, 3.4, 4.5 | 0.15 mm | 0.000 mm | 0.465 mm | 0.02 / 0.05 | **fails** | 56 s |
 
 Volume of what is left after both setups against the volume of the mesh (a sum over pixels, not used for pass or fail): flange 57 821.9 / 57 821.5 mm3, jaw
 3026.6 / 3025.3 mm3, tower plate 125 860.7 / 125 993.6 mm3 (0.1 %: its edges do not fall on 0.15 mm pixels).
@@ -44,3 +44,7 @@ about 1 mm when a ledge is narrower than the cutter: without it the tower plate 
   radius in plan view at that height.
 - **Open surfaces** that still slope at the lowest point (the pebble) keep up to 0.026 mm at that edge, because the cutter stops at the underside.
 - Between pixel centres nothing is seen: `judge.hidden` in the report says how much can hide.
+- **Random small parts.** 125 random parts (`tools/fuzz_cam3d.py plan`, seeds 3-6 and 21, 1 Jan 2027): no gouge, collision, rapid through stock or unusable coordinate.
+  62 of them still end with leftover over 0.05 mm that the judge labels reachable, and so fail. The label is conservative: it shrinks each cutter by 0.75 pixel, so a 3.0 mm
+  flat counts as fitting a 2.9 mm slot. A section-offset check of a sample of those pixels found room for the cutter on 7 of the 125 parts, 2 of them over 0.055 mm.
+- **Engagement.** Roughing with a bull or ball nose can pass the asked engagement: 9 of 101 random parts went over 84 deg at a limit of 80, worst 96 (108 on any seed).

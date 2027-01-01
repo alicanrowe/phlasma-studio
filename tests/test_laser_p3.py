@@ -377,14 +377,18 @@ def test_thin_skeleton(tmp_path):
 @pytest.mark.parametrize("w,ok", [(0.15, False), (0.5, True)])
 def test_notch_narrower_than_the_kerf(tmp_path, w, ok):
     job = {**JOB, "parts": [{"name": "p", "outline": [[0, 0], [60, 0], [60, 40], [30 + w, 40], [30 + w, 25], [30, 25], [30, 40], [0, 40]]}]}
+    if not ok:                                                              # refused before any file is written (lasercut.kerf_path names the place)
+        with pytest.raises(BadJob, match="wider than the hole or slot"):
+            plan(job)
+        return
     for r in judge(tmp_path, *plan(job)):
-        assert r["no_lost_features"]["pass"] is ok and (not ok or not fails(r))
+        assert r["no_lost_features"]["pass"] and not fails(r)
 
 
 def test_hole_narrower_than_the_kerf(tmp_path):
     job = {**JOB, "parts": [{"name": "p", "outline": [[0, 0], [60, 0], [60, 40], [0, 40]], "holes": [[[10, 10], [20, 10], [20, 10.15], [10, 10.15]]]}]}
-    for r in judge(tmp_path, *plan(job)):
-        assert "no_lost_features" in fails(r)
+    with pytest.raises(BadJob, match="wider than the hole or slot"):
+        plan(job)
 
 
 def test_tabs(tmp_path):
