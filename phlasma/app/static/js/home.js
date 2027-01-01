@@ -15,18 +15,20 @@ export function inputsFrom(spec, parsed) {
 export class Home {
   constructor({ onStart }) {
     this.onStart = onStart; this.parsed = null;
-    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 1, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm…' });
+    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2000 N' });
     this.sentence = new Sentence({ small: true, auto: false, onDraft: () => {}, onCommit: () => {}, onRelease: () => {} });
     this.go = h('button', { class: 'solid', type: 'submit', text: 'Design it' });
     this.got = h('div', { class: 'got', 'aria-live': 'polite' });
     this.err = h('p', { class: 'form-err', role: 'alert' });
     this.form = h('form', { class: 'ask', onsubmit: (e) => { e.preventDefault(); this.submit(); } }, h('label', { for: 'ask', text: 'What do you need made?' }), this.ta, h('div', { class: 'under' }, this.got, this.go), this.err);
+    this.got.append(this.hint());
     this.grid = h('ul', { class: 'examples' });
     this.el = h('main', { class: 'home', id: 'main' }, this.form, h('section', { 'aria-labelledby': 'ex' }, h('h2', { id: 'ex', text: 'Or start from one of these. Each has been designed and checked.' }), this.grid));
     this.ta.addEventListener('input', () => { this.size(); this.err.textContent = ''; clearTimeout(this.t); this.t = setTimeout(() => this.parse(), 260); });
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
+  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, and you’ll see what before it runs.' }); }
   size() { this.ta.style.height = 'auto'; this.ta.style.height = `${this.ta.scrollHeight}px`; }
   catalog(cat) {
     this.cat = cat;
@@ -38,7 +40,7 @@ export class Home {
 
   async parse() {
     const text = this.ta.value.trim(), n = (this.n = (this.n || 0) + 1);
-    if (!text) { this.parsed = null; this.got.replaceChildren(); this.form.classList.remove('ready'); return null; }
+    if (!text) { this.parsed = null; this.got.replaceChildren(this.hint()); this.form.classList.remove('ready'); return null; }
     let p;
     try { p = await api.parse(text); } catch (e) { if (n === this.n) { this.parsed = null; this.err.textContent = e.message; } return null; }
     if (n !== this.n) return this.parsed;

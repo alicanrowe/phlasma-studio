@@ -1,6 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, SRGBColorSpace, Scene, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
 import { Orbit } from './orbit.js';
@@ -15,7 +15,7 @@ export class Viewer {
     r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.12; r.outputColorSpace = SRGBColorSpace;
     r.shadowMap.enabled = true; r.shadowMap.type = VSMShadowMap; r.shadowMap.autoUpdate = false;
     this.scene = new Scene(); this.scene.environment = studioLight(r);
-    this.cam = new PerspectiveCamera(20, 1, 1, 1e5);
+    this.cam = new PerspectiveCamera(26, 1, 1, 1e5);
     this.lamps = lamps(); this.lamps.forEach((l) => this.scene.add(l, l.target));
     this.floor = new Floor(r); this.scene.add(this.floor.group);
     this.root = new Group(); this.scene.add(this.root);
@@ -45,7 +45,7 @@ export class Viewer {
     if (!this.w || this.lost) return;
     const o = this.orbit, rot = o.az - AZ;
     o.apply();
-    this.cam.near = Math.max(0.5, o.dist - this.size * 4); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix();
+    if (this.size) { this.cam.near = Math.max(0.5, o.dist - this.size * 4); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
     this.scene.environmentRotation.set(0, 0, rot);
     if (this.size) for (const l of this.lamps) { // the lamps follow the camera round, like a turntable
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
@@ -197,7 +197,15 @@ export class Viewer {
 
   /** world point -> pixels in the stage; z > 1 means behind the camera */
   project(p) { const v = (this._v ||= new Vector3()).set(...p).project(this.cam); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h, v.z]; }
-  partOffset(id) { const g = this.parts.get(id); return g ? g.matrix : null; }
+  /** is there metal behind this patch of screen? */
+  covers([x0, y0, x1, y1]) {
+    const ray = (this._ray ||= new Raycaster()), ms = []; for (const g of this.parts.values()) for (const m of g.children) if (m.isMesh) ms.push(m);
+    for (let k = 0; k < 15; k++) {
+      const x = x0 + ((x1 - x0) * (k % 5)) / 4, y = y0 + ((y1 - y0) * Math.floor(k / 5)) / 2;
+      ray.setFromCamera({ x: (x / this.w) * 2 - 1, y: 1 - (y / this.h) * 2 }, this.cam); if (ray.intersectObjects(ms, false).length) return true;
+    }
+    return false;
+  }
   /** the part's outline box on screen, for keeping labels off it */
   screenBox() {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; const b = this.box;
@@ -221,7 +229,7 @@ function spread(parts, joints) {
 
 /** a flattering three-quarter view for the shape of the thing */
 export function viewFor(verb, ext) {
-  const V = { clamp: { az: -1.95, elev: 0.86 }, stage: { az: -2.2, elev: 0.55 }, drape: { az: Math.PI / 2 - 0.35, elev: 0.08 } }[verb];
+  const V = { clamp: { az: -0.62, elev: 0.80 }, stage: { az: -2.2, elev: 0.55 }, drape: { az: Math.PI / 2 - 0.35, elev: 0.08 } }[verb];
   if (V) return V;
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };

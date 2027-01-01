@@ -21,12 +21,12 @@ export function studioLight(renderer) {
       void main(){
         vec3 n = normalize(d);
         float L = 0.05 + 0.07 * smoothstep(-0.3, 1.0, n.z);
-        L += 3.6 * box(n, vec3(-1.0, 0.72, 0.84), vec2(0.28, 0.9), 0.46, -0.34);  // key, high, behind and to the left: its feathered edge sweeps across flat faces
+        L += 4.4 * box(n, vec3(-1.0, 0.70, 0.84), vec2(0.26, 0.9), 0.42, -0.34);  // key, high, behind and to the left: its feathered edge sweeps across flat faces
         L += 0.55 * box(n, vec3(0.9, 0.5, 1.0), vec2(0.45, 0.6), 0.45, 0.0);        // weaker twin on the right
         L += 0.9 * box(n, vec3(-0.1, -0.5, 1.4), vec2(0.8, 0.3), 0.30, 0.0);        // overhead bar
         L += 6.0 * box(n, vec3(-1.0, -0.20, 0.12), vec2(0.16, 0.95), 0.12, 0.0);    // tall strip, left
         L += 8.0 * box(n, vec3(1.0, 0.25, 0.10), vec2(0.10, 0.9), 0.08, 0.0);       // rim strip, right
-        L += 0.80 * box(n, vec3(-0.35, -1.0, -0.25), vec2(0.55, 0.75), 0.50, 0.0);   // fill by the camera, for faces that look at us
+        L += 1.25 * box(n, vec3(-0.55, -1.0, -0.30), vec2(0.45, 0.80), 0.50, 0.0);   // fill by the camera, for faces that look at us
         L *= mix(0.30, 1.0, smoothstep(-0.98, -0.6, n.z));
         gl_FragColor = vec4(vec3(L), 1.0);
       }`,
@@ -65,6 +65,8 @@ export function surface(m, cloth = false) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal; vUp = (modelMatrix * vec4(normal, 0.0)).z;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; uniform float uGrain;${GRAIN}`)
       .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+      // no real plate is perfectly flat: a slow ripple of about a degree, so reflections drift across it
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nvec2 rq = (abs(normalize(vObjN)).z > 0.7 ? vObj.xy : (abs(vObjN.x) > abs(vObjN.y) ? vObj.yz : vObj.xz)) * uGrain * 0.055; normal = normalize(normal + 0.085 * vec3(ph_n(rq + 3.1) - 0.5, ph_n(rq * 1.3 + 17.7) - 0.5, 0.0));')
       // light from overhead is blocked where parts sit on one another, and so is what the metal reflects
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nfloat shut = mix(1.0, 0.26 + 0.74 * getShadowMask(), smoothstep(0.45, 0.8, vUp)); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut;')
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness;
@@ -88,17 +90,17 @@ export function stressSurface(top, yieldMpa) {
       .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vS = _von_mises * uLoad;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vS; uniform float uTop, uYield;
       vec3 ramp(float t){ t = clamp(t, 0.0, 1.0);
-        vec3 a = vec3(0.030,0.040,0.115), b = vec3(0.155,0.075,0.350), c = vec3(0.560,0.090,0.260), d = vec3(0.930,0.270,0.110), e = vec3(1.0,0.830,0.460);
+        vec3 a = vec3(0.028,0.031,0.037), b = vec3(0.085,0.040,0.040), c = vec3(0.420,0.045,0.018), d = vec3(0.950,0.215,0.030), e = vec3(1.0,0.800,0.380);
         return t < 0.22 ? mix(a,b,t/0.22) : t < 0.5 ? mix(b,c,(t-0.22)/0.28) : t < 0.78 ? mix(c,d,(t-0.5)/0.28) : mix(d,e,(t-0.78)/0.22); }`)
-      .replace('#include <color_fragment>', `float q = vS / uTop; vec3 base = ramp(q);
+      .replace('#include <color_fragment>', `float q = vS / uTop; vec3 base = ramp(q) * 0.72;
         float k = q * 10.0, w = fwidth(k); float line = 1.0 - smoothstep(0.0, 1.4, abs(fract(k - 0.5) - 0.5) / max(w, 1e-4));
         base *= 1.0 - 0.28 * line * step(0.5, k) * (1.0 - smoothstep(0.25, 0.6, w));
         diffuseColor.rgb = base;`)
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.28;');
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.62;');
   };
   return mat;
 }
-export const RAMP_CSS = 'linear-gradient(90deg,#30365f,#6e4b9f 22%,#c5548b 50%,#f78e5d 78%,#ffeab5)';
+export const RAMP_CSS = 'linear-gradient(90deg,#33363b,#573a39 22%,#ad3b24 50%,#f98135 78%,#ffe7a6)';
 
 /** a dark matte floor that fades to pure black, holding the shadow the parts press into it */
 export class Floor {

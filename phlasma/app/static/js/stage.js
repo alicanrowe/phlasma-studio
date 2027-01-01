@@ -29,7 +29,7 @@ export class Stage {
   }
 
   clear() { this.pause(); this.view = null; this.tab = null; this.fig = null; this.tags.replaceChildren(); this.tabs.replaceChildren(); this.ctl.replaceChildren(); this.figure.hidden = true; this.back.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
-  message(...kids) { this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); }
+  message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); }
 
   async show(view, prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length;
@@ -82,7 +82,7 @@ export class Stage {
   frame(glide) {
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.el.clientWidth;
-    this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : { l: 64, r: 64, t: 30, b: 96 };
+    this.v.pad = w < 700 ? { l: 30, r: 30, t: 24, b: 96 } : this.mode === 'stress' ? { l: 90, r: Math.min(360, w * 0.3), t: 40, b: 84 } : { l: 64, r: 64, t: 22, b: 84 };
     const pts = this.mode === 'part' ? this.dims.points() : [], view = viewFor(this.mode === 'drape' ? 'drape' : this.view.verb, this.v.ext), o = this.v.orbit, was = { az: o.az, elev: o.elev, dist: o.dist, target: o.target.clone() };
     this.v.fit(pts, view, false);
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -136,9 +136,9 @@ export class Stage {
     const set = (k) => { r.value = k * 100; r.style.setProperty('--at', `${k * 100}%`); out.textContent = `${Math.round(k * 100)}%`; this.v.load(k); };
     r.addEventListener('input', () => { this.pause(); set(r.value / 100); });
     const go = this.player((t) => { set(Math.min(1, 1 - (1 - Math.min(1, t / 1.6)) ** 3)); return t < 1.6; }, ['Load it again', 'Stop']);
-    this.ctl.replaceChildren(h('div', { class: 'legend' }, h('div', { class: 'ramp', style: { background: RAMP_CSS } }), h('div', { class: 'ramp-ends' }, h('span', { text: 'No stress' }), h('span', { text: `${num(sim.max_mpa)} MPa` })),
+    this.ctl.replaceChildren(h('div', { class: 'stack' }, h('div', { class: 'legend' }, h('div', { class: 'ramp', style: { background: RAMP_CSS } }), h('div', { class: 'ramp-ends' }, h('span', { text: 'No stress' }), h('span', { text: `${num(sim.max_mpa)} MPa` })),
       h('p', { text: [pct != null ? (pct > 100 ? `That’s ${pct}% of what this metal can take, so it would stay bent.` : `The highest stress is ${pct}% of what would bend this metal for good.`) : '', sim.max_disp_mm ? ` It moves ${num(sim.max_disp_mm)} mm, drawn ${this.v.bend} times larger.` : ''].join('') })),
-    h('div', { class: 'slides' }, h('div', { class: 'slide' }, h('span', { text: 'Load' }), r, out)), go);
+    h('div', { class: 'slide' }, h('span', { text: 'Load' }), r, out), go));
     if (calm.matches) set(1); else { set(0); go.click(); }
   }
 
@@ -148,7 +148,8 @@ export class Stage {
       const p = this.v.project(l.at); let x = p[0], y = p[1], d = [0, -1];
       if (l.vec) { const n = Math.hypot(...l.vec) || 1, q = this.v.project(l.at.map((a, i) => a + (l.vec[i] / n) * this.v.size * 0.2)), m = Math.hypot(q[0] - x, q[1] - y) || 1; d = [(q[0] - x) / m, (q[1] - y) / m]; }
       const w = l.el.offsetWidth, hh = l.el.offsetHeight, ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI, sgn = l.vec ? -1 : 1;
-      let bx = x + sgn * d[0] * 46 - w / 2 + sgn * d[0] * (w / 2), by = y + sgn * d[1] * 46 - hh / 2;
+      const far = (l.vec ? 48 : 12) + Math.abs(d[0]) * (w / 2) + Math.abs(d[1]) * (hh / 2);
+      let bx = x + sgn * d[0] * far - w / 2, by = y + sgn * d[1] * far - hh / 2;
       bx = Math.min(this.v.w - w - 8, Math.max(8, bx)); by = Math.min(this.v.h - hh - 90, Math.max(8, by));
       for (let k = 0; k < 8 && taken.some((t) => bx < t[2] + 8 && bx + w > t[0] - 8 && by < t[3] + 6 && by + hh > t[1] - 6); k++) by += hh + 6;
       taken.push([bx, by, bx + w, by + hh]); l.el.style.transform = `translate(${bx}px,${by}px)`;

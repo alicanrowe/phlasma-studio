@@ -26,11 +26,14 @@ export class Sentence {
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
     const assumed = model.inputs.filter((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts));
-    this.note.replaceChildren(...(assumed.length ? [h('span', { class: 'dash-key', 'aria-hidden': 'true' }), `${assumed.length === 1 ? 'The dashed value wasn’t' : 'Dashed values weren’t'} in the request, so ${assumed.length === 1 ? 'it’s' : 'they’re'} assumed. Any value here can be changed.`] : []));
+    const held = model.held || [], one = assumed.length === 1;
+    this.note.replaceChildren(
+      ...(assumed.length ? [h('span', {}, h('span', { class: 'dash-key', 'aria-hidden': 'true' }), `${one ? 'The dashed value wasn’t' : 'Dashed values weren’t'} in the request, so ${one ? 'it’s' : 'they’re'} assumed. Any value can be changed.`)] : []),
+      ...held.map((x) => h('span', { class: 'held' }, `You’re holding the ${x.label.toLowerCase()} at ${num(x.value)} ${x.unit}. `, h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: 'Let it go' }))));
   }
 
   build() {
-    const { verb, title, inputs, held = [] } = this.model, c = compose(verb, title, inputs);
+    const { verb, title, inputs } = this.model, c = compose(verb, title, inputs);
     this.boxes.clear();
     // a quantity keeps the punctuation that follows it, so a comma never starts a line
     const lay = (toks) => toks.flatMap((t, n) => {
@@ -39,9 +42,6 @@ export class Sentence {
     });
     this.main.replaceChildren(...lay(c.main));
     this.tail.replaceChildren(...lay(c.tail));
-    if (held.length) {
-      this.tail.append(' ', h('span', { class: 'held' }, 'You’re holding ', ...held.flatMap((x, n) => [n ? (n === held.length - 1 ? ' and ' : ', ') : '', `the ${x.label.toLowerCase()} at ${num(x.value)} ${x.unit}`, ' ', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Stop holding the ${x.label.toLowerCase()}`, text: '(let it go)' })]), '.'));
-    }
     this.tail.hidden = !this.tail.childNodes.length;
   }
 

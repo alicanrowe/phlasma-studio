@@ -57,13 +57,15 @@ export class Dims {
     const taken = [...keepOut], segs = [];
     for (const it of this.items) {
       const { w, hh } = it, all = this.spots(it, v), { a, b, A, B, off, reach } = all.geo;
-      let best = null;
+      let best = null, over_ = null;
       const front = a[2] < 1 && b[2] < 1;
       if (front) for (const { p } of all) {
         const q = [p[0] - w / 2, p[1] - hh / 2, p[0] + w / 2, p[1] + hh / 2];
         if (q[0] < 6 || q[1] < 4 || q[2] > v.w - 6 || q[3] > v.h - 4 || taken.some((z) => hit(q, z)) || segs.some((z) => crosses(q, z))) continue;
+        if (v.covers(q)) { over_ ||= { p, q }; continue; } // rather beside the part than on it
         best = { p, q }; break;
       }
+      best ||= over_;
       it.lab.style.visibility = best ? '' : 'hidden'; it.g.style.visibility = best ? '' : 'hidden';
       if (!best) continue;
       taken.push(best.q); segs.push([A[0], A[1], B[0], B[1]]);

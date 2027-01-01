@@ -94,7 +94,7 @@ export function ratio(c) {
 }
 
 const times = (u) => /^x\b/.test(u || '');
-const fig = (v, u) => (times(u) ? `${num(v)}×` : [num(v), unit(u)].filter(Boolean).join(' '));
+const fig = (v, u) => (times(u) ? `${Number(v) < 10 ? Number(v.toFixed(2)) : num(v)}×` : [num(v), unit(u)].filter(Boolean).join(' '));
 
 /** the figure on the right of a row: what it reached, and what it was held to */
 export function figures(c) {
@@ -126,6 +126,7 @@ export function reason(text) {
   let t = String(text || '').replace(/^[a-z_]+:\s+/, '').replace(/(\d)\.0\b(?!\d)/g, '$1').replace(/\bM(\d+)-M(\d+)\b/g, 'M$1 to M$2').replace(/(\d)x\b/g, '$1 times').replace(/; see .*\.json$/, '').trim();
   t = t.replace(/and survives the hand overload at ([\d.]+) times proof/, 'and still survives being overtightened by hand');
   if (!t) return '';
+  t = t.replace(/(\d) (N m|N|mm|MPa|rpm|h|kg|times|hours)\b/g, '$1\u00a0$2').replace(/\u00a0N m/g, '\u00a0N\u00a0m');
   t = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
 }

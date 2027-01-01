@@ -22,7 +22,7 @@ const home = new Home({ onStart: (body) => start(body) });
 const sentence = new Sentence({ onDraft: draft, onCommit: (ch) => edit(ch), onRelease: (k) => edit({}, [k]) });
 const proof = new Proof({ onSelect: (id) => set({ sel: id }) });
 const stage = new Stage({ onPick: (d, el) => (d.input ? sentence.focus(d.input) : holdBox(d, el)) });
-const panel = h('div', { class: 'panel' }), side = h('aside', { class: 'proof', 'aria-label': 'The proof' }, panel, proof.el, h('div', { class: 'about' }));
+const panel = h('div', { class: 'panel' }), foot = h('div'), side = h('aside', { class: 'proof', 'aria-label': 'The proof' }, panel, proof.el, foot, h('div', { class: 'about' }));
 const about = side.lastChild;
 const work = h('main', { class: 'work', id: 'main' }, sentence.el, h('div', { class: 'split' }, stage.el, side));
 const nav = h('header', { class: 'top' }, h('a', { class: 'skip', href: '#main', text: 'Skip to the part' }), h('a', { class: 'brand', href: '/', text: 'Phlasma', onclick: link }), h('nav', { 'aria-label': 'Main' },
@@ -82,13 +82,15 @@ const heldIn = (job, v) => Object.entries(job).filter(([k, x]) => Array.isArray(
 /** what fills the left when there is no part */
 function blank(v) {
   const f = v.failure, bad = v.status === 'error';
-  const T = { refused: 'There is no such part.', error: 'This didn’t finish.', cancelled: 'You stopped this one.', done: 'This run has no part to show.' };
-  if (!T[v.status] && v.status !== 'failed') { stage.message(h('p', { class: 'msg-main', text: 'The part couldn’t be drawn.' }), h('p', { text: 'Its checks and files are still here.' })); return; }
-  stage.message(h('p', { class: 'msg-main', text: T[v.status] || 'The part couldn’t be drawn.' }),
-    f?.reason ? h('p', { class: 'msg-why', text: bad ? 'Something inside Phlasma broke while designing this. Changing a number or trying again often gets past it.' : reason(f.reason) }) : null,
+  const T = { refused: reason(f?.reason) || 'No part can be made from these numbers.', error: 'This didn’t finish.', cancelled: 'You stopped this one.', done: 'This run has no part to show.' };
+  stage.message(h('p', { class: `msg-main ${v.status}`, text: T[v.status] || 'The part couldn’t be drawn.' }),
+    v.status === 'refused' ? h('p', { class: 'msg-why', text: lit_(v) ? 'The values that clash are marked in the sentence. Change either one, or pick a fix on the right.' : 'Change a value in the sentence to try again.' }) : null,
+    bad ? h('p', { class: 'msg-why', text: 'Something inside Phlasma broke while designing this. Changing a value or trying again often gets past it.' }) : null,
+    !T[v.status] ? h('p', { class: 'msg-why', text: 'Its checks and files are still here.' }) : null,
     bad && (f?.reason || v.error) ? h('details', { class: 'working' }, h('summary', { text: 'What it said' }), h('p', { text: f?.reason || v.error })) : null,
-    ['error', 'cancelled'].includes(v.status) ? h('button', { type: 'button', class: 'solid', text: 'Try again', onclick: () => edit({}, [], true) }) : v.status === 'refused' ? h('p', { class: 'dim-text', text: 'The numbers that clash are marked in the sentence above. Change any of them to try again.' }) : null);
+    ['error', 'cancelled'].includes(v.status) ? h('button', { type: 'button', class: 'solid', text: 'Try again', onclick: () => edit({}, [], true) }) : null);
 }
+const lit_ = (v) => namedIn(v.failure?.reason, v.inputs).length > 1;
 
 // ---- solving
 async function start(body) {
@@ -213,7 +215,7 @@ function running(l, base) {
     panel.dataset.run = l.id; clock = h('span', { class: 'clock', 'aria-hidden': 'true' }); bar = h('div', { class: 'run-bar', 'aria-hidden': 'true' }, h('i'));
     runBox = { head: h('h2', {}), steps: h('ol', { class: 'steps' }), usual: h('p', { class: 'dim-text' }) };
     const box = h('div', { class: 'run' }, h('div', { class: 'run-head' }, runBox.head, clock), bar, runBox.steps, runBox.usual, h('button', { type: 'button', class: 'line', onclick: halt, text: base ? 'Stop and keep the last version' : 'Stop' }));
-    if (base) { panel.replaceChildren(box); stage.message(); } else { panel.replaceChildren(); stage.message(box); } about.replaceChildren();
+    if (base) { panel.replaceChildren(box); stage.message(); } else { panel.replaceChildren(); stage.message(box); } about.replaceChildren(); foot.replaceChildren();
     clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = seconds(t); const q = c?.pct != null ? c.pct / (c.pct > 1 ? 100 : 1) : l.usual ? 0.94 * (1 - Math.exp((-1.9 * t) / l.usual)) : 1 - Math.exp(-t / 30); bar.firstChild.style.transform = `scaleX(${Math.min(1, q)})`; }; beat(); tick = setInterval(beat, 250);
   }
   const wait = l.status === 'queued', cur = l.steps.at(-1);
@@ -228,19 +230,20 @@ function finished(s) {
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, openN = (v.checks || []).filter((c) => c.status === 'open').length;
   const head = { verified: openN ? `${n - openN} of ${n} checks pass, ${openN} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks fail${bad === 1 ? 's' : ''}` : 'A check failed', refused: 'It can’t be built as asked', error: 'Something broke', cancelled: 'Stopped', done: 'Finished' }[v.status];
   const kids = [h('h2', { class: `verdict ${v.status}` }, ['failed', 'refused', 'error'].includes(v.status) ? mark('fail') : v.status === 'verified' ? mark('pass') : null, head)];
-  const sub = v.status === 'verified' ? summary(v) : v.status === 'failed' ? 'It was made, but it isn’t strong enough or doesn’t fit somewhere. Each bar has to reach the limit line.' : v.status === 'refused' ? 'Nothing was made, so there is nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
-  if (sub) kids.push(h('p', { class: 'sub', text: v.status === 'failed' && v.checks.some((c) => c.status === 'fail' && c.yes_no) ? 'It was made, but something about it doesn’t work yet.' : sub }));
+  const sub = v.status === 'verified' ? summary(v)  : v.status === 'refused' ? 'Nothing was made, so there is nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is proven.' : '';
+  if (sub) kids.push(h('p', { class: 'sub', text: sub }));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   if (['failed', 'refused'].includes(v.status)) kids.push(fixList(v, fixes));
   const ch = changes(prev, v); if (ch) kids.push(ch);
   const acts = []; if (v.files?.length) acts.push(h('button', { type: 'button', class: v.status === 'verified' || v.status === 'done' ? 'solid' : 'line', onclick: () => files.open(v), text: 'Get the files' }));
   const fam = [...family(s.runs).values()].find((l) => l.some((r) => r.id === v.id)) || [], at = fam.findIndex((r) => r.id === v.id);
   if (fam.length > 1) { const b = (k, t, lab) => h('button', { type: 'button', class: 'step', disabled: !fam[k], 'aria-label': lab, onclick: () => go(`/run/${fam[k].id}`), text: t }); acts.push(h('div', { class: 'versions' }, b(at - 1, '←', 'Earlier version'), h('span', { text: `Version ${at + 1} of ${fam.length}` }), b(at + 1, '→', 'Later version'))); }
-  if (acts.length) kids.push(h('div', { class: 'acts' }, acts));
-  panel.replaceChildren(...kids);
+  const row = acts.length ? h('div', { class: 'acts' }, acts) : null, late = v.status === 'failed'; // a part that fails shows why first, its files last
+  if (row && !late) kids.push(row);
+  panel.replaceChildren(...kids); foot.replaceChildren(...(row && late ? [row] : []));
 
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
-  about.replaceChildren(own ? h('p', {}, 'Your words: ', h('q', { text: own })) : null ?? '', h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Started'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `. It took ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
+  about.replaceChildren(own ? h('p', {}, 'Your words: ', h('q', { text: own })) : '', h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Started'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `. It took ${seconds(v.seconds)}` : ''}. ${v.note || ''}` }),
     v.record ? h('details', { class: 'working' }, h('summary', { text: 'What this proof doesn’t cover' }), ...(v.record.limits || []).map((t) => h('p', { text: t })), h('p', {}, 'The results are sealed, so any later change to them shows. Seal: ', h('code', { text: v.record.digest }))) : '');
 }
 

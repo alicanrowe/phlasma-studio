@@ -35,7 +35,7 @@ export function chart(sim, W, H) {
   }
   if (sim.point) {
     const { x, y, label } = sim.point, right = px(x) < W * 0.55;
-    svg.append(s('circle', { class: 'point', cx: px(x), cy: py(y), r: 5 }), t(px(x) + (right ? 12 : -12), py(y) - 10, label || withU(y, sim.y.unit), 'point-name', right ? 'start' : 'end'));
+    svg.append(s('circle', { class: 'point', cx: px(x), cy: py(y), r: 5 }), t(px(x) + (right ? 12 : -12), py(y) + 24, label || withU(y, sim.y.unit), 'point-name', right ? 'start' : 'end'));
   }
   const rule = s('path', { class: 'rule' }), read = t(0, T - 8, '', 'read'); svg.append(rule, read);
   svg.addEventListener('pointermove', (e) => {
