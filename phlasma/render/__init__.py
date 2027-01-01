@@ -64,10 +64,10 @@ def rig(ctr, h, cam_dir, style="dark"):
 
 #   position (right, toward camera, up), width, height [subject heights], radiance, tint, grading across the width
 DARK_PRODUCT = [
-    ((-1.00, 1.70, 1.05), 1.7, 1.6, 4.6),                                        # soft key, front-left above
-    ((1.40, 1.35, 0.10), 1.3, 2.0, 2.0, (0.94, 0.97, 1.0), (0.35, 0.7, 1.1, 1.6)),  # graded fill card, front-right
-    ((-1.25, -0.90, 0.05), 0.28, 2.4, 4.8, (1.0, 0.98, 0.95)),                   # rim strips, both sides, behind
-    ((1.25, -0.90, 0.05), 0.28, 2.4, 4.8, (0.93, 0.97, 1.0)),
+    ((-1.00, 1.70, 1.05), 1.7, 1.6, 6.0),                                        # soft key, front-left above
+    ((1.40, 1.35, 0.10), 1.3, 2.0, 2.0, (0.94, 0.97, 1.0), (0.3, 0.7, 1.4, 2.6)),  # graded fill card, front-right
+    ((-1.25, -0.90, 0.05), 0.40, 2.4, 8.0, (1.0, 0.98, 0.95)),                   # rim strips, both sides, behind
+    ((1.25, -0.90, 0.05), 0.40, 2.4, 8.0, (0.93, 0.97, 1.0)),
     ((0.0, -0.70, 1.30), 2.0, 0.35, 8.0),                                        # top strip, above and behind: shoulders, collar
     ((0.0, -1.0, 0.0), 0.30, 1.1, 6.0),                                          # hidden behind the subject: armpits, collar stand
     ((-0.60, -0.9, -1.10), 1.0, 0.6, 9.0),                                       # low strips behind: inner sleeves, underarms
