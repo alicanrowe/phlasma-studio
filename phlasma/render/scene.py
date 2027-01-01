@@ -5,9 +5,34 @@ Items are the same dicts core/render.py takes: {"name","V","F","mat","color","sm
 import numpy as np
 
 # material kinds
-PLAIN, LEATHER, DENIM, WOOD = 0, 1, 2, 3
+PLAIN, LEATHER, DENIM, WOOD, STEERHIDE = 0, 1, 2, 3, 4
 MAT_COLS = 16  # [0:3] base rgb, 3 rough, 4 metal, 5 coat, 6 coat rough, 7 spec level, 8 kind, 9 cloud scale,
 #               10 grain scale, 11 grain strength (m), 12 colour var, 13 rough lo, 14 rough hi, 15 unused
+
+# oiled black steer, shared with core/render._steerhide (cloud: 1/m). The grain itself is render/grain.py.
+STEERHIDE_P = {"cloud": 7.0, "var": 0.12, "rough": (0.42, 0.50), "coat": 0.22, "coat_rough": 0.32,
+               "grain": 1.25, "crease": 2e-4, "crease_wave": 0.022}
+PATTERN = 1e6  # third grain coordinate of a vertex that carries pattern uv
+QUIET = (0.020, 0.020, 0.021)  # mannequin under style "dark_product": a dark matt form, so the garment is the subject
+
+
+def restyle(items, style, mats=None):
+    """Items for a style: swaps material kinds by `mats`, quiets the mannequin for dark_product. Input is not modified."""
+    out = []
+    for it in items:
+        if isinstance(it, dict):
+            it = {**it, "mat": (mats or {}).get(it.get("mat", "clay"), it.get("mat", "clay"))}
+            if style == "dark_product":
+                it.setdefault("limit_surface", False)
+                if it["mat"] == "mannequin":
+                    it.update(mat="form", color=QUIET)
+                elif it["mat"] == "metal":
+                    it["mat"] = "nickel"
+            if it["mat"] == "steerhide" and it.get("thick") and not it.get("rim_color"):
+                from phlasma.core.render import CUT_EDGE, STEER
+                it["rim_color"] = tuple(CUT_EDGE * c for c in (it.get("color") or STEER))
+        out.append(it)
+    return out
 
 
 def material(kind, color=None):
@@ -17,6 +42,10 @@ def material(kind, color=None):
     m[13] = m[14] = 0.5
     if kind == "mannequin":
         m[0:3] = (0.9, 0.9, 0.89); m[3] = 0.6; m[13] = m[14] = 0.6
+    elif kind == "form":       # matt dark display form
+        m[0:3] = color if color is not None else QUIET; m[3] = 0.9; m[7] = 0.0; m[13] = m[14] = 0.9  # no sheen: rims are for the garment
+    elif kind == "nickel":     # worn nickel plate: soft enough to catch the big sources on a black set
+        m[0:3] = color if color is not None else (0.62, 0.60, 0.55); m[4] = 1.0; m[3] = 0.42; m[13] = m[14] = 0.42
     elif kind == "clay":
         m[0:3] = color if color is not None else (0.6, 0.6, 0.6); m[3] = 0.7; m[13] = m[14] = 0.7
     elif kind == "wood":
@@ -38,6 +67,10 @@ def material(kind, color=None):
         c = color if color is not None else (0.045, 0.054, 0.080)
         m[0:3] = c; m[3] = 0.88; m[13] = m[14] = 0.88; m[7] = 0.25; m[8] = DENIM; m[9] = 9.0
         m[10] = 260.0; m[11] = 0.0003; m[12] = 0.18
+    elif kind == "steerhide":
+        Q = STEERHIDE_P
+        m[0:3] = color if color is not None else (0.0130, 0.0140, 0.0155); m[8] = STEERHIDE; m[9] = Q["cloud"]
+        m[12] = Q["var"]; m[13], m[14] = Q["rough"]; m[3] = 0.4; m[5] = Q["coat"]; m[6] = Q["coat_rough"]
     else:  # leather: cloudy hand-dye colour, grain bump, waxy sheen (same numbers as core/render._mat)
         c = color if color is not None else (0.16, 0.022, 0.026)
         m[0:3] = c; m[8] = LEATHER; m[9] = 6.0; m[10] = 900.0; m[11] = 1.1e-4
@@ -106,9 +139,10 @@ class Scene:
     def __init__(self):
         self.P, self.F, self.N, self.mat_id, self.smooth, self.mats, self.names = [], [], [], [], [], [], []
         self.obj, self.cur_obj = [], 0
+        self.T = []  # grain coordinates per vertex (metres): pattern uv when the item has it, else the position
         self._o = 0
 
-    def add(self, V, F, m, smooth=True, name="", N=None):
+    def add(self, V, F, m, smooth=True, name="", N=None, T=None):
         V = np.asarray(V, np.float64); F = np.asarray(F, np.int64)
         if len(F) == 0:
             return
@@ -116,6 +150,9 @@ class Scene:
             N = np.asarray(N, np.float64)
         else:
             N = vertex_normals(V, F) if smooth else np.zeros_like(V)
+        if T is not None and np.ndim(T) == 3:  # per face corner: unshare the vertices, keep their smooth normals
+            V, N, T, F = V[F.ravel()], N[F.ravel()], np.reshape(T, (-1, 2)), np.arange(F.size).reshape(-1, 3)
+        self.T.append(V if T is None else np.c_[T, np.full(len(V), PATTERN)])
         self.P.append(V); self.N.append(N); self.F.append(F + self._o); self._o += len(V)
         self.mat_id.append(np.full(len(F), m, np.int32)); self.smooth.append(np.full(len(F), 1 if smooth else 0, np.int32))
         self.names.append(name)
@@ -132,18 +169,25 @@ class Scene:
             return
         V, F = np.asarray(it["V"], float), np.asarray(it["F"], int)
         smooth = it.get("smooth", True)
+        T = it.get("uv") if it.get("mat") == "steerhide" and not it.get("image") else None
+        T = None if T is None else np.asarray(T, float)
         if it.get("thick"):
             V2, F2, n_face, n_rim = solidify(V, F, it["thick"])
             mid = self._mat(it)
+            Tt = Tr = None
+            if T is not None and T.ndim == 2:
+                Tt = Tr = np.vstack([T, T])
+            elif T is not None:
+                Tt = np.concatenate([T, T[:, ::-1]])  # solidify winds the outer face the other way; the rim has no pattern uv
             if it.get("rim_color"):
                 rimm = material(it.get("mat", "clay"), it["rim_color"]); rimm[5] = 0.25
                 rid = self._push(rimm)
-                self.add(V2, F2[:n_face], mid, smooth, it.get("name", ""))
-                self.add(V2, F2[n_face:], rid, False, it.get("name", "") + ":rim")
+                self.add(V2, F2[:n_face], mid, smooth, it.get("name", ""), T=Tt)
+                self.add(V2, F2[n_face:], rid, False, it.get("name", "") + ":rim", T=Tr)
             else:
-                self.add(V2, F2, mid, smooth, it.get("name", ""))
+                self.add(V2, F2, mid, smooth, it.get("name", ""), T=Tr)
             return
-        self.add(V, F, self._mat(it), smooth, it.get("name", ""), it.get("N"))
+        self.add(V, F, self._mat(it), smooth, it.get("name", ""), it.get("N"), T)
 
     def _push(self, m):
         self.mats.append(m)
@@ -153,6 +197,6 @@ class Scene:
         return self._push(material(it.get("mat", "clay"), it.get("color")))
 
     def finalize(self):
-        return {"P": np.vstack(self.P).astype(np.float32), "N": np.vstack(self.N).astype(np.float32),
+        return {"T": np.vstack(self.T).astype(np.float32), "P": np.vstack(self.P).astype(np.float32), "N": np.vstack(self.N).astype(np.float32),
                 "F": np.vstack(self.F).astype(np.int32), "mat_id": np.concatenate(self.mat_id),
                 "smooth": np.concatenate(self.smooth), "obj": np.concatenate(self.obj), "mats": np.vstack(self.mats).astype(np.float32)}
