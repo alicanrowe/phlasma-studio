@@ -16,30 +16,30 @@ WALL = set("wall post column door fence pegboard stud upright bulkhead pillar tr
 CEIL = set("ceiling joist rafter overhead underside soffit".split())
 FLOOR = set("table desk bench floor workbench base baseplate breadboard deck bed chassis ground countertop frame machine extrusion panel worktop surface roof carriage gantry robot tabletop board plate beam structure truck trailer boat concrete rail".split())
 # round things a bore holds or passes
-ROUND = set("pipe rod shaft tube pin bar dowel axle cable hose conduit pole spindle handrail rail tubing bearing sensor cylinder microphone flashlight torch broom stick spigot wire rope barrel post nozzle mast antenna trunnion pushbutton button bottle roller".split())
+ROUND = set("handle pipe rod shaft tube pin bar dowel axle cable hose conduit pole spindle handrail rail tubing bearing sensor cylinder microphone flashlight torch broom stick spigot wire rope barrel post nozzle mast antenna trunnion pushbutton button bottle roller".split())
 
 # ordinary filler: says nothing about the part. Words with a geometric meaning (round, square, vertical, edge, corner, no, tapered ...) are NOT here: a rule must use them or the request is refused.
 FILL = set("""a an the i i'd i'm i've i'll we we're we'd we've you it it's its is are be been being was were am my our your his her their this that these those there here which who what when where how so such as of for to in on at into onto
 with from by and or but if then than also plus just please pls thanks thank hi hello hey need want wanted would like could can should must may might will let's let have has had having get getting got give make makes making made build design designed create
 draw model generate produce fabricate cut part piece one some something thing simple basic small little big large nice good standard ordinary regular normal quick decent proper suitable
 do does doesn't don't very quite fairly rather pretty actually basically maybe probably ok okay fine sure really
-use used using go goe going come put sit sitting sat set keep kept mean called all both each every either other another own only even still again total overall exactly exact precisely about around roughly approximately say
+use used using go goe going come put sit sitting sat set keep kept mean called all both each every only even still again total overall exactly exact precisely about around roughly approximately say
 available required requirement spec size sized dimension measure measuring across along via per them me us he she himself itself they
 custom metric home house lab workshop shop garage project new old work working job person people someone somebody that's
 drama problem trouble issue breaking break fail failing failure safely safe easily easy firmly properly nicely directly neatly trust
-out up off down over under above below next near beside inside outside through between while during after before because since
+out up off down over under while during after before because since
 type style kind version way main material stock grade
 static steady load force weight capacity rated rating max min
 mount fasten attach fix fit hold carry support take bear handle secure grip accept receive stand withstand stay hang holder carrier
 unit thus note eg e.g etc i.e ie namely x = ~ where's whatever
 screw bolt fastener hardware attached held loaded placed located positioned position point spot
-look looking purpose intended application enough item object user everything anything
+look looking purpose intended application enough item object user everything anything other own
 pull push act acting apply applied run running allow allowed lb
 s t whole entire always normally usually typically ideally preferably accordingly each other comfortably reliably whose wherever it'll should've
 pulled pushed pressed hung gets flat solid hobby overall
-apart away spacing spaced space clear clearance fixed-size sitting rest resting""".split())
+space sitting rest resting""".split())
 # things a part may hold: named, not modelled; the spec lists them under context
 OBJECTS = set("""backpack bag coat jacket hat helmet shelf shelve plant pot planter lamp light camera speaker monitor tv television screen laptop tablet phone router bike bicycle tool toolbox drill hammer guitar sign picture mirror curtain bucket battery pump valve fan
 motor gearbox actuator servo solenoid cell sensor switch relay psu supply power pcb board arduino raspberry pi electronics electronic circuit tank engine winch pulley hoist swing kayak ladder reel extinguisher basket cabinet drawer
 telescope projector scaffold instrument gauge display key towel paper roll cup mug headphone clock vise vice gas water air electrical network wifi antenna garden fence gate door window bed chair table desk leg seat machine robot drone rover car truck boat rv camper van trailer
-workbench bench saw cnc lathe mill printer conveyor belt apron stove sink faucet shower toilet kitchen bathroom office vial jar marker pen battery duct chain load-cell mirror hardware store customer wall rod pipe tube shaft linear guide dog child kid plumbing pipework piping ducting enclosure box case cabinet housing wheel caster beam girder joist rail frame post""".split())
+workbench bench saw cnc lathe mill printer conveyor belt apron stove sink faucet shower toilet kitchen bathroom office vial jar marker pen battery duct chain load-cell mirror hardware store customer wall rod pipe tube shaft linear guide dog child kid plumbing pipework piping ducting enclosure box case cabinet housing wheel caster beam girder joist rail frame post junction u-bolt""".split())
