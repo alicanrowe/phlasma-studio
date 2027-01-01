@@ -431,6 +431,15 @@
   "detail": "failed [] not_checked [] fos 1.3838213103845647 vm 267.3755615869052",
   "commit": "b9b4c5e"
  },
+ "engineering/finer-mesh-reads-lower": {
+  "area": "solid_fea",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "failed [] not_checked [] fos 1.119992212461815 vm 2589.3037181264085",
+  "commit": "375ee6f"
+ },
  "engineering/fixture-over-the-root": {
   "area": "solid_fea",
   "truth": "bad",
