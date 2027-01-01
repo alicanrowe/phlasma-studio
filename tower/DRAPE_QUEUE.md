@@ -33,6 +33,7 @@ phlasma's timings, `ms_per_iteration` and GPU memory in use on the card. Beside 
 | status | meaning |
 |---|---|
 | `ok`, `check_failed` | the drape ran; `check_failed` names the checks in `failed_checks` |
+| `not_fully_checked` | the drape ran and nothing failed, but the job does not state everything that must be checked (see `must_state` in run.json); exit code 5 |
 | `bad_job`, `error`, `crashed`, `timeout`, `stopped` | no usable result; `error` or `log_tail` says why |
 | `not_run` | never started; see `error` at the top of the summary |
 

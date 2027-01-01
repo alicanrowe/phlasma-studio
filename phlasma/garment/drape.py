@@ -1140,13 +1140,13 @@ def drape(job, out, log, **opts):
             with open(o["items_dump"], "wb") as fh:
                 pickle.dump({"items": items, "target": tgt, "height": hgt, "n_body": n_body}, fh)
         if o.get("items_only"):
-            return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {}, "seams": G["seam_report"]}
+            return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {}, "seams": G["seam_report"]}
         imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"],
                             target=tgt, height=hgt, device=None if dev != "cpu" else "cpu", log=log,
                             floor=o.get("frame", "garment") == "full", ground=o.get("ground", "#000000"))
         files["views"] = [os.path.basename(p) for p in imgs]
         T["render"] = time.time() - t
-    return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
+    return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
             "steps": n_sew + n_pose + i_settle}, "seams": G["seam_report"]}
 

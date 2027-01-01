@@ -4,15 +4,19 @@ line. Simulation only. Known-wrong garments it is tried on: tests/breakit/cases_
     python -m phlasma.garment.truth_check --job job.json --run RUN_DIR [--spec spec.json]      (the spec may also travel in the job under "spec")
 
 spec (all keys optional; what is left out is reported under not_checked, never passed):
-  pieces        {name: {"side": "L"|"R"}}                      the exact piece list
+  pieces        {name: {"side": "L"|"R", "at": "front"|"back"}}   the exact piece list; "at" is taken from a name that starts with front or back (or ends in
+                _front, _back) when not given; "at": null switches that off for a piece
   seams         [[a, b, label, {"ease_pct": [lo, hi]}?], ...]  the exact seam graph; ease = how much longer a's edge is than b's
   openings      {name: {"pieces": [..], "at": "top"|"bottom"?, "mm", "tol_mm"}}   finished edge loops
-  measurements  {name: {"kind": "length", "piece", "mm", "tol_mm"} | {"kind": "girth", "pieces", "at", "mm", "tol_mm"}}
+  measurements  {name: {"kind": "length", "piece", "mm", "tol_mm"} | {"kind": "girth", "pieces", "at", "mm", "tol_mm"}
+                | {"kind": "line", "lines": [[piece, line], ..], "mm", "tol_mm"} | {"kind": "cut_width", "pieces", "mm", "tol_mm"}}
+                length = along the cloth up the middle of a piece; girth = round the pieces at a share of their height; line = along pattern edges on the
+                worn cloth, added up (centre back length, a zip); cut_width = widths of the flat pieces added up
   collar        {"piece", "type": "stand"|"fall"} | null       null = no collar
   zone_mm       {"top": [lo, hi], "bottom": [lo, hi]}          height of the garment's top and bottom over the floor
   fabric        {"density": kg/m2, ...}                        any key is compared with job["sim"]
-  open_edges    [[piece, line], ...]                           lines that may stay partly unsewn
-  face_down     [piece, ...]                                   pieces meant to lie face down
+  open_edges    [[piece, line], ...]                           lines that may stay partly unsewn; a finished edge in `openings` ends where it meets one
+  face_down     [piece, ...]                                   pieces meant to lie face down (wrong side out); every other piece must show its face
 
 Without a spec these still fail a run: a torn or open seam, a spike or squashed cloth, cloth or a cloth face in the body, one piece through another, a twisted seam, a
 garment off the body, on the floor or still moving, impossible piece sizes. Which garment it is can only be checked against a spec.
@@ -32,7 +36,8 @@ LIMITS = dict(
     seam_gap_max_mm=6.0,         # twice the p95 limit: one pair may be poorly converged, none may be open
     seam_gap_median_mm=3.0,      # per seam: a whole short seam cannot hide in the pooled percentile
     stretch_p95=0.03,            # PHLASMA's own
-    stretch_max=0.37,            # leather breaks at 37 % along the backbone: Marcinkowska & Zielinska 2018, JALCA 113:163, Table II (in docs/benchmarks/fabric_calib.md)
+    stretch_max=0.25,            # chosen here as a margin, not a published limit: two thirds of the 37 % at which leather breaks along the backbone (Marcinkowska & Zielinska 2018, JALCA 113:163, Table II)
+    stretch_10_share=0.001,      # at most one edge in a thousand over 10 %
     squash_p95=0.10,             # edges shorter than cut: real cloth folds instead
     unmeasured_edges=0.05,       # share of edges under 2 mm rest length, which the stretch number leaves out
     penetration_pct=0.5,         # PHLASMA's own, here over vertices, edge midpoints and face centres
@@ -40,11 +45,13 @@ LIMITS = dict(
     seam_length_mm=3.0, seam_length_pct=1.0,  # larger of the two; see the GarmentCodeData distribution in the report
     unsewn_mm=5.0,               # part of a sewn line left out of every seam
     crossing_pct=0.05,           # share of one piece's edges that pass through another piece
-settle_p95_mm_s=25.0, settle_max_mm_s=80.0,  # travel of the mean place over the last 0.25 s. Good dev and held-out garments 1 to 17 (max 45) with a short 0.35 s settle, a falling one 450
+    settle_p95_mm_s=25.0, settle_max_mm_s=80.0,  # travel of the mean place over the last 0.25 s. Good dev and held-out garments 1 to 17 (max 45) with a short 0.35 s settle, a falling one 450
     piece_mm=(100.0, 3000.0),    # largest dimension of the largest piece
     centre_mm=100.0,             # garment centroid to the body's own centre at that height, in plan
+    front_back_mm=20.0,          # a piece that belongs in front lies at least this far in front of the middle of the body
     floor_mm=30.0,
     density_pct=10.0)
+FACE = -1.0     # `place` lays every pattern with its drawing towards the skin (+x of a front runs to the wearer's right, of a back to the left), so the drawing shows the wrong side
 SPEC_KEYS = ("pieces", "seams", "openings", "measurements", "collar", "zone_mm", "fabric", "open_edges", "face_down")
 REQUIRED = ("outline", "pieces", "seam_graph", "seam_lengths", "seam_direction", "finite", "settled", "seam_gap", "stretch", "penetration", "worn", "measurements")
 CANNOT_DECIDE = ("resemblance to a photo or sketch (silhouette, collar style, lapel roll, proportions nobody stated a number for)", "whether the stated spec is the right spec",
@@ -64,6 +71,34 @@ class Piece:
 
     def length(self, k):
         return float(np.linalg.norm(np.diff(self.lines[k], axis=0), axis=1).sum())
+
+
+def orientation(P, seams):
+    """([{piece: 1 or -1}, ...] one dict per set of pieces sewn together, [twisted seams]): which pieces face the same way, from the seams alone."""
+    bad, adj = [], {}
+    for s in seams:
+        f = -1 if (s["a1"] - s["a0"]) * P[s["a"]].area2 * (s["b1"] - s["b0"]) * P[s["b"]].area2 > 0 else 1
+        if s["a"] == s["b"]:
+            if f < 0:
+                bad.append(f"{P[s['a']].name}: sewn to itself twisted")
+        else:
+            adj.setdefault(s["a"], []).append((s["b"], f))
+            adj.setdefault(s["b"], []).append((s["a"], f))
+    face, groups = {}, []
+    for r in range(len(P)):
+        if r in face:
+            continue
+        face[r], todo, g = 1, [r], {r: 1}
+        while todo:
+            i = todo.pop()
+            for j, f in adj.get(i, []):
+                if j not in face:
+                    g[j] = face[j] = face[i] * f
+                    todo.append(j)
+                elif face[j] != face[i] * f and i < j:
+                    bad.append(f"{P[i].name}-{P[j].name}: twisted seam")
+        groups.append(g)
+    return groups, bad
 
 
 def res(ok, **d):
@@ -162,34 +197,12 @@ def check_pattern(job, spec):
 
     # Two pieces lying face up either side of a seam run along it in opposite directions round their outlines. flip = -1 means one of the two is face down.
     # A garment whose flips cannot be explained by turning whole pieces over contains a twisted (Moebius) seam.
-    bad, down, adj = [], [], {}
-    for s in seams:
-        da, db = (s["a1"] - s["a0"]) * P[s["a"]].area2, (s["b1"] - s["b0"]) * P[s["b"]].area2
-        f = -1 if da * db > 0 else 1
-        if s["a"] == s["b"]:
-            if f < 0:
-                bad.append(f"{P[s['a']].name}: sewn to itself twisted")
-        else:
-            adj.setdefault(s["a"], []).append((s["b"], f))
-            adj.setdefault(s["b"], []).append((s["a"], f))
-    face = {}
-    for r in adj:
-        if r in face:
-            continue
-        face[r], todo, comp = 1, [r], [r]
-        while todo:
-            i = todo.pop()
-            for j, f in adj[i]:
-                if j not in face:
-                    face[j] = face[i] * f
-                    todo.append(j)
-                    comp.append(j)
-                elif face[j] != face[i] * f and i < j:
-                    bad.append(f"{P[i].name}-{P[j].name}: twisted seam")
-        up = sum(face[i] for i in comp)
-        for i in comp:
-            if up != 0 and face[i] * up < 0 and P[i].name not in (spec.get("face_down") or []):
-                down.append(f"{P[i].name}: cut or sewn face down against its neighbours")
+    col = spec.get("collar") or {}
+    turned = set(spec.get("face_down") or []) | ({col.get("piece")} if col.get("type") == "fall" else set())      # a collar that is turned down is sewn face down
+    down, (groups, bad) = [], orientation(P, seams)
+    for g in groups:
+        up = sum(g.values())
+        down += [f"{P[i].name}: cut or sewn face down against its neighbours" for i, f in g.items() if f * up < 0 and P[i].name not in turned]
     out["seam_direction"] = res(not (bad + (down if judged else [])) if seams else None, problems=bad + down)
 
     fab = spec.get("fabric")
@@ -225,8 +238,26 @@ def edges_of(T):
     return np.unique(E, axis=0, return_counts=True)
 
 
-def loops(X, T, pid, pairs):
-    """Finished edges of the sewn garment: closed chains of edges that belong to one face only once the seams are welded. [(length mm, pieces, mean z mm)]"""
+def on_lines(job, uv, pid, lines, tol=1e-4):
+    """Vertices on the named pattern lines [[piece, line], ...], one mask per line. uv is the pattern in metres."""
+    P, out = {p["name"]: (i, Piece(p)) for i, p in enumerate(job["patterns"])}, []
+    for n, k in lines:
+        i, p = P.get(n, (-1, None))
+        q = np.zeros(len(uv), bool)
+        if p is not None and k < len(p.lines):
+            v, a = np.flatnonzero(pid == i), p.lines[k] / 1000
+            d = np.full(len(v), np.inf)
+            for u, w in zip(a[:-1], a[1:]):
+                t = np.clip(((uv[v] - u) @ (w - u)) / max(float((w - u) @ (w - u)), 1e-18), 0, 1)
+                d = np.minimum(d, np.linalg.norm(uv[v] - u - t[:, None] * (w - u), axis=1))
+            q[v] = d < tol
+        out.append(q)
+    return out
+
+
+def loops(X, T, pid, pairs, stop=()):
+    """Finished edges of the sewn garment: closed chains of edges that belong to one face only once the seams are welded, broken where they
+    run along a line of `stop` (vertex masks of `on_lines`). [(length mm, pieces, mean z mm)]"""
     w = weld_map(len(X), pairs)
     E, c = edges_of(T)
     We = np.sort(w[E], axis=1)
@@ -239,6 +270,8 @@ def loops(X, T, pid, pairs):
     for e, k in zip(E, inv):
         if free[k]:
             own[int(k)] = e
+            if any(q[e].all() for q in stop):
+                free[k] = False
     for k in np.flatnonzero(free):
         for v in U[k]:
             nb.setdefault(int(v), []).append(int(k))
@@ -276,6 +309,28 @@ def piece_length(X, uv, T):
     """Length along the cloth (mm) of the vertical line through the middle of a piece, from its lowest to its highest edge."""
     u = uv[np.unique(T), 0]
     return _cut(X[T], uv[T][:, :, 0] - ((u.min() + u.max()) / 2 + 1e-7))
+
+
+def _named_at(n):
+    n = n.lower()
+    for k in ("front", "back"):
+        if n.startswith(k) or n.endswith("_" + k):
+            return k
+    return None
+
+
+def face_out(X, uv, T, pid, V, F):
+    """Per piece, -1..1: how far its face points away from the body, area-weighted against the nearest skin. 1 = worn right side out."""
+    from scipy.spatial import cKDTree
+    fn, c = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), V[F].mean(1)
+    fn *= np.sign((fn * (c - V.mean(0))).sum()) or 1.0          # outward, whichever way the body's faces are wound
+    k = cKDTree(c).query(X[T].mean(1))[1]
+    sk = fn[k] / np.maximum(np.linalg.norm(fn[k], axis=1), 1e-18)[:, None]
+    n = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+    a, b = uv[T[:, 1]] - uv[T[:, 0]], uv[T[:, 2]] - uv[T[:, 0]]
+    q = (n * sk).sum(1) * np.sign(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    p, m = pid[T[:, 0]], int(pid.max()) + 1
+    return FACE * np.bincount(p, q, m) / np.maximum(np.bincount(p, np.linalg.norm(n, axis=1), m), 1e-18)
 
 
 def girth(X, T, at):
@@ -395,9 +450,9 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
     if m.any():
         e = np.linalg.norm(X[E[m, 0]] - X[E[m, 1]], axis=1) / r0[m] - 1
         p95, mx, sq = float(np.percentile(e, 95)), float(e.max()), float(-np.percentile(e, 5))
-        un = float(1 - m.mean())
-        out["stretch"] = res(p95 < L["stretch_p95"] and mx <= L["stretch_max"] and sq <= L["squash_p95"] and un <= L["unmeasured_edges"], p95_pct=round(p95 * 100, 2),
-                             max_pct=round(mx * 100, 1), squash_p95_pct=round(sq * 100, 2), unmeasured_pct=round(un * 100, 1))
+        un, over = float(1 - m.mean()), float((e > 0.10).mean())
+        out["stretch"] = res(p95 < L["stretch_p95"] and mx <= L["stretch_max"] and over <= L["stretch_10_share"] and sq <= L["squash_p95"] and un <= L["unmeasured_edges"], p95_pct=round(p95 * 100, 2),
+                             max_pct=round(mx * 100, 1), over_10_pct=round(over * 100, 3), squash_p95_pct=round(sq * 100, 2), unmeasured_pct=round(un * 100, 1))
     else:
         out["stretch"] = res(False, reason="every edge is under 2 mm: nothing was measured")
 
@@ -438,12 +493,36 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
     out["pieces_crossing"] = res(not bad, problems=bad, edges=sum(k for k, _ in cr.values()))
 
     want = spec.get("pieces") or {}
+    mid, bad = (X.min(0) + X.max(0)) / 2 if body is None else np.asarray(body[0], float).mean(0), []
     sided = {n: q["side"] for n, q in want.items() if q.get("side")}
-    bad = [f"{n} ({s}) lies on the wearer's {'right' if X[pid == names.index(n), 0].mean() > 0 else 'left'}" for n, s in sided.items()
-           if n in names and (X[pid == names.index(n), 0].mean() > 0) != (s == "R")]
-    out["sides"] = res(not bad if sided else None, problems=bad)
+    unsaid = [n for n in want if n not in sided and n.lower().endswith(("_l", "_r"))]
+    at = {n: q["at"] if "at" in q else _named_at(n) for n, q in want.items()}
+    for n in want:
+        if n not in names:
+            continue
+        x, y = X[pid == names.index(n)].mean(0)[:2] - [0, mid[1]]
+        if n in sided and (x > 0) != (sided[n] == "R"):
+            bad.append(f"{n} ({sided[n]}) lies on the wearer's {'right' if x > 0 else 'left'}")
+        if at[n] and (y if at[n] == "front" else -y) * 1000 < L["front_back_mm"]:
+            bad.append(f"{n} belongs at the {at[n]} and lies {abs(y) * 1000:.0f} mm {'in front of' if y > 0 else 'behind'} the middle")
+    out["sides"] = res(False if bad else None if unsaid or not want else True, problems=bad, unstated=unsaid)
 
-    lp = loops(X, T, pid, pr) if spec.get("openings") is not None else []
+    if body is None:
+        out["faces"] = res(None, reason="no body mesh")
+    else:
+        # One piece alone can mislead (the inner half of a sleeve is nearest the ribs, not the arm), so the pieces sewn together answer as one
+        PP = [Piece(p) for p in job["patterns"]]
+        f = face_out(X, uv, T, pid, np.asarray(body[0], float), np.asarray(body[1], int))
+        f = np.r_[f, np.zeros(len(names) - len(f))]
+        col = spec.get("collar") or {}
+        loose = {col.get("piece")} if col.get("type") == "fall" else set()
+        down, bad = set(spec.get("face_down") or []), []
+        for g in orientation(PP, job.get("seams") or [])[0]:
+            v = sum(f[i] * o * abs(PP[i].area2) for i, o in g.items())
+            bad += [f"{names[i]}: {'face' if v * o > 0 else 'wrong side'} out" for i, o in g.items() if names[i] not in loose and (v * o < 0) != (names[i] in down)]
+        out["faces"] = res(not bad if want else None, problems=bad)
+
+    lp = loops(X, T, pid, pr, on_lines(job, uv, pid, spec.get("open_edges") or [])) if spec.get("openings") is not None else []
     if spec.get("openings") is None:
         out["openings"] = res(None)
     else:
@@ -465,12 +544,19 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
     else:
         bad, got = [], {}
         for n, q in spec["measurements"].items():
-            ids = [names.index(a) for a in ([q["piece"]] if q["kind"] == "length" else q["pieces"]) if a in names]
-            if not ids or (q["kind"] == "girth" and len(ids) != len(q["pieces"])):
+            k = q["kind"]
+            used = [q["piece"]] if k == "length" else [a for a, _ in q["lines"]] if k == "line" else q["pieces"]
+            if any(a not in names for a in used):
                 bad.append(f"{n}: the piece to measure is missing")
                 continue
-            Tp = T[np.isin(pid[T[:, 0]], ids)]
-            v = piece_length(X, uv, Tp) if q["kind"] == "length" else girth(X, Tp, q["at"])
+            if k == "line":
+                on = on_lines(job, uv, pid, q["lines"])
+                v = sum(float(np.linalg.norm(X[e[:, 0]] - X[e[:, 1]], axis=1).sum()) * 1000 for e in (E[o[E].all(1)] for o in on))
+            elif k == "cut_width":
+                v = sum(float(np.ptp(Piece(job["patterns"][names.index(a)]).P[:, 0])) for a in used)
+            else:
+                Tp = T[np.isin(pid[T[:, 0]], [names.index(a) for a in used])]
+                v = piece_length(X, uv, Tp) if k == "length" else girth(X, Tp, q["at"])
             got[n] = round(v, 1)
             if abs(v - q["mm"]) > q["tol_mm"]:
                 bad.append(f"{n}: {v:.0f} mm, asked for {q['mm']:.0f} +- {q['tol_mm']:.0f}")
@@ -499,12 +585,14 @@ def judge(job, spec, st, **k):
     c.update(check_state(job, spec, st, **k))
     failed = [n for n, v in c.items() if v["status"] == "fail"]
     never = [n for n, v in c.items() if v["status"] == "not_checked"] + [n for n in REQUIRED if n not in c]
-    need = [n for n in never if n in REQUIRED]
-    return dict(status="check_failed" if failed else "unproven" if need else "ok", failed=failed, never_checked=never, checked_pct=round(100 * (1 - len(never) / max(1, len(set(c) | set(REQUIRED))))),
+    need = [n for n in never if n in REQUIRED + MUST_STATE]
+    return dict(status="check_failed" if failed else "not_fully_checked" if need else "ok", failed=failed, never_checked=never, checked_pct=round(100 * (1 - len(never) / max(1, len(set(c) | set(REQUIRED))))),
                 checks=c, cannot_decide=list(CANNOT_DECIDE), label="simulation only, nothing built or measured")
 
 
-WHY = {"pieces": "no piece list in the spec", "seam_graph": "no seam list in the spec", "fabric": "no fabric in the spec", "sides": "no wearer's side stated for any piece",
+# what a garment job must state before a clean run may be called ok: which pieces, how sewn, how big, what collar, which side is which
+MUST_STATE = ("pieces", "seam_graph", "measurements", "collar", "sides", "faces")
+WHY = {"pieces": "no piece list in the spec", "seam_graph": "no seam list in the spec", "fabric": "no fabric in the spec", "sides": "the wearer's side is not stated for every left and right piece", "faces": "no piece list in the spec, so a piece that shows its wrong side may be meant to",
        "openings": "no finished edges in the spec", "measurements": "no measurements in the spec", "collar": "the spec does not say what collar, or that there is none",
        "seam_lengths": "no stated seam list, so eased seams cannot be told from wrong ones", "seam_coverage": "no stated seam list, so an opening cannot be told from a forgotten seam"}
 
@@ -562,7 +650,7 @@ def main():
     job = json.load(open(o.job))
     r = judge_run(job, json.load(open(o.spec)) if o.spec else job.get("spec") or {}, o.run, o.later, o.later_s)
     print(json.dumps(r, indent=1, default=float))
-    sys.exit({"ok": 0, "check_failed": 3, "unproven": 4}[r["status"]])
+    sys.exit({"ok": 0, "check_failed": 3, "not_fully_checked": 5}[r["status"]])
 
 
 if __name__ == "__main__":

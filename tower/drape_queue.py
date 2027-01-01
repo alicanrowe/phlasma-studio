@@ -35,7 +35,8 @@ OPTIONS = {
 INT_RANGE = (1, 256)
 # a job's own "sim" block may also carry these; they only matter to renders, which are off here
 SIM_IGNORED = {"thickness_mm", "material", "color", "tones", "stitch", "button_color", "views", "samples", "size", "render"}
-STATUS = {0: "ok", 2: "bad_job", 3: "check_failed", 4: "error"}  # phlasma's exit codes
+STATUS = {0: "ok", 2: "bad_job", 3: "check_failed", 4: "error", 5: "not_fully_checked"}  # phlasma's exit codes
+RAN = ("ok", "check_failed", "not_fully_checked")  # the drape finished
 
 
 class Refused(Exception):
@@ -264,14 +265,14 @@ class Run:
         for k in ("checks", "failed_checks", "metrics", "error"):
             if k in run:
                 rec[k] = run[k]
-        if rec["status"] in ("ok", "check_failed"):
+        if rec["status"] in RAN:
             sim = {k: v for k, v in (self.job.get("sim") or {}).items() if k in OPTIONS}
             steps, its = iterations({**sim, **self.opts})
             s = ((run.get("metrics") or {}).get("seconds") or {}).get("simulate")
             rec.update(steps=steps, iterations=its, ms_per_iteration=round(1000 * s / its, 4) if s and its else None)
             if not os.path.isfile(os.path.join(self.work, "garment_state.npz")):
                 rec.update(status="error", error="the drape finished but wrote no garment_state.npz")
-        if rec["status"] not in ("ok", "check_failed"):
+        if rec["status"] not in RAN:
             with open(os.path.join(self.work, "drape.log"), errors="replace") as f:
                 rec["log_tail"] = f.read()[-3000:]
         for f in ("garment_state.npz", "run.json", "log.jsonl", "drape.log"):
@@ -376,7 +377,7 @@ def main(argv=None):
     write()
     st = [r.rec["status"] for r in runs]
     say("DONE", name, ", ".join(f"{s}: {st.count(s)}" for s in sorted(set(st))), f"in {summary['seconds']} s")
-    return 1 if "error" in summary or set(st) - {"ok", "check_failed"} else 3 if "check_failed" in st else 0
+    return 1 if "error" in summary or set(st) - set(RAN) else 3 if "check_failed" in st else 5 if "not_fully_checked" in st else 0
 
 
 if __name__ == "__main__":
