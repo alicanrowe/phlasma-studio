@@ -514,15 +514,19 @@ def choose_tools(mesh, view, S, own, crib, T, top, biggest):
     """-> dict(rough [tool], finish tool, extra [tool], unreached (samples) bool). own: samples this setup has to make"""
     mills = _mills(crib)
     i = np.flatnonzero(own)
-    if len(i) > 900:
-        i = i[np.linspace(0, len(i) - 1, 900).astype(int)]
+    most = 900 if len(mesh.faces) < 8000 else 300                    # the judge finds what so few samples overlook
+    if len(i) > most:
+        i = i[np.linspace(0, len(i) - 1, most).astype(int)]
     q, n = view.points(S["q"][i], S["n"][i])
     w = S["w"][i] + 0.3 * S["w"][i].sum() / max(len(i), 1)
     got = {}
+    thin = min((_tool(t) for t in mills), key=lambda t: (t.d, t.corner_r))
+    open_ = np.flatnonzero(view.over(q, n, thin, bodies=False) <= 1e-3)      # where the thinnest cutter without a shank does not fit, nothing does
 
     def reach(t):
         if t["name"] not in got:
-            got[t["name"]] = view.over(q, n, _tool(t), gap=GAP) <= 1e-3
+            g = got[t["name"]] = np.zeros(len(i), bool)
+            g[open_] = view.over(q[open_], n[open_], _tool(t), gap=GAP) <= 1e-3
         return got[t["name"]]
     curved, plane = _classes(mesh, view, S, own)
     kind = "ball" if curved > 0.03 or plane > 0.25 else "flat"
@@ -530,6 +534,17 @@ def choose_tools(mesh, view, S, own, crib, T, top, biggest):
     line = sorted([t for t in mills if t["d"] <= biggest + 1e-9], key=lambda t: (-t["d"], t["flute_len"] if t["flute_len"] >= deep else 1e3 - t["flute_len"]))
     # big first; of one size the shortest flutes that are as long as the cut is deep: stock may still stand beside the shank
     line = line or sorted(mills, key=lambda t: t["d"])[:2]
+    have = np.zeros(len(i), bool)
+    for t in sorted(line, key=lambda t: (-t["flute_len"], t["d"])):
+        if have.all():
+            break
+        have |= reach(t)
+    if not have.all():                                               # only the thick ones are long enough: the smallest of them that gets the rest
+        more = [t for t in mills if t["d"] > biggest]
+        gain = [int((reach(t) & ~have).sum()) for t in more]
+        if max(gain, default=0) > 0:
+            line.insert(0, min((t for t, g in zip(more, gain) if g >= 0.95 * max(gain)), key=lambda t: (t["d"], t["flute_len"])))
+            biggest = line[0]["d"]
     mine = [t for t in line if t["kind"] == kind and t["d"] >= 1.0]
     part = {t["name"]: float(w[reach(t)].sum()) for t in mine}
     best = max(part.values(), default=0.0)
@@ -672,11 +687,19 @@ def build(P):
     """ops of every setup, in order; each makes the samples it reaches that no earlier one made"""
     C, done = P.cover, np.zeros(len(P.S["q"]), bool)
     P.setups, P.choice, drilled = [], [], []
-    for k in P.order:
+    for u, k in enumerate(P.order):
         own = C["need"] & C["reach"][k] & ~done
-        s, ch, new = setup_ops(P.mesh, C["views"][k], P.S, own, P.crib, P.stock, drilled, P.id, P.opts)
-        done |= C["reach"][k]
+        for j in P.order[u + 1:]:                                    # what a later setup gets from nearer its top is left to it where this one would have to go deep
+            a, b = C["views"][k], C["views"][j]
+            own &= ~(C["reach"][j] & (a.top - P.S["q"] @ a.up > DEEP) & (b.top - P.S["q"] @ b.up < a.top - P.S["q"] @ a.up))
+        view = C["views"][k]
+        s, ch, new = setup_ops(P.mesh, view, P.S, own, P.crib, P.stock, drilled, P.id, P.opts)
+        done |= own
         drilled += new
+        meet = [-ptp - x["floor_mm"] for x in P.setups for ptp in [np.ptp(P.mesh.vertices @ view.up)] if np.dot(x["up"], view.up) < -1 + 1e-9]
+        o = s["ops"][0]
+        if meet and o["op"] == "rough" and s["floor_mm"] + 0.2 < (z := max(meet) - 0.1) < -0.5 and z > o.get("z_floor", -1e9):
+            s["ops"].insert(0, {**o, "z_floor": round(z, 3)})        # first just through to what the opposite setup opened: no thin skin left over the hollow for a small cutter
         P.setups.append(s)
         P.choice.append(ch)
     P.opts["plan_px"] = round(max(0.1, min(0.25, 0.2 * min(t["d"] for c in P.choice for t in c["rough"]))), 3)
@@ -689,6 +712,7 @@ def auto_job(mesh, crib=None, controller="linuxcnc", stock=None, sim=None, **opt
 
 # ---------------------------------------------------------------- try, trace, repair
 
+DEEP = 30.0                                                         # mm: from here on a cut is shared between two opposite setups that both could make it
 LAST = ("sharp_internal_corner", "tool_too_big", "too_deep", "wall_hidden")
 
 
@@ -878,10 +902,25 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
                 build(P)
                 tried = set()
                 continue
-        if rep["pass"] or not todo or r == rounds or not _repair(P, todo, tried):
+        if rep["pass"] or r == rounds or not (_flutes(P, rep["checks"], tried) | _repair(P, todo, tried)):
             break
     res = "pass" if rep["pass"] else "impossible" if not bad and len(todo) < len(cs) else "fail"
     return {"result": res, "job": job, "report": rep, "causes": cs, "failed_checks": bad, "rounds": hist, "tools": {i: n for n, i in P.ids.items()}, "note": NOTE, "crib": CRIB_NOTE, "plan": P}
+
+
+def _flutes(P, checks, tried):
+    """a cutter that went deeper into standing stock than its flutes are long roughs that stock in steps first. -> something new was added"""
+    new = False
+    for i, s in enumerate(P.setups):
+        t = (checks.get(f"setup{i + 1}_flute", {}).get("worst") or {}).get("tool")
+        name = next((n for n, j in P.ids.items() if j == t), None)
+        if name is None or P.by_name[name]["kind"] == "drill" or (i, name, "rough") in tried:
+            continue
+        tried.add((i, name, "rough"))
+        sd = _stepdown(P.by_name[name])
+        s["ops"].insert(next((k for k, o in enumerate(s["ops"]) if o["op"] == "finish"), len(s["ops"])), {"op": "rough", "tool": t, "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.05})
+        new = True
+    return new
 
 
 def _repair(P, todo, tried):

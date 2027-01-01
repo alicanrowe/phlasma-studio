@@ -148,6 +148,14 @@ def test_hole_gets_its_drill_and_a_counterbore_does_not():
     assert got == {3.0: 3.0, 3.4: 3.4, 6.0: None}
 
 
+def test_a_long_bar_is_shared_between_its_ends_and_gets_a_cutter_that_is_long_enough(tmp_path):
+    """round bar 20 x 140: either end could be cut nearly all the way down with a 16 mm cutter; 0.45 of the width alone would stop at 8 mm, which is too short for a half"""
+    P = A.make_plan(save(trimesh.creation.cylinder(radius=10, height=140, sections=64), tmp_path))
+    deep = [-s["floor_mm"] for s in P.setups]
+    assert [abs(s["up"][2]) for s in P.setups] == [1, 1] and 69.5 < min(deep) and max(deep) < 72, deep
+    assert max(P.by_name[n]["holder"][0][0] for n in P.ids) > max(deep)
+
+
 @pytest.fixture(scope="module")
 def sharp(tmp_path_factory):
     t = tmp_path_factory.mktemp("sharp")
