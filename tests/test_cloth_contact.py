@@ -65,6 +65,33 @@ def test_skipped_pairs_are_left_alone():
     assert off.n == 0
 
 
+def test_a_vertex_already_through_is_brought_back():
+    cl, m = _fall(True, 1, 0.005)
+    x = cl.x.numpy().copy()
+    i = m + 40  # the middle of the small sheet
+    x[i, 2] = x[:m, 2].min() - 0.002
+    cl.x.assign(x), cl.xp.assign(x), cl.v.zero_()
+    cl.contact = ClothContact(cl, cl.contact.T, cl.contact.pid)
+    for _ in range(20):
+        cl.step(1 / 480, 8, self_r=1e-5)
+    assert (_height(cl.positions(), m) > 0).all()
+
+
+def test_recorded_steps_do_not_change_contact():
+    if tuple(int(v) for v in wp.__version__.split(".")[:2]) < (1, 20):
+        pytest.skip("CPU graph replay as used here was checked on Warp 1.20 only")
+    X = {}
+    for g in (True, False):
+        cl, m = _fall(True, 1)
+        cl.graph, cl.native = g, False
+        for _ in range(70):
+            cl.step(1 / 480, 8, self_r=0.004)
+        X[g] = cl.positions()
+        assert any(v is not None for v in cl._graphs.values()) == g  # really replayed
+        assert cl.contact.n > 0
+    np.testing.assert_allclose(X[True], X[False], atol=2e-6, rtol=0)
+
+
 def test_contact_pairs_leave_every_other_pair_alone():
     from phlasma.garment.drape import left_alone
     names = ["a", "b", "c"]
@@ -72,5 +99,6 @@ def test_contact_pairs_leave_every_other_pair_alone():
     others = {(0, 2), (2, 0), (1, 2), (2, 1)}
     assert left_alone({"contact_pairs": [["a", "b"]]}, names) == (set(), others)
     assert left_alone({"contact_pairs": [["a", "b"]], "order": [["b", "c"]]}, names) == ({(1, 2), (2, 1)}, others)  # ordered, not listed: skipped
+    assert left_alone({"order": [["a", "b"]], "cover": [{"over": ["c"], "under": ["a"]}]}, names) == ({(0, 1), (1, 0)}, {(2, 0)})
     with pytest.raises(ValueError, match="no piece named"):
         left_alone({"contact_pairs": [["a", "x"]]}, names)
