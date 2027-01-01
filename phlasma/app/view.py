@@ -5,6 +5,7 @@ import os
 import re
 
 from . import anchors, assembly, catalog, charts, checks as CK, sims
+from .hardware import volume
 from .runs import _read, _write
 
 MATERIAL = {  # what each material looks like (real metals, linear base colour) and what to call it
@@ -12,6 +13,8 @@ MATERIAL = {  # what each material looks like (real metals, linear base colour) 
     "1018_cold_drawn": ("1018 steel", [0.56, 0.57, 0.58], 1.0, 0.30), "304_annealed": ("304 stainless", [0.62, 0.61, 0.59], 1.0, 0.24),
     "8.8_steel": ("class 8.8 steel", [0.20, 0.20, 0.21], 1.0, 0.42), "music_wire": ("music wire", [0.50, 0.50, 0.51], 1.0, 0.22),
     "bearing_steel": ("bearing steel", [0.66, 0.66, 0.67], 1.0, 0.14),
+    "steel_zinc": ("zinc-plated steel", [0.60, 0.61, 0.62], 1.0, 0.30), "rail_steel": ("hardened steel", [0.60, 0.60, 0.61], 1.0, 0.18), "cast_aluminium": ("cast aluminium", [0.52, 0.52, 0.53], 1.0, 0.45),
+    "black_plastic": ("black plastic", [0.022, 0.022, 0.023], 0.0, 0.48), "rubber": ("rubber", [0.018, 0.018, 0.018], 0.0, 0.70),
     "bronze": ("bronze", [0.62, 0.40, 0.20], 1.0, 0.30), "motor": ("stepper motor", [0.03, 0.03, 0.03], 0.6, 0.45)}
 
 def _nice(s):
@@ -19,7 +22,7 @@ def _nice(s):
     return s[:1].upper() + s[1:]
 
 
-def glb(shape, path, tol=0.08, ang=0.25):
+def glb(shape, path, tol=0.05, ang=0.12):
     """one CAD solid, or ready (vertices, faces, normals), to a GLB with creased normals (units stay mm, Z up); -> bounding box"""
     import numpy as np
     import trimesh
@@ -49,8 +52,15 @@ def write_parts(specs, joints, root, sub="view"):
         url = f"{sub}/{key}.glb"
         if key not in done:
             done[key] = glb(p["solid"], os.path.join(root, url))
-        vol = p.get("volume_mm3") or float(p["solid"].volume)
-        parts.append({"id": p["id"], "name": p["name"], "glb": url, "material": look(p["material"]), "bbox": done[key], "pose": p["pose"], "step": p["step"], "volume_mm3": round(vol, 2), **({"context": True} if p.get("context") else {})})
+        vol = p.get("volume_mm3") or (volume(p["solid"]) if isinstance(p["solid"], tuple) else float(p["solid"].volume))
+        cut = None
+        if p.get("cut"):
+            name = p.get("cut_key") or key
+            cut = f"{sub}/{name}_cut.glb"
+            if cut not in done:
+                done[cut] = glb(p["cut"](), os.path.join(root, cut))
+        parts.append({"id": p["id"], "name": p["name"], "glb": url, "material": look(p["material"]), "bbox": done[key], "pose": p["pose"], "step": p["step"], "volume_mm3": round(vol, 2), **({"context": True} if p.get("context") else {}),
+                      **{k: p[k] for k in ("shown", "finish", "grain", "thread") if p.get(k)}, **({"section_glb": cut} if cut else {})})
         if p.get("blend") is not None:
             url = f"{sub}/{key}_moved.glb"
             glb(p["blend"], os.path.join(root, url))
@@ -66,7 +76,7 @@ def assemble(verb, job, summary, out):
     man = next((x for x in sorted(os.listdir(out)) if x.endswith(".verify.json")), None)
     man = _read(os.path.join(out, man), {}) if man else {}
     if f:
-        return assembly.from_design(_read(os.path.join(out, f)), man.get("params"), out)
+        return assembly.from_design(_read(os.path.join(out, f)), man.get("params"), out, verb, job, summary)
     if verb in assembly.PLACED:
         return (*assembly.PLACED[verb](job, summary, man, assembly.Files(out)), {})
     parts = []
@@ -109,17 +119,22 @@ def build(root, simulate=False):
     checks, record = CK.load(out, a["verb"], summary)
     failed = [c for c in checks if c["status"] == "fail"]
     status = {"bad_job": "refused", "error": "error"}.get(run["status"]) or ("failed" if run["status"] == "check_failed" or failed else "verified" if checks else "done")
-    parts, joints, dims, results = [], [], [], []
+    parts, joints, dims, results, shown = [], [], [], [], {}
     if status not in ("refused", "error"):
         try:
             specs, joints, names = assemble(a["verb"], a["job"], summary, out)
             parts, joints = write_parts(specs, joints, root)
             dims, results = anchors.describe(a["verb"], a["job"], summary, names, parts)
+            where = anchors.places(a["verb"], a["job"], summary, names, parts)
+            for c in checks:
+                if c["name"] in where:
+                    c["place"] = where[c["name"]]
+            shown = {"context_note": assembly.notes(a["verb"], a["job"], summary), "section": assembly.SECTION.get(a["verb"])}
         except Exception as e:  # noqa: BLE001 - a part that cannot be drawn must not hide its checks
             run["view_error"] = repr(e)
     v = {"id": a["id"], "title": spec.get("title") or _nice(a["verb"]), "module": a["module"], "verb": a["verb"], "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"],
          "request": a.get("request"), "inputs": catalog.inputs_for(a["verb"], a["job"], a.get("stated", []), a.get("why", {})), "parts": parts, "joints": joints, "dims": dims, "results": results, "checks": checks,
-         "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built."}
+         "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built.", **{k: x for k, x in shown.items() if x}}
     n = len(checks)
     v["headline"] = {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
     return v

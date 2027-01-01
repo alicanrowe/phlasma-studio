@@ -4,6 +4,7 @@ A dim: {"id", "label", "value", "unit", "a": [x,y,z], "b": [x,y,z], "off": [x,y,
 "pin" (a size the solver chose that the generator will hold when the job gives it), "step" (the smallest change the generator keeps) and "at_least" (the
 input is a floor: raising it makes the size bigger, lowering it may not make it smaller).
 Every function here lays its lines on separate levels, `g` apart, so that no two lines meet (tests/test_app_view.py measures it)."""
+import math
 
 
 def dim(id_, label, value, a, b, off, input_=None, unit="mm", kind="linear", **kw):
@@ -26,9 +27,9 @@ def span(*sizes):
 
 def clamp(job, s, n, parts):
     a, t, O, T, H, W, d, L = (n[k] for k in ("a", "t", "O", "T", "H", "W", "d", "L"))
-    g, top = span(W, H), O + a + L
+    g, bare = span(W, H), O + 2 * a + 0.5 * (L - a)             # the screw is measured on the length that shows, between the frame and the handle
     dims = [dim("opening", "Opening", O, (W, a, t), (W, a + O, t), (g, 0, 0), "opening_mm"), dim("throat", "Throat", T, (a, a, t), (a + T, a, t), (0, -a - g, 0), "throat_mm"),
-            dim("arm", "Frame width", a, (0, H, t), (a, H, t), (0, g, 0), pin="a_mm", step=0.5), dim("thickness", "Plate", t, (0, H, 0), (0, H, t), (-g, 0, 0), pin="t_mm", step=0.5), dim("screw", "Screw", d, (a + T - d / 2, top, t / 2), (a + T + d / 2, top, t / 2), (0, 0.6 * g, 0), kind="diameter")]
+            dim("arm", "Frame width", a, (0, H, t), (a, H, t), (0, g, 0), pin="a_mm", step=0.5), dim("thickness", "Plate", t, (0, H, 0), (0, H, t), (-g, 0, 0), pin="t_mm", step=0.5), dim("screw", "Screw", d, (a + T - d / 2, bare, t / 2), (a + T + d / 2, bare, t / 2), (0, 0, 0.8 * g), kind="diameter")]
     sc = s.get("screw") or {}
     out = [res("Screw", f"{sc['name']}, class 8.8")] if sc else []
     if s.get("frame_mass_kg"):
@@ -38,7 +39,7 @@ def clamp(job, s, n, parts):
 
 def stage(job, s, n, parts):
     bw, bd, bt, yd, yt, xw, xt, tx, ty = (float(n[k]) for k in ("bw", "bd", "bt", "yd", "yt", "xw", "xt", "tx", "ty"))
-    g, top = span(bw, bd), bt + yt + xt
+    g, top = span(bw, bd), bt + yt + xt + float(n.get("rise_x", 0)) + float(n.get("rise_y", 0))
     dims = [dim("x_travel", "X travel", tx, (-tx / 2, -bd / 2, bt), (tx / 2, -bd / 2, bt), (0, -g, 0), "x_travel_mm"), dim("y_travel", "Y travel", ty, (bw / 2, -ty / 2, bt), (bw / 2, ty / 2, bt), (g, 0, 0), "y_travel_mm"),
             dim("width", "Width", bw, (-bw / 2, -bd / 2, 0), (bw / 2, -bd / 2, 0), (0, -2.2 * g, 0)), dim("depth", "Depth", bd, (bw / 2, -bd / 2, 0), (bw / 2, bd / 2, 0), (2.2 * g, 0, 0)),
             dim("height", "Height", top, (-bw / 2, -bd / 2, 0), (-bw / 2, -bd / 2, top), (-g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
@@ -81,7 +82,9 @@ def screw_jack(job, s, n, parts):
     dims = [dim("stroke", "Stroke", L, (w, 0, z), (w, 0, z + L), (g, 0, 0), "stroke_mm"), dim("screw", "Screw", d, (-d / 2, 0, L + 40), (d / 2, 0, L + 40), (0, 0, g), kind="diameter"), dim("length", "Screw length", L + 40, (-d / 2, 0, 0), (-d / 2, 0, L + 40), (-g - w, 0, 0)),
             dim("nut", "Nut", 2 * w, (-w, -w, z - 0.75 * d), (w, -w, z - 0.75 * d), (0, -g, 0))]
     if motor:
-        f, lo = motor["bbox"][1][0], 2 * motor["bbox"][0][2]
+        from ..cad.materials import MOTORS
+        m = MOTORS[s["motor"]]
+        f, lo = m["frame_mm"] / 2, -float(m["body_mm"])
         dims += [dim("motor", "Motor", 2 * f, (-f, -f, lo), (f, -f, lo), (0, -g, 0)), dim("motor_length", "Motor length", -lo, (f, -f, lo), (f, -f, 0), (g, 0, 0))]
     return dims, [res("Screw", s["screw"]), res("Motor", s["motor"]), res("Torque to lift", s["raising_torque_nm"], "N m"), res("Motor gives", s["motor_torque_nm"], "N m"), res("Motor speed", s["rpm"], "rpm"), res("Buckles at", s["buckling_load_n"], "N", -1)]
 
@@ -141,3 +144,90 @@ def describe(verb, job, summary, names, parts):
     if verb in VERB:
         return VERB[verb](job, summary, names, parts)
     return boxdims(parts), []
+
+
+# ---- where on the part each check lives
+def _p(part, x, y, z):
+    return {"part": part, "at": [round(float(v), 3) for v in (x, y, z)]}
+
+
+def places(verb, job, s, n, parts):
+    """{check name as shown (checks.py): {"part", "at": world mm at the home pose}}: the spot a check is about, on the side that faces the viewer"""
+    f = PLACES.get(verb)
+    return f(job, s, n, {p["id"]: p for p in parts}) if f else {}
+
+
+def _clamp_places(job, s, n, P):
+    a, t, O, T, H, L = (float(n[k]) for k in ("a", "t", "O", "T", "H", "L"))
+    x, top = a + T, O + a + L
+    screw, hole = _p("screw", x, O + 2 * a + 0.3 * (L - a), t / 2), _p("frame", x, O + 1.5 * a, t)
+    grip = _p("handle", x, top + 8, t / 2) if "handle" in P else screw
+    return {"Frame spine holds the load": _p("frame", a, a + O / 2, t), "Top arm holds the load": _p("frame", a, O + 1.4 * a, t), "Hand torque makes the force": grip, "Screw survives a hard twist": screw, "Frame threads don't strip": hole,
+            "Enough metal beside the screw hole": _p("frame", x, O + 2 * a, 0.85 * t), "Frame wide enough to cut": _p("frame", a / 2, a + 0.3 * O, t), "Screw reaches the full opening": _p("screw", x, O + a, t / 2), "Screw survives repeated use": screw,
+            "Handle is short enough": grip, "Handle doesn't bend": grip, "Nothing collides through the travel": _p("frame", x, a, t), "Reaches both ends of travel": _p("screw", x, O + a, t / 2), "Does its job at both ends": _p("frame", x, a, t),
+            "Fits have the right clearance": hole, "Parts are connected": hole, "Moves only where it should": screw}
+
+
+def _stage_places(job, s, n, P):
+    bt, yt, xt = (float(n[k]) for k in ("bt", "yt", "xt"))
+    rx, ry = float(n.get("rise_x", 0)), float(n.get("rise_y", 0))
+    bw, bd, yw, yd, xw, xd = (float(n[k]) for k in ("bw", "bd", "yw", "yd", "xw", "xd"))
+    top = bt + ry + yt
+    motor = lambda a, alt: _p(f"{a}_motor", *alt) if f"{a}_motor" in P else _p("ycar" if a == "x" else "base", *alt)
+    X, Y = motor("x", (-yw / 2 - 25, 0, top + rx / 2 + 20)), motor("y", (0, bd / 2 + 25, bt + ry / 2 + 20))
+    bx, by = (_p(f"{a}_blocks", *q) if f"{a}_blocks" in P else _p("xcar", *q) for a, q in (("x", (xw / 2 - 22, -xd / 2 + 5, top + 0.6 * rx)), ("y", (yw / 2 - 8, -yd / 2 + 22, bt + 0.6 * ry))))
+    sx, sy = (_p(f"{a}_screw", *q) if f"{a}_screw" in P else _p("base", *q) for a, q in (("x", (-xw / 2 - 8, 0, top + rx / 2 + 4)), ("y", (0, -yd / 2 - 5, bt + ry / 2 + 4))))
+    out = {"X motor is strong enough": X, "Y motor is strong enough": Y, "X motor stays cool enough": X, "Y motor stays cool enough": Y, "X steps are fine enough": sx, "Y steps are fine enough": sy,
+           "X carriage stays flat": _p("xcar", 0, 0, top + rx + xt), "Y carriage stays flat": _p("ycar", xw / 2 + 15, -yd / 2, top - yt / 2), "Base plate stays flat": _p("base", 0, -bd / 2, bt / 2), "X guide blocks carry the load": bx, "Y guide blocks carry the load": by,
+           "Nothing collides through the travel": _p("xcar", xw / 2, -xd / 2, top + rx + xt / 2), "Reaches both ends of travel": _p("ycar", yw / 2, -yd / 2, top - yt / 2), "Parts are connected": bx, "Moves only where it should": bx}
+    for a, q in (("X", bx), ("Y", by)):
+        for m in ("pitch", "roll"):
+            out[f"{a} guide blocks resist {m}"] = q
+    return out
+
+
+def _spring_places(job, s, n, P):
+    d, D, L0, hole = float(s["wire_mm"]), float(s["mean_diameter_mm"]), float(s["free_length_mm"]), float(job["max_od_mm"])
+    R = (D + d) / 2
+    mid, end = _p("spring", 0, -R, L0 / 2), _p("spring", 0, -R, L0 - d / 2)
+    return {"Survives being squeezed shut": mid, "Doesn't buckle": mid, "Fits the hole": _p("spring", R, 0, 0.75 * L0), "Pushes hard enough with the softest wire": end, "Not too strong with the stiffest wire": end, "Doesn't ring": mid, "Survives repeated squeezing": mid}
+
+
+def _shaft_bearing_places(job, s, n, P):
+    L, a, d, D = float(job["span_mm"]), float(job.get("load_position", 0.5)), float(s["shaft_diameter_mm"]), float(s["bearing_data"]["D"])
+    load, one = _p("shaft", (a - 0.5) * L, -d / 2, 0), _p("bearing_1" if s["reactions_n"][0] >= s["reactions_n"][1] else "bearing_2", (-L if s["reactions_n"][0] >= s["reactions_n"][1] else L) / 2, -D / 2, 0)
+    return {"Bearings last long enough": one, "Bearings can run this fast": one, "Shaft is strong enough": load, "Shaft doesn't sag too much": load, "Shaft survives turning under load": load,
+            "Shaft stays straight in the bearings": _p("shaft", (-L / 2) + 0.12 * L, -d / 2, 0), "Shaft step survives turning": _p("shaft", -L / 2, -d / 2, 0)}
+
+
+def _screw_jack_places(job, s, n, P):
+    from ..cad.materials import MOTORS
+    d, L = float(s["geometry"]["d"]), float(job["stroke_mm"])
+    m = MOTORS.get(s["motor"])
+    motor = _p("motor", 0, -m["frame_mm"] / 2, -m["body_mm"] / 2) if m and "motor" in P else _p("screw", 0, 0, 0)
+    return {"Screw is strong enough": _p("screw", 0, -d / 2, 20 + 1.5 * d), "Screw doesn't buckle": _p("screw", 0, -d / 2, 20 + 0.55 * L), "Motor is strong enough": motor, "Holds the load with the power off": _p("nut", 0, -1.25 * d, 20)}
+
+
+def _spur_gear_places(job, s, n, P):
+    (d1, d2), C, F, m = s["pitch_diameters_mm"], float(s["centre_distance_mm"]), float(s["face_width_mm"]), float(s["module_mm"])
+    mesh, small, big = _p("pinion", d1 / 2, 0, F), _p("pinion", 0, -d1 / 2, F), _p("gear", C, -d2 / 2, F)
+    face = _p("gear", C, -d2 / 2 - m, F / 2)
+    return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
+            "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
+
+
+def _pressure_vessel_places(job, s, n, P):
+    ro, tc, L, rb = (float(x) for x in (s["outer_radius_mm"], s["cap_thickness_mm"], job["length_mm"], s["bolt_circle_radius_mm"]))
+    a = math.radians(-90)                                          # the bolt nearest the viewer
+    k = round(a / (2 * math.pi / int(s["bolts"]))) * 2 * math.pi / int(s["bolts"])
+    top = L / 2 + tc
+    bolt = _p("bolts_1", rb * math.cos(k), rb * math.sin(k), top + 5)
+    return {"Bolts hold the caps": bolt, "Bolts have room": bolt, "Caps stay shut": _p("cap_1", 0, -rb - 9, L / 2), "Caps don't slide": _p("cap_1", 0, -rb - 9, L / 2), "Tube wall holds the pressure": _p("tube", 0, -ro, 0), "End caps hold the pressure": _p("cap_1", 0, 0, top)}
+
+
+def _shaft_key_places(job, s, n, P):
+    d, b, h, L = float(job["shaft_diameter_mm"]), float(s["key_width_mm"]), float(s["key_height_mm"]), float(s["key_length_mm"])
+    return {"Key doesn't shear": _p("key", 0, -b / 2, d / 2), "Key sides don't crush": _p("key", L / 4, -b / 2, d / 2 + h / 4), "Key fits in the hub": _p("key", L / 2, 0, d / 2 + h / 4)}
+
+
+PLACES = {"clamp": _clamp_places, "stage": _stage_places, "spring": _spring_places, "shaft_bearing": _shaft_bearing_places, "screw_jack": _screw_jack_places, "spur_gear": _spur_gear_places, "pressure_vessel": _pressure_vessel_places, "shaft_key": _shaft_key_places}

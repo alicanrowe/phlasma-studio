@@ -153,7 +153,7 @@ def _clamp_frame(job, out, s, k=1.0):
     note = (f"At the inside of the spine the simulation gives {fea:.0f} MPa and the hand calculation in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. "
             f"Full force springs the jaws open by about {spread:.1f} mm at the screw. The two inside corners are drawn perfectly sharp, so the stress right at them has no true value: it keeps climbing "
             "as the mesh gets finer. The highest stress quoted here is read away from them, and the record does not check them. Cut them with a radius.")
-    return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + O + a / 2, t / 2], "label": "Held by the screw thread"}],
+    return _done(M, vm, u, [(2, t / 2)], top, sy, [{"at": [xs, a, t / 2], "vec": [0, -F, 0], "label": f"Clamp force, {F:g} N"}], [{"at": [xs, a + O + a / 2, t], "label": "Held by the screw thread"}],
                  {"label": "Stress at the inside of the spine", "unit": "MPa", "simulated": fea, "formula": hand}, note, peak_mpa=round(float(vm.max()), 2), peak_at=[round(float(c), 2) for c in M.mesh.p[:, int(vm.argmax())]])
 
 
@@ -312,7 +312,7 @@ def _base_plate(job, out, s, k=1.0):
 
 STRESS = {  # verb -> [(sim id, title, part id, solver)]
     "clamp": [("frame-stress", "Stress in the frame", "frame", _clamp_frame)],
-    "pressure_vessel": [("cap-stress", "Stress in the cap", "cap", _cap), ("tube-stress", "Stress in the tube", "tube", _tube)],
+    "pressure_vessel": [("cap-stress", "Stress in the cap", "cap_1", _cap), ("tube-stress", "Stress in the tube", "tube", _tube)],
     "shaft_bearing": [("shaft-stress", "Stress in the shaft", "shaft", _shaft)],
     "stage": [("base-stress", "Bend of the base plate", "base", _base_plate)]}
 
