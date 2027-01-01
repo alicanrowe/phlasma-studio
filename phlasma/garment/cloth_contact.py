@@ -126,6 +126,7 @@ class ClothContact:
         self.room = 0
         self.keys, self.sgn = np.zeros(0, np.int64), np.zeros(0)  # sorted vertex * P + piece, and the side each was first seen on
         self.at = self.last = None
+        self.always = False  # True: also in the steps that run without cloth-cloth spacing (self_r = 0, the first third of sewing)
 
     def begin(self):
         """Once per time step, before the iterations. Two bodies that close on each other each move at most m, so a pair farther apart

@@ -102,3 +102,13 @@ def test_contact_pairs_leave_every_other_pair_alone():
     assert left_alone({"order": [["a", "b"]], "cover": [{"over": ["c"], "under": ["a"]}]}, names) == ({(0, 1), (1, 0)}, {(2, 0)})
     with pytest.raises(ValueError, match="no piece named"):
         left_alone({"contact_pairs": [["a", "x"]]}, names)
+
+
+def test_contact_can_hold_without_spacing():
+    """self_r = 0 (the first third of sewing) turns contact off, unless it is asked to hold always"""
+    for always, held in ((True, True), (False, False)):
+        cl, m = _fall(True, 0)
+        cl.contact.always = always
+        for _ in range(150):
+            cl.step(1 / 480, 8, self_r=0.0)
+        assert bool((_height(cl.positions(), m) > 0).all()) == held

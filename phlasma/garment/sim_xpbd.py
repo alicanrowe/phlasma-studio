@@ -565,7 +565,7 @@ class Cloth:
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
         contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
-        if contact is not None and self_r > 0:
+        if contact is not None and (self_r > 0 or contact.always):
             contact.begin()
             hooks.append(contact)
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
