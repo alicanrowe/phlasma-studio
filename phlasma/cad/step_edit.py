@@ -24,6 +24,7 @@ from phlasma.core.jobs import BadJob
 from ._occ import occ
 from . import edges_ext as X
 from . import part_check as PC
+from .volume import volume, volume_change
 
 KEYS = {"resize_hole": {"select", "d_mm"}, "move_hole": {"select", "by"}, "remove_hole": {"select"}, "add_hole": {"at", "axis", "d_mm", "depth_mm", "through"}, "add": {"tree"}, "cut": {"tree"},
         "move_face": {"select", "by_mm"}, "remove_faces": {"select"}, "fillet": {"select", "r_mm"}, "chamfer": {"select", "r_mm"}}
@@ -250,13 +251,14 @@ def apply(shape, op, tag):
             over = sum(s.volume for s in both.solids()) if both else 0.0
             hit += over if by > 0 else tool.volume - over
             out = out + tool if by > 0 else out - tool
-        row = {"pass": (not ledge or bool(op.get("allow_step"))) and hit <= 1e-3 * abs(want) and abs(out.volume - v0 - want) <= 1e-3 * abs(want) + NOISE * v0, "delta_mm3": round(out.volume - v0, 4), "area_x_distance_mm3": round(want, 4),
+        dv, err = volume_change(shape, out)
+        row = {"pass": (not ledge or bool(op.get("allow_step"))) and hit <= 1e-3 * abs(want) and abs(dv - want) <= 1e-3 * abs(want) + min(err, NOISE * v0), "delta_mm3": round(dv, 4), "area_x_distance_mm3": round(want, 4),
                "ran_into_mm3": round(hit, 4), "faces": len(fs), "step_left_beside": ledge[:12], "steps": len(ledge), "note": "the walls round the face are carried on straight, and the space moved through must be empty (or, moving in, solid)"}
         return out, boxes, lambda s: row
     if k == "remove_faces":
         fs = [x for s in (op["select"] if isinstance(op["select"], list) else [op["select"]]) for x in _faces(shape, {**op, "select": s}, tag)]
         out = _defeature(shape, [x["face"] for x in fs], tag)
-        row = {"pass": True, "faces_removed": len(fs), "delta_mm3": round(out.volume - v0, 4)}
+        row = {"pass": True, "faces_removed": len(fs), "delta_mm3": round(volume_change(shape, out)[0], 4)}
         return out, [_box(x["face"]) for x in fs], lambda s: row
     es, r = _edges(shape, op, tag), float(op["r_mm"])
     from build123d import chamfer, fillet
@@ -408,9 +410,10 @@ def step_edit(job, out, log, **opts):
     export_step(cur, path)
     new = PC.read_step(path)                          # everything below is measured on the file, not on the shape in memory
     export_step(start, path + ".in")                  # the input written and read the same way: a STEP round trip alone moves some B-spline parts by a few 1e-5 of their volume
-    base = PC.read_step(path + ".in").volume
+    was = PC.read_step(path + ".in")
     os.remove(path + ".in")
-    dv = new.volume - base
+    dv, dv_err = volume_change(was, new)          # only the faces that differ are integrated, and to a known error: `.volume` of the whole is off by up to 7 % on B-spline parts
+    base = volume(was)[0]
     checks = {}
     for i, (n, chk, b, then) in enumerate(after):       # an operation that a later one works over again is judged as it left the part; the rest on the re-read file
         over = any(np.all(a0 <= b1) and np.all(a1 >= b0) for a0, a1 in b for x in after[i + 1:] for b0, b1 in x[2])
@@ -428,5 +431,5 @@ def step_edit(job, out, log, **opts):
     rep = os.path.join(out, "step_edit.json")
     with open(rep, "w") as f:
         json.dump({"ops": job["ops"], "checks": checks, "may_change_inside_mm": [[a.round(3).tolist(), b.round(3).tolist()] for a, b in boxes]}, f, indent=1, default=str)
-    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(base, 4), "volume_after_mm3": round(new.volume, 4), "volume_delta_mm3": round(dv, 4),
+    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(base, 4), "volume_after_mm3": round(base + dv, 4), "volume_delta_mm3": round(dv, 4), "volume_delta_error_mm3": round(dv_err, 6),
                                                                                   "result_stated": bool(ex or "requirements" in job)}}

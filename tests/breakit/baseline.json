@@ -404,6 +404,15 @@
   "detail": "",
   "commit": "844d349"
  },
+ "cadgen2/drilled-strip-too-thin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "de69d05"
+ },
  "cadgen2/fold-into-itself": {
   "area": "fold",
   "truth": "bad",
@@ -457,6 +466,15 @@
   "result": "correct",
   "detail": "['history']",
   "commit": "844d349"
+ },
+ "cadgen2/good-drilled-spline-strip": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['volume_1']",
+  "commit": "de69d05"
  },
  "cadgen2/good-fold-hole-in-the-flange": {
   "area": "fold",
@@ -548,6 +566,15 @@
   "detail": "",
   "commit": "844d349"
  },
+ "cadgen2/good-spline-strip-volume": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['volume_1']",
+  "commit": "de69d05"
+ },
  "cadgen2/good-square-pocket-wall": {
   "area": "step_edit",
   "truth": "good",
@@ -601,6 +628,15 @@
   "result": "false_pass",
   "detail": "",
   "commit": "844d349"
+ },
+ "cadgen2/spline-strip-too-thin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "de69d05"
  },
  "cadtests/arc-crosses-outline": {
   "area": "feature_tree",

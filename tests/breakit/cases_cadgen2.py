@@ -4,13 +4,14 @@
               the neighbour was: not the edit anyone asks for ("bring the wall in by 3 mm", "make the boss 1 mm lower")
   rim(...)    `step_edit` fillet round a whole outline, not just a full circle
   foot(...)   `feature_tree` fillet on the edge where two features meet, which neither sketch draws
+  wavy(...)   `part_check` volume of a strip with spline faces (added later in the round, frozen at de69d05). Shifting a curve sideways by t sweeps t times its width, whatever the curve
   fold(...)   `fold`: a flat pattern with bend lines, folded. Sizes come from plane trigonometry on the middle of the sheet, written here and not taken from PHLASMA
 Before the round `rim`, `foot` and `fold` were all refused; the baseline records that."""
 import math
 
 import build123d as bd
 
-from tests.breakit.cases_cadgen import call, step_of
+from tests.breakit.cases_cadgen import call, stated, step_of
 from tests.breakit.harness import Case
 
 PI, K = math.pi, 0.33
@@ -52,6 +53,19 @@ def rib(r):
 def drafted():
     """a boss with 10 degree walls: raising its top straight up leaves a kink, not a taller drafted boss"""
     return block() + bd.extrude(bd.Pos(0, 0, 20) * bd.Rectangle(30, 20), 10, taper=10)
+
+
+# ------------------------------------------------------------------------------------------------ the volume of spline faces
+def wavy(t, hole=0.0):
+    """a strip 40 wide, 10 deep, t thick (measured along y), both faces the same spline; volume 400 t, less pi d^2 / 4 t for a hole drilled along y"""
+    P = [(x / 2, 2 * math.sin(x / 4)) for x in range(81)]
+    a, b = bd.Spline(*P), bd.Spline(*[(x, y + t) for x, y in P])
+    s = bd.extrude(bd.make_face(bd.Wire([a, bd.Line(a @ 1, b @ 1), b, bd.Line(b @ 0, a @ 0)])), 10)
+    return s - bd.Pos(20, 0, 5) * bd.Rot(90, 0, 0) * bd.Cylinder(hole / 2, 40) if hole else s
+
+
+def strip(t, says, hole=0.0):
+    return stated(wavy(t, hole), [{"type": "volume", "value_mm3": says}, {"type": "bodies", "count": 1}] + ([{"type": "holes", "d_mm": hole, "count": 1, "through": True}] if hole else []))
 
 
 # ------------------------------------------------------------------------------------------------ a whole outline
@@ -175,4 +189,8 @@ CASES = [
     Case("cadgen2/fold-into-itself", "fold", "bad", "three 90 degree bends 20 apart with a long last leg: it would pass through the first",
          lambda: fold(rect(120, 30), 2, [bend(30, 90, 2, "up"), bend(50, 90, 2, "up"), bend(70, 90, 2, "up")], []), "heldout"),
     Case("cadgen2/fold-lines-cross", "fold", "bad", "two bend lines that cross in the sheet", lambda: fold(rect(80, 80), 2, [{"id": "a", "line": [[40, 0], [40, 80]], "angle": 90, "r": 2, "dir": "up"}, {"id": "b", "line": [[0, 40], [80, 40]], "angle": 90, "r": 2, "dir": "up"}], []), "heldout"),
+    Case("cadgen2/good-spline-strip-volume", "part_check", "good", "a wavy strip 0.5 thick: 40 x 10 x 0.5 = 200 mm3, as stated", lambda: strip(0.5, 200.0)),
+    Case("cadgen2/spline-strip-too-thin", "part_check", "bad", "the strip should be 0.502 thick (200.94 mm3 stated) and is 0.5", lambda: strip(0.5, 200.94)),
+    Case("cadgen2/good-drilled-spline-strip", "part_check", "good", "the strip 2 thick with a dia 6 hole: (400 - 9 pi) x 2 mm3, as stated", lambda: strip(2, (400 - 9 * PI) * 2, 6), "heldout"),
+    Case("cadgen2/drilled-strip-too-thin", "part_check", "bad", "should be 2.011 thick and is 2", lambda: strip(2, (400 - 9 * PI) * 2.011, 6), "heldout"),
 ]
