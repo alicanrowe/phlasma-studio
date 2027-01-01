@@ -39,7 +39,8 @@ def report(doc):
         if d.get("would_pass_with"):
             L += ["Changing one of these gives a design that passed the final check:", ""] + [f"- {r['plain']} ({r['candidate']}, {_n(r['mass_g'])} g)" for r in d["would_pass_with"]] + [""]
     if doc.get("rows"):
-        weak = sorted([r for r in doc["rows"] if r["ok"] and isinstance(r.get("margin"), (int, float)) and 1e-9 < r["margin"] < 1e6 and r.get("source") != "rule"], key=lambda r: r["margin"])[:3]
+        weak = sorted([r for r in doc["rows"] if r["ok"] and isinstance(r.get("margin"), (int, float)) and (r.get("unit") == "x" or r.get("name") == "mass" or str(r.get("name")).startswith("deflection"))],
+                      key=lambda r: r["margin"])[:3]
         if s == "verified" and weak:
             L += ["Closest to the limit: " + "; ".join(f"{r['name']} ({r['margin']:.2f}x)" for r in weak) + ".", ""]
         L += ["## Checks" + (f" ({doc['rows_are']})" if doc.get("rows_are") else ""), "", "| check | result | limit | met | from |", "|---|---|---|---|---|"] + [_row(r) for r in doc["rows"]] + [""]
