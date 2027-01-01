@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from . import mannequin as mq
-from . import dress, pattern, place
+from . import dress, looks, pattern, place
 from .sim_xpbd import Cloth
 
 DEFAULTS = dict(h=0.012, pose_from=50.0, pose_to=15.0, dt=1 / 480, iters=4, sew_s=2.0, pose_s=0.8, settle_s=0.6,
@@ -305,6 +305,7 @@ def drape(job, out, log, **opts):
     import warp as wp
     wp.init()
     dev = o["device"] or ("cuda" if wp.is_cuda_available() else "cpu")
+    o = {**looks.look(job, {**o, "gpu": str(dev) != "cpu"}), **o}
     T = {}
     t = time.time()
     G = pattern.build(job, h=o["h"], log=log)

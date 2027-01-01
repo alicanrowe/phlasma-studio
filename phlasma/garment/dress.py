@@ -98,6 +98,15 @@ def _stitching(sk, meshes, seams, color, own=(), r=0.00032):
     return out
 
 
+def _box(path, w, end):
+    """a closed rectangle round a zip: w to each side, `end` past both ends, corners mitred"""
+    P = trims._clean(path)
+    a, b = P[0] - P[1], P[-1] - P[-2]
+    P = np.vstack([P[0] + a / np.linalg.norm(a) * end, P[1:-1], P[-1] + b / np.linalg.norm(b) * end])
+    q = np.vstack([trims._offset(P, w), trims._offset(P, -w)[::-1]])
+    return np.vstack([q, q[:1]])
+
+
 def _path(M, pts):
     return np.asarray(pts, float) / 1000.0 * ([-1.0, 1.0] if M["piece"].spec.get("side") == "R" else [1.0, 1.0])
 
@@ -203,7 +212,13 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
     if own:
         extra += _edges(sk, ms, job.get("seams") or [], fin, tuple(color), stitch, zips, thick, cover)
     strips = {(M["piece"].spec.get("side")) for M in ms if _base(M).startswith("pocket_welt")}
+    zname = {(z["piece"], str(z.get("name"))) for z in job.get("hardware") or [] if z["kind"] == "zip"}
+    boxed = {}  # zips whose job lists the stitching round them side by side: one clean box a row instead, as loose sides cross
     for k, ln in enumerate(job.get("lines") or []):
+        m = [z for z in zname if z[0] == ln["piece"] and str(ln.get("name", "")).startswith(f"stitch_{z[1]}_")]
+        if m:
+            boxed[m[0]] = max(boxed.get(m[0], 1), len(ln.get("rows", (0,))))
+            continue
         pts, rows = np.asarray(ln["pts"], float), tuple(ln.get("rows", (0.005,)))
         on_zip = any(p == ln["piece"] and q.shape == pts.shape and np.allclose(q, pts, atol=1.0) for p, _, q in zips)
         for i, M in _on(ms, ln):
@@ -237,7 +252,13 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
                 size = int(hw.get("size", 8 if L > 0.3 else 5))
                 extra += trims.zip_items(sk.surf, i, uv, metal, pull=pull, size=size, rows=hw.get("rows", "both"),
                                          bottom=bottom, name=nm)
-                if stitch is not None:
+                n = boxed.get((hw["piece"], str(hw.get("name"))), 0)
+                if stitch is not None and n:
+                    for q in range(n):
+                        w = 0.95 * trims.ZIP[size][0] + 0.003 + 0.0035 * q
+                        extra += trims.stitch_items(sk.surf, i, _box(uv, w, 0.004 + 0.0035 * q), rows=(0.0,), color=stitch, r=r,
+                                                    name=f"{nm}_stitch{q}")
+                elif stitch is not None:
                     w = 0.95 * trims.ZIP[size][0] + 0.002
                     extra += trims.stitch_items(sk.surf, i, uv, rows=(w, -w), color=stitch, r=r, name=nm + "_stitch")
     for it in extra:

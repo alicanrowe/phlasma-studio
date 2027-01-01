@@ -100,3 +100,25 @@ def test_edge_shorter_than_the_inset_has_no_row():
     clip = dict(rect("front_L", "front_main", 0, 0, 300, 400), points=[[0, 0, 0], [300, 0, 0], [300, 398, 0], [298, 400, 0], [0, 400, 0]])
     got, _ = flat(dict(patterns=[clip], seams=[], finish=dict(edges=dict(front_main=dict(bead=5, rows=[6.5, 11])))), stitch=(0, 0.1, 0.1))
     assert len([k for k in got if k.startswith("edgestitch")]) >= 8
+
+
+def test_loose_stitch_sides_round_a_zip_become_closed_boxes():
+    zp = [[100, 100], [100, 300]]
+    side = lambda n, a, b: dict(piece="front_main", side="L", name=f"stitch_dz_{n}", pts=[a, b], rows=[-0.003, 0.003])
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], hardware=[dict(kind="zip", piece="front_main", side="L", pts=zp, name="dz")],
+               lines=[side("left", [88, 93], [88, 307]), side("top", [88, 307], [112, 307]), side("right", [112, 307], [112, 93])])
+    got, _ = flat(job, stitch=(0, 0.1, 0.1))
+    box = [np.asarray(v["V"]) for k, v in got.items() if k.startswith("zip0") and "_stitch" in k]
+    assert len(box) == 2 and not any(k.startswith("lstitch") for k in got)
+    (a, b) = sorted(box, key=lambda v: np.ptp(v[:, 0]))
+    assert (a.min(0)[[0, 2]] > b.min(0)[[0, 2]] + 0.002).all() and (a.max(0)[[0, 2]] < b.max(0)[[0, 2]] - 0.002).all()  # one inside the other
+
+
+def test_a_coat_is_drawn_finished_without_asking_and_the_job_wins():
+    from phlasma.garment.looks import look
+    job = dict(kind="coat", patterns=[dict(name="front_L", base="front_main")])
+    L = look(job, dict(gpu=True))
+    assert L["finish"]["stitch"] and L["fit"] and list(L["closeups"]) == ["hem"]
+    assert look(job, {})["closeups"] == {} and "finish" not in look(dict(job, finish={}, ), dict(material="denim"))
+    assert "finish" not in look(dict(job, finish=dict(stitch="#fff")), {}) and "fit" not in look(job, dict(frame="full"))
+    assert look(dict(job, kind="glove"), {}) == {}
