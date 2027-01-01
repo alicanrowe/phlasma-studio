@@ -386,6 +386,222 @@
   "detail": "RuntimeError: ModuleNotFoundError(\"No module named 'OCP'\")",
   "commit": "c8c2606"
  },
+ "cadgen2/chamfered-boss-gets-a-step": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/drafted-boss-gets-a-kink": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/fold-into-itself": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/fold-line-stops-short": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/fold-lines-cross": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/fold-the-other-way": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/foot-of-features-apart": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "844d349"
+ },
+ "cadgen2/foot-with-the-wrong-radius": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "844d349"
+ },
+ "cadgen2/good-fold-hole-in-the-flange": {
+  "area": "fold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/good-fold-jog": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/good-fold-l": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/good-fold-relief-on-the-bend": {
+  "area": "fold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'fold'",
+  "commit": "844d349"
+ },
+ "cadgen2/good-foot-of-a-boss": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "844d349"
+ },
+ "cadgen2/good-plain-boss-lower": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/good-rim-chamfer-square": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "op 1: select has unknown keys ['face', 'loop']; a edge is selected by ['at', 'axis', 'count', 'd_mm']",
+  "commit": "844d349"
+ },
+ "cadgen2/good-rim-of-arcs": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "op 1: select has unknown keys ['face', 'loop']; a edge is selected by ['at', 'axis', 'count', 'd_mm']",
+  "commit": "844d349"
+ },
+ "cadgen2/good-saddle-foot": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "844d349"
+ },
+ "cadgen2/good-shaft-longer": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/good-square-pocket-wall": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/pocket-wall-leaves-grooves": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/rib-thicker-leaves-ledges": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "844d349"
+ },
+ "cadgen2/rim-of-two-faces": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "op 1: select has unknown keys ['face', 'loop']; a edge is selected by ['at', 'axis', 'count', 'd_mm']",
+  "commit": "844d349"
+ },
+ "cadgen2/rim-on-the-wrong-loop": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "op 1: select has unknown keys ['face', 'loop']; a edge is selected by ['at', 'axis', 'count', 'd_mm']",
+  "commit": "844d349"
+ },
+ "cadgen2/rounded-boss-becomes-a-crater": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "844d349"
+ },
  "cadtests/arc-crosses-outline": {
   "area": "feature_tree",
   "truth": "bad",
