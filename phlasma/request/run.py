@@ -39,6 +39,7 @@ RETRY_BUDGET = 14        # coarse judge calls after a design failed the final ju
 MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
+GRADE_S = 120            # what the other grades may take together, on top of SEARCH_S, when the request leaves the grade open
 FINAL_S = 90             # after this long in final judging no further design goes up (the first always does); a failure cut short so says so
 SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
 CALL_TIMEOUT_S = {"coarse": 120, "final": 240}
@@ -119,7 +120,7 @@ def _judge_call(fn, spec, cand, params, level, facts=None, facts_fn=None):
             if not extra and facts.get("facts"):
                 raise RuntimeError("the facts of the second reading were not checked")
             rows = rows + [{**w, "source": "fact"} for w in extra]
-        return {"rows": rows, "mass_g": r["mass_g"], "detail": r.get("detail")}
+        return {"rows": rows, "mass_g": r["mass_g"], "detail": r.get("detail"), "unmeasured": (r.get("detail") or {}).get("unmeasured") or []}
     except Exception as e:  # noqa: BLE001 - a design the judge cannot build or measure is a failed design that says why
         return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
 
@@ -798,11 +799,54 @@ def relaxations(spec, tops, stages, judge, log, seed):
     return out
 
 
+# grades to try when a request says only "steel" or "aluminium", the most common and cheapest first. MY CHOICE of order: A36 or S355 flats and plate, then cold drawn bar, then medium carbon and alloy steel;
+# 7075 costs several times 6061. The strengths and their sources are matdb's. Coated and sheet-only grades are left out: nothing in the word "steel" asks for them, and they are weaker
+COMMON = {"steel": ("A36", "S355", "1018_cold_drawn", "C45", "4140_annealed"), "aluminium": ("6061_T6", "7075_T6")}
+NAMED = re.compile(r"(?:grade|hardened|tempered|heat.treated|high.strength|high.tensile|spring|tool|maraging|weathering)\b|\b(?!\d+(?:\.\d+)?\s?(?:mm|cm|m|in|kg|g|n|kn|lbs?|x)\b)(?:[a-z]{1,3}-?\d{1,4}[a-z]{0,3}|\d{4}(?:-?[a-z]\d+)?)\b", re.I)
+
+
+def open_grades(spec):
+    """the grades this program may choose from: the request's own words name a bare family ("steel"), the spec's material is of that family, and a load or a mass limit gives strength something to decide.
+    [] when the person named a grade, or wrote anything beside the word that looks like one"""
+    text, key = str(spec.get("text") or ""), spec.get("material")
+    if not text or not key or not (spec.get("loads") or (spec.get("limits") or {}).get("max_mass_g")):
+        return []
+    from .facts import METALS, allowed
+    from .matdb import GROUPS, MATERIALS as tab
+    fam = None
+    for m in METALS.finditer(text):
+        w = m[0].lower()
+        if key not in allowed(w):
+            continue                                              # "steel or brass": the other one
+        near = " ".join(re.split(r"[.;:!?]\s", text[:m.start()])[-1].split()[-2:] + ["|"] + re.split(r"[.;:!?]\s", text[m.end():])[0].split()[:2])
+        if w not in GROUPS or NAMED.search(near):
+            return []
+        fam = tuple(k for k in next((c for c in COMMON.values() if set(c) & set(GROUPS[w])), ()) if k in GROUPS[w])
+    if not fam:
+        return []
+    if spec.get("process") in ("laser", "sheet"):
+        fam = tuple(k for k in fam if stock_mm(k)[0])
+    return [k for k in fam if k != key and k in tab]
+
+
+def next_grade(spec, tops, fails, others):
+    """the first of `others` that could mend what stopped this grade, or None: only strength, or a mass limit that strength keeps the part from meeting, is a matter of grade"""
+    from .matdb import MATERIALS as tab
+    now = tab[spec["material"]]["sy"] if others else 0.0
+    weak = lambda w: w.get("unit") == "x" and w.get("op") == ">="
+    short = []                                                    # of each design that only strength and mass stop, its least factor against what is asked
+    for rows in [f["rows"] for f in fails or []] + [r["rows"] for t in tops for r in t.seen.values() if "error" not in r]:
+        bad = [w for w in rows if not w.get("ok")]
+        if bad and all(weak(w) or w["name"] == "mass" for w in bad):
+            short.append(min([w["margin"] for w in bad if weak(w) and w.get("margin") is not None], default=1.0))
+    return next((k for k in others if short and tab[k]["sy"] > 1.05 * now and max(short) * tab[k]["sy"] / now >= 1.0), None)
+
+
 def _stronger(spec):
     """two materials of the same family with more yield strength and no less stiffness than the one asked for, weakest step first; for a laser part only those the stock list covers"""
     from .matdb import MATERIALS as tab
     now = tab.get(spec.get("material"))
-    if now is None:
+    if now is None or open_grades(spec):                          # the grade was ours to choose, and the stronger ones have been tried
         return []
     c = [(v["sy"], k) for k, v in tab.items() if v["family"] == now["family"] and v["sy"] > 1.05 * now["sy"] and v["E"] >= 0.9 * now["E"]
          and (spec.get("process") not in ("laser", "sheet") or stock_mm(k)[0])]
@@ -995,7 +1039,7 @@ def make(job, out, log, **opts):
     t0 = time.time()
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(v, "1")                             # inherited by the judge worker: one request uses one core
-    doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None, "feedback": [], "feedback_facts": [], "tries": 1,
+    doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None, "warnings": [], "unmeasured": [], "feedback": [], "feedback_facts": [], "tries": 1,
            "readings": {"spec": "outside" if job.get("spec") is not None else "built-in parser", "facts": job.get("facts") is not None}}
     judge = None
     try:
@@ -1051,6 +1095,12 @@ def make(job, out, log, **opts):
             "metrics": {"status": doc["status"], "candidate": doc.get("winner"), "mass_g": doc.get("mass_g"), "judge_calls": doc.get("judge_calls"), "verified": doc["verified"]}}
 
 
+def _warned(doc, res):
+    """what passed with a remark, and the facts no measuring tool could check: both go beside the verdict, so neither is missed in the table"""
+    doc["warnings"] = list(dict.fromkeys([str(r["warning"]) for r in res.get("rows") or [] if r.get("warning")] + [str(w) for w in (res.get("detail") or {}).get("warnings") or []]))
+    doc["unmeasured"] = list(res.get("unmeasured") or [])
+
+
 def _make(spec, doc, out, log, stages, judge, opts):
     spec = defaults(spec)
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
@@ -1065,13 +1115,34 @@ def _make(spec, doc, out, log, stages, judge, opts):
     cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
-    judge.stop_at = time.time() + SEARCH_S
-    tops = search_all(spec, cands, judge, log, budget, seed)
+    t0, grades, others = time.time(), [], open_grades(spec)
+    while True:
+        judge.stop_at = time.time() + (SEARCH_S if not grades else max(0.0, t0 + SEARCH_S + GRADE_S - time.time()))
+        tops = search_all(spec, cands, judge, log, budget, seed)
+        win, rec, fin = finalists(tops, judge, log)
+        grades.append({"material": spec.get("material"), "passes": win is not None, "why": None if win is not None else diagnose(tops, fin)["reason"]})
+        if grades[1:]:
+            log("grade", material=spec["material"], passes=win is not None)
+        nxt = None if win is not None or time.time() > t0 + SEARCH_S + GRADE_S else next_grade(spec, tops, fin, others)
+        if nxt is None:
+            break
+        others = others[others.index(nxt) + 1:]
+        spec = {**spec, "material": nxt}
+    if win is None and grades[1:]:                                # none of them will do: the report is about the strongest, and says which were tried
+        doc["grades"] = grades
+    elif grades[1:]:
+        from .matdb import MATERIALS as tab
+        doc["grades"] = grades
+        why = f"the request names no grade; the grades are tried from the most common up, and {' and '.join(g['material'] for g in grades[:-1])} did not pass ({grades[-2]['why']}). Yield {tab[spec['material']]['sy']:g} MPa: {tab[spec['material']]['source']}"
+        spec["assumed"] = [x for x in spec.get("assumed") or [] if not (isinstance(x, dict) and x.get("key") == "material")] + [{"key": "material", "value": spec["material"], "why": why}]
+    if grades[1:]:
+        doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     left_out += [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": "not judged: the time limit was reached, or it could not be set up (see the log)", "best_mass_g": None, "designs_judged": 0} for c in cands if c["id"] not in {t.cand["id"] for t in tops}]
-    win, rec, fin = finalists(tops, judge, log)
     if win is None:
         d = diagnose(tops, fin)
         b = d.get("blocking") or {}
+        if grades[1:]:
+            d["reason"] += f", with {spec['material']}, the last of the grades tried ({', '.join(g['material'] for g in grades)}); the request names none"
         fixed = bool(spec.get("solid")) and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space for t in tops)
         if b.get("name", "").startswith("mesh convergence"):
             d["reason"] += ". The simulation has not settled at a sharp corner or a small contact, so the part is not proved; rounding inside corners helps"
@@ -1091,9 +1162,11 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc.update(status="failed", reason=d["reason"], diagnosis=d, candidates=summaries(tops, None) + left_out)
         b = None if d.get("params") is None else next((r for t in tops if t.cand["id"] == d["candidate"] for r in t.seen.values() if r["params"] == d["params"]), None)
         doc["rows"] = b["rows"] if b else []
+        _warned(doc, b or {})
         doc["rows_are"] = "the closest design tried; it does NOT meet the request and no part files were written"
         return
     from . import files as F
+    _warned(doc, fin)
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:

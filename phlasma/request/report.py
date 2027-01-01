@@ -18,6 +18,14 @@ def _row(r):
     return f"| {_cell(r.get('name'))} | {_cell(a)} | {_cell(b)} | {'yes' if r['ok'] else '**NO**'} | {_cell(r.get('source') or '')} |"
 
 
+def _fact(u):
+    """one unmeasured fact in words, whatever form it comes in"""
+    if not isinstance(u, dict):
+        return str(u)
+    what = u.get("fact_plain") or u.get("plain") or u.get("name") or " ".join(str(u[k]) for k in ("fact", "kind") if u.get(k) is not None and not isinstance(u[k], int))
+    return what + (f' (words in the request: "{u["quote"]}")' if u.get("quote") else "") + (f": {u.get('why') or u.get('method')}" if u.get("why") or u.get("method") else "")
+
+
 def report(doc, out="."):
     s, spec = doc["status"], doc.get("spec") or {}
     L = [f"# {spec.get('name') or doc.get('generator') or 'Request'}: {s}", "", f"{doc['label'][0].upper() + doc['label'][1:]}.", ""]
@@ -42,6 +50,12 @@ def report(doc, out="."):
     if rd.get("spec") == "outside" and spec.get("text"):
         L += [f"The request was read by an outside reader (try {doc.get('tries', 1)}). " + ("A second, separate reading listed the facts of the request, and each was measured on the part (rows marked `fact`)." if rd.get("facts") else
               "There was no second reading, so a misreading of the request that keeps its numbers would not be noticed."), ""]
+    if doc.get("grades"):
+        L += ["Grades tried, because the request names none: " + "; ".join(f"{g['material']} {'passes' if g['passes'] else 'does not'}" for g in doc["grades"]) + ".", ""]
+    if doc.get("unmeasured"):
+        L += ["**Not checked.** The request says this and no measuring tool here could confirm it on the part, so look at it yourself:", ""] + [f"- {_fact(u)}" for u in doc["unmeasured"]] + [""]
+    if doc.get("warnings"):
+        L += ["**Warnings.** These do not stop the part, because they follow from what the request states or from a limit of the simulation:", ""] + [f"- {w}" for w in doc["warnings"]] + [""]
     if doc.get("feedback"):
         L += ["What the reader needs to know for another try:", ""] + [f"- {x}" for x in doc["feedback"]] + [""]
     if doc.get("rows"):
