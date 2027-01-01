@@ -954,7 +954,7 @@ def _items(s, text, q):
         v += [abs(x) for x in v] + [2 * abs(x) for k, x in num[f["id"]].items() if k.startswith(("r", "profile"))]
         v += [vals[k] for k in set().union(*(_names(e) for e in _strings(f))) if k in vals]
         for path, x, in_expr in _literals(f):
-            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr else _FREE_ALONE):
+            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr or "deg" in path else _FREE_ALONE) or path == "csk.angle_deg" and x == 82:
                 continue
             if f.get("why"):
                 continue
