@@ -320,7 +320,7 @@ def test_netlist_config_and_wiring_table_name_the_same_pins():
     for s, k in WANT:
         if k == "endstop_pin" or "button" in s:
             assert C[s][k].startswith("^!" if "geneva" in s else "^P")
-    res, _ = checks.run_all(d, bom_text=open(os.path.join(EX, "bom_v5.csv")).read(), klipper_text=open(os.path.join(FWD, "printer.cfg")).read())
+    res, _ = checks.run_all(d, bom_text=open(os.path.join(EX, "bom_v6.csv")).read(), klipper_text=open(os.path.join(FWD, "printer.cfg")).read())
     assert [k for k, v in res.items() if not v["pass"]] == []
     assert not [f for f in res["klipper"]["findings"] if f["level"] != "info"]
 

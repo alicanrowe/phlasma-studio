@@ -1,0 +1,407 @@
+[
+ {
+  "part": "drum front flange",
+  "kind": "cnc",
+  "process": "CNC mill",
+  "material": "6061-T6",
+  "finish": "12 x M4 and 7 x M6 tapped through; 2 x 5 H7 x 5.5 blind on 78 PCD",
+  "note": "1",
+  "file": "cnc/drum_front_flange.step"
+ },
+ {
+  "part": "drum core",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "303 stainless (water spray: no bare steel)",
+  "finish": "67.7 +0/-0.1 OD x 126.0 +-0.1, blind 20.4 bore 25 deep, 6 x 8.0 through on 55 PCD; pitch counterweight, 3.26 kg",
+  "note": "1",
+  "file": "cnc/drum_core.step"
+ },
+ {
+  "part": "drum rear plate",
+  "kind": "cnc",
+  "process": "CNC mill",
+  "material": "6061-T6",
+  "finish": "bore 20 H7; 3 x M3 tapped on 30 PCD; 2 x 5 H7 x 5.5 blind on 78 PCD",
+  "note": "1",
+  "file": "cnc/drum_rear_plate.step"
+ },
+ {
+  "part": "geneva wheel",
+  "kind": "cnc",
+  "process": "laser cut + tap",
+  "material": "4130 steel",
+  "finish": "1 x M3 tapped (magnet, 2.55 pilot is laser cut); break edges",
+  "note": "1",
+  "file": "cnc/check/geneva_wheel.step"
+ },
+ {
+  "part": "geneva hub",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "6061-T6",
+  "finish": "bore 20 H7; 3 x 3.4 on 30 PCD; 2 x M5 tapped radially",
+  "note": "1",
+  "file": "cnc/geneva_hub.step"
+ },
+ {
+  "part": "moving jaw 0",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_0.step"
+ },
+ {
+  "part": "moving jaw 1",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_1.step"
+ },
+ {
+  "part": "moving jaw 2",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_2.step"
+ },
+ {
+  "part": "moving jaw 3",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_3.step"
+ },
+ {
+  "part": "moving jaw 4",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_4.step"
+ },
+ {
+  "part": "moving jaw 5",
+  "kind": "cnc",
+  "process": "3-axis CNC mill",
+  "material": "303 stainless",
+  "finish": "as machined",
+  "note": "one per chisel size",
+  "file": "cnc/moving_jaw_5.step"
+ },
+ {
+  "part": "trunnion idle shaft",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "416 stainless",
+  "finish": "one piece: 6 h7 pilot, 40 flange with 4 x 5.5 on 28 PCD, 12 h6 seat (6201)",
+  "note": "1",
+  "file": "cnc/trunnion_idle_shaft.step"
+ },
+ {
+  "part": "trunnion drive shaft",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "17-4 PH stainless, H1150 or harder (yield 725 MPa or more)",
+  "finish": "one piece: 6 h7 pilot, 40 flange with 4 x 5.5 on 28 PCD, 15 h6 seat (6002), 14 h7 journal, keyway 5 P9 x 3.0 x 40",
+  "note": "1",
+  "file": "cnc/trunnion_drive_shaft.step"
+ },
+ {
+  "part": "drum axle",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "20 mm h6 stainless precision shaft (X46Cr13 or 303)",
+  "finish": "as supplied; circlip groove DIN 471 20 x 1.2, two flats 0.5 deep at 120 deg",
+  "note": "1",
+  "file": "cnc/drum_axle.step"
+ },
+ {
+  "part": "geneva locking disc",
+  "kind": "cnc",
+  "process": "laser cut",
+  "material": "4130 steel",
+  "finish": "break edges",
+  "note": "1",
+  "file": "cnc/check/geneva_locking_disc.step"
+ },
+ {
+  "part": "geneva driver hub",
+  "kind": "cnc",
+  "process": "CNC lathe + mill",
+  "material": "6061-T6",
+  "finish": "bore 8.04 +0.02/0; 2 x M2.5 and 1 x M3 tapped through",
+  "note": "1",
+  "file": "cnc/geneva_driver_hub.step"
+ },
+ {
+  "part": "geneva crank",
+  "kind": "cnc",
+  "process": "laser cut + ream",
+  "material": "4130 steel",
+  "finish": "pin hole laser cut 7.8, ream 8 H7; 2 x counterbore 5.0 x 2.7 deep, front face",
+  "note": "1",
+  "file": "cnc/check/geneva_crank.step"
+ },
+ {
+  "part": "tower top plate",
+  "kind": "cnc",
+  "process": "CNC mill",
+  "material": "6061-T6",
+  "finish": "608 seat 22.00 +0.02/0 x 7 from the top face; 4 c-bores 6.2 x 2 underneath; 2 x M3 tapped through",
+  "note": "1",
+  "file": "cnc/tower_top_plate.step"
+ },
+ {
+  "part": "reducer flange plate",
+  "kind": "cnc",
+  "process": "CNC mill",
+  "material": "6061-T6",
+  "finish": "55.1 x 3.0 spigot recess; 4 x M6 clearance on 65 circle c-bored 6.5 from the arm face; 4 x M5 tapped",
+  "note": "1",
+  "file": "cnc/reducer_flange_plate.step"
+ },
+ {
+  "part": "base stiffener",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "6061-T6 angle 1-1/2 x 1-1/2 x 1/4 in",
+  "finish": "",
+  "note": "qty 2; length 768.0; 768 long, both the same; drill 4.2 through with the base plate as the jig, tap M5, 8 holes",
+  "file": "stock/base_stiffener.step"
+ },
+ {
+  "part": "Z cable chain fixed bracket",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "6061 angle 1 x 1 x 1/8 in",
+  "finish": "",
+  "note": "qty 1; 16 long; drill 2 x 4.5 and countersink; 2 x 3.4 in the shelf, from the chain's end piece you bought",
+  "file": "stock/z_cable_chain_fixed_bracket.step"
+ },
+ {
+  "part": "bed rod",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "8 mm h6 linear rod",
+  "finish": "",
+  "note": "qty 4; length 56.0; 56.0 long; drill 3.3 x 18 in the top end, tap M4 x 14",
+  "file": "stock/bed_rod.step"
+ },
+ {
+  "part": "holder rod",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "8 mm h6 linear rod",
+  "finish": "",
+  "note": "qty 2; length 49.3; drill 3.3 x 16 in the bottom end, tap M4 x 12",
+  "file": "stock/holder_rod.step"
+ },
+ {
+  "part": "drum alignment rod",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "5 mm h6 stainless rod",
+  "finish": "",
+  "note": "qty 2; length 137.0; 137.0 long (disc stack + 10.0), ends broken 0.3",
+  "file": "stock/drum_alignment_rod.step"
+ },
+ {
+  "part": "drum tie rod",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "M6 stainless threaded rod",
+  "finish": "",
+  "note": "qty 6; length 151.5; cut to length, ends deburred; the model draws it plain",
+  "file": "stock/drum_tie_rod.step"
+ },
+ {
+  "part": "X lead screw",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "Tr8x2 lead screw",
+  "finish": "",
+  "note": "qty 1; length 375.0; 375 long; the model draws it plain",
+  "file": "stock/x_lead_screw.step"
+ },
+ {
+  "part": "Z lead screw",
+  "kind": "stock",
+  "process": "saw + drill",
+  "material": "Tr8x2 lead screw",
+  "finish": "",
+  "note": "qty 1; length 325.0; 325 long; the model draws it plain",
+  "file": "stock/z_lead_screw.step"
+ },
+ {
+  "part": "centre cap",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/centre_cap.stl"
+ },
+ {
+  "part": "guide wedge 0",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_0.stl"
+ },
+ {
+  "part": "guide wedge 1",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_1.stl"
+ },
+ {
+  "part": "guide wedge 2",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_2.stl"
+ },
+ {
+  "part": "guide wedge 3",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_3.stl"
+ },
+ {
+  "part": "guide wedge 4",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_4.stl"
+ },
+ {
+  "part": "guide wedge 5",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/guide_wedge_5.stl"
+ },
+ {
+  "part": "geneva sensor pad",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/geneva_sensor_pad.stl"
+ },
+ {
+  "part": "X riser",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 4",
+  "file": "print/x_riser.stl"
+ },
+ {
+  "part": "stone stop",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 6",
+  "file": "print/stone_stop.stl"
+ },
+ {
+  "part": "X motor bracket",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/x_motor_bracket.stl"
+ },
+ {
+  "part": "X nut block",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/x_nut_block.stl"
+ },
+ {
+  "part": "Y belt clamp",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/y_belt_clamp.stl"
+ },
+ {
+  "part": "X screw end block",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/x_screw_end_block.stl"
+ },
+ {
+  "part": "foot",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 4",
+  "file": "print/foot.stl"
+ },
+ {
+  "part": "encoder bracket",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/encoder_bracket.stl"
+ },
+ {
+  "part": "water drawer pull",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/water_drawer_pull.stl"
+ },
+ {
+  "part": "sump drawer pull",
+  "kind": "print",
+  "process": "FDM",
+  "material": "PETG (ASA near water)",
+  "finish": "",
+  "note": "qty 1",
+  "file": "print/sump_drawer_pull.stl"
+ }
+]

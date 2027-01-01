@@ -1,0 +1,53 @@
+file,unit_usd,basis
+6004_retainer,4,no quote: estimate of 1 Jan 2027
+X_bearing_retainer,3.01,SendCutSend quote of 3 Dec 2026 for the r14 shape
+Z_bearing_retainer,3.01,SendCutSend quote of 3 Dec 2026 for the r14 shape
+X_plate,88.62,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+Y_plate,96.32,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+Z_carriage_plate,36.69,SendCutSend quote of 3 Dec 2026 for the r14 shape
+Z_nut_block,20,no quote: estimate of 1 Jan 2027
+Z_tongue,18,no quote: estimate of 1 Jan 2027
+back_tongue,45.38,SendCutSend quote of 3 Dec 2026 for the r14 shape
+base_plate,259.58,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+bed_plate,139.04,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+bridge_beam,130,"no quote: estimate of 1 Jan 2027 (the r14 shape, smaller, was estimated at $115)"
+bridge_leg,40.77,SendCutSend quote of 3 Dec 2026 for the r14 shape
+cradle_cheek,58.52,SendCutSend quote of 3 Dec 2026 for the r14 shape
+cradle_front_plate,131.06,SendCutSend quote of 3 Dec 2026 for the r14 shape
+cradle_rear_plate,129.35,SendCutSend quote of 3 Dec 2026 for the r14 shape
+drum_lamination,26.44,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+drum_lamination_open,28.5,no quote: estimate of 1 Jan 2027
+drum_motor_spacer,3.72,SendCutSend quote of 3 Dec 2026 for the r14 shape
+flattening_carrier,115.08,SendCutSend quote of 3 Dec 2026 for the r14 shape
+geneva_crank,8.48,SendCutSend quote of 3 Dec 2026 for the r14 shape
+geneva_locking_disc,10.36,SendCutSend quote of 3 Dec 2026 for the r14 shape
+geneva_wheel,40.45,SendCutSend quote of 3 Dec 2026 for the r14 shape
+guide_face_0,6,no quote: estimate of 1 Jan 2027
+guide_face_1,6,no quote: estimate of 1 Jan 2027
+guide_face_2,6,no quote: estimate of 1 Jan 2027
+guide_face_3,6,no quote: estimate of 1 Jan 2027
+guide_face_4,6,no quote: estimate of 1 Jan 2027
+guide_face_5,6,no quote: estimate of 1 Jan 2027
+tower_cross_plate,139.15,SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6
+tower_upright,73.0,SendCutSend quote of 3 Dec 2026 for the r14 shape
+yoke_arm_left,73.9,"SendCutSend quote of 3 Dec 2026 for the r14 shape, the one shared arm file"
+yoke_arm_right,73.9,"SendCutSend quote of 3 Dec 2026 for the r14 shape, the one shared arm file"
+yoke_beam,175.13,SendCutSend quote of 3 Dec 2026 for the r14 shape
+stone_pan,55,no quote: estimate of 1 Jan 2027
+drawer_rail,12,no quote: estimate of 1 Jan 2027
+drum_axle,70,no quote: estimate of 1 Jan 2027
+drum_core,180,no quote: estimate of 1 Jan 2027
+drum_front_flange,140,no quote: estimate of 1 Jan 2027
+drum_rear_plate,140,no quote: estimate of 1 Jan 2027
+geneva_driver_hub,60,no quote: estimate of 1 Jan 2027
+geneva_hub,60,no quote: estimate of 1 Jan 2027
+moving_jaw_0,55,no quote: estimate of 1 Jan 2027
+moving_jaw_1,55,no quote: estimate of 1 Jan 2027
+moving_jaw_2,55,no quote: estimate of 1 Jan 2027
+moving_jaw_3,55,no quote: estimate of 1 Jan 2027
+moving_jaw_4,55,no quote: estimate of 1 Jan 2027
+moving_jaw_5,55,no quote: estimate of 1 Jan 2027
+reducer_flange_plate,95,no quote: estimate of 1 Jan 2027
+tower_top_plate,95,no quote: estimate of 1 Jan 2027
+trunnion_drive_shaft,160,no quote: estimate of 1 Jan 2027
+trunnion_idle_shaft,110,no quote: estimate of 1 Jan 2027

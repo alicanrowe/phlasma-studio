@@ -1,6 +1,6 @@
 {
  "name": "stinger_r14",
- "_note": "STINGER r14 desk model, r15 wiring (1 Jan 2027). Checked against examples/mech/stinger_r14/firmware/printer.cfg and bom_v5.csv. Pi talks to the Octopus over USB (not in the netlist). Cable lengths are the cut lengths of examples/mech/stinger_r14/cable_schedule.csv.",
+ "_note": "STINGER r14 desk model, r15 wiring (1 Jan 2027). Checked against examples/mech/stinger_r14/firmware/printer.cfg and bom_v6.csv. Pi talks to the Octopus over USB (not in the netlist). Cable lengths are the cut lengths of examples/mech/stinger_r14/cable_schedule.csv.",
  "settings": {
   "i2c_hz": 100000
  },
@@ -645,5 +645,5 @@
  ],
  "placements": {},
  "klipper_cfg": "../mech/stinger_r14/firmware/printer.cfg",
- "bom_csv": "../mech/stinger_r14/bom_v5.csv"
+ "bom_csv": "../mech/stinger_r14/bom_v6.csv"
 }

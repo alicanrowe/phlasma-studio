@@ -1,21 +1,29 @@
-# STINGER r14 package index (12 Dec 2026)
+# Stinger r15 order package: what is in this folder
 
-Nothing here has been ordered, built or bench tested. Order of reading: `OPEN_ITEMS.md`, `ORDER.md`, `BUILD_R14.md`.
+Read in this order: `OPEN_ITEMS.md`, `ORDER.md`, `MEASURE_ME.md`, `BUILD.md`. Nothing here has been ordered, built or bench tested. The folder keeps its old name, `stinger_r14`; the contents are r15.
 
 | What | Where | Goes to |
 |---|---|---|
-| Laser cut files, inside SendCutSend's published limits per sheet (27 Dec) | `scs/*.dxf` + `drill_table.csv` | SendCutSend (cart in `ORDER.md`) |
-| Drilling jigs (six plates), drawers | `jigs/*.svg` (not `jigs/superseded/`), `laser/*.svg` | xTool P3, 1/8 in acrylic |
-| CNC parts (16) | `cnc/*.step`, `drawings/*.svg`, `CNC_RFQ.md` | one RFQ to a CNC shop (not sent). No drawing for `drum_core` (dimensions are in `CNC_RFQ.md`) |
-| Printed parts (31 r13 files, 42 pieces, plus r14 camera, hoods, controller) | `print/*.stl` (this folder holds only the r14 files, plus the band-sized `guide_wedge_0..5.stl` regenerated 21 Dec by `tools/regen_band_parts.py`; the other r13 files are in the private CAD repo `r13/print/`) | your printer |
-| Bill of materials with confidence | `bom_v5.csv`, `bom_v5_total.json` | vendors |
-| Cables | `cable_schedule.csv`, `WIRING.md` | wiring |
-| Firmware | `firmware/` (Klipper, `stinger_run.py`, `camera_node.py`) | Pi 4 (or Pi 5) and Pi Zero 2 W |
-| Power | `POWER_BUDGET.md` | wiring |
-| Camera and splash | `CAMERA_AND_SPLASH.md` | design record |
-| Honing time | `CYCLE_TIME.md`, `tools/cycle_time.py` | first-run test |
-| Bench tests (stone friction, removal rate, screw nut) | `BENCH_TESTS.md`, `tools/bench_calc.py` | bench, about $15 of parts |
-| Chisel numbers | `MEASURE_ME.md`, `chisel_params.json`, `tools/apply_chisels.py` | caliper this weekend |
-| Build guide | `BUILD_R14.md` + `BUILD_r13_base.md` | assembly |
+| Laser-cut and bent plates, 36 files | `scs/` | SendCutSend |
+| Turned and milled parts, 16 | `cnc/*.step` with `drawings/*.pdf` (the same as `.svg`), `CNC_RFQ.md` | one CNC shop |
+| Laser-cut Geneva parts as STEP | `cnc/check/` | nobody, for checking |
+| Bars, rods and angles | `stock/*.step`, `stock/STOCK.csv` | your saw |
+| Prints, 42 files, 54 pieces | `print/*.stl`, `print/PRINTS.csv` | your printer |
+| Drawers, camera window | `laser/` | xTool P3 |
+| Spotting jigs, 8 | `jigs/` with `drill_table.csv` | xTool P3, then your drill press |
+| All hand work on the parts | `DRILL_AND_TAP.md` | you |
+| Bill of materials | `bom_v6.csv`, totals in `bom_v6_total.json` | shops |
+| Build guide | `BUILD.md` | you |
+| Wiring, cables, power | `WIRING.md`, `NODE_WIRING.md`, `cable_schedule.csv`, `POWER_BUDGET.md`, `ELEC_CHECK.md` | you |
+| Firmware | `firmware/` | Octopus, Pi 4, Pi Zero 2 W |
+| Bench tests, design records | `BENCH_TESTS.md`, `BALANCE.md`, `STAGE_LOADS.md`, `HOLDING_TORQUE.md`, `CYCLE_TIME.md`, `CAMERA_AND_SPLASH.md`, `reports/` | reference |
+| What the package was made from | `package_lock.json` | the check |
+| Everything that is no longer used | `superseded/` | nobody. Do not order from it |
 
-CAD source (parametric, build123d): the private CAD repo `tower-results/stinger_r13/r13` (also in phlasma-studio `examples/mech/stinger_r14` as the motion model). Motion Mech with limits: `stinger_r14_motion.py`.
+Made by one command, from the CAD folder:
+
+```
+python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder>
+```
+
+The documents, tables and files in the first ten rows are output. Change their sources in `tools/` (`docs/`, `bom_parts.csv`, `made_prices.csv`, `print_settings.json`) or the CAD, then run it again. `python3 -m phlasma.cad.package_lock examples/mech/stinger_r14 --cad <CAD folder>` refuses the package when the CAD or a file has changed since.

@@ -1,0 +1,9 @@
+part,qty,material,longest_side_mm,what_to_do,file
+base stiffener,2,6061-T6 angle 1-1/2 x 1-1/2 x 1/4 in,768.0,"768 long, both the same; drill 4.2 through with the base plate as the jig, tap M5, 8 holes",stock/base_stiffener.step
+bed rod,4,8 mm h6 linear rod,56.0,"56.0 long; drill 3.3 x 18 in the top end, tap M4 x 14",stock/bed_rod.step
+drum alignment rod,2,5 mm h6 stainless rod,137.0,"137.0 long (disc stack + 10.0), ends broken 0.3",stock/drum_alignment_rod.step
+drum tie rod,6,M6 stainless threaded rod,151.5,"cut to length, ends deburred; the model draws it plain",stock/drum_tie_rod.step
+holder rod,2,8 mm h6 linear rod,49.3,"drill 3.3 x 16 in the bottom end, tap M4 x 12",stock/holder_rod.step
+X lead screw,1,Tr8x2 lead screw,375.0,375 long; the model draws it plain,stock/x_lead_screw.step
+Z cable chain fixed bracket,1,6061 angle 1 x 1 x 1/8 in,25.4,"16 long; drill 2 x 4.5 and countersink; 2 x 3.4 in the shelf, from the chain's end piece you bought",stock/z_cable_chain_fixed_bracket.step
+Z lead screw,1,Tr8x2 lead screw,325.0,325 long; the model draws it plain,stock/z_lead_screw.step

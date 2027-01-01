@@ -1,0 +1,56 @@
+{
+ "total_usd": 7196.29,
+ "rows": 234,
+ "without": "shipping, tax, duty; printer, laser and hand tools you own; chisels",
+ "by_supplier": {
+  "SendCutSend": 2905.45,
+  "CNC shop": 1440.0,
+  "Amazon": 704.4,
+  "McMaster-Carr": 377.7,
+  "Lie-Nielsen": 252.0,
+  "Adafruit": 233.85,
+  "Sharpening Supplies": 227.99,
+  "3DJake": 120.82,
+  "STEPPERONLINE": 116.24,
+  "any": 109.0,
+  "Kamoer": 108.0,
+  "Zoro": 91.44,
+  "TAP Plastics": 66.0,
+  "Pololu": 65.9,
+  "TRC Electronics": 64.09,
+  "DigiKey": 60.98,
+  "norelem USA": 45.5,
+  "SMKW": 43.99,
+  "Speedy Metals": 40.44,
+  "hardware store": 38.0,
+  "Misumi": 22.0,
+  "PiShop": 17.25,
+  "Lee Spring": 15.0,
+  "Clippard": 9.0,
+  "VXB": 8.99,
+  "eBay": 7.31,
+  "SparkFun": 4.95,
+  "with the servo": 0.0
+ },
+ "by_basis": {
+  "seen": 667.53,
+  "listed": 813.71,
+  "est.": 3639.6,
+  "quote": 2075.45
+ },
+ "what_basis_means": {
+  "listed": "price read on the seller's page",
+  "seen": "price seen in a search result or on an earlier day, not confirmed",
+  "est.": "estimate, nobody has quoted it",
+  "quote": "old quote, for an earlier shape: quote again"
+ },
+ "out_of_stock": [
+  "Ohishi waterstone 1,000 grit, 8 x 3 x 1 in",
+  "Ohishi waterstone 3,000 grit",
+  "Ohishi waterstone 10,000 grit",
+  "AS5600 magnetic angle sensor + 6 x 2.5 mm diametric magnet",
+  "Raspberry Pi HQ Camera 12 MP (IMX477), C-mount",
+  "Raspberry Pi Zero 2 W (camera node on the bridge)",
+  "74AHCT125 level shifter (Zero GPIO18 to the 5 V ring data)"
+ ]
+}

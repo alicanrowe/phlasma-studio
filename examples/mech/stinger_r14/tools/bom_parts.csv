@@ -1,0 +1,148 @@
+group,item,qty,supplier,part,unit_usd,order_qty,order_note,basis,price_date,stock,link,note
+Stones,"Ohishi waterstone 1,000 grit, 8 x 3 x 1 in",1,Lie-Nielsen,2-OHISHI-1000,65,1,,seen,2026-12-11,OUT OF STOCK,https://www.lie-nielsen.com/products/blade-sharpening-ohishi-waterstones-,"page read 11 Dec 2026: $65, not available. The address did not open on 1 Jan 2027. Same size from Classic Hand Tools (UK): classichandtools.com/japanese-waterstones-toishi-ohishi/p853, stock per grit not confirmed"
+Stones,"Ohishi waterstone 3,000 grit",1,Lie-Nielsen,2-OHISHI-3000,60,1,,listed,2027-01-01,OUT OF STOCK,https://www.lie-nielsen.com/products/2-ohishi-3000-ohishi-waterstone-1000,'not available' on the page; price from 11 Dec 2026
+Stones,"Ohishi waterstone 10,000 grit",1,Lie-Nielsen,2-OHISHI-10000,115,1,,listed,2027-01-01,OUT OF STOCK,https://www.lie-nielsen.com/products/2-ohishi-10000-ohishi-waterstone-1000,'not available' on the page; price from 11 Dec 2026
+Stones,"DMT Dia-Flat Plus lapping plate 10 x 4 in, 120 micron (flattens the stones, on the back of the cradle)",1,Sharpening Supplies,DIAFLAT-PLUS,227.99,1,,seen,2027-01-01,in stock (search result),https://www.sharpeningsupplies.com/products/dmt-dia-flat-plus-lapping-plate,the page itself refused the reader on 1 Jan 2027
+Stones,"DMT Dia-Sharp 6 x 2 in extra-extra fine (backs, on the bridge tongue)",1,SMKW,D6EE,43.99,1,,listed,2027-01-01,in stock,https://smkw.com/dmt-6-in-dia-sharpr-bench-stone-extra-extra-fine,
+Stones,Camellia oil 4 oz (for the felt wipe),1,Lie-Nielsen / any,camellia oil,12,1,,est.,,,,
+Pitch,"NMRVS30 40:1 worm reducer, 17 N m, 14 mm hollow bore, NEMA 23 input",1,STEPPERONLINE,NMRVS30-G40-D11,34.02,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/40-1-worm-gearbox-nmrv30-worm-gear-speed-reducer-11mm-input-shaft-diameter-nmrvs30-g40-d11,weigh it on arrival: 1.2 kg assumed
+Pitch,Input sleeve 11 to 6.35 mm (goes in the reducer's input),1,STEPPERONLINE,RV30-K11-D6.35,3.79,1,,seen,2026-11-26,not read,https://www.omc-stepperonline.com/40-1-worm-gearbox-nmrv30-worm-gear-speed-reducer-11mm-input-shaft-diameter-nmrvs30-g40-d11,"price of 26 Nov 2026, sold beside the reducer"
+Pitch,"NEMA 23 stepper 1.9 N m, 2.8 A, 76.5 mm, 6.35 mm D shaft (tilt)",1,STEPPERONLINE,23HS30-2804S,18.26,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s,weigh it on arrival: 1.2 kg assumed
+Pitch,"Screws for the NEMA 23 on the reducer: 4 x M5 x 16 socket head, 4 x M5 nut, 4 x M5 washer",1,McMaster-Carr / any,ISO 4762 / 4032 / 7089,2,1,,est.,,,,NOT IN THE CAD YET (finding R01: the reducer's flange is drawn without its four motor holes). Only needed if the flange is not threaded
+Pitch,6201-2RS bearing 12 x 32 x 10 (left trunnion),1,VXB / Zoro,6201-2RS,5.99,1,,seen,2026-12-02,not read,https://vxb.com/,price of 2 Dec 2026
+Pitch,6002-2RS bearing 15 x 32 x 9 (right trunnion),1,eBay (SKF) / Zoro,6002-2RS,7.31,1,,seen,2027-01-01,not read,https://www.ebay.com/itm/315636697930,Zoro has a General brand one at $13.39
+Pitch,AS5600 magnetic angle sensor + 6 x 2.5 mm diametric magnet,1,Adafruit,6357,5.95,1,,listed,2027-01-01,OUT OF STOCK,https://www.adafruit.com/product/6357,board 20.32 x 12.70 hole pattern; another AS5600 board does not fit the bracket
+Pitch,"Parallel key DIN 6885 A 5 x 5 x 40 (reducer), stainless",1,McMaster-Carr / any,DIN 6885 A 5x5x40,3,1,,est.,,,,
+Motion,"NEMA 17 stepper 59 N cm, 2 A, 48 mm (Y stroke)",1,STEPPERONLINE,17HS19-2004S1,9.62,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1,
+Motion,MGN12H rail 500 mm + 2 blocks (Y),2,Amazon / eBay / VXB,MGN12H-500,60,2,,est.,,not read,https://vxb.com/products/mgn12h-500mm-linear-rail-guide-kit-with-carriage-b,"A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED. VXB lists $88.88 with ONE block (1 Jan 2027)"
+Motion,MGN12H rail 400 mm + 2 blocks (X),2,Amazon / eBay / VXB,MGN12H-400,55,2,,est.,,not read,https://vxb.com/products/400mm-linear-rail-with-carriage-block-for-diy-3d-p,"A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED"
+Motion,MGN12H rail 350 mm + 2 blocks (Z),2,Amazon / eBay / VXB,MGN12H-350,50,2,,est.,,not read,,"A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED"
+Motion,"GT2 16T 5 mm motor pulley, 16T toothed idler with 5 mm bore (9 mm high), 6 mm belt 2 m (Y)",1,Amazon,GT2-6mm,15,1,,est.,,,,"buy a spare pulley. Measure the idler: 5 bore, 9 high is ASSUMED"
+Drive r8,"NEMA 17 stepper 59 N cm, 48 mm, 5 mm shaft (X shift)",1,STEPPERONLINE,17HS19-2004S1,9.62,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1,
+Drive r8,"Z motor: NEMA 17 stepper 76 N cm, 2.1 A, 42 x 42 x 60 mm, 5 mm D shaft x 24 long",1,STEPPERONLINE,17HS24-2104S,13.24,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s,500 mm leads without a plug: extend to 1.05 m. 12 mm longer than the motor before it
+Drive r8,"Tr8x2 lead screw 400 mm with flanged nut, cut to 375 mm (X) and 325 mm (Z)",2,Amazon / any,"Tr8x2, single start",18,2,,est.,,,,"2 mm LEAD (single start), not the common 8 mm. Nut: oil-filled bronze or PTFE lined, 22 flange, 4 x 3.5 holes on a 16 circle. A dry nut takes Z under its margin"
+Drive r8,"Flexible coupler 5 to 8 mm, 19 dia x 25 long",2,Amazon / any,D19L25 5-8,4,2,,est.,,,,
+Drive r8,"Set collar DIN 705 A 8 mm, 16 OD x 8 (screw ends)",4,Zoro (JW Winco),705-8-E-NI,5.69,4,,seen,2026-12-02,not read,https://www.zoro.com/jw-winco-set-screw-shaft-collars-705-8-e-ni/i/G122731988/,
+Drive r8,Shim washer DIN 988 8 x 14 x 1,4,McMaster-Carr / any,DIN 988 8x14x1,0.3,10,1 pack of 10,est.,,,,
+Drive r8,608-2RS bearing (screw thrust ends),2,VXB / any,608-2RS,1.5,2,,est.,,,,
+Drive r8,Aluminium spacer 6 OD x 3.4 ID x 50 (Z motor),4,McMaster-Carr / any,"M3 clearance, 50 long",1.2,4,,est.,,,,
+Bed,"8 mm h6 rod 56 mm, one end tapped M4 x 14 deep (bed)",4,Misumi (or cut from 1 m of rod),stock/bed_rod.step,4,4,,est.,,,,
+Bed,"8 mm rod for the back tongue: 49.3 long, one end tapped M4 x 12 deep",2,Misumi (or cut from the same rod),stock/holder_rod.step,3,2,,est.,,,,
+Bed,LMK8UU square flange linear bearing 8 x 15 x 24,4,Amazon / any,LMK8UU,3.5,4,,est.,,not read,https://www.tuli.si/media/custom/upload/LMK-UU-Linear-Bearings.pdf,"25 x 25 flange, 4 x 3.4 holes on 18 mm: check before drilling the X plate"
+Bed,"Compression spring, 8.5 ID x 13 OD, free length 32.0 mm, about 1.6 N/mm (bed 4, tongue 2)",6,Lee Spring / McMaster-Carr,"ID 8.5, OD 13, L0 32, 1.6 N/mm",2.5,6,,est.,,,,not the 30.9 mm one of the r13 report: it would let the bed hang. Measure the free length of all six
+Bed,"8 mm shaft collar, clamp type, 16 OD (top stops)",6,McMaster-Carr,8 mm clamp collar,4,6,,est.,,,,
+Bed,"3M VHB adhesive transfer tape F9473PC, 0.26 mm, 1 in wide (pan to bed plate)",1,Zoro,"F9473PC, 5 yd",29.45,2,1 pack of 2,seen,2027-01-01,not read,https://www.zoro.com/3m-transfertape-transparent-5ydl-1inw-pk2-3m-f9473pc/i/G5742974,"sold as a pack of two at $29.45 each, 1 in x 5 yd"
+Bed,Neutral-cure silicone sealant (four pan corners),1,hardware store,neutral cure,8,1,,est.,,,,
+Drum,"Geared NEMA17, 5.18:1 planetary, 17HS15-1684S-PG5 (drum indexing)",1,STEPPERONLINE,17HS15-1684S-PG5,27.69,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-stepper-motor-bipolar-l-38mm-w-gear-ratio-5-1-planetary-gearbox-17hs15-1684s-pg5,
+Drum,6004-2RS bearing 20 x 42 x 12,2,Zoro (Tritan),6004-2RS,4.89,2,,seen,2026-12-02,not read,https://www.zoro.com/tritan-radial-ball-bearing-ps-20mm-6004-2rs-6004-2rsc3-prx/i/G0072740,
+Drum,"Clamp collar 20 bore, 32 OD, stainless, 10 wide at most",1,McMaster-Carr / any,20 mm one-piece clamp collar,12,1,,est.,,,,width 10 in the CAD: a wider one does not fit
+Drum,Circlip DIN 471 20 x 1.2 stainless,1,McMaster-Carr / any,DIN 471-20,0.5,2,buy 2,est.,,,,
+Drum,Shim ring DIN 988 20 x 28 x 1,1,McMaster-Carr / any,DIN 988 20x28x1,0.5,2,buy 2,est.,,,,
+Drum,O-ring 32 x 1.5 NBR (core to front flange),1,McMaster-Carr / any,32x1.5,0.5,2,buy 2,est.,,,,
+Drum,"5 mm h6 stainless rod, cut to stack + 10 (137)",2,McMaster-Carr / Misumi,5 h6 x 150,4,2,,est.,,,,cut only after the disc stack is measured
+Drum,"M6 threaded rod stainless, cut to 151",6,McMaster-Carr,M6 x 1,1.6,6,,est.,,,,one 1 m length makes six; cut after the disc stack is measured
+Drum,M6 hex nut stainless ISO 4032 (tie rods),6,McMaster-Carr / any,ISO 4032 M6,0.15,6,,est.,,,,
+Drum,M6 washer ISO 7093 6.4 x 18 x 1.6 stainless,6,McMaster-Carr / any,ISO 7093 M6,0.15,6,,est.,,,,
+Drum,Dowel ISO 8734 8 x 12 m6 (Geneva crank pin),1,McMaster-Carr / any,ISO 8734 8x12,1,2,buy 2,est.,,,,
+Drum,M5 washer 5.3 x 10 x 1.0 (Geneva shim),1,McMaster-Carr / any,DIN 125 M5,0.05,10,buy 10 and pick one that measures 1.0 +-0.1,est.,,,,
+Drum,"Spring plunger, smooth press-in, stroke 6.5 mm, 10.7 N extended, 17 N pushed in, 8 H7 bore",6,norelem USA,03077-08,6.5,7,6 + 1 to try,listed,2027-01-01,in stock,https://www.norelemusa.com/en-us/Product-Overview/Flexible-standard-component-system/03000/Spring-plungers/Spring-plungers-smooth-version/Spring-plunger-Smooth-version-stainless-steel/p/03077-08,try one in a reamed test hole before you ream all six
+Sensing,"Straight bar load cell 50 kg, 80 x 12.7 x 12.7, 2 x M4 and 2 x M5 (TAL220 pattern)",1,Amazon / HT Sensor,TAL220-50KG,14,1,,est.,,not read,https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/TAL220M4M5Update.pdf,"SparkFun only sells the 10 kg one ($12.95), which is too weak: about 24 kg hangs on it. Check which end has the M4 holes"
+Sensing,"HX711 load cell amplifier board, 4 corner holes",1,SparkFun,SEN-13879,4.95,1,,listed,2027-01-01,backorder (page shows it; not certain),https://www.sparkfun.com/sparkfun-load-cell-amplifier-hx711.html,
+Sensing r8,"Hall switch, unipolar, open drain (Geneva home)",1,DigiKey,A1104LUA-T,1.74,2,buy 2,seen,2026-12-11,in stock on 11 Dec 2026,https://www.digikey.com/en/products/detail/allegro-microsystems/A1104LUA-T/1005919,
+Sensing r8,"Countersunk neodymium magnet 8 x 3 with M3 hole, south face to the sensor",1,Amazon / any,8x3 csk M3,1,2,buy 2,est.,,,,
+Sensing,"Omron SS-5GL limit switch, hinge lever (X, Y, Z; wired normally closed)",3,DigiKey / Mouser,SS-5GL,2.5,3,,est.,,not read,https://docs.rs-online.com/8670/0900766b80356235.pdf,
+Sensing,"Vertical reed type, M10 stem with nut, closed while all is well: float switches",2,Amazon,vertical float switch,4,2,,est.,,,,"stem 36 mm or less under the shelf, float 17 mm or less: sizes ASSUMED, measure on arrival. Check with a meter; most can be turned over to change open to closed"
+Sensing,"Aluminium spacer M4 clearance, 10 OD x 8 long (load cell to Z nut block)",2,McMaster-Carr / any,M4 x 8 spacer,0.8,2,,est.,,,,
+Sensing,"Raspberry Pi HQ Camera 12 MP (IMX477), C-mount",1,DigiKey / SparkFun,SC0261 / SEN-16760,50,1,,seen,2027-01-01,DigiKey 989 (search result); OUT OF STOCK at Adafruit and PiShop,https://www.digikey.com/en/products/detail/raspberry-pi/SC0261/12339164,SparkFun's page shows $63.75
+Sensing,16 mm 10 MP telephoto lens for the HQ camera (f/1.4 to 16),1,Adafruit,4562,77.5,1,,listed,2027-01-01,56 in stock,https://www.adafruit.com/product/4562,
+Sensing,Raspberry Pi Zero 2 W (camera node on the bridge),1,PiShop / Adafruit,SC1146,17.25,1,,listed,2027-01-01,OUT OF STOCK,https://www.pishop.us/product/raspberry-pi-zero-2-w/,out of stock at Adafruit too ($19.80). Buy the one WITHOUT a soldered header. Fallback: Pi 4 and the _pi4 box and lid in print/
+Sensing,"Camera cable for Pi Zero, 22 to 15 pin, 300 mm",1,Adafruit / any,FPC 22-15 300 mm,6,1,,est.,,,,
+Sensing,"NeoPixel Ring 24 x 5050, OD 66 mm, ID 52 mm (ring light)",1,Adafruit,1586,16.95,1,,listed,2027-01-01,in stock,https://www.adafruit.com/product/1586,
+Sensing,"Micro servo SG90 class for the camera cover, with horn and its two horn screws",1,Adafruit,169 (SG92R),5.95,1,,listed,2027-01-01,in stock,https://www.adafruit.com/product/169,"the CAD is drawn for an SG90: same class, measure the ears"
+Sensing,"M1.2 horn screws, self-tapping (come in the servo's bag)",2,with the servo,in the bag,0,0,,est.,,,,nothing to order
+Sensing,74AHCT125 level shifter (Zero GPIO18 to the 5 V ring data),1,Adafruit / DigiKey,1787,1.5,1,,listed,2027-01-01,OUT OF STOCK,https://www.adafruit.com/product/1787,DigiKey has the bare 74AHCT125 chip
+Sensing,24 V to 5 V regulator for the camera node,1,Pololu,2851 D24V50F5,32.95,1,,listed,2027-01-01,"rationed, backorders allowed",https://www.pololu.com/product/2851,
+Electronics,"Raspberry Pi 4 Model B, 4 GB (Klipper host)",1,Adafruit,4296,120,1,,listed,2027-01-01,in stock,https://www.adafruit.com/product/4296,PiShop's $100 one is out of stock since 12 Dec
+Electronics,24 V to 5 V 5 A regulator for the Pi 4,1,Pololu,2851 D24V50F5,32.95,1,,listed,2027-01-01,"rationed, backorders allowed",https://www.pololu.com/product/2851,
+Electronics,"32 GB microSD card, class A1 (one for each Pi)",2,any,microSD 32 GB A1,9,2,,est.,,,,
+Electronics,"BIGTREETECH Octopus V1.1 (STM32F446, 8 driver slots)",1,3DJake / BIQU,Octopus V1.1,58.21,1,,listed,2027-01-01,"2 left, without VAT and shipping",https://www.3djake.com/bigtreetech/octopus,
+Electronics,"TMC2209 driver modules with heatsink (X, Y, Geneva)",3,3DJake / BIQU,TMC2209 V1.3,6.17,3,,listed,2027-01-01,back on 11 Jan 2027,https://www.3djake.com/bigtreetech/stepper-motor-driver,
+Electronics,BIGTREETECH TMC5160T Pro V1.0 plug-in driver with heatsink (Z and pitch),2,3DJake / BIQU,TMC5160T Pro V1.0,22.05,2,,listed,2027-01-01,in stock,https://www.3djake.com/bigtreetech/stepper-motor-driver,BIQU lists $18.99
+Electronics,"2.54 mm jumper caps for the driver sockets: 4 each at MOTOR2_1 and MOTOR3 (SPI), 1 each at MOTOR0, 1, 4 (UART)",11,any (comes with the Octopus),2.54 mm jumper,0,11,,est.,,,,count them in the Octopus bag before you buy more
+Electronics,"Mean Well HLG-185H-24A supply, 24 V 7.8 A, IP65 (228 x 68 x 38.8, the same case as the HLG-150H that the CAD draws)",1,TRC Electronics,HLG-185H-24A,64.09,1,,seen,2027-01-01,"in stock (762, search result)",https://www.trcelectronics.com/products/mean-well-hlg-185h-24a,
+Electronics,"24 V coil 30 A relay module, 66 x 40 board, 4 holes (the e-stop contactor)",1,Amazon,SLA-24VDC-SL-C module,8,1,,est.,,,,hole pattern 59 x 33 was read off a photo: measure on arrival
+Electronics,"22 mm latching e-stop, 1 NC",1,Amazon / DigiKey,XB2-BS542 class,8,1,,est.,,,,
+Electronics,Second NC contact block for the e-stop button (sense to DIAG7),1,Amazon / DigiKey,"ZB2-BE102C class, same make as the button",4,1,,est.,,,,
+Electronics,M20 cable gland with multi-hole insert (4 x 4 to 5 mm),5,Amazon,"M20 multi-hole, IP67",3,5,,est.,,,,
+Electronics,"3-pole IP68 inline connector + fused, switched mains cord, 3.15 A slow-blow",1,Amazon,inline IP68 3P,16,1,,est.,,,,
+Electronics,"Inline blade fuse holder + 2 A fuse (Pi regulator feed, camera node feed)",2,Amazon,inline ATO + 2 A,3,2,,est.,,,,
+Electronics,"2-core 24 AWG cable, 8 m (end stops, floats, e-stop sense, fan)",1,Amazon,2 x 24 AWG,8,1,,est.,,,,
+Electronics,"2-core 20 AWG cable, 1 m (Pi regulator feed)",1,Amazon,2 x 20 AWG,2,1,,est.,,,,
+Electronics,"2-core 22 AWG cable, 6 m (pumps, camera node 24 V)",1,Amazon,2 x 22 AWG,7,1,,est.,,,,
+Electronics,"4-core 22 AWG shielded motor cable, 5 m (X, Y, Z, drum)",1,Amazon,4 x 22 AWG shielded,14,1,,est.,,,,
+Electronics,"4-core 20 AWG shielded motor cable, 1.5 m (pitch)",1,Amazon,4 x 20 AWG shielded,6,1,,est.,,,,
+Electronics,"2-core 14 AWG cable, 1.5 m (supply to relay to Octopus, motor and logic inputs)",1,Amazon,2 x 14 AWG,4,1,,est.,,,,
+Electronics,"3-core 26 AWG cable, 2 m (hall sensor, servo, ring)",1,Amazon,3 x 26 AWG,4,1,,est.,,,,
+Electronics,"Ferrules, JST-XH 4-pin and 2-pin plugs, ring terminals, heat-shrink",1,Amazon,crimp kit,15,1,,est.,,,,
+Electronics,"10 x 15 cable chain, 1 m, with end brackets",1,Amazon,10x15 cable chain 1 m,12,1,,est.,,,,"both end pieces are drilled 2.5 and tapped M3, with the brackets as guides"
+Electronics,"USB-A to USB-C cable 0.5 m, data, USB-C plug body 27 mm or shorter (Pi to Octopus)",1,Amazon,USB A-C short plug,6,1,,est.,,,,a longer plug meets the wall of the controller box
+Electrics r13,40 x 40 x 10 mm 24 V fan for the stepper drivers,1,Amazon / any,4010 24 V,6,1,,est.,,,,
+Electrics r13,Shielded 4-core cable 1 m (HX711 to J43),1,Amazon / any,4 x 24 AWG shielded,6,1,,est.,,,,
+Electrics r13,Shielded twisted pair 1.5 m (AS5600 to the Pi),1,Amazon / any,2 x 2 x 24 AWG shielded,6,1,,est.,,,,
+Water,"Peristaltic pump 24 V DC, 300 to 400 ml/min (stone spray, edge rinse)",2,Kamoer (Amazon / eBay),"KPHM400, 24 V, DC brush motor",54,2,,seen,2027-01-01,not read,https://www.ebay.com/itm/397732221758,NOT the -ST stepper version: HE0 and HE1 only switch 24 V. Flange hole spacing 62 is ASSUMED
+Water,24 V mini diaphragm air pump (edge dry),1,Amazon,24 V air pump,14,1,,est.,,,,the cradle is drawn for the can size in the CAD: measure
+Water,"Brass flat-fan nozzle 1/8 NPT male, about 1 mm orifice",5,Amazon,1/8 NPT flat fan,4,5,,est.,,,,"3 mist, 1 rinse, 1 air"
+Water,"10-32 UNF x 3/32 in ID hose barb, brass or nickel, with gasket",9,Clippard,11752 class,0.9,10,1 pack of 10,est.,,,,"6 in the left leg, 1 manifold, 2 jets"
+Water,"Barb joiner, straight, for 2 mm bore tube (pump tube to suction line)",2,Amazon,2 mm barb joiner,0.5,10,1 pack of 10,est.,,,,
+Water,"silicone tube 2 x 4 mm, 5 m (mist, rinse, air, suction)",1,Amazon,2 x 4 mm,8,1,,est.,,,,
+Water,"Silicone tube 5 x 8 mm, 0.8 m (pan drain)",1,Amazon,5 x 8 mm,4,1,,est.,,,,
+Water,"P-clip for 8 mm tube, nylon, 3.4 hole",2,Amazon,P-clip 8 mm,0.3,10,1 pack of 10,est.,,,,
+Laser,"Clear acrylic 1/8 in, 12 x 24 in (two drawers)",2,TAP Plastics / Amazon,acrylic 12x24x1/8,13,2,,est.,,,,measure it: 3.175 thick
+Laser,Acrylic disc 66.8 dia x 2 mm (splash window; laser cut),1,any,clear acrylic 2 mm,3,1,,est.,,,,
+Laser,"Clear or scrap acrylic 1/8 in for the spotting jigs, 24 x 48 in",1,TAP Plastics / Amazon,acrylic 24x48x1/8,30,1,,est.,,,,
+Laser,Acrylic cement (drawers),1,TAP Plastics,Weld-On 4,10,1,,est.,,,,
+Frame,"6061-T6 angle 1-1/2 x 1-1/2 x 1/4 in, 768 mm long (base edge stiffeners)",2,Speedy Metals / Zoro,"1.5 x 1.5 x 0.25, one 72 in length cuts both",20.22,2,,seen,2027-01-01,not read,https://speedymetals.com/p-2196-1-12-x-1-12-angle-6061-t6-aluminum-extruded.aspx,"72 in length $40.44, without shipping"
+Frame,"Rubber bumper 20.6 x 20.6 x 7.6, 3M SJ5023 (under the printed feet)",4,Amazon,SJ5023,0.6,4,,est.,,,,
+Mounting,"1 x 1 x 1/8 in 6061 angle, 16 mm long (chain bracket)",1,hardware store,1x1x1/8 angle,2,1,,est.,,,,
+Mounting,Aluminium spacer 10 OD x 4.5 ID x 8 (under the controller box),4,McMaster-Carr / any,M4 x 8 spacer,0.6,4,,est.,,,,
+Mounting,Cable tie 4.8 mm (air pump to cradle) and small ties,1,hardware store,pack,4,1,,est.,,,,
+Hardware,"Felt 8 mm (camellia wipe, 34 x 40) and 2 to 3 mm EPDM sheet (three stone pads, 68 x 195)",1,Amazon,felt + EPDM,12,1,,est.,,,,"the CAD draws the pads 2.0 thick and 3 mm is the sheet named in the build notes: stone height is measured afterwards either way, but the same for all three"
+Hardware,"3M VHB 5952 tape, 1 in wide (DMT plates, oil pad on the back tongue, drawer pulls)",1,Amazon,5952,12,1,,est.,,,,
+Hardware,M3 x 50 socket head stainless (drum drive through Geneva wheel and hub),3,McMaster-Carr / any,A2 stainless,0.3,3,,est.,,,,
+Hardware,M3 washer 3.2 x 7 x 0.5 (under the drum drive screws),3,McMaster-Carr / any,A2 stainless,0.3,3,,est.,,,,
+Hardware,M2.5 x 16 socket head (crank and locking disc to driver hub),2,McMaster-Carr / any,A2 stainless,0.3,2,,est.,,,,
+Hardware,M3 x 6 grub screw (driver hub onto the motor shaft flat),1,McMaster-Carr / any,A2 stainless,0.3,1,,est.,,,,
+Hardware,M5 x 8 set screw flat or cup point (Geneva hub),2,McMaster-Carr / any,A2 stainless,0.3,2,,est.,,,,
+Hardware,M5 x 12 socket head (trunnion shaft flanges to cheeks),8,McMaster-Carr / any,A2 stainless,0.3,8,,est.,,,,
+Hardware,M4 x 65 socket head stainless (guide dock screws),12,McMaster-Carr / any,A2 stainless,0.3,12,,est.,,,,6 mm of thread in the flange
+Hardware,M4 x 10 low head DIN 7984 (jaw screws),12,McMaster-Carr / any,A2 stainless,0.3,12,,est.,,,,low head: an ISO 4762 head is too tall here
+Hardware,"Short M4 heat-set insert, 4.0 mm long, for a 5.6 hole (jaw screws, in the guide wedges), e.g. CNC Kitchen M4 short",12,McMaster-Carr / any,brass,0.3,12,,est.,,,,not drawn in the CAD. The long 8.1 mm M4 insert does not fit here
+Hardware,M6 x 50 socket head stainless (centre cap),1,McMaster-Carr / any,A2 stainless,0.3,1,,est.,,,,
+Hardware,M3 x 10 socket head (6004 retainer),3,McMaster-Carr / any,A2 stainless,0.3,3,,est.,,,,
+Hardware,M3 x 10 button head (sensor pad),1,McMaster-Carr / any,A2 stainless,0.3,1,,est.,,,,
+Hardware,M3 x 6 countersunk (home magnet),1,McMaster-Carr / any,A2 stainless,0.3,1,,est.,,,,the magnet must be the kind with an M3 countersink
+Hardware,M3 x 18 socket head (drum motor: front plate and spacer into the gearbox),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M6 x 12 socket head (flange plate to gearbox),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,thread depth 11 assumed from the Motovario sheet: check on arrival
+Hardware,M5 x 16 socket head (yoke arm into flange plate),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M2.5 x 8 pan or cap screw (AS5600 board),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M2.5 x 8 (HQ camera 4 + Pi 4 4),8,McMaster-Carr / any,A2 stainless,0.3,8,,est.,,,,
+Hardware,M2.5 x 6 (Pi Zero),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M2 x 6 (regulators),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M2 x 6 pan head (SG90 servo ears),2,McMaster-Carr / any,A2 stainless,0.3,2,,est.,,,,1.6 pilot in the print
+Hardware,M3 x 8 socket head (X motor),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,"M3 x 8 socket head (screw bearing retainers, X and Z)",4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,"M3 x 8 socket head (Octopus 4, relay 4, HX711 4)",12,McMaster-Carr / any,A2 stainless,0.3,12,,est.,,,,
+Hardware,M3 x 10 socket head (Y motor),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M3 x 60 socket head (Z motor),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M3 x 16 socket head (fan) + M3 nut,4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M4 x 14 socket head + M4 nut (pump flanges),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
+Hardware,M5 x 30 socket head + M5 nyloc nut + 3 washers 10 OD x 1 + 1 washer 15 OD (Y idler),1,McMaster-Carr / any,A2 stainless,1.5,1,,est.,,,,
+Consumables,"Loctite 638 retaining compound, 10 ml (6004 x 2, 6201, 6002, crank pin)",1,Amazon,638,20,1,,est.,,,,
+Consumables,"Loctite 243, 10 ml (metal threads)",1,Amazon,243,15,1,,est.,,,,"RS UK GBP 12.10, element14 AU 25.26 (1 Jan 2027)"
+Consumables,"Slow two-part epoxy, Devcon 2 Ton clear (guide faces, encoder magnet, Hall sensor, float switch brackets)",1,Amazon / hardware store,Devcon 2 Ton,9,1,,est.,,,,
+Consumables,"Isopropyl alcohol, lint-free wipes (every bond)",1,hardware store,IPA 99 %,8,1,,est.,,,,
+Consumables,"Lapping film or 600 / 1000 wet paper on glass (crank, disc rim, jaw faces)",1,hardware store,wet paper,6,1,,est.,,,,
+Consumables,"Light machine oil and PTFE grease (lead screws, rails)",1,hardware store,"ISO 32 oil, PTFE grease",10,1,,est.,,,,
+Tools,"Spotting centre punch, cobalt drills 1.6, 2.5, 2.6, 3.3, 3.4, 4.2, 4.5, 5.0, 5.5 mm, 90 deg countersink, counterbores for M3 and M5",1,McMaster-Carr / any,tool kit,95,1,,est.,,,,
+Tools,"Taps M2, M3, M4, M5, M6, 10-32 UNF, 1/8 NPT",1,McMaster-Carr / any,taps,45,1,,est.,,,,
+Tools,"Hand reamer 8 H7 (crank pin hole, plunger bores) and 6 H7 (trunnion pilot holes)",1,McMaster-Carr / any,8 H7 + 6 H7,28,1,,est.,,,,
