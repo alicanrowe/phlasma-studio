@@ -365,7 +365,7 @@ function leader() {
   line.classList.toggle('fail', c.status === 'fail'); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
 }
 
-const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes one to five minutes, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
+const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes about a minute, or a few on a busy computer, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
 let tick = 0, clock, bar, runBox;
 function running(l, base, n) {
   const key = l.id;

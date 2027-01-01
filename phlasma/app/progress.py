@@ -78,6 +78,8 @@ class Progress:
         if ev == "candidates":
             n = len(e.get("ids") or [])
             return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
+        if ev == "finals":
+            return say("Checking the lightest on a finer mesh", f"{_weight(e['mass_g'])}. This is the slow part", 62)
         if ev == "judged":
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))

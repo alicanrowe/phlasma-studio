@@ -91,6 +91,10 @@ make-ability for the process. At `final`, also mesh convergence and measurement 
 
 ## 5. Run (`run.py`)
 
+Up to four designs are judged at once, each in a worker process of its own (`$PHLASMA_MAKE_JOBS` sets the number). Designs the search will probably ask for are sent ahead; results are read in the order of the
+search, so the number of workers changes the time and not the part. Each topology is searched by a straight-line fit of its margins and mass (`Topology.model`), then a pattern search on the grid. The final judge and
+its limits are untouched. `opts["show"](log, spec, cand, params, mass_g, passes)` is called with each new best design, for a picture of it. Equations are solved by `chol.py`, with SuperLU behind it.
+
 `make(job, out, log, **opts)`: optimize2 over each candidate's `free` (objective mass), final judge of the best of each, lightest passing one wins, and
 writes `make.json`: `{"status": "verified"|"refused"|"failed", "reason", "label", "files": {step, stl, glb, dxf, drawing_svg, drawing_dxf, record, report},
 "requirements": [{"key","value","unit","limit","editable","source"}], "rows": [Row], "candidates": [summary of each tried, with why it lost], "assumed", "parse"}`.

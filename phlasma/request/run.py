@@ -596,6 +596,9 @@ def named_shape(spec, cands):
     """(candidates of the family the request names, the ones left out, what it is called); all of them when it names none or that family has no candidate"""
     for pat, fam, what in SHAPES:
         if re.search(pat, spec.get("text") or "", re.I):
+            if fam == "tee" and not any(c.get("family") in (fam, "described") for c in cands):
+                from .synth import tee
+                raise Refused(f"{what} was asked for, and this one can't be made: {tee.match(spec) or 'its screws are too close together for a shelf between them, or a stated size leaves no room'}")
             keep = [c for c in cands if c.get("family") in (fam, "described")]      # a described solid is the reader's own picture of the named shape
             if any(c["family"] == fam for c in keep):
                 return keep, [c for c in cands if c not in keep], what
@@ -928,6 +931,8 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
         if not t.feasible():                                      # nothing has the extra a corner is asked for: what just holds goes up
             t.corner = 1.0
         push(t)
+    if heap:
+        log("finals", mass_g=min(heap, key=lambda h: h[:3])[0])
     while heap and n < tries:
         for m, _, _, t, rec in sorted(heap, key=lambda h: h[:3])[:2]:          # the next one in line is judged beside it
             judge.ahead(t.spec, t.cand, [rec["params"]], "final")
