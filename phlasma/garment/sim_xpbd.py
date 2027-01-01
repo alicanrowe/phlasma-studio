@@ -489,6 +489,10 @@ class Cloth:
         # after self collision: patches held at their exact pattern point (patch_glue.py), then the stated layer order
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
+        contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
+        if contact is not None and self_r > 0:
+            contact.begin()
+            hooks.append(contact)
         ops = {"solve": solve, "self": self_collide, "body": lambda: body(0.0), "last": lambda: body(mu)}
         frozen = (a_s, a_b, a_m, a_c, self_r, thick, mu, pair_collide)
         seg = []

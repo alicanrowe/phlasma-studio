@@ -472,6 +472,13 @@ def drape(job, out, log, **opts):
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
         cl.order = LayerContact(cl, G["meshes"], job["cover"], inner=getattr(cl, "order", None))
+    if o.get("contact_all"):  # opt-in: no piece may pass through another one; pairs with a stated order or cover are left to those
+        from .cloth_contact import ClothContact
+        num = {M["name"]: i for i, M in enumerate(G["meshes"])}
+        held = {(num[a], num[b]) for q in job.get("order") or [] for a in q for b in q if a != b}
+        held |= {(num[a], num[b]) for r in job.get("cover") or [] for a in r["over"] for b in r["under"]}
+        cl.contact = ClothContact(cl, tris, pid, held)
+        log("contact_all", left_to_other_rules=len(held))
     T["setup"] = time.time() - t
     t = time.time()
     dt = o["dt"]
