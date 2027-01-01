@@ -63,3 +63,50 @@ def test_moving_and_spiked_cloth_fail():
     Y = X.copy()
     Y[40, 2] += 0.12
     assert not G.for_drape(JOB, {**st, "X": Y}, None, None, None, None)[0]["stretch"]["pass"]
+
+
+def test_a_clean_run_with_nothing_stated_is_not_ok(tmp_path):
+    from phlasma.core.jobs import EXIT, run_verb
+    verb = lambda checks, unseen: lambda job, out, log: {"checks": checks, "not_checked": [{"check": c, "why": "not stated"} for c in unseen], "must_check": list(G.MUST_STATE)}
+    good, bad = {"seams_closed": {"pass": True}}, {"seams_closed": {"pass": False}}
+    r = run_verb("garment", "x", verb(good, ["measurements", "fabric"]), {}, tmp_path, echo=False)
+    assert r["status"] == "not_fully_checked" and r["must_state"] == ["measurements"] and EXIT[r["status"]] not in (0, None)
+    assert run_verb("garment", "x", verb(good, ["fabric"]), {}, tmp_path, echo=False)["status"] == "ok"
+    assert run_verb("garment", "x", verb(bad, ["measurements"]), {}, tmp_path, echo=False)["status"] == "check_failed"
+
+
+def upright(flip=1, y=0.1):
+    """a sheet hung in front of (y > 0) a ball-shaped body, laid as `place` lays a front"""
+    X, uv, T = sheet()
+    return dict(X=np.c_[flip * X[:, 0], np.full(len(X), y), 1.2 + X[:, 1]], uv=uv, tris=T, piece=np.zeros(len(X), int), pairs=np.zeros((0, 2), int))
+
+
+def ball():
+    V = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], float) * 0.05 + [0, 0, 1.2]
+    return V, np.array([[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])
+
+
+def test_wrong_side_out_and_back_to_front_are_found():
+    job = {"patterns": [{**JOB["patterns"][0], "name": "front"}], "seams": []}
+    run = lambda st, **k: G.check_state(job, {"pieces": {"front": {}}, **k}, st, body=ball())
+    c = run(upright())
+    assert c["faces"]["status"] == c["sides"]["status"] == "pass"
+    assert run(upright(-1))["faces"]["status"] == "fail"
+    assert run(upright(-1), face_down=["front"])["faces"]["status"] == "pass"
+    st = upright()
+    st["X"] = np.vstack([st["X"], st["X"] - [0, 0.2, 0]])       # a back hung behind, both called front
+    st.update(uv=np.vstack([st["uv"]] * 2), tris=np.vstack([st["tris"], st["tris"] + 81]), piece=np.repeat([0, 1], 81))
+    two_ = {"patterns": [job["patterns"][0], {**job["patterns"][0], "name": "front_2"}], "seams": []}
+    bad = G.check_state(two_, {"pieces": {"front": {}, "front_2": {}}}, st, body=ball())["sides"]
+    assert bad["status"] == "fail" and "front_2" in bad["problems"][0] and len(bad["problems"]) == 1
+
+
+def test_line_and_cut_width_measurements():
+    X, uv, T = sheet()
+    uv = uv + 0.2           # the drawing runs 0..400 mm
+    st = dict(X=X * [1.01, 1.02, 1], uv=uv, tris=T, piece=np.zeros(len(X), int), pairs=np.zeros((0, 2), int))
+    m = {"edge": {"kind": "line", "lines": [["a", 1]], "mm": 408, "tol_mm": 1}, "wide": {"kind": "cut_width", "pieces": ["a"], "mm": 400, "tol_mm": 1}}
+    c = G.check_state(JOB, {"measurements": m}, st)["measurements"]
+    assert c["status"] == "pass", c
+    m["edge"]["mm"] = 420
+    assert G.check_state(JOB, {"measurements": m}, st)["measurements"]["status"] == "fail"

@@ -10,5 +10,6 @@
  "geometry/laser-thin-tooth": "a narrow tooth held at one end and shorter than 1.6 sheet thicknesses is not told apart from the rounded tip of a corner (checks._narrow)",
  "geometry/pocket-floor-thin": "Mech.check_walls measures a plate_cut part's 2D web only; the 3D wall its docstring promises is not measured for that process",
  "geometry/rail-shoulder-gap": "joinery.check looks at tenon and mortise only, not at whether the rail's shoulder meets the post",
- "verifier/unit-gpa-for-mpa": "E = 207 typed for 207 GPa where MPa is meant is also a real soft plastic (207 MPa), and nothing else in this job says which one was meant. Refusing it would refuse good polymer jobs. The plausibility guard catches values no material has; this one needs a named material or a unit field in the manifest."
+ "verifier/unit-gpa-for-mpa": "E = 207 typed for 207 GPa where MPa is meant is also a real soft plastic (207 MPa), and nothing else in this job says which one was meant. Refusing it would refuse good polymer jobs. The plausibility guard catches values no material has; this one needs a named material or a unit field in the manifest.",
+ "blind/good-fall-collar": "drape: the free edge of a turned-down collar ends up through the fronts and back (100 edges on a 20 mm mesh). The check is right, the simulation is not: nothing keeps the collar outside the body pieces. Owner: garment sim"
 }

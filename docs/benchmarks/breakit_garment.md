@@ -10,6 +10,28 @@ last 0.25 s of the run itself (limit 25 mm/s p95, set after seeing both splits: 
 judged only against a stated seam list; the depth limit between vertices follows the mesh size. Without a spec 9 of 40 wrong drapes still pass, listed under `not_checked`.
 On three fine-mesh coats (25,000 vertices) the checks take under a second and fail all three, on peak stretch and on sleeve undersides passing through the body at the armpit.
 
+### A blind set of 63 more garments (1 Jan 2027)
+
+`tests/breakit/cases_blind.py`: 51 wrong and 12 good, written by an author who had not seen the checks. First run, on commit 0d8ec8a, nothing changed for it:
+
+| | first run | after the changes below |
+|---|---|---|
+| wrong garments caught | 47 of 51 | 51 of 51 |
+| good garments passed | 8 of 12 | 8 of 12 as written; 11 of 12 with a longer or finer solve |
+
+After this use the set is no longer blind, so the second column says only that the holes are closed, not how the next set would score.
+
+* **Missed at first:** a vest worn inside out with the names tidied, a front asked face down and made face up, a skirt a quarter turn round, a skirt back to front.
+  Now `faces` checks that each piece shows the side asked for (the pieces sewn together answer as one, by area, since the inner half of a sleeve is nearest the ribs), and `sides` also
+  checks that a piece named or stated front or back lies there.
+* **Good ones that fail:** an open-front vest still swinging after 0.35 s (ok after 1.5 s), eased sleeves with a seam gap of exactly 3.0 mm (ok with 20 iterations), a large top at 3.6 mm
+  (ok with 30 iterations), and a turned-down collar that really does end up through the fronts. That last one is a fault of the simulation, kept open in `open.json`.
+* **Nothing stated is no longer ok.** If nothing fails but the job leaves out the piece list, the seams, a measurement, the collar or the wearer's sides, the run ends `not_fully_checked` (exit code 5) and
+  `must_state` names what is missing. Before, such a run said ok, and 9 of 40 wrong drapes got through that way.
+* **Stretch:** no edge over 25 % and at most 0.1 % of edges over 10 %. The 25 % is a margin chosen here, two thirds of the 37 % at which cowhide breaks along the backbone
+  (Marcinkowska & Zielinska 2018, JALCA 113:163, Table II). It is not a published limit for garments.
+* A finished edge in `openings` ends where it meets an edge listed in `open_edges`, so an open front no longer joins hem and neck into one loop.
+
 ## What "ok" means today
 
 `drape` returns ok when three numbers pass (`drape.py:453-461`): seam gap p95 < 3 mm, under 0.5 % of cloth **vertices** more than 0.5 mm inside the body,
