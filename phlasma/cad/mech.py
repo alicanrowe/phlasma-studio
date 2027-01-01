@@ -394,10 +394,11 @@ class Mech:
                     for j in between if j.kind != "fixed"}
         return lever
 
-    def _refine(self, rname, qs, record, res, budget=2000, total=40000):
+    def _refine(self, rname, qs, record, res, budget=2000, total=40000, far=10.0):
         """look between consecutive poses of a run. A pair is safe over a step when the gaps at its two ends add up to more than the travel
         between them (each moving point would need more than that to touch and come back out); otherwise the step is halved, down to a
-        travel of 0.05 mm. Returns the pairs whose budget ran out."""
+        travel of 0.05 mm. Returns the pairs whose budget ran out. Gaps are searched up to `far` only (a wide search is slow on fine meshes)
+        and count as `far` beyond it: a safe lower bound, which costs more halving, not certainty."""
         grp = self.groups()
         names = [n for n in self.parts if self.parts[n].problem() is None]
         pairs = [(a, b) for a, b in combinations(names, 2) if grp[a] != grp[b] and frozenset((a, b)) not in self.allowed]
@@ -422,13 +423,14 @@ class Mech:
                 """gap at the sampled pose i, or a lower bound of it that is at least `need`"""
                 if near[i] >= need:
                     return near[i]
+                need = min(need, far)
                 if i in gaps and (gaps[i][0] < gaps[i][1] or gaps[i][1] >= need):       # exact, or a bound good enough
-                    return gaps[i][0]
+                    return max(near[i], gaps[i][0])
                 vol, g = self._meas(a, b, Ws[i], need)
                 gaps[i] = (g, need)
                 if g < need:                        # min_gap answers `need` when nothing is that near: a bound, not a gap
                     record(rname, (a, b), vol, g, qs[i])
-                return g
+                return max(near[i], g)
             for i in range(len(qs) - 1):
                 travel = sum(abs(V[i + 1][j] - V[i][j]) * max(k, lev[i + 1][j]) for j, k in lev[i].items())
                 if travel <= 0.05 or near[i] + near[i + 1] > travel:
@@ -447,12 +449,14 @@ class Mech:
                     used += 1
                     g = box_gap(self._bounds(W), a, b)
                     if g < d:
-                        vol, g = self._meas(a, b, W, d)
-                        if g < d:
+                        box, want = g, min(d, far)
+                        vol, g = self._meas(a, b, W, want)
+                        if g < want:
                             record(rname, (a, b), vol, g, q)
                         if vol > self._tol(a, b) or g <= 0:
                             todo = []
                             break
+                        g = max(g, box)
                     todo += [(s, m, gs, g), (m, e, g, ge)]
                 if todo:
                     open_.append(f"{a}/{b}")
