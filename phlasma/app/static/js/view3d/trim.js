@@ -1,0 +1,23 @@
+// Stitches and zips are their own meshes. While cloth falls, each stitch and each tooth rides on the bit of cloth it is sewn to.
+
+/** geo: the trim. cloth: the cloth geometries at the position the trim was made for. Returns a function that moves the trim to where the cloth is now. */
+export function bindTrim(geo, cloth) {
+  const pos = geo.getAttribute('position'), P = pos.array, rest = P.slice(), n = P.length / 3, ix = geo.index?.array;
+  // one piece of trim = everything joined by triangles
+  const up = new Int32Array(n).map((_, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const at = new Map(); for (let i = 0; i < n; i++) { const k = `${Math.round(P[3 * i] * 50)},${Math.round(P[3 * i + 1] * 50)},${Math.round(P[3 * i + 2] * 50)}`, j = at.get(k); if (j === undefined) at.set(k, i); else up[find(i)] = find(j); }
+  for (let t = 0, m = ix ? ix.length : n; t < m; t += 3) { const a = find(ix ? ix[t] : t); up[find(ix ? ix[t + 1] : t + 1)] = a; up[find(ix ? ix[t + 2] : t + 2)] = a; }
+  const sum = new Map(); for (let i = 0; i < n; i++) { const r = find(i), s = sum.get(r) || [0, 0, 0, 0]; s[0] += P[3 * i]; s[1] += P[3 * i + 1]; s[2] += P[3 * i + 2]; s[3]++; sum.set(r, s); }
+  // nearest cloth vertex to the middle of each piece
+  const cell = 20, grid = new Map(), C = cloth.map((g) => g.getAttribute('position')); // the arrays are rewritten in place, so keep the attributes and a copy of the start
+  const start = C.map((c) => c.array.slice());
+  start.forEach((a, k) => { for (let i = 0; i < a.length / 3; i++) { const key = `${Math.floor(a[3 * i] / cell)},${Math.floor(a[3 * i + 1] / cell)},${Math.floor(a[3 * i + 2] / cell)}`; let l = grid.get(key); if (!l) grid.set(key, l = []); l.push([k, i]); } });
+  const own = new Map();
+  for (const [r, s] of sum) {
+    const c = [s[0] / s[3], s[1] / s[3], s[2] / s[3]], g = c.map((x) => Math.floor(x / cell)); let best = null, d0 = Infinity;
+    for (let R = 1; R <= 4 && !best; R++) for (let x = -R; x <= R; x++) for (let y = -R; y <= R; y++) for (let z = -R; z <= R; z++) for (const q of grid.get(`${g[0] + x},${g[1] + y},${g[2] + z}`) || []) { const a = start[q[0]], i = 3 * q[1], d = (a[i] - c[0]) ** 2 + (a[i + 1] - c[1]) ** 2 + (a[i + 2] - c[2]) ** 2; if (d < d0) { d0 = d; best = q; } }
+    own.set(r, best);
+  }
+  const who = Array.from({ length: n }, (_, i) => own.get(find(i)));
+  return () => { for (let i = 0; i < n; i++) { const q = who[i]; if (!q) continue; const a = C[q[0]].array, b = start[q[0]], k = 3 * q[1]; P[3 * i] = rest[3 * i] + a[k] - b[k]; P[3 * i + 1] = rest[3 * i + 1] + a[k + 1] - b[k + 1]; P[3 * i + 2] = rest[3 * i + 2] + a[k + 2] - b[k + 2]; } pos.needsUpdate = true; };
+}
