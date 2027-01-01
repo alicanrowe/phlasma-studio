@@ -12,7 +12,8 @@ for a pair that is not on the list to touch, so none is missed between searches.
 edges that cross with no vertex near (the run's pieces_crossing check still counts those). Pairs of pieces with a stated
 order get the gap `near`, smaller than that rule's own; covered pairs (a collar swinging down) change sides on purpose and are left out.
 The first row of vertices beside a seam is left out while the seam closes, when the side it is on says nothing. Once the garment is sewn
-(closed()) it is taken in, `near` from the other sheet, on the side it has then; left out for good, it let an under-sleeve through at the underarm.
+(closed()) it is taken in, `near` from the other sheet, on the side it has then; left out for good, it let an under-sleeve through at the underarm, and 0 of 3 fine GPU runs passed pieces_crossing
+(10 to 12 crossing edges; a single CPU run had passed). With the row taken in, no fine run has been judged yet.
 
 Runs on a GPU do not repeat exactly. A fine coat run six times there with the first version of this contact and the same settings (1 Jan
 2027): four runs agreed to 0.02 mm on average (at most 3 mm), one differed from them by 1.7 mm on average (99th percentile 10 mm, at most
