@@ -8,7 +8,7 @@ import tempfile
 import threading
 import webbrowser
 
-from . import catalog, runs
+from . import catalog, runs, words
 
 _done = queue.Queue()  # roots of finished runs that still need a view
 _drawer = None
@@ -105,6 +105,7 @@ def app_runs(a):
 def app_view(a):
     root = _root(a)
     v = runs._obj(os.path.join(root, "view", "view.json"))
+    v = words.dress(v, root) if v else v
     return {**(v if a.get("full") else _short(v)), **({} if v else runs.info(a["id"])), "job": runs._obj(os.path.join(root, "app.json")).get("job"), "run_folder": os.path.join(root, "out")}
 
 

@@ -21,10 +21,11 @@ def _mm(v, unit):
     return v * 10.0 if v < 300 else v  # a tailor's bare number is centimetres
 
 
-def parse(text):
+def parse(text, verb=None):
+    """`verb`: read the text as being about this garment, whether or not it names one (a follow-up on an open part)"""
     t = " " + text.lower().strip() + " "
-    verb = next((v for v, n in NOUN.items() if re.search(rf"\b(?:{n})\b", t)), None)
-    if not verb or re.search(rf"\b(?:{OTHER})\b", re.split(NOUN[verb], t)[0]):
+    given, verb = verb, verb or next((v for v, n in NOUN.items() if re.search(rf"\b(?:{n})\b", t)), None)
+    if not given and (not verb or re.search(rf"\b(?:{OTHER})\b", re.split(NOUN[verb], t)[0])):
         return None
     spec = CATALOG[verb]
     keys = {i["key"]: i for i in spec["inputs"]}

@@ -139,6 +139,47 @@ def root_of(rid):
 
 
 @functools.lru_cache(4096)
+def _ask(path, mtime_ns, size):
+    a = _obj(path)
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin")}
+
+
+def _asked(root):
+    """what a run was asked for (read again only when its file changes)"""
+    p = os.path.join(root, "app.json")
+    try:
+        st = os.stat(p)
+    except OSError:
+        return {}
+    return _ask(p, st.st_mtime_ns, st.st_size)
+
+
+def _family(rid, a):
+    """{root, label, changes, summary}: the first run of the family this one belongs to, and what it changed in the run it came from"""
+    from . import words
+    verb, unit = a.get("verb"), words.length_unit(a.get("verb"), a.get("request"))
+    first, at, parent = rid, a, root_of(a.get("parent"))
+    for _ in range(200):          # a parent is always older, so this ends; the count is for a file someone edited
+        up = root_of(at.get("parent"))
+        b = _asked(up) if up else {}
+        if not up or b.get("verb") != verb or os.path.basename(up) == rid:
+            break
+        first, at = os.path.basename(up), b
+    try:
+        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
+        return {"root": first, "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+    except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
+        return {"root": first, "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+
+
+def about(verb):
+    """how long a part like this takes, from the last ones: "about 19 s", or "" before the first"""
+    from . import words
+    done = [i for i in listing() if i["verb"] == verb and i["status"] in ("verified", "failed")]
+    return words.about(i["seconds"] for i in [i for i in done if i["status"] == "verified"] or done)
+
+
+@functools.lru_cache(4096)
 def _head(path, mtime_ns, size):
     v = _obj(path)
     return {k: v.get(k) for k in ("title", "status", "seconds", "headline")} if v.get("status") else None
@@ -167,7 +208,7 @@ def info(rid):
             status, error = ("cancelled", STOPPED) if a else ("error", "This run's file can't be read.")
     v = v or {}
     return {"id": rid, "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error}
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, **_family(rid, a)}
 
 
 def listing(limit=200):

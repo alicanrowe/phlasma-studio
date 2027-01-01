@@ -1,0 +1,197 @@
+"""What the window says: distances from a limit, refusals, versions, files, follow-up requests, chart labels. The engine's own refusals are made for real, so a
+changed message that leaves the window with the raw one shows here."""
+import json
+import math
+import os
+import re
+
+import pytest
+
+from phlasma.app import catalog, charts, fixes, parse, runs, server, view, words as W
+from phlasma.core.jobs import BadJob
+
+CLAMP = {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}
+
+
+def check(value, limit, op=">=", unit="x", status=None, name="Something holds", **kw):
+    ok = value >= limit if op == ">=" else value <= limit
+    return {"id": "R1", "name": name, "question": "Does it?", "status": status or ("pass" if ok else "fail"), "value": value, "limit": limit, "op": op, "unit": unit, "margin": None, "yes_no": False, "inputs": [], **kw}
+
+
+def defaults(verb, **kw):
+    return {**{i["key"]: i["default"] for i in catalog.CATALOG[verb]["inputs"] if i["required"]}, **kw}
+
+
+@pytest.mark.parametrize("c, said", [
+    (check(2.0983, 2), "5% clear"), (check(0.8127, 2), "59% short"), (check(2.0, 2), "right at its limit"), (check(8.5, 1.5), "5.7\u00d7 clear"), (check(46, 1.5), "over 10\u00d7 clear"), (check(0, 1, "<="), "over 10\u00d7 clear"),
+    (check(107, 130, "<=", "\u00b0C"), "21% clear"), (check(169, 130, "<=", "\u00b0C"), "30% over"), (check(1300, 130, "<=", "MPa"), "10\u00d7 over"), (check(1, 1, yes_no=True), "Yes"), (check(1, 1, status="open"), "not settled"), (check(1.999, 2), "1% short")])
+def test_every_distance_is_said_the_same_way(c, said):
+    assert W.short(c) == said
+
+
+def test_two_numbers_side_by_side_look_different_when_they_are():
+    for a, b in ((0.99943, 0.995), (2.0004, 2), (1.0001, 1.0), (4166.7, 4166), (49912.5, 49912)):
+        x, y = W.pair(a, b)
+        assert x != y and math.copysign(1, float(x.replace(",", "")) - float(y.replace(",", ""))) == math.copysign(1, a - b)
+    assert W.pair(2, 2) == ("2", "2")
+
+
+def test_a_ratio_to_perfect_is_shown_as_how_far_off_and_the_record_keeps_its_number():
+    c = check(0.99943, 0.995, name="Teeth are the right thickness")
+    W.restate(c)
+    assert c["value"] == pytest.approx(0.057) and c["limit"] == pytest.approx(0.5) and c["op"] == "<=" and c["recorded"] == {"value": 0.99943, "limit": 0.995, "op": ">=", "unit": "x"}
+    again = dict(c)
+    W.restate(c)
+    assert c == again
+    near = W.closest([{**c, "short": W.short(c)}, {**check(1.05, 1, name="Gears are wide enough"), "short": "5% clear"}])
+    assert near["text"] == "Closest to its limit: gears are wide enough, 5% clear."
+
+
+REFUSED = [("clamp", {"force_n": 5000}), ("clamp", {"hand_torque_nm": 20, "force_n": 12000}), ("stage", {"payload_kg": 30, "max_speed_mm_s": 300, "accel_mm_s2": 5000, "process_force_n": 300}), ("spring", {"force_n": 1000, "max_od_mm": 5}), ("shaft_bearing", {"radial_load_n": 10000}),
+           ("shaft_bearing", {"span_mm": 600, "radial_load_n": 600, "required_life_h": 100}), ("screw_jack", {"load_n": 10000, "stroke_mm": 1500}), ("screw_jack", {"load_n": 3000, "speed_mm_s": 50}), ("spur_gear", {"torque_nm": 500, "design_factor": 6, "pinion_rpm": 10000, "material": "304_annealed"}), ("pressure_vessel", {"pressure_mpa": 30, "inner_diameter_mm": 300, "yield_factor": 6}),
+           ("shaft_key", {"torque_nm": 2000})]
+
+
+@pytest.mark.parametrize("verb, kw", REFUSED)
+def test_refusals_name_the_inputs_that_clash_in_a_makers_words(verb, kw, tmp_path):
+    pytest.importorskip("build123d")
+    from phlasma.core.cli import verbs
+    job = defaults(verb, **kw)
+    with pytest.raises(BadJob) as e:
+        with fixes.Quick(verb) as q:
+            q.fn({**job, "_dir": str(tmp_path)}, str(tmp_path), lambda *a, **k: None)
+    assert verbs
+    r = W.refusal(verb, job, str(e.value), catalog.inputs_for(verb, job, [k for k in job if k not in ("hand_torque_nm", "accel_mm_s2")]))
+    assert r, str(e.value)
+    assert not re.search(r"_|\bproof\b|factor|[CK] \d|\.0\b|von Mises|Tr\d", r["reason"]) and r["reason"].endswith("."), r["reason"]
+    keys = [c["key"] for c in r["clash"]]
+    assert keys and set(keys) & set(kw) and all(c["value_text"] and "_" not in c["value_text"] for c in r["clash"])
+
+
+def test_an_assumed_input_in_a_clash_is_called_assumed():
+    r = W.refusal("clamp", {**CLAMP, "force_n": 5000}, "clamp: no M6-M12 screw makes", catalog.inputs_for("clamp", {**CLAMP, "force_n": 5000}, ["force_n"], {"hand_torque_nm": "a guess"}))
+    assert [(c["key"], c["assumed"]) for c in r["clash"]] == [("force_n", False), ("hand_torque_nm", True)] and "assumed, not asked for" in r["reason"] and r["chart"] == "hand-force"
+    assert f"{charts._hand_force({**CLAMP, 'force_n': 5000})['point']['y']:.0f} N" in r["reason"]          # the sentence and the chart beside it say the same force
+
+
+def test_versions_are_named_by_what_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    ids = []
+    for job in (CLAMP, {**CLAMP, "opening_mm": 100}, {**CLAMP, "opening_mm": 100, "frame_material": "304_annealed", "a_mm": [30, 30]}, {**CLAMP, "opening_mm": 100}):
+        rid, root = runs.new_run("cad", "clamp", job, parent=ids[-1] if ids else None)
+        runs.release(root)
+        ids.append(rid)
+    v, _ = runs.new_run("garment", "vest", {"chest_mm": 1000, "length_mm": 620}, request="a vest, 100 cm chest, 62 cm long")
+    w, _ = runs.new_run("garment", "vest", {"chest_mm": 1040, "length_mm": 620}, parent=v, request="a vest, 100 cm chest, 62 cm long")
+    rows = {r["id"]: r for r in runs.listing()}
+    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width held at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer held"]
+    assert {rows[i]["root"] for i in ids} == {ids[0]} and rows[w]["label"] == "Chest 100 \u2192 104 cm" and rows[w]["root"] == v
+    assert rows[ids[0]]["summary"] == "opening 80 mm, throat 60 mm, clamp force 2000 N"
+
+
+def test_what_changed_reports_values_and_verdicts():
+    def v(*cs):
+        out = {"checks": list(cs), "results": [{"label": "Weight", "value": 260, "unit": "g"}]}
+        for i, c in enumerate(out["checks"]):
+            c["id"] = f"R{i}"
+            W._check(c, {}, None)
+        return out
+    a = v(check(105, 80, unit="mm", name="Screw reaches the full opening"), check(2.1, 2, name="Frame spine holds the load"))
+    b = v(check(125, 100, unit="mm", name="Screw reaches the full opening"), check(2.1, 2, name="Frame spine holds the load"))
+    c = v(check(125, 100, unit="mm", name="Screw reaches the full opening"), check(1.5, 2, name="Frame spine holds the load"))
+    r = W.compare(b, a)
+    assert r["sentence"] == "Every check still passes. Nearest its limit of those that moved: screw reaches the full opening, 105 mm \u2192 125 mm." and [q["name"] for q in r["checks"]] == ["Screw reaches the full opening"]
+    assert W.compare(c, b)["sentence"].startswith("Frame spine holds the load: this check passed before and fails now.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
+    assert W.compare(b, b) == {"checks": [], "results": [], "sentence": "Every check still passes."}
+
+
+def test_only_a_flat_plates_outline_is_called_a_cutting_file():
+    def f(path, group="make"):
+        return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
+    v = {"verb": "clamp", "title": "C-clamp", "parts": [{"id": "frame", "name": "Frame"}, {"id": "screw", "name": "Screw"}], "files": [f("screw.dxf"), f("frame.dxf"), f("frame.step"), f("cut/profile.dxf"), f("screw.step"), f("verify/seal/sealed_record.json", "proof")]}
+    got = W.files(v)
+    assert [(q["part"], q["label"]) for q in got if q["group"] == "make"] == [("Frame", "Cutting file"), ("Frame", "Solid"), ("Screw", "Solid")]
+    assert all("Not a cutting file" in q["about"] for q in got if q["name"] in ("screw.dxf", "frame.dxf")) and len({q["save_as"] for q in got}) == len(got)
+    assert W.files({**v, "files": got}) == got
+
+
+def test_garment_sizes_are_said_in_the_unit_that_was_typed():
+    assert [W.length_unit("vest", t) for t in ("a vest for a 100 cm chest", "vest, 40 in chest", "a vest 620 mm long", "a vest")] == ["cm", "in", "mm", "cm"] and W.length_unit("clamp", "opens 8 cm") is None
+    assert W.value_of({"unit": "mm", "type": "number"}, 1016, "in") == "40 in"
+
+
+def test_how_long_it_will_take():
+    assert W.about([18.9, 19.4, 21, None]) == "about 19 s" and W.about([]) == "" and W.about([200]) == "about 3 min" and W.about([0.3]) == "about 1 s"
+
+
+@pytest.mark.parametrize("text, put", [
+    ("make it stainless and open 90 mm", {"frame_material": "304_annealed", "opening_mm": 90}), ("20 mm deeper", {"throat_mm": 80}), ("twice the force", {"force_n": 4000}), ("10% wider", {"opening_mm": 88}), ("increase the throat by 20 mm", {"throat_mm": 80}), ("open it up by 15 mm", {"opening_mm": 95}),
+    ("reduce the force by 500 N", {"force_n": 1500}), ("3000 N", {"force_n": 3000}), ("make the frame 30 mm wide", {"a_mm": [30, 30]}), ("let go of the frame width", {"a_mm": None}), ("make the plate 10 mm thick and squeeze with 2.5 kN", {"t_mm": [10, 10], "force_n": 2500}), ("make the clamp open 90 mm", {"opening_mm": 90})])
+def test_a_follow_up_changes_the_open_part(text, put):
+    job = {**CLAMP, "a_mm": [14, 14]}
+    r = parse.edit(text, "clamp", job)
+    assert r["set"] == put and r["refused"] is None and r["understood"].endswith(".") and len(r["changes"]) == len(put)
+    assert r["job"] == {k: v for k, v in {**job, **put}.items() if v is not None}
+
+
+def test_a_follow_up_is_not_guessed_and_a_new_part_is_a_new_part():
+    for text in ("30 mm", "make it nicer"):
+        r = parse.edit(text, "clamp", CLAMP)
+        assert r["set"] == {} and r["refused"]
+    assert parse.edit("brass", "clamp", CLAMP)["missing"][0]["key"] == "frame_material" and parse.edit("open 400 mm", "clamp", CLAMP)["missing"][0]["key"] == "opening_mm"
+    for text in ("a spring that pushes 40 N at 15 mm", "another clamp that opens 50 mm", "a leather vest, 100 cm chest"):
+        assert parse.edit(text, "clamp", CLAMP) is None
+    vest = {"chest_mm": 1000, "length_mm": 620, "material": "leather"}
+    assert parse.edit("5 cm longer", "vest", vest)["set"] == {"length_mm": 670} and parse.edit("looser by 2 cm", "vest", vest)["set"] == {"ease_mm": 100} and parse.edit("navy, round neck", "vest", vest)["set"] == {"colour": "navy", "neckline": "round"}
+
+
+def test_a_refused_request_says_what_can_be_made():
+    r = parse.parse("A shelf bracket for 20 kg")
+    assert r["refused"] == "I can't make a shelf bracket yet." and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
+    for c in r["can"]:
+        assert parse.parse(c["example"])["verb"] == c["verb"]
+    assert parse.parse("bevel gears, 3 to 1")["can"][0]["verb"] == "spur_gear"
+
+
+def test_chart_words_sit_clear_of_each_other_and_of_the_limit():
+    xs = [i / 4 for i in range(41)]
+    c = charts.chart("motor", "Motor", ("Speed", "rpm", xs), [("Gives", [10 - x * 0.6 for x in xs]), ("Needs", [3] * 41)], ("Torque", "N m"), ("Needed with the 1.5x margin", 4.5, "above"), (5, 7, "Here: 2.3x what it needs"))
+    spots = [c["point"]["at"], c["limit"]["at"], *(s["at"] for s in c["series"])]
+    assert c["short"] == "Motor" and c["limit"]["met"] is True and "1.5\u00d7 margin" in c["limit"]["label"] and all(s["side"] in ("above", "below") and s["align"] in ("start", "middle", "end") for s in spots)
+    assert len({(s["x"], s["y"], s["align"], s["side"]) for s in spots}) == 4
+    c["point"]["y"] = 2
+    assert charts.lay(c)["limit"]["met"] is False
+
+
+MAKE = {"status": "verified", "reason": None, "title": "shelf bracket", "files": ["bracket.step"], "requirements": {"load_n": 200, "reach_mm": 150}, "rows": [{"name": "bending at the root", "value": 2.4, "limit": 2, "op": ">=", "unit": "x", "pass": True, "source": "beam formula"}]}
+
+
+@pytest.mark.parametrize("change, status", [({}, "verified"), ({"rows": [{"name": "bending", "value": 1, "limit": 2, "pass": False}]}, "failed"), ({"status": "refused", "reason": "nothing that long fits", "files": [], "rows": []}, "refused")])
+def test_a_made_part_gets_a_basic_view(tmp_path, monkeypatch, change, status):
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    rid, root = runs.new_run("cad", "make", {"text": "a bracket"}, request="a bracket")
+    out = os.path.join(root, "out")
+    if status != "refused":
+        bd = pytest.importorskip("build123d")
+        bd.export_step(bd.Box(10, 20, 30), os.path.join(out, "bracket.step"))
+    for name, o in (("make.json", {**MAKE, **change}), ("run.json", {"status": "ok"})):
+        with open(os.path.join(out, name), "w") as f:
+            json.dump(o, f)
+    v = W.dress(view.write(root), root)
+    assert v["status"] == status and v["view_error"] is None and len(v["parts"]) == (status != "refused") and len(v["checks"]) == len({**MAKE, **change}["rows"])
+    assert (v["failure"] or {}).get("reason", "") == {"refused": "Nothing that long fits.", "failed": "Bending? No: it gets to 1 and needs at least 2.", "verified": ""}[status]
+
+
+def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    job = {**CLAMP, "a_mm": [14, 14], "t_mm": [12.5, 12.5]}
+    rid, root = runs.new_run("cad", "clamp", job, stated=["force_n"])
+    v = {"id": rid, "verb": "clamp", "title": "C-clamp", "status": "failed", "parts": [], "inputs": catalog.inputs_for("clamp", job), "sims": [], "files": [], "results": [], "dims": [], "failure": {"title": "", "reason": "x", "checks": ["R1"], "fixes": []},
+         "checks": [check(0.81, 2, name="Frame spine holds the load", inputs=["force_n", "throat_mm"])]}
+    os.makedirs(os.path.join(root, "view"))
+    runs._write(os.path.join(root, "view", "view.json"), v)
+    one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
+    assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
+    d = json.loads(one)
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Frame spine holds the load? No: it gets to 0.81\u00d7 and needs at least 2\u00d7."
+    assert server.words is W

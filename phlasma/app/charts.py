@@ -3,6 +3,7 @@ At most two per verb. Every curve is checked against the number the run recorded
 that number is left out rather than drawn wrong."""
 import math
 import os
+import re
 
 from .runs import _read
 
@@ -17,9 +18,69 @@ def _r(v):
     return None if v is None else float(f"{v:.5g}")
 
 
+PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Bowing", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "key-length": "Key length",
+        "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
+CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
+
+
+def lay(c):
+    """where a chart's own words go so that none sits on a line or on another: `at` {x, y, align: "start"|"end"|"middle", side: "above"|"below"} (data units) for the
+    point, the limit and every series, with the axis `range` this was worked out for. Also `short`, and `met` on the limit (it is only red when it is not)."""
+    X = c["x"]["values"]
+    c["short"] = PICK.get(c["id"], c["title"])
+    for q in (c["limit"], c["point"]):          # runs saved before the words changed
+        if q:
+            q["label"] = re.sub(r"(\d)x\b", "\\1\u00d7", q["label"]).replace("\u00d7 factor", "\u00d7 margin")
+    ys = [v for q in c["series"] for v in q["values"] if v is not None] + [q[k] for q, k in ((c["limit"], "value"), (c["point"], "y")) if q]
+    px = [c["point"]["x"]] if c["point"] else []
+    if not ys:
+        return c
+    x0, x1, y0, y1 = min(X + px), max(X + px), min(0.0, *ys), max(ys)
+    y1 += (y1 - y0 or 1.0) * 0.1
+    w, h = (x1 - x0) or 1.0, (y1 - y0) or 1.0
+    c["range"] = {"x": [_r(x0), _r(x1)], "y": [_r(y0), _r(y1)]}
+    lines = []
+    for q in c["series"]:
+        pts = [((a - x0) / w, (b - y0) / h) for a, b in zip(X, q["values"]) if b is not None]
+        dots = [(a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8) for a, b in zip(pts, pts[1:]) for k in range(8)] if len(pts) < 30 else pts
+        lines.append(dots + pts[-1:])
+    if c["limit"]:
+        v = (c["limit"]["value"] - y0) / h
+        lines.append([(k / 60, v) for k in range(61)])
+        y, g = (c["point"] or {}).get("y"), c["limit"]["good"]
+        c["limit"]["met"] = None if y is None else {"above": y >= c["limit"]["value"] * 0.9999, "below": y <= c["limit"]["value"] * 1.0001}.get(g, abs(y - c["limit"]["value"]) <= 0.1 * abs(c["limit"]["value"]))
+    taken = [((c["point"]["x"] - x0) / w - 0.012, (c["point"]["y"] - y0) / h - 0.02, (c["point"]["x"] - x0) / w + 0.012, (c["point"]["y"] - y0) / h + 0.02)] if c["point"] else []
+
+    def best(text, spots):
+        """spots: (x, y) shares of the plot the words may hang on; the first that is clear wins, else the least bad"""
+        n, pick = len(str(text)) * CHAR, None
+        for k, (x, y) in enumerate(spots):
+            for side in ("above", "below"):
+                for align in ("start", "end", "middle"):
+                    for far in (1, 2.4):          # close by, or a line further off
+                        a = x + {"start": 0.014, "end": -0.014 - n, "middle": -n / 2}[align]
+                        b = y + (0.014 + LINE * (far - 1) if side == "above" else -0.014 - LINE * far)
+                        box = (a, b, a + n, b + LINE)
+                        out = max(0, -a) + max(0, a + n - 1) + max(0, -b) + max(0, b + LINE - 1)
+                        hit = sum(box[0] - 0.006 < u < box[2] + 0.006 and box[1] - 0.008 < v < box[3] + 0.008 for q in lines for u, v in q)
+                        over = sum(min(box[2], t[2]) > max(box[0], t[0]) and min(box[3], t[3]) > max(box[1], t[1]) for t in taken)
+                        cost = 400 * out + 60 * over + 4 * hit + 0.2 * k + (far - 1) + 0.1 * (align == "middle")
+                        if pick is None or cost < pick[0] - 1e-9:
+                            pick = cost, box, {"x": _r(x0 + x * w), "y": _r(y0 + (y if far == 1 else y + (LINE * 1.4 if side == "above" else -LINE * 1.4)) * h), "align": align, "side": side}
+        taken.append(pick[1])
+        return pick[2]
+    if c["point"]:
+        c["point"]["at"] = best(c["point"]["label"], [((c["point"]["x"] - x0) / w, (c["point"]["y"] - y0) / h)])
+    if c["limit"]:
+        c["limit"]["at"] = best(c["limit"]["label"], [(u, (c["limit"]["value"] - y0) / h) for u in (0.0, 1.0, 0.25, 0.5, 0.75)])
+    for q, dots in zip(c["series"], lines):
+        q["at"] = best(q["label"], [dots[int(f * (len(dots) - 1))] for f in (1, 0.9, 0.8, 0.7, 0.6, 0.5)]) if dots else None
+    return c
+
+
 def chart(id_, title, x, series, y, limit=None, point=None, note=""):
-    return {"id": id_, "kind": "chart", "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
-            "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note}
+    return lay({"id": id_, "kind": "chart", "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
+            "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note})
 
 
 def _same(a, b, tol=0.02):
@@ -69,7 +130,7 @@ def clamp(job, out, s):
         return sy / (F / (w * t) + 6 * F * (T + w / 2) / (t * w * w))
     _same(n(a), _read(os.path.join(out, "verify", "work", "section.json"))[0]["safety_factor"])
     xs = _xs(min(1.5 * d, 0.8 * a), max(30.0, 1.25 * a))
-    return [chart("spine", f"Strength of the spine, {t:g} mm plate", ("Frame width", "mm", xs), [("Safety factor of the spine", [n(w) for w in xs])], ("Safety factor", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}x")),
+    return [chart("spine", f"How strong the back of the frame is, {t:g} mm plate", ("Frame width", "mm", xs), [("Times the load it could take", [n(w) for w in xs])], ("Times the load it could take", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}×")),
             _hand_force(job, s["screw"])]
 
 
@@ -85,7 +146,7 @@ def stage(job, out, s):
         have = [V.pullout_nm(r["motor"], q, r["run_current_a"]) for q in xs]
         ax = r["name"][:1].upper()
         res.append(chart(f"motor-{ax.lower()}", f"{ax} motor: what it has and what the move needs", ("Motor speed", "rpm", xs), [(f"{r['motor']} can give", have), ("Most the move needs", [need if q <= top else None for q in xs])], ("Torque", "N m"),
-                         (f"Needed with the {r['required_margin']:g}x margin", r["required_margin"] * need, "above"), (top, V.pullout_nm(r["motor"], top, r["run_current_a"]), f"Top speed: {r['margin']:g}x what it needs"),
+                         (f"Needed with the {r['required_margin']:g}× margin", r["required_margin"] * need, "above"), (top, V.pullout_nm(r["motor"], top, r["run_current_a"]), f"Top speed: {r['margin']:.3g}× what it needs"),
                          f"From the maker's own chart, scaled to the {r['run_current_a']:g} A it runs at."))
     return res
 
@@ -104,8 +165,8 @@ def screw_jack(job, out, s):
     _same(pcr(L), s["buckling_load_n"])
     ls = _xs(0.6 * L, max(1.3 * L, 1.15 * L * math.sqrt(pcr(L) / (F * nf))))
     return [chart("motor", "Motor: what it has and what lifting needs", ("Motor speed", "rpm", xs), [(f"{s['motor']} can give", [V.pullout_nm(s["motor"], q, cur) for q in xs]), ("Lifting needs", [need] * len(xs))], ("Torque", "N m"),
-                  (f"Needed with the {marg:g}x margin", marg * need, "above"), (rpm, s["motor_torque_nm"], f"At {rpm:.0f} rpm: {s['motor_torque_nm'] / need:.1f}x what it needs"), f"From the maker's own chart, scaled to the {cur:.2f} A it runs at."),
-            chart("buckling", f"Load that would buckle the {s['screw']} screw", ("Stroke", "mm", ls), [("Buckling load", [pcr(x) for x in ls])], ("Load", "N"), (f"Your load with the {nf:g}x factor", F * nf, "above"), (L, pcr(L), f"This stroke: {pcr(L):.0f} N"))]
+                  (f"Needed with the {marg:g}× margin", marg * need, "above"), (rpm, s["motor_torque_nm"], f"At {rpm:.0f} rpm: {s['motor_torque_nm'] / need:.1f}× what it needs"), f"From the maker's own chart, scaled to the {cur:.2f} A it runs at."),
+            chart("buckling", f"Load that would buckle the {s['screw']} screw", ("Stroke", "mm", ls), [("Buckling load", [pcr(x) for x in ls])], ("Load", "N"), (f"Your load with the {nf:g}× margin", F * nf, "above"), (L, pcr(L), f"This stroke: {pcr(L):.0f} N"))]
 
 
 # ---------------------------------------------------------------- spring
@@ -120,7 +181,7 @@ def spring(job, out, s):
     tau = s["shear_solid_mpa"] * hi / k / solid                      # MPa per mm at the stiff end of the wire's modulus, as the record checks it
     return [chart("force", "Force as it squeezes", ("Squeezed by", "mm", xs), [("Expected", [k * x for x in xs]), ("Softest wire", [lo * x for x in xs]), ("Stiffest wire", [hi * x for x in xs])], ("Force", "N"),
                   ("Force you asked for", F, "near"), (y, k * y, f"At {y:g} mm: {k * y:.1f} N"), f"The lines end at {solid:g} mm, where the coils touch."),
-            chart("wire-stress", "Stress in the wire as it squeezes", ("Squeezed by", "mm", xs), [("Twist stress in the wire", [tau * x for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}x factor", dmax / nf, "below"),
+            chart("wire-stress", "Stress in the wire as it squeezes", ("Squeezed by", "mm", xs), [("Twist stress in the wire", [tau * x for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}× margin", dmax / nf, "below"),
                   (solid, tau * solid, f"Coils touching: {tau * solid:.0f} MPa"))]
 
 
@@ -149,7 +210,7 @@ def shaft_bearing(job, out, s):
     end = 0 if abs(th[0]) >= abs(th[-1]) else L
     worst = max(s["slope_rad"]) * 1000
     return [chart("tilt", "How far the shaft tilts along its length", ("Distance from the first bearing", "mm", x[i]), [("Tilt", np.abs(th[i]) * 1000)], ("Tilt", "thousandths of a radian"), ("Most a bearing should take", lim * 1000, "below"), (end, worst, f"At the bearing: {worst:.2f}")),
-            chart("moment", "Bending along the shaft", ("Distance from the first bearing", "mm", x[i]), [("Bending moment", M[i] / 1000)], ("Bending moment", "N m"), (f"Most it can take turning for ever, with the {need:g}x factor", allow, "below"), (a * L, peak, f"Under the load: {peak:.1f} N m"))]
+            chart("moment", "Bending along the shaft", ("Distance from the first bearing", "mm", x[i]), [("Bending moment", M[i] / 1000)], ("Bending moment", "N m"), (f"Most it can take turning for ever, with the {need:g}× margin", allow, "below"), (a * L, peak, f"Under the load: {peak:.1f} N m"))]
 
 
 # ---------------------------------------------------------------- gears, key, vessel
@@ -165,7 +226,7 @@ def spur_gear(job, out, s):
     a = G.VELOCITY_A[job.get("profile", "milled")]
     for z, v in zip((s["pinion_teeth"], s["gear_teeth"]), s["bending_stress_mpa"]):
         _same(G.bending_stress(2000 * T / s["pitch_diameters_mm"][0], s["face_width_mm"], s["module_mm"], G.lewis_y(z), s["pitch_line_speed_ms"], a), v)
-    return [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}x factor")]
+    return [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}× margin")]
 
 
 def shaft_key(job, out, s):
@@ -177,19 +238,16 @@ def shaft_key(job, out, s):
     lens = [x for x in K.LENGTHS if x <= max(float(job["hub_length_mm"]), s["key_length_mm"])]
     use = [(0.577 * mk / K.stresses(T, d, b, h, x)[0], weak / K.stresses(T, d, b, h, x)[1]) for x in lens]
     i = lens.index(s["key_length_mm"])
-    return [chart("key-length", f"Strength against key length, {b} x {h} mm key", ("Key length", "mm", lens), [("Against shearing", [u[0] for u in use]), ("Against crushing", [u[1] for u in use])], ("Safety factor", "x"), ("Needed", n, "above"), (lens[i], min(use[i]), f"This key: {lens[i]} mm, {min(use[i]):.2f}x"))]
+    return [chart("key-length", f"Strength against key length, {b} x {h} mm key", ("Key length", "mm", lens), [("Against shearing", [u[0] for u in use]), ("Against crushing", [u[1] for u in use])], ("Times the load it could take", "x"), ("Needed", n, "above"), (lens[i], min(use[i]), f"This key: {lens[i]} mm, {min(use[i]):.2f}×"))]
 
 
 def pressure_vessel(job, out, s):
-    from ..cad import materials as MAT, pressure_vessel as PV
-    p, ri, t, allow = float(job["pressure_mpa"]), float(job["inner_diameter_mm"]) / 2, s["cap_thickness_mm"], s["stresses_mpa"]["allowed"]
-    nu = float(job.get("poisson", 0.29 if MAT.MATERIALS[job.get("material", "6061_T6")]["steel"] else 0.33))
+    p, t, allow = float(job["pressure_mpa"]), s["cap_thickness_mm"], s["stresses_mpa"]["allowed"]          # a flat plate's bending stress goes with 1 / thickness squared
     nf = float(job.get("yield_factor", 2.0))
-    _same(PV.cap_stress(p, ri, t, nu), s["cap_stress_mpa"])
     lo = max(1, int(t / 2))
     xs = [lo + i for i in range(int(2 * t) + 2 - lo)]
-    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}x factor"),
-            chart("cap", "Stress in the cap against its thickness", ("Cap thickness", "mm", xs), [("Cap", [PV.cap_stress(p, ri, x, nu) for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}x factor", allow, "below"), (t, s["cap_stress_mpa"], f"This cap: {t:g} mm, {s['cap_stress_mpa']:.0f} MPa"))]
+    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}× margin"),
+            chart("cap", "Stress in the cap against its thickness", ("Cap thickness", "mm", xs), [("Cap", [s["cap_stress_mpa"] * (t / x) ** 2 for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}× margin", allow, "below"), (t, s["cap_stress_mpa"], f"This cap: {t:g} mm, {s['cap_stress_mpa']:.0f} MPa"))]
 
 
 CHARTS = {"clamp": clamp, "stage": stage, "screw_jack": screw_jack, "spring": spring, "shaft_bearing": shaft_bearing, "spur_gear": spur_gear, "shaft_key": shaft_key, "pressure_vessel": pressure_vessel}

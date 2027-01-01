@@ -42,15 +42,15 @@ CATALOG = {
     "spur_gear": {"module": "cad", "title": "Spur gear pair", "noun": ["gear pair", "spur gear", "gear reduction", "gear"], "blurb": "Two meshing gears with real involute teeth.",
                   "example": "A 3 to 1 gear pair for 5 N m at 600 rpm",
                   "inputs": [num("torque_nm", "Pinion torque", "N m", 5, 0.1, 500, 0.1, True), num("pinion_rpm", "Pinion speed", "rpm", 600, 1, 10000, 10, True), num("ratio", "Ratio", ": 1", 3, 1, 8, 0.1, True),
-                             num("design_factor", "Design factor", "x", 3, 1, 6, 0.1), choice("material", "Material", "1018_cold_drawn", STEELS)]},
+                             num("design_factor", "Strength margin", "x", 3, 1, 6, 0.1), choice("material", "Material", "1018_cold_drawn", STEELS)]},
     "pressure_vessel": {"module": "cad", "title": "Pressure tube", "noun": ["pressure vessel", "pressure tube", "pressure chamber", "pressure tank", "air tank", "tank"], "blurb": "A tube with two bolted end caps.",
                         "example": "A pressure tube for 1 MPa, 60 mm inside and 150 mm long",
                         "inputs": [num("pressure_mpa", "Pressure", "MPa", 1, 0.05, 30, 0.05, True), num("inner_diameter_mm", "Inside diameter", "mm", 60, 10, 300, 1, True), num("length_mm", "Length", "mm", 150, 20, 1000, 5, True),
-                                   num("yield_factor", "Yield factor", "x", 2, 1.2, 6, 0.1), num("min_wall_mm", "Thinnest wall allowed", "mm", 2, 0.5, 30, 0.5), choice("material", "Material", "6061_T6", STEELS)]},
+                                   num("yield_factor", "Strength margin", "x", 2, 1.2, 6, 0.1), num("min_wall_mm", "Thinnest wall allowed", "mm", 2, 0.5, 30, 0.5), choice("material", "Material", "6061_T6", STEELS)]},
     "shaft_key": {"module": "cad", "title": "Shaft key", "noun": ["shaft key", "parallel key", "keyway", "key"], "blurb": "The key that carries torque from shaft to hub.",
                   "example": "A key for a 25 mm shaft carrying 60 N m in a 40 mm hub",
                   "inputs": [num("shaft_diameter_mm", "Shaft diameter", "mm", 25, 6, 58, 1, True), num("torque_nm", "Torque", "N m", 60, 0.1, 2000, 1, True), num("hub_length_mm", "Hub length", "mm", 40, 5, 200, 1, True),
-                            num("safety_factor", "Safety factor", "x", 2, 1, 6, 0.1), num("min_key_length_mm", "Shortest key allowed", "mm", 0, 0, 140, 1, zero="not set")]},
+                            num("safety_factor", "Strength margin", "x", 2, 1, 6, 0.1), num("min_key_length_mm", "Shortest key allowed", "mm", 0, 0, 140, 1, zero="not set")]},
 }
 
 

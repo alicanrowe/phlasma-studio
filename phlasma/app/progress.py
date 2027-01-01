@@ -61,7 +61,7 @@ class Progress:
                     "detail": f"{e['tried']} tried, " + (f"lightest passing {best['mass_g']:.0f} g" if best else "none passes yet"), "best": best,
                     "current": {**size(e["params"], e["mass_kg"]), "passes": e["passes"]} if e.get("mass_kg") is not None else None}
         if ev == "verify_stage":
-            return {"stage": "Sealing the record", "pct": None, "detail": f"{e['rows']} checks go in it"} if e["stage"] == "seal" else {"stage": CHECKING.get(e["stage"], "Checking"), "pct": None, "detail": ""}
+            return {"stage": "Writing up the checks", "pct": None, "detail": f"{e['rows']} checks to write up"} if e["stage"] == "seal" else {"stage": CHECKING.get(e["stage"], "Checking"), "pct": None, "detail": ""}
         if ev == "drawing":
             return {"stage": "Drawing the parts", "pct": None, "detail": ""}
         return None

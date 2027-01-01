@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, instance, parse, preview, progress, runs, sims
+from . import catalog, fixes, instance, parse, preview, progress, runs, sims, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -210,9 +210,12 @@ class Handler(BaseHTTPRequestHandler):
                             self.server.pool.submit(seg[1])
                         a = runs._obj(os.path.join(root, "app.json"))
                         c = catalog.CATALOG.get(a.get("verb"), {})
-                        v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {}))}
-                    elif v.get("failure"):
-                        v["failure"]["fixes"] = fixes.read(root)["fixes"]
+                        v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})),
+                             "about": runs.about(a.get("verb"))}
+                    else:
+                        if v.get("failure"):
+                            v["failure"]["fixes"] = fixes.read(root)["fixes"]
+                        v = words.dress(v, root)
                     if v.get("parts"):
                         self.server.preview.warm()
                     return self._send(200, sims.settle(v))
@@ -240,7 +243,8 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self, p, q):
         b = self._body()
         if p == "/api/parse":
-            return self._send(200, parse.parse(str(b.get("text", ""))[:4000]))
+            text, a = str(b.get("text", ""))[:4000], runs._obj(os.path.join(runs.root_of(b.get("base")) or "", "app.json")) if b.get("base") else {}
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}) if a.get("verb") in catalog.CATALOG else None) or parse.parse(text))
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
@@ -258,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(201, runs.info(ready))
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, title=catalog.CATALOG[verb]["title"])
             self.server.pool.submit(rid)
-            return self._send(201, runs.info(rid))
+            return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
         if p == "/api/preview":
             root = runs.root_of(b.get("base"))
             if not root:
@@ -344,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
         buf, used = io.BytesIO(), {"job.json"}
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
-            for f in v.get("files", []):
-                src, name = inside(root, *f["path"].split("/")), f["group"] + "/" + "_".join(f["path"].split("/")[1:])
+            for f in words.files(v):
+                src, name = inside(root, *f["path"].split("/")), f["group"] + "/" + f["save_as"]
                 while name in used:
                     name = name.replace("/", "/_", 1)
                 if src:
