@@ -588,6 +588,8 @@ def drape(job, out, log, **opts):
         ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
         held = ordered - skipped  # kept a little closer than their own rule keeps them
         cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
+        # Flat pieces wrapped round the body may have to pass each other while the seams pull in; pieces that start from their 3D shape are already in order
+        cl.contact.always = all(M["piece"].spec.get("start") for M in G["meshes"])
         log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
         # Every seam carries bending too, at rest flat: a sewn and pressed seam is no weaker in bending than the sheet beside it (its allowances
