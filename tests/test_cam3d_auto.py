@@ -150,7 +150,7 @@ def test_hole_gets_its_drill_and_a_counterbore_does_not():
 
 def test_a_long_bar_is_shared_between_its_ends_and_gets_a_cutter_that_is_long_enough(tmp_path):
     """round bar 20 x 140: either end could be cut nearly all the way down with a 16 mm cutter; 0.45 of the width alone would stop at 8 mm, which is too short for a half"""
-    P = A.make_plan(save(trimesh.creation.cylinder(radius=10, height=140, sections=64), tmp_path))
+    P = A.make_plan(save(trimesh.creation.cylinder(radius=10, height=140, sections=32), tmp_path), crib=[t for t in A.default_crib() if t["kind"] == "flat" and t["d"] >= 6])
     deep = [-s["floor_mm"] for s in P.setups]
     assert [abs(s["up"][2]) for s in P.setups] == [1, 1] and 69.5 < min(deep) and max(deep) < 72, deep
     assert max(P.by_name[n]["holder"][0][0] for n in P.ids) > max(deep)
@@ -159,7 +159,7 @@ def test_a_long_bar_is_shared_between_its_ends_and_gets_a_cutter_that_is_long_en
 @pytest.fixture(scope="module")
 def sharp(tmp_path_factory):
     t = tmp_path_factory.mktemp("sharp")
-    return A.solve(save(pocket(0, 1.0), t), str(t / "out"), crib=[t for t in A.default_crib() if 2 <= t["d"] <= 6], stock=SAWN, rounds=1)
+    return A.solve(save(pocket(0, 0.7), t), str(t / "out"), crib=[t for t in A.default_crib() if 2 <= t["d"] <= 6], stock=SAWN, rounds=1)
 
 
 def test_round_pocket_passes(tmp_path):
@@ -180,7 +180,7 @@ def test_sharp_pocket_is_impossible_and_says_why(sharp):
 
 def test_a_poor_crib_is_named_and_a_better_one_passes(tmp_path):
     """corner radius 0.8: a crib from 3 mm up cannot, the default crib can"""
-    path = save(pocket(0.8, 1.0), tmp_path)
+    path = save(pocket(0.8, 0.7), tmp_path)
     r = A.solve(path, str(tmp_path / "a"), crib=[t for t in A.default_crib() if t["d"] >= 3], stock=SAWN)
     no = [c for c in r["causes"] if not c["possible"]]
     assert r["result"] == "impossible" and no and all(1.5 < c["needs_d_mm"] < 2.9 and c["smallest_in_crib_mm"] == 3 for c in no), A.explain(r)
@@ -189,7 +189,7 @@ def test_a_poor_crib_is_named_and_a_better_one_passes(tmp_path):
 
 def test_repair_adds_what_was_taken_away(tmp_path):
     """the plan for a 0.8 mm corner with its small cutters thrown out: the loop must bring one back"""
-    P = A.make_plan(save(pocket(0.8, 1.0), tmp_path), stock=SAWN)
+    P = A.make_plan(save(pocket(0.8, 0.7), tmp_path), stock=SAWN)
     big = next(t for t in P.crib if t["name"] == "flat 4")
     P.ids.clear()
     P.setups[0]["ops"] = [{"op": "rough", "tool": P.id(big), "stepdown": 1.0, "stepup": 1.0, "leave": 0.2}, {"op": "finish", "tool": P.id(big), "scallop": 0.02}]
@@ -203,9 +203,9 @@ def test_repair_adds_what_was_taken_away(tmp_path):
 
 def test_second_opinion_can_say_no(sharp):
     import fuzz_cam3d as Z
-    m, at = sharp["plan"].mesh, [3.5 - 0.0575, 3 - 0.0575, -0.7]
+    m, at = sharp["plan"].mesh, [3.5 - 0.0575, 3 - 0.0575, -0.5]
     assert Z.second_opinion(m, at, 2.0, 2.0)[0] == "confirmed"
-    assert Z.second_opinion(m, [0.0, 0.0, -0.9], 2.0, 2.0)[0] == "refuted"                             # open floor: calling this impossible would be caught
+    assert Z.second_opinion(m, [0.0, 0.0, -0.6], 2.0, 2.0)[0] == "refuted"                             # open floor: calling this impossible would be caught
     assert Z.second_opinion(m, at, 0.1, 0.1)[0] == "refuted"
     for c in sharp["causes"]:
         if not c["possible"]:
