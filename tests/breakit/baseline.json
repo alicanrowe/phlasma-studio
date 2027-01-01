@@ -5651,6 +5651,312 @@
   "detail": "RuntimeError: ValueError('Height must be nonzero!')",
   "commit": "0cdca5f"
  },
+ "model3/draft-closes-up": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-bent-rod": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-block-every-edge": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['mesh']",
+  "commit": "be63aa9"
+ },
+ "model3/good-box-to-round": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-cup": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-dee-draft": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-dome-stl": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['mesh']",
+  "commit": "be63aa9"
+ },
+ "model3/good-every-edge-but-the-rim": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-group-in-a-row": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'list'\")",
+  "commit": "be63aa9"
+ },
+ "model3/good-hopper": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-mirrored-group": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-mitred-bar": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-offset-bar-with-bends": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-rest-leaves-and-names": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-rib-draft": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-round-loft": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-tray": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/good-tray-thick-floor": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/group-runs-off": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: TypeError(\"unhashable type: 'list'\")",
+  "commit": "be63aa9"
+ },
+ "model3/loft-twisted": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/loft-with-the-ruled-volume": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/mirror-onto-itself": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/open-shell-stl": {
+  "area": "write_stl",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "",
+  "commit": "be63aa9"
+ },
+ "model3/rest-leaves-without-leave": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/rest-too-big": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/rib-draft-doubled": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/shell-of-the-wrong-wall": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/shell-opening-that-is-not-there": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/shell-thicker-than-the-part": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/shell-thickness-on-an-open-face": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/sweep-bend-too-tight": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/sweep-profile-askew": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/sweep-sharp-corner-unsaid": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
+ "model3/sweep-through-itself": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']",
+  "commit": "be63aa9"
+ },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
   "truth": "bad",
