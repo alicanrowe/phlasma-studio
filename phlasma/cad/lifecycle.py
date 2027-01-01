@@ -178,8 +178,33 @@ def fatigue_check(spec):
             "material": spec.get("material"), "material_source": mat["source"] if mat else None}
 
 
+def _modulus(spec):
+    """fill E_mpa and alpha from a named material, and refuse a modulus that contradicts the stated material or class, or that may be in GPa with neither stated"""
+    from .materials import E_ALL_SOLIDS_GPA, E_CLASS_GPA, MATERIALS
+    at = f"thermal '{spec.get('name', '?')}'"
+    if spec.get("material") is not None:
+        if spec["material"] not in MATERIALS:
+            raise BadJob(f"{at}: material {spec['material']!r} is not one of {sorted(MATERIALS)}; give E_mpa, alpha and material_class instead")
+        m = MATERIALS[spec["material"]]
+        spec = {"E_mpa": m["E"] * 1000.0, "alpha": m["alpha"], **spec}
+        if abs(float(spec["E_mpa"]) / (m["E"] * 1000.0) - 1) > 0.2:             # 20 %: this check's own choice; room for temperature and supplier, none for a wrong unit
+            raise BadJob(f"{at}: E_mpa = {spec['E_mpa']:g} is not {spec['material']}, which has {m['E'] * 1000:g} MPa")
+    cls, E = spec.get("material_class"), float(spec["E_mpa"])
+    if cls is not None:
+        if cls not in E_CLASS_GPA:
+            raise BadJob(f"{at}: material_class {cls!r} is not one of {sorted(E_CLASS_GPA)}")
+        lo, hi = (1000.0 * x for x in E_CLASS_GPA[cls])
+        if not lo <= E <= hi:
+            raise BadJob(f"{at}: E_mpa = {E:g} is outside {lo:g} to {hi:g} MPa, the range of class {cls}; E_mpa is in MPa (207 GPa is 207000)")
+    elif spec.get("material") is None and E <= E_ALL_SOLIDS_GPA[1]:             # as GPa it would be a real solid too, and no number here says which was meant
+        raise BadJob(f"{at}: E_mpa = {E:g} is a soft plastic, rubber, foam or wood in MPa, and a stiff solid if it was meant in GPa: say which with material_class (one of {sorted(E_CLASS_GPA)}) or material")
+    return spec
+
+
 def thermal_check(spec):
     kind = spec.get("kind")
+    if kind != "restrained" and (spec.get("material") is not None or spec.get("material_class") is not None):
+        raise BadJob(f"thermal '{spec.get('name', '?')}': material and material_class are read by kind 'restrained' only")
     _pos(spec, "length_mm", "E_mpa", "radius_mm", "h_w_m2k", "area_m2", "power_w", "current_a", "phases_energised", "limit_mm", "limit_mpa", zero_ok=("limit_mm",))
     from .materials import MATERIALS, MOTORS, motor_surface_m2
     for key in ("alpha", "alpha_a", "alpha_b", "alpha_hole", "alpha_pin"):      # "alpha_a": "6061_T6" reads the coefficient from the material table
@@ -203,6 +228,7 @@ def thermal_check(spec):
         v = growth(spec["alpha_a"], spec["length_mm"], spec["dT_k"]) - growth(spec["alpha_b"], spec["length_mm"], spec["dT_k"])
         return {"name": spec["name"], "value": abs(v), "limit": spec["limit_mm"], "unit": "mm", "pass": abs(v) <= spec["limit_mm"], "what": "difference of the two free expansions over the same length"}
     if kind == "restrained":
+        spec = _modulus(spec)
         v = abs(restrained_stress(spec["E_mpa"], spec["alpha"], spec["dT_k"]))           # cooling pulls as hard as heating pushes
         return {"name": spec["name"], "value": v, "limit": spec["limit_mpa"], "unit": "MPa", "pass": v <= spec["limit_mpa"], "what": "fully restrained bar sigma = E alpha dT"}
     if kind == "fit":
@@ -252,7 +278,7 @@ def section_props(mesh, axis, at_mm):
         cx += p.centroid.x * p.area
         cy += p.centroid.y * p.area
     cx, cy = cx / area, cy / area
-    Iu = Iv = 0.0         # about the centroid: Iu = integral (v - cy)^2 dA, Iv = integral (u - cx)^2 dA
+    Iu = Iv = Iuv = 0.0   # about the centroid: Iu = integral (v - cy)^2 dA, Iv = integral (u - cx)^2 dA
     vmin, vmax, umin, umax = math.inf, -math.inf, math.inf, -math.inf
     for p in geoms:
         for ring, sgn in [(p.exterior, 1.0)] + [(r, -1.0) for r in p.interiors]:
@@ -263,16 +289,18 @@ def section_props(mesh, axis, at_mm):
             orient = 1.0 if (cr.sum() > 0) else -1.0            # make every ring positive, then apply the sign of exterior/hole
             Iu += sgn * orient * np.sum((y * y + y * y1 + y1 * y1) * cr) / 12.0
             Iv += sgn * orient * np.sum((x * x + x * x1 + x1 * x1) * cr) / 12.0
+            Iuv += sgn * orient * np.sum((x * y1 + 2 * x * y + 2 * x1 * y1 + x1 * y) * cr) / 24.0
         b = p.bounds
         umin, vmin, umax, vmax = min(umin, b[0]), min(vmin, b[1]), max(umax, b[2]), max(vmax, b[3])
-    return {"area_mm2": area, "centroid_uv": (cx, cy), "Iu_mm4": Iu, "Iv_mm4": Iv, "c_v_max_mm": max(vmax - cy, cy - vmin), "c_u_max_mm": max(umax - cx, cx - umin),
+    return {"area_mm2": area, "centroid_uv": (cx, cy), "Iu_mm4": Iu, "Iv_mm4": Iv, "Iuv_mm4": Iuv, "c_v_max_mm": max(vmax - cy, cy - vmin), "c_u_max_mm": max(umax - cx, cx - umin),
             "axes_uv": ["xyz"[i] for i in uv]}
 
 
 def section_check(spec, mech, names):
     """axial plus bending stress on a part's section against yield: sigma = F/A + M c / I, n = Sy / sigma.
     spec: {name, part, axis, at, load_n, arm_mm (distance from the section centroid to the load line, in the section's u direction), bend_about: "u"|"v", material, required_n}
-    Numbers may be expressions of the design names."""
+    A negative load_n is compression: the part is then also a column, as long as it is along `axis`, and the lower of the yield factor and the Euler factor pi^2 E I / (K L)^2 / |F| counts.
+    K is "column_k", 2 (one end free) unless given. Numbers may be expressions of the design names."""
     from .design import _num
     from .materials import MATERIALS
     part = mech.parts[spec["part"]]
@@ -292,9 +320,20 @@ def section_check(spec, mech, names):
     # "axial": false when the load is shear across the section (an arm), not tension through it
     mat = MATERIALS[spec["material"]]
     n = mat["sy"] / sig
+    column = ""
+    if F < 0 and spec.get("axial", True):
+        ax, K = "xyz".index(spec["axis"]), float(spec.get("column_k", 2.0))
+        if not 0.5 <= K < math.inf:                       # 0.5 is both ends clamped; nothing holds a column better
+            raise BadJob(f"section '{spec.get('name', '?')}': column_k is {K:g}; it runs from 0.5 (both ends clamped) through 1 (pinned) to 2 (one end free)")
+        L = float(part.mesh.bounds[1][ax] - part.mesh.bounds[0][ax])
+        I2, Iuv = (sp["Iu_mm4"] + sp["Iv_mm4"]) / 2, sp["Iuv_mm4"]
+        Imin = I2 - math.hypot((sp["Iu_mm4"] - sp["Iv_mm4"]) / 2, Iuv)          # the weak principal axis: an angle section buckles about neither u nor v
+        ne = math.pi ** 2 * mat["E"] * 1000.0 * Imin / (K * L) ** 2 / abs(F)
+        column = f"; in compression over {L:.0f} mm: Euler factor pi^2 E I / (K L)^2 / F = {ne:.3g} with K {K:g}{'' if 'column_k' in spec else ' (one end free, taken by default)'}, n is the lower of the two"
+        n = min(n, ne)
     return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": _factor(spec, "required_n", 2.0), "pass": bool(n >= _factor(spec, "required_n", 2.0)),
             "section": sp, "moment_nmm": M, "material": spec["material"], "material_source": mat["source"],
-            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma"}
+            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma" + column}
 
 
 def eval_formulas(specs, names):

@@ -203,6 +203,17 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
     return np.array(out, int).reshape(-1, 2)
 
 
+def off_seams(glue, pairs, n):
+    """glue without the pairs whose two points a seam already joins. Glue keeps its points one layer (4.5 mm) apart and the seam pulls the same two
+    together, so neither holds: on a fine coat such points of the lapel seams stayed 3 to 4 mm open and the leather beside them took the peak stretch
+    (1 Jan 2027)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    p = np.asarray(pairs, int).reshape(-1, 2)
+    root = connected_components(coo_matrix((np.ones(len(p)), (p[:, 0], p[:, 1])), shape=(n, n)), directed=False)[1]
+    return glue[root[glue[:, 0]] != root[glue[:, 1]]]
+
+
 def _in_poly(P, Q):
     """Which points (n, 2) lie inside the closed polygon Q (m, 2): even-odd rule."""
     a, b = Q, np.roll(Q, -1, 0)
@@ -511,6 +522,9 @@ def drape(job, out, log, **opts):
     tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
     pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
     glue = glue_pairs(G, X, pid, log)
+    glue, had = off_seams(glue, G["pairs"], len(X)), len(glue)
+    if len(glue) < had:
+        log("glue_off_seams", dropped=had - len(glue))
     glue_kw = {}
     tp = tie_pairs(G, job.get("point_ties"), log)
     started = np.array([bool(M["piece"].spec.get("start") and not M["piece"].spec.get("glue_at")) for M in G["meshes"]])[pid]
@@ -539,6 +553,11 @@ def drape(job, out, log, **opts):
         if o.get("bend_G_lapel"):  # lapel facing/interfacing: its own flexural rigidity, on pieces whose base is "lapel"
             lp = np.array([G["meshes"][i]["piece"].spec.get("base") == "lapel" for i in pid])
             Gv[lp] = float(o["bend_G_lapel"])
+        if o.get("bend_G_double"):  # opt-in: welts and zip facings are two sheets
+            from .double_layer import doubled
+            two = doubled(G["meshes"], job.get("lines"), pid, uv)
+            Gv[two] = np.maximum(Gv[two], float(o["bend_G_double"]))
+            log("bend_double", vertices=int(two.sum()), G=float(o["bend_G_double"]))
         faced(Gv, G["meshes"], pid, uv)
         stiff = np.ones_like(stiff)
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
@@ -584,11 +603,13 @@ def drape(job, out, log, **opts):
         cl.order = StartOrder(cl, G["meshes"], X, bV, bF, inner=getattr(cl, "order", None), **(job["hold_order"] if isinstance(job["hold_order"], dict) else {}))
         log("hold_order", pairs=cl.order.n)
     if o.get("contact_all") or job.get("contact_pairs"):  # opt-in: no piece may pass through another one, or only those named in contact_pairs
-        from .cloth_contact import ClothContact
-        ordered, skipped = left_alone(job, [M["name"] for M in G["meshes"]])
+        from .cloth_contact import ClothContact, stated_sides
+        names = [M["name"] for M in G["meshes"]]
+        ordered, skipped = left_alone(job, names)
         held = ordered - skipped  # kept a little closer than their own rule keeps them
-        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)))
+        cl.contact = ClothContact(cl, tris, pid, skipped, held=held, near=float(o.get("contact_near", 0.0015)), sides=stated_sides(job.get("order"), names, X, tris, pid))
         # Flat pieces wrapped round the body may have to pass each other while the seams pull in; pieces that start from their 3D shape are already in order
+        cl.contact.final = int(o.get("contact_final", 1 if o.get("contact_all") else 0))  # contact after the last body push of each step
         cl.contact.always = all(M["piece"].spec.get("start") for M in G["meshes"])
         log("contact_all" if not job.get("contact_pairs") else "contact_pairs", stacked_pairs=len(held), left_to_other_rules=len(skipped))
     if o.get("bend_seam_flat") and o.get("bend_G"):
@@ -726,6 +747,8 @@ def drape(job, out, log, **opts):
         raise ValueError(f"bend_release is pose or settle, not {release!r}")
     if release == "pose" or (release and ph0 == 2):
         cl.keep_cross = False
+    if getattr(cl, "contact", None) is not None:
+        cl.contact.closed()
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
         if arms_up or not warm:

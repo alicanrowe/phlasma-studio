@@ -72,18 +72,19 @@ DROP_X = (1.0, 1.04)    # pattern length / drop when worn; more than this is clo
 GIRTH_RATIO = 1.15      # flat / hanging width assumed for a worn coat scored without its pattern
 RAMP = (-40.0, -250.0)  # mm, height range over which the factor comes in (shoulder line to underarm)
 PASS_SIL, PASS_GROUP = 9.0, 8.0
+HUNG_WIDTH = 0.05        # a hung coat against a picture of a hung coat: the fitted width may be off by this much
 JUDGES, PASS_JUDGES = 3, 8.0     # blind judges needed, and their median out of 10
 
 GROUPS = {              # group: (weight, parts)
-    "silhouette": (0.30, ()),
-    "collar": (0.11, ("collar_leaf_wR", "collar_leaf_wL", "snap_collar_wR", "snap_collar_wL")),
-    "lapels": (0.11, ("lapel_wR", "lapel_wL", "neck_opening", "snap_lapel_wR", "snap_lapel_wL")),
-    "d_panel": (0.10, ("d_panel",)),
-    "pockets": (0.08, ("pocket", "pocket_flap", "welt_wR", "welt_wL", "snap_flap")),
+    "silhouette": (0.25, ()),
+    "collar": (0.25, ("collar_leaf_wR", "collar_leaf_wL", "snap_collar_wR", "snap_collar_wL")),
+    "lapels": (0.15, ("lapel_wR", "lapel_wL", "neck_opening", "snap_lapel_wR", "snap_lapel_wL")),
+    "d_panel": (0.07, ("d_panel",)),
+    "pockets": (0.06, ("pocket", "pocket_flap", "welt_wR", "welt_wL", "snap_flap")),
     "zips": (0.10, ("zip_main_lower", "zip_main_upper_wR", "zip_main_upper_wL", "zip_chest_diag", "zip_chest_vert", "zip_hand_wR")),
-    "epaulettes": (0.04, ("epaulette_wR", "epaulette_wL")),
+    "epaulettes": (0.02, ("epaulette_wR", "epaulette_wL")),
     "hem": (0.08, ("hem_wR", "hem_wL")),
-    "edges": (0.08, ()),
+    "edges": (0.05, ()),
 }
 # (full marks at or under, zero at or over), mm unless noted. The full-mark ends sit just above the spread between two people
 # tracing the same photo, so a perfect coat is not marked down for tracing noise.
@@ -94,6 +95,7 @@ TOL = {
     "point": (6.0, 40.0), "corner": (8.0, 30.0), "rise": (8.0, 35.0), "rough": (0.45, 1.3),
     "wiggle": (0.40, 1.3),
     "height": (5.0, 30.0), "side": (6.0, 30.0), "sil_assd_worn": (4.0, 20.0), "taper_worn": (6.0, 18.0),
+    "crown": (10.0, 90.0), "leaf_slope": (4.0, 24.0), "neck_width": (8.0, 140.0), "hung_width": (10.0, 160.0), "sleeve_gap": (2.0, 25.0), "zip_join": (3.0, 25.0),
 }
 
 
@@ -361,10 +363,39 @@ def _hem_facts(line):
 
 
 # ---------------------------------------------------------------- scoring
-def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, through=()):
+def _leaf_slope(leaf, side):
+    """Degrees the outer edge of a collar leaf runs outwards on its way down to the point; 0 is an upright edge. side: -1 or +1, the leaf's side of the picture."""
+    g = affinity.scale(leaf, side, 1, origin=(0, 0))
+    c = np.array(g.convex_hull.exterior.coords)
+    y = c[np.argmax(c[:, 0] - c[:, 1]), 1]                                    # height of the point
+    ys = y + np.linspace(0.12, 0.8, 12) * min(100.0, g.bounds[3] - y)
+    x = [g.intersection(LineString([(-2000, v), (2000, v)])) for v in ys]
+    q = np.array([(v, h.bounds[2]) for v, h in zip(ys, x) if not h.is_empty])
+    return -math.degrees(math.atan(np.polyfit(q[:, 0], q[:, 1], 1)[0])) if len(q) > 3 and np.ptp(q[:, 0]) > 10 else 0.0
+
+
+def _sleeve_gap(D, ys):
+    """Mean empty width between the body and the two sleeves, both sides together, mm."""
+    out = []
+    for y in ys:
+        b, l, r = (D[k].intersection(LineString([(-2000, y), (2000, y)])) for k in ("body", "sleeve_wL", "sleeve_wR"))
+        if not (b.is_empty or l.is_empty or r.is_empty):
+            out.append(max(l.bounds[0] - b.bounds[2], 0.0) + max(b.bounds[0] - r.bounds[2], 0.0))
+    return float(np.mean(out)) if out else 0.0
+
+
+def _zip_join(D):
+    """Smallest distance between an end of the lower main zip and an end of the lapel zip, mm."""
+    a, u = D["zip_main_lower"], D["zip_main_upper_wL"]
+    return float(min(np.hypot(*(p - q)) for p in (a[0], a[-1]) for q in (u[0], u[-1])))
+
+
+def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, through=(), hung=False):
     """Compare two layouts. Returns {total, pass, groups, parts, missing, faults, pose}.
     through: pieces found passing through each other, each a fault.
     pattern_length: length of a worn coat's own flat pattern, back-neck seam to lowest hem, mm (see "Scale of a worn coat").
+    hung: the coat and the reference both hang empty, so no body explains a difference in width. The parts are still compared after
+    the width step, but a fitted width further than HUNG_WIDTH from 1 is a fault.
     posed: a dict to fill with the candidate layout as it was compared, after the pose and width steps (for the overlay)."""
     check(ref)
     check(cand)
@@ -387,7 +418,10 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
     raw, fx = _fit_factor(width_profile(R["body"], ys), width_profile(C["body"], ys), lim)
     if abs(raw - fx) > 0.03:
         faults.append(f"width factor {raw:.2f} is outside {lim[0]}..{lim[1]}: the body is too {'wide' if raw < fx else 'narrow'} below the cuffs")
+    if hung and worn and abs(raw - 1.0) > HUNG_WIDTH:
+        faults.append(f"hangs {abs(1 - 1 / raw) * 100:.0f} % too {'narrow' if raw > 1 else 'wide'} below the cuffs, against a reference that hangs too")
     sl = ("sleeve_wR", "sleeve_wL")
+    as_hung = dict(C)                      # before the width step
     if abs(fx - 1.0) > 0.005:
         r_to = 1.0 / girth_ratio if worn else fx
         wrap = lambda q, B=C["body"]: _rewrap(q, B, fx, r_to / fx, r_to)
@@ -396,7 +430,7 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
     C = {k: (affinity.translate(g, *t) if isinstance(g, Polygon) else g + t) for k, g in C.items()}
     # silhouette: body plus re-hung sleeves
     ang = {k: (axis_angle(R[k]), axis_angle(C[k])) for k in sl}
-    hung, outer = {}, {}
+    rehung, outer = {}, {}
     straight = {k: (_swing(R[k], 0.0), _swing(C[k], 0.0)) for k in sl}
     straight = {k: (q, affinity.translate(p, 0, q.bounds[3] - p.bounds[3])) for k, (q, p) in straight.items()}
     # cuff width: the lowest 20..90 mm of each sleeve against its own end, so a length error does not mix in
@@ -409,13 +443,13 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
         d = _outer(R[k], yy, k) - _outer(g, yy, k)
         off = float(np.nanmean(d))
         outer[k] = float(np.sqrt(np.nanmean((d - off) ** 2)))
-        hung[k] = affinity.translate(g, off, 0)
-    whole = unary_union([C["body"]] + list(hung.values())).buffer(3).buffer(-3)
+        rehung[k] = affinity.translate(g, off, 0)
+    whole = unary_union([C["body"]] + list(rehung.values())).buffer(3).buffer(-3)
     if isinstance(whole, MultiPolygon):
         whole = max(whole.geoms, key=lambda g: g.area)
     whole = Polygon(whole.exterior)
     if posed is not None:
-        geo = {**C, **hung, "silhouette": whole}
+        geo = {**C, **rehung, "silhouette": whole}
         posed.update(cand, parts={k: {"type": ref["parts"][k]["type"], "pts": (_ring(g) if isinstance(g, Polygon) else g).tolist()}
                                   for k, g in geo.items() if k in ref["parts"] and k != "body"})
     sil = {}
@@ -429,6 +463,11 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
     sil["shoulder"] = abs(sh(R) - sh(C))
     g = {"assd": grade(sil["assd"], "sil_assd_worn" if worn else "sil_assd"), "iou": grade(1 - sil["iou"], "sil_iou"), "width": grade(sil["width"], "taper_worn" if worn else "taper"),
          "length": grade(sil["length"], "length"), "shoulder": grade(sil["shoulder"], "shoulder")}
+    if hung and worn:                      # what the width step hides: how wide the coat really hangs, and sleeves standing off a pinched waist
+        sil["hung_width"] = float(np.nanmean(np.abs(width_profile(R["body"], ys) - np.nan_to_num(width_profile(as_hung["body"], ys)))))
+        low, high = max(R[k].bounds[1] for k in sl) + 40, min(R[k].bounds[3] for k in sl) - 180
+        sil["sleeve_gap"] = max(_sleeve_gap(as_hung, np.linspace(low, high, 20)) - _sleeve_gap(R, np.linspace(low, high, 20)), 0.0)
+        g["hung_width"], g["sleeve_gap"] = grade(sil["hung_width"], "hung_width"), grade(sil["sleeve_gap"], "sleeve_gap")
     chest = (ref.get("measures") or {}).get("chest_flat")
     if chest and not worn and not (cand.get("measures") or {}).get("sides_hidden"):                 # size chart (a photo trace has its sides hidden): widest flat body width at underarm height
         sil["chest"] = float(np.nanmax(width_profile(flat_body, np.linspace(-320.0, -230.0, 10))))
@@ -499,6 +538,23 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
                     parts[k]["side"] = float(side)
                     g = min(g, grade(side, "side"))
                 parts[k]["score"] = 0.5 * parts[k]["score"] + 0.5 * g
+    # crown: how wide the top of the collar stands, 8 to 40 mm below its own highest point, before any width step. Leaves in the
+    # right place can still hang from a stand pinched into a tall pointed hood, which the leaves alone do not show
+    if worn:
+        for k, side in (("collar_leaf_wR", -1), ("collar_leaf_wL", 1)):
+            if k in R and k in as_hung:
+                off = _leaf_slope(as_hung[k], side) - _leaf_slope(R[k], side)
+                parts["slope_" + k[-2:]] = {"score": grade(abs(off), "leaf_slope"), "degrees_off": off}
+        if "neck_opening" in R and "neck_opening" in as_hung:
+            under, (a, b) = np.linspace(10.0, 60.0, 9), (R["neck_opening"], as_hung["neck_opening"])
+            d = np.nan_to_num(width_profile(b, b.bounds[3] - under)) - np.nan_to_num(width_profile(a, a.bounds[3] - under))
+            parts["neck_width"] = {"score": grade(float(np.mean(np.abs(d))), "neck_width"), "wider": float(np.mean(d))}
+        if all(k in D for k in ("zip_main_lower", "zip_main_upper_wL") for D in (R, as_hung)):
+            d = max(_zip_join(as_hung) - _zip_join(R), 0.0)
+            parts["zip_join"] = {"score": grade(d, "zip_join"), "further_apart": d}
+        under = np.linspace(8.0, 40.0, 9)
+        d = width_profile(flat_body, flat_body.bounds[3] - under) - width_profile(R["body"], R["body"].bounds[3] - under)
+        parts["collar_crown"] = {"score": grade(float(np.nanmean(np.abs(d))), "crown"), "wider": float(np.nanmean(d))}
     # edges: on the candidate as given, before any pose change
     rough, wiggle = {}, {}
     for k, v in cand["parts"].items():
@@ -515,7 +571,8 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
                       "rough": rough, "wiggle": wiggle}
     if through:                            # cloth inside cloth is not a clean coat however smooth its outline is
         faults += list(through)
-        parts["edges"]["score"] = min(parts["edges"]["score"], 5.0)
+        if not hung:                       # hung sleeves press into the armpit; the worn drape judges that, so here it stays a fault and costs no marks
+            parts["edges"]["score"] = min(parts["edges"]["score"], 5.0)
     # groups
     groups = {}
     for grp, (_, names) in GROUPS.items():
@@ -526,10 +583,18 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
                 groups[grp] = float(0.85 * np.mean(big) + 0.15 * np.mean(sn)) if sn else float(np.mean(big))
         else:
             groups[grp] = parts[grp]["score"]
+    if worn and "collar" in groups:        # half the mean, half the worst: a pinched top or upright leaves change the coat's character wherever the leaves lie
+        slopes = [parts[k]["score"] for k in ("slope_wR", "slope_wL") if k in parts]
+        v = [groups["collar"], parts["collar_crown"]["score"]] + ([float(np.mean(slopes))] if slopes else []) + ([parts["neck_width"]["score"]] if "neck_width" in parts else [])
+        groups["collar"] = min(groups["collar"], float(0.5 * np.mean(v) + 0.5 * min(v)))
+    if "zip_join" in parts and "zips" in groups:
+        groups["zips"] = min(groups["zips"], 0.5 * groups["zips"] + 0.5 * parts["zip_join"]["score"])
     w = {k: GROUPS[k][0] for k in groups}
     rest = [k for k in groups if k != "edges"]
     shape = sum(w[k] * groups[k] for k in rest) / sum(w[k] for k in rest)
     mean = sum(w[k] * (min(groups[k], shape) if k == "edges" else groups[k]) for k in groups) / sum(w.values())     # a clean outline earns nothing for a wrong shape
+    if hung and worn:                      # people mark a coat down for one wrong main feature more than its share of the weight
+        mean -= 0.25 * max(mean - min(groups[k] for k in ("silhouette", "collar", "lapels") if k in groups), 0.0)
     total = min(mean, groups["silhouette"] + 1.0, min(groups.values()) + 3.0)
     ok = groups["silhouette"] >= PASS_SIL and all(v >= PASS_GROUP for k, v in groups.items() if k != "silhouette") and not missing and not faults
     return {"total": round(total, 2), "pass": bool(ok), "weighted_mean": round(mean, 2), "groups": {k: round(v, 2) for k, v in groups.items()},
@@ -537,12 +602,12 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
             "pose": {"pose": cand["pose"], "width_factor": round(fx, 3), "width_factor_raw": round(raw, 3), "sleeve_factor": round(sx, 3), "sleeve_factor_raw": round(sraw, 3), "drop_scale": round(dx, 3), "drop_scale_raw": round(drop_raw, 3), "shift_mm": [round(float(x), 1) for x in t]}}
 
 
-def score_both(ref, flat, worn, posed=None, judges=(), through=()):
+def score_both(ref, flat, worn, posed=None, judges=(), through=(), hung=True):
     """A drape and the pattern it came from: both must pass, the lower total counts.
     judges: overall marks (0..10) of blind judges who saw the reference and the coat; through: pieces found passing through each other (`crossing_faults`)."""
     a = score(ref, flat)
     b = score(ref, worn, girth_ratio=max(1.0 / a["pose"]["width_factor"], 1.0), posed=posed,
-              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]), through=through)
+              pattern_length=-min(y for _, y in flat["parts"]["body"]["pts"]), through=through, hung=hung)
     n, med = len(judges), float(np.median(judges)) if len(judges) else None
     num = a["pass"] and b["pass"]
     why = [] if num else ["numbers"]
@@ -600,11 +665,15 @@ def main(argv=None):
     a.add_argument("reference")
     a.add_argument("candidate", help="layout JSON, or a garment job JSON (flat pattern; add --state for its drape)")
     a.add_argument("--state", help="garment_state.npz of the job's drape")
+    a.add_argument("--hung", action="store_true", help="the drape hangs empty, like the reference (the default with --state)")
+    a.add_argument("--worn", action="store_true", help="the drape is on a body: its width is fitted and not judged")
     a.add_argument("--parts-map", help='JSON piece-name to part map, e.g. {"chest_D*": "d_panel"}')
     a.add_argument("--judges", type=float, nargs="*", default=[], help="overall marks 0..10 of blind judges; a drape passes only with at least three")
     a.add_argument("--json")
     a.add_argument("--overlay")
     o = a.parse_args(argv)
+    if o.hung and (o.worn or not o.state):
+        a.error("--hung needs --state, the hung drape, and cannot go with --worn: without a drape no width is checked")
     ref = load(o.reference)
     with open(o.candidate) as fh:
         cand = json.load(fh)
@@ -620,7 +689,7 @@ def main(argv=None):
             for n in d.get("notes", []):
                 print("note:", n)
     if worn:
-        r = score_both(ref, cand, worn, posed, judges=o.judges, through=crossing_faults(job, o.state))
+        r = score_both(ref, cand, worn, posed, judges=o.judges, through=crossing_faults(job, o.state), hung=not o.worn)
         print("FLAT PATTERN\n" + report(r["flat"]) + "\nDRAPE\n" + report(r["worn"]))
         print(f"COMBINED {r['total']:.1f} / 10  {'PASS' if r['pass'] else 'NOT PASSED: ' + '; '.join(r['not_passed_because'])}")
     else:
