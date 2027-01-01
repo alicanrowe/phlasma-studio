@@ -1,0 +1,2359 @@
+[
+ {
+  "id": "h01",
+  "text": "VESA 100 plate for a monitor arm. 4mm steel, 120mm square with the corners rounded to 10mm, M4 clearance holes, and a 35 mm cable hole dead centre",
+  "expect": "part",
+  "why": "VESA MIS-D 100 is 4 holes on 100 x 100 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     120,
+     120,
+     4
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     4,
+     4.9
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     4,
+     4.9
+    ],
+    "a": 100,
+    "b": 100
+   },
+   {
+    "k": "holes",
+    "d": [
+     34.8,
+     35.3
+    ],
+    "n": 1
+   },
+   {
+    "k": "center",
+    "holes": [
+     34.8,
+     35.3
+    ]
+   },
+   {
+    "k": "corner",
+    "r": [
+     9.9,
+     10.1
+    ],
+    "n": 4
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h02",
+  "text": "Right angle bracket to mount a NEMA23 stepper. Motor face: 38.5mm pilot hole and four 5.2 mm holes on the 47.14 mm square. The foot gets two slots for M6 bolts, 20 mm long or so, so I can tension the belt. aluminium, at least 6mm thick",
+  "expect": "part",
+  "why": "standard motor mount",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     38.3,
+     38.8
+    ],
+    "n": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     5.1,
+     5.4
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     5.1,
+     5.4
+    ],
+    "a": 47.14,
+    "b": 47.14
+   },
+   {
+    "k": "slot",
+    "w": [
+     6,
+     7.1
+    ],
+    "len": [
+     18,
+     28
+    ],
+    "n": 2
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     38.3,
+     38.8
+    ],
+    "b": {
+     "slot": [
+      6,
+      7.1
+     ]
+    },
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h03",
+  "text": "We need steel shelf brackets for a 250 mm deep oak shelf. Three wall screws (#10) in a vertical line, 50 mm apart. Each bracket carries 40 kg spread along the shelf and the tip must not drop more than 1 mm.",
+  "expect": "part",
+  "why": "392 N spread over 250 mm: d=PL^3/8EI needs I=3830 mm4, e.g. a small gusset",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     4.8,
+     5.8
+    ],
+    "n": 3
+   },
+   {
+    "k": "pattern",
+    "kind": "line",
+    "d": [
+     4.8,
+     5.8
+    ],
+    "n": 3,
+    "pitch": 50
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     4.8,
+     5.8
+    ],
+    "v": [
+     225,
+     null
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 392,
+    "fix": {
+     "holes": [
+      4.8,
+      5.8
+     ]
+    },
+    "on": {
+     "spread": true
+    },
+    "dir": "along_line",
+    "defl_max": 1.0
+   }
+  ]
+ },
+ {
+  "id": "h04",
+  "text": "brass coupling nut, hex 12mm across flats, 40 mm long, M5 thread right through",
+  "expect": "part",
+  "why": "turned from hex bar; M5 hole through 12 AF",
+  "facts": [
+   {
+    "k": "across",
+    "v": 12,
+    "n": 3
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.1,
+     5.05
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     4.1,
+     5.05
+    ],
+    "v": [
+     39.8,
+     40.2
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "brass"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h05",
+  "text": "one piece split shaft collar for a 1/2\" shaft, 1-1/8\" OD and 13/32\" wide, clamps with a single #8-32 cap screw. Steel",
+  "expect": "part",
+  "why": "catalogue-type part",
+  "facts": [
+   {
+    "k": "arc",
+    "d": [
+     12.65,
+     12.95
+    ]
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     10.32,
+     [
+      27.5,
+      29
+     ],
+     [
+      27.5,
+      29
+     ]
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "gap",
+    "w": [
+     0.5,
+     4
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     3.3,
+     4.9
+    ],
+    "n": [
+     1,
+     2
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h06",
+  "text": "Pillow block for a 6204 bearing (47 mm OD, 14 wide). Shaft centre 35 mm above the base, two M10 bolts 100 mm apart holding it down. Aluminum.",
+  "expect": "part",
+  "why": "bearing seat with 11.5 mm under it",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     46.9,
+     47.1
+    ],
+    "n": 1
+   },
+   {
+    "k": "axis_to_face",
+    "holes": [
+     46.9,
+     47.1
+    ],
+    "dist": 35
+   },
+   {
+    "k": "holes",
+    "d": [
+     10,
+     12.2
+    ],
+    "n": 2
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     10,
+     12.2
+    ],
+    "dist": 100
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     46.9,
+     47.1
+    ],
+    "b": [
+     10,
+     12.2
+    ],
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h07",
+  "text": "Drilling template for 32mm system cabinet sides: a flat strip with 10 holes of 5 mm in a row at 32 mm spacing, the row 37 mm from the front edge. 6 mm clear acrylic is fine, or aluminium.",
+  "expect": "part",
+  "why": "row is 288 mm long",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     4.95,
+     5.3
+    ],
+    "n": 10
+   },
+   {
+    "k": "pattern",
+    "kind": "line",
+    "d": [
+     4.95,
+     5.3
+    ],
+    "n": 10,
+    "pitch": 32
+   },
+   {
+    "k": "axis_to_face",
+    "holes": [
+     4.95,
+     5.3
+    ],
+    "dist": 37
+   },
+   {
+    "k": "across",
+    "v": 6
+   },
+   {
+    "k": "material",
+    "any": [
+     "acryl",
+     "pmma",
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h08",
+  "text": "Small optical breadboard, 200 x 150 x 12.7 mm aluminium, M6 tapped holes on a 25 mm grid, 7 by 5 holes, centred on the plate",
+  "expect": "part",
+  "why": "35 holes, 150 x 100 mm field",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     200,
+     150,
+     12.7
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.9,
+     6.05
+    ],
+    "n": 35
+   },
+   {
+    "k": "pattern",
+    "kind": "grid",
+    "d": [
+     4.9,
+     6.05
+    ],
+    "nu": 7,
+    "nv": 5,
+    "pu": 25,
+    "pv": 25
+   },
+   {
+    "k": "center",
+    "holes": [
+     4.9,
+     6.05
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h09",
+  "text": "hub to put a wheel on a 6mm motor shaft. 22 mm OD flange with 4 M3 tapped holes on a 16mm bolt circle, 12 mm long overall, plus a M3 set screw from the side. 6061",
+  "expect": "part",
+  "why": "set screw radial to the bore",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     5.95,
+     6.2
+    ],
+    "n": 1
+   },
+   {
+    "k": "boss",
+    "d": [
+     21.9,
+     22.1
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     2.4,
+     3.05
+    ],
+    "n": 5
+   },
+   {
+    "k": "pattern",
+    "kind": "bcd",
+    "d": [
+     2.4,
+     3.05
+    ],
+    "n": 4,
+    "dia": 16
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     5.95,
+     6.2
+    ],
+    "v": [
+     11.8,
+     12.2
+    ]
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     5.95,
+     6.2
+    ],
+    "b": [
+     2.4,
+     3.05
+    ],
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h10",
+  "text": "Robot arm link, aluminium, 150 mm between the two joint centres. Both ends hold a 6804 bearing (32 mm OD, 7 mm wide). It sees 20 N in its own plane at one end with the other held, and has to come in under 60 grams.",
+  "expect": "part",
+  "why": "M=3 Nm; rings 32/40 mm are about 9 g each and the web about 15 g",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     31.9,
+     32.1
+    ],
+    "n": 2
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     31.9,
+     32.1
+    ],
+    "dist": 150
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061",
+     "7075"
+    ]
+   },
+   {
+    "k": "mass",
+    "max": 0.06
+   },
+   {
+    "k": "load",
+    "N": 20,
+    "fix": {
+     "holes": [
+      31.9,
+      32.1
+     ],
+     "pick": 0
+    },
+    "on": {
+     "holes": [
+      31.9,
+      32.1
+     ],
+     "pick": 1
+    },
+    "dir": "perp_line"
+   }
+  ]
+ },
+ {
+  "id": "h11",
+  "text": "shim washer stainless 0.5mm thick 30 mm od 20.1 id",
+  "expect": "part",
+  "why": "laser or etched shim",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     30,
+     30,
+     0.5
+    ],
+    "tol": 0.1
+   },
+   {
+    "k": "holes",
+    "d": [
+     20.0,
+     20.2
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "material",
+    "any": [
+     "stainless",
+     "304",
+     "316"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h12",
+  "text": "Drawer pull from 10 mm square brass bar. 128 mm hole centers, stands 30 mm off the drawer front, tapped M4 from the back into each leg",
+  "expect": "part",
+  "why": "solid bar handle",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     3.2,
+     4.05
+    ],
+    "n": 2,
+    "through": false
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     3.2,
+     4.05
+    ],
+    "dist": 128
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     3.2,
+     4.05
+    ],
+    "v": [
+     29.5,
+     42
+    ]
+   },
+   {
+    "k": "across",
+    "v": 10
+   },
+   {
+    "k": "material",
+    "any": [
+     "brass"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h13",
+  "text": "Ceiling eye plate for a hoist: base with four M10 holes on 80 x 80, one lug with a 25mm hole for the shackle. Straight pull of 5 kN, safety factor 3 on yield. S355 or similar steel.",
+  "expect": "part",
+  "why": "12 mm base: M about 70 Nm gives about 30 MPa",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     10,
+     12.2
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     10,
+     12.2
+    ],
+    "a": 80,
+    "b": 80
+   },
+   {
+    "k": "holes",
+    "d": [
+     24.8,
+     26
+    ],
+    "n": 1
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     10,
+     12.2
+    ],
+    "b": [
+     24.8,
+     26
+    ],
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018",
+     "s355"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 5000,
+    "fix": {
+     "holes": [
+      10,
+      12.2
+     ]
+    },
+    "on": {
+     "holes": [
+      24.8,
+      26
+     ]
+    },
+    "dir": "along_fix",
+    "sf": 3
+   }
+  ]
+ },
+ {
+  "id": "h14",
+  "text": "Flat tie bar, 3/8 thick steel, two 5/8\" holes six inches apart, needs to take 3000 lbs in tension",
+  "expect": "part",
+  "why": "13.3 kN over a (38-16) x 9.5 net section is 64 MPa",
+  "facts": [
+   {
+    "k": "across",
+    "v": 9.525
+   },
+   {
+    "k": "holes",
+    "d": [
+     15.8,
+     16.9
+    ],
+    "n": 2,
+    "through": true
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     15.8,
+     16.9
+    ],
+    "dist": 152.4
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 13345,
+    "fix": {
+     "holes": [
+      15.8,
+      16.9
+     ],
+     "pick": 0
+    },
+    "on": {
+     "holes": [
+      15.8,
+      16.9
+     ],
+     "pick": 1
+    },
+    "dir": "along_line"
+   }
+  ]
+ },
+ {
+  "id": "h15",
+  "text": "Air manifold, 1 x 1 x 4 inch 6061 bar, 1/4 inch gallery drilled end to end, and four 1/8 NPT ports on one side breaking into it, evenly spaced",
+  "expect": "part",
+  "why": "1/8 NPT tap drill 8.4-8.7 mm, major 10.3",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     25.4,
+     25.4,
+     101.6
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     6.3,
+     6.5
+    ],
+    "n": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     8.3,
+     10.4
+    ],
+    "n": 4
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     6.3,
+     6.5
+    ],
+    "b": [
+     8.3,
+     10.4
+    ],
+    "deg": 90
+   },
+   {
+    "k": "pattern",
+    "kind": "line",
+    "d": [
+     8.3,
+     10.4
+    ],
+    "n": 4
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h16",
+  "text": "Spur gear, module 2, 24 teeth, 12 mm face width, 10mm bore, steel",
+  "expect": "part",
+  "why": "OD = 2 x 26 = 52 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     52,
+     52,
+     12
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "holes",
+    "d": [
+     9.95,
+     10.1
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "ring",
+    "n": 24
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "4140",
+     "1045",
+     "c45",
+     "s235"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h17",
+  "text": "Encoder disc: 60 mm diameter, 1.5 mm thick, 8 mm bore, 30 evenly spaced radial slots 2mm wide near the rim. Black acetal or steel whatever",
+  "expect": "part",
+  "why": "12 deg pitch is 5.2 mm at r=25, so 2 mm slots fit",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     60,
+     60,
+     1.5
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "holes",
+    "d": [
+     7.95,
+     8.2
+    ],
+    "n": 1
+   },
+   {
+    "k": "ring",
+    "n": 30
+   }
+  ]
+ },
+ {
+  "id": "h18",
+  "text": "angled drill guide block, aluminium, 50 x 50 x 30 mm tall, with one 8 mm hole going through it at 15 degrees off vertical",
+  "expect": "part",
+  "why": "30 tan15 = 8 mm run-out fits easily",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     50,
+     50,
+     30
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     7.95,
+     8.3
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "axis_tilt",
+    "holes": [
+     7.95,
+     8.3
+    ],
+    "deg": 15
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h19",
+  "text": "open top project box, ABS print, inside 100 x 60 x 40 mm, walls and floor 2.5mm",
+  "expect": "part",
+  "why": "outside 105 x 65 x 42.5",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     105,
+     65,
+     42.5
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "gap",
+    "w": [
+     99.8,
+     100.3
+    ]
+   },
+   {
+    "k": "gap",
+    "w": [
+     59.8,
+     60.3
+    ]
+   },
+   {
+    "k": "volume",
+    "v": [
+     44000,
+     54000
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "abs"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h20",
+  "text": "U channel folded from 2 mm 5052, 50mm wide outside, 30 mm flanges, 200 long",
+  "expect": "part",
+  "why": "2 bends",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     200,
+     50,
+     30
+    ],
+    "tol": 0.4
+   },
+   {
+    "k": "gap",
+    "w": [
+     45.7,
+     46.3
+    ]
+   },
+   {
+    "k": "volume",
+    "v": [
+     37000,
+     43500
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "5052"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h21",
+  "text": "Z bracket bent out of 1.5mm steel sheet, 40 mm wide, 20 mm offset between the two flanges, each flange 25mm long with a single 5.5 mm hole in it.",
+  "expect": "part",
+  "why": "two opposite bends",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     5.4,
+     5.6
+    ],
+    "n": 2,
+    "through": true
+   },
+   {
+    "k": "across",
+    "v": 1.5
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     40,
+     [
+      18,
+      23.5
+     ],
+     [
+      46,
+      54
+     ]
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     5.4,
+     5.6
+    ],
+    "b": [
+     5.4,
+     5.6
+    ],
+    "deg": 0
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h22",
+  "text": "Action camera mount base: three prongs each 3 mm thick with 3.2 mm gaps, 5mm bolt through them, on a flat 40x40 foot that has four M3 screw holes. Nylon or PETG print",
+  "expect": "part",
+  "why": "prong stack 15.4 mm",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     4.95,
+     5.5
+    ],
+    "n": [
+     1,
+     3
+    ]
+   },
+   {
+    "k": "gap",
+    "w": [
+     3.1,
+     3.4
+    ],
+    "n": 2
+   },
+   {
+    "k": "holes",
+    "d": [
+     3,
+     3.7
+    ],
+    "n": 4
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     4.95,
+     5.5
+    ],
+    "b": [
+     3,
+     3.7
+    ],
+    "deg": 90
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     40,
+     40,
+     null
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "material",
+    "any": [
+     "nylon",
+     "pa12",
+     "pa6",
+     "petg"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h23",
+  "text": "Handwheel 100 mm diameter with 5 spokes, hub bored 12mm with a 4 mm keyway, rim roughly 10 mm wide. cast look not needed, just mill it from alu plate",
+  "expect": "part",
+  "why": "one-piece spoked wheel",
+  "facts": [
+   {
+    "k": "arc",
+    "d": [
+     11.95,
+     12.1
+    ]
+   },
+   {
+    "k": "boss",
+    "d": [
+     99.5,
+     100.5
+    ]
+   },
+   {
+    "k": "ring",
+    "n": 5
+   },
+   {
+    "k": "gap",
+    "w": [
+     3.95,
+     4.1
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h24",
+  "text": "wedge, 150 x 100 mm footprint, sloping up at 15 degrees along the long side, thin edge 5 mm. PLA",
+  "expect": "part",
+  "why": "tall edge 5+150 tan15 = 45.2 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     150,
+     100,
+     45.2
+    ],
+    "tol": 0.6
+   },
+   {
+    "k": "plane_angle",
+    "deg": 15
+   },
+   {
+    "k": "material",
+    "any": [
+     "pla"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h25",
+  "text": "aluminum french cleat, 12\" long, 1/4 inch stock, 45 degree lip on the top edge, five countersunk holes for #8 screws every 2.5 inches",
+  "expect": "part",
+  "why": "machined bar with a bevel",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     304.8,
+     null,
+     null
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "plane_angle",
+    "deg": 45
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.1,
+     5.1
+    ],
+    "n": 5,
+    "csk": true
+   },
+   {
+    "k": "pattern",
+    "kind": "line",
+    "d": [
+     4.1,
+     5.1
+    ],
+    "n": 5,
+    "pitch": 63.5
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h26",
+  "text": "Cable grommet for a desk top. Body 59.5 mm diameter to drop in a 60 mm hole, 70mm flange 3mm thick, 50 mm opening, 20 mm tall in total. Delrin",
+  "expect": "part",
+  "why": "turned ring",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     70,
+     70,
+     20
+    ],
+    "tol": 0.2
+   },
+   {
+    "k": "boss",
+    "d": [
+     59.4,
+     59.6
+    ],
+    "len": [
+     16.5,
+     17.1
+    ]
+   },
+   {
+    "k": "boss",
+    "d": [
+     69.8,
+     70.2
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     49.8,
+     50.2
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "material",
+    "any": [
+     "delrin",
+     "acetal",
+     "pom"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h27",
+  "text": "Riser block for a toggle clamp, 60x40x25, 6061. Four M6 tapped holes on top at 41 x 26, two 6 mm dowel holes on the centreline 50 mm apart.",
+  "expect": "part",
+  "why": "dowels 5 mm from the ends leave 2 mm wall",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     60,
+     40,
+     25
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.9,
+     6.12
+    ],
+    "n": 6
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     4.9,
+     6.05
+    ],
+    "a": 41,
+    "b": 26
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     5.95,
+     6.12
+    ],
+    "dist": 50
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h28",
+  "text": "Cuvette holder for the spectrometer, takes a standard 12.5 mm square cuvette, 35 mm deep pocket, with a 6mm hole straight through both sides for the beam, 15 mm above the pocket floor. Black ABS or whatever prints",
+  "expect": "part",
+  "why": "pocket with about 0.2 mm clearance",
+  "facts": [
+   {
+    "k": "gap",
+    "w": [
+     12.5,
+     13.1
+    ],
+    "n": 2
+   },
+   {
+    "k": "holes",
+    "d": [
+     5.9,
+     6.3
+    ],
+    "n": [
+     1,
+     2
+    ]
+   },
+   {
+    "k": "axis_to_face",
+    "holes": [
+     5.9,
+     6.3
+    ],
+    "dist": 15
+   }
+  ]
+ },
+ {
+  "id": "h29",
+  "text": "Comb bar for hanging 6 pipettes on the wall: 6 U-shaped notches 14 mm wide, 40mm apart, 30 mm deep, bar 8 mm thick acrylic",
+  "expect": "part",
+  "why": "5 x 40 + 14 = 214 mm plus ends",
+  "facts": [
+   {
+    "k": "across",
+    "v": 8
+   },
+   {
+    "k": "gap",
+    "w": [
+     13.8,
+     14.3
+    ],
+    "n": 6
+   },
+   {
+    "k": "runs",
+    "n": 7
+   },
+   {
+    "k": "material",
+    "any": [
+     "acryl",
+     "pmma"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h30",
+  "text": "Bottom plate for a small quad, 2mm carbon fibre, M3 holes at 30.5 x 30.5 for the flight controller stack, less than 20 g please",
+  "expect": "part",
+  "why": "100 x 50 x 2 mm of CFRP at 1.6 g/cm3 is 16 g",
+  "facts": [
+   {
+    "k": "across",
+    "v": 2
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 30.5,
+    "b": 30.5
+   },
+   {
+    "k": "mass",
+    "max": 0.02
+   },
+   {
+    "k": "material",
+    "any": [
+     "carbon",
+     "cfrp"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h31",
+  "text": "crank disc 60 od x 10 thick steel, 12 mm bore in the centre and a 6mm crank pin hole at 20mm throw",
+  "expect": "part",
+  "why": "40 mm stroke crank",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     60,
+     60,
+     10
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "holes",
+    "d": [
+     11.95,
+     12.15
+    ],
+    "n": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     5.9,
+     6.15
+    ],
+    "n": 1
+   },
+   {
+    "k": "hole_dist",
+    "a": [
+     11.95,
+     12.15
+    ],
+    "b": [
+     5.9,
+     6.15
+    ],
+    "dist": 20
+   },
+   {
+    "k": "center",
+    "holes": [
+     11.95,
+     12.15
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h32",
+  "text": "Rope sheave for 8 mm rope, 80 mm outside diameter, 15mm wide, 12 mm bore. nylon",
+  "expect": "part",
+  "why": "U groove of about 8.5 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     80,
+     80,
+     15
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     11.95,
+     12.3
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "volume",
+    "v": [
+     30000,
+     71000
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "nylon",
+     "pa6",
+     "pa66"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h33",
+  "text": "Platform for a weighing rig, aluminium plate 200 x 200 mm, sits on four M8 bolts at 180 x 180. 50 kg gets set down in the middle and it can't sag more than 0.3 mm.",
+  "expect": "part",
+  "why": "corner-supported plate, w=0.039 P a^2/D: 8 mm gives about 0.19 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     200,
+     200,
+     null
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "holes",
+    "d": [
+     8,
+     10
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     8,
+     10
+    ],
+    "a": 180,
+    "b": 180
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 490,
+    "fix": {
+     "holes": [
+      8,
+      10
+     ]
+    },
+    "on": {
+     "center_patch": 40
+    },
+    "dir": "along_fix",
+    "defl_max": 0.3
+   }
+  ]
+ },
+ {
+  "id": "h34",
+  "text": "Open cradle bracket for a 28 mm curtain pole. Pole centre 80mm from the wall, two screw holes for 4 mm screws, should hold 6 kg of curtain. Steel or brass.",
+  "expect": "part",
+  "why": "59 N at 80 mm = 4.7 Nm",
+  "facts": [
+   {
+    "k": "arc",
+    "d": [
+     28,
+     31
+    ]
+   },
+   {
+    "k": "axis_to_face",
+    "arc": [
+     28,
+     31
+    ],
+    "dist": 80,
+    "tol": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     4,
+     5
+    ],
+    "n": 2
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018",
+     "brass"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 59,
+    "fix": {
+     "holes": [
+      4,
+      5
+     ]
+    },
+    "on": {
+     "arc": [
+      28,
+      31
+     ]
+    },
+    "dir": "perp_both"
+   }
+  ]
+ },
+ {
+  "id": "h35",
+  "text": "Need a hanging sign bracket that sticks out 18 inches from a brick wall with 25 lbs at the end. Mounting plate with four 5/16 lag bolts, 3\" x 5\" pattern. Steel, powder coated after.",
+  "expect": "part",
+  "why": "111 N x 457 mm = 50.8 Nm; a 1 in square bar has S=2730 mm3, 19 MPa",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     7.9,
+     9.6
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     7.9,
+     9.6
+    ],
+    "a": 76.2,
+    "b": 127
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     7.9,
+     9.6
+    ],
+    "v": [
+     457,
+     null
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 111.2,
+    "fix": {
+     "holes": [
+      7.9,
+      9.6
+     ]
+    },
+    "on": {
+     "reach": 457
+    },
+    "dir": "perp_fix"
+   }
+  ]
+ },
+ {
+  "id": "h36",
+  "text": "timber angle connector 90x90x65 wide, 2.5mm galvanised steel, in each leg four 5 mm nail holes and one 11 mm bolt hole",
+  "expect": "part",
+  "why": "standard carpentry angle",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     90,
+     90,
+     65
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.9,
+     5.2
+    ],
+    "n": 8
+   },
+   {
+    "k": "holes",
+    "d": [
+     10.8,
+     11.3
+    ],
+    "n": 2
+   },
+   {
+    "k": "across",
+    "v": 2.5
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     10.8,
+     11.3
+    ],
+    "b": [
+     10.8,
+     11.3
+    ],
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018",
+     "galvan"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h37",
+  "text": "Flanged bushing bronze. bore 12, OD 16, overall length 20, flange 22 dia x 3 thick",
+  "expect": "part",
+  "why": "catalogue plain bearing",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     22,
+     22,
+     20
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "holes",
+    "d": [
+     11.95,
+     12.1
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "boss",
+    "d": [
+     15.9,
+     16.1
+    ],
+    "len": [
+     16.8,
+     17.1
+    ]
+   },
+   {
+    "k": "boss",
+    "d": [
+     21.8,
+     22.2
+    ],
+    "len": [
+     2.8,
+     3.1
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "bronze"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h38",
+  "text": "Eccentric bushing: 30mm OD, 12 mm bore offset 3 mm from centre, 15 long, steel",
+  "expect": "part",
+  "why": "min wall 6 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     30,
+     30,
+     15
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "holes",
+    "d": [
+     11.95,
+     12.15
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "hole_dist",
+    "a": [
+     11.95,
+     12.15
+    ],
+    "b": {
+     "boss": [
+      29.9,
+      30.1
+     ]
+    },
+    "dist": 3,
+    "tol": 0.1
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h39",
+  "text": "flat open ended spanner for a 36mm nut, laser cut from 5 mm steel, 180 long, should survive 40 Nm",
+  "expect": "part",
+  "why": "267 N at 150 mm; handle 25 x 5 has S=520 mm3, 77 MPa",
+  "facts": [
+   {
+    "k": "gap",
+    "w": [
+     36,
+     36.8
+    ]
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     180,
+     5,
+     null
+    ],
+    "tol": 2
+   },
+   {
+    "k": "across",
+    "v": 5
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 267,
+    "fix": {
+     "gap": [
+      36,
+      36.8
+     ]
+    },
+    "on": {
+     "far_from_fix": 0.12
+    },
+    "dir": "perp_thin"
+   }
+  ]
+ },
+ {
+  "id": "h40",
+  "text": "Antenna mast plate, 1/4\" aluminum 6 x 4 in. Two u-bolts for 2\" pipe, so 3/8 holes 2-3/8 inch apart, and the pairs 3 in apart",
+  "expect": "part",
+  "why": "60.3 x 76.2 mm pattern inside 152 x 102",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     152.4,
+     101.6,
+     6.35
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     9.5,
+     11.2
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     9.5,
+     11.2
+    ],
+    "a": 60.3,
+    "b": 76.2
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061",
+     "5052"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h41",
+  "text": "raspberry pi 4 mounting plate, 3 mm acrylic 100 x 70, holes for M2.5 at 58 x 49",
+  "expect": "part",
+  "why": "Pi hole pattern given",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     100,
+     70,
+     3
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     2.5,
+     3.1
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     2.5,
+     3.1
+    ],
+    "a": 58,
+    "b": 49
+   },
+   {
+    "k": "material",
+    "any": [
+     "acryl",
+     "pmma"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h42",
+  "text": "Gantry carriage plate for two MGN12H blocks on one rail. Each block has four M3 holes at 20 x 20, block centres 70 mm apart. 6 mm 6061.",
+  "expect": "part",
+  "why": "8 clearance holes in two groups",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     3,
+     3.7
+    ],
+    "n": 8
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 20,
+    "b": 20
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 70,
+    "b": 20
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 90,
+    "b": 20
+   },
+   {
+    "k": "across",
+    "v": 6
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h43",
+  "text": "Gripper finger for my robot, nylon print, 80 mm long, two M3 mounting holes 10mm apart at the base, a 90 degree V notch near the tip for gripping round bars. Tip sees 15 N.",
+  "expect": "part",
+  "why": "1.2 Nm; 15 x 10 mm section has S=375 mm3, 3.2 MPa",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     3,
+     3.7
+    ],
+    "n": 2
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     3,
+     3.7
+    ],
+    "dist": 10
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     80,
+     null,
+     null
+    ],
+    "tol": 1
+   },
+   {
+    "k": "plane_angle",
+    "deg": 90,
+    "oblique": true
+   },
+   {
+    "k": "material",
+    "any": [
+     "nylon",
+     "pa12",
+     "pa6"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 15,
+    "fix": {
+     "holes": [
+      3,
+      3.7
+     ]
+    },
+    "on": {
+     "far_from_fix": 0.15
+    },
+    "dir": "perp_any"
+   }
+  ]
+ },
+ {
+  "id": "h44",
+  "text": "stainless drain cover, round, 95mm across, 2 mm thick, at least 30 holes of 6 mm",
+  "expect": "part",
+  "why": "30 holes of 28 mm2 in 7088 mm2",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     95,
+     95,
+     2
+    ],
+    "tol": 0.2
+   },
+   {
+    "k": "holes",
+    "d": [
+     5.9,
+     6.1
+    ],
+    "n": [
+     30,
+     400
+    ],
+    "through": true
+   },
+   {
+    "k": "material",
+    "any": [
+     "stainless",
+     "304",
+     "316"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h45",
+  "text": "Drive shaft 20mm dia, 200 mm long, C45 steel. One end has a keyway 6 wide, 3.5 deep, 40 long; the other end an M6 tapped hole in the centre, 15 deep",
+  "expect": "part",
+  "why": "DIN 6885 key for 20 mm",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     200,
+     20,
+     20
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "gap",
+    "w": [
+     5.9,
+     6.1
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     4.9,
+     6.05
+    ],
+    "n": 1,
+    "through": false
+   },
+   {
+    "k": "material",
+    "any": [
+     "c45",
+     "1045",
+     "steel"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "h46",
+  "text": "a plate with two 10 mm holes at 8 mm centre distance, and there must be at least 2 mm of metal left between them. 5mm steel",
+  "expect": "impossible",
+  "why": "gap between holes = 8 - 10 = -2 mm",
+  "facts": []
+ },
+ {
+  "id": "h47",
+  "text": "Aluminium rod, 5 mm diameter, one metre long, clamped at one end only, holds 10 kg at the free end with less than 1 mm of droop",
+  "expect": "impossible",
+  "why": "I=30.7 mm4, d=98.1*1000^3/(3*68900*30.7)=15.5 m; stress M/S=98100/12.3=8000 MPa",
+  "facts": []
+ },
+ {
+  "id": "h48",
+  "text": "Bushing with a 20 mm outside diameter and a 25mm bore, 30 long, bronze.",
+  "expect": "impossible",
+  "why": "bore is larger than the outside diameter",
+  "facts": []
+ },
+ {
+  "id": "h49",
+  "text": "Solid round tie rod, 6 mm dia max, 6061-T6, has to carry 5 tonnes in straight tension without yielding",
+  "expect": "impossible",
+  "why": "49050 N / 28.3 mm2 = 1735 MPa against 276 MPa",
+  "facts": []
+ },
+ {
+  "id": "h50",
+  "text": "Nylon 66 bracket, two M5 holes 30mm apart, holds 20 N at 40 mm, and it lives inside a furnace at 400 C continuously",
+  "expect": "impossible",
+  "why": "PA66 melts near 260 C",
+  "facts": []
+ },
+ {
+  "id": "h51",
+  "text": "Shelf from solid aluminium plate, max 3 mm thick and dead flat (no ribs or folds), 1200 x 300, supported only along the two short ends, 80 kg in the middle, sag under 2mm",
+  "expect": "impossible",
+  "why": "I=300*27/12=675 mm4, d=785*1200^3/(48*68900*675)=608 mm",
+  "facts": []
+ },
+ {
+  "id": "h52",
+  "text": "3 mm thick flat plate, M8 socket cap screws must sit fully flush in counterbores 9 mm deep, no bosses or raised areas on either side. Steel, 4 holes 60x60",
+  "expect": "impossible",
+  "why": "counterbore 9 mm deep in a 3 mm plate",
+  "facts": []
+ },
+ {
+  "id": "h53",
+  "text": "Hub ring, 40mm OD, 30 mm bore, with six M6 through holes on a 25 mm bolt circle parallel to the bore",
+  "expect": "impossible",
+  "why": "the 12.5 mm bolt radius lies inside the 15 mm bore radius",
+  "facts": []
+ },
+ {
+  "id": "h54",
+  "text": "make me a bracket",
+  "expect": "refuse",
+  "why": "nothing stated",
+  "facts": []
+ },
+ {
+  "id": "h55",
+  "text": "Planetary gearbox 10:1 with housing, bearings and output shaft for a 750W servo",
+  "expect": "refuse",
+  "why": "assembly of many moving parts",
+  "facts": []
+ },
+ {
+  "id": "h56",
+  "text": "the plastic part on my washing machine door snapped, can you make a replacement",
+  "expect": "refuse",
+  "why": "no dimensions or description",
+  "facts": []
+ },
+ {
+  "id": "h57",
+  "text": "Need a strong metal part, medium size, should hold quite a lot of weight, as cheap as possible",
+  "expect": "refuse",
+  "why": "no shape, interface, size or load value",
+  "facts": []
+ },
+ {
+  "id": "h58",
+  "text": "two arm linkage with ball joints at each end so it can swivel, about 200mm reach, for a desk lamp",
+  "expect": "refuse",
+  "why": "articulated assembly, not one rigid part",
+  "facts": []
+ },
+ {
+  "id": "h59",
+  "text": "PCB with an ESP32 and a 3.3V regulator, usb-c, two layers, 50x30 mm",
+  "expect": "refuse",
+  "why": "an electronic board, not a mechanical part",
+  "facts": []
+ },
+ {
+  "id": "h60",
+  "text": "same as the last one but 20% bigger and stronger",
+  "expect": "refuse",
+  "why": "refers to an unknown previous part",
+  "facts": []
+ }
+]

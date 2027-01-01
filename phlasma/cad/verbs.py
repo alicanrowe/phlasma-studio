@@ -1070,6 +1070,7 @@ from .solid_fea import solid_fea as _solid_fea  # noqa: E402
 _cam3d = _lazy('cam3d', 'cam3d', 'mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
 _laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut)')
 
+from ..request.run import make as _make  # noqa: E402 - run.py imports the other stages and the CAD kernel only when it runs
 from .part_check import part_check as _part_check  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
 
@@ -1095,6 +1096,7 @@ VERBS = {
     "judge": judge,
     "laser_p3": _laser_p3,
     "linkage": linkage,
+    "make": _make,
     "mech": mech,
     "mech_mates": mech_mates,
     "mold": _mold_verb,

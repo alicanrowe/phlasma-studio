@@ -25,6 +25,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `judge` | `verbs.py` | physics is the judge: simulated verdicts decide pass/fail, the old rules only warn (see judge.py). |
 | `laser_p3` | `verbs.py` | parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut) |
 | `linkage` | `verbs.py` | planar linkage kinematics from the constraint solver: sweep the driven angle, solve every pose, report reach, singular poses, |
+| `make` | `run.py` | `phlasma cad make job.json`: {"text": "a plain request for one part"} or {"spec": {...}} -> STEP, STL, GLB, DXF (flat parts), drawing, sealed record, report.md and make.json, or the reason why not |
 | `mech` | `verbs.py` | assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable. |
 | `mech_mates` | `verbs.py` | cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed |
 | `mold` | `mold.py` | ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts, |
