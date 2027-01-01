@@ -22,7 +22,7 @@ def _picked(e):
     if "teeth" in e:
         return f"{e['sizes_tried']} sizes tried: {e['teeth'][0]} and {e['teeth'][1]} teeth, module {e['module_mm']:g}, {e['face_mm']:g} mm wide"
     if "key_mm" in e:
-        return "{} x {} x {} mm key".format(*e["key_mm"])
+        return "{} \u00d7 {} \u00d7 {} mm key".format(*e["key_mm"])
     if "wall_mm" in e:
         return f"{e['wall_mm']:g} mm wall, {e['cap_mm']:g} mm caps, {e['bolts']} bolts a cap"
     return ""
@@ -53,9 +53,9 @@ class Progress:
             return {"stage": first, "pct": None, "detail": _picked(e)}
         if ev == "drive_tried":
             self.tried += 1
-            return {"stage": first, "pct": None, "detail": f"{e['axis'].upper()} axis, {e['motor']} on a {e['lead']:g} mm lead screw: " + (f"{e['margin']:.1f}x the torque it needs" if e["margin"] else "too fast or too weak")}
+            return {"stage": first, "pct": None, "detail": f"{e['axis'].upper()} axis, {e['motor']} on a {e['lead']:g} mm lead screw: " + (f"{e['margin']:.1f}\u00d7 the torque it needs" if e["margin"] else "too fast or too weak")}
         if ev == "axis":
-            return {"stage": first, "pct": None, "detail": f"{e['axis'].upper()} axis: {e['motor']} on a {e['lead']:g} mm lead screw, {e['margin']:.1f}x the torque it needs"}
+            return {"stage": first, "pct": None, "detail": f"{e['axis'].upper()} axis: {e['motor']} on a {e['lead']:g} mm lead screw, {e['margin']:.1f}\u00d7 the torque it needs"}
         if ev == "search":
             def size(p, kg):
                 return {"set": {f"{k}_mm": round(v, 3) for k, v in p.items()}, "mass_g": round(kg * 1000, 1)}

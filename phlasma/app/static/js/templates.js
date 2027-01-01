@@ -1,15 +1,15 @@
 // How each kind of part is said. {key} is a live quantity; `main` holds what the part must do, `tail` the finer points.
 // Anything the catalog lists that a template leaves out is added at the end, so a new input is never hidden.
-import { exact, num, shown, shownUnit, unit } from './format.js';
+import { exact, num, scaleOf, shown, shownUnit, unit } from './format.js';
 
 const T = {
-  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
+  clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} in and squeezes with {force_n} {~force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
   stage: { main: 'A two-axis stage with {x_travel_mm} by {y_travel_mm} of travel, carrying {payload_kg} at {max_speed_mm_s}',
     tail: 'Speeding up at {accel_mm_s2}, against {process_force_n}, in steps of {resolution_mm}, with motors {required_margin} as strong as needed' },
-  spring: { main: 'A compression spring that pushes {force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },
-  shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} at {rpm} for {required_life_h}',
+  spring: { main: 'A compression spring that pushes {force_n} {~force_n} at {deflection_mm} and fits a {max_od_mm} hole', tail: 'Held between {end_support}, with {min_id_mm} kept clear inside for a rod' },
+  shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} {~radial_load_n} at {rpm} for {required_life_h}',
     tail: 'Turning against {torque_nm}, loaded {load_position} along, at least {min_bore_mm} thick, in {shaft_material}' },
-  screw_jack: { main: 'A screw jack that lifts {load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
+  screw_jack: { main: 'A screw jack that lifts {load_n} {~load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
   spur_gear: { main: 'A {ratio} gear pair for {torque_nm} at {pinion_rpm}', tail: 'Built for {design_factor} the load, in {material}' },
   pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
   vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} seams cut from a {width_mm} width' },
@@ -23,9 +23,10 @@ export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
-const split = (text) => text.split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
+const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
 /** what an amount feels like, said right after it in the sentence */
-export const feel = (k, v) => (k === 'hand_torque_nm' && v > 0 ? `(${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : '');
+const LOADS = ['force_n', 'radial_load_n', 'load_n'];
+export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : LOADS.includes(k) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {
@@ -81,8 +82,9 @@ export function choiceLabel(input, v) {
 /** the sentence as plain text, kept as the request of an edited run */
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
-  const say = (t) => { if (t.text) return t.text; if (t.feel) return feel(t.feel, by.get(t.feel)?.value); const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
-  return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('');
+  const say = (t) => { if (t.text) return t.text; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
+    const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
+  return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('').replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
 }
 
 /** what a word or a unit means, said where it is used: on hover, and in the note under a value */
@@ -99,4 +101,4 @@ const FEEL = {
   'N m': (v) => (v <= 8 ? `${num(v)} N m is ${v < 1 ? 'a fingertip twist' : v < 3 ? 'a light twist of the wrist' : 'a firm pull'}: ${num(Number((v / 9.81 / 0.1).toPrecision(2)))} kg on the end of a 10 cm handle.` : `${num(v)} N m is ${num(Number((v / 9.81 / 0.5).toPrecision(2)))} kg hanging from a half-metre spanner.`),
   N: (v) => (v >= 5 ? `${num(v)} N is the weight of about ${num(Number((v / 9.81).toPrecision(2)))} kg.` : ''), MPa: (v) => (v ? `${num(v)} MPa is ${num(v * 10)} bar. A car tyre holds about 2.4.` : ''),
 };
-export const means = (i, v) => [i.hint || i.help || MEANS[i.key], typeof v === 'number' && i.type !== 'choice' ? FEEL[i.unit]?.(v) : ''].filter(Boolean).join(' ');
+export const means = (i, v) => [i.hint || i.help || MEANS[i.key], typeof v === 'number' && i.type !== 'choice' && scaleOf(i) === 1 ? FEEL[i.unit]?.(v) : ''].filter(Boolean).join(' ');

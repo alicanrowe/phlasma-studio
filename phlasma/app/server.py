@@ -214,7 +214,12 @@ class Handler(BaseHTTPRequestHandler):
                         a = runs._obj(os.path.join(root, "app.json"))
                         c = catalog.of(a.get("verb"), a.get("job"))
                         v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})),
-                             "about": runs.about(a.get("verb"))}
+                             "about": runs.about(a.get("verb")), "plan": runs.plan(a.get("verb"))}
+                        given = units.of_run(a)
+                        for i in v["inputs"]:
+                            u = units.pick(given, i.get("unit"), i["key"])
+                            if u:
+                                i["show_unit"] = u
                     else:
                         if v.get("failure"):
                             v["failure"]["fixes"] = fixes.read(root)["fixes"]
@@ -287,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(201, {**runs.info(old), "about": runs.about(verb), "reused": True})
             rid, _ = runs.new_run(catalog.CATALOG[verb]["module"], verb, b["job"], request=b.get("request"), parent=b.get("parent"), stated=b.get("stated") or [], why=b.get("why") or {}, units=b["units"], title=catalog.of(verb, b["job"])["title"], **({"reader": reader.SAYS} if (b["job"].get("spec") or {}).get("read_by") == "language model" else {}))
             self.server.pool.submit(rid)
-            return self._send(201, {**runs.info(rid), "about": runs.about(verb)})
+            return self._send(201, {**runs.info(rid), "about": runs.about(verb), "plan": runs.plan(verb)})
         if p == "/api/preview":
             root = runs.root_of(b.get("base"))
             if not root:

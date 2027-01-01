@@ -264,6 +264,33 @@ def about(verb):
     return words.about(i["seconds"] for i in [i for i in done if i["status"] == "verified"] or done)
 
 
+def plan(verb):
+    """the steps a run of this kind goes through and the share of its time each took, from the last one that passed: [{"name", "share"}]; [] before the first"""
+    last = next((i for i in listing() if i["verb"] == verb and i["status"] == "verified" and i["origin"] == "app"), None)
+    return _plan(os.path.join(root_of(last["id"]), "out", "log.jsonl"), verb) if last else []
+
+
+@functools.lru_cache(64)
+def _plan(path, verb):
+    from .progress import Progress
+    p, steps, end = Progress(verb), [], 0.0
+    steps.append([p.start()["stage"], 0.0])
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                e, t = p.feed(line), (json.loads(line) or {}).get("t")
+                if not isinstance(t, (int, float)) or t < end and e and e["stage"] == "Drawing the parts":
+                    t = end
+                end = max(end, t)
+                if e and e["stage"] not in (q[0] for q in steps):
+                    steps.append([e["stage"], t])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    end += max(0.6, 0.06 * end)          # drawing comes after the log's own clock has stopped
+    out = [{"name": n, "share": round((b - a) / end, 3)} for (n, a), b in zip(steps, [q[1] for q in steps[1:]] + [end])]
+    return out if len(out) > 1 else []
+
+
 @functools.lru_cache(4096)
 def _head(path, mtime_ns, size):
     v = _obj(path)

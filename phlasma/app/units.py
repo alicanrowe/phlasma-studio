@@ -53,12 +53,19 @@ def pick(unit, base, key=None):
     return unit if base == "mm" else None
 
 
+def tidy(x):
+    """a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places"""
+    if abs(x * 64 - round(x * 64)) < 2e-3 * max(1.0, abs(x) / 10):
+        return round(x * 64) / 64
+    return round(x, 2) if abs(x) >= 1 else float(f"{x:.3g}")
+
+
 def shown(v, base, as_unit=None):
-    """(value, unit) in the unit the person uses. Six figures is more than anyone types and hides what the conversion itself leaves behind"""
+    """(value, unit) in the unit the person uses"""
     f = SCALE.get(base, {}).get(as_unit)
     if not f or as_unit == base or not isinstance(v, (int, float)):
         return v, base
-    return float(f"{v / f:.6g}"), as_unit
+    return tidy(v / f), as_unit
 
 
 def read(got, inputs, reads):

@@ -58,7 +58,11 @@ const unitWorth = (base, k) => Object.entries(SCALE[base] || {}).find(([, f]) =>
 /** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
 export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
-export const shown = (i, v) => (typeof v !== 'number' ? v : Number((v / scaleOf(i)).toPrecision(scaleOf(i) === 1 ? 10 : 6)));
+/** a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places */
+const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, Math.abs(x) / 10) ? Math.round(x * 64) / 64 : Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3)));
+/** one step of an input, a neat one in the unit it is shown in */
+export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
+export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : tidy(v / scaleOf(i)));
 /** an older value said beside a new one: in the new unit, unless that turns a round number into a long one (80 mm is 3.14961 in) */
 export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : exact(x); };
 /** a size with its unit, in the person's unit when it has one */

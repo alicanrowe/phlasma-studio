@@ -11,8 +11,12 @@ export function h(tag, props, ...kids) {
     else el.setAttribute(k, v === true ? '' : v);
   }
   el.append(...kids.flat(3).filter((x) => x != null && x !== false));
+  if (tag === 'details' && !props?.ontoggle) { const k = el.querySelector('summary')?.textContent; if (k in folds) el.open = folds[k]; } // what a person opened stays open when the words round it are written again
   return el;
 }
+const folds = {};
+export const fold = () => { for (const k of Object.keys(folds)) delete folds[k]; };
+addEventListener('click', (e) => { const sm = e.target.closest?.('summary'), d = sm?.parentElement; if (d?.tagName === 'DETAILS') folds[sm.textContent] = !d.open; }, true);
 
 const NS = 'http://www.w3.org/2000/svg';
 export function s(tag, props, ...kids) {
