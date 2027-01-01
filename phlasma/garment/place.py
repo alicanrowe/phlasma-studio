@@ -75,6 +75,22 @@ def _leg(x, y, side, spec, J, arm_angle):
     return X, C, (w[:, 0] < 0.5) | (np.cos(phi) > -0.2)
 
 
+def from_map(uv, m):
+    """Points of a flat piece carried on to a known 3D shape. m = {"uv": (n, 2), "xyz": (n, 3), "tris": (t, 3)}, all mm: the
+    same mesh laid flat and in space. uv in metres -> xyz in metres. A point just off the flat mesh takes its nearest spot."""
+    from scipy.spatial import cKDTree
+    q, P, X, F = np.asarray(uv, float) * 1000.0, np.asarray(m["uv"], float), np.asarray(m["xyz"], float), np.asarray(m["tris"], int)
+    T = P[F]
+    near = cKDTree(T.mean(1)).query(q, k=min(24, len(T)))[1].reshape(len(q), -1)
+    inv = np.linalg.inv(np.stack([T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]], 2))
+    bc = np.einsum("nkab,nkb->nka", inv[near], q[:, None] - T[near, 0])
+    bc = np.concatenate([1 - bc.sum(2, keepdims=True), bc], 2)
+    i, k = np.arange(len(q)), np.argmax(bc.min(2), 1)
+    w = np.clip(bc[i, k], 0, None)
+    w /= w.sum(1, keepdims=True)
+    return np.einsum("nj,njc->nc", w, X[F[near[i, k]]]) / 1000.0
+
+
 def _wrap(uv, w):
     """Start positions of a piece wrapped round an upright ellipse (a, b in metres, centred on y0) at height z0 + y. Bearing 0 = centre back,
     pi = centre front: pi * x / half for a straight piece; for a cone development (`apex` [x, y] and `span`, its half angle) the polar angle
@@ -102,6 +118,10 @@ def place(meshes, arm_angle=50.0, clear=0.025, log=print):
     for M in meshes:
         spec = M["piece"].spec
         uv = M["uv"]
+        if spec.get("start"):  # optional: the piece starts from a given 3D shape (body frame) instead of a wrap round the body
+            out.append(from_map(uv, spec["start"]))
+            log("place", piece=M["name"], kind="start", n=len(uv))
+            continue
         kind = classify(spec.get("base", spec["name"]), spec)
         side = spec.get("side", "")
         x, y = uv[:, 0], uv[:, 1]
