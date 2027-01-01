@@ -629,6 +629,456 @@
   "detail": "['history']",
   "commit": "a5b2e11"
  },
+ "close9/cnc-blunt-vee-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cnc-round-notch": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cnc-taper-notch": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cnc-vee-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cnc-wide-notch-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cnc-window-branch": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/crumple-box-good": {
+  "area": "cad.shape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "R95 inf, tightest 3.75 ",
+  "commit": "9b56c52"
+ },
+ "close9/crumple-dented-panel": {
+  "area": "cad.shape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "R95 inf, tightest 0.42 ",
+  "commit": "9b56c52"
+ },
+ "close9/crumple-one-crease-good": {
+  "area": "cad.shape",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "R95 390769.4, tightest 0.64 ",
+  "commit": "9b56c52"
+ },
+ "close9/crumple-pleat-stated-good": {
+  "area": "cad.shape",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "R95 inf, tightest 0.47 ",
+  "commit": "9b56c52"
+ },
+ "close9/crumple-sleeve-rings": {
+  "area": "cad.shape",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "R95 44.7, tightest 0.47 ",
+  "commit": "9b56c52"
+ },
+ "close9/cut-inside-a-cut-good": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cut-nested-miss": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cut-pattern-runs-off": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cut-touches-only": {
+  "area": "cad.build",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/cut-union-tool-good": {
+  "area": "cad.build",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/drawing-assembly-only-good": {
+  "area": "cad.drawing",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "1 files",
+  "commit": "9b56c52"
+ },
+ "close9/drawing-max-2-of-3": {
+  "area": "cad.drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "3 files",
+  "commit": "9b56c52"
+ },
+ "close9/drawing-mesh-part": {
+  "area": "cad.drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "3 files",
+  "commit": "9b56c52"
+ },
+ "close9/drawing-same-file-name": {
+  "area": "cad.drawing",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "2 files for 3 wanted",
+  "commit": "9b56c52"
+ },
+ "close9/drawing-three-good": {
+  "area": "cad.drawing",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "4 files",
+  "commit": "9b56c52"
+ },
+ "close9/fit-chamfered-good": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/fit-necked-shaft": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/fit-oil-groove-good": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/fit-pinched-end": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/fit-taper-bore": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-blunt-point-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-inner-tooth": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-point-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-round-tooth": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-taper-tooth": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/laser-wide-tooth-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/milled-small-pocket-thin": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-aluminium-gpa": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-by-name-good": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "verify: stage 'thermal' [0] bar has the key 'material', which nothing reads Known keys: E_mpa, alpha, alpha_a, alpha_b, alpha_hole, alpha_pin, ambient_c, area_m2, current_a, dT_k, gap_mm, h_w_m2k, kin",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-class-metal-gpa": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "verify: stage 'thermal' [0] bar has the key 'material_class', which nothing reads Known keys: E_mpa, alpha, alpha_a, alpha_b, alpha_hole, alpha_pin, ambient_c, area_m2, current_a, dT_k, gap_mm, h_w_m2",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-nylon-gpa": {
+  "area": "lifecycle.thermal_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "verify: stage 'thermal' [0] bar has the key 'material_class', which nothing reads Known keys: E_mpa, alpha, alpha_a, alpha_b, alpha_hole, alpha_pin, ambient_c, area_m2, current_a, dT_k, gap_mm, h_w_m2",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-rubber-good": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "verify: stage 'thermal' [0] bar has the key 'material_class', which nothing reads Known keys: E_mpa, alpha, alpha_a, alpha_b, alpha_hole, alpha_pin, ambient_c, area_m2, current_a, dT_k, gap_mm, h_w_m2",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-soft-plastic-good": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "verify: stage 'thermal' [0] bar has the key 'material_class', which nothing reads Known keys: E_mpa, alpha, alpha_a, alpha_b, alpha_hole, alpha_pin, ambient_c, area_m2, current_a, dT_k, gap_mm, h_w_m2",
+  "commit": "9b56c52"
+ },
+ "close9/modulus-steel-mpa-good": {
+  "area": "lifecycle.thermal_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/plate-1mm-sheet-good": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/plate-blind-hole-thin": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/plate-chamfered-good": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/plate-edge-slot-thin": {
+  "area": "cad.mech",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/plate-pocket-3mm-good": {
+  "area": "cad.mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/shoulder-far-leg-short": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/shoulder-housed-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/shoulder-leg-hollowed": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/shoulder-taper-below-good": {
+  "area": "cad.check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "9b56c52"
+ },
+ "close9/shoulder-tapered-leg": {
+  "area": "cad.check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "9b56c52"
+ },
  "engineering/bends-past-its-own-length": {
   "area": "solid_fea",
   "truth": "bad",

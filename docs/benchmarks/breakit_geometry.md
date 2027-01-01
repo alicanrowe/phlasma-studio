@@ -30,7 +30,7 @@ case was changed after the freeze: `pocket-floor-thin` had been credited through
 counts as a false pass. That made the score worse. One held-out case (`flat-plate-tabs`, good) was broken by a fix on the way and led to a change in
 that fix.
 
-Still open (`tests/breakit/open.json`): `laser-thin-tooth`, `cnc-narrow-notch`, `rail-shoulder-gap`, `fit-bell-mouth`, `pocket-floor-thin`.
+Closed afterwards, and no longer held out: `laser-thin-tooth`, `cnc-narrow-notch`, `rail-shoulder-gap`, `pocket-floor-thin` now fail; `fit-bell-mouth` is listed as not checked. See [false_passes.md](false_passes.md).
 
 ## "Not checked" is now a stated result
 

@@ -534,7 +534,7 @@ def nx_import(job, out, log, **opts):
 def drawing(job, out, log, **opts):
     """dimensioned multi-view drawings (SVG + DXF) from any STEP assembly or a mechanism: one sheet per part and one for the whole
     assembly. Dimensions are nominal from the B-rep; tolerances are marked TBD and the sheet says an engineer must review them.
-    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": 40, "sheet": "A3"|"A4".
+    job: {"step": "file.step"} or {"model": "x.py"} (build(p) -> Mech), "per_part": true, "max_parts": N (default: every part), "sheet": "A3"|"A4".
     "gdt": {"<part name>": {datums, holes, faces}} adds datum symbols and feature control frames to that part's sheet (see drawing._gdt_annotate); the stated tolerances
     are the design intent in the job, not engineer-reviewed."""
     from . import drawing as DR, nx
@@ -545,11 +545,12 @@ def drawing(job, out, log, **opts):
             raise BadJob(f"step not found: {path}")
         a = nx.read_assembly(path)
         items = [(p["name"], p["shape"].moved(nx._loc_from(p["M"]))) for p in a["parts"]]
-        title = os.path.splitext(os.path.basename(path))[0]
+        title, undrawn = os.path.splitext(os.path.basename(path))[0], []
     else:
         m = _load_mech(job, opts.get("set"))
         W = m.pose()
         items = [(n, p.shape.moved(nx._loc_from(W[n]))) for n, p in m.parts.items() if p.shape is not None]
+        undrawn = [n for n, p in m.parts.items() if p.shape is None]
         title = m.name
     if not items:
         raise BadJob("no solid geometry to draw")
@@ -561,16 +562,29 @@ def drawing(job, out, log, **opts):
                  size, info=f"{len(items)} parts (mesh hidden-line removal)", fast=True)
     index["sheets"].append({"name": "assembly", "svg": "drawings/assembly.svg", "dxf": "drawings/assembly.dxf", **r})
     log("drawing", name="assembly", parts=len(items))
+    left = []
     if job.get("per_part", True):
-        for n, s in items[: int(job.get("max_parts", 40))]:
+        most = int(job["max_parts"]) if job.get("max_parts") is not None else len(items)
+        if most < 0:
+            raise BadJob("max_parts is the number of parts to draw, 0 or more")
+        left, used = [n for n, _ in items[most:]], {"assembly"}
+        for n, s in items[:most]:
             fn = nx.part_name(n)
+            for k in range(2, len(items) + 3):                # two names can come out as one file name, and the second sheet would replace the first
+                if fn.lower() not in used:
+                    break
+                fn = f"{nx.part_name(n)[:56]}_{k}"
+            used.add(fn.lower())
             r = DR.sheet(s, f"{title} / {n}", os.path.join(folder, fn + ".svg"), os.path.join(folder, fn + ".dxf"), size, gdt=(job.get("gdt") or {}).get(n))
             index["sheets"].append({"name": n, "svg": f"drawings/{fn}.svg", "dxf": f"drawings/{fn}.dxf", **r})
         log("drawing", name="parts", count=len(index["sheets"]) - 1)
     f = os.path.join(out, "drawings.json")
+    unseen = ([f"{len(undrawn)} parts are meshes with no CAD solid and are on no sheet, the assembly's included: {undrawn}"] if undrawn else []) + (
+        [f"max_parts {job['max_parts']} leaves {len(left)} parts without a sheet of their own: {left}"] if left else [])
+    index["not_drawn"] = undrawn + left
     with open(f, "w") as fh:
         json.dump(index, fh, indent=1)
-    return {"outputs": {"index": f, "folder": folder}, "checks": {"tolerances": {"pass": True, "advisory": True, "note": "TBD on every dimension: engineer review required"}},
+    return {"outputs": {"index": f, "folder": folder}, "not_checked": [{"check": "every_part_drawn", "why": "; ".join(unseen)}] if unseen else [], "checks": {"tolerances": {"pass": True, "advisory": True, "note": "TBD on every dimension: engineer review required"}},
             "metrics": {"sheets": len(index["sheets"]), "tolerances": "TBD, needs engineer review"}}
 
 

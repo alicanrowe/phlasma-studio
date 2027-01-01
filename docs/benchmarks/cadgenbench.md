@@ -71,7 +71,7 @@ Before this work it did: nothing compared a finished part with the stated dimens
 | held out | 12 / 5 | 2 -> **1** | 2 -> 0 | 9 -> 0 |
 
 The crashes are `nx_import` on build123d 0.15, which no longer ships `OCP`. On 0.14, where nothing crashed, the "before" wrong passes were 15 dev and 9 held out.
-Held-out case still open: `brep.py` says nothing when a cutter misses the body (`cadgen/build-cut-misses`, in `tests/breakit/open.json`).
+Closed afterwards, and no longer held out: `brep.py` said nothing when a cutter misses the body (`cadgen/build-cut-misses`); it is now refused, see [false_passes.md](false_passes.md).
 
 New: `part_check` measures a stated list on the written file, and also fails on features nobody stated and on requirements it cannot measure.
 `step_edit` makes edits on features named by geometry, refuses ambiguous selections, and checks that the rest did not move.

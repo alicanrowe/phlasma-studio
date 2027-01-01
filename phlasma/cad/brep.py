@@ -13,7 +13,7 @@ prims:  box {size:[x,y,z]}            centred on the origin
         revolve {profile:[[r,z],...], angle=360}                  profile in the XZ half-plane, about Z
         ref {part: "name"}            the solid of a part built earlier in the same job
         {"macro": {...}}              a jewelry block (see jewelry.macro): band, bezel, prongs
-ops:    union / cut / intersect {items:[node, ...]}               cut = first minus the rest
+ops:    union / cut / intersect {items:[node, ...]}               cut = first minus the rest; every separate body of every cutter must meet the first
         fillet / chamfer {item: node, r, edges: "all" | ">Z" | "<Z" | "|Z"}
         polar {item: node, n, axis: "z", start=0}                 n copies round the axis, unioned
         linear {item: node, n, step:[dx,dy,dz]}
@@ -92,7 +92,9 @@ def build(node, refs=None):
     if op in ("union", "cut", "intersect"):
         items = [build(c, refs) for c in node["items"]]
         s = items[0]
-        for o in items[1:]:
+        for i, o in enumerate(items[1:], 1):
+            if op == "cut":
+                _meets(items[0], o, i)
             s = s + o if op == "union" else (s - o if op == "cut" else s & o)
             if s is None:
                 raise TreeError(f"{op} left nothing")
@@ -125,6 +127,19 @@ def build(node, refs=None):
     else:
         raise TreeError(f"node needs prim or op: {node}")
     return _place(s, node)
+
+
+def _volume(s):
+    return sum(x.volume for x in s.solids()) if s else 0.0
+
+
+def _meets(body, tool, i):
+    """refuse a cutter, or one copy of a patterned cutter, that removes nothing. Held against the body before any cut: a cutter that runs through a
+    hole already made was drawn into the body and is no mistake."""
+    for t in tool.solids():
+        if _volume(body & t) <= 1e-6 * t.volume:
+            c = t.bounding_box().center()
+            raise TreeError(f"cut: cutter {i} (items[{i}]) has a body round ({c.X:.3f}, {c.Y:.3f}, {c.Z:.3f}) that misses items[0], so it removes nothing")
 
 
 def solid_of(shape):
