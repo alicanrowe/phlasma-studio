@@ -4,6 +4,7 @@
 "tests/test_assure.py": 4.7,
 "tests/test_buildable.py": 0.4,
 "tests/test_cam.py": 28.8,
+"tests/test_cam3d_fuzz.py": 45.0,
 "tests/test_constraints.py": 0.8,
 "tests/test_constraints_fuzz.py": 1.9,
 "tests/test_design.py": 3.6,

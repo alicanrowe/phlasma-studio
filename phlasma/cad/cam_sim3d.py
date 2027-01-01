@@ -428,13 +428,14 @@ def _arc_sweep(m):
 
 def _approach(i, m, q, high, errors, event, prev, top, limits):
     """A move whose start is not fully known in work coordinates, or a retract to machine zero. Judged as far as the known part goes: coming in sideways from
-    anywhere is allowed only above everything (`high`), straight down or up is replayed (row q). Returns 1 if nothing could be said about its height."""
+    anywhere is allowed only above everything (`high`), straight down or up is replayed (row q). Returns 1 if it runs at, or ends at, a height nobody can
+    know here."""
     s, e, (kx, ky, kz) = m["start"], m["end"], m.get("known", (True, True, True))
     if prev is not None and m.get("tool") != prev and s[2] < top - 1e-9:
         event(i, "toolchange", top - s[2], s)
     side = math.dist(s[:2], e[:2]) > 1e-9 or not (kx and ky)
     if m.get("machine") and kx and ky and kz:
-        return 0                                                    # straight up from a known place: replayed
+        return 1                                                    # straight up from a known place: replayed, but where it ends is the machine's affair
     if m.get("machine") or (m.get("high") and not kz and e[2] == s[2]):
         q[1] = -1
         return 1
@@ -473,7 +474,13 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
             if t is not None and (abs(t.d - h["d"]) > 1e-3 or kind.get(t.kind, t.kind) != kind.get(h["kind"], h["kind"])):
                 errors.append(f"T{tid}: program header says D={h['d']} {h['kind']}, tool table says D={t.d} {t.kind}")
         moves = moves["moves"]
-    moves = [q for m in moves for q in (*m.get("before", ()), m, *m.get("after", ()))]      # approach and machine-zero moves, see posts.read.program_moves
+    given, own, moves = moves, [], list(moves)
+    if any("before" in m or "after" in m for m in moves):           # approach and machine-zero moves, see posts.read.program_moves: replayed in their place,
+        moves = []                                                  # booked on the move they hang on, so that indices stay those of the list that came in
+        for i, m in enumerate(given):
+            q = [*m.get("before", ()), m, *m.get("after", ())]
+            moves += q
+            own += [i] * len(q)
     if not isinstance(stock, HeightField):
         if px is None:
             raise ValueError("a box stock needs px")
@@ -571,7 +578,7 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
     elif moves[-1]["end"][2] < top - 1e-9:
         errors.append(f"program ends at Z {moves[-1]['end'][2]}, below the stock top {top}: no final retract")
     if unseen:
-        notes.append(f"{unseen} travel moves at machine zero or tool change height are not judged: that height is unknown here. It must clear Z{high:g}, the highest "
+        notes.append(f"{unseen} moves go to or run at machine zero or tool change height, which is unknown here and not judged: it must clear Z{high:g}, the highest "
                      "stock or fixture, with the longest tool in the spindle")
     h, last = np.array(stock.z, float), np.full(stock.z.shape, -1, np.int64)
     ev, res = np.zeros((n, len(KINDS), 4)), np.zeros((n, 2))
@@ -587,7 +594,16 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
             event(int(i), "fixture", out[i, 0], out[i, 1:4], fixture=int(out[i, 4]), part=part)
     events.sort(key=lambda d: d["move"])
     chords = any(m["type"] == "arc" and (abs(m["start"][2] - m["end"][2]) >= 1e-12 or abs(q[12] - q[13]) > 2e-4) for m, q in zip(moves, M))
-    return Sim3(stock.like(h), stock, floor, moves, tools, tg, last, res[:, 0] * px * px, res[:, 1], secs, events, errors, notes,
+    vol, ap = res[:, 0] * px * px, res[:, 1]
+    if own:
+        own = np.array(own)
+        main, last = np.array([m is given[i] for m, i in zip(moves, own)]), np.where(last >= 0, own[last], -1)
+        vol, secs, deep = np.bincount(own, vol, len(given)), secs[main], np.zeros(len(given))
+        np.maximum.at(deep, own, ap)
+        ap = deep
+        for e in events:
+            e["move"] = int(own[e["move"]])
+    return Sim3(stock.like(h), stock, floor, given, tools, tg, last, vol, ap, secs, events, errors, notes,
                 max(1e-6, mism, sweep_tol if chords else 0.0), contact_tol)
 
 

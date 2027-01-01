@@ -18,10 +18,14 @@ Limits
 - The target is known at its pixel centres, so steep walls keep up to about two pixels more stock than `leave`.
 - Nothing outside the target's grid exists for the planner: no vise, clamps or table. Moves run up to about r + 2 mm outside the block.
 - Engagement is the in-plane angle on the front half of the cutter, not a force. Flat cutters: exact at the tip level. Bull and ball: held at the heights
-  0.6 mm apart or less that are sampled, so a thin web between them can exceed the limit for a moment (see the tests for how often).
+  from `cusp` up, RING (0.15 mm) apart or less. Limit 80 deg, 280 random parts replayed in between (tools/fuzz_cam3d.py engage): 17 went over 84 deg, 5 over 90,
+  worst 108, for under 0.8 % of the path. At 0.6 mm apart it had been 20 of 58 parts and up to 134 deg. Below `cusp` nothing is held: ridges of that height stay.
 - Entry moves (helix, ramp, slot) exceed the limit by nature and carry their own tags. Helix, ramp and slot assume a cutter that may ramp at ramp_deg;
   there is no model of a dead centre, and no straight plunge is ever planned into material: a pocket too small to ramp into is left and reported.
-  A crumb smaller than a pixel can still sit under a start (2 of 40 random parts, one 0.125 mm replay pixel each).
+  Starts are refused where a sliver may stand between the pixel centres (357 random parts with flat cutters, 0.06 mm replay: no
+  descent into stock left; with a ball one of 90 still went 0.012 mm into a ridge).
+- A shank as wide as the cutter keeps body_clear off everything higher than the flutes: walls taller than flute_len are not finished in this operation.
+- A wall thinner than a planner pixel can fall between the samples of the target and be cut: choose the pixel under the thinnest wall.
 - Wall skins thinner than a pixel can stay from an earlier tool and be cut later over more than one stepdown.
 - Shank and holder are judged against the stock at the start of each level, which is on the safe side.
 Roughing defaults (ramp 3 deg, slot layers 0.1 d, stepover 0.25 d, margins) are this module's choices, not a maker's recommendation."""
@@ -38,7 +42,7 @@ from .cam import engagement_deg, ae_for_engagement, fit_arcs
 NOTE = K.NOTE
 BIG = 1.0e6
 AIR = -1.0e6
-RING = 0.15
+RING = 0.15                                                         # mm between the heights at which a rounded cutter's engagement is held
 EPS = 3e-3                                                          # mm: thinner than this is not material
 NA = 61                                                             # engagement samples on the front half: 3 deg apart, crossings interpolated
 _A = np.linspace(-0.5 * math.pi, 0.5 * math.pi, NA)

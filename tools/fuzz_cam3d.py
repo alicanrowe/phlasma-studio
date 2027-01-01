@@ -3,6 +3,7 @@
     PYTHONPATH=. python tools/fuzz_cam3d.py damage --n 500 --seed 0 [--cid haas]     damaged files: harmful ones that pass = ESCAPE; good ones that fail = FALSE ALARM
     PYTHONPATH=. python tools/fuzz_cam3d.py sweep --n 300 --seed 0                   cam_sim3d against a point-sampled replay
     PYTHONPATH=. python tools/fuzz_cam3d.py plan --n 60 --seed 0 [--what rough]      random parts and tools through cam3d.plan, post and judge
+    PYTHONPATH=. python tools/fuzz_cam3d.py engage --n 100 --seed 0 [--kinds ball]   roughing alone: engagement between the planner's heights, descents into stock
 
 The truth is made here and shares nothing with the library: `Control` reads the text as the control would (a code it does not know is a hazard, a mode nobody
 set is a hazard), `stamp` replays samples 0.1 mm apart on a 0.1 mm grid. "Harmful" needs more than the judge's stated tolerance, so that a verdict on the edge
@@ -829,13 +830,83 @@ def run_plan(n, seed, what="both", log=print, only=None, told=False):
     return tally, cases
 
 
+@nb.njit(cache=True)
+def _descend(Q, kind, H, x0, y0, px, r, rc, out):
+    """out: stock under the cutter, more than 0.02 mm inside its rim, on rapids (0) and straight descents (2)"""
+    ny, nx = H.shape
+    for n in range(Q.shape[0]):
+        x, y, z = Q[n]
+        for j in range(max(0, int((y - r - y0) / px)), min(ny, int((y + r - y0) / px) + 1)):
+            for i in range(max(0, int((x - r - x0) / px)), min(nx, int((x + r - x0) / px) + 1)):
+                d = math.hypot(x0 + (i + 0.5) * px - x, y0 + (j + 0.5) * px - y)
+                if d <= r:
+                    q = max(0.0, d - r + rc)
+                    h = z + rc - math.sqrt(max(0.0, rc * rc - q * q))
+                    if h < H[j, i]:
+                        if d <= r - 0.02 and kind[n] != 1 and h < H[j, i] - 1e-3:
+                            out[n] = max(out[n], H[j, i] - h)
+                        H[j, i] = h
+
+
+def run_engage(n, seed, kinds=("bull", "ball"), log=print):
+    """cam_rough alone, limit 80 deg, replayed with the engagement count of tests/test_cam_rough.py at seven heights from the cusp height up. -> Counter"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests"))
+    import test_cam_rough as TR
+    from phlasma.cad import cam, cam3d_core as K, cam_rough as R
+    tally, worst = collections.Counter(), 0.0
+    for k in range(n):
+        g = np.random.default_rng([seed, k, 7])
+        half, depth = g.uniform(4, 9, 2), float(g.uniform(1.5, 5))
+        smooth = g.random() < 0.6
+        part = (smooth_part if smooth else block_part)(g, half, depth, -depth - 1)
+        lo, hi = part["mesh"].bounds
+        b, d, kind = (lo[0], lo[1], hi[0], hi[1]), float(g.choice([3.0, 4.0, 6.0])), str(g.choice(kinds))
+        t = Tool3(1, d, 2, kind, 150, 0.03, corner_r=float(g.uniform(0.12, 0.35)) * d if kind == "bull" else 0.0)
+        px, top = float(g.choice([0.15, 0.25])), 0.4
+        kw = dict(stepdown=float(g.choice([1.0, 2.0, 3.0])), max_engagement_deg=80.0, leave=0.2)
+        if g.random() < 0.6:
+            kw["stepup"] = kw["stepdown"] / 2
+        pr = cam.Program(safe_z=6)
+        s = R.rough(pr, K.height_field(part["mesh"].triangles.astype(float), b, px, -depth - 1), top, t, **kw)
+        label = f"{seed}/{k} {'smooth' if smooth else part['kind']} {kind} d{d:g} rc{t.corner_r:.2f} px{px} {kw}"
+        if not any(m["type"] in ("line", "arc") for m in pr.moves):
+            tally["nothing cut"] += 1
+            continue
+        tally["parts"] += 1
+        Q, mk, tag = TR.samples(pr.moves)
+        x0, y0, nx, ny = K.grid_for(b, 0.06)
+        H, out = np.full((ny, nx), top), np.zeros(len(Q))
+        X, Y = np.meshgrid(x0 + (np.arange(nx) + 0.5) * 0.06, y0 + (np.arange(ny) + 0.5) * 0.06)
+        H[(X > b[2]) | (Y > b[3])] = -99.0
+        _descend(Q, mk, H, x0, y0, 0.06, t.r, t.corner_r, out)
+        if out.max() > 0:
+            tally["DESCENT INTO STOCK"] += 1
+            log("DESCENT INTO STOCK", label, out.max(), Q[int(out.argmax())], tag[int(out.argmax())])
+        cusp = 0.25 * min(t.corner_r, kw.get("stepup") or kw["stepdown"])
+        hs = [0.0] if kind == "flat" else np.linspace(cusp + 0.02, max(cusp + 0.05, min(t.corner_r, max(q["ap"] for q in s["levels"]))), 7)
+        x0, y0, nx, ny = K.grid_for(b, TR.FINE)
+        on, e = (mk == 1) & np.isin(tag, ("rough", "rough_wall", "rough_link")), []
+        for h in hs:
+            o = np.zeros(len(Q))
+            TR._engagement(Q, mk, np.full((ny, nx), top), x0, y0, TR.FINE, t.r, t.corner_r, np.array([h]), max(1, len(Q) // 12000), o)
+            e.append(float(o[on].max(initial=0)))
+        worst = max(worst, max(e))
+        for lim in (84, 90):
+            tally[f"over {lim} deg"] += max(e) > lim
+        if max(e) > 84:
+            log("over", label, " ".join(f"{h:.2f}:{v:.0f}" for h, v in zip(hs, e)))
+    log("worst", worst)
+    return tally
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("mode", choices=["damage", "sweep", "plan"])
+    a.add_argument("mode", choices=["damage", "sweep", "plan", "engage"])
     a.add_argument("--n", type=int, default=100)
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--cid", action="append", choices=list(P.CONTROLLERS))
     a.add_argument("--what", choices=["rough", "both"], default="both")
+    a.add_argument("--kinds", default="bull,ball", help="engage: cutter kinds")
     a.add_argument("--told", action="store_true", help="plan: give the finish op the stock height roughing can leave")
     a.add_argument("--only", type=int, help="plan: this case of the seed alone")
     o = a.parse_args()
@@ -849,6 +920,9 @@ def main():
         tally, worst = run_sweep(o.n, o.seed)
         print(worst)
         bad = tally["HEIGHTS DIFFER"] + tally["MISSED HIT"]
+    elif o.mode == "engage":
+        tally = run_engage(o.n, o.seed, o.kinds.split(","))
+        bad = tally["DESCENT INTO STOCK"]
     else:
         tally, _ = run_plan(o.n, o.seed, o.what, only=o.only, told=o.told)
         bad = tally["FAULTY"] + tally["PLANNER CRASH"] + tally["POST REFUSES"]
