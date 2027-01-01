@@ -35,7 +35,7 @@ _WORDNUM = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "si
 _VULGAR = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8"}
 SCREWS = (1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 33, 36, 42, 48)          # ISO 262 coarse sizes, M1.6 to M48 (first and second choice)
 
-# what people write -> key of cad/materials.py. None: understood, but no data for it in the table.
+# what people write -> key of cad/materials.py, for the generator verbs. None: no record there; the request path looks the words up in matdb.py.
 MATERIAL_WORDS = [
     (r"6061(?:[- _]?t6(?:51)?)?(?: alumin(?:i)?um(?: alloy)?)?|alumin(?:i)?um 6061(?:[- _]?t6(?:51)?)?", "6061_T6", "6061"),
     (r"(?:aisi |type |sus ?)?304(?:l)?(?: stainless(?: steel)?| ss)?|stainless(?: steel)? 304|304ss", "304_annealed", "304"),

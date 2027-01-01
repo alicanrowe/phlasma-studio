@@ -60,6 +60,7 @@ def plan(spec):
         d = _place(ask)
     st = S.Stack(ask, "a link", THICK)
     F, wall = st.frame, ask.wall
+    st.fill_pads(None)
     nodes = []
     for h in st.holes:
         n = next((n for n in nodes if math.hypot(n["u"] - h["u"], n["v"] - h["v"]) < 1e-3), None)
@@ -279,6 +280,8 @@ def make(spec):
             cap = min(P["b_lim"][1], P["lim"])
             p.range("b", lo, min(cap, max(lo, 0.9 * small, min(0.35 * P["span"], 1.1 * biggest))))
         return p
+    if out and st.t_pin and all("eq" in ask.size(a) for a in (F.u, F.v)):
+        return out                                   # every outside dimension is stated, so nothing is left to slim down
     b_min = max(2 * wall, 4.0)
     if P["b"] and P["b"] > biggest + S.EPS and len(nodes) > 1 and P["lim"] < P["b"]:
         raise No(f"an arm {P['b']:g} mm wide does not fit the overall size")
