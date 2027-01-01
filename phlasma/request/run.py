@@ -1,0 +1,834 @@
+"""Verb `make`: a plain request (or a ready spec) in, one verified part out, or a loud reason why not. See CONTRACT.md. Simulation only, nothing built.
+
+    job: {"text": "..."} or {"spec": {...}}          opts: budget (coarse judge calls, default BUDGET), seed (default 0), isolate (default True), relax (default True)
+
+  1 parse + validate + ground; a missing, unsupported or ungrounded item, or a contradiction between stated numbers, ends the run as `refused` before any search
+  2 a request an existing generator covers runs that generator and its own sealed record is reported in the same make.json shape
+  3 screening: every candidate topology is judged at a few points of its box; only the KEEP most promising get the search budget
+  4 search per topology: optimize2.minimize_problem (mass objective, judge rows as constraints), then a pattern search (Hooke and Jeeves 1961) on the same rounded grid
+  5 final judge of the lightest design; a row that fails there raises that row's need in the search by the coarse/final ratio, and the next lightest design that meets
+    the raised need goes up, so the first design to pass the final judge is the lightest one known to pass
+  6 files, sealed record, report.md
+Dimensions are rounded INSIDE the search: a free length moves on a 0.5 mm grid, a laser or sheet thickness is picked from the vendor stock list.
+The judge runs in a worker process: a crash, a hang or a segfault in one design is logged and counts as a design that failed, never as a pass.
+Counts, not clock time, limit the search, so a run repeats exactly for one seed (the one exception is a judge call killed at CALL_TIMEOUT_S; it is logged)."""
+import copy
+import hashlib
+import heapq
+import json
+import math
+import os
+import time
+
+from ..core.jobs import BadJob
+
+LABEL = "simulation only, nothing built"
+# the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
+BUDGET = 72              # coarse judge calls over all topologies, screening included
+SCREEN_U = (0.5, 0.85, 0.2)   # screening points: every free value at this fraction of its range
+KEEP = 3                 # topologies that get search budget
+SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
+GLOBAL_PART = 0.6        # of a topology's budget for optimize2, the rest for the pattern search
+FINAL_TRIES = 6          # final judge calls over all topologies
+TRIES_PER_CAND = 3
+RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
+GRID_MM = 0.5            # MY CHOICE: whole and half millimetres are what a drawing for hand or CNC work normally uses
+CALL_TIMEOUT_S = {"coarse": 120, "final": 420}
+
+
+class Refused(Exception):
+    """the request was not accepted: missing, unsupported, contradictory, or no family for it"""
+
+
+# ------------------------------------------------------------------------------------------------------------- stages
+
+def default_stages():
+    """the other lanes' modules, imported on first use"""
+    from . import judge, parse, schema, synth
+    return {"parse": parse.parse, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge}
+
+
+def _judge_call(fn, spec, cand, params, level):
+    """runs in the worker; the solid stays there (it does not pickle)"""
+    try:
+        r = fn(spec, cand, params, level=level)
+        return {"rows": r["rows"], "mass_g": r["mass_g"], "detail": r.get("detail")}
+    except Exception as e:  # noqa: BLE001 - a design the judge cannot build or measure is a failed design that says why
+        return {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+
+class Judge:
+    """judge.judge behind a cache, and by default behind a process boundary so that a crash or a hang costs one design, not the run"""
+
+    def __init__(self, fn, log, isolate=True):
+        self.fn, self.log, self.isolate = fn, log, isolate
+        self.pool, self.cache, self.calls = None, {}, {"coarse": 0, "final": 0}
+
+    def __call__(self, spec, cand, params, level="coarse"):
+        key = hashlib.sha1(json.dumps([spec, cand["id"], cand["design"], params, level], sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
+        if key not in self.cache:
+            self.calls[level] += 1
+            r = self._run(spec, cand, params, level)
+            r = _clean(r)
+            if "error" in r:
+                self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
+            self.cache[key] = r
+        return self.cache[key]
+
+    def _run(self, spec, cand, params, level):
+        if not self.isolate:
+            return _judge_call(self.fn, spec, cand, params, level)
+        from concurrent.futures import TimeoutError as Late
+        from concurrent.futures.process import BrokenProcessPool
+        if self.pool is None:
+            from ..cad.optimize2 import _start_pool
+            self.pool = _start_pool(1)
+        try:
+            return self.pool.submit(_judge_call, self.fn, spec, cand, params, level).result(timeout=CALL_TIMEOUT_S[level])
+        except Late:
+            self.close(kill=True)
+            return {"error": f"Timeout: the {level} judge took over {CALL_TIMEOUT_S[level]} s on this design and was stopped"}
+        except BrokenProcessPool:
+            self.close(kill=True)
+            return {"error": "Crash: the geometry or FEA library crashed on this design (worker process died)"}
+
+    def close(self, kill=False):
+        if self.pool is not None:
+            if kill:
+                for p in list((getattr(self.pool, "_processes", None) or {}).values()):
+                    p.terminate()
+            self.pool.shutdown(wait=not kill, cancel_futures=True)
+            self.pool = None
+
+
+def _clean(r):
+    """a judge result with no rows, no mass or a row without a clear pass is not a pass"""
+    if "error" in r:
+        return r
+    if not r.get("rows"):
+        return {"error": "the judge returned no rows"}
+    m = r.get("mass_g")
+    if not isinstance(m, (int, float)) or not math.isfinite(m) or m <= 0:
+        return {"error": f"the judge returned no usable mass ({m})"}
+    rows = []
+    for w in r["rows"]:
+        w = dict(w)
+        w["ok"] = bool(w.get("ok") or False)
+        w.setdefault("required", 1.0)
+        m = w.get("margin")
+        w["margin"] = float(m) if isinstance(m, (int, float)) and not math.isnan(m) else (math.inf if w["ok"] else 0.0)
+        rows.append(w)
+    return {**r, "rows": rows}
+
+
+def violations(rows, floors=None):
+    """{row: g}, g <= 0 when met (optimize2.rows_to_constraints). floors: {row: factor > 1} learnt from a final judge that came out lower than the coarse one"""
+    from ..cad.optimize2 import rows_to_constraints
+    return rows_to_constraints([{**r, "required": float(r["required"]) * (floors or {}).get(r["name"], 1.0)} for r in rows])
+
+
+# ------------------------------------------------------------------------------------------------------------- contradictions
+
+_FACE_UV = {"x": (1, 2), "y": (0, 2), "z": (0, 1)}
+AX = "xyz"
+
+
+def _screw_d(itf):
+    """nominal diameter: a lower bound on the real hole, so a clash found with it is certain"""
+    if itf.get("d_mm"):
+        return float(itf["d_mm"])
+    try:
+        return float(str(itf.get("screw") or "M0").upper().lstrip("M").split("X")[0])
+    except ValueError:
+        return 0.0
+
+
+def _extent_uv(itf):
+    """(du, dv, what) the interface itself needs on its face, from stated numbers only"""
+    k, d = itf["kind"], _screw_d(itf)
+    if k == "bolt_pattern":
+        if itf.get("points"):
+            us, vs = [p[0] for p in itf["points"]], [p[1] for p in itf["points"]]
+            return max(us) - min(us) + d, max(vs) - min(vs) + d, "hole pattern"
+        if itf.get("bcd_mm"):
+            n = int(itf.get("count") or 0)                       # the narrowest the pattern can be across any direction (the angle of the first hole may be free)
+            s = float(itf["bcd_mm"]) * (math.cos(math.pi / n) if n > 2 else 0.0) + d
+            return s, s, "bolt circle"
+        if itf.get("layout") == "line":
+            k = max(1, int(itf.get("count") or 2) - 1)
+            return float(itf.get("dx") or 0) * k + d, float(itf.get("dy") or 0) * k + d, "hole pattern"
+        return float(itf.get("dx") or 0) + d, float(itf.get("dy") or 0) + d, "hole pattern"
+    if k in ("bore", "boss"):
+        return d, d, k
+    if k == "pad":
+        return float(itf.get("w_mm") or itf.get("d_mm") or 0), float(itf.get("h_mm") or itf.get("d_mm") or 0), "pad"
+    if k == "slot":
+        w, l = float(itf.get("w_mm") or 0), float(itf.get("l_mm") or 0)
+        return (l, w, "slot") if itf.get("along", "u") == "u" else (w, l, "slot")
+    if k == "cavity":
+        return float(itf.get("w_mm") or 0), float(itf.get("l_mm") or 0), "cavity"
+    return 0.0, 0.0, k
+
+
+def contradictions(spec):
+    """stated numbers that cannot all be true, found before any search. One plain sentence each; empty = none found (which does not prove the request can be met)"""
+    out = []
+    size = spec.get("size_mm") or {}
+    top = {}
+    for a, s in size.items():
+        hi = min([float(s[k]) for k in ("eq", "max") if s.get(k) is not None], default=None)
+        lo = max([float(s[k]) for k in ("eq", "min") if s.get(k) is not None], default=None)
+        if hi is not None:
+            top[a] = hi
+        if hi is not None and lo is not None and lo > hi + 1e-9:
+            out.append(f"the overall {a} size must be at least {lo:g} mm and at most {hi:g} mm at the same time")
+    span = {a: [] for a in AX}                                    # known material extents along each axis
+    for itf in spec.get("interfaces") or []:
+        n = itf["normal"][-1]
+        ext = _extent_uv(itf)
+        for j, e in zip(_FACE_UV[n], ext[:2]):
+            a = AX[j]
+            if a in top and e > 0 and (e > top[a] + 1e-9 or (e >= top[a] - 1e-9 and itf["kind"] not in ("pad", "boss"))):      # a hole as wide as the part leaves no wall
+                out.append(f"{itf['id']}: its {ext[2]} takes {e:g} mm along {a} but the part may be only {top[a]:g} mm there")
+            at = (itf.get("at") or [None] * 3)[j]
+            if at is not None:
+                span[a] += [float(at) - e / 2, float(at) + e / 2]
+        at = (itf.get("at") or [None] * 3)[AX.index(n)]
+        if at is not None:
+            span[n].append(float(at))
+        if itf["kind"] == "bolt_pattern":
+            d, gaps = _screw_d(itf), [float(itf[k]) for k in ("dx", "dy") if itf.get(k)]
+            if gaps and d and min(gaps) <= d:
+                out.append(f"{itf['id']}: holes of at least {d:g} mm spaced {min(gaps):g} mm apart would run into each other")
+        if itf["kind"] == "slot" and itf.get("w_mm") and itf.get("l_mm") and itf["l_mm"] < itf["w_mm"]:
+            out.append(f"{itf['id']}: the slot is {itf['l_mm']:g} mm long but {itf['w_mm']:g} mm wide")
+        depth = {"bore": itf.get("min_length_mm"), "boss": itf.get("length_mm"), "cavity": itf.get("depth_mm")}.get(itf["kind"])
+        if depth and n in top and float(depth) > top[n] + 1e-9:
+            out.append(f"{itf['id']}: needs {float(depth):g} mm along {n} but the part may be only {top[n]:g} mm there")
+        for k in spec.get("keepouts") or []:
+            p = itf.get("at") or [None] * 3
+            if all(v is not None for v in p) and all(k["min"][i] + 1e-9 < p[i] < k["max"][i] - 1e-9 for i in range(3)):
+                out.append(f"{itf['id']}: its position {p} is inside a keep-out")
+    for a in AX:
+        if a in top and len(span[a]) > 1 and max(span[a]) - min(span[a]) > top[a] + 1e-6:
+            out.append(f"the stated positions span {max(span[a]) - min(span[a]):g} mm along {a} but the part may be only {top[a]:g} mm there")
+    lim = spec.get("limits") or {}
+    for d in spec.get("stated_dims") or []:
+        v = float(d["value"])
+        if lim.get("min_wall_mm") and d["what"] in ("wall_thickness", "plate_thickness") and v < float(lim["min_wall_mm"]) - 1e-9:
+            out.append(f"the stated {d['what'].replace('_', ' ')} of {v:g} mm is under the stated minimum wall of {float(lim['min_wall_mm']):g} mm")
+        if len(top) == 3 and d["what"] in ("wall_thickness", "plate_thickness") and v > max(top.values()) + 1e-9:
+            out.append(f"the stated {d['what'].replace('_', ' ')} of {v:g} mm is more than the largest overall size of {max(top.values()):g} mm")
+    for k, v in lim.items():
+        if v is not None and float(v) <= 0:
+            out.append(f"{k} is {float(v):g}; it must be more than zero")
+    return list(dict.fromkeys(out))
+
+
+# ------------------------------------------------------------------------------------------------------------- variables
+
+_STOCK_KEY = (("6061", "6061"), ("5052", "5052"), ("304", "304"), ("4130", "4130"), ("a36", "A36"), ("1018", "A36"), ("s235", "A36"), ("mild", "A36"))
+
+
+def stock_mm(material):
+    """sheet thicknesses a laser vendor stocks, in mm, and where the list comes from. Source: cad/buildable_rules.json (SendCutSend, observed 2 Dec 2026; the 6061 list was
+    read again on sendcutsend.com/materials/6061-aluminum on 1 Jan 2027: same sizes plus 0.100 in). Low-carbon steels use the vendor's A36 list."""
+    rules = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cad", "buildable_rules.json")))
+    m = str(material or "").lower()
+    k = next((v for p, v in _STOCK_KEY if p in m), None)
+    lst = rules["sheet"]["stock_in"].get(k, [])
+    return [round(x * 25.4, 3) for x in lst], f"SendCutSend {k} sheet list, cad/buildable_rules.json" if lst else None
+
+
+def variables(cand, spec):
+    """the candidate's free values as optimize2 variables on a grid a workshop can read, the values that are fixed, and notes"""
+    var, fixed, notes = [], {}, []
+    flat_t = (cand.get("flat") or {}).get("thickness")
+    for name, v in cand["free"].items():
+        s = {"low": v[0], "high": v[1]} if isinstance(v, (list, tuple)) else dict(v)
+        s["name"] = name
+        if "choices" in s or s.get("int"):
+            if len(s.get("choices", [])) == 1 or ("choices" not in s and s["low"] == s["high"]):
+                fixed[name] = s["choices"][0] if "choices" in s else int(s["low"])
+            else:
+                var.append(s)
+            continue
+        lo, hi = float(s["low"]), float(s["high"])
+        if name == flat_t and spec.get("process") in ("laser", "sheet"):
+            lst, src = stock_mm(spec.get("material"))
+            ch = [t for t in lst if lo - 1e-6 <= t <= hi + 1e-6]
+            if ch:
+                notes.append(f"{name} from stock: {src}")
+                if len(ch) == 1:
+                    fixed[name] = ch[0]
+                else:
+                    var.append({"name": name, "choices": ch})
+                continue
+            notes.append(f"{name}: no stock sheet for {spec.get('material')} between {lo:g} and {hi:g} mm in the list, so the thickness is not a stock size")
+        if hi - lo < 1e-9:
+            fixed[name] = lo
+            continue
+        step = float(s.get("step") or GRID_MM)
+        while hi - lo < 4 * step and step > 0.1 + 1e-9 and not s.get("step"):      # a narrow range keeps at least a few choices
+            step = {0.5: 0.25, 0.25: 0.1}.get(step, 0.1)
+        g0, g1 = math.ceil(lo / step - 1e-9) * step, math.floor(hi / step + 1e-9) * step
+        if s.get("step"):
+            g0, g1 = lo, lo + math.floor((hi - lo) / step + 1e-9) * step
+        if g1 - g0 < 1e-9:
+            fixed[name] = round(g0 if g0 <= hi + 1e-9 else lo, 6)
+            continue
+        var.append({"name": name, "low": round(g0, 6), "high": round(g1, 6), "step": step})
+    return var, fixed, notes
+
+
+# ------------------------------------------------------------------------------------------------------------- search
+
+class Topology:
+    """one candidate, its grid, and every design of it judged so far"""
+
+    def __init__(self, cand, spec, judge, log):
+        from ..cad.optimize2 import Space
+        self.cand, self.spec, self.judge, self.log = cand, spec, judge, log
+        self.vars, self.fixed, self.notes = variables(cand, spec)
+        self.space = Space(self.vars) if self.vars else None
+        self.seen, self.floors, self.finals, self.barred = {}, {}, 0, set()
+        self.why, self.stop_at = None, 0
+
+    def key(self, p):
+        return tuple((k, p[k]) for k in sorted(p))
+
+    def point(self, u):
+        return self.space.decode([u] * self.space.n) if self.space else {}
+
+    def ev(self, free):
+        """one coarse judge call (cached) -> record"""
+        p = {**self.fixed, **free}
+        k = self.key(p)
+        if k not in self.seen:
+            r = self.judge(self.spec, self.cand, p)
+            self.seen[k] = {"params": p, "free": dict(free), **r}
+        return self.seen[k]
+
+    def g(self, rec):
+        return {"build": 10.0} if "error" in rec else violations(rec["rows"], self.floors)
+
+    def rank(self, rec):
+        v = sum(max(0.0, x) for x in self.g(rec).values())
+        return (0, rec["mass_g"]) if v <= 1e-9 else (1, v)
+
+    def feasible(self):
+        """designs that meet every row (with what the final judge taught), lightest first"""
+        ok = [r for k, r in self.seen.items() if k not in self.barred and self.rank(r)[0] == 0]
+        return sorted(ok, key=lambda r: (r["mass_g"], str(r["params"])))
+
+    def best(self):
+        return min(self.seen.values(), key=lambda r: (*self.rank(r), str(r["params"]))) if self.seen else None
+
+    def screen(self):
+        for u in SCREEN_U:
+            self.ev(self.point(u))
+            if not self.space:
+                break
+
+    def search(self, budget, seed):
+        """optimize2 over the grid, then a pattern search from its best design; `budget` counts new judge calls"""
+        if not self.space:
+            return
+        from ..cad.optimize2 import minimize_problem
+        start = len(self.seen)
+        self.stop_at = start + budget
+        size = math.prod(s.get("_bins") or 10 ** 6 for s in self.space.specs)
+
+        def fn(free):
+            r = self.ev(free)
+            if "error" in r:
+                raise RuntimeError(r["error"])
+            return {"objectives": [r["mass_g"]], "constraints": _grouped(self.g(r))}
+        n = min(int(budget * GLOBAL_PART), size)
+        if n >= 4:
+            minimize_problem(fn, self.space, budget=n, seed=seed, options={"n_candidates": 512, "max_proposals": 40 * n})
+        self.pattern(start + budget)
+
+    def pattern(self, stop, start=None):
+        """Hooke-Jeeves exploratory moves on the grid: step about an eighth of each range, halved down to one grid increment. Ends at a design no single increment improves, or at the budget"""
+        b = start or self.best()
+        if b is None or not self.space:
+            return b
+        bins = {s["name"]: s["_bins"] for s in self.space.specs}
+        step = {n: max(1, k // 8) for n, k in bins.items()}
+        while len(self.seen) < stop:
+            moved = False
+            for s in self.space.specs:
+                n = s["name"]
+                for sign in (-1, 1):
+                    i = self._index(s, b["free"][n]) + sign * step[n]
+                    if not 0 <= i < bins[n]:
+                        continue
+                    if len(self.seen) >= stop:
+                        return b
+                    r = self.ev({**b["free"], n: self._value(s, i)})
+                    if self.rank(r) < self.rank(b):
+                        b, moved = r, True
+                        break
+            if not moved:
+                if all(v == 1 for v in step.values()):
+                    break
+                step = {n: max(1, v // 2) for n, v in step.items()}
+        return b
+
+    @staticmethod
+    def _index(s, v):
+        return s["choices"].index(v) if s["type"] == "cat" else int(round((float(v) - s["low"]) / float(s.get("step", 1) if s["type"] != "int" else 1)))
+
+    @staticmethod
+    def _value(s, i):
+        return s["choices"][i] if s["type"] == "cat" else s["low"] + i if s["type"] == "int" else round(s["low"] + i * float(s["step"]), 12)
+
+
+def _grouped(g):
+    """the rows as a few constraints for the optimizer's surrogate: strength, deflection and mass alone, everything else by its worst row (one Gaussian process per row is slow
+    and most rows are constant)"""
+    out = {}
+    for k, v in g.items():
+        n = k.lower()
+        c = "deflection" if "deflect" in n else "strength" if ("safety" in n or "stress" in n) else "mass" if "mass" in n else "other"
+        out[c] = max(out.get(c, -math.inf), v)
+    return out
+
+
+def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
+    """screen every topology, search the promising ones. -> [Topology] in rank order"""
+    tops = []
+    for c in cands:
+        try:
+            t = Topology(c, spec, judge, log)
+            t.screen()
+        except Exception as e:  # noqa: BLE001 - a malformed candidate loses, it does not stop the others
+            log("candidate_error", "error", candidate=c.get("id"), error=f"{type(e).__name__}: {e}")
+            continue
+        b = t.best()
+        log("screened", candidate=c["id"], best=t.rank(b), params=b["params"], error=b.get("error"))
+        tops.append(t)
+    tops.sort(key=lambda t: (t.rank(t.best()), t.cand["id"]))
+    left = max(0, budget - sum(len(t.seen) for t in tops))
+    share = SHARE[:min(keep, len(tops))]
+    for i, t in enumerate(tops):
+        if i >= len(share):
+            t.why = "not searched further: screening ranked it behind the topologies that were"
+            continue
+        t.search(int(left * share[i] / sum(share)), seed)
+        b = t.best()
+        log("searched", candidate=t.cand["id"], judged=len(t.seen), best=t.rank(b), params=b["params"], error=b.get("error"))
+    return tops
+
+
+def finalists(tops, judge, log, tries=FINAL_TRIES):
+    """the lightest design that passes the final judge -> (topology, record, final result) or (None, None, [failures])"""
+    heap, n, fails = [], 0, []
+
+    def push(t):
+        f = t.feasible()
+        if f:
+            heapq.heappush(heap, (f[0]["mass_g"], t.cand["id"], n, t, f[0]))
+    for t in tops:
+        push(t)
+    while heap and n < tries:
+        _, _, _, t, rec = heapq.heappop(heap)
+        n += 1
+        t.finals += 1
+        fin = judge(t.spec, t.cand, rec["params"], "final")
+        missing = [] if "error" in fin else [r["name"] for r in rec["rows"] if r["name"] not in {w["name"] for w in fin["rows"]}]
+        bad = [] if "error" in fin else [r for r in fin["rows"] if not r["ok"] or violations([r])[r["name"]] > 1e-9]
+        log("final_judge", candidate=t.cand["id"], params=rec["params"], mass_g=fin.get("mass_g"), failed=[r["name"] for r in bad], not_checked=missing, error=fin.get("error"))
+        if "error" not in fin and not bad and not missing:
+            return t, rec, fin
+        t.barred.add(t.key(rec["params"]))
+        fails.append({"candidate": t.cand["id"], "params": rec["params"], "mass_g": rec["mass_g"], "error": fin.get("error"),
+                      "rows": bad + [{"name": m, "plain": f"{m}: judged in the search but not by the final judge", "ok": False} for m in missing]})
+        if t.finals >= TRIES_PER_CAND:
+            t.why = f"its {t.finals} lightest designs failed the final judge"
+            continue
+        coarse = {r["name"]: r for r in rec["rows"]}
+        for r in bad:                                             # ask the search for as much more margin as the final judge took away, plus 2 %
+            c = coarse.get(r["name"])
+            if c and r["margin"] and math.isfinite(r["margin"]) and math.isfinite(c["margin"]) and r["margin"] > 0:
+                t.floors[r["name"]] = max(t.floors.get(r["name"], 1.0), 1.02 * c["margin"] / r["margin"])
+        if t.space and t.seen:                                    # a short search with the raised need, from the best design known
+            t.pattern(len(t.seen) + 8)
+        push(t)
+    return None, None, fails
+
+
+# ------------------------------------------------------------------------------------------------------------- failure diagnosis
+
+def _say(r):
+    if r.get("value") is None or isinstance(r.get("value"), (bool, str, list)) or r.get("unit") in ("pass", None):
+        return r.get("plain") or r["name"]
+    return f"{r['name']}: reached {r['value']:.4g} {r.get('unit', '')}, needs {r.get('op', '')} {_f(r.get('limit'))} {r.get('unit', '')}".replace("  ", " ").strip()
+
+
+def _f(x):
+    return f"{x:.4g}" if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
+
+
+def diagnose(tops, fails):
+    """what blocks, the best value reached and its limit. The best design is the one closest to meeting every row"""
+    done = [(t, r) for t in tops for r in t.seen.values() if "error" not in r]
+    if not done:
+        errs = [r["error"] for t in tops for r in t.seen.values() if "error" in r]
+        return {"reason": "no design could be built and judged: " + (max(set(errs), key=errs.count) if errs else "no candidate could be evaluated"), "blocking": None}
+    for f in fails:                                               # a design that met every row in the search and failed only the final judge is the closest one
+        if f["rows"]:
+            r = min(f["rows"], key=lambda w: w.get("margin") or 0.0)
+            return {"reason": f"the lightest designs pass the quick check but not the final one. {_say(r)} ({f['candidate']})", "blocking": r, "params": f["params"],
+                    "candidate": f["candidate"], "others": [_say(w) for w in f["rows"] if w is not r]}
+    if fails:
+        return {"reason": f"the final judge could not finish on the best designs: {fails[0]['error']}", "blocking": None}
+    plain = {id(r): violations(r["rows"]) for _, r in done}
+    t, b = min(done, key=lambda x: (sum(max(0, v) for v in plain[id(x[1])].values()), x[1]["mass_g"]))
+    g = plain[id(b)]
+    bad = sorted([r for r in b["rows"] if g[r["name"]] > 1e-9], key=lambda r: -g[r["name"]])
+    if not bad:
+        return {"reason": "a design met every row in the search but was not confirmed by the final judge", "blocking": None}
+    top = bad[0]
+    return {"reason": f"{_say(top)} (best design tried: {t.cand['id']}, {b['mass_g']:.4g} g)", "blocking": top, "candidate": t.cand["id"], "params": b["params"], "mass_g": b["mass_g"],
+            "others": [_say(r) for r in bad[1:]], "needs_all": len(bad) > 1}
+
+
+def _limit_rows(spec):
+    """limits a relaxation may move: only what the request stated, never an assumed or rule row, and how to tell its row by name"""
+    lim = spec.get("limits") or {}
+    out = []
+    for key, word in (("max_mass_g", "mass"), ("max_deflection_mm", "deflect"), ("min_safety_factor", "safety")):
+        if lim.get(key):
+            out.append((key, word))
+    return out
+
+
+def _round_up(x, up=True):
+    """three figures, on the easy side of the value, so the rounded limit is really met"""
+    e = 10.0 ** (math.floor(math.log10(abs(x))) - 2)
+    return round((math.ceil(x / e - 1e-9) if up else math.floor(x / e + 1e-9)) * e, 10)
+
+
+def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET):
+    try:
+        if contradictions(spec):
+            return None
+        cands = stages["candidates"](spec)
+        if not cands:
+            return None
+        tops = search_all(spec, cands, judge, log, budget, seed, keep=1)
+        t, rec, fin = finalists(tops, judge, log, tries=2)
+    except Exception as e:  # noqa: BLE001
+        log("relax_error", "warn", tried=tag, error=f"{type(e).__name__}: {e}")
+        return None
+    return None if t is None else {"candidate": t.cand["id"], "params": rec["params"], "mass_g": fin["mass_g"], "rows": fin["rows"]}
+
+
+def relaxations(spec, tops, stages, judge, log, seed):
+    """one change at a time that gives a design which passes the FINAL judge: a stated limit, the envelope, or the material. Only judged results are returned"""
+    out = []
+    for key, word in _limit_rows(spec):                           # designs already judged that miss this one requirement only
+        near = []
+        for t in tops:
+            for r in t.seen.values():
+                if "error" in r:
+                    continue
+                g = violations(r["rows"])
+                bad = [n for n, v in g.items() if v > 1e-9]
+                if bad and all(word in n.lower() for n in bad):
+                    near.append((max(g[n] for n in bad), r["mass_g"], t, r, bad))
+        for _, _, t, r, bad in sorted(near, key=lambda x: x[:2])[:2]:
+            vals = [w["value"] for w in r["rows"] if w["name"] in bad]
+            s2 = copy.deepcopy(spec)
+            up = key.startswith("max")
+            s2["limits"][key] = _round_up((max(vals) * 1.03) if up else (min(vals) * 0.97), up)      # 3 % room for the final judge's finer mesh
+            fin = judge(s2, t.cand, r["params"], "final")
+            if "error" not in fin and all(w["ok"] for w in fin["rows"]):
+                out.append({"change": key, "from": spec["limits"][key], "to": s2["limits"][key], "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"],
+                            "plain": f"{key.replace('_', ' ')} of {s2['limits'][key]:g} instead of {float(spec['limits'][key]):g}"})
+                break
+    size = spec.get("size_mm") or {}
+    if any(k in s for s in size.values() for k in ("max", "eq")):
+        for f in (1.25, 1.5):
+            s2 = copy.deepcopy(spec)
+            for s in s2["size_mm"].values():
+                for k in ("max", "eq"):
+                    if s.get(k) is not None:
+                        s["max"] = float(s.pop(k)) * f
+            r = _try_spec(s2, stages, judge, log, seed, f"envelope x{f}")
+            if r:
+                out.append({"change": "envelope", "from": size, "to": s2["size_mm"], **{k: r[k] for k in ("candidate", "params", "mass_g")},
+                            "plain": f"an overall size limit {round((f - 1) * 100)} % larger: " + ", ".join(f"{a} up to {s['max']:g} mm" for a, s in s2["size_mm"].items() if "max" in s)})
+                break
+    for m in _stronger(spec):
+        r = _try_spec({**copy.deepcopy(spec), "material": m}, stages, judge, log, seed, f"material {m}")
+        if r:
+            out.append({"change": "material", "from": spec.get("material"), "to": m, **{k: r[k] for k in ("candidate", "params", "mass_g")}, "plain": f"{m} instead of {spec.get('material')}"})
+            break
+    log("relaxations", found=[r["plain"] for r in out])
+    return out
+
+
+def _material_table():
+    from . import judge
+    for n in ("MATERIALS", "materials"):
+        if isinstance(getattr(judge, n, None), dict):
+            return getattr(judge, n)
+    from ..cad.materials import MATERIALS
+    return MATERIALS
+
+
+def _stronger(spec):
+    """materials with more yield strength or stiffness than the one asked for, metals only and not a screw grade, weakest step first"""
+    try:
+        tab = _material_table()
+        now = tab[spec["material"]]
+    except Exception:  # noqa: BLE001
+        return []
+    if spec.get("process") == "fdm":
+        return []
+    c = [(v["sy"], k) for k, v in tab.items() if k != "8.8_steel" and v.get("sy", 0) > now["sy"] * 1.05 and v.get("E", 0) >= 0.9 * now["E"]]
+    return [k for _, k in sorted(c)][:2]
+
+
+# ------------------------------------------------------------------------------------------------------------- an existing generator
+
+def run_generator(res, out, log, opts):
+    """a request an existing generator covers: run it, then report its own sealed record in the make.json shape"""
+    import importlib
+    verb, job = res["verb"], dict(res["job"])
+    fn = importlib.import_module(f"phlasma.{res.get('module') or 'cad'}.verbs").VERBS.get(verb)
+    if fn is None:
+        raise Refused(f"the request was routed to {verb!r}, which does not exist")
+    sub = os.path.join(out, verb)
+    os.makedirs(sub, exist_ok=True)
+    job.setdefault("_dir", sub)
+    log("routed", verb=verb, job={k: v for k, v in job.items() if not k.startswith("_")})
+    try:
+        r = fn(job, sub, log) or {}
+    except BadJob as e:
+        raise Refused(f"{verb}: {e}") from None
+    outs = r.get("outputs", {})
+    sealed = outs.get("verify_sealed_record") or outs.get("sealed_record") or os.path.join(sub, "verify", "seal", "sealed_record.json")
+    rows, rec = [], None
+    if os.path.exists(sealed):
+        rec = json.load(open(sealed))
+        for q in rec["requirements"]:
+            v = q.get("result") or {}
+            rows.append({"name": q["text"], "value": v.get("value"), "limit": v.get("limit"), "op": v.get("op"), "unit": v.get("unit"), "ok": q["status"].startswith("verified"),
+                         "margin": (q.get("safety") or {}).get("margin") or (q.get("safety") or {}).get("p_pass"), "required": 1.0, "source": q.get("source"), "method": q.get("method"),
+                         "assumes": v.get("assumes"), "plain": q.get("plain") or q["text"]})
+    failed = [k for k, v in r.get("checks", {}).items() if isinstance(v, dict) and not v.get("pass", True)]
+    good = rec is not None and rec.get("status") == "verified" and rows and all(w["ok"] for w in rows) and not failed
+    files = {"record": sealed if rec else None}
+    for k, v in outs.items():
+        for p in (v if isinstance(v, list) else [v]):
+            if isinstance(p, str) and os.path.exists(p):
+                e = os.path.splitext(p)[1].lower()
+                kind = {".step": "step", ".stp": "step", ".stl": "stl", ".glb": "glb"}.get(e) or ("drawing_svg" if e == ".svg" and "draw" in p else "dxf" if e == ".dxf" and "draw" not in p else
+                                                                                         "drawing_dxf" if e == ".dxf" else None)
+                if kind:
+                    files.setdefault(kind, p)
+                    files.setdefault("all", []).append(p)
+    bad = [w for w in rows if not w["ok"]]
+    return {"status": "verified" if good else "failed", "reason": None if good else (_say(bad[0]) if bad else f"{verb} did not pass its own checks: {failed or 'no sealed record'}"),
+            "files": files, "rows": rows, "generator": verb, "generator_metrics": r.get("metrics", {}), "candidates": [],
+            "requirements": [{"key": k, "value": v, "unit": _unit(k), "limit": "input", "editable": True, "source": "assumed" if k in {a.get("key") for a in res.get("assumed") or []} else "stated"}
+                             for k, v in job.items() if not k.startswith("_") and isinstance(v, (int, float, str)) and k != "name"]}
+
+
+def _unit(key):
+    for s, u in (("_mpa", "MPa"), ("_nmm", "N mm"), ("_nm", "N m"), ("_mm_s2", "mm/s2"), ("_mm_s", "mm/s"), ("_mm", "mm"), ("_n", "N"), ("_kg", "kg"), ("_g", "g"), ("_deg", "deg"), ("_h", "h"), ("rpm", "rpm")):
+        if key.endswith(s):
+            return u
+    return ""
+
+
+# ------------------------------------------------------------------------------------------------------------- make
+
+def requirements(spec):
+    """every number the request set, as rows a person can edit and run again. key = path in the spec, value = the number, limit = how it binds (eq, max, min, load)"""
+    ass = {str(a.get("key")) for a in spec.get("assumed") or []}
+    out = []
+
+    def add(key, value, unit, limit, editable=True):
+        if value is not None:
+            src = "assumed" if key in ass or key.split(".")[-1] in ass or any(a and (a.startswith(key + ".") or key.startswith(a + ".")) for a in ass) else "stated"
+            out.append({"key": key, "value": value, "unit": unit, "limit": limit, "editable": editable, "source": src})
+    add("material", spec.get("material"), "", "eq")
+    add("process", spec.get("process"), "", "eq")
+    for i, l in enumerate(spec.get("loads") or []):
+        for k, u in (("force_n", "N"), ("moment_nmm", "N mm"), ("pressure_mpa", "MPa")):
+            add(f"loads.{i}.{k}", l.get(k), u, "load")
+    for a, s in (spec.get("size_mm") or {}).items():
+        for k, v in s.items():
+            add(f"size_mm.{a}.{k}", v, "mm", k)
+    for k, v in (spec.get("limits") or {}).items():
+        add(f"limits.{k}", v, _unit(k), k.split("_")[0])
+    for i, itf in enumerate(spec.get("interfaces") or []):
+        for k, v in itf.items():
+            if k not in ("id", "role", "kind", "normal") and v is not None and v != [None] * 3:
+                add(f"interfaces.{i}.{k}", v, "mm" if k.endswith("_mm") or k in ("dx", "dy", "at", "points") else "", "eq")
+    for i, d in enumerate(spec.get("stated_dims") or []):
+        add(f"stated_dims.{i}.value", d.get("value"), "mm", d.get("what"))
+    for i, f in enumerate(spec.get("features") or []):
+        add(f"features.{i}.value_mm", f.get("value_mm"), "mm", f.get("kind"))
+    return out
+
+
+def read_request(job, stages):
+    """-> ("make", spec, parse result) or ("route", None, parse result); raises Refused with the reason"""
+    res = None
+    if job.get("spec") is not None:
+        spec = copy.deepcopy(job["spec"])
+        if job.get("text") and isinstance(spec, dict) and not spec.get("text"):
+            spec["text"] = job["text"]
+    elif str(job.get("text") or "").strip():
+        res = stages["parse"](job["text"])
+        if res.get("refused"):
+            raise Refused(str(res["refused"]))
+        if res.get("missing"):
+            raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) if isinstance(m, dict) else str(m) for m in res["missing"]))
+        if res.get("verb") != "make":
+            return "route", None, res
+        spec = res["job"]["spec"]
+    else:
+        raise BadJob("make: needs 'text' (the request in plain English) or 'spec' (see phlasma/request/CONTRACT.md)")
+    try:
+        spec = stages["validate"](spec)
+    except BadJob as e:
+        raise Refused(f"the request does not make a valid spec: {e}") from None
+    if spec.get("unsupported"):
+        raise Refused("cannot do: " + "; ".join(map(str, spec["unsupported"])))
+    if spec.get("missing"):
+        raise Refused("the request leaves out: " + "; ".join(str(m.get("question") or m.get("key")) for m in spec["missing"]))
+    if spec.get("text"):
+        try:
+            g = stages["ground"](spec, spec["text"]) or {}
+        except BadJob as e:
+            raise Refused(f"a number does not trace back to the request: {e}") from None
+        if isinstance(g, dict) and g.get("ungrounded"):
+            raise Refused(f"these numbers in the spec are not in the request and not listed as assumed: {g['ungrounded']}")
+        if isinstance(g, dict) and g.get("unused_numbers"):
+            raise Refused(f"the request has numbers nothing uses: {', '.join(map(str, g['unused_numbers']))}. Say what they mean or leave them out")
+    return "make", spec, res
+
+
+def make(job, out, log, **opts):
+    """`phlasma cad make job.json`: {"text": "a plain request for one part"} or {"spec": {...}} -> STEP, STL, GLB, DXF (flat parts), drawing, sealed record, report.md and make.json, or the reason why not"""
+    os.makedirs(out, exist_ok=True)
+    t0 = time.time()
+    for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        os.environ.setdefault(v, "1")                             # inherited by the judge worker: one request uses one core
+    doc = {"schema": "phlasma.make/1", "status": None, "reason": None, "label": LABEL, "files": {}, "requirements": [], "rows": [], "candidates": [], "assumed": [], "parse": None}
+    judge = None
+    try:
+        stages = {**(default_stages() if not opts.get("stages") or len(opts["stages"]) < 6 else {}), **(opts.get("stages") or {})}
+        kind, spec, res = read_request(job, stages)
+        doc["parse"] = res
+        if kind == "route":
+            doc["assumed"] = res.get("assumed") or []
+            doc.update(run_generator(res, out, log, opts))
+        else:
+            judge = Judge(stages["judge"], log, isolate=opts.get("isolate", True) not in (False, "false", "0", 0))
+            _make(spec, doc, out, log, stages, judge, opts)
+    except Refused as e:
+        doc.update(status="refused", reason=str(e))
+    except BadJob as e:
+        doc.update(status="refused", reason=str(e))
+    finally:
+        if judge is not None:
+            doc["judge_calls"] = judge.calls
+            judge.close()
+    doc["seconds"] = round(time.time() - t0, 1)
+    doc["verified"] = doc["status"] == "verified"                 # the flag the generator contract reads
+    from .report import write_report
+    doc["files"]["report"] = write_report(doc, os.path.join(out, "report.md"))
+    path = os.path.join(out, "make.json")
+    with open(path, "w") as f:
+        json.dump(_finite(doc), f, indent=1, default=str)
+    log("make", status=doc["status"], reason=doc["reason"], seconds=doc["seconds"])
+    if doc["status"] == "refused":
+        raise BadJob(doc["reason"])
+    return {"outputs": {"make": path, **{k: v for k, v in doc["files"].items() if v}}, "checks": {"every_requirement_met": {"pass": doc["status"] == "verified", "reason": doc["reason"]}},
+            "metrics": {"status": doc["status"], "candidate": doc.get("winner"), "mass_g": doc.get("mass_g"), "judge_calls": doc.get("judge_calls"), "verified": doc["verified"]}}
+
+
+def _make(spec, doc, out, log, stages, judge, opts):
+    doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
+    bad = contradictions(spec)
+    if bad:
+        raise Refused("the request contradicts itself: " + "; ".join(bad))
+    cands = stages["candidates"](spec)
+    log("candidates", ids=[c["id"] for c in cands])
+    if not cands:
+        raise Refused(f"no part family here can do this: {stages['why_none'](spec)}")
+    budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
+    tops = search_all(spec, cands, judge, log, budget, seed)
+    win, rec, fin = finalists(tops, judge, log)
+    if win is None:
+        d = diagnose(tops, fin)
+        if str(opts.get("relax", True)).lower() not in ("false", "0"):
+            d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
+            if d["would_pass_with"]:
+                d["reason"] += ". It would pass with " + ", or with ".join(r["plain"] for r in d["would_pass_with"])
+            else:
+                d["reason"] += ". No single change tried (a stated limit, a larger envelope, a stronger material) gave a design that passes"
+        doc.update(status="failed", reason=d["reason"], diagnosis=d, candidates=summaries(tops, None))
+        b = d.get("params") and next((r for t in tops if t.cand["id"] == d["candidate"] for r in t.seen.values() if r["params"] == d["params"]), None)
+        doc["rows"] = b["rows"] if b else []
+        doc["rows_are"] = "the closest design tried; it does NOT meet the request and no part files were written"
+        return
+    from . import files as F
+    doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win))
+    doc["assumed"] += [a for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
+    try:
+        files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
+    except Exception as e:  # noqa: BLE001 - a part whose files cannot be written or do not match the judged part is not delivered
+        log("files_error", "error", error=f"{type(e).__name__}: {e}")
+        doc.update(status="failed", reason=f"the design passed the final judge but its files could not be written and checked: {type(e).__name__}: {e}")
+        return
+    doc["files"], doc["rows"] = files, fin["rows"] + extra["rows"]
+    bad = [r for r in doc["rows"] if not r["ok"]]
+    if bad or not extra["record_ok"]:
+        doc.update(status="failed", reason="the written files do not match the judged part: " + "; ".join(_say(r) for r in bad) if bad else f"the evidence record was not accepted: {extra['record_why']}")
+        return
+    doc.update(status="verified", reason=None)
+
+
+def summaries(tops, win):
+    """one line per topology tried, with why it lost"""
+    out = []
+    for t in tops:
+        b = t.best()
+        if b is None:
+            continue
+        g = t.g(b)
+        ok = "error" not in b and max(g.values()) <= 1e-9
+        why = None
+        if t is not win:
+            if "error" in b:
+                why = f"could not be built: {b['error']}"
+            elif not ok:
+                n = max(g, key=g.get)
+                why = "misses " + _say(next(r for r in b["rows"] if r["name"] == n))
+            elif t.why:
+                why = t.why
+            else:
+                why = "heavier than the winner" if win is not None else "did not pass the final judge"
+        out.append({"id": t.cand["id"], "family": t.cand.get("family"), "won": t is win, "why_lost": why, "best_mass_g": b.get("mass_g"), "best_params": b["params"], "met_every_row_in_search": ok,
+                    "designs_judged": len(t.seen), "final_judge_calls": t.finals, "errors": sum("error" in r for r in t.seen.values())})
+    return out
+
+
+def _finite(x):
+    """JSON has no inf or nan"""
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items() if k != "solid"}
+    if isinstance(x, (list, tuple)):
+        return [_finite(v) for v in x]
+    if hasattr(x, "item") and not hasattr(x, "__len__"):
+        x = x.item()
+    return None if isinstance(x, float) and not math.isfinite(x) else x

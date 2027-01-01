@@ -1,0 +1,202 @@
+"""request/run.py: outcomes, search, tightening, crash handling, diagnosis and files, against small stub stages (closed-form cantilever plate)."""
+import copy
+import json
+import os
+
+import pytest
+
+from phlasma.core.jobs import BadJob
+from phlasma.request import run as R
+
+RHO, SY, E, L, F = 2.7e-3, 276.0, 68900.0, 60.0, 150.0
+
+
+def spec(**kw):
+    s = {"schema": "phlasma.request/1", "name": "plate", "text": "", "material": "6061_T6", "process": "cnc",
+         "interfaces": [{"id": "wall", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M5", "hole": "clearance", "count": 2, "layout": "line", "dx": 20, "dy": None},
+                        {"id": "tip", "role": "load", "kind": "pad", "normal": "+z", "at": [60, 0, None], "w_mm": 10, "h_mm": 10}],
+         "loads": [{"on": "tip", "force_n": [0, 0, -F]}], "size_mm": {}, "features": [], "limits": {"min_safety_factor": 2.0, "max_deflection_mm": 0.5}, "stated_dims": [], "keepouts": [],
+         "assumed": [], "missing": [], "unsupported": []}
+    s.update(kw)
+    return s
+
+
+def cand(cid="plate", lo=2, hi=20, **kw):
+    return {"id": cid, "family": "plate", "why": "", "free": {"t": [lo, hi], "w": [30, 60]}, "walls": ["t"], "flat": {"normal": "z", "thickness": "t"}, "assumed": [], "interfaces": {},
+            "design": {"params": {"t": 5, "w": 40}, "features": [{"id": "b", "type": "box", "min": [0, "-w/2", 0], "size": [L, "w", "t"]},
+                                                                 {"id": "h", "type": "hole_at", "at": [10, 0, "t"], "axis": "-z", "d": 5.5, "through": True}]}, **kw}
+
+
+def _rows(spec, t, w, k=1.0):
+    sf = SY / (6 * F * L / (w * t ** 2)) / k
+    d = F * L ** 3 * 4 / (E * w * t ** 3) * k
+    lim = spec["limits"]
+    rows = [{"name": "safety factor", "value": sf, "limit": lim["min_safety_factor"], "op": ">=", "unit": "x"}, {"name": "deflection", "value": d, "limit": lim["max_deflection_mm"], "op": "<=", "unit": "mm"}]
+    m = RHO * L * w * t
+    if lim.get("max_mass_g"):
+        rows.append({"name": "mass", "value": m, "limit": lim["max_mass_g"], "op": "<=", "unit": "g"})
+    for r in rows:
+        r["margin"] = r["value"] / r["limit"] if r["op"] == ">=" else r["limit"] / r["value"]
+        r.update(ok=r["margin"] >= 1, required=1.0, source="stated", method="closed form", assumes=None, plain=r["name"])
+    return rows, m
+
+
+def judge(spec, cand, params, level="coarse"):
+    rows, m = _rows(spec, params["t"], params["w"])
+    return {"rows": rows, "mass_g": m, "solid": object(), "objectives": [m]}
+
+
+def judge_final_is_worse(spec, cand, params, level="coarse"):
+    rows, m = _rows(spec, params["t"], params["w"], 1.3 if level == "final" else 1.0)
+    return {"rows": rows, "mass_g": m, "solid": None}
+
+
+def judge_dies(spec, cand, params, level="coarse"):
+    if params["t"] > 12:
+        os._exit(11)                                              # what a segfault in the geometry kernel looks like from outside
+    return judge(spec, cand, params, level)
+
+
+def judge_raises(spec, cand, params, level="coarse"):
+    raise ValueError("kernel said no")
+
+
+def stages(j=judge, cands=None, s=None, **kw):
+    return {"parse": lambda text: {"verb": "make", "module": "cad", "job": {"spec": s or spec(text=text)}, "assumed": [], "missing": [], "refused": None}, "validate": lambda x: x,
+            "ground": lambda a, b: {"unused_numbers": []}, "candidates": lambda sp: copy.deepcopy(cands if cands is not None else [cand()]), "why_none": lambda sp: "no family matches", "judge": j, **kw}
+
+
+def log(*a, **k):
+    pass
+
+
+def go(tmp, job=None, isolate=False, monkeypatch=None, **st):
+    try:
+        R.make(job or {"text": "a plate"}, str(tmp), log, stages=stages(**st), isolate=isolate)
+    except BadJob as e:
+        d = json.load(open(tmp / "make.json"))
+        assert d["status"] == "refused" and d["reason"] == str(e)
+        return d
+    return json.load(open(tmp / "make.json"))
+
+
+@pytest.fixture
+def nofiles(monkeypatch):
+    """skip the CAD exports where a test is about the search"""
+    from phlasma.request import files
+    monkeypatch.setattr(files, "write_all", lambda *a, **k: ({"step": "x.step"}, {"rows": [], "record_ok": True, "record_why": ""}))
+
+
+def brute():
+    ok = []
+    for i in range(37):
+        for j in range(61):
+            t, w = 2 + i / 2, 30 + j / 2
+            rows, m = _rows(spec(), t, w)
+            if all(r["ok"] for r in rows):
+                ok.append(m)
+    return min(ok)
+
+
+def test_the_lightest_grid_design_is_found_and_repeats(tmp_path, nofiles):
+    a, b = go(tmp_path / "a"), go(tmp_path / "b")
+    assert a["status"] == "verified" and a["verified"]
+    assert a["mass_g"] <= 1.02 * brute()
+    assert a["params"] == b["params"] and a["judge_calls"] == b["judge_calls"]
+    assert all(abs(v / 0.5 - round(v / 0.5)) < 1e-9 for v in a["params"].values())
+    assert a["judge_calls"]["coarse"] <= R.BUDGET
+
+
+def test_a_laser_part_gets_a_stock_thickness(tmp_path, nofiles):
+    d = go(tmp_path, s=spec(process="laser"))
+    assert d["status"] == "verified" and d["params"]["t"] in R.stock_mm("6061_T6")[0]
+    assert any("stock" in a["why"] for a in d["assumed"])
+
+
+def test_final_judge_harsher_than_coarse_raises_the_need(tmp_path, nofiles):
+    d = go(tmp_path, j=judge_final_is_worse)
+    assert d["status"] == "verified" and all(r["ok"] for r in d["rows"])
+    assert d["judge_calls"]["final"] >= 2
+
+
+def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):
+    d = go(tmp_path, cands=[cand("thick", 12, 20), cand("thin", 2, 20), cand("weak", 2, 3)])
+    assert d["winner"] == "thin"
+    why = {c["id"]: c["why_lost"] for c in d["candidates"]}
+    assert why["thin"] is None and "heavier" in why["thick"] and "misses" in why["weak"]
+
+
+def test_a_crash_of_the_worker_costs_one_design(tmp_path, nofiles):
+    d = go(tmp_path, j=judge_dies, isolate=True)
+    assert d["status"] == "verified" and d["params"]["t"] <= 12
+    assert d["candidates"][0]["errors"] >= 1
+
+
+def test_a_judge_that_always_raises_is_a_failure_not_a_pass(tmp_path, nofiles):
+    d = go(tmp_path, j=judge_raises)
+    assert d["status"] == "failed" and "kernel said no" in d["reason"] and not d["files"].get("step")
+
+
+@pytest.mark.parametrize("bad", [{"rows": [], "mass_g": 1.0}, {"rows": [{"name": "a", "margin": 2.0, "value": 1, "limit": 1}], "mass_g": 5.0}, {"rows": [{"name": "a", "ok": True, "margin": 2.0}], "mass_g": float("nan")}])
+def test_an_empty_or_unclear_judgement_is_never_a_pass(tmp_path, nofiles, bad):
+    assert go(tmp_path, j=lambda *a, **k: copy.deepcopy(bad))["status"] == "failed"
+
+
+def test_a_row_the_final_judge_did_not_repeat_is_not_a_pass(tmp_path, nofiles):
+    def j(s, c, p, level="coarse"):
+        r = judge(s, c, p)
+        return {**r, "rows": r["rows"][:1]} if level == "final" else r
+    d = go(tmp_path, j=j)
+    assert d["status"] == "failed" and "not by the final judge" in d["reason"]
+
+
+def test_failure_names_the_row_the_best_value_and_a_judged_relaxation(tmp_path, nofiles):
+    s = spec(limits={"min_safety_factor": 2.0, "max_deflection_mm": 0.5, "max_mass_g": 20.0})
+    d = go(tmp_path, s=s)
+    assert d["status"] == "failed" and d["diagnosis"]["blocking"]["name"] in ("mass", "deflection", "safety factor")
+    fix = {r["change"]: r for r in d["diagnosis"]["would_pass_with"]}
+    assert "max_mass_g" in fix
+    r = fix["max_mass_g"]
+    rows, m = _rows({"limits": {**s["limits"], "max_mass_g": r["to"]}}, r["params"]["t"], r["params"]["w"])
+    assert all(w["ok"] for w in rows) and r["to"] < 2.0 * brute()
+    assert "**NO**" in open(tmp_path / "report.md").read()
+
+
+def test_refusals(tmp_path, nofiles):
+    assert "no family" in go(tmp_path / "a", cands=[])["reason"]
+    assert "how big" in go(tmp_path / "b", s=spec(missing=[{"key": "size", "question": "how big"}]))["reason"]
+    assert "a spring" in go(tmp_path / "c", s=spec(unsupported=["a spring"]))["reason"]
+    assert "37" in go(tmp_path / "d", ground=lambda a, b: {"unused_numbers": [37]}, s=spec(text="37"))["reason"]
+    assert "needs 'text'" in go(tmp_path / "e", job={"spec": None})["reason"]
+
+
+@pytest.mark.parametrize("kw, word", [
+    ({"size_mm": {"y": {"max": 20}}}, "wall"), ({"size_mm": {"x": {"max": 50}}}, "span"), ({"size_mm": {"z": {"min": 20, "max": 10}}}, "at least 20"),
+    ({"limits": {"min_wall_mm": 3}, "stated_dims": [{"what": "wall_thickness", "value": 2, "of": None}]}, "under the stated minimum"), ({"keepouts": [{"min": [-1, -1, -1], "max": [1, 1, 1], "why": ""}]}, "keep-out")])
+def test_contradictions_are_found_before_any_search(tmp_path, kw, word):
+    d = go(tmp_path, s=spec(**kw), j=judge_raises)
+    assert d["status"] == "refused" and word in d["reason"] and "contradicts" in d["reason"]
+
+
+def test_consistent_specs_raise_no_contradiction():
+    assert R.contradictions(spec(size_mm={"x": {"max": 80}, "y": {"max": 40}, "z": {"eq": 30}})) == []
+
+
+def test_a_request_an_existing_generator_covers_is_routed(tmp_path):
+    def parse(text):
+        return {"verb": "shaft_key", "module": "cad", "job": {"name": "k", "shaft_diameter_mm": 20, "torque_nm": 20, "hub_length_mm": 40}, "assumed": [], "missing": [], "refused": None}
+    d = go(tmp_path, parse=parse)
+    assert d["status"] == "verified" and d["generator"] == "shaft_key" and d["rows"] and os.path.exists(d["files"]["record"]) and os.path.exists(d["files"]["step"])
+
+
+def test_files_are_written_reopened_and_sealed(tmp_path):
+    from phlasma.assure import verify as V
+    from phlasma.cad.buildable import dxf_outline
+    d = go(tmp_path, s=spec(process="laser", text="a plate"))
+    assert d["status"] == "verified", d["reason"]
+    for k in ("step", "stl", "glb", "dxf", "drawing_svg", "drawing_dxf", "record", "report"):
+        assert os.path.getsize(d["files"][k]) > 100, k
+    poly = dxf_outline(d["files"]["dxf"])
+    assert len(poly.interiors) == 1 and abs(poly.area - (L * d["params"]["w"] - 23.76)) < 1.0
+    assert V.accepted(V.verify(V.load(d["files"]["record"]), base=str(tmp_path / "record"), rerun=True))
+    assert all(r["ok"] for r in d["rows"]) and any("STEP" in r["name"] for r in d["rows"])
