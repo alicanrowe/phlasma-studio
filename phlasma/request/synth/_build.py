@@ -732,11 +732,16 @@ def _no_slivers(c):
     free, D = c["free"], c["design"]
     at = lambda e: {k: v[0] + e * (v[1] - v[0]) if isinstance(v, list) else round(v["low"] + e * (v["high"] - v["low"])) for k, v in free.items()}
     for e in (0, 1, 0.5):
-        was = dict(free)
+        was, last = dict(free), 0.0
         for _ in range(5):
             got = build(D, at(e), fast=True)
-            if not got["ok"] or min(x.length for x in got["solid"].edges()) >= SLIVER:
+            short = min(x.length for x in got["solid"].edges()) if got["ok"] else SLIVER
+            if short >= SLIVER:
                 break
+            if short < 1.3 * last:          # moving in does not open it up
+                free.update(was)
+                break
+            last = short
             for k, v in free.items():
                 if isinstance(v, list):
                     d = 0.04 * (v[1] - v[0])
