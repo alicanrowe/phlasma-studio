@@ -379,7 +379,7 @@ class Measured:
         return sorted(({"t": float(t), "area": float(o.area), "n": p["n"]} for (t, o, p), x in zip(cand, d) if abs(x - t) < 0.02 + 1e-3 * t), key=lambda r: r["t"])
 
     def round_walls(self):
-        """walls between a hole and an outside round on one axis (tubes, eyes, hubs): [{"t", "area" (of the hole's wall, where both run side by side), "n" None}]"""
+        """walls between a hole and an outside round on one axis (tubes, eyes, hubs): [{"t", "area" (of the hole's wall, where both run side by side), "n" None, "outer" (diameter)}]"""
         out = []
         for h in self.cyls:
             for b in self.cyls:
@@ -387,7 +387,7 @@ class Measured:
                     L = min(h["hi"], b["hi"]) - max(h["lo"], b["lo"])
                     t = (b["d"] - h["d"]) / 2
                     if L > 0.05 and self.inside(h["at"] + h["axis"] * (max(h["lo"], b["lo"]) + L / 2) + b["mid"] * (h["d"] / 2 + t / 2)):
-                        out.append({"t": float(t), "area": math.radians(min(h["arc_deg"], b["arc_deg"])) * h["d"] / 2 * L, "n": None})
+                        out.append({"t": float(t), "area": math.radians(min(h["arc_deg"], b["arc_deg"])) * h["d"] / 2 * L, "n": None, "outer": b["d"]})
         return sorted(out, key=lambda r: r["t"])
 
     def gaps(self):
@@ -568,6 +568,32 @@ class Measured:
                     out.add(i)
                     teeth = z
         return out, teeth
+
+    def keyways(self, corners):
+        """which of `corners` belong to a narrow groove along the whole of a bore that is open at both ends, so that a broach or a wire can pass: [{"corner", "w", "d" (of the bore)}].
+        Narrow: at most half the bore's diameter (DIN 6885 keys are 0.25 to 0.4 of the shaft), and no deeper into the wall than wide. MY CHOICE. A square window or a pocket is none."""
+        out = []
+        for h in self.cyls:
+            if h["kind"] != "hole" or not 180 <= h["arc_deg"] < 358:
+                continue
+            for c in corners:
+                at = np.array(c["at"])
+                if abs(c["dir"] @ h["axis"]) < 1 - 1e-6 or abs(c["depth"] - h["length"]) > 0.05 or abs(at @ h["axis"] - (h["lo"] + h["hi"]) / 2) > h["length"] / 2:
+                    continue
+                e = at - h["at"]
+                e = e - h["axis"] * (e @ h["axis"])
+                reach = float(np.linalg.norm(e)) - h["d"] / 2
+                d, _ = self.rays([at, at], [h["axis"], -h["axis"]])
+                if reach < 0 or np.isfinite(d).any():
+                    continue
+                for g in self.gaps():
+                    x = at - g["at"]
+                    if abs(g["n"] @ h["axis"]) < 1e-6 and abs(abs(x @ g["n"]) - g["w"] / 2) < 0.1 and g["w"] <= h["d"] / 2 and reach <= g["w"] and abs((h["at"] - g["at"]) @ g["n"]) < g["w"] / 2:
+                        y = np.cross(g["n"], h["axis"])
+                        if abs(x @ y) < g["w"] + 0.1 and (x @ y) * ((g["at"] - h["at"]) @ y) > 0:          # at the groove's floor, on the bore's far side
+                            out.append({"corner": c, "w": g["w"], "d": h["d"]})
+                            break
+        return out
 
     def drill_depth(self, h):
         """how deep a drill has to go for a round hole: half its length when both ends are open and a drill can come straight at either, else all of it"""

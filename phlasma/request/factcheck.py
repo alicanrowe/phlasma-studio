@@ -32,6 +32,11 @@ INCH = {"#2": (.086, (56, 64), .089, .126), "#4": (.112, (40, 48), .116, .156), 
         "7/16": (.4375, (14, 20), .4531, None), "1/2": (.5, (13, 20), None, None), "5/8": (.625, (11, 18), None, None), "3/4": (.75, (10, 16), None, None), "1": (1.0, (8, 12), None, None)}
 
 
+REACH_OVER = 0.10         # MY CHOICE
+_OUT = re.compile(r"\b(stick\w*|stuck|stand\w*|project\w*|protrud\w*|reach\w*|extend\w*|hang\w*|jut\w*)\b.{0,20}?\bout\b|\b(projects?|projecting|protrudes?|protruding|reach(es|ing)?|overhang\w*)\b|\bout from\b|\b(from|off) (the|a|an|its) (\w+ )?wall\b", re.I)
+_GROUP = re.compile(r"\b(pattern|group|set|block|cluster)s?\b")
+
+
 class Unmeasurable(Exception):
     pass
 
@@ -292,6 +297,8 @@ class _Checker:
                 self.near(f, "overall diameter", [b["d"] for b in self.P.rounds()], rng, "outside round faces", f"Is it {rng[2]} across?")
             elif which == "thickness" and any(rng[0] <= t <= rng[1] and a >= WIDE for t, a in self.P.walls().items()):
                 self.near(f, "overall thickness", [t for t, a in self.P.walls().items() if a >= WIDE], rng, "walls of the part", f"Is it {rng[2]} thick?")
+            elif self._reach(f, rng):
+                continue
             elif any((rng, which) == (b[1], b[2]) and which != "any" for b in box):
                 twice.append(f)
             else:
@@ -318,6 +325,31 @@ class _Checker:
         for (f, r, which), e in zip(box, best[1]):
             self.near(f, f"overall {which if which != 'any' else 'size'}", [e], r, "extent of the whole part along one of its own directions; different sizes are held against different directions" if len(box) <= 3 else
                       "extent of the whole part along one of its own directions; more than three sizes were named, so two may share a direction", f"Is it {r[2]} overall?")
+
+    def _reach(self, f, rng):
+        """"sticks out 18 inches from the wall" is a length from the held face to where the load hangs or to the end, not the overall size. Adds the row and returns True when that reading
+        holds; otherwise the fact is measured as an overall size like any other. The spec names the held face and the load's place; the part's own reach is read from the solid. The part may go
+        past a load that sits at the stated distance, because the load needs a seat, but by REACH_OVER at most"""
+        mm = f.get("mm")
+        if mm is None or not _OUT.search(str(f.get("quote") or "")) or not self.spec.get("interfaces"):
+            return False
+        from .judge import wanted
+        try:
+            W = list(wanted(self.spec, self.cand, self.params).values())
+        except (ValueError, KeyError, TypeError):
+            return False
+        held = [w for w in W if w.get("role") == "fixed"]
+        on = {L.get("on") for L in self.spec.get("loads") or []}
+        V = np.vstack(self.M.tri[:3])
+        for w in held:
+            n = w["n"]
+            P = float(w["at"] @ n - (V @ n).min())
+            at = [float((w["at"] - x["at"]) @ n) for x in W if x.get("id") in on]
+            if abs(P - mm) <= FTOL or P > mm and P <= mm * (1 + REACH_OVER) and any(abs(a - mm) <= FTOL for a in at):
+                self.add(f, f"reach {_f(mm)} mm from the held face", None, P, mm - FTOL, ">=", "mm", f"the part reaches {_f(P)} mm out from the held face" + ("" if abs(P - mm) <= FTOL else f", and the load acts {_f(mm)} mm out; {100 * REACH_OVER:g} % past the load is allowed for its seat (MY CHOICE)"),
+                         "Does it stick out as far as asked?", "which face is held and where the load hangs are taken from the spec")
+                return True
+        return False
 
     def f_thickness(self, f):
         rng = _range(f)
@@ -593,6 +625,8 @@ class _Checker:
         kind = kind[0] if kind else ""
         scr = re.search(r"\b(m\d+(?:\.\d+)?|#\d+|\d+/\d+)", t)
         C = self.M.cyls
+        if _GROUP.search(t):
+            return [(c, a, None) for c, a in self._groups()], []
         if kind in ("hole", "holes", "bore", "bores", "screw", "bolt", "dowel", "pin"):
             r = screw_range(scr[1], "tap" in t or "thread" in t) if scr else (float(m[1]) - FTOL, float(m[1]) + FTOL) if m else None
             if r and not scr and m and kind.startswith("bore"):
@@ -606,6 +640,58 @@ class _Checker:
             gs = [g for g in self.M.gaps() if m is None or any(abs(x - float(m[1])) <= FTOL for x in (g["w"], g["a"][1], g["b"][1]))]
             return [(g["at"], g[k][0], None) for g in gs for k in "ab"], []
         raise Unmeasurable(f"cannot tell what {s!r} is in the part")
+
+    def _groups(self):
+        """[(centre, axis)] of the hole patterns the spacing facts describe, when the holes of that size fall into such patterns in exactly one way"""
+        out = []
+        for g in self.fs:
+            a, b, pat = g.get("dx") or g.get("mm"), g.get("dy") or g.get("mm") or g.get("dx"), g.get("pattern") or ("rect" if g.get("dx") and g.get("dy") else "pair")
+            if g["_kind"] != "spacing" or pat not in ("rect", "pair") or not a:
+                continue
+            hs = self.P.holes(_hole_size(g))
+            if not hs:
+                continue
+            ax = hs[0]["axis"]
+            hs = [h for h in hs if abs(h["axis"] @ ax) > 1 - 1e-6]
+            u, v = basis(ax)
+            p = np.array([[h["at"] @ u, h["at"] @ v] for h in hs])
+            sets = set()
+            for i, j in itertools.permutations(range(len(p)), 2):
+                e = p[j] - p[i]
+                if abs(np.linalg.norm(e) - a) > FTOL:
+                    continue
+                if pat == "pair":
+                    sets.add(frozenset((i, j)))
+                    continue
+                q = np.array([-e[1], e[0]]) / np.linalg.norm(e) * b
+                k = [int(np.linalg.norm(p - x, axis=1).argmin()) for x in (p[i] + q, p[j] + q)]
+                if all(np.linalg.norm(p[m] - x) <= 1.5 * FTOL for m, x in zip(k, (p[i] + q, p[j] + q))):
+                    sets.add(frozenset((i, j, *k)))
+            covers, todo = [], [(frozenset().union(*sets), ())] if sets else []
+            while todo and len(covers) < 2:
+                left, got = todo.pop()
+                if not left:
+                    covers.append(got)
+                    continue
+                first = min(left)
+                todo += [(left - s, got + (s,)) for s in sets if first in s and s <= left]
+            if len(covers) == 1:
+                out += [(p[sorted(s)].mean(0) @ np.array([u, v]), ax) for s in covers[0]]
+        if not out:
+            raise Unmeasurable("the holes do not fall into the patterns the spacing facts describe in one clear way, so a pattern has no centre to measure from")
+        return out
+
+    def _edge_heights(self):
+        """short sides of the flat faces that are strips, at least three times as long as wide: how high an edge is"""
+        out = []
+        for p in self.M.planes:
+            r = p["poly"].minimum_rotated_rectangle
+            if r.geom_type == "Polygon" and p["area"] > 0.9 * r.area:
+                c = np.array(r.exterior.coords)
+                a, b = sorted((np.linalg.norm(c[1] - c[0]), np.linalg.norm(c[2] - c[1])))
+                if b >= 3 * a:
+                    out.append(float(a))
+        return out
 
     def f_distance(self, f):
         rng = _range(f)
@@ -624,7 +710,28 @@ class _Checker:
         for L, Q in ((la, pb), (lb, pa)):
             D += [abs(float(p["w"] - a[0] @ p["n"])) for a in L if a[2] is None for p in Q if abs(a[1] @ p["n"]) < 1e-6]
         D += [abs(float(p["w"] - (p["n"] @ q["n"]) * q["w"])) for p in pa for q in pb if abs(p["n"] @ q["n"]) > 1 - 1e-6]
-        self.near(f, f"{f['from']} to {f['to']}", [d for d in D if d > 1e-3], rng, f"between axes and parallel faces of those kinds, {len(D)} distances in the part", f"Is it {rng[2]} from {f['from']} to {f['to']}?")
+        note = f"between axes and parallel faces of those kinds, {len(D)} distances in the part"
+        ends = [str(f[k]).strip().lower() for k in ("from", "to")]
+        if pa and pb and not la and not lb:                  # "face" to "face" across a round wall: a rim, a tube
+            ring = self.M.round_walls()
+            if re.search(r"\brim\b", " ".join([str(f.get("quote") or ""), *ends]), re.I) and ring:
+                big = max([c["d"] for c in self.P.rounds()], default=0.0)
+                D, note = [w["t"] for w in ring if abs(w["outer"] - big) < 0.02], "the rim: metal inside the part's largest round"      # not the hub's wall
+            else:
+                D += [w["t"] for w in ring]
+                note += ", walls between round faces on one axis included"
+        if any(e.startswith("edge") for e in ends) and pa and pb and re.search(r"\bedge\b", str(f.get("quote") or ""), re.I):
+            D += self._edge_heights()                        # "thin edge 5 mm" is how high the edge is
+            note += ", and the heights of narrow edge faces"
+        rims = [e for e in ends if re.match(r"(hole|bore)\w*\s+(edge|rim|wall)", e)]
+        if len(rims) == 2:                                   # metal left between two holes, not the distance of their centres
+            rs = [(c["at"], c["axis"], c["d"] / 2) for c in self.M.cyls if c["kind"] == "hole" and c["arc_deg"] >= 330]
+            D = [float(np.linalg.norm(np.cross(a[0] - b[0], a[1]))) - a[2] - b[2] for a, b in itertools.combinations(rs, 2) if abs(a[1] @ b[1]) > 1 - 1e-6 and np.linalg.norm(np.cross(a[0] - b[0], a[1])) > 0.02]
+            note = "metal between the walls of two parallel holes that do not share an axis"
+            if f.get("mm") is None and f.get("mm_min") is not None and D:
+                D, note = [min(D)], note + ", the thinnest"
+            return self.near(f, f"{f['from']} to {f['to']}", D, rng, note, f"Is there {rng[2]} of metal between the holes?")
+        self.near(f, f"{f['from']} to {f['to']}", [d for d in D if d > 1e-3], rng, note, f"Is it {rng[2]} from {f['from']} to {f['to']}?")
 
     # ---- what the judge applied
     def _loads(self):

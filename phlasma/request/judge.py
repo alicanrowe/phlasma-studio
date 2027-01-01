@@ -51,6 +51,7 @@ Measured against closed forms, 1 Jan 2027 (`python tests/request/test_judge.py` 
 So a coarse strength factor can be about 15 % too good at a pin-loaded hole. Accept a part on `final`."""
 import math
 import os
+import re
 import tempfile
 import time
 
@@ -82,6 +83,7 @@ EDGE_MIN = 1.2                                              # EN 1993-1-8 table 
 SCREWS = {2: (2.2, 2.4, 2.6, 0.4, None), 2.5: (2.7, 2.9, 3.1, 0.45, None), 3: (3.2, 3.4, 3.6, 0.5, 7), 4: (4.3, 4.5, 4.8, 0.7, 9), 5: (5.3, 5.5, 5.8, 0.8, 10), 6: (6.4, 6.6, 7.0, 1.0, 12),
           8: (8.4, 9.0, 10.0, 1.25, 16), 10: (10.5, 11.0, 12.0, 1.5, 20), 12: (13.0, 13.5, 14.5, 1.75, 24), 14: (15.0, 15.5, 16.5, 2.0, None), 16: (17.0, 17.5, 18.5, 2.0, None), 20: (21.0, 22.0, 24.0, 2.5, None)}
 
+SHEET_MIN = (0.5, "the sheet itself is the thinnest wall; laser-cut sheet is quoted from 0.5 mm, xometry.eu/en/laser-cutting (stainless 304, extract)")
 HUBS = "hubs.com/knowledge-base/how-design-parts-cnc-machining (read)"
 SCS = "sendcutsend.com laser guidelines (extract): smallest hole and bridge half the thickness"
 
@@ -487,18 +489,33 @@ def _xyz(p):
 
 
 class _Given:
-    """the numbers the person gave: nothing the reader assumed, nothing the design chose"""
+    """the numbers the person gave: nothing the reader assumed, nothing the design chose. They stand in size_mm, stated_dims and the interfaces, or, for a described solid, in `dims`: a dim
+    counts when it has a quote and is not in `assumed` (a dim that needed a `why` is)"""
 
-    def __init__(self, spec):
+    def __init__(self, spec, size=None):
         self.spec, self.guess = spec, {str(a.get("key", "")) for a in spec.get("assumed") or []}
+        D = spec.get("dims") or {}
+        self.named = {k: d for k, d in D.items() if isinstance(d, dict) and isinstance(d.get("value"), (int, float)) and d.get("quote") and not d.get("why") and f"dims.{k}" not in self.guess}
+        self.all, self.exprs = set(D), spec.get("exprs") or {}
         self.dims = [(str(d["what"]).lower(), float(d["value"])) for d in spec.get("stated_dims") or [] if d.get("op", "eq") == "eq"]
-        self.size = {k: float(c["eq"]) for k, c in (spec.get("size_mm") or {}).items() if c and c.get("eq") is not None and not any(g.startswith(f"size_mm.{k}") for g in self.guess)}
+        self.dims += [(f"{k} {d['quote']}".lower(), float(d["value"])) for k, d in self.named.items()]
+        self.size = {k: float(c["eq"]) for k, c in (spec.get("size_mm") or {}).items() if c and c.get("eq") is not None and not any(g.startswith(f"size_mm.{k}") for g in self.guess) and self._own(f"size_mm.{k}.eq")}
         self.itf = {i["id"]: i for i in spec.get("interfaces") or []}
+        # a described solid has no size_mm: an overall size that is one of the person's numbers, and not one that an interface uses (a hole spacing), is theirs
+        used = {w for k, e in self.exprs.items() if k.startswith("interfaces.") for w in re.findall(r"[A-Za-z_]\w*", str(e))}
+        free = [float(d["value"]) for k, d in self.named.items() if k not in used]
+        for k, v in zip("xyz", size if size is not None else ()):
+            if k not in self.size and any(abs(v - w) < TOL for w in free):
+                self.size[k] = float(v)
+
+    def _own(self, path):
+        """False when the value at this place of the spec was worked out from a dim the person did not give"""
+        return not any(w in self.all and w not in self.named for w in re.findall(r"[A-Za-z_]\w*", str(self.exprs.get(path, ""))))
 
     def of(self, iid, *keys):
         """True when every one of these values of an interface is the person's own number"""
         i = self.itf.get(iid) or {}
-        return all(isinstance(i.get(k), (int, float, list)) and i[k] is not None and f"interfaces.{iid}.{k}" not in self.guess for k in keys)
+        return all(isinstance(i.get(k), (int, float, list)) and f"interfaces.{iid}.{k}" not in self.guess and self._own(f"interfaces.{iid}.{k}") and not any(q.startswith(f"interfaces.{iid}.{k}[") and not self._own(q) for q in self.exprs) for k in keys)
 
     def spaced(self, iid):
         """True when the distances between the holes of a pattern are all given"""
@@ -510,18 +527,21 @@ class _Given:
             return self.of(iid, "bcd_mm")
         return n == 1 or (self.of(iid, "dx", "dy") if lay == "rect" else self.of(iid, "dx") or self.of(iid, "dy"))
 
+    def _dim(self, v, words):
+        return any(abs(x - v) < TOL and re.search(words, w) for w, x in self.dims)
+
     def bore(self, d):
-        return any(abs(v - d) < TOL for w, v in self.dims if "diam" in w or "hole" in w or "bore" in w or w in ("id", "d")) or any(self.of(i, "d_mm") and abs(x["d_mm"] - d) < TOL for i, x in self.itf.items())
+        return self._dim(d, r"diam|dia\b|hole|bore|drill|ø|\bid\b|^d\b") or any(self.of(i, "d_mm") and abs(x["d_mm"] - d) < TOL for i, x in self.itf.items())
 
     def along(self, L, axis):
         k = int(np.argmax(np.abs(axis)))
-        return abs(axis[k]) > 1 - 1e-6 and abs(self.size.get("xyz"[k], -1) - L) < TOL or any(abs(v - L) < TOL for w, v in self.dims if "thick" in w or "length" in w or "depth" in w or "height" in w)
+        return abs(axis[k]) > 1 - 1e-6 and abs(self.size.get("xyz"[k], -1) - L) < TOL or self._dim(L, r"thick|length|long|depth|deep|height|tall|high")
 
     def wall(self, t):
-        return any(abs(v - t) < TOL for v in self.size.values()) or any(abs(v - t) < TOL for w, v in self.dims if "thick" in w or "wall" in w)
+        return any(abs(v - t) < TOL for v in self.size.values()) or self._dim(t, r"thick|wall|sheet|gauge|plate|shim|^t\b")
 
     def radius(self, r):
-        return any(abs(v - r) < TOL for w, v in self.dims if "rad" in w or "bend" in w or w.endswith("_r")) or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
+        return self._dim(r, r"rad|bend|round|fillet|^\w*_r\b|^r\b|\br\s?\d") or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
 
 
 _PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "fixed face", "thread length")
@@ -557,7 +577,7 @@ def _process(M, mat, process, spec, cand):
     holes = M.holes()
     small = min(holes, key=lambda h: h["d"], default=None)
     dmin = small["d"] if small else math.inf
-    G, out = _Given(spec), []
+    G, out = _Given(spec, M.size), []
     asked = f"the {dmin:g} mm hole was asked for" if small and G.bore(dmin) else ""
     if process == "cnc":
         out.append(_rule("hole size", dmin, 1.0, ">=", "mm", f"smallest round hole; feasible from 1 mm, {HUBS}", "Can the holes be drilled?", asked))
@@ -567,11 +587,15 @@ def _process(M, mat, process, spec, cand):
                          "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and G.along(deep["length"], deep["axis"]) else ""))
         ic = M.inside_corners()
         roots, teeth = M.tooth_roots(ic)
-        ic = [c for i, c in enumerate(ic) if i not in roots]
+        ways = M.keyways([c for i, c in enumerate(ic) if i not in roots])
+        ic = [c for i, c in enumerate(ic) if i not in roots and not any(c is k["corner"] for k in ways)]
         need = lambda c: max(c["depth"] / 12.0, 0.5)
         tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
         where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
         hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
+        if ways:
+            hob += f"; {len(ways)} corners of a {min(k['w'] for k in ways):.3g} mm groove along the whole {ways[0]['d']:.3g} mm bore are left out, a keyway is broached or wire cut"
+        M.process_notes = [x for x in (f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
         out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
@@ -628,18 +652,28 @@ def _flatness(M):
     return best
 
 
+def _process_open(spec):
+    """True when nobody said how the part is made: none named, or the one in the spec is somebody's assumption"""
+    return not spec.get("process") or any(a.get("key") == "process" for a in spec.get("assumed") or [])
+
+
 def _make_rows(M, mat, spec, cand):
     """rows for the stated process, or for the one of the material's usual processes that this shape suits best"""
-    stated = spec.get("process")
-    options = [stated] if stated else [p for p in matdb.PROCESSES[mat["family"]] if p != "sheet" or cand.get("process") == "sheet"]
+    stated, open_ = spec.get("process"), _process_open(spec)
+    options = [stated] if stated and not open_ else [p for p in matdb.PROCESSES[mat["family"]] if p != "sheet" or "sheet" in (stated, cand.get("process"))]
+    options.sort(key=lambda p: p != stated)                  # the assumed one first: another is taken only when it suits the shape better
     best = None
     for p in options:
         lim, src, why = _wall_limit(mat, p, spec)
+        if p == "laser" and mat["family"] == "metal" and src == "rule" and M._mw[0] < lim:
+            _, T, flat = _flatness(M)                        # the thinnest wall is the sheet itself: what counts is which sheet is sold and cut, not how wide a web has to be
+            if flat > 0.999 and abs(T - M._mw[0]) < 0.02 and T < lim:
+                lim, why = SHEET_MIN
         rows = [row("minimum wall", M._mw[0], lim, ">=", "mm", src, f"thinnest of the opposed flat faces and {M._mw[2]} rays; {why}", "", "Is every wall thick enough to make?")]
-        rows[0]["given"] = f"the {M._mw[0]:.3g} mm wall was asked for" if _Given(spec).wall(M._mw[0]) else ""
+        rows[0]["given"] = f"the {M._mw[0]:.3g} mm wall was asked for" if _Given(spec, M.size).wall(M._mw[0]) else ""
         rows += [{**row(f"make ({r['key']})", r["value"], r["limit"], r["op"], r["unit"], "rule", f"{p}: {r['method']}", "", r["plain"]), "given": r["given"]} for r in _process(M, mat, p, spec, cand)]
-        k = min(1.0 if r["given"] else min(r["margin"], 1.0) for r in rows)
-        if best is None or k > best[0] + 1e-9:
+        k = (round(min(1.0 if r["given"] else min(r["margin"], 1.0) for r in rows), 9), round(min(min(r["margin"], 1.0) for r in rows), 9))      # a process that needs no excuse goes before one that does
+        if best is None or k > best[0]:
             best = (k, p, rows)
     return best[1], best[2]
 
@@ -1055,9 +1089,11 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
             raise ValueError(f"a load is on {L['on']!r}, which is no interface")
         cases.setdefault(L.get("case") or "main", []).append(L)
     detail = {"label": LABEL, "level": level, "params": dict(P), "material": {k: mat[k] for k in ("key", "E", "nu", "sy", "rho", "basis", "source", "nu_source", "checked")}, "process": used,
-              "process_source": "stated" if process else "assumed", "geometry": M.summary(), "min_wall": {"mm": M._mw[0], "at": M._mw[1]}, "warnings": warn}
+              "process_source": "assumed" if _process_open(spec) else "stated", "geometry": M.summary(), "min_wall": {"mm": M._mw[0], "at": M._mw[1]}, "warnings": warn}
     if mat.get("layer_knockdown"):
         detail["material"]["layer_knockdown"] = mat["layer_knockdown"]
+    if used == "cnc" and getattr(M, "process_notes", None):
+        detail["process_notes"] = M.process_notes
     _advice(M, W, found, mat, cases, fixed, rows, warn)
     base = (f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the grain" if mat["family"] == "wood" else "")
             + "); steady load, no self weight; the wall behind a bolted face is flat, covers the whole face and only pushes, as soft as softwood" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
@@ -1115,7 +1151,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
                 d, _ = M.rays(h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + D * (h["d"] / 2 + 0.02), D, tmin=1e-3)
                 q = (float(d.min()) + 0.02) / h["d"] + 0.5
                 if q < k:
-                    k, why = q, _edge_given(M, _Given(spec), W[iid], found[iid], h, D[int(d.argmin())], float(d.min()) + 0.02 + h["d"] / 2)
+                    k, why = q, _edge_given(M, _Given(spec, M.size), W[iid], found[iid], h, D[int(d.argmin())], float(d.min()) + 0.02 + h["d"] / 2)
             rows.append({**row(f"{iid}: edge distance", k, EDGE_MIN, ">=", "x d", "rule", "hole centre to the nearest edge or hole wall over the hole diameter; EN 1993-1-8 table 3.3 minimum 1.2 d0", "a steel rule used for every material", "Are the holes far enough from the edges?"), "given": why})
     if level == "final":
         (a, b), conv = runs, {}

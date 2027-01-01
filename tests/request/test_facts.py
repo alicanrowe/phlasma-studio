@@ -237,6 +237,52 @@ def test_wrong_part_fails_on_its_fact(k, kw, fact):
     assert all(r["margin"] < 1 for r in rows if not r["ok"])
 
 
+def wheel(rim=10, hub=30, od=100):
+    p = Cylinder(od / 2, 12) - Cylinder(od / 2 - rim, 12) + Cylinder(hub / 2, 12) - Cylinder(6, 12)
+    for i in range(5):
+        p += Rot(0, 0, 72 * i) * Pos((hub / 2 + od / 2 - rim) / 2, 0, 0) * Box(od / 2 - rim - hub / 2 + 3, 8, 12)
+    return p - Cylinder(6, 12)
+
+
+def wedge(edge=5.0, L=150):
+    return extrude(make_face(Plane.XZ * Polyline((0, 0), (L, 0), (L, edge + L * math.tan(math.radians(15))), (0, edge), close=True)), 100)
+
+
+def carriage(c=70, a=20, extra=()):
+    return drill(Box(140, 40, 6), 3.4, [(x + s * c / 2, y, 0) for x, y, _ in rect(a, a) for s in (-1, 1)] + list(extra))
+
+
+APART = [dict(fact="holes", count=8, screw="M3"), dict(fact="spacing", pattern="rect", dx=20, dy=20, screw="M3"), dict(fact="distance", mm=70, **{"from": "centre of one hole pattern", "to": "centre of the other hole pattern"})]
+RIM = [dict(fact="distance", mm_min=8.5, mm_max=11.5, quote="rim roughly 10 mm wide", **{"from": "face", "to": "face"})]
+THIN = [dict(fact="distance", mm=5, quote="thin edge 5 mm", **{"from": "edge", "to": "face"})]
+LEFT = [dict(fact="distance", mm_min=2, **{"from": "hole edge", "to": "hole edge"})]
+
+
+@pytest.mark.parametrize("make,fs,wrong", [
+    (wheel, RIM, [dict(rim=5), dict(rim=14)]),                                       # with the hub's wall at 9 mm all the while
+    (wedge, THIN, [dict(edge=8), dict(edge=3)]),
+    (carriage, APART[1:], [dict(c=72), dict(c=68), dict(extra=[(65, 10, 0), (65, -10, 0)])]),      # three columns 20 apart: which two are the pattern cannot be told
+    (lambda gap=3: drill(Box(60, 30, 5), 8, [(-20, 0, 0), (-20 + 8 + gap, 0, 0), (20, 0, 0)]), LEFT, [dict(gap=1)]),   # the far pair does not excuse the near one
+])
+def test_distances_by_their_own_words(make, fs, wrong):
+    for p in (make(), TURN * make()):
+        assert not bad(check(p, fs)), [(r["name"], r["method"]) for r in check(p, fs)]
+    for kw in wrong:
+        rows = check(make(**kw), fs)
+        assert "distance" in bad(rows), (kw, [(r["name"], r["method"]) for r in rows])
+
+
+def test_sticking_out_is_measured_from_the_wall():
+    f = [dict(fact="size", mm=100, which="length", quote="sticks out 100 mm from the wall")]
+    arm = lambda L: Pos(L / 2, 0, 0) * Box(L, 30, 10)
+    at = lambda x: {"material": "6061_T6", "interfaces": [{"id": "wall", "role": "fixed", "kind": "pad", "normal": "-x", "at": [0, 0, 0], "w_mm": 30, "h_mm": 10}, {"id": "tip", "role": "load", "kind": "pad", "normal": "+z", "at": [x, 0, 5], "w_mm": 10, "h_mm": 10}],
+                    "loads": [{"on": "tip", "force_n": [0, 0, -50]}]}
+    ok = lambda L, x, g=f: not bad(J.fact_rows(arm(L), g, at(x)))
+    assert ok(100, 95) and ok(106, 100)                                              # the end, or the load, is 100 mm out
+    assert not ok(95, 90) and not ok(130, 100) and not ok(106, 101)                  # short, far past the load, a load somewhere else
+    assert not ok(106, 100, [{**f[0], "quote": "100 mm long"}])                      # an overall length stays one
+
+
 def test_two_equal_sizes_need_two_directions_and_repeats_need_one():
     p = Box(50, 30, 10)
     assert bad(check(p, [dict(fact="size", mm=50, which="length"), dict(fact="size", mm=50, which="width")])) == {"size"}

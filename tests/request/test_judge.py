@@ -364,6 +364,51 @@ def test_stated_wall_warns_and_an_assumed_one_fails():
     assert "minimum wall" in bad(J.judge(spec([], limits={"min_wall_mm": 1.0}, **s), part))      # a limit the person set is no rule of thumb
 
 
+def described(a=None, p=None, **kw):
+    """the corner plate as a described solid: the numbers in dims, each with its quote"""
+    dims = {"a": a or {"value": 200, "quote": "200 x 200 mm"}, "p": p or {"value": 180, "quote": "180 x 180"}, "t": {"value": 8, "why": "chosen"}}
+    guess = [{"key": f"dims.{k}"} for k, d in dims.items() if d.get("why")]
+    b = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "screw": "M8", "hole": "clearance", "count": 4, "layout": "rect", "dx": 180, "dy": 180}
+    part = cand([box("p", [-100, -100, 0], [200, 200, 8])] + [{"id": f"h{i}", "type": "hole_at", "at": [x, y, 8], "axis": "-z", "d": 9, "through": True} for i, (x, y) in enumerate(((-90, -90), (90, -90), (-90, 90), (90, 90)))])
+    return J.judge(spec([b, pad("l", "load", "+z", [0, 0, 8], 40, 40)], [{"on": "l", "force_n": [0, 0, -490]}], dims=dims, assumed=guess, exprs={"interfaces.b.dx": "p", "interfaces.b.dy": "p", **kw}), part)
+
+
+def test_a_described_solid_has_stated_numbers_too():
+    assert not bad(described()) and "180 mm apart" in rows(described())["b: edge distance"]["warning"]
+    assert "b: edge distance" in bad(described(a={"value": 200, "why": "size not given"}))
+    assert "b: edge distance" in bad(described(p={"value": 180, "quote": "180 x 180", "why": "my reading"}))
+    assert "b: edge distance" in bad(described(**{"interfaces.l.w_mm": "a / 5"}))    # 200 is some interface's number, so it is not known to be the plate's
+
+
+def shim(t, process="cnc", assumed=True, said=True):
+    d = {"t": {"value": t, **({"quote": f"{t} mm thick"} if said else {"why": "not given"})}}
+    g = ([{"key": "process"}] if assumed else []) + ([] if said else [{"key": "dims.t"}])
+    return J.judge(spec([], process=process, material="304_annealed", dims=d, assumed=g), cand([{"id": "c", "type": "cylinder", "base": [0, 0, 0], "axis": "+z", "d": 30, "length": t}, {"id": "h", "type": "hole_at", "at": [0, 0, t], "axis": "-z", "d": 20.1, "through": True}]))
+
+
+def test_a_shim_is_sheet():
+    r = shim(0.5, said=False)
+    assert not bad(r) and not r["detail"]["warnings"] and r["detail"]["process"] == "laser" and r["detail"]["process_source"] == "assumed"
+    assert not bad(shim(0.3)) and shim(0.3)["detail"]["warnings"]                    # thinner than the sheet on record, but asked for
+    assert "minimum wall" in bad(shim(0.3, said=False)) and "minimum wall" in bad(shim(0.5, said=False, assumed=False))
+    web = cand([box("p", [0, 0, 0], [60, 40, 3]), box("w", [10, 0.6, 0], [40, 20, 3], "cut")])
+    assert "minimum wall" in bad(J.judge(spec([], process="laser"), web))            # a 0.6 mm strip in 3 mm plate is no sheet
+
+
+def keyed(w=4, deep=7.8, L=12, wide=None):
+    return cand([{"id": "c", "type": "cylinder", "base": [0, 0, 0], "axis": "+z", "d": 30, "length": 12}, {"id": "b", "type": "hole_at", "at": [0, 0, 12], "axis": "-z", "d": 12, "through": True}, box("k", [0, -w / 2, 12 - L], [deep, w, L], "cut")])
+
+
+def test_a_keyway_is_broached():
+    r = J.judge(spec([]), keyed())
+    assert not bad(r) and "4 mm keyway" in r["detail"]["process_notes"][0]
+    for kw in (dict(L=8), dict(w=8), dict(deep=12)):                                 # stops inside, too wide, deeper than wide
+        assert bad(J.judge(spec([]), keyed(**kw))) == {"make (inside corners)"}, kw
+    both = keyed()
+    both["design"]["features"].append(box("x", [-13, -2, 0], [4, 4, 12], "cut"))      # a square hole beside the bore is not excused by the keyway in it
+    assert "make (inside corners)" in bad(J.judge(spec([]), both))
+
+
 def slow(s0, s1, tets=(3000, 7000), disp=0.01):
     r, w = [J.row("mesh convergence (stress)", abs(s1 / s0 - 1), 0.1, "<=")], []
     J._slow_peak(r, ({"c": {"von_mises_mpa": s0}}, {"tets": tets[0]}), ({"c": {"von_mises_mpa": s1}}, {"tets": tets[1]}), {"deflection": (disp, 0.05)}, 276.0, 2.0, ["c"], w)
