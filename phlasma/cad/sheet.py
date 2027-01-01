@@ -1102,8 +1102,21 @@ def picture(shapes, px=900.0):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
 
 
+def _read_all(g):
+    """a tolerance block is drawn whole or refused: a key nothing reads, or a datum the sheet does not show, would leave a tolerance off without a word"""
+    from ..core.jobs import BadJob
+    odd = sorted(set(g) - {"datums", "holes", "faces", "note"})
+    if odd:
+        raise BadJob(f"gdt: {odd} is not read; a block has datums, holes and faces")
+    for spec in [*g.get("holes", []), *g.get("faces", [])]:
+        for lab in [*spec.get("datums", []), *([spec["datum"]] if "datum" in spec else [])]:
+            if lab not in g.get("datums", {}):
+                raise BadJob(f"gdt: a callout refers to datum {lab!r}, which the drawing does not define (it has {sorted(g.get('datums', {}))})")
+
+
 def compose(shape, title, paper="A3", info=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, tapped=None, threads=None, rings=None, picture=None):
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
+    _read_all(gdt or {})
     meta = dict(meta or {})
     tapped = {float(k): v for k, v in (tapped or {}).items()}
     W, H = PAPER[paper]

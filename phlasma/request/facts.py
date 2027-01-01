@@ -17,7 +17,7 @@ from .units import G0
 SCHEMA = "phlasma.facts/1"
 WHICH = ("length", "width", "height", "thickness", "diameter", "any")
 PATTERNS = ("pair", "row", "rect", "circle")
-DIRECTIONS = ("down", "along", "across", "pull", "any")
+DIRECTIONS = ("down", "up", "horizontal", "along", "across", "pull", "any")
 _RANGE = {"mm": "p", "mm_min": "p", "mm_max": "p"}
 _D = {"d_mm": "p", "d_min": "p", "d_max": "p"}
 _HOLE = {**_D, "screw": "s", "thread": "s"}
@@ -196,7 +196,7 @@ METALS = re.compile(r"\b(?:(?:stainless|mild|galvani[sz]ed|structural|sheet|spri
                     r"\bbrass\b|\bbronze\b|\bcopper\b|\btitanium\b|\bti-?6\w*|\bcast iron\b|\bzinc\b|\bmagnesium\b|\bdelrin\b|\bacetal\b|\bpom\b|\bacrylic\b|\bplexi\w*|\bperspex\b|\bpmma\b|\bpla\b|\bpetg\b|\babs\b|\basa\b|\bnylon(?: 6+)?\b|\bpa ?\d\d?\b|"
                     r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\boak\b", re.I)
 # "print" says fdm and so on; a process the request names and the spec changes is a requirement lost
-PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\bbend\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
+PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\b(?:a|one|two|single|sharp|angle|deg|degrees?|90) bends?\b|\bbend (?:it|radius|line)\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
 
 
 def allowed(word):

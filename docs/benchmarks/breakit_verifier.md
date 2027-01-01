@@ -13,7 +13,7 @@ shows that the fixes were not tuned case by case; it is not an outside test.
 | held-out before (41 bad, 10 good) | 28 | 1 | 5 |
 | held-out after | 1 | 0 | 0 |
 
-Still passing, listed in `tests/breakit/open.json`: E = 207 typed in an MPa field for a 207 GPa steel. 207 MPa is also a real soft plastic, and the job holds nothing that tells them apart.
+Passing at the time, closed afterwards and no longer held out (the job must now state a material or class, see [false_passes.md](false_passes.md)): E = 207 typed in an MPa field for a 207 GPa steel. 207 MPa is also a real soft plastic, and the job holds nothing that tells them apart.
 
 ## Published examples (`tests/test_generators_published.py`)
 

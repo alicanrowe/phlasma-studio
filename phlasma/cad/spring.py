@@ -90,7 +90,7 @@ def spring(job, out, log, **opts):
     for k in ("force_n", "deflection_mm", "max_od_mm"):
         if k not in req:
             raise BadJob(f"spring: requirements need {k!r}")
-    GC.check_requirements("spring", req, positive=("force_n", "deflection_mm", "max_od_mm", "g_gpa", "surge_factor"), zero_ok=("min_id_mm", "clash", "cycles", "forcing_hz", "min_force_n"), factors=("solid_factor",), fractions=("rate_tolerance",))
+    GC.check_requirements("spring", req, positive=("force_n", "deflection_mm", "max_od_mm", "g_gpa", "surge_factor"), zero_ok=("min_id_mm", "clash", "cycles", "forcing_hz", "min_force_n"), factors=("solid_factor",), fractions=("rate_tolerance",), known=("end_support",))
     if req.get("end_support", "flat_flat") not in ALPHA:
         raise BadJob(f"spring: end_support must be one of {sorted(ALPHA)}")
     if float(req.get("min_force_n", 0)) > float(req["force_n"]):

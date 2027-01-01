@@ -12,6 +12,8 @@ a piece with a `fold` is mirrored across its roll line first, as place.py does.
 import numpy as np
 import warp as wp
 
+from .exact_sum import fixed, k_move, totals
+
 GIRTH = 1.14   # m, twice the half girth place.py wraps a body piece over
 
 
@@ -36,7 +38,7 @@ def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtyp
 
 @wp.kernel
 def k_order(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i),
-            b: wp.array(dtype=wp.vec3), sgn: wp.array(dtype=float), gap: float, cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
+            b: wp.array(dtype=wp.vec3), sgn: wp.array(dtype=float), gap: float, cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3i)):
     k = wp.tid()
     i, f, c = v[k], t[k], b[k]
     g = _gap(x, i, f, c, sgn[k])
@@ -47,25 +49,17 @@ def k_order(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dt
         return
     m = (gap - g[3]) / (s * wp.max(wp.max(cnt[i], cnt[f[0]]), wp.max(cnt[f[1]], cnt[f[2]])))
     n = wp.vec3(g[0], g[1], g[2])
-    wp.atomic_add(dx, i, -n * (m * w[i]))
+    wp.atomic_add(dx, i, fixed(-n * (m * w[i])))
     for j in range(3):
-        wp.atomic_add(dx, f[j], n * (m * w[f[j]] * c[j]))
-
-
-@wp.kernel
-def k_move(x: wp.array(dtype=wp.vec3), dx: wp.array(dtype=wp.vec3), cnt: wp.array(dtype=float)):
-    i = wp.tid()
-    x[i] = x[i] + dx[i]
-    dx[i] = wp.vec3(0.0, 0.0, 0.0)
-    cnt[i] = 0.0
+        wp.atomic_add(dx, f[j], fixed(n * (m * w[f[j]] * c[j])))
 
 
 def push(c, n, v, t, b, s, gap):
     """One pass over n vertex-triangle pairs. Both sides of a pair take the same share, so a push never moves the garment as a
     whole. (Averaging each vertex over its own count instead, as sim_xpbd.k_apply does, slowly turned a test coat round the body.)"""
     wp.launch(k_count, n, [c.x, v, t, b, s, gap, c.cnt], device=c.dev)
-    wp.launch(k_order, n, [c.x, c.w, v, t, b, s, gap, c.cnt, c.dx], device=c.dev)
-    wp.launch(k_move, c.n, [c.x, c.dx, c.cnt], device=c.dev)
+    wp.launch(k_order, n, [c.x, c.w, v, t, b, s, gap, c.cnt, totals(c)], device=c.dev)
+    wp.launch(k_move, c.n, [c.x, totals(c), c.cnt], device=c.dev)
 
 
 def layout(M):

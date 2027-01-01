@@ -114,6 +114,25 @@ def build_design(job, params=None):
     return m, built
 
 
+KEYS = {"name", "params", "parts", "joints", "at", "measure", "set", "tolerance", "allow", "note", "title"}
+
+
+def clashes(job, params=None):
+    """what stops the posed design from being real: a joint past its stops, or two parts in the same place. A press fit is declared with
+    job["allow"]: [{"a", "b", "max_mm3"}]. Only the pose in job["at"] is looked at; `phlasma cad mech` sweeps the motion."""
+    m, _ = build_design(job, params)
+    for al in job.get("allow", []):
+        m.allow(al["a"], al["b"], float(al["max_mm3"]), al.get("why", "declared"), 0.0)
+    bad = m.past_stops(job.get("at"))
+    if bad:
+        return bad
+    for a, b, vol, _gap in m.interference(job.get("at"), search=0.01):
+        al = m.allowed.get(frozenset((a, b)))
+        if vol > max(al["max_mm3"] if al else 0.0, m._tol(a, b)):
+            bad.append(f"{a} and {b} are in the same place: {vol:.3g} mm3 of overlap")
+    return bad
+
+
 def measure(job, params=None):
     """solve the mates at job["at"] and return {measure name: world [x, y, z]} plus the parameter values used"""
     import numpy as np

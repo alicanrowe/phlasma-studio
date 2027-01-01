@@ -311,7 +311,7 @@ def laser(model):
     sh = model.sheet
     if not sh:
         return {"pass": True, "skipped": "no sheet given: bed size and thin bars were not looked at"}
-    out, ok = {}, True
+    out, ok, low = {}, True, {}
     for p in model.parts:
         if p.kind != "plate":
             continue
@@ -321,14 +321,17 @@ def laser(model):
         r = 0.49 * p.thick
         opened = p.poly.buffer(-r, join_style=1).buffer(r, join_style=1)
         geoms = _leftover(p.poly, opened, p.thick)
-        bars = [g for g in geoms if g.area > 0.25 * t2 or (g.area > 1e-3 * t2 and _narrow(g, opened, p.thick))]
+        bars = [g for g in geoms if g.area > 0.25 * t2 or (g.area > 1e-3 * t2 and _narrow(g, opened, p.poly, p.thick, stub=True))]
+        stubs = [] if bars else [g for g in geoms if g.area > 1e-3 * t2 and _narrow(g, opened, p.poly, p.thick)]
         good = fits and not bars
         ok &= good
         rec = {"pass": bool(good), "fits_bed": bool(fits), "size": [round(x1 - x0, 4), round(y1 - y0, 4)]}
         if bars:
             rec["thin_spots"] = [[round(c, 3) for c in g.centroid.coords[0]] for g in bars[:8]]
+        if stubs:
+            low[p.name] = f"{len(stubs)} tooth or step thinner than the sheet that stands out less than its own width, e.g. at {[round(c, 3) for c in stubs[0].centroid.coords[0]]}: not judged"
         out[p.name] = rec
-    return {"pass": bool(ok), "parts": out}
+    return {"pass": bool(ok), "parts": out, **({"not_checked": low} if low else {})}
 
 
 def cnc(model, tool_d):
@@ -345,7 +348,7 @@ def cnc(model, tool_d):
             for ring in pg.interiors:
                 voids = voids.union(Polygon(ring))
         reach = voids.buffer(-r, join_style=1).buffer(r, join_style=1)
-        geoms = [x for x in _leftover(voids, reach, tool_d) if (x.area > 0.5 * tool_d ** 2 or (x.area > 1e-3 * tool_d ** 2 and _narrow(x, reach, tool_d)))]
+        geoms = [x for x in _leftover(voids, reach, tool_d) if (x.area > 0.5 * tool_d ** 2 or (x.area > 1e-3 * tool_d ** 2 and _narrow(x, reach, voids, tool_d)))]
         # corners the bit rounds are fine (dogboned at export); only gaps narrower than the bit count
         narrow = [x for x in geoms if x.minimum_rotated_rectangle.length > 0 and
                   min(_sides(x.minimum_rotated_rectangle)) < tool_d * 0.98]
@@ -361,12 +364,52 @@ def _leftover(shape, opened, width):
     return [x for x in getattr(d, "geoms", [d]) if not x.is_empty]
 
 
-def _narrow(piece, rest, width):
+def _narrow(piece, rest, shape, width, stub=False):
     """a leftover that is a narrow strip and not the rounded-off tip of a corner: it stands alone (a hole nothing fits in), joins two places
-    (a bar, a slot open at both ends), or is longer than 1.6 widths, the length a corner sharper than about 35 degrees leaves"""
+    (a bar, a slot open at both ends), is longer than 1.6 widths, the length a corner sharper than about 35 degrees leaves, or has two sides that face
+    each other (a notch or a tooth; the sides of a corner do not). stub=True lets a tooth pass whose facing sides are shorter than it is wide: it is
+    a step, not a finger. That ratio of 1 is this check's own choice, not from a standard; laser() lists such steps as not checked."""
     touch = piece.buffer(2e-2 * width).intersection(rest)
     n = 0 if touch.is_empty else len([g for g in getattr(touch, "geoms", [touch]) if g.area > 0])
-    return n != 1 or max(_sides(piece.minimum_rotated_rectangle)) > 1.6 * width
+    if n != 1 or max(_sides(piece.minimum_rotated_rectangle)) > 1.6 * width:
+        return True
+    run, gap = _facing(piece, shape, 0.98 * width)
+    return run > 0 and (not stub or run >= gap)
+
+
+def _facing(piece, shape, width, apart_deg=30.0):
+    """(length, smallest distance) of the sides of `shape` along `piece` that look at each other across less than `width`, within apart_deg of parallel;
+    (0, inf) if none. 30 degrees: a sharp corner of that angle is already longer than 1.6 widths, so this calls no corner narrow that _narrow did not."""
+    S = np.array([s for g in getattr(shape, "geoms", [shape]) for r in (g.exterior, *g.interiors) for c in (np.asarray(r.coords)[:, :2],)
+                  for s in np.stack([c[:-1], c[1:]], 1)])                      # every side of the outline, as [start, end]
+    S = S[np.linalg.norm(S[:, 1] - S[:, 0], axis=1) > 1e-9 * width]
+    A, D = S[:, 0], S[:, 1] - S[:, 0]
+    U = D / np.linalg.norm(D, axis=1)[:, None]
+    near = piece.buffer(2e-2 * width)
+    x0, y0, x1, y1 = near.bounds
+    step, run, gap = width / 40, 0.0, float("inf")
+    from shapely.geometry import LineString, Point
+    for i in np.flatnonzero((S.min(1) <= (x1, y1)).all(1) & (S.max(1) >= (x0, y0)).all(1)):
+        on = LineString(S[i]).intersection(near)
+        for ln in getattr(on, "geoms", [on]):
+            if ln.is_empty or ln.length < 1e-3 * width:
+                continue
+            k = max(1, int(ln.length / step))
+            nrm = np.array([-U[i, 1], U[i, 0]])
+            m = ln.interpolate(0.5, normalized=True)
+            if not shape.contains(Point(m.x + 1e-4 * width * nrm[0], m.y + 1e-4 * width * nrm[1])):
+                nrm = -nrm
+            den = nrm[0] * D[:, 1] - nrm[1] * D[:, 0]
+            den[np.abs(den) < 1e-12] = np.inf
+            for j in range(k):
+                q = ln.interpolate((j + 0.5) / k, normalized=True)
+                w = A - (q.x, q.y)
+                t, s = (w[:, 0] * D[:, 1] - w[:, 1] * D[:, 0]) / den, (w[:, 0] * nrm[1] - w[:, 1] * nrm[0]) / den
+                t = np.where((s >= -1e-9) & (s <= 1 + 1e-9) & (t > 1e-6 * width), t, np.inf)
+                h = int(np.argmin(t))
+                if t[h] < width and abs(U[i] @ U[h]) >= math.cos(math.radians(apart_deg)):
+                    run, gap = run + ln.length / k / 2, min(gap, float(t[h]))
+    return run, gap
 
 
 def _sides(rect):

@@ -16,11 +16,12 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 import time
 import urllib.request
 
-SEED, N = 20270101, 8
+SEED, SEED_FRESH, N = 20270101, 20270103, 8
 REV = "f76f965585817c621d6ea0d150d745adf670e66e"
 URL = "https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data/resolve/" + REV + "/"
 GEN = [i for i in range(101, 151) if i not in (144,)]      # the 49 generation fixtures at this revision
@@ -222,11 +223,11 @@ def g135():
 
 
 NOT_BUILT = {
-    115: "formed sheet metal: louvres, a rolled bead, a formed (not pierced) square cut-out and closed hems. `sheetmetal` makes flat flanges and round or cut holes only",
-    116: "outlines with tangent arcs (the sketch solver has arcs, but a feature_tree extrude takes straight edges and whole circles only), 5 degree draft on a pocket wall, and fillets on chosen edges",
-    123: "ribbed casting: R1 on every edge not called out, R5 / R10 on chosen edges and arc outlines; the only fillet selections are all edges, or those at the top, bottom or along Z",
-    142: "outline with tangent arcs, and a free-form rounded bulge on the back of the hook (a loft or blend between profiles, which neither feature_tree nor brep.py has)",
-    143: "about 200 dimensions on arc-and-line pocket outlines: a feature_tree extrude takes no arcs, and sketches at an angle to XY / XZ / YZ (the side holes) are not available"}
+    115: "formed sheet metal: louvres, a rolled bead, a formed (not pierced) square cut-out and closed hems. `fold` bends a flat pattern along straight lines and nothing else",
+    116: "not attempted to the end. Arc outlines, draft and fillets on named edges exist now; the depths of the two upper pockets and the blend from the round tube to the block are not dimensioned on the sheet",
+    123: "not attempted to the end. Ribbed casting with R1 on every edge not called out and R5 / R10 on others: the edges can be named now, but no run was made that shows the kernel can build them all",
+    142: "the free-form rounded bulge on the back of the hook: one dimension (6.9) for a doubly curved surface, and the loft here is ruled, not smooth",
+    143: "not attempted to the end. Arc outlines and tilted sketches exist now; about 200 dimensions were not transcribed"}
 JOBS = {101: g101, 132: g132, 135: g135}
 
 
@@ -244,7 +245,7 @@ def edits():
               "dv": 2 * math.pi * ((35 - 1 / 3) + (25 + 1 / 3)) / 2 - 2 * math.pi * (1 - math.pi / 4) * 9 * ((35 - 3 * g) + (25 + 3 * g)),
               "probes": [("outer edge R3", face((32 + f3 * r2, 0, -105.768 - f3 * r2), (r2, 0, -r2)) + face((0, 32 + f3 * r2, -105.768 - f3 * r2), (0, r2, -r2))), ("inner edge R3", face((28 - f3 * r2, 0, -105.768 - f3 * r2), (-r2, 0, -r2)))],
               "reading": "the only end face with a chamfer on both its circles is at -Z, not -X; taken as the one meant"},
-        209: {"ops": [{"op": "move_face", "select": {"normal": "+z", "offset_mm": 17.08, "at": [-140, -38, 17.08]}, "by_mm": 2.5}], "dv": 12405.73 * 2.5,
+        209: {"ops": [{"op": "move_face", "select": {"normal": "+z", "offset_mm": 17.08, "at": [-140, -38, 17.08]}, "by_mm": 2.5, "allow_step": True}], "dv": 12405.73 * 2.5,
               "probes": [("top face up 2.5", face((0, -30, 19.58), (0, 0, 1))), ("underside kept", face((0, -30, 13.08), (0, 0, -1)))],
               "reading": "the flat plate is thickened; the bent flange keeps its thickness, so a 2.5 mm step is left along the bend"},
         218: {"ops": [{"op": "remove_faces", "select": {"kind": "torus", "r_mm": 2, "R_mm": 97, "count": 2}}], "dv": -vf,
@@ -284,10 +285,17 @@ def run(verb, job, out):
     return run_verb("cad", verb, VERBS[verb], job, out, echo=False)
 
 
+GATE = "import sys, json; sys.path.insert(0, sys.argv[1]); from cadgenbench.common.validity import analyze_step as f; v = f(sys.argv[2]).validation; print('GATE' + json.dumps([bool(v.is_valid), list(v.topology_errors)[:3]]))"
+GATE_PY = [sys.executable, None]        # interpreter and the clone's src, set from the command line
+
+
 def gate(step):
-    from cadgenbench.common.validity import analyze_step
-    v = analyze_step(step).validation
-    return bool(v.is_valid), list(v.topology_errors)[:3]
+    """the benchmark's own validity gate, in an interpreter of its own: it unpacks Bnd_Box.Get(), which breaks on OCP 8 (build123d 0.14), so it is run where OCP 7.9 is installed"""
+    r = subprocess.run([GATE_PY[0], "-I", "-c", GATE, GATE_PY[1], os.path.abspath(step)], capture_output=True, text=True)
+    got = [x for x in r.stdout.splitlines() if x.startswith("GATE")]
+    if not got:
+        raise RuntimeError(f"the benchmark's gate did not run: {r.stderr[-400:]}")
+    return tuple(json.loads(got[0][4:]))
 
 
 def probe(step, probes):
@@ -307,17 +315,63 @@ def probe(step, probes):
     rows = []
     for label, pts in probes:
         bad = [p for p in pts if inside(p[:3]) != p[3]]
-        rows.append({"dimension": label, "ok": not bad, "points": len(pts), "misses": len(bad), "first_miss": [round(float(x), 3) for x in bad[0][:3]] if bad else None})
+        rows.append({"dimension": label, "ok": bool(pts) and not bad, "points": len(pts), "misses": len(bad), "first_miss": [round(float(x), 3) for x in bad[0][:3]] if bad else None})
     return rows
 
 
-def sample():
+def sample(which="first"):
+    """"first": the sample of the first run. "fresh": drawn from what the first did not use"""
     r = random.Random(SEED)
-    return sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
+    g, e = sorted(r.sample([str(i) for i in GEN], N), key=int), sorted(r.sample([str(i) for i in EDIT], N), key=int)
+    if which == "fresh":
+        r = random.Random(SEED_FRESH)
+        g, e = (sorted(r.sample([str(i) for i in pool if str(i) not in used], N), key=int) for pool, used in ((GEN, g), (EDIT, e)))
+    return g, e
+
+
+def after():
+    """jobs written once the missing capability had been built, with the sheets and the first answers already known: {sample: (drawings, edits)}. Never part of a headline number"""
+    import cadgenbench_fresh as F
+    d = g101()
+    joined = d["job"]["parts"][0]["tree"]["items"][0]["items"][0]["items"]
+    body = joined[0]
+    for b in body["items"][1:]:
+        joined[0] = fil(joined[0], 2.5, {"meet": [body["items"][0], b]})
+    add = lambda t, **k: {"id": f"{t} {' '.join(str(v) for v in k.values())}", "type": t, **k}
+    d["job"]["requirements"] += [add("plane", normal=n, offset_mm=o) for n, o in (("+z", 30), ("+z", 35), ("+z", 40), ("-z", -19), ("+y", 60), ("-y", 60), ("+y", -54), ("-y", -54))]
+    d["job"]["requirements"] += [add("radius", r_mm=r, kind=k) for r, k in ((100, "convex"), (94, "concave"), (18, "convex"), (12, "concave"), (10, "convex"), (4, "concave"), (2, "convex"), (3, "concave"), (10, "concave"), (41, "convex"), (30, "convex"))]
+    # the R2.5 ball touches the dia 28 boss at (57, 60) and, inboard, the flat side y = 60; outboard, the R18 corner about (70.43, 42): its centre is 16.5 from the one axis and 20.5 from the other
+    ax, ay, bx, by, q = 57.0, 60.0, math.sqrt(82 ** 2 - 42 ** 2), 42.0, []
+    D = math.dist((ax, ay), (bx, by))
+    a = (16.5 ** 2 - 20.5 ** 2 + D * D) / (2 * D)
+    h = math.sqrt(16.5 ** 2 - a * a)
+    out = (ax + (a * (bx - ax) - h * (by - ay)) / D, ay + (a * (by - ay) + h * (bx - ax)) / D)
+    for c, foot in (((ax - math.sqrt(16.5 ** 2 - 2.5 ** 2), 62.5), (ax - math.sqrt(16.5 ** 2 - 2.5 ** 2), 60.0)), (out, (bx, by))):
+        v = [(w[0] - c[0], w[1] - c[1]) for w in ((ax, ay), foot)]
+        v = [(x / math.hypot(x, y), y / math.hypot(x, y)) for x, y in v]
+        u = (v[0][0] + v[1][0], v[0][1] + v[1][1])              # half way between the two touching points
+        u = (u[0] / math.hypot(*u), u[1] / math.hypot(*u))
+        q += [x for s in (1, -1) for t in (1, -1) for x in face((s * (c[0] + 2.5 * u[0]), t * (c[1] + 2.5 * u[1]), 10), (-s * u[0], -t * u[1], 0))]
+    d["probes"] = d["probes"][:-1] + [("4 x R2.5 at the boss feet, both sides", q)]
+    d.pop("blocked")
+    return {"first": ({101: lambda: d}, {}), "fresh": ({}, F.edits_after())}
+
+
+def jobs(a):
+    """(drawing jobs, why the others were not built, edits, why the others were not made) for the sample and attempt asked for"""
+    if a.attempt == 3:
+        g, e = after()[a.sample]
+        skip = dict.fromkeys(GEN + EDIT, "no job written after the change")
+        return g, skip, e, skip
+    if a.sample == "first":
+        return JOBS, NOT_BUILT, edits(), {}
+    import cadgenbench_fresh as F
+    return F.FIRST if a.attempt == 1 else {**F.FIRST, **F.SECOND}, F.NOT_BUILT, F.edits_first(), F.EDIT_NOT_BUILT
 
 
 def gen(a, ids):
     rows = []
+    JOBS, NOT_BUILT = jobs(a)[:2]
     for i in ids:
         i = int(i)
         fetch(a.data, f"{i}/input.png")
@@ -326,7 +380,7 @@ def gen(a, ids):
             continue
         d, t = JOBS[i](), time.time()
         r = run(d["verb"], d["job"], os.path.join(a.out, f"gen_{i}"))
-        row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "unstated": d.get("unstated"), "missing": d.get("blocked")}
+        row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "unstated": d.get("unstated"), "uncertain": d.get("uncertain"), "missing": d.get("blocked")}
         step = (r.get("outputs") or {}).get("step")
         if step:
             row["valid"], row["gate_errors"] = gate(step)
@@ -342,17 +396,20 @@ def gen(a, ids):
 
 def edit(a, ids):
     from build123d import import_step
-    rows, E_ = [], edits()
+    rows, (_, _, E_, gone) = [], jobs(a)
     for i in ids:
         i = int(i)
+        if i not in E_:
+            rows.append({"id": i, "result": "not expressible", "missing": gone[i]})
+            continue
         src, d, t = fetch(a.data, f"{i}/input.step"), E_[int(i)], time.time()
-        r = run("step_edit", {"step": src, "ops": d["ops"], **({"expect": {"volume_delta_mm3": d["dv"]}} if "dv" in d else {})}, os.path.join(a.out, f"edit_{i}"))
+        r = run("step_edit", {"step": src, "ops": d["ops"], **({"expect": {"volume_delta_mm3": d["dv"]}} if "dv" in d and not d.get("no_expect") else {})}, os.path.join(a.out, f"edit_{i}"))
         row = {"id": i, "phlasma": r["status"], "failed_checks": r.get("failed_checks") or r.get("error"), "seconds": round(time.time() - t, 1), "reading": d["reading"]}
         step = (r.get("outputs") or {}).get("step")
         if step:
             row["input_valid"] = gate(src)[0]
             row["valid"], row["gate_errors"] = gate(step)
-            p = probe(step, d["probes"])
+            p = probe(step, d["probes"](src) if callable(d["probes"]) else d["probes"])
             row.update(dimensions=len(p), met=sum(x["ok"] for x in p), not_met=[x for x in p if not x["ok"]], volume_delta_mm3=round((r.get("metrics") or {}).get("volume_delta_mm3", 0), 2), hand_volume_mm3=round(d["dv"], 2) if "dv" in d else None)
             row["result"] = "edit as read, met" if row["valid"] and row["met"] == len(p) and r["status"] == "ok" else "incomplete"
         else:
@@ -432,13 +489,17 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
+    p.add_argument("--sample", choices=["first", "fresh"], default="first")
+    p.add_argument("--attempt", type=int, choices=[1, 2, 3], default=1, help="fresh sample: 1 is the headline, 2 came after PHLASMA's own errors. Both samples: 3 came after new capabilities were built, and is not blind")
+    p.add_argument("--gate-python", default=sys.executable, help="python of an environment where the benchmark runs (OCP 7.9)")
     a = p.parse_args()
+    GATE_PY[:] = [a.gate_python, os.path.join(os.path.abspath(a.cgb), "src")]
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
-    g, e = sample()
+    g, e = sample(a.sample)
     if a.only:
         g, e = [i for i in g if int(i) in a.only], [i for i in e if int(i) in a.only]
-    res = {"seed": SEED, "dataset_revision": REV}
+    res = {"sample": a.sample, "seed": SEED if a.sample == "first" else SEED_FRESH, "dataset_revision": REV}
     for k in a.part:
         res[k] = {"gen": lambda: gen(a, g), "edit": lambda: edit(a, e), "planted": lambda: planted(a), "fixtures": lambda: fixtures(a)}[k]()
     with open(os.path.join(a.out, "results.json"), "w") as f:

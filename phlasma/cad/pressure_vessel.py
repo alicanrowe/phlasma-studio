@@ -98,7 +98,7 @@ def pressure_vessel(job, out, log, **opts):
     for k in ("pressure_mpa", "inner_diameter_mm", "length_mm"):
         if k not in req:
             raise BadJob(f"pressure_vessel: requirements need {k!r}")
-    GC.check_requirements("pressure_vessel", req, positive=("pressure_mpa", "inner_diameter_mm", "length_mm", "min_wall_mm", "bolt_d_mm", "bolt_pitch_mm", "bolt_proof_mpa", "bolt_torque_nm"), factors=("yield_factor",))
+    GC.check_requirements("pressure_vessel", req, positive=("pressure_mpa", "inner_diameter_mm", "length_mm", "min_wall_mm", "bolt_d_mm", "bolt_pitch_mm", "bolt_proof_mpa", "bolt_torque_nm"), factors=("yield_factor",), known=("material", "n_bolts", "poisson",))
     os.makedirs(out, exist_ok=True)
     p, ri, L = float(req["pressure_mpa"]), float(req["inner_diameter_mm"]) / 2, float(req["length_mm"])
     mat = req.get("material", "6061_T6")

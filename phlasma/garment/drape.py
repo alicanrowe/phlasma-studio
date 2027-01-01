@@ -203,6 +203,17 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
     return np.array(out, int).reshape(-1, 2)
 
 
+def off_seams(glue, pairs, n):
+    """glue without the pairs whose two points a seam already joins. Glue keeps its points one layer (4.5 mm) apart and the seam pulls the same two
+    together, so neither holds: on a fine coat such points of the lapel seams stayed 3 to 4 mm open and the leather beside them took the peak stretch
+    (1 Jan 2027)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    p = np.asarray(pairs, int).reshape(-1, 2)
+    root = connected_components(coo_matrix((np.ones(len(p)), (p[:, 0], p[:, 1])), shape=(n, n)), directed=False)[1]
+    return glue[root[glue[:, 0]] != root[glue[:, 1]]]
+
+
 def _in_poly(P, Q):
     """Which points (n, 2) lie inside the closed polygon Q (m, 2): even-odd rule."""
     a, b = Q, np.roll(Q, -1, 0)
@@ -511,6 +522,9 @@ def drape(job, out, log, **opts):
     tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
     pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
     glue = glue_pairs(G, X, pid, log)
+    glue, had = off_seams(glue, G["pairs"], len(X)), len(glue)
+    if len(glue) < had:
+        log("glue_off_seams", dropped=had - len(glue))
     glue_kw = {}
     tp = tie_pairs(G, job.get("point_ties"), log)
     started = np.array([bool(M["piece"].spec.get("start") and not M["piece"].spec.get("glue_at")) for M in G["meshes"]])[pid]
