@@ -235,3 +235,11 @@ def test_a_pinched_or_spread_collar_top_is_marked_down_when_worn(ref, half_top):
     assert a["groups"]["collar"] > 9.9
     assert b["groups"]["collar"] < 8.0
     assert b["parts"]["collar_leaf_wR"]["score"] > 8.0
+
+
+def test_a_hung_coat_must_hang_as_wide_as_the_reference(ref):
+    """On a body a narrower outline is the pose; hung beside a hung reference it is the coat."""
+    w = worn(ref, squeeze=1.15)
+    assert not S.score(ref, w)["faults"]
+    assert any("too narrow" in f for f in S.score(ref, w, hung=True)["faults"])
+    assert not S.score(ref, worn(ref, squeeze=1.02), hung=True)["faults"]
