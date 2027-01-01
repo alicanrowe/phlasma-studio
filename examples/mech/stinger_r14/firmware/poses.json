@@ -1,6 +1,6 @@
 {
  "_about": "written by tools/make_poses.py from the CAD; do not edit by hand. mode: [pitch deg, trunnion z, bed drop, holder rise, table y, (table x)]. Simulation only, nothing built.",
- "_source": {"stinger.py sha256": "7d5d34ec9104a8fd", "bridge_points": true},
+ "_source": {"stinger.py sha256": "db21001bf84ddc59", "bridge_points": true},
  "hone": [25.0, 329.152, 4.0, 0.0, 24.0],
  "micro": [30.0, 344.079, 4.0, 0.0, 24.0],
  "lift": [25.0, 369.152, 0.0, 0.0, 24.0],

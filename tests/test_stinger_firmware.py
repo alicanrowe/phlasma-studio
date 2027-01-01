@@ -147,6 +147,15 @@ def test_shipped_calibration_refuses_before_any_command(fw):
     assert isinstance(out, R.MachineFault) and not m.commands            # directions not checked
 
 
+def test_a_finished_stone_is_refused(fw):
+    R, S = fw
+    cal = json.loads(json.dumps(S.SIM_CAL)); cal["stone_wear_mm"] = [0.0, R.WEAR_MAX + 0.1, 0.0]
+    m, out, _ = go(fw, ["--chambers", "0"], cal=cal)
+    assert isinstance(out, R.MachineFault) and not m.commands
+    m, out, _ = go(fw, ["--touch-stones"], wear=(R.WEAR_MAX + 1.0,) * 3)        # measured instead of typed in: the touch itself ends at the travel limit
+    assert isinstance(out, R.TravelFault)
+
+
 def test_drum_is_homed_from_any_crank_angle(fw):
     R, S = fw
     for c in range(0, 2160, 47):
@@ -262,7 +271,9 @@ def test_moves_the_audit_found_clashing_are_not_in_the_list(env, sweep):
     for m in (mv(0.0, [0, 120, 410], [0, -127.58, 410]),            # into the back pose at swing height
               mv(25.0, [-86, 120, 410], [-86, -121, 410]),          # camera at swing height
               mv(0.0, [-111, 122, 470], [-111, -190, 470]),         # old Y homing
-              mv(0.0, [0, 120, 410], [0, 120, 470])):               # old Z homing, into the tower
+              mv(0.0, [-101, -127.58, 424.3], [-101, -135.58, 424.3]),          # oil wipe away from the edge: guide wedges into the tongue
+              mv(0.5, [0, 122, 421], [0, -127.58, 421]),            # fixed height under the bridge with the pitch trimmed up
+              mv(0.0, [0, 120, 410], [0, 120, 470])):               # old Z homing, past the switch at 436
         assert not sweep.covered(m, env["moves"])
 
 

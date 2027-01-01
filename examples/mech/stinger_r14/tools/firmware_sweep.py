@@ -2,20 +2,21 @@
 """Clash test of every move the firmware makes, against the CAD solids. The CAD is private and is given by path; only the list of moves that came out clear is
 written, to firmware/safe_envelopes.json, and tests/test_stinger_firmware.py checks that the firmware still makes no other move.
 
-  python3 tools/firmware_sweep.py --cad <folder with stinger.py> --cache <file.pkl> [--wear 0 12] [--out firmware/safe_envelopes.json]
+  python3 tools/firmware_sweep.py --cad <folder with stinger.py> --cache <file.pkl> [--wear 0 8.7] [--out firmware/safe_envelopes.json]
 
-Moves come from stinger_run.py run against sim_machine.py: all six chambers, calibration, flattening, oil, camera, for new stones and for stones worn 12 mm,
+Moves come from stinger_run.py run against sim_machine.py: all six chambers, calibration, flattening, oil, camera, for new stones and for stones worn 8.7 mm (with the 0.3 mm dish that is the runner's limit of 9),
 plus the safe start (Y to the front, Z up, X) from every one of those places, which is where an e-stop can leave the machine.
 Each move is followed by conservative advancement: the distance between the two sides is measured and the move goes on by no more than that distance
 (0.5 mm at least), so nothing thicker than 0.5 mm can be jumped. The bed gives way under the press as the springs do: contact partners touch, nothing else may.
-It cannot see: cables, tubes, the cable chain and the gas strut (left out), parts the CAD doesn't have, pitch trims other than the ones calibration sweeps."""
+It cannot see: cables, tubes, the cable chain and the gas strut (left out), parts the CAD doesn't have."""
 import argparse, hashlib, json, math, os, pickle, re, sys, time
 from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 FW = HERE.parent / "firmware"
-MECH = re.compile(r"rail|lead screw|T8 nut|nut block|belt|idler|strut|chain|tubing|coupler|collar|stepper\|stepper shaft|suction|motor spacer|LM8UU|bed rod|bed spring|608|shim|load cell|tongue.*Z|Z tongue|label|stamp", re.I)
+MECH = re.compile(r"rail|lead screw|T8 nut|nut block|belt|idler|strut|chain|tubing|coupler|collar|stepper\|stepper shaft|suction|motor spacer|LMK?8UU|bed rod|bed spring|608|shim|load cell|tongue.*Z|Z tongue|label|stamp", re.I)
+TRIM = 0.4                                        # deg: the largest seat error calibration accepts
 LOOSE = re.compile(r"tubing|chain|strut|label|stamp|FPC ribbon", re.I)
 
 
@@ -74,8 +75,14 @@ class World:
             else: add("xy", n, s)
         for (n, s), m in zip(self.parts["ydrive"], D["ymoves"]): add("y" if m else "static", n, s)
         for (n, s), m in zip(self.parts["frame"], D["fmoves"]): add("z" if m else "static", n, s)
-        self.g = {k: M.Manifold.batch_boolean(v, M.OpType.Add).simplify(0.05) for k, v in g.items() if v}
+        self.g = {k: self.pack(v) for k, v in g.items() if v}
         self.cache = {}; self.R = 0.0; self.head(0.0, 0.0)
+
+    @staticmethod
+    def pack(v, T=None):
+        """solids and their bounding boxes, moved by T"""
+        v = [q.transform(T) for q in v] if T is not None else [q.simplify(0.02) for q in v]
+        return v, np.array([q.bounding_box() for q in v])
 
     def L(self, p):
         a = math.radians(-p); c, s = math.cos(a), math.sin(a); K = self.K; y0, z0 = -(K["U_T"] - K["PROJ"]), -K["V_T"]
@@ -92,11 +99,11 @@ class World:
                 (blade if n == f"chisel blade {k}" else rest).extend(q.transform(rot) for q in sol)
             for n, sol in self.parts["cradle"]:
                 (plate if "Dia-Flat" in n else cradle).extend(sol)
-            T = self.L(p); u = lambda v: M.Manifold.batch_boolean(v, M.OpType.Add).simplify(0.05).transform(T)
+            T = self.L(p); u = lambda v: self.pack(v, T)
             self.cache = dict(list(self.cache.items())[-40:])
             self.cache[key] = (u(rest), u(blade), u(plate), u(cradle))
             if not self.R:
-                self.R = max(np.hypot(*(np.asarray(q.to_mesh().vert_properties)[:, 1:3] - [self.K["T_Y"], 0]).T).max() for q in self.cache[key])
+                self.R = max(np.hypot(*(np.asarray(q.to_mesh().vert_properties)[:, 1:3] - [self.K["T_Y"], 0]).T).max() for g in self.cache[key] for q in g[0])
         return self.cache[key]
 
     def give(self, p, k, X, Y, Z, touch):
@@ -106,18 +113,35 @@ class World:
             d = touch["flatten"] - Z; over = abs(Y - self.P["flatten"][4]) < sy + 51.0
             return (max(0.0, d), 0.0, True) if over and d > -0.3 else (0.0, 0.0, False)
         if abs(p) < 5 and Y < -60:
+            import stinger_run as R
+            back = R.expected("back", {}, pitch=p)                  # this CAD blade has no seat error, so it meets the plate where an untilted one does at this pitch
             for n, sh in (("back", 75.5 + 13), ("oil", 17.0 + 13)):
-                if abs(X - (self.P[n][5])) < sh and Z > touch[n] - 2.2:
-                    return 0.0, max(0.0, Z - touch["back"]) if n == "back" else 0.0, True
+                if abs(X - (self.P[n][5])) < sh and Z > touch[n] - touch["back"] + back - 2.2:
+                    return 0.0, max(0.0, Z - back) if n == "back" else 0.0, True
         if p > 15:
-            d = touch["hone" if p < 28 else "micro"] - Z; over = any(abs(X - s) < sx + 13 for s in self.P["stone_x"]) and abs(Y - self.P["hone"][4]) < sy + 2
+            d = self.top - self.head(p, -60.0 * k)[1][1][:, 2].min() - Z; over = any(abs(X - s) < sx + 13 for s in self.P["stone_x"]) and abs(Y - self.P["hone"][4]) < sy + 2
             return (max(0.0, d), 0.0, True) if over and d > -0.3 else (0.0, 0.0, False)
         return 0.0, 0.0, False
 
     PAIRS = [(a, b) for a in ("drum", "blade", "flat plate", "cradle") for b in ("y", "xy", "bed", "stones", "tongue", "plate", "felt", "static")] + \
             [("z", b) for b in ("y", "xy", "bed", "stones", "tongue", "plate", "felt", "static")] + [(b, "static") for b in ("y", "xy", "bed")]
     WORK = {("blade", "stones"), ("flat plate", "stones"), ("blade", "plate"), ("blade", "felt")}
-    FAR = 30.0
+    NEAR = 4.0                                          # mm: solids whose boxes are further apart are not measured, their box distance is used (never more than the true one)
+
+    def near(self, A, a, B, b):
+        """(least distance or a lower bound of it, overlap volume) between two lists of solids moved by a and b"""
+        (sa, ba), (sb, bb) = A, B; d = np.subtract(b, a)
+        lo, hi = bb[:, :3] + d, bb[:, 3:] + d
+        q = np.maximum(np.maximum(ba[:, None, :3] - hi[None], lo[None] - ba[:, None, 3:]), 0.0); q = np.sqrt((q * q).sum(2))
+        best, vol = self.NEAR, 0.0
+        for i, j in np.argwhere(q < self.NEAR)[np.argsort(q[q < self.NEAR])]:
+            if q[i, j] >= best:
+                break
+            t = sb[j].translate(d); g = sa[i].min_gap(t, best + 0.01)
+            if g <= 0:
+                vol += (sa[i] ^ t).volume()
+            best = min(best, g)
+        return (best if q.min() < self.NEAR else float(q.min())), vol
 
     def gaps(self, p, k, X, Y, Z, touch, drum, pairs):
         """{pair: (gap, clash volume)}; partners in contact on purpose are left out"""
@@ -129,14 +153,9 @@ class World:
             if hit and (a, b) in self.WORK:
                 continue
             drive = b == "static" and a not in head                     # rails, screws and belts touch their own carriages
-            A = head[a].translate((0, 0, Z)) if a in head else g["s_" + a if drive else a].translate(off[a])
-            B = g["s_static" if drive else b].translate(off[b])
-            ba, bb = A.bounding_box(), B.bounding_box(); v = 0.0
-            q = max(max(ba[i] - bb[i + 3], bb[i] - ba[i + 3]) for i in range(3))
-            if q < 6.0:
-                q = A.min_gap(B, self.FAR)
-            if q <= 0:
-                v = (A ^ B).volume()
+            A, ta = (head[a], (0, 0, Z)) if a in head else (g["s_" + a if drive else a], off[a])
+            B, tb = g["s_static" if drive else b], off[b]
+            q, v = self.near(A, ta, B, tb)
             out[a, b] = (q, v)
         return out
 
@@ -173,9 +192,9 @@ def firmware_moves(wear):
     sys.path.insert(0, str(FW))
     import stinger_run as R, sim_machine as SM
     moves = []
-    for args in (["--chambers", "0-5"], ["--flatten"], ["--calibrate"]):
-        m = SM.SimMachine(wear=(wear,) * 3, dish=(0.3,) * 3 if "--flatten" in args else (0.0,) * 3)
-        cal = json.loads(json.dumps(SM.SIM_CAL)); cal["stone_wear_mm"] = [wear] * 3
+    for args, trim in ((["--chambers", "0-5"], 0.0), (["--chambers", "0-5"], TRIM), (["--chambers", "0-5"], -TRIM), (["--flatten"], 0.0), (["--calibrate"], 0.0)):
+        m = SM.SimMachine(wear=(wear,) * 3, tilt=(trim,) * 6, dish=(0.3,) * 3 if "--flatten" in args else (0.0,) * 3)
+        cal = json.loads(json.dumps(SM.SIM_CAL)); cal["stone_wear_mm"] = [wear] * 3; cal["chamber_trim_deg"] = [trim] * 6
         R.job(m, R.build_args(args), cal); moves += m.moves
     for m in moves:                                                   # the encoder trim leaves thousandths of a degree
         m["pitch"] = round(m["pitch"], 1) + 0.0; m["pitch_to"] = round(m["pitch_to"], 1) + 0.0 if "pitch_to" in m else None; m.setdefault("n", None)
@@ -198,19 +217,14 @@ def firmware_moves(wear):
                 other[(m["kind"], lo, hi, m.get("n"), k, *x)] = dict(kind=m["kind"], pitch=lo, pitch_to=hi, n=m.get("n"), chamber=k, a=x, b=x)
             continue
         add(p, k, a, b)
-        if abs(p) <= 0.5 and p not in (0.0, 0.5, -0.5):
+        if abs(p) <= 0.5 and p not in (0.0, 0.4, -0.4, 0.5, -0.5):
             continue                                                # the calibration sweep's steps in between: same place, 0.05 deg apart
         for q in (a, b):
             park(p, k, *q)
         for i in range(1, int(abs(b[2] - a[2]) // 30) + 1):
             f = i / (int(abs(b[2] - a[2]) // 30) + 1); park(p, k, *(u + (v - u) * f for u, v in zip(a, b)))
-    press = {}
-    for (p, k, x, z), y in rear.items():                            # of the many heights a press stops at, the deepest and the highest at each place
-        t = press.setdefault((p, k, x, round(z / 15.0)), {}); t[min([z, *t])] = min(y, *t.values()) if t else y; t[max([z, *t])] = min(y, *t.values())
-    for (p, k, x, _), t in press.items():
-        for z in {min(t), max(t)}:
-            y = min(t.values())
-            add(p, k, (x, y, z), (x, 122.0, z)); add(p, k, (x, 122.0, z), (x, 122.0, 436.0)); add(p, k, (x, 122.0, 436.0), (-111.0, 122.0, 436.0))
+    for (p, k, x, z), y in rear.items():
+        add(p, k, (x, y, z), (x, 122.0, z)); add(p, k, (x, 122.0, z), (x, 122.0, 436.0)); add(p, k, (x, 122.0, 436.0), (-111.0, 122.0, 436.0))
     out = list(other.values())
     for (p, k, i, *fix), spans in lines.items():
         spans.sort(); merged = [spans[0][:]]
@@ -244,7 +258,7 @@ def covered(m, seg):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--cad", required=True); ap.add_argument("--cache", required=True); ap.add_argument("--wear", type=float, nargs="*", default=[0.0, 12.0])
+    ap = argparse.ArgumentParser(); ap.add_argument("--cad", required=True); ap.add_argument("--cache", required=True); ap.add_argument("--wear", type=float, nargs="*", default=[0.0, 8.7])
     ap.add_argument("--out"); ap.add_argument("--chambers", default="012345"); ap.add_argument("--list", action="store_true")
     ap.add_argument("--part", help="keep this run's results here, to be joined by --merge"); ap.add_argument("--merge", nargs="*", help="results of --part runs: join them into --out")
     a = ap.parse_args()
@@ -278,7 +292,7 @@ def main():
         seg = {}
         for r in res:
             key = json.dumps([r["kind"], r["pitch"], r["pitch_to"], r["n"], r["a"], r["b"]]); s = seg.setdefault(key, [[], 99.0]); s[0] = sorted({*s[0], r["chamber"]}); s[1] = min(s[1], r["gap"])
-        doc = {"_about": "moves that tools/firmware_sweep.py followed through the private CAD without a clash: [kind, pitch, pitch_to, index n, from XYZ, to XYZ, chambers, least gap mm up to 12]. Simulation only.",
+        doc = {"_about": "moves that tools/firmware_sweep.py followed through the private CAD without a clash: [kind, pitch, pitch_to, index n, from XYZ, to XYZ, chambers, least gap mm (a lower bound from 4 up)]. Simulation only.",
                "cad_sha256": D["cad"], "poses_sha256": hashlib.sha256((FW / "poses.json").read_bytes()).hexdigest()[:16], "wear_mm": a.wear}
         Path(a.out).write_text(json.dumps(doc)[:-1] + ', "moves": [\n' + ",\n".join(json.dumps(json.loads(k) + v) for k, v in seg.items()) + "\n]}\n")
         print("wrote", a.out, len(seg))

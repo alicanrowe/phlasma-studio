@@ -36,7 +36,9 @@ GLINT_LEVEL = 50                         # grey levels (of 255) over the dark ba
 X_FEED, Y_FEED, Z_FEED = 1800, 3000, 600
 # Table X allowed per pose. Back: the felt is right of the plate, so the scrub stays within +/-65. Oil: the felt itself.
 POSE_X_LIMITS = {"back": (-65.0, 65.0), "oil": (POSES["oil"][5] - 3.0, POSES["oil"][5] + 3.0)}
-Z_BACK = 421.0                           # carriage height for getting under and out from under the bridge at pitch 0 (418 to 424 is clear; 416 and 410 are not)
+Z_BACK, Z_BACK_DEG = 421.0, 3.65         # mm, mm/deg: carriage height for getting under and out from under the bridge near pitch 0: 1.2 mm over the tongue, 1.3 mm under the felt.
+#                                          The head turns about the trunnion, so the window moves with the pitch; at a fixed 421 chambers 1 and 5 meet the tongue from +0.3 deg on
+WEAR_MAX = 9.0                           # mm: a stone worn more than this is finished. Below it the diamond plate meets the stone stops (10 mm), and the stops stand almost as high as the stone
 SWING_Z, SWING_Y = POSES["swing"]["z"], POSES["swing"]["y"]
 
 
@@ -244,6 +246,11 @@ def x_ok(mode, x):
     return x
 
 
+def under(p):
+    """carriage height under the bridge at pitch p."""
+    return round(Z_BACK + Z_BACK_DEG * p, 2)
+
+
 def enter(m, mode, x, y=None):
     """swing height -> just clear of the work."""
     tz, ty = POSES[mode][1], POSES[mode][4] if y is None else y
@@ -252,7 +259,7 @@ def enter(m, mode, x, y=None):
     if mode in DIRECTION:                       # zero the load cell here, where nothing can touch: press_to compares with it before it tares again close to the work
         m.sleep(SETTLE); m.gcode("LOAD_CELL_TARE")
     if mode in ("back", "oil"):                 # rise first: at Z 410 the neighbouring chisels meet the tongue
-        m.gcode(f"G90\nG1 X{x:.2f} F{X_FEED}\nG1 Z{Z_BACK} F{Z_FEED}\nG1 Y{ty:.2f} F{Y_FEED}\nM400")
+        m.gcode(f"G90\nG1 X{x:.2f} F{X_FEED}\nG1 Z{under(m.pitch_cmd)} F{Z_FEED}\nG1 Y{ty:.2f} F{Y_FEED}\nM400")
     elif mode == "inspect":                     # go down first: at Z 375 to 410 the chisels above meet the tongue and the felt
         m.gcode(f"G90\nG1 X{x:.2f} F{X_FEED}\nG1 Z{tz:.2f} F{Z_FEED}\nG1 Y{ty:.2f} F{Y_FEED}\nM400")
     else:
@@ -263,7 +270,7 @@ def leave(m):
     """back to swing height by the way the pose was entered."""
     mode, m.at = m.at, "swing"
     if mode in ("back", "oil"):
-        m.gcode(f"G90\nG1 Z{Z_BACK} F{Z_FEED}\nG1 Y{SWING_Y} F{Y_FEED}\nG1 Z{SWING_Z} F{Z_FEED}\nM400")
+        m.gcode(f"G90\nG1 Z{under(m.pitch_cmd)} F{Z_FEED}\nG1 Y{SWING_Y} F{Y_FEED}\nG1 Z{SWING_Z} F{Z_FEED}\nM400")
     elif mode == "inspect":
         m.gcode(f"G90\nG1 Y{SWING_Y} F{Y_FEED}\nG1 Z{SWING_Z} F{Z_FEED}\nM400")
     else:
@@ -325,7 +332,7 @@ def trim_pitch(m, target, cal):
 
 
 def set_pitch(m, target, cal):
-    m.gcode(f"SET_PITCH DEG={target}\nM400")
+    m.gcode(f"SET_PITCH DEG={target}\nM400"); m.pitch_cmd = target
     trim_pitch(m, target, cal)
 
 
@@ -335,8 +342,15 @@ def trimmed(pitch, mode, k, cal):
 
 
 # ---------------------------------------------------------------- start
+def check_wear(cal):
+    for s, w in enumerate(cal["stone_wear_mm"]):
+        if w > WEAR_MAX:
+            raise MachineFault(f"stone {s} is worn {w:.1f} mm (limit {WEAR_MAX}): fit a new one and set its stone_wear_mm to 0")
+
+
 def check_calibration(cal):
     """refuse before anything moves."""
+    check_wear(cal)
     if not isinstance(cal.get("as5600_zero"), (int, float)) or isinstance(cal.get("as5600_zero"), bool):
         raise MachineFault("pitch is not calibrated: set as5600_zero in calibration.json (BUILD_R14.md, calibration, pitch zero)")
     if cal.get("directions_checked") is not True:
@@ -513,7 +527,7 @@ def oil(m, k, cal):
     """camellia: the felt beside the diamond plate, pressed 2 mm onto the chisel's back, wiped 16 mm towards the edge.
     Never the other way: 8 mm behind this table position the guide wedges are in the tongue."""
     set_pitch(m, trimmed(POSES["oil"][0], "back", k, cal), cal)
-    z, y = POSES["oil"][1], POSES["oil"][4]
+    z, y = expected("back", cal, k=k), POSES["oil"][4]             # where the back would meet the diamond face: 2 mm into the felt
     def wipe():
         enter(m, "oil", POSES["oil"][5])
         m.gcode(f"G1 Z{z:.2f} F300\n" + "\n".join(f"G1 Y{y + d:.2f} F1200" for d in (16, 0, 16, 0)) + "\nM400")
@@ -585,6 +599,7 @@ def touch_stones(m, cal):
             return press_to(m, CONTACT, "hone", expected("hone", cal, s, k=0), touch_only=True)[0]
         z = guarded(m, touch)
         cal["stone_wear_mm"][s] = round(cal["stone_wear_mm"][s] + expected("hone", cal, s, k=0) - z, 3)
+    check_wear(cal)
     return {"stone_wear_mm": cal["stone_wear_mm"]}
 
 
@@ -597,7 +612,7 @@ def back_tilt(m, k, cal):
     set_pitch(m, p0, cal)
     samples = []
     def turn(p):
-        m.gcode(f"G1 Z{Z_BACK} F{Z_FEED}\nMANUAL_STEPPER STEPPER=pitch MOVE={p:.3f} SPEED=2\nM400")
+        m.gcode(f"G1 Z{under(max(p, m.pitch_cmd))} F{Z_FEED}\nMANUAL_STEPPER STEPPER=pitch MOVE={p:.3f} SPEED=2\nM400"); m.pitch_cmd = p
     def sweep():
         samples.clear()
         enter(m, "back", POSES["back"][5])
@@ -657,6 +672,7 @@ def flatten(m, cal, n=30):
                 zs.append(press_to(m, CONTACT, "hone", e, touch_only=True)[0])
         guarded(m, touch)
         cal["stone_wear_mm"][stone] = round(cal["stone_wear_mm"][stone] + expected("hone", cal, stone, k=0) - sum(zs) / 5, 3)
+        check_wear(cal)
         return list(zs), round((zs[0] + zs[-1]) / 2 - min(zs[1:4]), 3)
     for stone, sx in enumerate(POSES["stone_x"]):
         zs, dish = dish_map(stone, sx)
