@@ -253,6 +253,8 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
             tmat[k], v = v.get("mat", mat), v["color"]
         tones[k] = _rgb(v)
     stitch = _rgb(o["stitch"]) if o.get("stitch") else None
+    if o.get("finish"):  # edge finish and thread (dress.dress), as a dict or a JSON file
+        job = {**job, "finish": o["finish"] if isinstance(o["finish"], dict) else json.load(open(o["finish"]))}
     items, _ = dress.dress(job, G, X, tris, pid, thick, bVp[:n_body], _colour(job, o), mat, stitch, tones, tmat, _rgb,
                            h=float(o.get("skin_h", 0.003)), log=log)
     V = np.vstack([it["V"] for it in items if it.get("frame") is not False])

@@ -428,6 +428,59 @@ def stitch_items(surf, piece, uv_path, rows=(0.003,), pitch=0.0035, color=GREEN,
     return [it]
 
 
+# ---- rolled and bound edges -------------------------------------------------------------------------------------------
+def bead_items(surf, piece, outline, run, width=0.0045, height=0.0008, bound=False, thick=0.0013, color=HIDE, name="bead"):
+    """A finished leather edge along `run` (pattern points on the piece's closed `outline`, m): the hide turned over a cord, or
+    with bound=True a strip wrapped round to the inside. `width` across the face, standing `height` proud of it."""
+    import shapely
+    run = _clean(run)
+    L = _length(run)
+    if L < 3 * width:
+        return []
+    c = _runs(run)  # corners stay vertices, 2 mm between the rest
+    E = np.vstack([_at(r, np.linspace(0, _length(r), max(2, int(_length(r) / 0.002) + 1)))[(k > 0):] for k, r in enumerate(c)])
+    poly = shapely.Polygon(outline).buffer(0)
+
+    def inset(t):  # nearest point of the inset outline, so the strip closes up into a corner and never crosses itself
+        q = poly.buffer(-t, join_style="mitre")
+        q = max(q.geoms, key=lambda g: g.area) if q.geom_type == "MultiPolygon" else q
+        pt = shapely.points(E)
+        return shapely.get_coordinates(shapely.line_interpolate_point(q.exterior, shapely.line_locate_point(q.exterior, pt)))
+    over = 0.35 * height  # how far the roll stands out past the cut edge
+    x = np.r_[1.0, 0.94, 0.84, 0.68, 0.5, 0.33, 0.18]  # across the face, as a share of width
+    top = height * (1 - np.abs(2 * x - 1) ** 2 * np.where(x > 0.5, 1, 0.45))  # a round back, so it catches the light in a line
+    rows = []
+    for a, h in zip(x, top):
+        P, N = surf(int(piece), inset(max(a * width, 2e-4)))
+        rows.append(P + N * (h - 1e-4 * (a == 1.0)))
+    Pe, Ne = surf(int(piece), inset(2e-4))
+    Pi, _ = surf(int(piece), inset(0.002))
+    o = Pe - Pi
+    o = _unit(o - (o * Ne).sum(1, keepdims=True) * Ne)
+    low = -thick - (height if bound else -1e-4)  # a bound edge is as proud inside; a turned one sits on the hide below
+    hi = top[-1]
+    mid, half = (hi + low) / 2, (hi - low) / 2
+    for f in np.linspace(np.pi / 2, -np.pi / 2, 9):
+        rows.append(Pe + o * (over + 2e-4) * np.cos(f) + Ne * (mid + half * np.sin(f)))
+    if bound:
+        for a in (0.5, 0.9, 1.0):
+            P, N = surf(int(piece), inset(a * width))
+            rows.append(P + N * (low if a < 1 else -thick))
+    V = np.stack(rows, 1)
+    n, m = V.shape[:2]
+    F = _grid(n, m)
+    f = V.reshape(-1, 3)[F]
+    nn = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
+    face = (np.arange(n * m) % m)[F].max(1) < len(x)  # the strip on the face decides which way is out
+    if (nn[face] * np.repeat(Ne, m, 0)[F[face][:, 0]]).sum() < 0:
+        F = F[:, ::-1]
+    it = _item(name, (V.reshape(-1, 3), F), "leather", color, True)
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(E, axis=0), axis=1))]
+    w = np.r_[0, np.cumsum(np.linalg.norm(np.diff(V[n // 2], axis=0), axis=1))]
+    it["uv"] = np.stack(np.broadcast_arrays(s[:, None], w[None]), -1).reshape(-1, 2) * 0.5  # grain follows the strip, pulled half flat over the roll
+    return [it]
+
+
 # ---- welted pocket mouth --------------------------------------------------------------------------------------------
 def welt_items(surf, piece, uv_path, width=0.012, gap=0.0014, color=HIDE, stitch=GREEN, zip_pull=None, metal=STEEL, size=5,
                name="welt", **zip_kw):
