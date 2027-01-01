@@ -94,6 +94,7 @@ TOL = {
     "point": (6.0, 40.0), "corner": (8.0, 30.0), "rise": (8.0, 35.0), "rough": (0.45, 1.3),
     "wiggle": (0.40, 1.3),
     "height": (5.0, 30.0), "side": (6.0, 30.0), "sil_assd_worn": (4.0, 20.0), "taper_worn": (6.0, 18.0),
+    "crown": (10.0, 90.0),
 }
 
 
@@ -499,6 +500,12 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
                     parts[k]["side"] = float(side)
                     g = min(g, grade(side, "side"))
                 parts[k]["score"] = 0.5 * parts[k]["score"] + 0.5 * g
+    # crown: how wide the top of the collar stands, 8 to 40 mm below its own highest point, before any width step. Leaves in the
+    # right place can still hang from a stand pinched into a tall pointed hood, which the leaves alone do not show
+    if worn:
+        under = np.linspace(8.0, 40.0, 9)
+        d = width_profile(flat_body, flat_body.bounds[3] - under) - width_profile(R["body"], R["body"].bounds[3] - under)
+        parts["collar_crown"] = {"score": grade(float(np.nanmean(np.abs(d))), "crown"), "wider": float(np.nanmean(d))}
     # edges: on the candidate as given, before any pose change
     rough, wiggle = {}, {}
     for k, v in cand["parts"].items():
@@ -526,6 +533,8 @@ def score(ref, cand, girth_ratio=GIRTH_RATIO, posed=None, pattern_length=None, t
                 groups[grp] = float(0.85 * np.mean(big) + 0.15 * np.mean(sn)) if sn else float(np.mean(big))
         else:
             groups[grp] = parts[grp]["score"]
+    if worn and "collar" in groups:
+        groups["collar"] = min(groups["collar"], 0.5 * groups["collar"] + 0.5 * parts["collar_crown"]["score"])
     w = {k: GROUPS[k][0] for k in groups}
     rest = [k for k in groups if k != "edges"]
     shape = sum(w[k] * groups[k] for k in rest) / sum(w[k] for k in rest)
