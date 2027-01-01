@@ -10,6 +10,7 @@ import math
 import re
 
 from ..core.jobs import BadJob
+from . import matdb
 from . import schema as S
 from .units import G0
 
@@ -18,20 +19,21 @@ WHICH = ("length", "width", "height", "thickness", "diameter", "any")
 PATTERNS = ("pair", "row", "rect", "circle")
 DIRECTIONS = ("down", "along", "across", "pull", "any")
 _RANGE = {"mm": "p", "mm_min": "p", "mm_max": "p"}
-_HOLE = {"d_mm": "p", "d_min": "p", "d_max": "p", "screw": "s", "thread": "s"}
+_D = {"d_mm": "p", "d_min": "p", "d_max": "p"}
+_HOLE = {**_D, "screw": "s", "thread": "s"}
 FACTS = {          # fact -> (its keys, [groups of which one key at least is needed])
     "size": ({**_RANGE, "which": WHICH}, [tuple(_RANGE)]), "thickness": (_RANGE, [tuple(_RANGE)]),
-    "holes": ({"count": "i", "count_min": "i", **_HOLE, "through": "b", "depth_mm": "p"}, [("count", "count_min"), tuple(_HOLE)]),
-    "spacing": ({"mm": "p", **_HOLE, "pattern": PATTERNS, "dx": "p", "dy": "p", "bcd_mm": "p", "count": "i"}, [("mm", "dx", "bcd_mm")]),
-    "bore": ({"d_mm": "p", "depth_mm": "p"}, [("d_mm",)]), "outer_d": ({"d_mm": "p", "length_mm": "p"}, [("d_mm",)]),
-    "slot": ({"count": "i", "w_mm": "p", "l_mm": "p"}, [("w_mm",)]), "pocket": ({"w_mm": "p", "l_mm": "p", "d_mm": "p", "depth_mm": "p"}, [("w_mm", "d_mm")]),
-    "across_flats": ({"mm": "p", "n": "i"}, [("mm",)]), "angle": ({"deg": "p", "between": ("faces", "hole and face", "holes")}, [("deg",)]),
-    "distance": ({"mm": "p", "from": "s", "to": "s"}, [("mm",), ("from",), ("to",)]),
+    "holes": ({"count": "i", "count_min": "i", **_HOLE, "through": "b", "depth_mm": "p", "countersunk": "b", "counterbored": "b"}, [("count", "count_min"), tuple(_HOLE)]),
+    "spacing": ({"mm": "p", **_HOLE, "pattern": PATTERNS, "dx": "p", "dy": "p", "bcd_mm": "p"}, [("mm", "dx", "bcd_mm")]),
+    "bore": ({**_D, "depth_mm": "p"}, [tuple(_D)]), "outer_d": ({**_D, "length_mm": "p"}, [tuple(_D)]),
+    "slot": ({"count": "i", "count_min": "i", "w_mm": "p", "l_mm": "p"}, [("w_mm",)]), "pocket": ({"w_mm": "p", "l_mm": "p", "d_mm": "p", "depth_mm": "p"}, [("w_mm", "d_mm")]),
+    "across_flats": ({"mm": "p", "n": "i"}, [("mm",)]), "angle": ({"deg": "p"}, [("deg",)]),
+    "distance": ({**_RANGE, "from": "s", "to": "s"}, [tuple(_RANGE), ("from",), ("to",)]),
     "load": ({"force_n": "p", "mass_kg": "p", "torque_nmm": "p", "arm_mm": "p", "direction": DIRECTIONS}, [("force_n", "mass_kg", "torque_nmm")]),
     "limit": ({"deflection_mm": "p", "mass_g": "p", "safety_factor": "p"}, [("deflection_mm", "mass_g", "safety_factor")]),
     "material": ({"name": "s"}, [("name",)]), "process": ({"name": "s"}, [("name",)]),
 }
-DEFAULT = {"which": "any", "pattern": None, "direction": "any", "between": "faces"}
+DEFAULT = {"which": "any", "pattern": None, "direction": "any"}
 _UNIT = {"force_n": "FK", "mass_kg": "K", "torque_nmm": "T", "mass_g": "K"}
 
 
@@ -124,22 +126,35 @@ def unused(facts, text):
 
 
 # ---------------------------------------------------------------- two readings against each other
-FAMILY = (          # words -> what the spec's material may then be. The first row that fits a word decides
-    (r"stainless|inox|\b304l?\b|\b316l?\b", ("304", "316")), (r"alum\w*|\balu\b|6061|5052|7075|6082|5083|2024|6063", ("6061", "5052", "7075", "alum", "alu")), (r"\b\w*steel\b|\ba36\b|\bs\d{3}\w*|\b10\d\d\b|\bc45\b|\b41[34]0\b", ("A36", "1018", "A1008", "4140", "steel")),
-    (r"\bbrass\b", ("brass",)), (r"\bbronze\b", ("bronze",)), (r"\bcopper\b", ("copper",)), (r"titanium|\bti-?6", ("Ti_", "titan")), (r"delrin|acetal|\bpom\b", ("delrin", "acetal", "pom")), (r"acrylic|plexi\w*|\bpmma\b|perspex", ("acrylic", "pmma")),
-    (r"\bpla\b", ("PLA",)), (r"\bpetg\b", ("PETG",)), (r"\babs\b", ("ABS",)), (r"\bnylon\b|\bpa ?\d\d?\b", ("nylon", "pa")), (r"carbon fib\w*|\bcfrp\b", ("carbon", "cfrp")), (r"plywood|\bply\b", ("ply",)), (r"\boak\b", ("oak",)))
+# words that name a material a part may be made of; matdb.family says which records they allow
+METALS = re.compile(r"\b(?:(?:stainless|mild|galvani[sz]ed|structural|sheet|spring|tool|carbon) )?steel\b|\bstainless\b|\binox\b|\balumin\w*|\balu\b|\b(?:6061|5052|7075|6082|5083|2024|6063)\b|\b[as]36\b|\bs\d{3}\w*|\bc45\b|\b1018\b|\b41[34]0\b|\b304l?\b|\b316l?\b|"
+                    r"\bbrass\b|\bbronze\b|\bcopper\b|\btitanium\b|\bti-?6\w*|\bcast iron\b|\bzinc\b|\bmagnesium\b|\bdelrin\b|\bacetal\b|\bpom\b|\bacrylic\b|\bplexi\w*|\bperspex\b|\bpmma\b|\bpla\b|\bpetg\b|\babs\b|\basa\b|\bnylon(?: 6+)?\b|\bpa ?\d\d?\b|"
+                    r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\boak\b", re.I)
 # "print" says fdm and so on; a process the request names and the spec changes is a requirement lost
 PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\bbend\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
 
 
-def families(words):
-    return [names for pat, names in FAMILY if re.search(pat, words, re.I)]
+def allowed(word):
+    """the records one material word allows; a grade that is not on record allows its whole family"""
+    w = word.lower()
+    for name in (w, *(["steel"] if re.match(r"s\d{3}|\w+ steel|10\d\d|41\d0", w) else ["aluminium"] if re.match(r"\d{4}$|alumin|alu", w) else ["delrin"] if w == "pom" else ["acrylic"] if re.match("plexi|perspex|pmma", w) else ["cfrp"] if w.startswith("carbon fib") else [])):
+        try:
+            return matdb.family(name)
+        except KeyError:
+            continue
+    return []
+
+
+def materials(words):
+    return [m[0].lower() for m in METALS.finditer(words)]
 
 
 def same_material(spec, words):
-    """does the spec's material fit the words? None when they name no material this table knows"""
-    fam, have = families(words), str(spec.get("material") or spec.get("material_name") or "").lower()
-    return None if not fam else any(n.lower() in have for names in fam for n in names)
+    """does the spec's material fit one of the materials the words name? None when they name none"""
+    named, key, free = materials(words), spec.get("material"), str(spec.get("material_name") or "").lower()
+    if not named:
+        return None
+    return any(key in allowed(w) if key else w in free or w.rstrip("e") in free for w in named)
 
 
 def _match(f, h):

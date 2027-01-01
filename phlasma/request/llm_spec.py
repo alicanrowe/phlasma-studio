@@ -112,7 +112,7 @@ mm, N, N mm, MPa, g, degrees. Convert inches (1 in = 25.4 mm) yourself and do no
 
 TOP-LEVEL KEYS
 schema "{S.SCHEMA}", name (letters, digits, "-"), material, material_name, process, dims, solid, interfaces, loads, size_mm, stated_dims, limits, notes, assumed, derived, missing, unsupported. Leave out what you do not need, but always give interfaces and loads (may be []).
-material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS). A named grade or metal that is not in the list: if the request gives no load, deflection or mass limit, material null and material_name "the words of the request" (only the shape is checked then). If it does, use the nearest WEAKER listed grade of the same family and say so in assumed with key "material"; with no such grade, put it in unsupported. Of "nylon or PETG" choose one.
+material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS); list that in assumed: {{"key": "material", "value": "A36", "why": "steel without a grade"}}. A grade that is not in the list: the nearest WEAKER listed grade of the same family, with the reason in assumed. A material with no relative in the list (copper, HDPE): material null and material_name "the words of the request"; the run is then refused for want of data. Of "nylon or PETG" choose one.
 process: "cnc", "laser", "sheet" (folded), "fdm" (3D printed), or null when the request does not say.
 
 WAY 1: DESCRIBED SOLID (dims + solid). Use it whenever the request tells the shape: plates, discs, bushings, blocks, boxes, shafts, folded profiles, anything you can picture from the words. This is the usual way.
@@ -203,7 +203,7 @@ _F = lambda fact, quote, **k: {"fact": fact, "quote": quote, **k}
 FACT_EXAMPLES = [
     (EXAMPLES[2][0], {"schema": F.SCHEMA, "facts": [
         _F("outer_d", "80 mm diameter", d_mm=80), _F("thickness", "8 mm thick", mm=8), _F("bore", "20 mm bore", d_mm=20), _F("slot", "6 mm wide keyway", count=1, w_mm=6),
-        _F("holes", "six M5 countersunk holes", count=6, screw="M5", through=True), _F("spacing", "six M5 countersunk holes on a 56 mm circle", screw="M5", pattern="circle", bcd_mm=56, count=6), _F("material", "6061", name="6061")],
+        _F("holes", "six M5 countersunk holes", count=6, screw="M5", through=True), _F("spacing", "six M5 countersunk holes on a 56 mm circle", screw="M5", pattern="circle", bcd_mm=56), _F("material", "6061", name="6061")],
         "notes": ["2.8 mm deep", "300 rpm"]}),
     ("Steel tab, 3 mm, 40 x 25, with an 8.5 mm hole 12 mm from one short edge. 1.2 kN pulls on the hole along the tab, must stay under 50 g",
      {"schema": F.SCHEMA, "facts": [
@@ -234,8 +234,8 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
 
   size           an overall size of the whole part. Use mm_min or mm_max for "at least", "no more than". which is "any" when the words do not say
   thickness      of a plate, sheet or wall
-  holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole
-  spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours, count), rect (dx, dy), circle (bcd_mm, count)
+  holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
+  spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm)
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
   slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width
   pocket         an open recess or the inside of a box
@@ -249,7 +249,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
 RULES
 - One fact may not repeat another. Do not list a number twice in two kinds.
 - A size that follows only by arithmetic is not a fact. A standard the request names (a bearing number, VESA, NEMA) may give facts you know for certain: quote the name and add "why": "the standard".
-- "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". A range key exists for size, thickness and hole diameter only; otherwise give the number.
+- "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". Where a kind has no range keys, give the number.
 - A hole for a part of a given size ("for a 1/2 in shaft", "takes a 12.5 mm cuvette") has that nominal size.
 - Holes named only by a screw size get screw, not d_mm.
 - notes: words copied from the request that hold a number no fact uses (what the part is for, a speed, a model number, a keyway depth).
@@ -312,7 +312,7 @@ def _words(spec, text):
     hard, soft, said = [], [], _said(spec)
     low, solid = S._plain(text), spec.get("solid", [])
     aside = S._plain(" ".join(n["quote"] for n in spec.get("notes", [])) + " " + " ".join(spec["unsupported"]))
-    fams = [w for pat, _ in F.FAMILY for w in re.findall(pat, low) if w not in aside]
+    fams = [w for w in F.materials(low) if w not in aside]
     if fams and not any(F.same_material(spec, w) for w in fams):
         hard.append(f"the request names {' and '.join(dict.fromkeys(fams))}; the spec has the material {spec['material'] or spec.get('material_name') or 'null'}. Use the stated one, or material_name when the list has no such record"
                     + ("" if spec["material"] else ". If that word is about something else, put it in notes"))

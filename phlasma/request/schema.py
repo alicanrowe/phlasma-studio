@@ -732,9 +732,7 @@ def refusal(spec):
     if spec.get("missing"):
         out.append("needs an answer: " + " ".join(m["question"] for m in spec["missing"]))
     if spec.get("material_name") and not spec.get("material"):
-        why = "loads" if spec.get("loads") else next((k for k in ("max_deflection_mm", "min_safety_factor", "max_mass_g") if k in (spec.get("limits") or {})), None)
-        if why:
-            out.append(f"no strength record for {spec['material_name']!r}, so {'the loads' if why == 'loads' else why} cannot be checked")
+        out.append(f"no material record for {spec['material_name']!r}, so nothing about it can be checked")
     return ". ".join(out) or None
 
 
