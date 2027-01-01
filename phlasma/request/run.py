@@ -589,7 +589,7 @@ def variables(cand, spec):
 
 
 # the shape a request names, where the spec has no key for it and a lighter family would otherwise win (an L bracket must not come out as a hook). MY CHOICE of words
-SHAPES = ((r"\b(?:l|angle|right[- ]angled?|90[- ]degree)[- ](?:shaped[- ])?bracket", "angle", "an L bracket"), (r"\bhooks?\b", "peg", "a hook"))
+SHAPES = ((r"\b(?:l|angle|right[- ]angled?|90[- ]degree)[- ](?:shaped[- ])?bracket", "angle", "an L bracket"), (r"\bhooks?\b", "peg", "a hook"), (r"\bT[- ]?(?:shaped? |section )?(?:bracket|plate|profile|section|bar)\b|\btee[- ]bracket\b", "tee", "a T bracket"))
 
 
 def named_shape(spec, cands):
@@ -901,7 +901,7 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
         if i >= len(share):
             t.why = "not searched further: screening ranked it behind the topologies that were"
             return
-        t.search(int(left * share[i] / sum(share)), seed, beat)
+        t.search(min(int(left * share[i] / sum(share)), 8 + 4 * len(t.vars)), seed, beat)          # a shape with few sizes is known after few designs. MY CHOICE
         b = t.best()
         log("searched", candidate=t.cand["id"], judged=len(t.seen), best=t.rank(b), params=b["params"], error=b.get("error"))
     _together(search, list(enumerate(tops)), judge)

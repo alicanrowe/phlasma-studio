@@ -49,6 +49,8 @@ def _nice(s):
 
 def title(spec):
     n = _nice((spec or {}).get("name") or "part")
+    if n == "Bracket" and re.search(r"\bT[- ]?(?:shaped? )?bracket\b", str((spec or {}).get("text") or "")):
+        n = "T bracket"
     n = re.sub(r"^Mount (?=plate|bracket|block)", "Mounting ", n)
     motor = re.search(r"\bnema[ -]?(\d+)\b", str((spec or {}).get("text") or ""), re.I)
     if motor and "nema" not in n.lower():
@@ -651,8 +653,13 @@ def reading(r, text):
 def _unlike(spec, text):
     """a shape that was named but would not come out: said before anything is made, so that a plain block is never handed over under its name"""
     m = re.search(r"\b([TZ])[- ]?(?:shaped? |section )?(bracket|plate|profile|beam|section|bar)\b", text or "")
-    if m:
-        return f"I can\u2019t make a {m[1]} {m[2]} yet. I can make an L bracket, a flat plate or a U channel."
+    if m and m[1] == "T":
+        from ..request.synth import tee
+        no = tee.match({**spec, "text": text}) if m[2] in ("bracket", "plate") else "only T brackets are made here"
+        if no or not tee.make(spec):
+            return "I can make a T bracket that screws to a wall, with its shelf between the screws. Say what it holds and how far from the wall, like \u201ca T bracket that holds 200 N at 60 mm from the wall, two M6 screws\u201d."
+    elif m:
+        return f"I can\u2019t make a {m[1]} {m[2]} yet. I can make an L bracket, a T bracket, a flat plate or a U channel."
     if "channel" in str(spec.get("name") or "").lower() and not spec.get("loads") and any(a not in (spec.get("size_mm") or {}) for a in "xyz"):
         return "How high and how long is the channel, and how thick are its walls? For example \u201c50 mm wide, 30 mm high, 3 mm wall, 100 mm long\u201d."
     return None

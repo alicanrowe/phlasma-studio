@@ -792,10 +792,20 @@ def _name(p):
     return w or "part"
 
 
+_END = r"(?:at|on|in|near) (?:each|both|either) ends?(?: of (?:it|the \w+))?"
+
+
+def reword(text):
+    """the same words in an order the grammar knows: "one hole at each end for M8 screws" is one M8 hole at each end, and a flat strip with stated sizes is a plate. No number is added, left out or changed"""
+    t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
+    t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
+    return re.sub(r"\b(?:flat )?(?:strip|flat bar)(?= (?:\d|of (?:steel|alumin|brass|copper|metal)))", "plate", t, flags=re.I) if not re.search(r"\b(?:led|light|weather|rubber|power) strip", t, re.I) else t
+
+
 def parse(text):
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
-    p = Parser(text)
+    p = Parser(reword(text))
     p.frame = p.head = None
     grammar(p)
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": p.assumed, "missing": p.missing, "refused": None}
