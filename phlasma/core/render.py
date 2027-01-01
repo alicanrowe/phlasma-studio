@@ -134,8 +134,30 @@ def _steerhide(nt, bsdf, c):
     ln(co.outputs[0], tex.inputs[0])
     bump = N("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 1.0
-    bump.inputs["Distance"].default_value = GRAIN_H
+    bump.inputs["Distance"].default_value = GRAIN_H * Q["grain"]
     ln(tex.outputs["Color"], bump.inputs["Height"])
+    # break: the soft creasing of worn hide, 1 to 3 cm apart, in patches. Material relief in the shading only: it never moves
+    # the cloth, and at 0.3 mm it is far below a drape fold
+    fine, patch = N("ShaderNodeTexNoise"), N("ShaderNodeTexNoise")
+    for t, wave, det, dist in ((fine, Q["crease_wave"], 2.0, 1.2), (patch, 0.11, 1.0, 0.0)):
+        t.inputs["Scale"].default_value, t.inputs["Detail"].default_value, t.inputs["Distortion"].default_value = grain.TILE / wave, det, dist
+        ln(co.outputs[0], t.inputs["Vector"])
+    vee = N("ShaderNodeMapRange")  # |noise - 1/2|: narrow valleys between soft pillows
+    ab, mn, mul = N("ShaderNodeMath"), N("ShaderNodeMath"), N("ShaderNodeMath")
+    mn.operation, ab.operation, mul.operation = "SUBTRACT", "ABSOLUTE", "MULTIPLY"
+    mn.inputs[1].default_value = 0.5
+    ln(fine.outputs[0], mn.inputs[0]), ln(mn.outputs[0], ab.inputs[0]), ln(ab.outputs[0], vee.inputs["Value"])
+    vee.interpolation_type = "SMOOTHSTEP"
+    vee.inputs["From Max"].default_value = 0.12
+    where = N("ShaderNodeMapRange")
+    where.inputs["From Min"].default_value, where.inputs["From Max"].default_value, where.inputs["To Min"].default_value = 0.40, 0.62, 0.25
+    ln(patch.outputs[0], where.inputs["Value"])
+    ln(vee.outputs["Result"], mul.inputs[0]), ln(where.outputs["Result"], mul.inputs[1])
+    crease = N("ShaderNodeBump")
+    crease.name = "crease"
+    crease.inputs["Distance"].default_value = Q["crease"]
+    ln(mul.outputs[0], crease.inputs["Height"])
+    ln(crease.outputs["Normal"], bump.inputs["Normal"])
     ln(bump.outputs["Normal"], bsdf.inputs["Normal"])
     ln(bump.outputs["Normal"], bsdf.inputs["Coat Normal"])
     bsdf.inputs["Specular IOR Level"].default_value = 0.5
@@ -375,6 +397,22 @@ def _woodlib(ob, spec):
     spec = dict(spec)
     sp = spec.pop("species")
     WB.apply(ob, sp, **spec)
+
+
+def frame_box(P, view, target, height, size, lens=85, pad=0.0):
+    """Where points P land in a render_views frame (elev 0): (x0, y0, x1, y1) fractions, origin top left, grown by `pad` of the
+    larger side each way and kept inside the frame. Feed it to `crop` for a close-up of those points."""
+    a = math.radians(VIEWS.get(view, float(view) if str(view).replace(".", "").isdigit() else 0))
+    W, H = size
+    fh = height / 0.84 if H > W else height / 0.84 * H / W
+    sensor = 36.0 * H / W if H > W else 36.0
+    dist = (height / 0.84) / 2 / (sensor / 2 / lens)
+    d = np.asarray(P, float) - np.asarray(target, float)
+    k = dist / (dist - d @ np.array([math.sin(a), math.cos(a), 0.0]))
+    u = 0.5 + d @ np.array([-math.cos(a), math.sin(a), 0.0]) * k / (fh * W / H)
+    v = 0.5 - d[:, 2] * k / fh
+    g = pad * max((u.max() - u.min()) * W, (v.max() - v.min()) * H)
+    return tuple(float(np.clip(q, 0, 1)) for q in (u.min() - g / W, v.min() - g / H, u.max() + g / W, v.max() + g / H))
 
 
 def render_views(items, out_dir, views=("front", "back", "side", "34"), size=(1080, 1350), samples=96,

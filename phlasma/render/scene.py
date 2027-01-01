@@ -10,7 +10,8 @@ MAT_COLS = 16  # [0:3] base rgb, 3 rough, 4 metal, 5 coat, 6 coat rough, 7 spec 
 #               10 grain scale, 11 grain strength (m), 12 colour var, 13 rough lo, 14 rough hi, 15 unused
 
 # oiled black steer, shared with core/render._steerhide (cloud: 1/m). The grain itself is render/grain.py.
-STEERHIDE_P = {"cloud": 7.0, "var": 0.12, "rough": (0.42, 0.50), "coat": 0.22, "coat_rough": 0.32}
+STEERHIDE_P = {"cloud": 7.0, "var": 0.12, "rough": (0.42, 0.50), "coat": 0.22, "coat_rough": 0.32,
+               "grain": 1.25, "crease": 2e-4, "crease_wave": 0.022}
 PATTERN = 1e6  # third grain coordinate of a vertex that carries pattern uv
 QUIET = (0.020, 0.020, 0.021)  # mannequin under style "dark_product": a dark matt form, so the garment is the subject
 

@@ -269,6 +269,8 @@ class Skin:
         for r in seam_report:
             pr = pairs[k:k + max(r["na"], r["nb"])]
             k += len(pr)
+            if r.get("kind") == "tie":  # sewn to a line inside the other piece: no shared outline to match
+                continue
             side = []
             for c, n in ((0, r["na"]), (1, r["nb"])):
                 if n < 2:
@@ -656,7 +658,7 @@ class Skin:
             g = shapely.intersection(g, reg)
             g = shapely.line_merge(g) if g.geom_type == "MultiLineString" else g
             g = max((q for q in shapely.get_parts(g) if q.geom_type == "LineString"), key=shapely.length, default=None)
-            if g is None:
+            if g is None or g.is_empty:  # an edge shorter than the inset
                 return np.zeros((0, 2))
             if ln.project(shapely.Point(g.coords[0])) > ln.project(shapely.Point(g.coords[-1])):
                 g = g.reverse()

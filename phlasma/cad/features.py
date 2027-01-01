@@ -26,6 +26,19 @@ class FeatureError(Exception):
 
 
 _PLANES = {"XY", "XZ", "YZ"}
+_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "constraints"},
+         "extrude": {"sketch", "outer", "circle", "circles", "depth", "through", "symmetric", "mode", "holes_in_profile", "one_sided"},
+         "hole": {"sketch", "circle", "circles", "depth", "through", "symmetric", "one_sided"},
+         "fillet": {"edges", "r"}, "pattern_linear": {"of", "count", "step", "uneven"}}
+
+
+def _known(f):
+    """a key nothing reads is a request nobody carried out (a counterbore, a misspelt depth): refuse it, never drop it"""
+    odd = sorted(k for k in set(f) - _KEYS.get(f.get("type"), set(f)) - {"id", "type", "note"} if not k.startswith("_"))
+    if odd:
+        raise FeatureError(f"feature {f['id']}: {f['type']} does not know {odd}; it knows {sorted(_KEYS[f['type']])}")
+    if f.get("mode", "add") not in ("add", "cut"):
+        raise FeatureError(f"feature {f['id']}: mode must be 'add' or 'cut', got {f['mode']!r}")
 
 
 def _num(v, params, what):
@@ -61,6 +74,7 @@ def build(job, params=None):
     P = {**job.get("params", {}), **(params or {})}
     sketches, solid, hist, made = {}, None, [], {}
     ok, err = True, None
+    uneven = []                 # pattern copies that did not do what the patterned feature did
     volume, valid = 0.0, False          # of the solid so far
 
     def rec(f, new, extra=None):
@@ -81,6 +95,7 @@ def build(job, params=None):
         f = {**f, "id": fid}
         t = f.get("type")
         try:
+            _known(f)
             if t == "sketch":
                 sk = {k: f[k] for k in ("points", "lines", "circles", "constraints") if k in f}
                 s = K.from_job(sk, P)
@@ -135,6 +150,13 @@ def build(job, params=None):
                     row["check_removes_material"] = row["delta_mm3"] < -1e-6
                     if not row["check_removes_material"]:
                         raise FeatureError(f"feature {fid}: the cut removed no material (tool misses the body)")
+                    if f.get("through") and not f.get("symmetric") and not f.get("one_sided"):
+                        back = new & (pl.location * Pos(0, 0, -depth) * pl.location.inverse() * tool)      # the same tool behind the sketch plane
+                        left = sum(s.volume for s in back.solids()) if back else 0.0
+                        row["check_goes_through"] = left <= 1e-6
+                        if not row["check_goes_through"]:
+                            raise FeatureError(f"feature {fid}: marked through, but it is cut on one side of its sketch plane only and {left:.3f} mm3 of the body is still in "
+                                               "its way behind the plane: add symmetric: true, move the sketch to the face, or say one_sided: true")
                 else:
                     row["check_adds_material"] = row["delta_mm3"] > 1e-6
                     if not row["check_adds_material"]:
@@ -169,9 +191,14 @@ def build(job, params=None):
                 src = [h for h in hist if h["id"] == of][0]
                 cutting = src["delta_mm3"] < 0
                 new = solid
+                per, was = src["delta_mm3"], solid.volume
                 for i in range(1, n):
                     tool = Pos(*[v * i for v in step]) * made[of]
                     new = new - tool if cutting else new + tool
+                    did, was = new.volume - was, new.volume
+                    if abs(did) < 1e-6 or (not f.get("uneven") and abs(did - per) > 1e-3 * abs(per)):
+                        uneven.append(f"feature {fid}: copy {i + 1} of {n} changed the volume by {did:.3f} mm3 where {of!r} changed it by {per:.3f}: it misses or runs off the body, or overlaps "
+                                      "another copy (uneven: true allows copies that differ, never one that does nothing)")
                 row = rec(f, new, {"copies": n})
                 if (cutting and row["delta_mm3"] > 1e-6) or (not cutting and row["delta_mm3"] < -1e-6):
                     raise FeatureError(f"feature {fid}: the pattern moved material the wrong way")
@@ -185,6 +212,8 @@ def build(job, params=None):
         ok, err = False, "the history ends without a valid solid"
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"
+    if ok and uneven:
+        ok, err = False, uneven[0]
     return {"solid": solid, "history": hist, "params": P, "ok": ok, "error": err}
 
 

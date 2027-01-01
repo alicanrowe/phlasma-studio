@@ -243,6 +243,21 @@ def _part_color(gm):
         return None
 
 
+def _closeup(c, meshes, sk, tgt, hgt, size, lens, px):
+    """c: {"pieces": [names or bases], "part": [x0, y0, x1, y1] of their box (default all), "view", "pad"} -> (crop, full size) so
+    that the crop's longer side is px pixels. It follows the pieces, so the same setting frames every version of a garment."""
+    from phlasma.core.render import frame_box
+    P = [sk.surf(i, sk.parts[i].uv)[0] for i, M in enumerate(meshes) if {M["name"], M["piece"].spec.get("base")} & set(c["pieces"])]
+    if not P:
+        raise ValueError(f"closeup: no piece called {c['pieces']}")
+    x0, y0, x1, y1 = frame_box(np.vstack(P), c.get("view", "front"), tgt, hgt, size, lens, c.get("pad", 0.06))
+    a = c.get("part", (0, 0, 1, 1))
+    w, h = x1 - x0, y1 - y0
+    box = (x0 + a[0] * w, y0 + a[1] * h, x0 + a[2] * w, y0 + a[3] * h)
+    k = px / max((box[2] - box[0]) * size[0], (box[3] - box[1]) * size[1])
+    return box, (round(size[0] * k), round(size[1] * k))
+
+
 def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
     """the clean render path: items from dress.py, dark_product light rig; returns the files it wrote"""
     mat = o.get("material") or job.get("material") or "leather"
@@ -253,7 +268,9 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
             tmat[k], v = v.get("mat", mat), v["color"]
         tones[k] = _rgb(v)
     stitch = _rgb(o["stitch"]) if o.get("stitch") else None
-    items, _ = dress.dress(job, G, X, tris, pid, thick, bVp[:n_body], _colour(job, o), mat, stitch, tones, tmat, _rgb,
+    if o.get("finish"):  # edge finish and thread (dress.dress), as a dict or a JSON file
+        job = {**job, "finish": o["finish"] if isinstance(o["finish"], dict) else json.load(open(o["finish"]))}
+    items, sk = dress.dress(job, G, X, tris, pid, thick, bVp[:n_body], _colour(job, o), mat, stitch, tones, tmat, _rgb,
                            h=float(o.get("skin_h", 0.003)), log=log)
     V = np.vstack([it["V"] for it in items if it.get("frame") is not False])
     items.insert(0, {"name": "mannequin", "V": bVp, "F": bF, "mat": "mannequin", "frame": False,
@@ -261,6 +278,10 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
     lo, hi = V.min(0), V.max(0)
     full = o.get("frame", "garment") == "full"
     tgt, hgt = ((0, 0, 1.02), 1.95) if full else ((lo + hi) / 2, (hi[2] - lo[2]) * 1.2)
+    if o.get("fit"):  # [top, bottom]: where the garment starts and ends, as fractions of the frame (to match a product photo)
+        a, b = o["fit"]
+        frame = (hi[2] - lo[2]) / (b - a)
+        tgt, hgt = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2] + (a - 0.5) * frame), 0.84 * frame
     if o.get("items_dump"):
         import pickle
         with open(o["items_dump"], "wb") as fh:
@@ -268,9 +289,13 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
     if o.get("items_only"):
         return {}
     from phlasma.core.render import render_views
-    imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"], target=tgt, height=hgt,
-                        device="cpu" if str(dev) == "cpu" else None, log=log, style=o.get("style", "dark_product"),
-                        mats=o.get("mats", {"leather": "steerhide"}), floor=False, ground=o.get("ground", "#000000"))
+    kw = dict(target=tgt, height=hgt, device="cpu" if str(dev) == "cpu" else None, log=log, style=o.get("style", "dark_product"),
+              mats=o.get("mats", {"leather": "steerhide"}), floor=False, ground=o.get("ground", "#000000"),
+              lens=float(o.get("lens", 85)), exposure=float(o.get("exposure", 0.0)))
+    imgs = render_views(items, out, o["views"], size=tuple(o["size"]), samples=o["samples"], **kw)
+    for nm, c in (o.get("closeups") or {}).items():
+        box, size = _closeup(c, G["meshes"], sk, tgt, hgt, o["size"], kw["lens"], int(o.get("closeup_px", 1600)))
+        imgs += render_views(items, out, (c.get("view", "front"),), size=size, samples=o["samples"], crop=box, prefix=nm, **kw)
     return {"views": [os.path.basename(p) for p in imgs]}
 
 

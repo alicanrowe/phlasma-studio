@@ -20,36 +20,110 @@ def load_rules(path=RULES):
         return json.load(f)
 
 
-def dxf_loops(path, tol=0.05):
-    """closed loops of a DXF's cut geometry as point lists (circles, closed polylines, and chains of lines/arcs/splines)."""
+UNIT_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 8: 2.54e-5, 9: 0.0254, 10: 914.4, 13: 0.001, 14: 100.0}      # $INSUNITS codes of the DXF reference
+NOT_CUT = ("BEND", "FOLD", "NOTE", "LABEL", "TEXT", "DIM", "CENTER", "HIDDEN", "SHEET", "ENGRAVE", "ETCH", "DEFPOINTS")      # layer names that start like this are never cut
+
+
+def _entities(layout):
+    for e in layout:
+        if e.dxftype() == "INSERT":
+            yield from _entities(e.virtual_entities())
+        else:
+            yield e
+
+
+def read_cut_dxf(path, tol=0.005, join=0.01):
+    """the parts in a cut file, in mm: {"parts": [Polygon with holes], "problems": [...], "insunits", "unit_mm"}. Arcs, bulges, ellipses, splines and blocks are
+    read; loose lines and arcs are chained end to end (within `join` mm). A contour that does not close, crosses itself or another one, or lies on
+    top of a copy of itself is named in problems: a cutter would leave metal, or cut it twice. Metres ($INSUNITS 6, what ezdxf writes when nobody set the
+    units) are reported and read as mm; no units at all is read as mm."""
+    import math
+
     import ezdxf
     from ezdxf import path as ezpath
-    from shapely.geometry import LineString
-    from shapely.ops import polygonize, unary_union
-    msp = ezdxf.readfile(path).modelspace()
-    segs = []
-    for e in msp:
+    from scipy.spatial import cKDTree
+    from shapely.geometry import Polygon
+    doc = ezdxf.readfile(path)
+    code = int(doc.header.get("$INSUNITS", 0))
+    k, problems = UNIT_MM.get(code, 1.0), []
+    if code not in UNIT_MM and code != 0:
+        problems.append(f"the DXF declares {'metres' if code == 6 else f'unit code {code}'} ($INSUNITS {code}): a shop opens it at that size; set millimetres (4) or inches (1)")
+    rings, loose = [], []
+    for e in _entities(doc.modelspace()):
+        if e.dxf.layer.upper().startswith(NOT_CUT):
+            continue
         try:
             p = ezpath.make_path(e)
-        except TypeError:
+        except TypeError:                      # text, dimensions, points, hatches: nothing to cut
             continue
-        pts = [(round(v.x, 4), round(v.y, 4)) for v in p.flattening(tol)]
-        if len(pts) > 1:
-            segs.append(LineString(pts))
-    return list(polygonize(unary_union(segs))) if segs else []
+        for q in p.sub_paths() if p.has_sub_paths else [p]:
+            pts = [(v.x * k, v.y * k) for v in q.flattening(tol / k)]
+            if len(pts) < 2:
+                continue
+            (rings if len(pts) > 3 and math.dist(pts[0], pts[-1]) <= join else loose).append(pts)
+    if loose:                                  # chain the loose pieces through shared end points
+        ends = np.array([q for p in loose for q in (p[0], p[-1])])
+        node = list(range(len(ends)))
+
+        def find(a):
+            while node[a] != a:
+                node[a] = node[node[a]]
+                a = node[a]
+            return a
+        for a, b in cKDTree(ends).query_pairs(join):
+            node[find(a)] = find(b)
+        at = {}
+        for i in range(len(ends)):
+            at.setdefault(find(i), []).append(i)
+        left = set(range(len(loose)))
+        for v in at.values():
+            if len(v) != 2:
+                x, y = ends[v[0]]
+                problems.append(f"open contour: a line ends at {x:.2f}, {y:.2f}" if len(v) == 1 else f"{len(v)} lines meet at {x:.2f}, {y:.2f}: the contour branches")
+        while left:
+            i = left.pop()
+            pts, tail, start = list(loose[i]), find(2 * i + 1), find(2 * i)
+            while tail != start:
+                nxt = [q for q in at[tail] if q // 2 in left]
+                if not nxt:
+                    break
+                q = nxt[0]
+                left.discard(q // 2)
+                seg = loose[q // 2]
+                pts += (seg if q % 2 == 0 else seg[::-1])[1:]
+                tail = find(q ^ 1)
+            if tail == start and len(pts) > 3:
+                rings.append(pts)
+    polys = []
+    for pts in rings:
+        g = Polygon(pts[:-1])
+        if not g.is_valid:
+            x, y = pts[0]
+            problems.append(f"the contour through {x:.2f}, {y:.2f} crosses itself")
+            continue
+        if any(abs(g.area - o.area) < 1e-3 * g.area and g.symmetric_difference(o).area < 1e-3 * g.area for o in polys):
+            problems.append(f"the contour round {g.centroid.x:.2f}, {g.centroid.y:.2f} is there twice: it would be cut twice")
+            continue
+        polys.append(g)
+    polys.sort(key=lambda g: -g.area)
+    for i, g in enumerate(polys):
+        for o in polys[:i]:
+            if g.boundary.intersects(o.boundary):
+                problems.append(f"contours round {g.centroid.x:.2f}, {g.centroid.y:.2f} and {o.centroid.x:.2f}, {o.centroid.y:.2f} cross or touch")
+    depth = [sum(o.contains(g.representative_point()) for o in polys[:i]) for i, g in enumerate(polys)]
+    parts = []
+    for i, g in enumerate(polys):
+        if depth[i] % 2 == 0:
+            parts.append(Polygon(g.exterior, [o.exterior for n, o in enumerate(polys) if depth[n] == depth[i] + 1 and g.contains(o)]))
+    if not parts:
+        problems.append("no closed cut loop in the DXF")
+    return {"parts": parts, "problems": problems, "insunits": code, "unit_mm": k}
 
 
 def dxf_outline(path):
-    """the part as one polygon with its holes: the largest loop minus every loop inside it."""
-    from shapely.geometry import Polygon
-    loops = dxf_loops(path)
-    if not loops:
-        return None
-    shells = sorted((Polygon(p.exterior) for p in loops), key=lambda g: -g.area)
-    outer = shells[0]
-    holes = [s for s in shells[1:] if outer.contains(s.representative_point())]
-    holes = [h for h in holes if not any(o is not h and o.contains(h) for o in holes)]
-    return Polygon(outer.exterior, [h.exterior for h in holes])
+    """the largest part of a DXF as one polygon with its holes, in mm (None if nothing closes). Problems are not raised here: check_flat reports them."""
+    parts = read_cut_dxf(path)["parts"]
+    return parts[0] if parts else None
 
 
 def thinnest_web(poly, thickness):
@@ -80,17 +154,28 @@ def section_areas(step, fracs=(0.08, 0.5, 0.92)):
 
 
 def hole_width(ring):
-    """narrowest width of one hole (diameter of a round hole, width of a slot), mm."""
-    from shapely.geometry import Polygon
-    xs = list(Polygon(ring).minimum_rotated_rectangle.exterior.coords)
+    """narrowest width of one hole (diameter of a round hole, width of a slot, straight or curved), mm."""
     import math
+
+    from shapely import maximum_inscribed_circle
+    from shapely.geometry import Polygon
+    g = Polygon(ring)
+    xs = list(g.minimum_rotated_rectangle.exterior.coords)
     sides = [math.dist(xs[i], xs[i + 1]) for i in range(2)]
-    return min(sides)
+    # a curved slot has a wide bounding rectangle: the largest circle that fits in it is the cut's true width. 0.01: flattened arcs lie inside the true hole
+    return min(*sides, 2 * maximum_inscribed_circle(g, tolerance=1e-3).length + 0.01)
 
 
-def smallest_hole(poly):
-    ws = [hole_width(h) for h in poly.interiors]
-    return min(ws) if ws else None
+def _row(table, mat, inch):
+    """the last [stock, long, short] row at or below this stock thickness, or None"""
+    rows = [r for r in (table or {}).get(mat, []) if r[0] <= inch + 0.002]
+    return rows[-1][1:] if rows else None
+
+
+def _vendor(item, known, bad):
+    v = item.get("vendor")
+    if v and not any(str(v).lower() in k.lower() for k in known):
+        bad.append(f"no rules for vendor {v!r} (known: {', '.join(known)}): cannot be checked")
 
 
 def check_flat(item, rules, base="."):
@@ -100,28 +185,56 @@ def check_flat(item, rules, base="."):
     t = inch * 25.4
     stock = r["stock_in"].get(mat)
     if stock is None:
-        warn.append(f"no stock list for {mat}: check the vendor has it")
+        bad.append(f"no stock list for material {mat!r} (known: {', '.join(r['stock_in'])}): cannot be checked")
     elif not any(abs(inch - s) < 0.002 for s in stock):
         bad.append(f"{mat} is not stocked at {inch} in (stocked: {stock})")
-    poly = dxf_outline(f)
-    if poly is None:
-        return {"pass": False, "problems": ["no closed cut loop in the DXF"], "warnings": warn}
-    x0, y0, x1, y1 = poly.bounds
-    if max(x1 - x0, y1 - y0) < r["small_part_unit_guess_mm"]:
-        warn.append("small part: the vendor may read the file as inches, check the units after upload")
-    web = thinnest_web(poly, t)
+    _vendor(item, [r.get("vendor", "SendCutSend")], bad)
+    cut = read_cut_dxf(f)
+    bad += cut["problems"]
+    parts = cut["parts"]
+    if not parts:
+        return {"pass": False, "problems": bad, "warnings": warn}
+    if cut["insunits"] == 0:
+        warn.append("the DXF states no units ($INSUNITS 0): read as mm, say so when you upload it")
+    if len(parts) > 1:
+        warn.append(f"{len(parts)} separate parts in one file: each was checked, a shop may want one file per part")
     need = max(r["web_floor_mm"], r["web_frac_of_thickness"] * t)
-    if web < need - 1e-3:
-        bad.append(f"thinnest wall {web:.2f} mm, needs {need:.2f} mm in {t:.2f} mm stock")
-    small = smallest_hole(poly)
-    if small is not None and small < r["min_hole_frac_of_thickness"] * t - 1e-3:
-        n = sum(1 for h in poly.interiors if hole_width(h) < r["min_hole_frac_of_thickness"] * t - 1e-3)
-        bad.append(f"{n} hole(s) narrower than {r['min_hole_frac_of_thickness'] * t:.2f} mm (smallest {small:.2f} mm) in {t:.2f} mm stock: "
-                   "the vendor's minimum laser hole is the stock thickness; drill or tap them after cutting")
+    hmin = r["min_hole_frac_of_thickness"] * t
+    web = 1e9
+    for poly in parts:
+        x0, y0, x1, y1 = poly.bounds
+        if max(x1 - x0, y1 - y0) < r["small_part_unit_guess_mm"]:
+            warn.append("small part: the vendor may read the file as inches, check the units after upload")
+        rect = list(poly.minimum_rotated_rectangle.exterior.coords)
+        box = sorted((float(np.hypot(*np.subtract(rect[i + 1], rect[i]))) / 25.4 for i in range(2)), reverse=True)
+        size = f"{box[0]:.2f} x {box[1]:.2f} in"
+        lim = _row(r.get("max_part_in"), mat, inch)
+        if lim and (box[0] > lim[0] + 0.005 or box[1] > lim[1] + 0.005):
+            bad.append(f"part is {size}: larger than the vendor's largest {mat} part, {lim[0]} x {lim[1]} in")
+        else:
+            lim = _row(r.get("instant_part_in"), mat, inch)
+            if lim and (box[0] > lim[0] + 0.005 or box[1] > lim[1] + 0.005):
+                warn.append(f"part is {size}: over the instant-quote size {lim[0]} x {lim[1]} in, needs a custom quote")
+        lim = _row(r.get("min_part_in"), mat, inch)
+        if lim and (box[0] < lim[0] - 0.005 or box[1] < lim[1] - 0.005):
+            bad.append(f"part is {size}: smaller than the vendor's smallest {mat} part at {inch} in, {lim[0]} x {lim[1]} in")
+        w = thinnest_web(poly, t)
+        web = min(web, w)
+        if w < need - 1e-3:
+            bad.append(f"thinnest wall {w:.2f} mm, needs {need:.2f} mm in {t:.2f} mm stock")
+        ws = [hole_width(h) for h in poly.interiors]
+        small = [x for x in ws if x < hmin - 1e-3]
+        if small:
+            bad.append(f"{len(small)} hole(s) narrower than {hmin:.2f} mm (smallest {min(small):.2f} mm) in {t:.2f} mm stock: "
+                       "the vendor's minimum laser hole is the stock thickness; drill or tap them after cutting")
     if item.get("step"):
         th, areas = section_areas(os.path.join(base, item["step"]))
         if abs(th - t) > r["thickness_tol_mm"]:
             bad.append(f"model is {th:.2f} mm thick, stock is {t:.2f} mm: the stack-up will be wrong")
+        elif max(areas) - min(areas) <= r["section_area_tol_mm2"]:
+            a = sum(p.area for p in parts)
+            if abs(a - areas[1]) > r["section_area_tol_mm2"]:
+                bad.append(f"the DXF cuts {a:.1f} mm2 of plate, the STEP is {areas[1]:.1f} mm2: they are not the same part (a hole or a side differs)")
         if max(areas) - min(areas) > r["section_area_tol_mm2"]:
             bad.append("cross-section changes through the thickness (counterbore, pocket or seat): machine it, do not laser it")
     else:
@@ -136,9 +249,17 @@ def check_machined(item, rules, base="."):
     n = len(s.solids())
     if n != 1:
         bad.append(f"{n} solids in one file: a shop quotes one solid per file")
+    _vendor(item, list(r["vendors"]), bad)
     vendors = [v for v, mats in r["vendors"].items() if item["material"] in mats]
     if not vendors:
         warn.append(f"no known instant-quote vendor machines {item['material']}: needs another shop")
+    b = s.bounding_box().size
+    dims = sorted((b.X / 25.4, b.Y / 25.4, b.Z / 25.4), reverse=True)
+    for v in list(vendors):
+        hi, lo = r.get("max_part_in", {}).get(v), r.get("min_part_in", {}).get(v)
+        if (hi and any(d > m + 0.005 for d, m in zip(dims, hi))) or (lo and any(d < m - 0.005 for d, m in zip(dims, lo))):
+            vendors.remove(v)
+            bad.append(f"part is {' x '.join(f'{d:.2f}' for d in dims)} in: {v} machines {' x '.join(map(str, lo))} to {' x '.join(map(str, hi))} in")
     return {"pass": not bad, "vendors": vendors, "problems": bad, "warnings": warn}
 
 
@@ -152,17 +273,26 @@ def check_drive(d, minimum=2.0):
     return {"pass": not bad, "problems": bad, "warnings": [], "margin": round(m, 2)}
 
 
+def _free(d, name):
+    """name, or "name (2)" if the job lists it again: a second row never replaces the first one's verdict"""
+    n, k = name, 2
+    while n in d:
+        n, k = f"{name} ({k})", k + 1
+    return n
+
+
 def check(job, rules=None, base="."):
     rules = rules or load_rules()
     rep = {"flat": {}, "machined": {}, "drives": {}}
     for kind, fn in (("flat", check_flat), ("machined", check_machined)):
         for it in job.get(kind, []):
             try:
-                rep[kind][it["file"]] = fn(it, rules, base)
+                v = fn(it, rules, base)
             except Exception as e:  # a file that cannot be checked is not buildable
-                rep[kind][it["file"]] = {"pass": False, "problems": [repr(e)], "warnings": []}
+                v = {"pass": False, "problems": [repr(e)], "warnings": []}
+            rep[kind][_free(rep[kind], it["file"])] = v
     for d in job.get("drives", []):                # every motor, torque-checked on every run
-        rep["drives"][d["name"]] = check_drive(d)
+        rep["drives"][_free(rep["drives"], d["name"])] = check_drive(d)
     all_ = [kv for k in ("flat", "machined", "drives") for kv in rep[k].items()]
     rep["failed"] = [n for n, v in all_ if not v["pass"]]
     rep["ready"] = bool(all_) and not rep["failed"]

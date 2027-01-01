@@ -7,6 +7,17 @@ def rect(name, base, x0, y0, x1, y1, **k):
     return dict(name=name, base=base, side="L", points=[[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], **k)
 
 
+def flat(job, **k):
+    G = pattern.build(job, h=0.012, log=lambda *a, **k: None)
+    X = np.vstack([np.c_[M["uv"][:, 0], np.full(len(M["uv"]), 0.1), M["uv"][:, 1]] for M in G["meshes"]])
+    tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
+    pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
+    g = np.linspace(-0.1, 0.5, 30)
+    body = np.array([[x, 0.0, z] for x in g for z in g])
+    items, sk = dress.dress(job, G, X, tris, pid, 0.0013, body, (0.01,) * 3, "leather", **k)
+    return {it["name"]: it for it in items}, sk
+
+
 @pytest.fixture(scope="module")
 def dressed():
     """a flat 300 x 400 mm front with a 90 x 90 mm pocket on it, facing +Y in front of a body plane"""
@@ -14,15 +25,7 @@ def dressed():
                hardware=[dict(kind="zip", piece="front_main", side="L", pts=[[145, 20], [145, 380]]),
                          dict(kind="snap", piece="front_main", side="L", pts=[[120, 150]])],
                lines=[dict(piece="front_main", side="L", pts=[[200, 300], [260, 300], [420, 300]], rows=[0.0])])
-    G = pattern.build(job, h=0.012, log=lambda *a, **k: None)
-    G["pairs"] = np.zeros((0, 2), int)
-    X = np.vstack([np.c_[M["uv"][:, 0], np.full(len(M["uv"]), 0.1), M["uv"][:, 1]] for M in G["meshes"]])
-    tris = np.vstack([M["tris"] + M["offset"] for M in G["meshes"]])
-    pid = np.concatenate([np.full(len(M["uv"]), i) for i, M in enumerate(G["meshes"])])
-    g = np.linspace(-0.1, 0.5, 30)
-    body = np.array([[x, 0.0, z] for x in g for z in g])
-    items, _ = dress.dress(job, G, X, tris, pid, 0.0013, body, (0.01,) * 3, "leather", stitch=(0, 0.1, 0.1))
-    return {it["name"]: np.asarray(it["V"]) for it in items}
+    return {k: np.asarray(it["V"]) for k, it in flat(job, stitch=(0, 0.1, 0.1))[0].items()}
 
 
 def test_zip_stops_where_the_pocket_covers_it(dressed):
@@ -42,3 +45,58 @@ def test_lines_past_the_cut_edge_are_clipped(dressed):
 
 def test_can_dress():
     assert dress.can_dress({"hardware": [1]}) and not dress.can_dress({"belts": [1]})
+
+
+def test_finish_rolls_the_edges_and_replaces_the_jobs_own_edge_row():
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[],
+               lines=[dict(piece="pocket", side="L", pts=[[105, 105], [185, 105]], rows=[0.0]), dict(piece="pocket", side="L", pts=[[120, 145], [170, 145]], rows=[0.0])],
+               finish=dict(stitch="#24766b", edges=dict(front_main=dict(bead=5, height=0.9, bound=True, rows=[6.5]), pocket=dict(bead=4, height=0.9, rows=[6, 9]))))
+    got, _ = flat(job, rgb=lambda c: (0, 0.1, 0.1))
+    b, p = (np.asarray(got[k]["V"]) for k in ("bead_front_L_0", "bead_pocket_L_0"))
+    face = 0.1 + 0.0013
+    assert b[:, 1].max() == pytest.approx(face + 0.0009, abs=3e-4) and b[:, 1].min() == pytest.approx(0.1 - 0.0009, abs=3e-4)  # proud both sides
+    assert p[:, 1].min() > face - 2e-4  # a turned edge sits on the front, not through it
+    assert -0.001 < b[:, 0].min() < 0 and 0.3 < b[:, 0].max() < 0.301
+    V, F = b, np.asarray(got["bead_front_L_0"]["F"])
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    top = V[F][:, :, 1].min(1) > face + 1e-4
+    assert (n[top, 1] > -1e-12).mean() > 0.98  # faces look out
+    assert len([k for k in got if k.startswith("edgestitch_pocket")]) == 8 and len([k for k in got if k.startswith("lstitch")]) == 1
+
+
+def test_bead_stops_under_a_patch_laid_over_the_edge():
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 200, 150, 299, 250, layer=1)], seams=[],
+               finish=dict(edges=dict(front_main=dict(bead=5, height=0.9))))
+    got, _ = flat(job)
+    V = np.vstack([it["V"] for k, it in got.items() if k.startswith("bead_front")])
+    assert not ((V[:, 0] > 0.29) & (abs(V[:, 2] - 0.2) < 0.04)).any() and ((V[:, 0] > 0.29) & (V[:, 2] > 0.27)).any()
+
+
+def test_a_tie_is_not_taken_for_a_seam_between_outlines():
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 100, 200), rect("front_R", "front_main", 0, 0, 100, 200)], seams=[],
+               ties=[dict(a=0, la=1, a0=0.0, a1=1.0, b=1, pts=[[40, 5], [40, 195]])])
+    _, sk = flat(job)
+    assert sk.seams == [] and sk.report["seams"]["open_pct"] == 0
+
+
+def test_stitch_rows_round_a_zip_are_not_drawn_as_a_pocket_mouth():
+    line = dict(piece="front_main", side="L", pts=[[100, 100], [100, 300]], rows=[-0.003, 0.003])
+    names = lambda n: " ".join(flat(dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400)], seams=[], lines=[dict(line, name=n)]), stitch=(0, 0.1, 0.1))[0])
+    assert "welt" not in names("stitch_zip_front") and "lstitch" in names("stitch_zip_front") and "welt" in names("slit")
+
+
+def test_closeup_follows_the_piece():
+    from phlasma.garment.drape import _closeup
+    job = dict(patterns=[rect("front_L", "front_main", 0, 0, 300, 400), rect("pocket_L", "pocket", 100, 100, 190, 190, layer=1)], seams=[])
+    _, sk = flat(job)
+    G = pattern.build(job, h=0.012, log=lambda *a, **k: None)
+    box, size = _closeup(dict(pieces=["pocket"], pad=0), G["meshes"], sk, (0.15, 0.1, 0.2), 0.42, (800, 1000), 85, 900)
+    # 0.5 m frame height, 0.4 m wide; the camera looks from +Y, so pattern x runs right to left
+    assert box == pytest.approx((0.5 - 0.04 / 0.4, 0.5 + 0.01 / 0.5, 0.5 + 0.05 / 0.4, 0.5 + 0.10 / 0.5), abs=2e-3)
+    assert max((box[2] - box[0]) * size[0], (box[3] - box[1]) * size[1]) == pytest.approx(900, abs=2)
+
+
+def test_edge_shorter_than_the_inset_has_no_row():
+    clip = dict(rect("front_L", "front_main", 0, 0, 300, 400), points=[[0, 0, 0], [300, 0, 0], [300, 398, 0], [298, 400, 0], [0, 400, 0]])
+    got, _ = flat(dict(patterns=[clip], seams=[], finish=dict(edges=dict(front_main=dict(bead=5, rows=[6.5, 11])))), stitch=(0, 0.1, 0.1))
+    assert len([k for k in got if k.startswith("edgestitch")]) >= 8

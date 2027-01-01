@@ -19,6 +19,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 # ISO 261 coarse threads: (name, d mm, pitch mm, tensile stress area mm2, ISO 898-1 / Shigley Table 8-1)
 ISO_COARSE = [("M6", 6.0, 1.0, 20.1), ("M8", 8.0, 1.25, 36.6), ("M10", 10.0, 1.5, 58.0), ("M12", 12.0, 1.75, 84.3)]
@@ -113,13 +114,16 @@ def build_jobs(req, screw):
                       {"name": "screw closes to within 1 mm of the lower jaw", "kind": "ray_gap", "at": {"screw_travel": -(req_open - 1.0)}, "part": "screw", "from": "min", "axis": "y", "to": "frame", "expect": [0.95, 1.05]}],
                   "allow": [{"a": "frame", "b": "screw", "max_mm3": "ring * a * 1.1", "why": "the screw is in its tapped hole: the allowed overlap is the thread engagement ring pi/4 (d^2 - D1^2) over the arm thickness a, plus 10 % for the tessellation"}]},
             "section": [
-                {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame}],
+                {"name": "spine bending at rated force", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "F", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": n_frame},
+                # the hand can pull harder than the rated force (the screw and its thread are already held to that): the frame must not bend for good when it does
+                {"name": "spine at the force the full hand torque makes", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "Th / (0.2 * d)", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": 1.0}],
             "fatigue": [{"name": "clamp screw, 0 to rated force each time it is tightened", "material": "8.8_steel", "area_mm2": screw["At"], "se_corrected_mpa": 129.0, "required_n": 1.5, "criterion": "goodman",
                          "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley Table 8-17; the 129 MPa for class 8.8 is the value used in Shigley's published solutions manual, read from a search snippet of the Oakland University copy; the textbook table itself was not opened); includes the thread stress concentration",
                          "loads": [{"name": "tighten and release", "max_n": float(req["force_n"]), "min_n": 0.0, "cycles": float(req.get("tighten_cycles", 20000))}]}],
             "formulas": [
                 {"name": "top arm bending at rated force", "expr": "Sy_frame * t * a ** 2 / (6 * F * (T - 1))", "limit": n_frame, "op": ">=", "unit": "x",
                  "source": "cantilever from the spine, one arm of width a and thickness t bent in the plane of the C: sigma = M c / I = 6 F (T - 1) / (t a^2) at 1 mm from the spine (the hole's own width left out: it sits at the load, where the moment is zero)"},
+                {"name": "top arm at the force the full hand torque makes", "expr": "Sy_frame * t * a ** 2 / (6 * (Th / (0.2 * d)) * (T - 1))", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same cantilever at F = T / (0.2 d): the frame must not bend for good"},
                 {"name": "hand torque makes the force wanted", "expr": "Th / (0.2 * d)", "limit": "F", "op": ">=", "as": "Fh", "unit": "N", "source": "Shigley 10th ed. eq. 8-27, T = K F d, K = 0.2"},
                 {"name": "screw proof load over the hand-torque force", "expr": "Sp * At / Fh", "limit": 1.5, "op": ">=", "unit": "x", "source": "ISO 898-1 class 8.8 proof strength 600 MPa times the tensile stress area (Shigley Table 8-1)"},
                 {"name": "thread stripping in the frame at the hand-torque force", "expr": "0.577 * Sy_frame * 0.5 * pi * d * a / Fh", "limit": 1.5, "op": ">=", "unit": "x",
@@ -145,6 +149,7 @@ def clamp(job, out, log, **opts):
     for k in ("opening_mm", "throat_mm", "force_n", "hand_torque_nm"):
         if k not in req:
             raise BadJob(f"clamp: requirements need {k!r}")
+    GC.check_requirements("clamp", req, positive=("opening_mm", "throat_mm", "force_n", "hand_torque_nm", "hand_force_n", "max_handle_mm", "tighten_cycles"), factors=("n_frame",))
     screw = pick_screw(float(req["force_n"]), float(req["hand_torque_nm"]), fatigue_force_n=float(req["force_n"]))
     log("screw", **screw)
     design, man, study, s1, L = build_jobs(req, screw)
@@ -153,6 +158,10 @@ def clamp(job, out, log, **opts):
     json.dump(man, open(mp, "w"), indent=1)
     sr = OP.free_search({**study, "_dir": out}, os.path.join(out, "search"), log)
     opt = sr["metrics"]["optimum"]
+    if not sr["checks"]["feasible_optimum"]["pass"]:          # it used to go on and return a frame that fails its own record
+        low = [r["name"] for r in json.load(open(sr["outputs"]["json"]))["rows"] if r["margin"] < r["required"] or not r["ok"]]
+        raise BadJob(f"clamp: no frame with arm a {study['free']['a']} mm and thickness t {study['free']['t']} mm passes; at the nearest point these fail: {'; '.join(low[:4]) or 'see search/optimize_free.md'}. "
+                     "Widen a_mm or t_mm, or lower the force or the throat")
     a, t = _round_up(opt["a"]), _round_up(opt["t"])
     man["params"] = {"a": a, "t": t}          # the rounded values go in the manifest, so the record is of the part that would be cut
     json.dump(man, open(mp, "w"), indent=1)
@@ -164,9 +173,9 @@ def clamp(job, out, log, **opts):
     for pn in ("frame", "screw"):
         export_step(built[pn]["solid"], os.path.join(out, f"{pn}.step"))
         files[f"{pn}_step"] = os.path.join(out, f"{pn}.step")
-    d = screw["d"]
+    d1 = names["D1"]          # the frame's hole is drawn at the tap drill size, not the screw's major diameter: asking for d left the position callout off the sheet
     G_frame = {"datums": {"A": "-z", "B": "-x"},
-               "holes": [{"d_min": d, "d_max": d + 0.2, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
+               "holes": [{"d_min": d1 - 0.01, "d_max": d1 + 0.01, "size_tol": [0.0, 0.2], "modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}],
                "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]}
     G_screw = {"datums": {"A": "-z"}, "faces": [{"face": "+z", "parallelism": 0.1, "datum": "A"}]}
     sheets = {}
@@ -188,5 +197,6 @@ def clamp(job, out, log, **opts):
                "verified": ok, "drawings": {k: ({"holes": len(v.get("holes", []))} if "error" not in v else v) for k, v in sheets.items()}, "files": files, "verify_outputs": ver["outputs"]}
     json.dump(summary, open(os.path.join(out, "clamp.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "clamp.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
-            "checks": {"clamp_verified": {"pass": ok}, "search_feasible": sr["checks"]["feasible_optimum"], "cut_sketch_fully_constrained": skr["checks"]["sketch"]},
+            "checks": {"clamp_verified": {"pass": ok}, "search_feasible": sr["checks"]["feasible_optimum"], "cut_sketch_fully_constrained": skr["checks"]["sketch"],
+                       "drawings_written": {"pass": not any("error" in v for v in sheets.values()), "errors": {k: v["error"] for k, v in sheets.items() if "error" in v}}},
             "metrics": {"screw": screw["name"], "a_mm": a, "t_mm": t, "mass_kg": summary["frame_mass_kg"], "evaluations": sr["metrics"]["evaluations"]}}
