@@ -33,7 +33,7 @@ export function studioLight(renderer) {
         // two long walls of light with a slow falloff along them: one behind for faces that look up, one in front for faces that look at us
         float back = atan(n.x, n.y), front = atan(n.x, -n.y), lift = asin(clamp(n.z, -1.0, 1.0));
         L += 1.15 * mix(0.06, 1.0, smoothstep(0.42, -0.70, back + 0.25 * (lift - 0.6))) * smoothstep(-1.25, -0.85, back) * smoothstep(1.1, 0.5, back) * smoothstep(0.10, 0.34, lift) * (1.0 - 0.55 * smoothstep(0.9, 1.5, lift));
-        L += 1.9 * mix(0.10, 1.0, smoothstep(0.55, 1.28, front - 0.5 * lift)) * smoothstep(0.1, 0.5, front) * smoothstep(1.62, 1.40, front) * smoothstep(-0.75, -0.3, lift) * smoothstep(0.7, 0.25, lift);
+        L += 2.5 * mix(0.07, 1.0, pow(smoothstep(0.50, 1.35, front - 0.6 * lift), 1.4)) * smoothstep(0.1, 0.5, front) * smoothstep(1.62, 1.40, front) * smoothstep(-0.75, -0.3, lift) * smoothstep(0.7, 0.25, lift);
         L += 0.50 * box(n, vec3(0.95, 0.35, 0.9), vec2(0.40, 0.55), 0.40, 0.0);      // weaker twin, right
         L += 5.2 * box(n, vec3(-1.0, -0.18, 0.16), vec2(0.13, 0.95), 0.07, 0.0);     // tall strip, left: the crisp line down a round bar
         L += 6.0 * box(n, vec3(1.0, 0.22, 0.12), vec2(0.07, 0.95), 0.05, 0.0);       // rim strip, right
@@ -67,9 +67,9 @@ float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); 
 float ph_n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(ph_h(i), ph_h(i+vec2(1,0)), f.x), mix(ph_h(i+vec2(0,1)), ph_h(i+vec2(1,1)), f.x), f.y); }
 float ph_streak(vec2 p, float fine){ // long along x, hair-thin across y; each octave fades before it can alias
   float w = length(vec2(dFdx(p.y), dFdy(p.y))) * fine, s = 0.0;
-  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.55 * (1.0 - smoothstep(0.04, 0.16, w));
-  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.65 * (1.0 - smoothstep(0.015, 0.06, w));
-  s += (ph_n(vec2(p.x * 2.2 + 31.0, p.y * 47.0 * fine)) - 0.5) * 0.60 * (1.0 - smoothstep(0.006, 0.024, w));
+  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.16 * (1.0 - smoothstep(0.04, 0.16, w));
+  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.62 * (1.0 - smoothstep(0.018, 0.06, w));
+  s += (ph_n(vec2(p.x * 2.2 + 31.0, p.y * 47.0 * fine)) - 0.5) * 0.80 * (1.0 - smoothstep(0.008, 0.026, w));
   return s; }`;
 
 /** the softboxes stand near the work, not at infinity: what a face reflects shifts from one end of it to the other, which is what gives flat metal its falloff */
@@ -77,14 +77,14 @@ export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
 const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
-  plate: { mode: 1, flat: 0.34, side: 0.42, lay: 0.34, mark: 0.22 },     // brushed along the sheet, its edge cut by a waterjet
+  plate: { mode: 1, flat: 0.27, side: 0.40, lay: 0.36, mark: 0.10 },     // brushed along the sheet, its edge cut by a waterjet
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.15 },    // rings round the axis
   ground: { mode: 2, flat: 0.20, side: 0.18, lay: 0.42, mark: 0.07 },
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
   drawn: { mode: 3, flat: 0.24, side: 0.24, lay: 0.50, mark: 0.10 },     // wire and bar pulled through a die
   blackoxide: { mode: 2, flat: 0.40, side: 0.38, lay: 0.25, mark: 0.08, color: [0.055, 0.056, 0.060] },
   zinc: { mode: 2, flat: 0.30, side: 0.28, lay: 0.15, mark: 0.10, color: [0.60, 0.61, 0.63] },
-  bronze: { mode: 2, flat: 0.26, side: 0.23, lay: 0.60, mark: 0.14, color: [0.66, 0.385, 0.150] },
+  bronze: { mode: 2, flat: 0.28, side: 0.30, lay: 0.45, mark: 0.07, color: [0.74, 0.43, 0.165] },
   painted: { mode: 0, flat: 0.42, side: 0.42, lay: 0, mark: 0.05, metalness: 0, color: [0.018, 0.018, 0.019], coat: 0.35 },
 };
 const BY_MATERIAL = { '8.8_steel': 'blackoxide', bronze: 'bronze', motor: 'painted', bearing_steel: 'polished', music_wire: 'drawn', nickel: 'polished', zinc: 'zinc', zinc_steel: 'zinc' };
@@ -134,7 +134,11 @@ export function surface(m, cloth = false, fin = null) {
         #else
           phDir = vec3(1.0, 0.0, 0.0); sp = q.xy; fine = 0.0;
         #endif
-        sp *= uGrain; float mark = fine > 0.0 ? ph_streak(vec2(sp.x / uGrain * 0.25, sp.y), fine) : 0.0;
+        #if PH_MODE == 1
+          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 ? 0.22 : 0.7), sp.y), fine);
+        #else
+          sp *= uGrain; float mark = fine > 0.0 ? ph_streak(vec2(sp.x / uGrain * 0.25, sp.y), fine) : 0.0;
+        #endif
         float roughnessFactor = clamp(mix(uRough.y, uRough.x, end) + mark * uRough.z, 0.05, 1.0);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         #ifdef USE_ANISOTROPY
@@ -150,7 +154,7 @@ export function surface(m, cloth = false, fin = null) {
 }
 
 /** the small broken edge every finished part has, drawn as a hairline that only lights up where its bevel would catch a lamp */
-export function edgeLight(base = 0.10, power = 1) {
+export function edgeLight(base = 0.12, power = 1) {
   return new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uRot: EDGE_ROT, uBase: { value: base }, uPower: { value: power } },
     vertexShader: 'varying vec3 N, W; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); W = w.xyz; N = (modelMatrix * vec4(normal, 0.0)).xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: `varying vec3 N, W; uniform float uRot, uBase, uPower;

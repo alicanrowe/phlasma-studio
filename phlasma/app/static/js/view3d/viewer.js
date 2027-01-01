@@ -67,7 +67,7 @@ export class Viewer {
 
   clear() {
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
-    this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
+    this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
   }
 
   add(id, geos, material, pose, { edges = 1 } = {}) {
@@ -254,7 +254,7 @@ export class Viewer {
 
   /** the flat pieces laid out in the real material, seen from above, as they will be cut. Returns where to write each name. */
   async showPattern(pattern, { material, url } = {}) {
-    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null);
+    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null); this.floor.group.visible = false; // laid out on nothing: no shadow to catch
     const pcs = (pattern?.pieces || []).filter((p) => p.outline?.length > 2).map((p) => { const xs = p.outline.map((q) => q[0]), ys = p.outline.map((q) => q[1]); return { p, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; });
     if (!pcs.length) return [];
     // shelves, tallest first, filling a sheet about as wide as the picture
@@ -265,10 +265,10 @@ export class Viewer {
       const dx = q.X - q.x, dy = H - q.Y - q.h - q.y, pts = q.p.outline, s = new Shape(); pts.forEach(([x, y], k) => (k ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath();
       const geo = new ExtrudeGeometry(s, { depth: thick, bevelEnabled: false }); const mat = this.weave(surface(material || { color: [0.3, 0.3, 0.3], metalness: 0, roughness: 0.8 }, true), material, url);
       const pose = [1, 0, 0, dx, 0, 1, 0, dy, 0, 0, 1, 0, 0, 0, 0, 1], grp = this.add(`piece${i}`, [geo], mat, pose, { edges: 0 }); grp.children[0].userData.own = true;
-      const line = (P, closed, op, lift = thick + 0.3) => { const a = []; for (let k = 0; k + (closed ? 0 : 1) < P.length; k++) { const u = P[k], w = P[(k + 1) % P.length]; a.push(u[0], u[1], lift, w[0], w[1], lift); } const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); };
+      const line = (P, closed, op, lift = thick + 0.3) => { const a = []; for (let k = 0; k + (closed ? 0 : 1) < P.length; k++) { const u = P[k], w = P[(k + 1) % P.length]; a.push(u[0], u[1], lift, w[0], w[1], lift); } const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); };
       line(pts, true, 0.75);
-      if (q.p.seam?.length > 2) { const g = new BufferGeometry(), a = stitches(q.p.seam, 5).flatMap(([x, y]) => [x, y, thick + 0.35]); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
-      if (q.p.grain?.length === 2) { const [a, b] = q.p.grain, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(14, L * 0.06); const V = [a, b, b, [b[0] - u[0] * t + u[1] * t * 0.4, b[1] - u[1] * t - u[0] * t * 0.4], b, [b[0] - u[0] * t - u[1] * t * 0.4, b[1] - u[1] * t + u[0] * t * 0.4]].flatMap(([x, y]) => [x, y, thick + 0.4]); const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(V), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
+      if (q.p.seam?.length > 2) { const g = new BufferGeometry(), a = stitches(q.p.seam, 5).flatMap(([x, y]) => [x, y, thick + 0.35]); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
+      if (q.p.grain?.length === 2) { const [a, b] = q.p.grain, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(14, L * 0.06); const V = [a, b, b, [b[0] - u[0] * t + u[1] * t * 0.4, b[1] - u[1] * t - u[0] * t * 0.4], b, [b[0] - u[0] * t - u[1] * t * 0.4, b[1] - u[1] * t + u[0] * t * 0.4]].flatMap(([x, y]) => [x, y, thick + 0.4]); const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(V), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, depthTest: false, toneMapped: false })); l.renderOrder = 4; l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
       out.push({ name: q.p.name, size: q.p.size || [q.w, q.h], at: [q.X + q.w / 2, H - q.Y - q.h - gap * 0.45, 0], box: [q.X, H - q.Y - q.h, q.X + q.w, H - q.Y] });
     });
     this.move(); this.measure(); this.fit(out.map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, false); this.draw();
@@ -305,7 +305,6 @@ export class Viewer {
     this.hull = this.corners(); const b = this.box = new Box3().setFromPoints([...this.hull.values()].flat());
     if (b.isEmpty()) b.set(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
     this.mid = b.getCenter(new Vector3()); this.ext = b.getSize(new Vector3()); this.size = Math.max(this.ext.x, this.ext.y, this.ext.z) || 1;
-    this.root.traverse((x) => { if (x.material?.userData.grain) x.material.userData.grain.value = Math.min(3, Math.max(0.3, 70 / this.size)); });
     NEAR.uMidW.value.copy(this.mid); NEAR.uInv.value = 0.75 / this.size;
     this.floor.place(this.mid, b.min.z, Math.max(this.ext.x, this.ext.y, this.size * 0.5)); this.dirtyShadow = true;
   }
@@ -346,6 +345,8 @@ export class Viewer {
     }
     const s = this.h / 2 / th / dist;
     t.addScaledVector(rt, -ox / s).addScaledVector(up, -oy / s);
+    // tool marks as fine as this picture can carry at its first distance; zooming in then shows them larger, as it would
+    const mark = (s * this.r.getPixelRatio()) * 0.017; this.root.traverse((x) => { if (x.material?.userData.grain) x.material.userData.grain.value = mark; });
     this.orbit.set({ az, elev, dist, target: t }, glide);
   }
 

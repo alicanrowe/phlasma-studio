@@ -84,7 +84,7 @@ export class Dims {
   place(v, keepOut = []) {
     if (!this.visible || !v.w || !v.size) return;
     this.svg.setAttribute('viewBox', `0 0 ${v.w} ${v.h}`); this.size();
-    const all = v.outlines(), low = v.h - (this.floor ? this.floor - 16 : 4), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut];
+    const all = v.outlines(), low = v.h - (this.floor ? this.floor - 16 : 4), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], cloth = this.items.some((it) => it.d.path);
     for (const it of this.items) {
       const g = geo.get(it), spots = this.spots(it, v, g), ok = !(g.a[2] > 1 || g.b[2] > 1); let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
@@ -96,6 +96,7 @@ export class Dims {
       }
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(v.w - it.w / 2 - 8, Math.max(it.w / 2 + 8, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(it.hh / 2 + 6, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
+      it.g.classList.toggle('behind', cloth && !g.cloth && v.hidden(it.d.a) && v.hidden(it.d.b));
       it.lab.style.visibility = it.g.style.visibility = best ? '' : 'hidden'; if (!best) { it.spot = null; continue; }
       it.lab.classList.toggle('slid', it.spot != null && it.spot !== best.k); it.spot = best.k; taken.push(best.q);
       it.lab.style.transform = `translate(${f1(best.q[0])}px,${f1(best.q[1])}px)`; this.draw(it, g, best);
