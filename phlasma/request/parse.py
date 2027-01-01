@@ -33,8 +33,8 @@ PARTS = [          # first match in this order wins; (pattern over lemmas, frame
     (r"(?:coat |wall |ceiling |utility |bag |tool |bike |plant )*hook|hook", "hook"), (r"(?:wall |locating |tool |coat |mount )*peg|spigot|stub", "peg"),
     (r"(?:crank |lever |bell |control )*(?:lever|crank)(?: arm)?|rocker(?: arm)?", "lever"), (r"(?:torque|swing|pivot|idler|crank|actuator|control|rocker) arm", "lever"), (r"(?:connecting |tie |drag |flat )?link(?: arm| bar| plate)?|connecting rod|conrod|tie[- ]bar|tie[- ]rod|dogbone|dog-bone|linkage", "link"),
     (r"(?:electronics |project |junction |open |open-top )*(?:enclosure|box|case|tray|housing|tub)", "enclosure"), (r"(?:end |tube |pipe |dust )*(?:cap|plug|bung)", "cap"),
-    (r"(?:corner |shelf |angle |wall |right-angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
-    (r"stepped shaft|shaft", "shaft"), (r"(?:solid |rack |vial |tube |test |test-tube )*(?:block|blank|bar|slab|rack)|cube", "block"),
+    (r"(?:corner |shelf |angle |wall |ceiling |right-angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
+    (r"stepped shaft|shaft", "shaft"), (r"(?:solid |clamp |tie |cross |mount |rack |vial |tube |test |test-tube )*(?:block|blank|bar|slab|rack)|cube", "block"),
 ]
 # understood, but one rigid part from the contract's interfaces cannot express it; named so the refusal is plain
 NOT_ONE_PART = re.compile(r"\b(?:hinge|assembly|gearbox|mechanism|linkage mechanism|ratchet|latch|snap|snaps|vise|scissor|folding|foldable|adjustable|telescop\w+|swivel\w*|rotating|moving|sliding|quick-release|spring-load\w*)\b")
@@ -535,7 +535,7 @@ def _hole_depth(p, m, t):
 def _distances(p):
     """`40 mm off the wall`: the distance of whatever it follows from the fixed face"""
     FROM = r"(?:(?:out |away |measured |up |down )*(?:from|off|out from|past|beyond|in front of)|out of|above|below)"
-    p.rule(rf"(?:(?:at|acting|act|placed|centered|sitting|about|is|a distance of|located|its|the|center|axis|centerline|center of gravity|center of mass|cg|of|point) )*(?P<v>{LEN})(?: (?:out|away|horizontally|straight))* {FROM} (?P<r>(?:the |its |an? |my )?(?:wall|ground|surface|desk|base plate|mount|base|plate|pivot|fix(?:ed)? end|bolt|screw|face|ceiling|table|mount face|back|post|backplate|wall face|support|floor|bench|bottom|mount(?:ing)? surface|mount hole)s?)(?: face| center| plate)?(?= |$)", lambda m: Fact("dist", v=p.ln(m["v"]), ref=m["r"].split()[-1], above=" above " in m[0], below=" below " in m[0]))
+    p.rule(rf"(?:(?:at|acting|act|placed|centered|sitting|about|is|a distance of|located|its|the|center|axis|centerline|center of gravity|center of mass|cg|of|point) )*(?P<v>{LEN})(?: (?:out|away|horizontally|straight))* {FROM} (?P<r>(?:the |its |an? |my )?(?:vertical |brick |concrete |wooden |flat )?(?:wall|ground|surface|desk|base plate|mount|base|plate|pivot|fix(?:ed)? end|bolt|screw|face|ceiling|table|mount face|back|post|backplate|wall face|support|floor|bench|bottom|mount(?:ing)? surface|mount hole)s?)(?: face| center| plate)?(?= |$)", lambda m: Fact("dist", v=p.ln(m["v"]), ref=m["r"].split()[-1], above=" above " in m[0], below=" below " in m[0]))
 
 
 def _ends(p):
@@ -596,6 +596,14 @@ def _parts(p):
     p.rule(r"(?P<p>@part\d+) (?:(?:l|angle|l-shape|mount|flat) )*(?:bracket|plate|mount|block|piece|holder)(?= |$)", lambda m: p.head)
     if p.frame in ("bracket", "motor"):
         p.rule(r"(?:an? )?(?:l|angle|right-angle)[- ]?(?:shape|shaped)|l-shaped?", lambda m: Fact("context", key="shape", value="L", why="an angle with two legs"))
+    if p.frame in ("holder", "pillow"):          # a 12 mm rod holder; rod axis 25 mm up
+        p.rule(rf"(?P<d>{LEN})(?: diameter)? (?P<p>@part\d+)", lambda m: Fact("bore", d=p.ln(m["d"]), what=next((w for w in re.split(r"[ -]", f["word"]) if w in ROUND), "shaft"), own=False), keep=("p",))
+        p.rule(rf"(?:\w+ )?(?:axis|center|centerline) (?:is |at )?(?P<v>{LEN}) (?:up|high|above it)(?= |$)", lambda m: Fact("dist", v=p.ln(m["v"]), ref="base", above=True, below=False))
+    if p.frame in ("link", "lever"):
+        p.rule(rf"(?P<p>@part\d+)(?: ,)? (?P<v>L\d+)(?= (?:,|\.|;|with|and)|$)", lambda m: Fact("dim", a="length", of=None, op="eq", v=p.ln(m["v"]), word="length"), keep=("p",))
+    if p.frame == "block":
+        p.rule(r"on (?:the )?top(?: (?:face|side))?|in the top(?: face)?", lambda m: Fact("context", key="holes_on", value="top", why="the holes run along z"))
+    p.rule(r"(?:slide|slip|fit|go|goe)(?= (?:over|onto|on) )", lambda m: None)
     p.rule(r"(?:gusset|rib|stiffened)(?: |, )(?P<p>@part\d+)", lambda m: Fact("feature", kind="rib", v=None), keep=("p",))
     if p.frame == "enclosure":
         p.rule(r"(?:for|to (?:hold|fix|take|fasten|secure|attach|screw on)) (?:the |a |its )?(?:lid|cover)(?= |$)|(?:for the |with a |and a )?(?:separate|no) lid|without (?:a )?lid", lambda m: Fact("context", key="lid", why="the lid is a separate part, not made here"))
@@ -637,7 +645,7 @@ VERBS = {          # verb -> the numbers it takes, with the words that name each
 VERB_WORDS = set("""open compression coil helical spring jack screw lead gear pair set spur pinion wheel teeth tooth vessel chamber tube housing stage table xy x-y axis two-axis motorised motorized stepper driven honing guide sharpening jig chisel plane blade shaft key keyed joint hub between two bearing
 c-clamp g-clamp clamp jaw frame flat end closed ground music wire drive drives mm mpa pressure internal pressurised gauge transmit transmits transmitting deliver radial rotate rotating spin spinning turn turning torque stroke travel speed lift lifting raise raising ratio reduction life hour
 payload deflection compress compressed working point opening throat hand tighten force bevel angle roller wide long deep diameter id od inside outside inner outer bore length width thickness thick span apart resolution acceleration center middle mid-span x y axial hold bolted cap caps lid rod over slide safety factor
-at least most more less than last lasting belt reduce resist squeeze input output power rpm pulley tall high pinned parallel >= <= fitting fits single no max minimum maximum trapezoidal cutting process wall diameter supported supports ends""".split())
+at least most more less than last lasting belt reduce resist squeeze input output power rpm pulley tall high pinned parallel >= <= fitting fits single no max minimum maximum trapezoidal cutting process wall diameter supported supports ends through""".split())
 
 
 def _known(w):
@@ -815,6 +823,9 @@ def parse(text):
     procs = p.find("process")
     for f in procs:
         f.used = True
+    if {f["v"] for f in procs} == {"laser", "sheet"}:          # cut flat, then bent
+        procs = [f for f in procs if f["v"] == "sheet"]
+        p.assume("context.cut", "laser", "the blank is laser cut and then bent")
     if len({f["v"] for f in procs}) > 1:
         p.unsupported.append("two processes (" + ", ".join(sorted({f["v"] for f in procs})) + ")")
     elif procs:
@@ -884,6 +895,8 @@ def _material(p, spec):
         p.unsupported.append(f"material {ms[0]['word']} (no record; the table has {', '.join(MATERIALS)})")
         return
     spec["material"] = key
+    if re.search("galvani|zinc", ms[0]["word"].lower()):
+        p.assume("context.finish", ms[0]["word"], "zinc coating is recorded only, no rule uses it")
     if not re.search(r"\d", ms[0]["word"]) and ms[0]["word"].lower() != key.lower():
         p.assume("material", key, f"{ms[0]['word']!r} is taken as {key}, the commonest grade (matdb.py)")
 
@@ -891,7 +904,7 @@ def _material(p, spec):
 def _lookup(word):
     """what was written -> key of matdb.MATERIALS; None when there is no record (never the nearest one)"""
     from .matdb import resolve
-    w = re.sub(r"\s+", " ", word.lower().replace("plastic", "")).strip()
+    w = re.sub(r"\s+", " ", re.sub(r"plastic|galvani[sz]ed|zinc[- ]plated", "", word.lower())).strip()
     bare = re.sub(r"\b(?:aluminium|aluminum|alloy|stainless|steel|carbon|alu|aisi|sae|type|ss|t6(?:51)?)\b|(?<=\d)[- _]?[th]\d+\b", "", w).strip(" -")
     for x in (w, bare):
         try:

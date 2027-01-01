@@ -361,6 +361,9 @@ def mount_of(fr, default):
     side = m[0]["side"] if m else default
     if not m:
         fr.p.assume("mount", side, f"what it is fixed to is not stated: a {side}")
+    odd = next((x["word"] for x in m if x["word"] in ("machine", "extrusion", "post", "column", "beam", "frame", "rail", "profile", "cabinet", "box", "down")), None)
+    if odd and not any(x["side"] == side and x["word"] in ("wall", "ceiling", "floor", "table", "bench", "desk") for x in m):
+        fr.p.assume("mount", side, f"fixed to the {odd}: read as a {side}" if odd != "down" else "bolted down: read as a floor")
     normal = {"wall": "-x", "floor": "-z", "ceiling": "+z"}[side]
     out = {"wall": (1, 0, 0), "floor": (0, 0, 1), "ceiling": (0, 0, -1)}[side]
     return normal, out, side
@@ -628,7 +631,9 @@ def spacer(fr):
         for a in "xy":
             fr.set_size(a, od["v"], od.op)
         fr.stated("outer_diameter", od)
-    L = fr.dim("length", "height", "thickness", "width")
+    L = fr.dim("length", "height", "thickness", "width") or next((x for x in p.find("dist") if x["ref"] in ("wall", "surface", "panel", "plate", "board")), None)          # holds something 20 mm off the wall
+    if L and L["t"] == "dist":
+        L.used, L["op"] = True, "eq"
     if L:
         fr.set_size("z", L["v"], L.op)
     wall = fr.dim("thickness", of=("wall",))
@@ -847,7 +852,7 @@ def bracket(fr):
         bores.remove(b)
         p.assume("context.clears_mm", b["d"], f"the {b['what']} that the part must stay clear of")
         p.ask("keepout", f"Where does the {g(b['d'])} mm {b['what']} run: how far from the fixed face and from the screws, or does it go through a hole in the part?")
-    if bores and not re.search("shelf", word):
+    if (bores or p.find("bearing")) and not re.search("shelf", word):
         return holder(fr)
     normal, out, side = mount_of(fr, "wall")
     R, H, W, T = legs(fr)
