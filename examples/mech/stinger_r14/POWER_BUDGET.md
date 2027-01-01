@@ -5,7 +5,7 @@ Supply: Mean Well HLG-185H-24A, 24 V 7.8 A = 187 W, IP65, case 228 x 68 x 38.8 m
 | Load | How I got it | 24 V side, W |
 |---|---|---|
 | X stepper (17HS19-2004S1, 1.2 A, 1.6 ohm/phase) | 2 phases x I^2 x R at run current | 4.6 |
-| Z stepper (17HS24-2104S, 1.85 A, 1.6 ohm/phase, datasheet) | same | 11.0 |
+| Z stepper (17HS24-2104S, 1.85 A in a job, 1.0 A otherwise, 1.6 ohm/phase, datasheet) | same | 11.0 |
 | Y stepper (17HS19-2004S1, 1.7 A) | same | 9.2 |
 | Pitch stepper (23HS30-2804S, 2.1 A run, 1.0 A hold, 1.17 ohm, datasheet) | same | 10.3 run, 2.3 hold |
 | Geneva / drum stepper (17HS15-1684S-PG5, 1.2 A, about 1.65 ohm) | same | 4.8 (est) |

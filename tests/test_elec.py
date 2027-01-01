@@ -198,6 +198,27 @@ def test_stinger_r14_netlist_passes():
     assert bad == {}
 
 
+def test_planted_config_without_a_way_to_try_an_unhomed_axis_is_flagged():
+    """S01 of the cold review: no [force_move], so the first motion possible was G28 with unproven directions"""
+    fw = os.path.join(os.path.dirname(__file__), "..", "examples", "mech", "stinger_r14", "firmware", "printer.cfg")
+    cfg = open(fw).read()
+    flagged = lambda t: [f for f in run(copy.deepcopy(STINGER), klipper_text=t)["klipper"]["findings"] if f["where"] == "force_move"]
+    assert "enable_force_move: True" in cfg and not flagged(cfg)
+    got = flagged(cfg.replace("enable_force_move: True", "enable_force_move: False"))
+    assert got and got[0]["level"] == "warn" and "stepper_x, stepper_y, stepper_z" in got[0]["msg"]
+    assert flagged(cfg.replace("[force_move]", "[respond]"))
+
+
+def test_a_start_current_below_the_run_current_is_what_the_config_must_hold():
+    fw = os.path.join(os.path.dirname(__file__), "..", "examples", "mech", "stinger_r14", "firmware", "printer.cfg")
+    cfg = open(fw).read(); job = copy.deepcopy(STINGER)
+    z = next(d for d in job["drivers"] if d["klipper"] == "stepper_z")
+    assert z["config_current_a"] < z["run_current_a"] and not fails(run(job, klipper_text=cfg), "klipper")
+    assert fails(run(job, klipper_text=cfg.replace("run_current: 1.0 ", "run_current: 1.85 ")), "klipper")
+    z["config_current_a"] = 2.0
+    assert fails(run(job, klipper_text=cfg.replace("run_current: 1.0 ", "run_current: 2.0 ")), "klipper")          # more than the wires were checked for
+
+
 def test_stinger_ring_data_needs_level_shifter():
     """The 3.3 V Pi GPIO cannot drive a 5 V WS2812 ring (high level 0.7 x Vdd = 3.5 V): the first draft of the r14 wiring did exactly that."""
     job = copy.deepcopy(STINGER)

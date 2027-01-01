@@ -43,7 +43,7 @@ KEYS = {
     "clash": _T("n open fits function allow"),
     "mates": _T("n mobility sweep tolerance_mm tolerance_deg at step_at"),
     "statics": _T("n loads at load_sweep ratings margin dynamics"),
-    "drives": _T("name joint profile loads self_weight parts lumped at n nodes motor rotor_inertia_gcm2 transmission bearings margin maintenance uncertainty"),
+    "drives": _T("name joint profile loads self_weight parts lumped at n nodes motor rotor_inertia_gcm2 transmission bearings margin maintenance uncertainty load_cell"),
     "tolerance": _T("name links limit min_gap max_gap at tol n points limits"),
     "electrical": _T("job"),
     "section": _T("name part axis at load_n arm_mm bend_about axial material required_n column_k"),
@@ -58,6 +58,7 @@ KEYS = {
 }
 SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "function"): _T("name kind at part from to axis expect"), ("clash", "allow"): _T("a b max_mm3"),
        ("drives", "uncertainty"): _T("mass mu efficiency extra_force motor_torque samples seed min_probability"),
+       ("drives", "load_cell"): _T("name safe_overload_n mu efficiency arm_mm start_current_a backup"),
        ("drives", "motor"): _T("name current_a"), ("drives", "profile"): _T("from to accel vmax"),
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),

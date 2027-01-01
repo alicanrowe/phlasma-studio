@@ -255,6 +255,14 @@
      "name": "17HS24-2104S",
      "current_a": 1.85
     },
+    "load_cell": {
+     "name": "Z load cell (TAL220, 50 kg)",
+     "safe_overload_n": 588,
+     "mu": 0.08,
+     "start_current_a": 1.0,
+     "backup": "the safety link across the cell (bolt with set gaps, private CAD r15). It must be fitted before Z gets its job current",
+     "_source": "TAL220 sheet: safe overload 120 % of 490 N, ultimate 150 % = 735 N. mu 0.08 is the low end of Shigley's table for oiled steel on bronze; motor at the maker's higher holding torque, 0.76 N m"
+    },
     "transmission": {
      "kind": "screw",
      "lead_mm": 2.0,
@@ -605,7 +613,7 @@
     "limit": 1.0,
     "op": "<=",
     "unit": "",
-    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the Y carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (CAD, stones estimated); moments and life not checked"
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the Y carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v6.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (CAD, stones estimated); moments and life not checked"
    },
    {
     "name": "X guide block static utilisation (MGN12H)",
@@ -613,7 +621,7 @@
     "limit": 1.0,
     "op": "<=",
     "unit": "",
-    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the X carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v5.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (CAD, stones estimated); moments and life not checked"
+    "source": "HIWIN MGN12H basic static load rating C0 5.88 kN (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) against the X carriage weight and process force over 4 blocks (2 rails x 2 blocks per bom_v6.csv) times a chosen static factor 2; masses from STAGE_LOADS.md (CAD, stones estimated); moments and life not checked"
    },
    {
     "name": "Z guide block static utilisation under the cantilever moment (MGN12H)",

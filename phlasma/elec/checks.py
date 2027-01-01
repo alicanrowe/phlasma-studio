@@ -418,8 +418,15 @@ def klipper(d, ctx):
             if got.get(k) != v:
                 _f(r, "fail", f"{sec}.{k}", f"config has {got.get(k)}, but {dr['socket']} {k} is {v} on the board")
         run = next((float(v.split()[0]) for s, k, v in cfg if s == drv and k == "run_current"), None)
-        if run is not None and abs(run - dr["run_current_a"]) > 1e-6:
-            _f(r, "fail", sec, f"config run_current {run} A, design says {dr['run_current_a']} A")
+        boot = dr.get("config_current_a", dr["run_current_a"])           # a drive may start low and be raised by the program; run_current_a stays the highest, for wires and heat
+        if boot > dr["run_current_a"]:
+            _f(r, "fail", sec, f"design's config_current_a {boot} A is over its run_current_a {dr['run_current_a']} A, which wires, supply and heat are checked at")
+        if run is not None and abs(run - boot) > 1e-6:
+            _f(r, "fail", sec, f"config run_current {run} A, design says {boot} A")
+    homed = sorted({s for s, k, v in cfg if re.fullmatch(r"stepper_\w+", s)})
+    if homed and not any(s == "force_move" and k == "enable_force_move" and v.split("#")[0].strip().lower() in ("true", "1", "yes", "on") for s, k, v in cfg):
+        _f(r, "warn", "force_move", f"{', '.join(homed)} can't be jogged before homing (Klipper refuses, and [force_move] enable_force_move: True is missing), so the first motion would be "
+           "a G28 with unproven directions: a reversed axis then runs away from its end stop")
     cfg_pins = {v.lstrip("^!~") for s, k, v in cfg if k.endswith("pin") and re.fullmatch(r"[\^!~]*P[A-K]\d+", v)}
     wired = {d.pin_info(a, b)["mcu"] for (a, b) in d.pin_net if d.pin_info(a, b).get("mcu") and d.parts[a].kind == "board"}
     for pn in sorted(cfg_pins - used_motor - wired):

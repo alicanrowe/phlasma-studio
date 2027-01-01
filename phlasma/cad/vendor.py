@@ -12,17 +12,17 @@ import math
 SRC_STEPPERONLINE = "https://www.omc-stepperonline.com/"
 
 PULLOUT = {
-    "17HS19-2004S1": {"rated_a": 2.2, "driver": "DM542T", "volts": 24, "ppr": 1600, "holding_ncm": 59.0, "rotor_inertia_gcm2": 82.0, "output_is_gearbox": False,
+    "17HS19-2004S1": {"rated_a": 2.2, "phase_a": 2.0, "driver": "DM542T", "volts": 24, "ppr": 1600, "holding_ncm": 59.0, "rotor_inertia_gcm2": 82.0, "output_is_gearbox": False,
                       "points_rpm_ncm": [[100, 41.2], [200, 40.6], [300, 40.6], [400, 42.2], [500, 40.2], [600, 36.2], [700, 32.4], [800, 28.6], [900, 25.4], [1000, 23.2], [1100, 20.0], [1200, 17.2]],
                       "source": SRC_STEPPERONLINE + "nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1 (speed-torque curve, 'values read from the factory chart'); datasheet files.omc-stepperonline.com/17HS19-2004S1_Full_Datasheet.pdf"},
-    "17HS24-2104S": {"rated_a": 2.2, "driver": "DM542T", "volts": 24, "ppr": 1600, "holding_ncm": 76.0, "rotor_inertia_gcm2": 148.0, "output_is_gearbox": False,
+    "17HS24-2104S": {"rated_a": 2.2, "phase_a": 2.1, "driver": "DM542T", "volts": 24, "ppr": 1600, "holding_ncm": 76.0, "rotor_inertia_gcm2": 148.0, "output_is_gearbox": False,
                      "points_rpm_ncm": [[100, 51.18], [200, 49.5], [300, 51.65], [400, 45.37], [500, 38.61], [600, 30.34], [700, 28.05], [800, 23.5], [900, 18.95], [1000, 14.49]],
-                     "source": SRC_STEPPERONLINE + "nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s (speed-torque curve at 24 V, 'values read from the factory chart'; the chart PDF says PEAK 2.2 A); inertia and 0.76 N m holding: files.omc-stepperonline.com/17HS24-2104S_Full_Datasheet.pdf, 30 Sep 2026. Read 1 Jan 2027"},
+                     "source": SRC_STEPPERONLINE + "nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s (speed-torque curve at 24 V, 'values read from the factory chart'; the chart PDF says PEAK 2.2 A); inertia and 0.76 N m holding: files.omc-stepperonline.com/17HS24-2104S_Full_Datasheet.pdf, 30 Sep 2026; the 30 Oct 2020 sheet (download/17HS24-2104S.pdf) says 0.65. Margins use the speed-torque points, never the holding torque; the jam force uses the higher sheet. Read 1 Jan 2027"},
     # the same motor on the maker's older chart (2.1 A per phase, half step): lower above 250 rpm, used as a cross-check
-    "17HS24-2104S/half-step chart": {"rated_a": 2.1, "driver": "constant current, half step", "volts": 24, "ppr": 400, "holding_ncm": 76.0, "rotor_inertia_gcm2": 148.0, "output_is_gearbox": False,
+    "17HS24-2104S/half-step chart": {"rated_a": 2.1, "phase_a": 2.1, "driver": "constant current, half step", "volts": 24, "ppr": 400, "holding_ncm": 76.0, "rotor_inertia_gcm2": 148.0, "output_is_gearbox": False,
                                      "points_rpm_ncm": [[75, 49.0], [150, 51.0], [225, 50.0], [300, 47.1], [375, 43.1], [450, 37.3], [525, 34.3]],
                                      "source": SRC_STEPPERONLINE + "download/17HS24-2104S_Torque_Curve.pdf (5000, 5200, 5100, 4800, 4400, 3800, 3500 gf cm, read off the chart by eye, +-50). Read 1 Jan 2027"},
-    "23HS30-2804S": {"rated_a": 2.8, "driver": "DM556T", "volts": 24, "ppr": 1600, "holding_ncm": 190.0, "rotor_inertia_gcm2": 300.0, "output_is_gearbox": False,
+    "23HS30-2804S": {"rated_a": 2.8, "phase_a": 2.8, "driver": "DM556T", "volts": 24, "ppr": 1600, "holding_ncm": 190.0, "rotor_inertia_gcm2": 300.0, "output_is_gearbox": False,
                      "points_rpm_ncm": [[50, 175.5], [100, 166.0], [150, 153.5], [200, 133.9], [250, 114.8], [300, 104.2], [350, 84.9], [400, 41.6], [450, 34.4], [500, 48.8], [550, 56.8], [600, 56.7]],
                      "source": SRC_STEPPERONLINE + "nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s (speed-torque curve, 'values read from the factory chart'); rotor inertia from files.omc-stepperonline.com/23HS30-2804S_Full_Datasheet.pdf, read 1 Jan 2027 (that sheet now says 2.00 N m holding; the chart is unchanged)"},
     "17HS15-1684S-PG5": {"rated_a": 1.68, "driver": "DM542T", "volts": 24, "ppr": 2000, "ratio": 5.18, "efficiency": 0.90, "max_ncm": 300.0, "output_is_gearbox": True,
@@ -43,6 +43,14 @@ def worm_pitch_diameter_mm(w=NMRV030_40):
 def trapezoidal_pitch_diameter_mm(nominal_mm, pitch_mm):
     """ISO 2904 trapezoidal thread: d2 = d - 0.5 P (a formula from the standard, not fetched from it; check against the screw's drawing)"""
     return float(nominal_mm) - 0.5 * float(pitch_mm)
+
+
+def stall_nm(motor, current_a):
+    """the most torque the motor can put out at standstill, for the force of a jam: holding torque (rated per phase, both phases on) x RMS run current / phase_a, or the
+    chart's highest point when that is more or no holding torque is listed"""
+    m = PULLOUT[motor]
+    top = max(t for _, t in m["points_rpm_ncm"]) * current_a / m["rated_a"]
+    return max(top, m.get("holding_ncm", 0.0) * current_a / m.get("phase_a", m["rated_a"])) / 100.0
 
 
 def pullout_nm(motor, rpm, current_a):

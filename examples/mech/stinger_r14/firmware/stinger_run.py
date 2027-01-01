@@ -8,12 +8,16 @@ through Moonraker, reads the AS5600 on the Pi's I2C, takes the picture from the 
   python3 stinger_run.py --calibrate             # back tilt and projection of each chisel
   python3 stinger_run.py --flatten               # dish map of all three stones, flatten the ones over 0.05 mm
   python3 stinger_run.py --home                  # safe start only: home, pitch sync, drum home
+  python3 stinger_run.py --check-directions      # first motion ever: proves each axis and end stop, one at a time, before anything is homed
+  python3 stinger_run.py --encoder               # prints the pitch encoder's angle. No motion, works with the 24 V off
 
 Positions come from poses.json (tools/make_poses.py, measured from the CAD). Rules the code keeps:
 - every way into and out of a pose is in enter() and leave(); tools/firmware_sweep.py clash-tests them against the CAD
 - a press moves one step, waits until the motion has stopped and the cell's half-second window is fresh, then reads; missing, frozen or wrong-sign
   readings and travel past the limit stop the job and back the tool off
-- nothing moves before the pitch zero is set, and no chisel is used before the hall sensor has found chamber 0
+- nothing moves before the pitch zero is set, and no chisel is used before the hall sensor has found chamber 0. Only --check-directions moves before that
+- G28 itself refuses until the directions are proven for the pins in the config (macros.cfg)
+- the Z motor gets its job current only after homing, and only for the job; starts, jogs and homing run at the low one (printer.cfg)
 Simulation only: no board, motor or load cell has been run with this.
 """
 import argparse, json, math, time
@@ -89,7 +93,7 @@ class RealMachine:
             raise Stopped(f"{cmd!r}: {r.text[:300]}")
 
     def status(self):
-        s = self._get("/printer/objects/query?load_cell&webhooks&toolhead&query_endstops&gcode_button%20water_low&gcode_button%20sump_full&gcode_macro%20_STINGER")["status"]
+        s = self._get("/printer/objects/query?load_cell&webhooks&toolhead&query_endstops&save_variables&configfile=settings&gcode_button%20water_low&gcode_button%20sump_full&gcode_macro%20_STINGER")["status"]
         if s.get("webhooks", {}).get("state") != "ready":
             raise Stopped(f"Klipper is {s.get('webhooks', {}).get('state')}: {s.get('webhooks', {}).get('state_message', '')[:200]}")
         return s
@@ -152,7 +156,7 @@ class Press:
         """newtons of contact force, positive when pressing (direction -1 = the tool presses down, +1 = it presses up)."""
         self.m.sleep(SETTLE)
         st = self.m.status()
-        check_pause(st)
+        check_pause(st, self.m.wet)
         lc = st.get("load_cell") or {}
         if not lc.get("is_calibrated") or lc.get("force_g") is None:
             raise SensorFault("load cell gives no force: not calibrated, not tared or not wired")
@@ -167,12 +171,18 @@ class Press:
         return -direction * lc["force_g"] * 9.81 / 1000.0       # contact pushes the carriage up (+) when pressing down and down (-) when pressing up
 
 
-def check_pause(st):
-    for b, why in (("gcode_button water_low", "clean-water drawer low"), ("gcode_button sump_full", "sump drawer full")):
+WATER_LOW = "clean-water drawer low"
+
+
+def check_pause(st, wet=True):
+    """wet=False: the job sprays nothing (--home, --touch-stones, --calibrate), so an empty or absent clean-water drawer does not stop it. A full sump always does."""
+    for b, why in (("gcode_button water_low", WATER_LOW), ("gcode_button sump_full", "sump drawer full")):
+        if why == WATER_LOW and not wet:
+            continue
         if (st.get(b) or {}).get("state", "PRESSED") == "PRESSED":          # a missing object counts as the fault
             raise PauseRequested(why)
     p = (st.get("gcode_macro _STINGER") or {}).get("paused")
-    if p:
+    if p and (wet or str(p) != WATER_LOW):
         raise PauseRequested(str(p))
 
 
@@ -284,7 +294,7 @@ def wait_resume(m, why):
     while True:
         m.sleep(2.0)
         try:
-            check_pause(m.status()); return
+            check_pause(m.status(), m.wet); return
         except PauseRequested:
             pass
 
@@ -293,7 +303,7 @@ def guarded(m, work):
     """run work(); on a pause, leave the pose safely, wait, and run it again from its start. work() keeps its own progress."""
     while True:
         try:
-            check_pause(m.status())
+            check_pause(m.status(), m.wet)
             r = work(); leave(m)
             return r
         except PauseRequested as e:
@@ -352,9 +362,126 @@ def check_calibration(cal):
     """refuse before anything moves."""
     check_wear(cal)
     if not isinstance(cal.get("as5600_zero"), (int, float)) or isinstance(cal.get("as5600_zero"), bool):
-        raise MachineFault("pitch is not calibrated: set as5600_zero in calibration.json (BUILD_R14.md, calibration, pitch zero)")
-    if cal.get("directions_checked") is not True:
-        raise MachineFault("check by hand that X, Y, Z, pitch and INDEX turn the right way, then set directions_checked to true in calibration.json")
+        raise MachineFault("pitch is not calibrated: set as5600_zero in calibration.json (BUILD.md, section 15, pitch zero; `--encoder` prints the angle)")
+
+
+PROVEN_PINS = [("stepper_x", "dir_pin"), ("stepper_y", "dir_pin"), ("stepper_z", "dir_pin"), ("manual_stepper pitch", "dir_pin"), ("manual_stepper geneva", "dir_pin"),
+               ("stepper_x", "endstop_pin"), ("stepper_y", "endstop_pin"), ("stepper_z", "endstop_pin")]       # the same list, in the same order, as [homing_override] in macros.cfg
+
+
+def pins_now(st):
+    """the config lines a direction proof belongs to. Change one and the proof is void."""
+    c = (st.get("configfile") or {}).get("settings") or {}
+    try:
+        return " ".join(c[s][k] for s, k in PROVEN_PINS)
+    except KeyError as e:
+        raise MachineFault(f"Klipper's config has no {e}") from e
+
+
+def check_directions_proven(st):
+    if ((st.get("save_variables") or {}).get("variables") or {}).get("directions") != pins_now(st):
+        raise MachineFault("directions are not proven for the pins in printer.cfg: run python3 stinger_run.py --check-directions")
+
+
+# name, run current A for the test, move there, move back, what to watch, {answer: words}, the right answer, config section
+DIRECTIONS = [
+    ("Z", 1.0, "FORCE_MOVE STEPPER=stepper_z DISTANCE=2 VELOCITY=1 ACCEL=20", "FORCE_MOVE STEPPER=stepper_z DISTANCE=-2 VELOCITY=1 ACCEL=20",
+     "the head (2 mm)", {"u": "up", "d": "down"}, "u", "stepper_z"),
+    ("Y", 0.8, "FORCE_MOVE STEPPER=stepper_y DISTANCE=5 VELOCITY=5 ACCEL=50", "FORCE_MOVE STEPPER=stepper_y DISTANCE=-5 VELOCITY=5 ACCEL=50",
+     "the stone table (5 mm)", {"f": "to the front, away from the tower", "b": "to the back, towards the tower"}, "f", "stepper_y"),
+    ("X", 0.6, "FORCE_MOVE STEPPER=stepper_x DISTANCE=5 VELOCITY=5 ACCEL=50", "FORCE_MOVE STEPPER=stepper_x DISTANCE=-5 VELOCITY=5 ACCEL=50",
+     "the stones (5 mm sideways)", {"m": "towards the X motor", "a": "away from the X motor"}, "m", "stepper_x"),
+    ("pitch", 1.5, "MANUAL_STEPPER STEPPER=pitch SET_POSITION=0\nMANUAL_STEPPER STEPPER=pitch MOVE=5 SPEED=2", "MANUAL_STEPPER STEPPER=pitch MOVE=0 SPEED=2",
+     "the front end of the drum, where the chisels' edges will be (5 degrees)", {"d": "down, towards the stones", "u": "up"}, "d", "manual_stepper pitch"),
+    ("drum", 1.2, "MANUAL_STEPPER STEPPER=geneva SET_POSITION=0\nMANUAL_STEPPER STEPPER=geneva MOVE=360 SPEED=40", "MANUAL_STEPPER STEPPER=geneva MOVE=0 SPEED=40",
+     "the drum, standing in front of the machine and looking at the tower (one step of 60 degrees)", {"c": "clockwise", "a": "anticlockwise"}, "c", "manual_stepper geneva")]
+RUN_CURRENT = {"stepper_x": 1.2, "stepper_y": 1.7, "stepper_z": 1.0, "manual_stepper pitch": 2.1, "manual_stepper geneva": 1.2}        # as printer.cfg
+SWITCHES = [("x", "X", "on the table, at the side away from the X motor"), ("y", "Y", "on the base, at the front"), ("z", "Z", "at the top of the tower")]
+
+
+def check_directions(m, cal, ask=input):
+    """guided proof that every axis turns the way the config says and every end stop is on its own axis. Works on a machine that has never been homed: FORCE_MOVE
+    and MANUAL_STEPPER need no home. The builder says what moved and is not told what was expected. The proof is stored in Klipper only when everything is right."""
+    def question(text, keys):
+        while True:
+            a = ask(f"{text} ").strip().lower()[:1]
+            if a in keys:
+                return a
+            print("  please answer " + ", ".join(keys))
+    set_current = lambda sec, a: m.gcode(f"SET_TMC_CURRENT STEPPER={sec.split()[-1]} CURRENT={a}")
+    print("""Before you start, motors off: no chisels in the drum. Turn the Z screw by hand until the head hangs at least 30 mm
+above everything, then put a wood block under it with 10 mm of air. Push the table to the middle of its travel. Turn the cradle level. One hand on the e-stop.""")
+    if question("Ready? y/n", "yn") == "n":
+        return {"proven": False}
+    wrong, still = [], []
+    now = pins_now(m.status())
+    m.gcode("SAVE_VARIABLE VARIABLE=directions VALUE=\"''\"\nSET_GCODE_VARIABLE MACRO=_STINGER VARIABLE=drum_homed VALUE=False\nGUARD_ARM")
+    def encoder():
+        try:
+            return m.encoder_deg()
+        except MachineFault as e:
+            print(f"  (pitch encoder not used: {e})")
+    try:
+        for name, amps, there, back, what, words, right, sec in DIRECTIONS:
+            set_current(sec, amps)
+            print(f"\n{name}: watch {what}.")
+            e0 = encoder() if name == "pitch" else None
+            while True:
+                ask("  Press Enter, then it moves once. ")
+                m.gcode(there + "\nM400")
+                e1 = encoder() if e0 is not None else None
+                a = question("  Which way did it go? " + ", ".join(f"{k} = {w}" for k, w in words.items()) + ", n = it did not move, r = show me again", [*words, "n", "r"])
+                m.gcode(back + "\nM400")
+                if a != "r":
+                    break
+            set_current(sec, RUN_CURRENT[sec])
+            if a == "n":
+                still.append(name)
+                print("  Not proven. Check the motor plug, the driver and its jumpers, and that the 24 V is on.")
+            elif a != right:
+                wrong.append(name)
+                print(f"  {name} IS REVERSED. In printer.cfg, [{sec}], add a ! in front of the pin at dir_pin, or take it away if there is one.")
+            elif e0 is not None and e1 is not None:
+                turned = wrap(e1 - e0)
+                if abs(abs(turned) - 5.0) > 1.5:
+                    still.append("pitch encoder")
+                    print(f"  The encoder saw {turned:+.1f} degrees instead of 5: check its magnet and the key of the worm drive.")
+                else:
+                    cal["as5600_sign"] = 1 if turned > 0 else -1
+        print("\nEnd stops. Press each one with a finger and hold it.")
+        def pressed():
+            m.gcode("M400\nQUERY_ENDSTOPS")
+            q = m.status().get("query_endstops", {}).get("last_query", {})
+            return sorted(k for k in "xyz" if q.get(k, 1))
+        for key, name, where in SWITCHES:
+            ask(f"  Hold the {name} switch ({where}), then press Enter. ")
+            got = pressed()
+            ask("  Let go, then press Enter. ")
+            free = pressed()
+            if got != [key] or free:
+                still.append(f"{name} end stop")
+                print(f"  Held, Klipper saw {got or 'nothing'}; let go, {free or 'nothing'}. It should be ['{key}'], then nothing. Check plug, socket and the C and NC contacts.")
+    finally:
+        try:                                     # FORCE_MOVE goes behind Klipper's back, so nothing may count as homed
+            m.gcode("SET_KINEMATIC_POSITION CLEAR_HOMED=XYZ\n" + "\n".join(f"SET_TMC_CURRENT STEPPER={s.split()[-1]} CURRENT={a}" for s, a in RUN_CURRENT.items()))
+        except Stopped:
+            pass
+    if wrong or still:
+        print("\nNOT PROVEN: " + ", ".join(wrong + still) + ". G28 stays locked. Put it right, FIRMWARE_RESTART, and run this again from the start.")
+        return {"proven": False, "reversed": wrong, "not_proven": still}
+    m.gcode(f"SAVE_VARIABLE VARIABLE=directions VALUE=\"'{now}'\"")
+    print("\nAll directions and end stops are proven. G28 is unlocked. It locks again if a dir_pin or endstop_pin line changes.")
+    return {"proven": True, "as5600_sign": cal["as5600_sign"]}
+
+
+def encoder_report(m, cal):
+    """what the pitch zero step needs: the angle to write down, and the pitch it means once the zero is set."""
+    raw = round(m.encoder_deg(), 2)
+    out = {"as5600_deg": raw}
+    if isinstance(cal.get("as5600_zero"), (int, float)):
+        out["pitch_deg"] = round(wrap(cal.get("as5600_sign", 1) * (raw - cal["as5600_zero"])), 2)
+    print(f"AS5600 angle: {raw:.2f} degrees" + (f"  (pitch {out['pitch_deg']:+.2f})" if "pitch_deg" in out else f"\nWith the guide face level, write this in calibration.json:  \"as5600_zero\": {raw:.2f}"))
+    return out
 
 
 CRANK_STEP = 10.0                        # deg of crank per look at the hall sensor
@@ -397,7 +524,9 @@ def start(m, cal):
     """from any place an e-stop or a power cut can leave the machine. The [homing_override] in printer.cfg does Y+ first at the height it finds (that slides the
     table, bridge and stones out from under the head), then Z up, Y, X."""
     check_calibration(cal)
-    lc = m.status().get("load_cell") or {}
+    st = m.status()
+    check_directions_proven(st)
+    lc = st.get("load_cell") or {}
     if not lc.get("is_calibrated"):
         raise SensorFault("load cell is not calibrated (LOAD_CELL_CALIBRATE)")
     here = pitch_now(m, cal)
@@ -703,18 +832,36 @@ def build_args(argv=None):
     ap.add_argument("--chambers", default="0-5"); ap.add_argument("--dry", action="store_true"); ap.add_argument("--flatten", action="store_true")
     ap.add_argument("--home", action="store_true"); ap.add_argument("--touch-stones", action="store_true")
     ap.add_argument("--calibrate", action="store_true", help="per-chisel back-tilt sweep and projection touch-off for the chambers, saved to calibration.json")
+    ap.add_argument("--check-directions", action="store_true", help="guided: proves the direction of every axis and every end stop before the first G28")
+    ap.add_argument("--encoder", action="store_true", help="print the AS5600 angle of the pitch axis; moves nothing")
     return ap.parse_args(argv)
 
 
 def job(m, a, cal):
     """the whole program on machine m; returns the log."""
     m.press = Press(m)
+    m.wet = not (a.home or a.touch_stones or a.calibrate)
+    if not a.home and cal.get("z_hold_tested") is not True:
+        raise MachineFault("first fit the safety link and do the e-stop hold test (BUILD.md, section 15), then set z_hold_tested to true in calibration.json")
     lo, _, hi = a.chambers.partition("-")
     ks = list(range(int(lo), int(hi or lo) + 1))
     start(m, cal)
     if a.home:
-        out = {"chamber": m.chamber}
-    elif a.touch_stones:
+        return {"chamber": m.chamber}
+    m.gcode("Z_JOB_CURRENT")
+    try:
+        out = _work(m, a, cal, ks)
+    except Stopped:
+        raise                                    # the board is down; it starts again at the low current
+    except BaseException:
+        m.gcode("M400\nZ_SAFE_CURRENT")
+        raise
+    m.gcode("M400\nZ_SAFE_CURRENT")
+    return out
+
+
+def _work(m, a, cal, ks):
+    if a.touch_stones:
         out = touch_stones(m, cal)
     elif a.flatten:
         out = flatten(m, cal)
@@ -737,11 +884,17 @@ def main(argv=None):
         m, cal = SimMachine(echo=True), json.loads(json.dumps(SIM_CAL))
     else:
         m, cal = RealMachine(), json.load(open(HERE / "calibration.json"))
-    out = job(m, a, cal)
+    if a.encoder:
+        encoder_report(m, cal)
+        return
+    if a.check_directions:
+        out = check_directions(m, cal, ask=m.builder if a.dry else input)
+    else:
+        out = job(m, a, cal)
     if a.dry:
         print("; dry run finished:", json.dumps(out)[:400])
         return
-    if a.flatten or a.calibrate or a.touch_stones:
+    if a.flatten or a.calibrate or a.touch_stones or (a.check_directions and out['proven']):
         tmp = HERE / "calibration.json.new"; tmp.write_text(json.dumps(cal)); tmp.replace(HERE / "calibration.json")
     print(json.dumps(out, indent=1))
     Path("runs").mkdir(exist_ok=True)

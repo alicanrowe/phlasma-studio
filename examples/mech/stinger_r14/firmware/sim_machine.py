@@ -8,9 +8,12 @@ from pathlib import Path
 
 POSES = json.load(open(Path(__file__).with_name("poses.json")))
 G_ = POSES["geometry"]
-SIM_CAL = {"as5600_zero": 37.0, "as5600_sign": 1, "directions_checked": True, "stone_wear_mm": [0.0, 0.0, 0.0],
+SIM_CAL = {"as5600_zero": 37.0, "as5600_sign": 1, "z_hold_tested": True, "stone_wear_mm": [0.0, 0.0, 0.0],
            "pose_trim_deg": {"hone": 0.0, "micro": 0.0, "back": 0.0}, "chamber_trim_deg": [0.0] * 6, "projection_err_mm": [0.0] * 6}
 LIMITS = {"X": (-111.0, 111.0), "Y": (-189.0, 122.0), "Z": (312.0, 436.0)}
+_PINS = {"stepper_x": ("PF12", "^PG6"), "stepper_y": ("PG1", "^PG9"), "stepper_z": ("PG3", "^PG10"), "manual_stepper pitch": ("PC1",), "manual_stepper geneva": ("PF10", "^!PG12")}
+SETTINGS = {s: dict(zip(("dir_pin", "endstop_pin"), v)) for s, v in _PINS.items()}                    # as printer.cfg; tests/test_stinger_firmware.py compares
+PROVEN = "PF12 PG1 PG3 PC1 PF10 ^PG6 ^PG9 ^PG10"
 HALL_HALF = 6.0          # deg of drum either side of centre where the hall sensor sees its magnet (8 mm magnet at 39 mm radius, ASSUMED range)
 
 
@@ -33,12 +36,17 @@ class SimMachine:
     dry = True
 
     def __init__(self, echo=False, seed=1, pos=(0.0, 24.0, 410.0), pitch=0.0, crank=720.0 + 40.0, fault=None, fault_at=0, wear=(0.0, 0.0, 0.0),
-                 dish=(0.0, 0.0, 0.0), tilt=(0.0,) * 6, proj=(0.0,) * 6, glint=0.0, zero=37.0, missing_stones=()):
-        """fault: missing | stale | reversed | stuck | estop | water | sump, from the fault_at-th load-cell read (or, for estop, press step) on."""
+                 dish=(0.0, 0.0, 0.0), tilt=(0.0,) * 6, proj=(0.0,) * 6, glint=0.0, zero=37.0, missing_stones=(),
+                 proven=True, wired_backwards=(), dead=(), swapped_switches=False, encoder_sign=1):
+        """fault: missing | stale | reversed | stuck | estop | water | sump, from the fault_at-th load-cell read (or, for estop, press step) on.
+        proven: the directions are on record. wired_backwards, dead: axes (x y z pitch geneva) whose motor turns the other way, or not at all, with the config as shipped."""
         self.echo, self.rng = echo, random.Random(seed)
         self.p = dict(zip("XYZ", pos)); self.pitch_motor = 0.0; self.pitch = pitch; self.crank0 = crank; self.crank_motor = 0.0
         self.fault, self.fault_at, self.reads, self.steps = fault, fault_at, 0, 0
         self.wear, self.dish, self.tilt, self.proj, self.glint, self.zero, self.missing = list(wear), list(dish), tilt, proj, glint, zero, missing_stones
+        self.settings = json.loads(json.dumps(SETTINGS)); self.saved = {"directions": PROVEN if proven else ""}
+        self.backwards, self.dead, self.swapped, self.encoder_sign = set(wired_backwards), set(dead), swapped_switches, encoder_sign
+        self.z_current, self.z_currents, self.armed, self.held, self.seen_to_move, self.asked = 1.0, [], False, None, None, []
         self.tare = 0.0; self.clock = 0.0; self.homed = set(); self.down = False; self.frozen = None; self.last_query = {}
         self.v = {"paused": "", "pitch": None, "drum_homed": False}; self.buttons = {"water_low": "RELEASED", "sump_full": "RELEASED"}
         self.moves, self.commands, self.max_force, self.after_down, self.pumps_on, self.tared_at = [], [], 0.0, 0, False, []
@@ -100,7 +108,7 @@ class SimMachine:
         self.clock += s
 
     def encoder_deg(self):
-        return (self.pitch + self.zero + self.rng.gauss(0, 0.004)) % 360.0
+        return (self.encoder_sign * self.pitch + self.zero + self.rng.gauss(0, 0.004)) % 360.0
 
     def picture(self, width_mm):
         import numpy as np
@@ -134,6 +142,7 @@ class SimMachine:
         if on == "stale":
             self.frozen = self.frozen or lc; lc = self.frozen
         return {"webhooks": {"state": "ready"}, "load_cell": lc, "query_endstops": {"last_query": dict(self.last_query)}, "gcode_macro _STINGER": dict(self.v),
+                "save_variables": {"variables": dict(self.saved)}, "configfile": {"settings": self.settings},
                 **{f"gcode_button {k}": {"state": v} for k, v in self.buttons.items()}}
 
     def gcode(self, script):
@@ -149,6 +158,26 @@ class SimMachine:
                 self._run(line.strip())
             except ValueError as e:
                 raise Stopped(f"{line}: {e}") from e
+
+    # ---- a builder who answers stinger_run.check_directions() with what this machine really did
+    def forward(self, axis):
+        """does a positive command turn this axis the positive way? A ! on dir_pin turns it round"""
+        sec = f"stepper_{axis}" if axis in "xyz" else f"manual_stepper {axis}"
+        return (axis in self.backwards) == self.settings[sec]["dir_pin"].startswith("!")
+
+    def builder(self, text):
+        self.asked.append(text)
+        if "Ready?" in text:
+            return "y"
+        if "Hold the" in text:
+            self.held = text.split("Hold the ")[1][0].lower()
+        elif "Let go" in text:
+            self.held = None
+        elif "Which way" in text:
+            axis, d = self.seen_to_move
+            a = "n" if axis in self.dead else {"z": "ud", "y": "fb", "x": "ma", "pitch": "du", "geneva": "ca"}[axis][0 if d > 0 else 1]
+            return a
+        return ""
 
     # ---- interpreter
     def _to(self, kind="move", **t):
@@ -178,7 +207,17 @@ class SimMachine:
                     self.down = True
                     raise ValueError("Klipper is shutdown")
             self._to(**t)
+        elif c == "FORCE_MOVE":
+            if self.homed:
+                raise ValueError("simulator: FORCE_MOVE on a homed machine")
+            axis = kv["STEPPER"][-1]; d = float(kv["DISTANCE"]) * (1 if self.forward(axis) else -1)
+            self.seen_to_move = self.seen_to_move if d * float(kv["DISTANCE"]) == 0 or float(kv["DISTANCE"]) < 0 else (axis, d)
+            if axis not in self.dead:
+                self.p[axis.upper()] += d
         elif c == "G28":
+            if self.saved.get("directions") != " ".join([self.settings[s]["dir_pin"] for s in SETTINGS] + [self.settings[f"stepper_{a}"]["endstop_pin"] for a in "xyz"]):
+                raise ValueError("G28: directions not proven for this config")      # macros.cfg, [homing_override]
+            self.z_current, self.armed = 1.0, True
             for a, v in (("Y", 122.0), ("Z", 436.0), ("Y", 122.0), ("X", -111.0)):      # printer.cfg, [homing_override]
                 self._to("home", **{a: v}); self.homed.add(a)
         elif c == "SET_PITCH":
@@ -190,6 +229,18 @@ class SimMachine:
                 raise ValueError("INDEX: not homed, or outside swing height and pitch 0")
             n = int(kv["N"]); self.moves.append(dict(kind="index", pitch=round(self.pitch, 3), chamber=self.true_chamber(), n=n, a=[self.p[k] for k in "XYZ"], b=[self.p[k] for k in "XYZ"]))
             self.crank0 += self.crank_motor + 360.0 * n; self.crank_motor = 0.0
+        elif c == "MANUAL_STEPPER" and not self.homed:              # only check_directions() does this
+            if "MOVE" in kv:
+                axis, to = kv["STEPPER"], float(kv["MOVE"]); was = self.pitch_motor if axis == "pitch" else self.crank_motor
+                d = (to - was) * (1 if self.forward(axis) else -1)
+                if to > was:
+                    self.seen_to_move = (axis, d)
+                if axis not in self.dead and axis == "pitch":
+                    self.pitch += d
+            if kv["STEPPER"] == "pitch":
+                self.pitch_motor = float(kv.get("MOVE", kv.get("SET_POSITION")))
+            else:
+                self.crank_motor = float(kv.get("MOVE", kv.get("SET_POSITION")))
         elif c == "MANUAL_STEPPER" and kv["STEPPER"] == "pitch":
             if "SET_POSITION" in kv:
                 self.pitch_motor = float(kv["SET_POSITION"])
@@ -210,9 +261,22 @@ class SimMachine:
                     self.crank0 = c0 + hit - end
                 self.crank_motor = end
         elif c == "QUERY_ENDSTOPS":
-            self.last_query = {"manual_stepper geneva": int(self.hall_at(self.crank0 + self.crank_motor))}
+            self.last_query = {"manual_stepper geneva": int(self.hall_at(self.crank0 + self.crank_motor)),
+                               **{a: int(a == ({"x": "y", "y": "x"}.get(self.held, self.held) if self.swapped else self.held)) for a in "xyz"}}
         elif c == "LOAD_CELL_TARE":
             self.tare = self._cell(); self.tared_at.append(self.push()[0])       # the contact force at each tare: must be 0
+        elif c == "SAVE_VARIABLE":
+            self.saved[kv["VARIABLE"]] = ast.literal_eval(kv["VALUE"])
+        elif c == "GUARD_ARM":
+            self.armed = True
+        elif c == "SET_KINEMATIC_POSITION":
+            self.homed.clear()
+        elif c in ("Z_JOB_CURRENT", "Z_SAFE_CURRENT"):
+            if c == "Z_JOB_CURRENT" and not (self.armed and self.homed == set("XYZ")):
+                raise ValueError("Z_JOB_CURRENT: home first")
+            self.z_current = 1.85 if c == "Z_JOB_CURRENT" else 1.0; self.z_currents.append(self.z_current)
+        elif c == "SET_TMC_CURRENT":
+            pass
         elif c == "SET_GCODE_VARIABLE":
             self.v[kv["VARIABLE"]] = ast.literal_eval(kv["VALUE"])
         elif c == "PAUSE_JOB":

@@ -75,3 +75,31 @@ def test_the_record_and_the_report_carry_the_warning_also_from_the_cache(tmp_pat
         assert "WARNING" in rows[0]["plain"] and "WARNING" not in rows[1]["plain"] and "WARNING" not in rows[0]["text"]      # the text names the requirement: what_if compares two runs by it
         assert "may not hold" in (out / "explain.md").read_text()
         assert "NOMINAL ONLY" in json.dumps(rows[1]) and "NOMINAL ONLY" not in json.dumps(rows[0])
+
+
+# ---------------------------------------------------------------- a load cell in the load path
+def z_drive(monkeypatch, motor_a, **cell):
+    monkeypatch.setattr(drives.MT, "drive_effort", lambda *a, **k: {"rows": [{"t": i, "value": i * 10.0, "tau": 50.0, "inertial": 0.0} for i in range(3)], "peak_tau": 50.0})
+    return drives.check_drive(None, {"name": "lift", "joint": "j", "profile": {"accel": 1}, "motor": {"name": "17HS24-2104S", "current_a": motor_a}, "rotor_inertia_gcm2": 0,
+                                     "transmission": {"kind": "screw", "lead_mm": 2, "pitch_dia_mm": 7, "mu": [0.1, 0.16]}, "load_cell": {"safe_overload_n": 588, "mu": 0.08, **cell}})
+
+
+def test_planted_motor_that_can_break_its_load_cell_fails_with_the_number(monkeypatch):
+    """by hand: 0.76 N m x 1.85 / 2.1 = 0.6695 N m; Tr8x2 at mu 0.08 needs 3.5 mm x tan(5.197 + 4.734 deg) = 0.6128 N mm per N, so 1093 N"""
+    r = z_drive(monkeypatch, 1.85)
+    assert not r["pass"] and r["margin"] > 1.5 and r["load_cell"]["jam_n"] == pytest.approx(1093, abs=3)
+    assert "1093 N" in r["warning"] and "588 N" in r["warning"]
+
+
+def test_a_named_backup_makes_it_a_warning_and_a_weak_motor_is_silent(monkeypatch):
+    r = z_drive(monkeypatch, 1.85, backup="strap", start_current_a=1.0)
+    assert r["pass"] and "strap" in r["warning"] and r["load_cell"]["jam_n_at_start_current"] == pytest.approx(591, abs=3)
+    r = z_drive(monkeypatch, 0.9)
+    assert r["pass"] and "warning" not in r and r["load_cell"]["ok"]
+
+
+def test_a_load_cell_without_its_limit_or_arm_is_refused(monkeypatch):
+    with pytest.raises(BadJob, match="safe_overload_n"):
+        z_drive(monkeypatch, 1.0, safe_overload_n=0)
+    with pytest.raises(BadJob, match="arm_mm"):
+        drives.jam_force_n({"joint": "j", "motor": {"name": "23HS30-2804S"}, "transmission": {"kind": "worm", "ratio": 40}, "load_cell": {"safe_overload_n": 1}}, 1.0)

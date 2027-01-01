@@ -18,7 +18,11 @@ spec: {"name", "joint", "profile": {"from","to","accel","vmax"}, "loads": [...ma
          reaches 1.0x (no stall) and the required margin; a share under "min_probability" is a warning, whatever the nominal margin says. Every range is [low, high], uniform:
          {"mass": x factor on lumped and moving masses and on every downward load (weight), "mu": nut friction, "efficiency": worm (the running one; the starting one follows in the
           spec's own proportion) or belt, "extra_force": x factor on the largest extra_force_n, "motor_torque": x factor on the vendor's chart,
-          "samples": 2000, "seed": 1, "min_probability": 0.95}}
+          "samples": 2000, "seed": 1, "min_probability": 0.95},
+       "load_cell": optional, when a load cell carries this drive's force: what does the cell see when the axis runs into something and the motor stalls?
+         {"safe_overload_n": 588, "name", "mu": lowest nut friction (screw; default the lowest of the spec), "efficiency": highest (worm, belt; default 1.0),
+          "arm_mm": needed for a rotating joint, "start_current_a": a lower current used outside the job (reported beside it),
+          "backup": "what carries the load past the cell"}. More than the safe overload without a backup fails the drive; with one it is a warning that carries the number.}
 """
 import math
 import random
@@ -169,6 +173,32 @@ def _probability(mech, spec, loads, effort, rows, avail, j_rot, motor, who, need
             "min_probability": want, "ok": share(need_m) >= want}
 
 
+def jam_force_n(spec, current_a):
+    """the highest force the drive can put on whatever stops it: stall torque at this current through the transmission at its most favourable friction"""
+    tr, lc, who = spec["transmission"], spec["load_cell"], spec.get("name", spec["joint"])
+    t, kind = V.stall_nm(spec["motor"]["name"], float(current_a)), tr["kind"]
+    if kind == "screw":
+        return t / F.power_screw_torque(1.0, float(tr["lead_mm"]), float(tr["pitch_dia_mm"]), float(lc.get("mu", min(tr["mu"]))), tr.get("thread_angle_deg", 30.0))
+    e = _eff(lc.get("efficiency", 1.0), who)
+    if kind == "belt":
+        return t * e / (float(tr["travel_per_rev_mm"]) / (2 * math.pi) / 1000.0)
+    if not float(lc.get("arm_mm", 0)) > 0:
+        raise BadJob(f"drive '{who}': load_cell on a {kind} drive needs arm_mm, the distance from the joint's axis to the cell's force")
+    return t * (float(tr["ratio"]) if kind == "worm" else 1.0) * e / (float(lc["arm_mm"]) / 1000.0)
+
+
+def _overload(spec, current_a):
+    lc, who = spec["load_cell"], spec.get("name", spec["joint"])
+    safe = float(lc.get("safe_overload_n", 0))
+    if not (math.isfinite(safe) and safe > 0):
+        raise BadJob(f"drive '{who}': load_cell needs safe_overload_n, the force from the cell's datasheet")
+    out = {"cell": lc.get("name", "load cell"), "jam_n": round(jam_force_n(spec, current_a), 1), "current_a": current_a, "safe_overload_n": safe, "backup": lc.get("backup") or None}
+    if "start_current_a" in lc:
+        out["jam_n_at_start_current"] = round(jam_force_n(spec, lc["start_current_a"]), 1)
+    out["ok"] = out["jam_n"] <= safe
+    return out
+
+
 def check_drive(mech, spec, shared_loads=None, n=6):
     j = spec["joint"]
     who = spec.get("name", j)
@@ -241,4 +271,15 @@ def check_drive(mech, spec, shared_loads=None, n=6):
         if out["pass"] and not p["ok"]:
             out["warning"] = (f"{who}: the nominal margin {low:.2f}x passes, but only {p['p_required']:.0%} of {p['samples']} samples over the stated input ranges keep {need_m:g}x "
                               f"(wanted {p['min_probability']:.0%}); {p['p_no_stall']:.1%} never stall, worst {p['min']:.2f}x")
+    if spec.get("load_cell"):
+        c = out["load_cell"] = _overload(spec, cur)
+        if not c["ok"]:
+            t = f"{who}: in a jam the motor can put {c['jam_n']:.0f} N on the {c['cell']} at {cur:g} A, over its safe overload of {c['safe_overload_n']:g} N"
+            if "jam_n_at_start_current" in c:
+                t += f" ({c['jam_n_at_start_current']:.0f} N at the start-up current of {spec['load_cell']['start_current_a']:g} A)"
+            if c["backup"]:
+                t += f". What holds then: {c['backup']}"
+            else:
+                out["pass"], out["note"] = False, (out.get("note", "") + " " + t + ", and nothing else is named to carry it").strip()
+            out["warning"] = "; ".join(x for x in (out.get("warning"), t) if x)
     return out

@@ -77,11 +77,11 @@
  "requirements": {
   "angle_error_rss_deg": {
    "value": 0.11,
-   "source": "BUILD_r13_base.md sim v2 budget"
+   "source": "r13 error model (sim v2), budget"
   },
   "angle_error_worst_deg": {
    "value": 0.26,
-   "source": "BUILD_r13_base.md sim v2 worst case"
+   "source": "r13 error model (sim v2), worst case"
   },
   "wedge_stone_clearance_min_mm": {
    "value": 0.5,

@@ -18,7 +18,7 @@
   },
   {
    "ref": "ES1",
-   "type": "estop_nc2"
+   "type": "estop_nc"
   },
   {
    "ref": "K1",
@@ -191,8 +191,7 @@
    "SW_Z.2",
    "FL1.2",
    "FL2.2",
-   "LS.GND",
-   "ES1.4"
+   "LS.GND"
   ],
   "V5_PI": [
    "BK_PI.VOUT+",
@@ -379,10 +378,6 @@
   "V24_CAM": [
    "F_CAM.2",
    "BK_CAM.VIN+"
-  ],
-  "ESTOP_SENSE": [
-   "U1.DIAG7",
-   "ES1.3"
   ]
  },
  "drivers": [
@@ -410,6 +405,7 @@
    "socket": "M2",
    "type": "tmc5160t_pro_v1_0",
    "run_current_a": 1.85,
+   "config_current_a": 1.0,
    "klipper": "stepper_z",
    "cooled_by": "FAN1"
   },
@@ -593,15 +589,6 @@
    ],
    "awg": 24,
    "length_m": 1.25,
-   "type": "power"
-  },
-  {
-   "id": "E-stop sense",
-   "nets": [
-    "ESTOP_SENSE"
-   ],
-   "awg": 24,
-   "length_m": 0.3,
    "type": "power"
   },
   {

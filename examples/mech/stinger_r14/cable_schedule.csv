@@ -21,7 +21,6 @@ Mains inlet to 24 V supply,"IEC lead, fuse 3 A",397,0,550,switch + e-stop contac
 X end stop (on the Y plate),"2-core 24 AWG, C and NC",710,Y 312,1200,"with the X stepper cable; DIAG0. Route length taken from the X stepper row, the switch has no CAD position yet: measure before cutting"
 Y end stop (at the front end of the Y travel),"2-core 24 AWG, C and NC",1015,0,1200,"with the Y stepper cable; DIAG1. Same note"
 Z end stop (tower top),"2-core 24 AWG, C and NC",857,0,1050,"with the Z stepper cable; DIAG2. Same note"
-E-stop second contact,"2-core 24 AWG",100,0,300,DIAG7 to ground through the second NC block
 Driver fan,2-core 24 AWG with its own plug,100,0,300,FAN0
 Pi 4 regulator feed,"2-core 20 AWG, 2 A fuse at the supply end",300,0,500,"from the supply, ahead of the contactor"
 Octopus to Pi,USB-A to USB-C,200,0,500,inside the controller box
