@@ -618,6 +618,10 @@ def drape(job, out, log, **opts):
     if getattr(cl, "order", None) is not None:
         ws = cl.order.wrong_side() * 100
         checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
+    from .straight import check as straight_lines  # a buckled front passes every check above, but its zips and welts bend
+    sl = straight_lines([M["piece"].spec for M in G["meshes"]], job.get("hardware"), Xf, uv, tris, pid)
+    if sl:
+        checks["lines_straight"] = sl
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
