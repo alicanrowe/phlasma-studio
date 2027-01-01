@@ -31,6 +31,7 @@ def _summary(run):
     outs = run.get("outputs") or {}
     ev = [v for k, v in outs.items() if "evidence" in k or "record" in k]
     return {"status": run.get("status"), "failed_checks": run.get("failed_checks", []), "error": run.get("error"),
+            **({"not_checked": run["not_checked"]} if run.get("not_checked") else {}),
             "metrics": run.get("metrics", {}), "outputs": outs, "evidence_record": ev[0] if ev else None,
             "run_folder": run.get("out"), "seconds": run.get("seconds")}
 

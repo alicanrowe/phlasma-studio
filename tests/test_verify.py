@@ -133,7 +133,7 @@ def test_thermal_and_fatigue_closed_forms():
     assert L.safety_factor("soderberg", 100, 100, 200, 400, sy=300) == pytest.approx(1 / (0.5 + 1 / 3))
     assert L.safety_factor("gerber", 100, 0, 200, 400) == pytest.approx(2.0)
     se, k = L.marin_endurance_limit(600.0, "machined", 10.0)
-    assert k["ka"] == pytest.approx(4.51 * 600 ** -0.265) and k["kb"] == pytest.approx(1.24 * 10 ** -0.107) and se == pytest.approx(k["ka"] * k["kb"] * 300.0)
+    assert k["ka"] == pytest.approx(3.04 * 600 ** -0.217) and k["kb"] == pytest.approx(1.24 * 10 ** -0.107) and se == pytest.approx(k["ka"] * k["kb"] * 300.0)
     assert L.basquin_life(1.0, 600, 250) == math.inf
     assert L.basquin_life(0.9 * 600, 600, 250) == pytest.approx(1e3, rel=1e-6)           # the line passes through (1e3, 0.9 Sut)
     assert L.basquin_life(250.0000001, 600, 250) == pytest.approx(1e6, rel=1e-3)
@@ -642,9 +642,13 @@ def test_pressure_vessel_screen_matches_lame_and_plate_hand_calculations(tmp_pat
     assert s["stresses_mpa"]["axial"] == pytest.approx(3.0 * 900 / (ro ** 2 - 900), rel=1e-9)
     # thin-wall check: hoop is within 5 % of p ri / t + p/2 for a thin tube; here the von Mises fits yield / 2 = 138 MPa and the next thinner step would not
     assert s["stresses_mpa"]["von_mises"] <= 138.0 and (t == 2.0 or lame(3.0, 30, 30 + t - 0.5)[3] > 138.0)
-    # the cap: 3 (3 + 0.33) p a^2 / (8 t^2) with a = 30
-    assert s["cap_stress_mpa"] == pytest.approx(3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2), rel=1e-9)
-    assert cap_stress(3.0, 30, s["cap_thickness_mm"] - 1, 0.33) > 138.0
+    # the cap: simply supported on the bolt circle a, pressure on the bore c = 30 only. Centre moment (c^2 p / 4) [1.33 ln(a/c) + 1 - 0.67 c^2 / (4 a^2)], stress 6 M / t^2;
+    # the older 3 (3 + nu) p c^2 / (8 t^2) put the support at the bore, which the bolts do not do, and read low
+    a = s["bolt_circle_radius_mm"]
+    M = 900 * 3.0 / 4 * (1.33 * math.log(a / 30) + 1 - 0.67 * 900 / (4 * a * a))
+    assert s["cap_stress_mpa"] == pytest.approx(6 * M / s["cap_thickness_mm"] ** 2, rel=1e-9)
+    assert s["cap_stress_mpa"] > 3 * 3.33 * 3.0 * 900 / (8 * s["cap_thickness_mm"] ** 2)
+    assert cap_stress(3.0, 30, s["bolt_circle_radius_mm"], s["cap_thickness_mm"] - 1, 0.33) > 138.0
     assert s["end_force_n"] == pytest.approx(3.0 * math.pi * 900, rel=1e-9)
     assert s["verified"] is True and (tmp_path / "o" / "tube.step").exists()
     # a pressure no wall can hold fails loudly
@@ -1015,3 +1019,20 @@ def test_pour_plan_matches_hand_calculations_and_fails_bad_plans(tmp_path):
     for bad in ({"mix_pot_life_min": 8}, {"vent_diameters_mm": [0.3]}, {"cure_temperature_c": 5}, {"demold_after_h": 10}):
         assert run({**base, **bad}, "bad")[1]["plan_passes"] is False, bad
     assert "needs vents" in (lambda x: x[0].stdout + x[0].stderr)(run({k: v for k, v in base.items() if k != "vent_diameters_mm"}, "nv"))
+
+
+def test_a_generator_whose_drawing_fails_says_so(tmp_path, monkeypatch):
+    """The clamp's frame drawing used to fail (or lose its position callout) with the run still reported as clean."""
+    pytest.importorskip("OCP")
+    pytest.importorskip("skfem")
+    pytest.importorskip("pyamg")
+    from phlasma.cad import clamp as CL, drawing as DR
+    req = {"name": "c_clamp", "opening_mm": 60, "throat_mm": 40, "force_n": 1500, "hand_torque_nm": 4, "max_evaluations": 60}
+    r = CL.clamp(req, str(tmp_path / "a"), lambda *a, **k: None)
+    assert r["checks"]["drawings_written"]["pass"] and "4.9" in open(tmp_path / "a" / "frame.svg").read()
+
+    def broken(*a, **k):
+        raise ValueError("no projection")
+    monkeypatch.setattr(DR, "sheet", broken)
+    r = CL.clamp(req, str(tmp_path / "b"), lambda *a, **k: None)
+    assert not r["checks"]["drawings_written"]["pass"] and "no projection" in r["checks"]["drawings_written"]["errors"]["frame"]

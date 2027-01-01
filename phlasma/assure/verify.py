@@ -61,6 +61,8 @@ def _verify(rec, base, prev, expected_public_key, rerun, require_sealed):
     add(not weak, "every simulated verdict carries a probability of passing", rows=weak)
     noimp = [r["id"] for r in reqs if r.get("status") == "verified_imported" and not (r.get("result") or {}).get("from")]
     add(not noimp, "every imported number names where it came from", rows=noimp)
+    wrong = [r["id"] for r in reqs if r.get("status") in ("verified_imported", "failed") and not _number_agrees(r)]
+    add(not wrong, "every imported number agrees with its own verdict", rows=wrong)
     add((rec.get("solver_benchmarks") or {}).get("pass_") is True, "solver benchmarks (textbook answers) passed when the record was made")
     tr = rec.get("traceability", {})
     changed, gone = [], []
@@ -86,6 +88,17 @@ def _verify(rec, base, prev, expected_public_key, rerun, require_sealed):
     return out
 
 
+def _number_agrees(r):
+    """an imported row's status follows from the value, limit and operator printed beside it"""
+    q = r.get("result") or {}
+    if not {"value", "limit", "op"} <= set(q):
+        return r.get("status") != "verified_imported" and r.get("check") != "imported"
+    v, lim = q["value"], q["limit"]
+    if q["op"] not in ("<=", ">=") or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < float("inf") for x in (v, lim)):
+        return False
+    return (v <= lim if q["op"] == "<=" else v >= lim) == (r["status"] == "verified_imported")
+
+
 def _rerun(rec, base):
     from ..cad import evidence as Ev
     job = rec.get("job")
@@ -93,10 +106,14 @@ def _rerun(rec, base):
         return [dict(ok=False, text="record has no embedded job to re-run")]
     new = Ev.build(job, base)
     old = {r["id"]: r for r in rec["requirements"]}
-    diffs = []
+    seen = {r["id"] for r in new["requirements"]}
+    diffs = [r["id"] for r in rec["requirements"] if r["id"] not in seen]          # a row the job never held
+    if len(old) != len(rec["requirements"]):
+        diffs.append("duplicate ids")
     for r in new["requirements"]:
         o = old.get(r["id"])
-        if not o or o["status"] != r["status"]:
+        same = o and o["status"] == r["status"] and o.get("text") == r["text"] and all((o.get("result") or {}).get(k) == (r.get("result") or {}).get(k) for k in ("value", "limit", "op", "unit", "from"))
+        if not same:
             diffs.append(r["id"])
             continue
         a, b = (o.get("safety") or {}).get("p_pass"), (r.get("safety") or {}).get("p_pass")

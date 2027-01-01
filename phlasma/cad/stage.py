@@ -16,6 +16,7 @@ import json
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 LEADS = [(2.0, 2.0), (4.0, 2.0), (8.0, 2.0)]      # (lead mm, thread pitch mm): T8x2, T8x4 (P2), T8x8 (P2); pitch diameter from vendor.trapezoidal_pitch_diameter_mm
 
@@ -64,6 +65,11 @@ def stage(job, out, log, **opts):
     for k in ("x_travel_mm", "y_travel_mm", "payload_kg", "max_speed_mm_s", "accel_mm_s2"):
         if k not in req:
             raise BadJob(f"stage: requirements need {k!r}")
+    GC.check_requirements("stage", req, positive=("x_travel_mm", "y_travel_mm", "max_speed_mm_s", "accel_mm_s2", "max_plate_deflection_mm"), zero_ok=("payload_kg", "process_force_n", "process_force_height_mm", "resolution_mm", "rolling_mu"),
+                          factors=("required_margin", "rail_static_factor"), fractions=("run_current_fraction",))
+    unknown = [k for k in req.get("motors", []) if k not in V.PULLOUT]
+    if unknown or not req.get("motors", ["x"]):
+        raise BadJob(f"stage: motors must be named in the vendor chart table {sorted(V.PULLOUT)}; unknown: {unknown or 'none given'}")
     os.makedirs(out, exist_ok=True)
     design = build_design(req)
     mech, built = DS.build_design(design)
@@ -78,7 +84,9 @@ def stage(job, out, log, **opts):
     bw0, bd0 = 120.0 + float(req["x_travel_mm"]) + 20.0 + 40.0, float(req["y_travel_mm"]) + 140.0 + 20.0
     sp0, wd0 = max(bw0, bd0), min(bw0, bd0)
     W0 = (m_x + m_y + payload) * 9.81 + Fp0
-    bt0 = next((t for t in (15.0, 20.0, 25.0, 30.0) if W0 * sp0 ** 3 / (48 * E0 * (wd0 * t ** 3 / 12)) <= dmax0), 30.0)
+    bt0 = next((t for t in (15.0, 20.0, 25.0, 30.0) if W0 * sp0 ** 3 / (48 * E0 * (wd0 * t ** 3 / 12)) <= dmax0), None)
+    if bt0 is None:          # it used to go on with 30 mm and return a design that fails its own record
+        raise BadJob(f"stage: even a 30 mm base plate sags more than {dmax0:g} mm between its edges under {W0:.0f} N; shorten the travels, lower the payload or allow more with max_plate_deflection_mm")
     if bt0 != 15.0:
         req = {**req, "_base_thickness_mm": bt0}
         design = build_design(req)
@@ -97,10 +105,10 @@ def stage(job, out, log, **opts):
                 spec = _spec(req, axis, motor, lead, pitch, parts, payload, mass, cur)
                 try:
                     r = DR.check_drive(mech, spec)
-                    row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": float(r["margin"]), "within_chart": bool(r.get("within_chart", False)), "rpm_max": r.get("motor_rpm_max"), "spec": spec}
+                    row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": float(r["margin"]), "within_chart": bool(r.get("within_chart", False)), "rpm_max": r.get("motor_rpm_max"), "spec": spec, "margin_exact": float(r.get("margin_exact", r["margin"]))}
                 except Exception as e:
                     row = {"axis": axis, "motor": motor, "lead_mm": lead, "run_current_a": cur, "margin": 0.0, "within_chart": False, "error": str(e)[:100], "spec": spec}
-                row["pass"] = bool(row["within_chart"] and row["margin"] >= need)
+                row["pass"] = bool(row["within_chart"] and row.get("margin_exact", 0.0) >= need)
                 table.append(row)
                 cands.append(row)
             ok = [c for c in cands if c["pass"]]
