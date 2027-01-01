@@ -123,9 +123,13 @@ Interface `at` and sizes, `size_mm`, `limits` and `stated_dims` may use the same
     "material_name": "copper"                                             the request's material when the table has none like it: the run is refused by name
     "read_by": "language model"                                           set by accept()
 
-Grounding of an outside reading: every quote must occur in the text (case, spaces and quotation marks do not matter; "..." skips words); a stated dim's value must be what its quote says; a number in an
-element must be in the text, a dim, or listed with a why; every number of the text must be covered by the quote of something whose value it is, by a load or limit, or by a note. Number words that are not
-clearly counts, and repeated numbers, are doubts. The built-in grammar's list of unknown words is not applied. Every problem is one sentence; `BadSpec.problems` has them all.
+Grounding of an outside reading catches three things: a number that was dropped, converted wrongly, or invented. Errors are: a length, angle, load or limit of the text that no quote covers and nothing uses;
+a value that is its quote's number without the unit ("2 inch" given as 2), or that neither its quote, the text nor simple arithmetic on the quote gives; a load or limit that is not the request's own number;
+an element whose quote has a length it does not use while it uses one the request does not have; a load or mass set aside in a note. Everything else passes and is a doubt: a number that stands in the quote
+of an element which does not show it ("45 degree bevel"), a quote that is not word for word (punctuation and left-out words never matter), a bound kept with a margin, play round a stated bolt or pole,
+number words, a missing reason (the value is then listed in `assumed` with "the reader gave no reason"), an unknown factor in `derived` outside loads and limits. Unit factors (lbf, kgf, psi, inch, foot), halves and small whole
+numbers need no source. All problems come in one go, each one sentence, also those of the facts, and also what does not build: `accept()` builds the described solid once at the middle of its free ranges
+and names every element that fails (a doubt when only the middle fails). `BadSpec.problems` has them all.
 
 **Interface kind `region`**: `{"kind": "region", "min": [x,y,z], "max": [x,y,z], "restraint": "clamped"|"supported"}`: the surface inside that box, for supports and loads on described solids.
 "supported" holds only the direction of `normal` (plus the minimum needed to stop rigid motion). `restraint` is null unless the role is fixed (then "clamped" by default); a missing `at` becomes the box's centre.
@@ -150,6 +154,6 @@ its `quote`, and with a `why` when the number comes from a standard the quote on
 | limit | `deflection_mm` \| `mass_g` \| `safety_factor` |
 | material, process | `name` |
 
-`facts.cross(spec, facts)` compares the readings before anything is built: material, process, limits, loads present, and at least as many holes as the facts count.
+`facts.cross(spec, facts)` compares the readings before anything is built: material, process, limits and loads present. Fewer holes than the facts count is a doubt here; the judge counts them on the solid.
 Contradictory, vague or more-than-one-part readings refuse the run with the reading's own reason. When a run fails, `make.json` has `feedback`: a list of plain sentences meant for the reader's next try.
 Retries: a reader may be given `feedback` (`llm_spec.prompt_retry`) and try again at most twice; the number of tries is recorded.

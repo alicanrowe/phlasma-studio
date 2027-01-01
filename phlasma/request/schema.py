@@ -43,6 +43,9 @@ TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
 
 
+NO_WHY = "the reader gave no reason"
+
+
 class BadSpec(BadJob):
     def __init__(self, problems):
         self.problems = list(dict.fromkeys(problems))
@@ -214,19 +217,19 @@ def _names(expr):
         return set()
 
 
-def _dims(raw):
+def _dims(raw, c=None):
     if raw is None:
         return {}
     if not isinstance(raw, dict):
         raise BadJob(f"dims must be an object of named numbers, got {raw!r}")
-    c, out = _Collect(), {}
+    own, c, out = c is None, c or _Collect(), {}
     for name, d in raw.items():
         key = f"dims.{name}"
         with c:
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", name) or "__" in name or name in D._FUNCS or name == "pi":
                 raise BadJob(f"{key}: a dim name is letters, digits and single '_', and not a function name")
-            if isinstance(d, (int, float)) and not isinstance(d, bool):
-                raise BadJob(f"{key} is a bare number; write {{\"value\": {d:g}, \"quote\": \"words of the request\"}} or {{\"value\": {d:g}, \"why\": \"...\"}}")
+            if isinstance(d, (int, float, str)) and not isinstance(d, bool):
+                d = {"expr": d} if isinstance(d, str) else {"value": d}
             _keys(d, ("value", "quote", "why", "free", "int", "expr"), key)
             kind = [k for k in ("value", "free", "expr") if d.get(k) is not None]
             if len(kind) != 1:
@@ -245,18 +248,38 @@ def _dims(raw):
             else:
                 e = {"expr": str(d["expr"]), **e}
             if kind[0] != "expr" and "quote" not in e and "why" not in e:
-                raise BadJob(f"{key} needs a quote (the words of the request that state it) or a why (the reason you chose it)")
+                e["why"] = NO_WHY
             out[name] = e
-    c.done()
+    if own:
+        c.done()
     order, left = {}, dict(out)          # a dim may use any other; the parameters of a feature tree only earlier ones
     while left:
         ready = [n for n, d in left.items() if not (_names(d.get("expr", 0)) & set(left))]
         if not ready:
-            raise BadJob(f"dims: {', '.join(left)} are defined by each other")
+            c.problems.append(f"dims: {', '.join(left)} are defined by each other")
+            if own:
+                c.done()
+            break
         for n in ready:
             order[n] = left.pop(n)
-    _env(order, "mid")
+    for n in list(order):          # one wrong expression does not hide the next
+        with c:
+            _env({k: v for k, v in order.items() if k == n or k in _needs(order, n)}, "mid")
+            continue
+        order.pop(n)
+    if own:
+        c.done()
     return order
+
+
+def _needs(dims, n):
+    """every dim that the dim n is made from"""
+    out, left = set(), [n]
+    while left:
+        for k in _names(dims.get(left.pop(), {}).get("expr", 0)) & set(dims) - out:
+            out.add(k)
+            left.append(k)
+    return out
 
 
 def _env(dims, pick="mid", **fixed):
@@ -400,7 +423,7 @@ def _feature(f, n, vals, earlier):
                 if not isinstance(v, bool):
                     raise BadJob(f"{key}.{k} must be true or false, got {v!r}")
             elif how == "id":
-                if v not in earlier:
+                if str(v) not in earlier:
                     raise BadJob(f"{key}.of names {v!r}, which is not an earlier element of solid")
                 if earlier[v] in ("fillet", "chamfer"):
                     raise BadJob(f"{key}.of names the {earlier[v]} {v!r}; only solids, holes and patterns can be repeated")
@@ -438,10 +461,8 @@ def _feature(f, n, vals, earlier):
         for k in ("quote", "why"):
             if f.get(k) is not None:
                 _words(f[k], f"{key}.{k}")
-        if not f.get("quote") and not f.get("why"):
-            raise BadJob(f"{key} needs a quote (the words of the request it comes from) or a why (the reason the part needs it)")
     c.done()
-    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid}, num
+    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid, **({} if f.get("quote") or f.get("why") else {"why": NO_WHY})}, num
 
 
 def _edges(v, key, earlier):
@@ -455,7 +476,7 @@ def _edges(v, key, earlier):
     else:
         raise BadJob(f"{key}.edges must be \"vertical\", \"all\", {{\"parallel\": \"x\", \"of\": id}} or {{\"between\": [id, id]}}, got {v!r}")
     for i in names:
-        if i not in earlier:
+        if str(i) not in earlier:
             raise BadJob(f"{key}.edges names {i!r}, which is not an earlier element of solid")
 
 
@@ -479,7 +500,8 @@ def _outline(v, k, key, val):
             out.append(x[:2])
     if len(out) < 3:
         raise BadJob(f"{key} needs at least 3 corners")
-    _simple(out, key)
+    if not arcs:          # through an arc's middle point a sound outline can seem to cross itself; the build looks at the real one
+        _simple(out, key)
     return out
 
 
@@ -496,16 +518,17 @@ def _simple(pts, key):
             raise BadJob(f"{key} crosses itself between corners {i + 1} and {j + 1}; list the corners in order round the outline")
 
 
-def _solid(raw, vals):
-    c, out, earlier = _Collect(), [], {}
+def _solid(raw, vals, c=None):
+    own, c, out, earlier = c is None, c or _Collect(), [], {}
     for n, f in enumerate(raw):
         with c:
             g, _ = _feature(f, n, vals, earlier)
             out.append(g)
         if isinstance(f, dict):
             earlier[str(f.get("id") or f"s{n}")] = f.get("type")          # also a wrong one, so that later elements are not blamed for it
-    c.done()
-    if out and (out[0]["type"] not in SOLID or "mode" not in SOLID[out[0]["type"]][1] or out[0].get("mode", "add") != "add"):
+    if own:
+        c.done()
+    if out and (own or out[0]["id"] == str((raw[0] if isinstance(raw[0], dict) else {}).get("id") or "s0")) and (out[0]["type"] not in SOLID or "mode" not in SOLID[out[0]["type"]][1] or out[0].get("mode", "add") != "add"):
         raise BadJob(f"solid.{out[0]['id']}: the first element must add material")
     return out
 
@@ -570,7 +593,7 @@ def doubts(spec):
     return out
 
 
-def validate(spec):
+def validate(spec, problems=None):
     from .matdb import MATERIALS
     _keys(spec, TOP, "spec")
     if spec.get("schema", SCHEMA) != SCHEMA:
@@ -593,11 +616,10 @@ def validate(spec):
     # described solid. Everything below may use expressions of dims; those that no free dim touches become numbers here and are remembered in `exprs`
     dims, vals, solid = {}, {}, []
     with c:
-        dims = _dims(spec.get("dims"))
+        dims = _dims(spec.get("dims"), c)
         vals = _env(dims)
-    if not c.problems or dims or not spec.get("dims"):
-        with c:
-            solid = _solid(_list(spec, "solid"), vals)
+    with c:
+        solid = _solid(_list(spec, "solid"), vals, c)
     if dims or solid:
         s["dims"], s["solid"] = dims, solid
     got, lists, bad_ids = {}, {}, set()
@@ -609,23 +631,23 @@ def validate(spec):
                 lists[part].append(_plug(f, path, dims, vals, got))
             except BadJob as e:
                 c.problems.append(str(e))
-                bad_ids.add(f.get("id"))
+                bad_ids.add(str(f.get("id")) if isinstance(f, dict) else "")
     s["interfaces"] = []
     for i, f in enumerate(lists["interfaces"]):
         n = len(c.problems)
         with c:
             s["interfaces"].append(_interface(f, i))
         if len(c.problems) > n and isinstance(f, dict):
-            bad_ids.add(f.get("id"))
+            bad_ids.add(str(f.get("id")))
     ids = [f["id"] for f in s["interfaces"]]
     for i in dict.fromkeys(i for i in ids if ids.count(i) > 1):
         c.problems.append(f"interfaces: the id {i!r} is used twice")
     first = next((f for f in s["interfaces"] if f["role"] == "fixed"), None)
-    if first and not solid and first["at"] != [0, 0, 0]:          # a described solid has its own coordinates
+    if first and not solid and not spec.get("solid") and first["at"] != [0, 0, 0]:          # a described solid has its own coordinates
         c.problems.append(f"interfaces: the first fixed interface ({first['id']}) must sit at [0, 0, 0], got {first['at']}")
 
     def known(i, key):
-        if i not in ids and i not in bad_ids:
+        if i not in ids and str(i) not in bad_ids:
             raise BadJob(f"{key} names the interface {i!r}, which is not in interfaces ({', '.join(ids) or 'none'})")
         return i
     s["loads"] = []
@@ -699,10 +721,27 @@ def validate(spec):
         s["unsupported"] = _list(spec, "unsupported")
         if not all(isinstance(u, str) and u for u in s["unsupported"]):
             raise BadJob("unsupported must be a list of phrases")
-    c.done()
-    if not s["interfaces"] and not s["size_mm"] and not solid and not s["missing"] and not s["unsupported"]:
+    if c.problems:
+        lost = {str(n) for n in (spec["dims"] if isinstance(spec.get("dims"), dict) else ()) if n not in dims}          # what is wrong with a dim is said once, not again by everything that uses it
+        c.problems = [x for x in c.problems if not any(f"{n!r}, which is not in dims" in x for n in lost)] or c.problems
+    if problems is None:
+        c.done()
+    elif c.problems:
+        problems += dict.fromkeys(c.problems)
+        kept, types = [], {}
+        for n, f in enumerate(solid):          # only what stands without the broken elements
+            try:
+                _feature(f, n, vals, types)
+            except BadJob:
+                continue
+            kept.append(f)
+            types[f["id"]] = f["type"]
+        solid = s["solid"] = kept
+        for k, v in (("material", None), ("process", None), ("unsupported", [])):
+            s.setdefault(k, v)
+    if not problems and not s["interfaces"] and not s["size_mm"] and not solid and not s["missing"] and not s["unsupported"]:
         raise BadJob("the spec has no interfaces, no solid and no size, so there is nothing to build")
-    if dims and not solid and not s["interfaces"] and not s["missing"] and not s["unsupported"]:
+    if not problems and dims and not solid and not s["interfaces"] and not s["missing"] and not s["unsupported"]:
         raise BadJob("the spec has dims but no solid and no interfaces that use them")
     # every choice the reader made is listed
     have = {a["key"] for a in s["assumed"]}
@@ -744,7 +783,8 @@ def refusal(spec):
 
 # ---------------------------------------------------------------- grounding
 _KIND_OF = {"force_n": "FK", "moment_nmm": "T", "pressure_mpa": "P", "max_mass_g": "K", "count": "C", "min_safety_factor": "CJ"}          # key -> token kinds a value may come from; every other key is a length
-_CONST = {G0, LB, 25.4, 0.5, 1.0, 2.0, 3.0, 4.0, 1000.0, -1.0}          # may appear in a derived expression without being in the text: unit factors, halves and small multiples
+_CONST = (G0, LB, LB * G0, 25.4, 304.8, 0.0254, 0.3048, LB * G0 / 25.4 ** 2, math.pi, 60.0, 90.0, 180.0, 360.0, *(float(10 ** k) for k in range(1, 7)), *(float(k) for k in range(13)), 0.5, 0.25, 0.75, 1.5, 0.1, 0.01, 0.001)
+# may appear in a derived expression without being in the text: unit factors (kgf, lb, lbf, inch, foot, psi), halves and small whole numbers
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 
 
@@ -829,27 +869,38 @@ def _plain(t):
 
 def spans(quote, text):
     """[(start, end)] of every place `quote` stands in `text`, whatever the case and the spaces; "..." in a quote skips words. [] when it is not there"""
-    parts, t = [p.split() for p in re.split(r"\.\.\.|…", _plain(quote)) if p.strip(" .,;:")], _plain(text)
+    t, word = _plain(text), r"\d+(?:\.\d+)?|[^\W\d_]+|\S"
+    parts = [[w for w in re.findall(word, p) if w.isalnum() or "." in w and len(w) > 1 or w in '#"/%°ø'] for p in re.split(r"\.\.\.|…", _plain(quote).strip(" .,;:'\""))]
+    parts = [p for p in parts if p]
     if not parts:
         return []
 
-    def pat(ws):
-        a, b = (r"(?<![\d.])" if ws[0][0].isdigit() else ""), (r"(?![\d]|\.\d)" if ws[-1][-1].isdigit() else "")
-        return a + r"\s+".join(re.escape(w) for w in ws) + b
-    first = []
-    for ws in parts:          # quotation marks round the quote, or its last full stop, are not part of the request
-        ws[0], ws[-1] = ws[0].lstrip("'") or ws[0], (ws[-1].rstrip(".,;:'") or ws[-1])
+    def pat(ws):          # punctuation and spaces between the words do not matter, but a number is matched whole
+        a, b = (r"(?<![\d.])(?<!\d/)" if ws[0][0].isdigit() else r"(?<![^\W\d_])" if ws[0].isalpha() else ""), (r"(?!\d|\.\d|/\d)" if ws[-1][-1].isdigit() else r"(?![^\W\d_])" if ws[-1].isalpha() else "")
+        return a + r"[^\w/#\"%°]*".join(re.escape(w) for w in ws) + b
+    got = []
     for m in re.finditer(pat(parts[0]), t):
-        got, at = [(m.start(), m.end())], m.end()
+        run, at = [(m.start(), m.end())], m.end()
         for ws in parts[1:]:
             n = re.compile(pat(ws)).search(t, at)
             if not n:
                 break
-            got.append((n.start(), n.end()))
+            run.append((n.start(), n.end()))
             at = n.end()
         else:
-            first += got
-    return first
+            got += run
+    words = [w for p in parts for w in p]
+    if not got and len(words) > 2 and len(parts) == 1:          # words left out without the dots: all of them, in order, not too far apart
+        for m in re.finditer(pat(words[:1]), t):
+            run = [(m.start(), m.end())]
+            for w in words[1:]:
+                n = re.compile(pat([w])).search(t, run[-1][1])
+                if not n or n.start() - run[-1][1] > 40:
+                    break
+                run.append((n.start(), n.end()))
+            else:
+                return run
+    return got
 
 
 _COUNT = {1: r"\b(?:a|an|one|single|once|1)\b", 2: r"\b(?:two|pair|both|double|twin|twice|each (?:end|side)|either (?:end|side))\b", 3: r"\b(?:three|triple|triangle|triangular)\b", 4: r"\b(?:four|quad|each corner|(?:the |all )?corners)\b"}
@@ -882,6 +933,12 @@ def readings(text):
             t["vals"] = {float(t["v"][1:])} if t["k"] == "S" else set()
             if t.get("len"):
                 t["vals"].add(float(t["len"]))
+        m = re.match(r"(?:\s*(?:x|by|×|\*)\s*\d+(?:\.\d+)?)*?\s*(?:x|by|×|\*)\s*\d+(?:\.\d+)?\s*(mm|cm|m)\b", text[b:], re.I) if t["k"] == "L" and isinstance(n, (int, float)) and re.fullmatch(r"[\d.]+", t["raw"]) else None
+        if m:          # "40 x 30 mm x 1/8 inch": the nearest unit, not the last one
+            t["vals"].add(n * {"mm": 1.0, "cm": 10.0, "m": 1000.0}[m[1].lower()])
+        m = re.match(r"(?:'|\s?f(?:oo|ee)?t)[\s-]*(\d+(?:\.\d+)?)\s*(?:\"|in)", text[b:]) if t["k"] in "CL" and isinstance(n, (int, float)) else None
+        if m:          # 5'6"
+            t["vals"] |= {304.8 * n, 304.8 * n + 25.4 * float(m[1])}
         if t["k"] == "C" and re.match(r"(?:[- ]?(?:2?rs|zz|2z))?\s+(?:ball\s+|thin\s+|deep\s+groove\s+)*bearings?\b", text[b:], re.I) and re.fullmatch(r"[1-7]\d{2,4}", t["raw"]):
             t["k"], t["vals"] = "B", set()          # a bearing number the table does not hold
         left, right = text[max(0, a - 2):a], text[b:b + 2]
@@ -925,37 +982,71 @@ _FREE_IN_EXPR = {0.0, 0.01, 0.1, 0.2, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 8
 _FREE_ALONE = {0.0, 1.0, 2.0}
 
 
-def _items(s, text, q):
-    """everything in the spec that quotes the request -> ([item], [sentence]); an item covers a number of the text when its quote does and its values include it"""
-    items, bad = [], []
-    vals, num = env(s), numbers(s)
+def _raw(v, q):
+    """v is a length of the text with its unit forgotten ("2 inch" given as 2)"""
+    return any(t["k"] == "L" and t["u"] not in ("mm", None) and isinstance(t.get("n"), (int, float)) and not _close(t["n"], t["v"]) and _close(v, t["n"]) and not any(_close(v, x) for x in t["vals"]) for t in q) and not any(_close(v, x) for t in q for x in t["vals"])
 
-    def where(quote, key):
+
+def fair(v, quote, at, q):
+    """what a number given with a quote is worth: (None | "doubt" | "error", the words for it)"""
+    mine, low = [t for t in q if _in(t, at)], _plain(quote)
+    says = ", ".join(_say(t) for t in mine if t["vals"]) or "no number"
+    near = [x for t in mine if t["k"] not in "FKTP" for x in t["vals"]]
+    if any(_close(v, x) for t in mine for x in t["vals"]) or any(_close(v, k) and re.search(p, low) for k, p in _COUNT.items()):
+        return None, says
+    if _raw(v, mine or q):
+        return "error", says
+    if any(_close(v, x) for t in q for x in t["vals"]):
+        return "doubt", says + ", though the request has the number elsewhere"
+    if re.search(r"\b(?:at least|min(?:imum)?|or more|more than|over|above|no less)\b", low) and any(x <= v <= 2 * x for x in near) or re.search(r"\b(?:at most|max(?:imum)?|or less|less than|under|below|no more|up to|within)\b", low) and any(x / 2 <= v <= x for x in near):
+        return "doubt", says + ", a limit that it keeps"
+    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
+        return "doubt", says + ", so this is that size with some play"
+    if any(t["k"] == "L" and 0 < abs(v - x) <= 0.12 * x for t in mine for x in t["vals"]):          # a length of the quote, not quite: a slip, whatever standard the quote names as well. MY CHOICE
+        return "error", says
+    if any(t["k"] in "UNB" or t["k"] == "S" and 0.7 * float(t["v"][1:]) <= v <= 2.5 * float(t["v"][1:]) for t in mine):          # from a tapping drill to a head or washer. MY CHOICE
+        return "doubt", f"{', '.join(t['raw'] for t in mine if t['k'] in 'SUNB')}: taken as what that standard size means"
+    if re.search(r"#\s?\d|\b(?:ga|gauge|no\.?|number|schedule|dn|nps|iso|din|ansi|type|size|lumber|timber|extrusion|profile)\b", low) or any(t.get("code") for t in mine):
+        return "doubt", says + ", a name whose size a standard gives"
+    few = [x for t in mine if t["k"] in "LC" for x in t["vals"]][:8]
+    if any(_close(v, y) for x in few for y in (x / 2, 2 * x)) or any(_close(v, y) for a, b in itertools.permutations(few, 2) for y in (a + b, a - b, a * b, a / b if b else 0) if y > 0):
+        return "doubt", says + ", from which it follows by arithmetic"
+    return "error", says
+
+
+def _items(s, text, q):
+    """everything in the spec that quotes the request -> ([item], [errors], [doubts], [numbers chosen without a reason]); an item covers a number of the text when its quote does"""
+    items, bad, odd, chosen = [], [], [], []
+    vals, num = env(s), numbers(s)
+    full = max(60, 0.6 * len(text))          # a quote of nearly the whole request points at nothing. MY CHOICE
+
+    def add(key, quote, values, why=False, **k):
         at = spans(quote, text)
         if not at:
-            bad.append(f"{key}: the quote {quote!r} is not in the request; copy the words exactly")
+            odd.append(f"{key}: the quote {quote!r} is not in the request")
+        items.append({"key": key, "at": at, "vals": values, "why": why, "short": len(quote) <= full, **k})
         return at
-    inside = lambda at: [t for t in q if any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
     for n, d in s.get("dims", {}).items():
+        key, v = f"dims.{n}", d.get("value")
         if not d.get("quote"):
+            if v is not None and d.get("why") == NO_WHY and _raw(v, q):
+                bad.append(f"{key} is {v:g}, a number of the request without its unit; convert it to mm")
             continue
-        at, key = where(d["quote"], f"dims.{n}"), f"dims.{n}"
-        mine = inside(at)
-        if at and "value" in d and not d.get("why"):
-            v = d["value"]
-            if not any(_close(v, x) for t in mine for x in t["vals"]) and not any(_close(v, k) and re.search(p, _plain(d["quote"])) for k, p in _COUNT.items()):
-                says = ", ".join(_say(t) for t in mine if t["vals"])
-                bad.append(f"{key} is {v:g}, but its quote {d['quote']!r} says {says or 'no number'}; give the number as stated (in mm), use expr for arithmetic, or add a why")
-        elif at and "free" in d and mine:
+        at = add(key, d["quote"], [vals[n]], bool(d.get("why")), range=d.get("free"))
+        if v is not None and not d.get("why"):
+            how, says = fair(v, d["quote"], at, q)
+            if how == "error":
+                bad.append(f"{key} is {v:g}, but its quote {d['quote']!r} {'says ' + says if at else 'is not in the request and neither is the number'}; give the number as stated (in mm), use expr for arithmetic, or add a why")
+            elif how:
+                odd.append(f"{key} is {v:g} and its quote {d['quote']!r} says {says}")
+        elif at and d.get("free") and not d.get("why"):
             lo, hi = d["free"]
-            ls = [x for t in mine if t["k"] in "LCA" for x in t["vals"]]
-            if ls and not d.get("why") and not any(lo - 1e-6 <= x <= hi + 1e-6 for x in ls):
-                bad.append(f"{key}.free is {lo:g} to {hi:g}, but its quote {d['quote']!r} says {', '.join(_say(t) for t in mine if t['vals'])}")
-        rng = d.get("free")
-        items.append({"key": key, "at": at, "vals": [vals[n]], "range": rng, "names": bool(d.get("why"))})
+            ls = [(t, x) for t in q if _in(t, at) and t["k"] in "LCA" for x in t["vals"]]
+            if ls and not any(lo - 1e-6 <= x <= hi + 1e-6 for _, x in ls):
+                (bad if _raw(lo, [t for t, _ in ls]) or _raw(hi, [t for t, _ in ls]) else odd).append(f"{key}.free is {lo:g} to {hi:g}, but its quote {d['quote']!r} says {', '.join(dict.fromkeys(_say(t) for t, _ in ls))}")
     each = {}
     for f in s.get("solid", []):
-        v = list(num[f["id"]].values())
+        key, v = f"solid.{f['id']}", list(num[f["id"]].values())
         if not f["type"].startswith("pattern"):
             each.setdefault(_plain(f.get("quote", "")), []).append(f["id"])
         if f["type"] == "pattern_rect":
@@ -963,30 +1054,32 @@ def _items(s, text, q):
         v += [abs(x) for x in v] + [2 * abs(x) for k, x in num[f["id"]].items() if k.startswith(("r", "profile"))]
         v += [vals[k] for k in set().union(*(_names(e) for e in _strings(f))) if k in vals]
         for path, x, in_expr in _literals(f):
-            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr or "deg" in path else _FREE_ALONE) or path == "csk.angle_deg" and x == 82:
+            if any(_close(x, y) for t in q for y in t["vals"]) or abs(x) in (_FREE_IN_EXPR if in_expr or "deg" in path else _FREE_ALONE) or path in ("csk.angle_deg", "n"):
                 continue
-            if f.get("why"):
-                continue
-            bad.append(f"solid.{f['id']}.{path} uses {x:g}, which is not in the request; make it a dim with a why")
+            if _raw(x, q):
+                bad.append(f"{key}.{path} uses {x:g}, a number of the request without its unit; convert it to mm")
+            elif f.get("why") in (None, NO_WHY):
+                chosen.append({"key": f"{key}.{path}", "value": x, "why": "not in the request; the reader gave no reason"})
         if f.get("quote"):
-            items.append({"key": f"solid.{f['id']}", "at": where(f["quote"], f"solid.{f['id']}"), "vals": v, "text": str(f.get("thread", "")), "names": True, "count": bool(f.get("why")), "shared": _plain(f["quote"])})
+            add(key, f["quote"], v, bool(f.get("why")), text=str(f.get("thread", "")), shared=_plain(f["quote"]))
     for it in items:
         if "shared" in it:          # "four holes" given as four elements with one quote
             it["vals"] = [*it["vals"], len(each.get(it["shared"], []))]
     for f in s["interfaces"]:
         if f.get("quote"):
-            v = [x for _, _, x in _leaves({**s, "interfaces": [f], "loads": [], "size_mm": {}, "features": [], "limits": {}, "stated_dims": [], "keepouts": []}) if isinstance(x, (int, float))]
-            items.append({"key": f"interfaces.{f['id']}", "at": where(f["quote"], f"interfaces.{f['id']}"), "vals": v, "names": True})
+            add(f"interfaces.{f['id']}", f["quote"], [x for _, _, x in _leaves({**s, "interfaces": [f], "loads": [], "size_mm": {}, "features": [], "limits": {}, "stated_dims": [], "keepouts": []}) if isinstance(x, (int, float))], bool(f.get("why")))
     for i, w in enumerate(s["loads"]):
         if w.get("quote"):
-            items.append({"key": f"loads.{i}", "at": where(w["quote"], f"loads[{i}]"), "vals": [], "names": False})
+            add(f"loads.{i}", w["quote"], [])
+            if not items[-1]["at"]:
+                bad.append(f"loads[{i}]: the quote {w['quote']!r} is not in the request; copy the words exactly")
+                odd.pop()
     for i, n in enumerate(s.get("notes", [])):
-        at = where(n["quote"], f"notes[{i}]")
-        for t in inside(at):
-            if t["k"] in "FKTP":
+        at = add(f"notes.{i}", n["quote"], [], all=True)
+        for t in q:
+            if t["k"] in "FKTP" and _in(t, at) and not t.get("code"):
                 bad.append(f"notes[{i}] sets {t['raw']!r} aside, but a load or a mass limit may not be dropped; give it in loads or limits, or in unsupported")
-        items.append({"key": f"notes.{i}", "at": at, "all": True})
-    return items, bad
+    return items, bad, odd, chosen
 
 
 def _strings(f):
@@ -1005,36 +1098,38 @@ def _strings(f):
     return out
 
 
+def _in(t, at):
+    return any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)
+
+
 def _covers(it, t):
-    if not any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in it["at"]):
-        return False
-    if it.get("all"):
-        return True
-    if t["k"] in "SUNBHI" and (it["names"] or t["k"] == "S"):          # a standard's name: what it stands for is in the value and its why
-        return True
-    if it.get("text") and t["raw"].strip('"') in it["text"]:
-        return True
-    if it.get("range") and any(it["range"][0] - 1e-6 <= x <= it["range"][1] + 1e-6 for x in t["vals"]):
-        return True
-    if t["k"] == "C" and (it.get("count") or it["names"] and it["key"].startswith("dims.")):          # "VESA 100", "pi 4"; "at least 30 holes" made as 36
-        return True
-    if it["names"] and it["key"].startswith("dims.") and any(0.7 * x <= v * k <= 1.4 * x for x in t["vals"] for v in it["vals"] for k in (1, 2)):          # a fit: "for a 28 mm pole" made 28.6, or given as a radius; its why says so
-        return True
-    return any(_close(x, v) for x in t["vals"] for v in it["vals"])
+    """"yes", "quoted" (the words are quoted, the number is not among the values) or None"""
+    if not _in(t, it["at"]):
+        return None
+    if it.get("all") or t["k"] not in "LCAJFKTP" or it.get("text") and t["raw"].strip('"') in it["text"]:          # a note; a standard's name, a speed, a temperature
+        return "yes"
+    if it.get("range") and any(it["range"][0] - 1e-6 <= x <= it["range"][1] + 1e-6 for x in t["vals"]) or any(_close(x, v) for x in t["vals"] for v in it["vals"]):
+        return "yes"
+    if it["why"] and (t["k"] == "C" or any(0.7 * x <= v * k <= 1.4 * x for x in t["vals"] for v in it["vals"] for k in (1, 2))):          # "VESA 100"; "at least 30" made 36; a 28 mm pole in a 28.6 hole. The why says so
+        return "yes"
+    return "quoted" if it["short"] else None
 
 
-def ground(spec, text=None):
-    """every number of the spec has a source and every number of the text has a use. BadSpec for the first; `unused_numbers` (the caller refuses) for the second; `doubts` are for the reader's next try only"""
-    s = validate(spec)
+def ground(spec, text=None, collect=False):
+    """every number of the spec has a source and every number of the text has a use. BadSpec for the first (with `collect` its sentences are in `problems` instead); `unused_numbers` (the caller refuses) for the second.
+    An outside reading is refused only for a number that was dropped, converted wrongly, or invented where nothing may be (a load, a limit). The rest passes: `doubts` says what is odd, `chosen` lists numbers the reader chose without saying so, in the form of `assumed`"""
+    s = spec if collect else validate(spec)          # with collect: one that came from validate
     text = s["text"] if text is None else text
     outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes") or any(w.get("quote") for w in s["interfaces"] + s["loads"]))
     q = readings(text) if outside else quantities(text)
     hits = {i: set() for i in range(len(q))}          # text number -> places that use it
-    loose, bad, items, inter = [], [], [], s.get("exprs", {})
+    loose, bad, items, inter, odd, chosen = [], [], [], s.get("exprs", {}), [], []
     if outside:
-        items, bad = _items(s, text, q)
+        items, bad, odd, chosen = _items(s, text, q)
         for i, t in enumerate(q):
-            hits[i] |= {it["key"] for it in items if _covers(it, t)}
+            how = {it["key"]: _covers(it, t) for it in items}
+            hits[i] |= {k for k, h in how.items() if h == "yes"}
+            t["quoted"] = [k for k, h in how.items() if h == "quoted"]
     known = list(env(s).values())
     norms = [[x for w in s["loads"] for k in ("force_n", "moment_nmm") if w.get(k) for x in [math.hypot(*w[k])]]] if outside else [[]]
     for path, key, v in _leaves(s):
@@ -1060,9 +1155,9 @@ def ground(spec, text=None):
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_close(n, t["v"]) or t["k"] == "K" and _close(n, t["v"] / 1000) or _close(n, t.get("n", t["v"])))
                         or t["k"] == "S" and _close(n, float(t["v"][1:]))]
                 mine = [i for i in mine if q[i]["k"] != "K" or "force_n" in path or "mass" in path or "moment" in path]
-                if not mine and not any(_close(n, c) for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)) \
+                if not mine and not any(abs(abs(n) - c) <= 2e-3 * c + 1e-9 for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)) \
                         and not (outside and any(_close(n, c) for c in known)):
-                    bad.append(f"derived: {d['key']} uses {n:g}, which is not in the request")
+                    (bad if not outside or top in ("loads", "limits") else odd).append(f"derived: {d['key']} uses {n:g}, which is not in the request")
                 for i in mine:
                     hits[i].add(path)
             found = True
@@ -1077,15 +1172,25 @@ def ground(spec, text=None):
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and any(_from_text(t, kinds, n) for n in norms[0] if abs(v) <= n * (1 + 1e-6))]
             if key == "count" and not mine and (v == 1 or outside and v in _COUNT and re.search(_COUNT[v], _plain(text))):          # "a hole"
                 continue
-        if not mine and outside and (key == "at" and s.get("solid") or any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out
+        if not mine and outside and (key == "at" and s.get("solid") or top not in ("loads", "limits") and any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out
+            continue
+        if not mine and outside and top not in ("loads", "limits") and not _raw(v, q):
+            chosen.append({"key": path, "value": v, "why": "not in the request; the reader gave no reason"})
             continue
         if not mine:
             loose.append(f"{path} = {v if isinstance(v, str) else format(v, 'g')}")
         for i in mine:
             hits[i].add(path)
+    for it in items:          # the quote has a number the item does not, and the item has a number the request does not: the one was written for the other
+        own = [x for x in chosen if _under(x["key"], it["key"])]
+        for t in q if own and it["short"] and not it["why"] else ():
+            mine = [x for x in own if ("deg" in x["key"]) == (t["k"] == "A") and not x["key"].endswith("count")]
+            if mine and it["key"] in t["quoted"] and t["k"] in "LA" and not hits[q.index(t)]:
+                bad.append(f"{it['key']} has {', '.join(format(x['value'], 'g') if not isinstance(x['value'], str) else x['value'] for x in mine)}, which is not in the request, and its quote says {_say(t)}; correct it, or add a why")
+                break
     if loose:
         bad.append(f"not in the request and not listed in assumed or derived: {', '.join(loose)}" + ("; make each a dim with a why and use the dim's name, or correct it" if outside else ""))
-    if bad:
+    if bad and not collect:
         raise BadSpec(bad)
     spoken = " ".join(s["unsupported"] + [m["question"] for m in s["missing"]]).lower()          # a refusal that quotes the number has not dropped it
     notes = [a for a in s["assumed"] if str(a["key"]).split(".")[0] in ("quantity", "context", "names")]
@@ -1098,7 +1203,7 @@ def ground(spec, text=None):
             continue
         if any(_holds(a["value"], t["v"]) or t["raw"].lower() in str(a["value"]).lower() for a in notes) or t["k"] in "NB" and any(t["raw"].lower() in str(a["why"]).lower() for a in s["assumed"]):
             continue
-        if outside and (t["soft"] or any(hits[j] and o["k"] == t["k"] and o["v"] == t["v"] for j, o in enumerate(q))):          # a number word, or a length the spec uses where the text says it elsewhere
+        if outside and (t["soft"] or t["quoted"] or t["k"] not in "LCAJFKTP" or any(hits[j] and o["k"] == t["k"] and o["v"] == t["v"] for j, o in enumerate(q))):          # a number word, or a length the spec uses where the text says it elsewhere
             soft.append(i)
         else:
             free.append(i)
@@ -1111,7 +1216,7 @@ def ground(spec, text=None):
         if same.index(i) >= len(hits[i]) + told:
             free.append(i)
     return {"unused_numbers": [_near(q[i], text) if outside else q[i]["raw"] for i in sorted(free)], "leaves": len(_leaves(s)), "used": {q[i]["raw"]: sorted(h) for i, h in hits.items() if h},
-            "doubts": [f"{_near(q[i], text)} is in the request and no quote covers it" for i in soft] + doubts(s)}
+            "doubts": [f"{_near(q[i], text)} " + ("is quoted for " + ", ".join(q[i]["quoted"]) + ", but is not one of its numbers" if outside and q[i]["quoted"] else "is in the request and no quote covers it") for i in soft] + odd + doubts(s), "chosen": chosen, "problems": bad}
 
 
 def _near(t, text):

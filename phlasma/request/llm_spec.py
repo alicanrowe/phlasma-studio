@@ -360,29 +360,82 @@ def _words(spec, text):
     return hard, soft
 
 
+def _quoted(raw, text):
+    """the numbers of the request that stand in any quote of a raw answer"""
+    at, left = [], [raw]
+    while left:
+        v = left.pop()
+        if isinstance(v, dict) and isinstance(v.get("quote"), str):
+            at += S.spans(v["quote"], text)
+        left += list(v.values()) if isinstance(v, dict) else v if isinstance(v, list) else []
+    return {t["raw"] for t in S.readings(text) if S._in(t, at)}
+
+
+def _built(spec):
+    """the described solid is built once at the middle of its free ranges -> (errors, doubts). Elements that fail are left out one by one, so that all of them are named; what fails at the middle only is a doubt"""
+    from ..cad import features as FT
+
+    def first(feats, vals):
+        try:
+            b = FT.build({"params": vals, "features": feats}, fast=True)
+        except Exception as e:  # noqa: BLE001 - the kernel's own errors are told like the builder's
+            return f"{type(e).__name__}: {str(e)[:200]}"
+        return None if b["ok"] else str(b["error"]).removeprefix("FeatureError: ")
+    feats, mid, out = [dict(f) for f in spec["solid"]], S.env(spec), []
+    for _ in range(6):          # MY CHOICE
+        why = first(feats, mid)
+        if why is None:
+            break
+        out.append(f"the described solid does not build: {why}")
+        m = re.match(r"feature ([\w.-]+?)(?::| )", why)
+        bad = next((f for f in feats if m and f["id"] == m[1]), None)
+        if bad is None or bad.get("mode") == "add" or bad is feats[0]:          # without this body the rest fails for no fault of its own
+            break
+        gone = {bad["id"]}
+        for f in feats:
+            if f.get("of") in gone:
+                gone.add(f["id"])
+        feats = [f for f in feats if f["id"] not in gone]
+    if out and any("free" in d for d in spec["dims"].values()) and any(first(spec["solid"], S.env(spec, k)) is None for k in ("lo", "hi")):
+        return [], [x + " (with the free dims at the middle of their ranges)" for x in out]
+    return out, []
+
+
 def accept(answer, text, facts=None):
     """check the reader's answer, and the second reader's when there is one, against the sentence and against each other; never raises for a bad answer"""
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": [], "missing": [], "refused": None, "facts": None, "feedback": [], "feedback_facts": [], "doubts": []}
-    spec = None
+    spec, odd, wrong = None, [], []
     if facts is not None:
         try:
-            res["facts"] = F.validate(_load(facts), text)
+            res["facts"] = F.validate(_load(facts), text, odd)
         except BadJob as e:
             res["feedback_facts"] = list(getattr(e, "problems", [str(e)]))
     try:
-        spec = S.validate({**_load(answer), "text": text, "read_by": "language model"})
+        raw = _load(answer)
+        spec = S.validate({**raw, "text": text, "read_by": "language model"}, wrong)
+        res["feedback"] = list(wrong)
         if not S.refusal(spec):          # a list of questions or refusals is an answer too; numbers and words count only when something would be built
-            g, (hard, soft) = S.ground(spec, text), _words(spec, text)
-            res["feedback"] = [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"]] + hard
+            g, (hard, soft) = S.ground(spec, text, collect=True), _words(spec, text)
+            quoted = _quoted(raw, text) if wrong else []          # the number of a broken element is not a dropped one
+            res["feedback"] += g["problems"] + [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"] if u.split(" (in ")[0] not in quoted] + hard
             res["doubts"] = g["doubts"] + soft
+            have = {a["key"] for a in spec["assumed"]}
+            spec["assumed"] += [a for a in g["chosen"] if a["key"] not in have]
+            if g["chosen"]:
+                res["doubts"].append("numbers the request does not have, with no reason given: " + ", ".join(f"{a['key']} = {a['value']}" for a in g["chosen"]))
             if res["facts"] and not F.refusal(res["facts"]):
                 hard, soft = F.cross(spec, res["facts"])
+                res["feedback"] += [] if wrong else hard
+                res["doubts"] += odd + soft + F.unused(res["facts"], text)
+            if spec.get("solid") and not wrong:
+                hard, soft = _built(spec)
                 res["feedback"] += hard
-                res["doubts"] += soft + F.unused(res["facts"], text)
+                res["doubts"] += soft
     except BadJob as e:
-        res["feedback"] = list(getattr(e, "problems", [str(e)]))
+        res["feedback"] += [x for x in getattr(e, "problems", [str(e)]) if x not in res["feedback"]]
+    res["feedback"] = list(dict.fromkeys(res["feedback"]))
     own = (res["facts"] and F.refusal(res["facts"])) or (spec and S.refusal(spec))
     if own:          # one reading says that no such part can or should be made; there is nothing to read again
         res.update(refused=own, feedback=[], feedback_facts=[], missing=spec["missing"] if spec else [])
