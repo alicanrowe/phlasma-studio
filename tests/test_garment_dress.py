@@ -161,3 +161,18 @@ def test_a_saved_drape_brings_its_own_inner_points():
     S["uv"] = S["uv"] + [0.001, 0]
     with pytest.raises(ValueError, match="outline of a"):
         pattern.adopt(b(), S)
+
+
+def test_a_saved_drape_is_adopted_when_only_the_places_differ(tmp_path):
+    """same number of inner points, one of them elsewhere: still the saved drape's own mesh that is drawn"""
+    from phlasma.garment import drape
+    job = dict(patterns=[rect("front_L", "front", -60, -60, 60, 60)], seams=[])
+    G = pattern.build(job, h=0.03, log=lambda *a, **k: None)
+    M = G["meshes"][0]
+    uv = M["uv"].copy()
+    uv[M["nb"]] += [0.001, 0]
+    X = np.c_[uv[:, 0], np.full(len(uv), 0.3), 1.2 + uv[:, 1]]
+    np.savez(tmp_path / "s.npz", X=X, uv=uv, tris=M["tris"], piece=np.zeros(len(uv), int), pairs=G["pairs"])
+    log = []
+    drape.drape(job, str(tmp_path / "o"), lambda e, *a, **k: log.append(e), from_state=str(tmp_path / "s.npz"), h=0.03, render=False, device="cpu")
+    assert "mesh_from_state" in log and np.allclose(np.load(tmp_path / "o" / "garment_state.npz")["uv"], uv)

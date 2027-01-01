@@ -328,7 +328,8 @@ def drape(job, out, log, **opts):
     G = o.get("built") or pattern.build(job, h=o["h"], log=log)  # built: meshes already made (block.py keeps one topology across edits)
     if o.get("from_state") and not o.get("built"):
         with np.load(o["from_state"]) as z:
-            if "uv" in z.files and len(z["uv"]) != sum(len(M["uv"]) for M in G["meshes"]):
+            here = np.vstack([M["uv"] for M in G["meshes"]])
+            if "uv" in z.files and (z["uv"].shape != here.shape or np.abs(z["uv"] - here).max() > 1e-6):
                 pattern.adopt(G, z)
                 log("mesh_from_state", why="the mesher placed inner points differently here")
     for s in G["seam_report"]:
