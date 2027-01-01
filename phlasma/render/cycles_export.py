@@ -22,9 +22,12 @@ def _f(a):
 def _shader(i, m):
     c, rough, metal, coat, coatr, spec, kind = m[0:3], m[3], m[4], m[5], m[6], m[7], int(m[8])
     n = [f'<shader name="m{i}">']
+    if kind == 4:  # the standalone scene has no grain tile: a noise of the same scale and depth stands in
+        m = m.copy()
+        m[10], m[11] = 420.0, 1.3e-4
     base = f'base_color="{_f(c)}"'
     rtxt = f'roughness="{rough:.4g}"'
-    if kind in (1, 2):  # cloudy dye: noise mixes two tints of the base colour; grain: a bump from fine noise.
+    if kind in (1, 2, 4):  # cloudy dye: noise mixes two tints of the base colour; grain: a bump from fine noise.
         # Procedural coords are world metres in the Warp path; meshes here are in world space, so Object coords match.
         var = float(m[12])
         n += ['<texture_coordinate name="tc" />',
@@ -36,14 +39,14 @@ def _shader(i, m):
               '<connect from="tc object" to="grain vector" />',
               f'<bump name="bump" strength="1" distance="{float(m[11]):.6g}" />',
               '<connect from="grain fac" to="bump height" />']
-        if kind == 1:  # leather roughness varies with the same cloud, lo..hi
+        if kind in (1, 4):  # leather roughness varies with the same cloud, lo..hi
             n += [f'<mix_float name="rmix" a="{m[13]:.4g}" b="{m[14]:.4g}" />', '<connect from="cloud fac" to="rmix fac" />',
                   '<connect from="rmix result" to="p roughness" />']
             rtxt = ""
         base = ""
     n.append(f'<principled_bsdf name="p" {base} {rtxt} metallic="{metal:.4g}" '
              f'coat_weight="{coat:.4g}" coat_roughness="{coatr:.4g}" specular_ior_level="{spec:.4g}" />')
-    if kind in (1, 2):
+    if kind in (1, 2, 4):
         n += ['<connect from="dye color" to="p base_color" />', '<connect from="bump normal" to="p normal" />']
     n.append('<connect from="p bsdf" to="output surface" />')
     n.append("</shader>")

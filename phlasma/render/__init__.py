@@ -46,7 +46,34 @@ def rig(ctr, h, cam_dir, style="dark"):
         add(P(1.8, -0.6, 0.6), 0.5, 1.8, 500 * s * s, (0.85, 0.92, 1))  # rim strip right, behind
         add(P(-1.8, -0.6, 0.6), 0.5, 1.8, 380 * s * s, (1, 0.93, 0.85))  # rim strip left, behind
         add(P(1.3, 1.2, 0.1), 1.6, 1.2, 90 * s * s)                     # low fill, camera right
+    if style == "dark_product":
+        # Black oiled hide is a dim mirror: what reads is the reflection of big sources, so the rig is laid out as what each
+        # part of the garment reflects. Values are radiance, independent of subject size. All lights sit out of frame.
+        def soft(pos, w, hh, L, rgb=(1, 1, 1), grade=None):
+            add(pos, w, hh, L * math.pi ** 2 * w * s * hh * s, rgb)
+            if grade:  # a card lit from one side: strips falling off across its width
+                C = lights.pop()
+                c, hu = np.asarray(C["center"]), np.asarray(C["hu"])
+                for k, g in enumerate(grade):
+                    lights.append({**C, "center": tuple(c + hu * ((2 * k + 1) / len(grade) - 1)), "hu": tuple(hu / len(grade)),
+                                   "rgb": tuple(np.asarray(C["rgb"]) * g)})
+        for a in DARK_PRODUCT:
+            soft(P(*a[0]), *a[1:])
     return lights
+
+
+#   position (right, toward camera, up), width, height [subject heights], radiance, tint, grading across the width
+DARK_PRODUCT = [
+    ((-1.00, 1.70, 1.05), 1.7, 1.6, 4.6),                                        # soft key, front-left above
+    ((1.40, 1.35, 0.10), 1.3, 2.0, 2.0, (0.94, 0.97, 1.0), (0.35, 0.7, 1.1, 1.6)),  # graded fill card, front-right
+    ((-1.25, -0.90, 0.05), 0.28, 2.4, 4.8, (1.0, 0.98, 0.95)),                   # rim strips, both sides, behind
+    ((1.25, -0.90, 0.05), 0.28, 2.4, 4.8, (0.93, 0.97, 1.0)),
+    ((0.0, -0.70, 1.30), 2.0, 0.35, 8.0),                                        # top strip, above and behind: shoulders, collar
+    ((0.0, -1.0, 0.0), 0.30, 1.1, 6.0),                                          # hidden behind the subject: armpits, collar stand
+    ((-0.60, -0.9, -1.10), 1.0, 0.6, 9.0),                                       # low strips behind: inner sleeves, underarms
+    ((0.60, -0.9, -1.10), 1.0, 0.6, 9.0),
+    ((0.0, 1.10, -1.25), 1.8, 0.5, 2.5),                                         # low strip in front: hem and cuffs
+]
 
 
 def camera(ctr, h, ang_deg, size, elev=0.0, lens=85.0):
@@ -67,14 +94,21 @@ def camera(ctr, h, ang_deg, size, elev=0.0, lens=85.0):
 
 def render_views(items, out_dir, views=("34",), size=(1080, 1350), spp=96, target=None, height=None, device=None,
                  log=lambda *a, **k: print(*a, k), prefix="view", elev=0.0, lens=85.0, exposure=1.0, denoise=True, style="dark",
-                 ground="#090c0e", progress=None, lights=None, ambient=0.0, lines=False, line_color="#05070a",
-                 line_opacity=0.85, line_width=1.0, crease_deg=28.0, floor_fade=None, albedo_edge=None):
+                 ground=None, progress=None, lights=None, ambient=0.0, lines=False, line_color="#05070a",
+                 line_opacity=0.85, line_width=1.0, crease_deg=28.0, floor_fade=None, albedo_edge=None, mats=None):
+    """style "dark" (default) | "dark_product" (rig and look matched to core.render's, ground #000000). mats: swap material
+    kinds, e.g. {"leather": "steerhide"}."""
     import warp as wp
     from .scene import Scene
     from .pt import Tracer
     from .post import finish
     from PIL import Image
     t0 = time.time()
+    product = style == "dark_product"
+    ground = ground or ("#000000" if product else "#090c0e")
+    if product or mats:
+        from .scene import restyle
+        items = restyle(items, style, mats)
     sc = Scene()
     for it in items:
         sc.add_item(it)
@@ -93,9 +127,10 @@ def render_views(items, out_dir, views=("34",), size=(1080, 1350), spp=96, targe
         cam, dist = camera(ctr, h, ang, size, elev, lens)
         Ls = lights if lights is not None else rig(ctr, h, -cam["fwd"] * np.array([1, 1, 0]) / max(np.linalg.norm(cam["fwd"][:2]), 1e-9), style)
         t1 = time.time()
-        res = tr.render(cam, Ls, size, spp=spp, ambient=(ambient,) * 3 if np.isscalar(ambient) else tuple(ambient), on_progress=(lambda f, v=v: print(f"ORGANON progress {f:.2f} {v}", flush=True)) if progress else None)
+        res = tr.render(cam, Ls, size, spp=spp, every=product, ambient=(ambient,) * 3 if np.isscalar(ambient) else tuple(ambient), on_progress=(lambda f, v=v: print(f"ORGANON progress {f:.2f} {v}", flush=True)) if progress else None)
         t2 = time.time()
-        img, alpha = finish(res, exposure=exposure, denoise=denoise, ground=ground, albedo_edge=albedo_edge)
+        img, alpha = finish(res, exposure=exposure, denoise=denoise, ground=ground, albedo_edge=albedo_edge,
+                            **({"iters": 2, "tone": "agx"} if product else {}))
         if floor_fade:
             from .post import fade_floor
             img = fade_floor(img, res, float(floor_fade))
