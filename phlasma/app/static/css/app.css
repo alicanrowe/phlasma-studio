@@ -84,7 +84,7 @@ a{color:inherit;text-decoration:none}
 .say-tail .was{font-size:.72em;margin-top:.35em}
 .held{color:#b9b9b9}.held .link{color:#e4e4e4}.held-v{font-weight:550}.held-v.blame{color:#fff;text-decoration-color:var(--fail);text-decoration-thickness:2.5px}
 
-.peek{font:400 1rem/1.5 var(--text);letter-spacing:0;white-space:normal;text-wrap:wrap;position:fixed;inset:auto;margin:0;width:310px;padding:16px 18px;background:#171717;color:var(--ink);border:0;border-radius:4px;box-shadow:0 0 0 1px #3a3a3a,0 18px 50px #000}
+.peek{font:400 1rem/1.5 var(--text);letter-spacing:0;white-space:normal;text-wrap:wrap;position:fixed;inset:auto;margin:0;width:20.5rem;padding:16px 18px;background:#171717;color:var(--ink);border:0;border-radius:4px;box-shadow:0 0 0 1px #3a3a3a,0 18px 50px #000}
 .peek-name{font-weight:600;display:block}
 .peek-what{color:#dcdcdc;font-size:.93rem;margin-top:2px;text-wrap:pretty}.peek-what+.peek-why{margin-top:6px}
 .peek-why{color:var(--mid);font-size:.93rem;margin-top:2px}.peek-reads{font-size:.93rem;color:#fff;margin-top:8px}
@@ -144,7 +144,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .legend{width:clamp(200px,18vw,330px);font-size:.86rem;color:var(--mid)}
 .ramp{height:6px;position:relative;background:var(--ramp)}.ramp-at{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 2px #000}
 .ramp-ends{position:relative;height:1.5em;color:#d0d0d0;margin-top:4px;white-space:nowrap}.ramp-ends span{position:absolute}.ramp-ends .mid{transform:translateX(-50%)}.ramp-ends .end{transform:translateX(-100%)}
-.stage-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding:clamp(14px,5vh,60px) var(--edge) 20px;max-width:800px;color:var(--mid);overflow:auto}
+.stage-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding:clamp(14px,5vh,60px) var(--edge) 20px;max-width:58rem;color:var(--mid);overflow:auto}
 .msg-main{font:400 calc(var(--big)*.72)/1.3 var(--display);letter-spacing:-.016em;color:#fff;text-wrap:pretty}
 .msg-main.brief{font-size:calc(var(--say)*.86)}
 .msg-why{font-size:1.1rem;color:#d6d6d6;max-width:34em;text-wrap:pretty}
@@ -183,7 +183,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .mark path{fill:none;stroke:currentColor;stroke-width:2}
 .mark-fail{color:var(--fail)}
 .acts{display:flex;align-items:center;gap:12px 14px;margin-top:16px;flex-wrap:wrap}
-.acts.after{margin:0 0 26px}.acts .solid,.acts .line{padding-top:9px;padding-bottom:9px}
+.acts.after{margin:0 0 26px;gap:12px}.acts.after .line{padding-left:14px;padding-right:14px}.acts .solid,.acts .line{padding-top:9px;padding-bottom:9px}
 .vers-open::after{content:"";display:inline-block;width:.42em;height:.42em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 0 .18em .7em}
 .fixes,.changes{margin-bottom:24px}
 .fixes h3,.changes h3{font-weight:600}

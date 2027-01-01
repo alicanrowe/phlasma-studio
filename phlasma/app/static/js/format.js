@@ -5,7 +5,7 @@ const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times',
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
 export const THIN = '\u2060\u2009\u2060';
 /** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
-export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n));
+export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line
 
 export function num(v) {
   if (v == null || v === '') return '';
