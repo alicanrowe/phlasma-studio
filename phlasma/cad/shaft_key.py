@@ -57,6 +57,7 @@ def shaft_key(job, out, log, **opts):
     if chosen is None:
         raise BadJob(f"shaft_key: no key of {b} x {h} mm up to the hub length {hub:g} mm carries {T:g} N m at factor {n:g} (shear on {req.get('key_material', '1018_cold_drawn')}, crushing on the weakest part, {weak}); use a longer hub, a stronger material, two keys or a splined shaft")
     L = chosen
+    log("picked", key_mm=[b, h, L])
     tau, sig = stresses(T, d, b, h, L)
     man = {"name": req.get("name", "shaft_key"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [

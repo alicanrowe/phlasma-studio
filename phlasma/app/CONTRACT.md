@@ -11,14 +11,18 @@
 | `GET /api/runs` | `[Info]`, newest first. Agent runs (MCP, CLI) appear here too, `origin: "agent"` |
 | `GET /api/runs/ID` | Info: `{id, module, verb, title, request, origin, created, parent, status, seconds, headline}` |
 | `GET /api/runs/ID/view` | View (below). While the run is live: Info plus `inputs` |
-| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` `{stage, pct or null, detail}`, `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info) |
+| `GET /api/runs/ID/events` | server-sent events: `state` (Info), `progress` (below), `frame` `{sim, i, of, url}`, `log` (raw line, not for people), `done` (Info) as soon as the verdict is in, then `sim` (Sim) for each stress simulation as it lands, then `end` `{}`. Leaving at `done` is fine; stay to `end` to get the simulations without a reload |
 | `POST /api/runs/ID/cancel {}` | stop it |
-| `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value}, result: "verified" or "buildable", run: id or null}]}`: single changes that were tried and cure a failed or refused run |
+| `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value or null}, result: "verified" or "buildable", run: id or null, change}], tried?, note?}`: single changes that were really run and cure a failed or refused run, smallest `change` first. The first call starts the search; ask again every second or so until `done`. Fixes appear as they are found and turn from buildable to verified |
 | `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, dims}` or `{unsupported: true}` |
 | `GET /api/runs/ID/files/PATH` | any file named in a View (`glb`, `path`, `url`); add `?download` to save it |
 | `GET /api/runs/ID/export.zip`, `/job.json` | everything to make the part; the job that made it |
 
 `status`: `queued running verified failed refused error cancelled done`. `refused` = the generator said no such part exists for these inputs. `failed` = a part was made and a check failed. `done` = finished, but has no checks.
+
+`progress`: `{stage, pct, detail}`, plain English. `stage` is the heading ("Trying frame sizes"), `detail` the line under it ("43 tried, lightest passing 262 g", may be empty), `pct` how far that stage has got (0 to 99) or null when it is not known. During the clamp's size search it also has `tried`, `best` `{set: {a_mm, t_mm}, mass_g}` or null, and `current` (the same plus `passes`) or null, enough to draw the frame converging.
+
+Fixes: `set` goes over the run's own job; null removes the key (it lets go of a held size). `result`: `verified` = run in full and every check passed, and `run` is that run; `buildable` = the generator makes it and its strength and size rows pass, but no full run was made. Starting a run with `parent` = the failed run and exactly that job returns the finished fix run at once. An empty list with a `note` is an answer: nothing single cures it. Safety factors and margins are never offered. Runs made by the search have `origin: "fix"` and stay out of `GET /api/runs` until taken.
 
 ## View
 ```
@@ -37,8 +41,8 @@
 Geometry is millimetres, Z up, right-handed. A dim with `input` edits that input. A dim with `pin` is a size the solver chose: editing it sends `{[pin]: [v, v]}` in the job, which holds it.
 
 Sim, one of:
-- `{id, kind: "stress", title, part, glb, max_mpa, yield_mpa, max_disp_mm, loads: [{at, vec, label}], fixed: [{at, label}], note}`. The GLB carries per-vertex `_VON_MISES` (MPa) and `_DISP` (mm, vec3), which three's GLTFLoader gives as `_von_mises` and `_disp`.
-- `{id, kind: "chart", title, x: {label, unit, values}, series: [{label, values}], y: {label, unit}, limit?: {label, value}, point?: {x, y, label}}`
+- `{id, kind: "stress", title, part, state: "running"|"done"|"failed", glb, max_mpa, yield_mpa, max_disp_mm, loads: [{at, vec, label, kind?: "pressure"|"torque"}], fixed: [{at, label}], note, compare: {label, unit, simulated, formula, ratio}, peak_mpa?, peak_at?, disp_limit_mm?, allowed_mpa?, held_at_bolts_mpa?, compare_disp?, elements, seconds}`. `running` and `failed` have only id, kind, title, part, state (and a note when failed): view.json is written with `running`, and each is replaced when it lands. The GLB carries per-vertex `_VON_MISES` (MPa) and `_DISP` (mm, vec3), which three's GLTFLoader gives as `_von_mises` and `_disp`. The GLB, `at` and `vec` are in the part's own frame: apply the part's pose. Colour from 0 to `max_mpa` and clamp above it: where a part has perfectly sharp inside corners, `peak_mpa` at `peak_at` is higher but has no true value. `vec` is N, N m for a torque, a bare direction for a pressure. `compare` sets the simulation beside the record's own hand calculation.
+- `{id, kind: "chart", title, x: {label, unit, values}, series: [{label, values}], y: {label, unit}, limit: null or {label, value, good: "above"|"below"|"near"}, point: null or {x, y, label}, note}`. A null value is a gap. `good` is the side of the limit that passes. `state` is absent: charts are ready with the verdict.
 - `{id, kind: "drape", title, body_glb, glb (topology and final shape), frames: [url of raw little-endian float32 xyz in the GLB's vertex order, mm], dt}`
 
 ## Look (binding)

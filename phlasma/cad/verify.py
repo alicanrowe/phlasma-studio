@@ -202,6 +202,7 @@ def verify(job, out, log, **opts):
                            "stages": {n: stages.get(n) for n in names}}
 
     if "clash" in stages:
+        log("verify_stage", stage="clash")
         t0 = time.time()
         cfg = stages["clash"]
         _apply_clash_cfg(mech, cfg)
@@ -224,6 +225,7 @@ def verify(job, out, log, **opts):
         clk("clash", t0)
 
     if ("mates" in stages or "statics" in stages) and not CK.load("mates_statics", ckey("mates", "statics")):
+        log("verify_stage", stage="mates")
         t0 = time.time()
         m = {**stages.get("mates", {}), **{k: v for k, v in stages.get("statics", {}).items()}}
         m.setdefault("loads", shared_loads)
@@ -252,6 +254,7 @@ def verify(job, out, log, **opts):
         CK.save()
 
     if stages.get("drives") and not CK.load("drives", ckey("drives")):
+        log("verify_stage", stage="drives")
         t0 = time.time()
         results = []
         for spec in stages["drives"]:
@@ -271,6 +274,7 @@ def verify(job, out, log, **opts):
         CK.save()
 
     if stages.get("tolerance"):
+        log("verify_stage", stage="tolerance")
         t0 = time.time()
         tres = []
         for spec in (stages["tolerance"] if isinstance(stages["tolerance"], list) else [stages["tolerance"]]):
@@ -294,6 +298,7 @@ def verify(job, out, log, **opts):
         clk("tolerance", t0)
 
     if stages.get("electrical"):
+        log("verify_stage", stage="electrical")
         t0 = time.time()
         from ..elec import verbs as EV
         ej = dict(stages["electrical"])
@@ -314,6 +319,7 @@ def verify(job, out, log, **opts):
 
     if stages.get("section"):
         from . import lifecycle as LC
+        log("verify_stage", stage="section")
         t0 = time.time()
         sres = [LC.section_check(sp, mech, design_names) for sp in stages["section"]]
         _dump(os.path.join(work, "section.json"), sres)
@@ -335,6 +341,7 @@ def verify(job, out, log, **opts):
                  "every mesh vertex of the built part against each plane, signed distance", "planes are the declared stone lines; the part's vertices are those of the exported mesh")
         clk("halfplane", t0)
     if stages.get("bearing") or stages.get("bolted"):
+        log("verify_stage", stage="bearing_bolted")
         t0 = time.time()
         from . import lifecycle as LC
         bres = [LC.bearing_life(sp) for sp in stages.get("bearing", [])]
@@ -354,6 +361,7 @@ def verify(job, out, log, **opts):
         clk("bearing_bolted", t0)
     if stages.get("formulas"):
         from . import lifecycle as LC
+        log("verify_stage", stage="formulas")
         t0 = time.time()
         fres = LC.eval_formulas(stages["formulas"], design_names)
         _dump(os.path.join(work, "formulas.json"), fres)
@@ -381,6 +389,7 @@ def verify(job, out, log, **opts):
 
     if stages.get("fatigue"):
         from . import lifecycle as LC
+        log("verify_stage", stage="fatigue")
         t0 = time.time()
         fres = [LC.fatigue_check(sp) for sp in stages["fatigue"]]
         _dump(os.path.join(work, "fatigue.json"), fres)
@@ -394,6 +403,7 @@ def verify(job, out, log, **opts):
 
     if stages.get("thermal"):
         from . import lifecycle as LC
+        log("verify_stage", stage="thermal")
         t0 = time.time()
         tres = [LC.thermal_check(sp) for sp in stages["thermal"]]
         _dump(os.path.join(work, "thermal.json"), tres)
@@ -431,6 +441,7 @@ def verify(job, out, log, **opts):
 
     for extra in job.get("requirements", []):
         rows.append({**extra, "id": f"R{len(rows) + 1}"})
+    log("verify_stage", stage="seal", rows=len(rows))
     t0 = time.time()
     ej = {"design": {"name": job.get("name", (mech.name if mech else "machine")), "revision": job.get("revision", "r1"), "date": time.strftime("%Y-%m-%d"),
                      "note": "simulation only; nothing built, tested or ordered"},

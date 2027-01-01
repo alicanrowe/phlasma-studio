@@ -1,0 +1,208 @@
+"""Charts of a run: why the verdict came out as it did, drawn from the run's own files and the engine's own formulas and vendor tables.
+At most two per verb. Every curve is checked against the number the run recorded at its marked point; a chart that does not pass through
+that number is left out rather than drawn wrong."""
+import math
+import os
+
+from .runs import _read
+
+N = 41                # points along a smooth curve
+
+
+def _xs(lo, hi, n=N):
+    return [round(lo + (hi - lo) * i / (n - 1), 6) for i in range(n)]
+
+
+def _r(v):
+    return None if v is None else float(f"{v:.5g}")
+
+
+def chart(id_, title, x, series, y, limit=None, point=None, note=""):
+    return {"id": id_, "kind": "chart", "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
+            "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note}
+
+
+def _same(a, b, tol=0.02):
+    if abs(a - b) > tol * max(abs(a), abs(b), 1e-12):
+        raise ValueError(f"chart gives {a:g}, the run recorded {b:g}")
+
+
+# ---------------------------------------------------------------- clamp
+def _hand_force(job, screw=None):
+    from ..cad import clamp as C
+    from ..cad.lifecycle import safety_factor
+    from ..cad.materials import MATERIALS
+    F, T = float(job["force_n"]), float(job["hand_torque_nm"])
+    rows, need = [], []
+    for name, d, _, At in C.ISO_COARSE:
+        half = F / 2.0 / At
+        tired = safety_factor("goodman", half, half, 129.0, MATERIALS["8.8_steel"]["sut"]) < 1.5          # the two tests of clamp.pick_screw
+        top = C.SP_88 * At / 1.5
+        if (screw and name != screw["name"]) or (not screw and tired):
+            continue
+        rows.append((name, d, top))
+        if top >= F:
+            need.append(F * C.K_TORQUE * d / 1000)
+    if not rows:
+        return None
+    xs = _xs(0, max(1.6 * T, 1.15 * min(need, default=T)))
+
+    def f(t, d, top):
+        v = t * 1000 / (C.K_TORQUE * d)
+        return v if v <= top else None
+    here = max((f(T, d, top) or 0.0 for _, d, top in rows), default=0.0)
+    if screw:
+        _same(here, screw["f_hand_n"])
+    return chart("hand-force", "Clamp force your hand can make", ("Hand torque", "N m", xs), [(f"{n} screw", [f(t, d, top) for t in xs]) for n, d, top in rows], ("Clamp force", "N"),
+                 ("Force you asked for", F, "above"), (T, here, f"Your {T:g} N m gives {here:.0f} N") if here else None,
+                 "A line stops where the hand could overload that screw." + ("" if screw else " Screws that would crack from repeated use at this force are left out."))
+
+
+def clamp(job, out, s):
+    if not s:
+        return [_hand_force(job)]
+    a, t, d = float(s["rounded"]["a"]), float(s["rounded"]["t"]), float(s["screw"]["d"])
+    from ..cad.materials import MATERIALS
+    F, T, sy, need = float(job["force_n"]), float(job["throat_mm"]), MATERIALS[job.get("frame_material", "6061_T6")]["sy"], float(job.get("n_frame", 2.0))
+
+    def n(w):
+        return sy / (F / (w * t) + 6 * F * (T + w / 2) / (t * w * w))
+    _same(n(a), _read(os.path.join(out, "verify", "work", "section.json"))[0]["safety_factor"])
+    xs = _xs(min(1.5 * d, 0.8 * a), max(30.0, 1.25 * a))
+    return [chart("spine", f"Strength of the spine, {t:g} mm plate", ("Frame width", "mm", xs), [("Safety factor of the spine", [n(w) for w in xs])], ("Safety factor", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}x")),
+            _hand_force(job, s["screw"])]
+
+
+# ---------------------------------------------------------------- motors
+def stage(job, out, s):
+    from ..cad import vendor as V
+    res = []
+    for r in _read(os.path.join(out, "verify", "work", "drives.json"), []):
+        pts = V.PULLOUT[r["motor"]]["points_rpm_ncm"]
+        xs, top, need = [p[0] for p in pts], r["motor_rpm_max"], max(r["required_nm_max"].values())
+        if top not in xs and top < xs[-1]:
+            xs = sorted([*xs, top])
+        have = [V.pullout_nm(r["motor"], q, r["run_current_a"]) for q in xs]
+        ax = r["name"][:1].upper()
+        res.append(chart(f"motor-{ax.lower()}", f"{ax} motor: what it has and what the move needs", ("Motor speed", "rpm", xs), [(f"{r['motor']} can give", have), ("Most the move needs", [need if q <= top else None for q in xs])], ("Torque", "N m"),
+                         (f"Needed with the {r['required_margin']:g}x margin", r["required_margin"] * need, "above"), (top, V.pullout_nm(r["motor"], top, r["run_current_a"]), f"Top speed: {r['margin']:g}x what it needs"),
+                         f"From the maker's own chart, scaled to the {r['run_current_a']:g} A it runs at."))
+    return res
+
+
+def screw_jack(job, out, s):
+    from ..cad import materials as MAT, screw_jack as J, vendor as V
+    m = V.PULLOUT[s["motor"]]
+    cur, need, rpm, marg = 0.7 * m["rated_a"], s["raising_torque_nm"], s["rpm"], float(job.get("margin", 1.5))
+    xs = sorted({p[0] for p in m["points_rpm_ncm"]} | {round(rpm, 3)})
+    _same(V.pullout_nm(s["motor"], rpm, cur), s["motor_torque_nm"])
+    L, F, nf, K = float(job["stroke_mm"]), float(job["load_n"]), float(job.get("strength_factor", 3.0)), J.K_END[job.get("end_condition", "pinned")]
+    EI = MAT.MATERIALS[job.get("screw_material", "1018_cold_drawn")]["E"] * 1000.0 * math.pi * s["geometry"]["d3"] ** 4 / 64
+
+    def pcr(x):
+        return math.pi ** 2 * EI / (K * x) ** 2
+    _same(pcr(L), s["buckling_load_n"])
+    ls = _xs(0.6 * L, max(1.3 * L, 1.15 * L * math.sqrt(pcr(L) / (F * nf))))
+    return [chart("motor", "Motor: what it has and what lifting needs", ("Motor speed", "rpm", xs), [(f"{s['motor']} can give", [V.pullout_nm(s["motor"], q, cur) for q in xs]), ("Lifting needs", [need] * len(xs))], ("Torque", "N m"),
+                  (f"Needed with the {marg:g}x margin", marg * need, "above"), (rpm, s["motor_torque_nm"], f"At {rpm:.0f} rpm: {s['motor_torque_nm'] / need:.1f}x what it needs"), f"From the maker's own chart, scaled to the {cur:.2f} A it runs at."),
+            chart("buckling", f"Load that would buckle the {s['screw']} screw", ("Stroke", "mm", ls), [("Buckling load", [pcr(x) for x in ls])], ("Load", "N"), (f"Your load with the {nf:g}x factor", F * nf, "above"), (L, pcr(L), f"This stroke: {pcr(L):.0f} N"))]
+
+
+# ---------------------------------------------------------------- spring
+def spring(job, out, s):
+    from ..cad import spring as S
+    k, y, F, clash = s["rate_n_per_mm"], float(job["deflection_mm"]), float(job["force_n"]), float(job.get("clash", 0.15))
+    solid, (lo, hi) = (1 + clash) * y, s["rate_band_n_per_mm"]
+    _same(s["free_length_mm"] - s["solid_length_mm"], solid)
+    _same(k * solid, s["force_at_solid_n"])
+    xs = _xs(0, solid)
+    nf, dmax = float(job.get("solid_factor", 1.2)), 0.45 * S.sut(s["wire_mm"])
+    tau = s["shear_solid_mpa"] * hi / k / solid                      # MPa per mm at the stiff end of the wire's modulus, as the record checks it
+    return [chart("force", "Force as it squeezes", ("Squeezed by", "mm", xs), [("Expected", [k * x for x in xs]), ("Softest wire", [lo * x for x in xs]), ("Stiffest wire", [hi * x for x in xs])], ("Force", "N"),
+                  ("Force you asked for", F, "near"), (y, k * y, f"At {y:g} mm: {k * y:.1f} N"), f"The lines end at {solid:g} mm, where the coils touch."),
+            chart("wire-stress", "Stress in the wire as it squeezes", ("Squeezed by", "mm", xs), [("Twist stress in the wire", [tau * x for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}x factor", dmax / nf, "below"),
+                  (solid, tau * solid, f"Coils touching: {tau * solid:.0f} MPa"))]
+
+
+# ---------------------------------------------------------------- shaft
+def shaft_bearing(job, out, s):
+    import numpy as np
+    from ..cad import materials as MAT, shaft_bearing as B
+    F, L, a = float(job["radial_load_n"]), float(job["span_mm"]), float(job.get("load_position", 0.5))
+    d, body = s["shaft_diameter_mm"], s.get("body_diameter_mm")
+    x = np.linspace(0, L, 801)
+    M = np.where(x <= a * L, F * (1 - a) * x, F * a * (L - x))
+    step = min(float(job.get("shoulder_offset_mm", 10.0)), L / 2)
+    dia = np.where((x < step) | (x > L - step), d, body) if body else np.full_like(x, d)
+    kappa = M / (MAT.MATERIALS[job.get("shaft_material", "1018_cold_drawn")]["E"] * 1000.0 * math.pi * dia ** 4 / 64)
+    h = x[1]
+    th = np.concatenate([[0], np.cumsum((kappa[1:] + kappa[:-1]) * h / 2)])
+    th -= ((th[1:] + th[:-1]) * h / 2).sum() / L                     # the shaft sits on both bearings
+    _same(max(abs(th[0]), abs(th[-1])), max(s["slope_rad"]))
+    lim = float(job.get("max_slope_rad", B.slope_limit()))
+    fat = _read(os.path.join(out, "verify", "work", "fatigue.json"))[0]
+    sut, need = MAT.MATERIALS[fat["material"]]["sut"], fat["required"]
+    allow = fat["Se_mpa"] * (1 / need - fat["rows"][0]["sigma_m"] / sut) * math.pi * (body or d) ** 3 / 32000.0
+    peak = F * a * (1 - a) * L / 1000
+    _same(fat["rows"][0]["sigma_a"], 32000 * peak / (math.pi * (body or d) ** 3))
+    i = np.unique(np.append(np.arange(0, 801, 20), int(round(a * 800))))
+    end = 0 if abs(th[0]) >= abs(th[-1]) else L
+    worst = max(s["slope_rad"]) * 1000
+    return [chart("tilt", "How far the shaft tilts along its length", ("Distance from the first bearing", "mm", x[i]), [("Tilt", np.abs(th[i]) * 1000)], ("Tilt", "thousandths of a radian"), ("Most a bearing should take", lim * 1000, "below"), (end, worst, f"At the bearing: {worst:.2f}")),
+            chart("moment", "Bending along the shaft", ("Distance from the first bearing", "mm", x[i]), [("Bending moment", M[i] / 1000)], ("Bending moment", "N m"), (f"Most it can take turning for ever, with the {need:g}x factor", allow, "below"), (a * L, peak, f"Under the load: {peak:.1f} N m"))]
+
+
+# ---------------------------------------------------------------- gears, key, vessel
+def _through_zero(id_, title, xl, unit, x0, rows, allow, label):
+    xs = _xs(0, 1.15 * x0 * max(1.0, allow / max(v for _, v in rows)))
+    worst = max(v for _, v in rows)
+    return chart(id_, title, (xl, unit, xs), [(k, [v * x / x0 for x in xs]) for k, v in rows], ("Stress", "MPa"), (label, allow, "below"), (x0, worst, f"At {x0:g} {unit}: {worst:.0f} MPa"))
+
+
+def spur_gear(job, out, s):
+    from ..cad import spur_gear as G
+    T = float(job["torque_nm"]) if "torque_nm" in job else float(job["power_kw"]) * 1000.0 / (2 * math.pi * float(job["pinion_rpm"]) / 60.0)
+    a = G.VELOCITY_A[job.get("profile", "milled")]
+    for z, v in zip((s["pinion_teeth"], s["gear_teeth"]), s["bending_stress_mpa"]):
+        _same(G.bending_stress(2000 * T / s["pitch_diameters_mm"][0], s["face_width_mm"], s["module_mm"], G.lewis_y(z), s["pitch_line_speed_ms"], a), v)
+    return [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}x factor")]
+
+
+def shaft_key(job, out, s):
+    from ..cad import shaft_key as K, materials as MAT
+    T, n, mk = float(job["torque_nm"]), float(job.get("safety_factor", 2.0)), MAT.MATERIALS[job.get("key_material", "1018_cold_drawn")]["sy"]
+    weak = MAT.MATERIALS[job.get(s["weakest_part"] + "_material", "1018_cold_drawn")]["sy"]
+    b, h, d = s["key_width_mm"], s["key_height_mm"], float(job["shaft_diameter_mm"])
+    _same(K.stresses(T, d, b, h, s["key_length_mm"])[1], s["crushing_mpa"])
+    lens = [x for x in K.LENGTHS if x <= max(float(job["hub_length_mm"]), s["key_length_mm"])]
+    use = [(0.577 * mk / K.stresses(T, d, b, h, x)[0], weak / K.stresses(T, d, b, h, x)[1]) for x in lens]
+    i = lens.index(s["key_length_mm"])
+    return [chart("key-length", f"Strength against key length, {b} x {h} mm key", ("Key length", "mm", lens), [("Against shearing", [u[0] for u in use]), ("Against crushing", [u[1] for u in use])], ("Safety factor", "x"), ("Needed", n, "above"), (lens[i], min(use[i]), f"This key: {lens[i]} mm, {min(use[i]):.2f}x"))]
+
+
+def pressure_vessel(job, out, s):
+    from ..cad import materials as MAT, pressure_vessel as PV
+    p, ri, t, allow = float(job["pressure_mpa"]), float(job["inner_diameter_mm"]) / 2, s["cap_thickness_mm"], s["stresses_mpa"]["allowed"]
+    nu = float(job.get("poisson", 0.29 if MAT.MATERIALS[job.get("material", "6061_T6")]["steel"] else 0.33))
+    nf = float(job.get("yield_factor", 2.0))
+    _same(PV.cap_stress(p, ri, t, nu), s["cap_stress_mpa"])
+    lo = max(1, int(t / 2))
+    xs = [lo + i for i in range(int(2 * t) + 2 - lo)]
+    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}x factor"),
+            chart("cap", "Stress in the cap against its thickness", ("Cap thickness", "mm", xs), [("Cap", [PV.cap_stress(p, ri, x, nu) for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}x factor", allow, "below"), (t, s["cap_stress_mpa"], f"This cap: {t:g} mm, {s['cap_stress_mpa']:.0f} MPa"))]
+
+
+CHARTS = {"clamp": clamp, "stage": stage, "screw_jack": screw_jack, "spring": spring, "shaft_bearing": shaft_bearing, "spur_gear": spur_gear, "shaft_key": shaft_key, "pressure_vessel": pressure_vessel}
+
+
+def build(verb, job, out):
+    """the charts of a finished run (an empty list when there is nothing true to draw)"""
+    s = _read(os.path.join(out, verb + ".json"), {})
+    if verb not in CHARTS or (not s and verb != "clamp"):
+        return []
+    try:
+        return [c for c in CHARTS[verb]({k: v for k, v in job.items() if v is not None}, out, s) if c][:2]
+    except Exception:  # noqa: BLE001 - a chart that cannot be drawn truthfully is left out; the checks stand on their own
+        if os.environ.get("PHLASMA_APP_STRICT"):
+            raise
+        return []

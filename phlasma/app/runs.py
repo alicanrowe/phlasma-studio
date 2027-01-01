@@ -72,8 +72,15 @@ def info(rid):
 
 
 def listing(limit=200):
-    ids = sorted((d for d in os.listdir(runs_dir()) if root_of(d)), reverse=True)[:limit]
-    return [info(i) for i in ids]
+    """newest first; runs the fix search made stay out until someone takes the fix"""
+    out = []
+    for d in sorted((d for d in os.listdir(runs_dir()) if root_of(d)), reverse=True):
+        i = info(d)
+        if i and i["origin"] != "fix":
+            out.append(i)
+            if len(out) == limit:
+                break
+    return out
 
 
 def set_state(root, **kw):
@@ -120,9 +127,12 @@ class Pool:
                         del self.live[rid]
                         root = root_of(rid)
                         a = _read(os.path.join(root, "app.json"), {}) if root else {}
+                        self._left(root)
                         if a.get("state") in LIVE:
                             set_state(root, state="error", error="The worker stopped before it finished.")
-                while self.queue and len(self.live) < self.n:
+                busy = sum(_read(os.path.join(root_of(r) or "", "app.json"), {}).get("state") in LIVE for r in self.live)      # one that is only finishing its simulations does not hold up the next run
+                while self.queue and busy < self.n and len(self.live) < self.n + 1:
+                    busy += 1
                     rid = self.queue.pop(0)
                     p = self.spare if self.spare and self.spare.poll() is None else self._spawn()
                     self.spare = None
@@ -137,6 +147,14 @@ class Pool:
                     self.spare = self._spawn()
             self.wake.wait(0.1 if self.live else 1.0)
             self.wake.clear()
+
+    def _left(self, root):
+        """the worker of `root` is gone: a simulation it was still solving will not land"""
+        from . import sims
+        path = os.path.join(root or "", "view", "view.json")
+        v = _read(path)
+        if sims.live(v):
+            _write(path, sims.settle(v, gone=True))
 
     def close(self):
         self.stopped = True

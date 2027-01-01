@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-from . import catalog
+from . import catalog, charts, sims
 from .runs import _read, _write
 
 MATERIAL = {  # what each material looks like (real metals, linear base colour) and what to call it
@@ -111,7 +111,8 @@ def _files(root, out):
     return res
 
 
-def build(root):
+def build(root, simulate=False):
+    """`simulate`: list the stress simulations the caller is about to run (sims.stress) as running"""
     a = _read(os.path.join(root, "app.json"))
     out = os.path.join(root, "out")
     run = _read(os.path.join(out, "run.json"), {"status": "error", "error": "no run.json"})
@@ -136,7 +137,7 @@ def build(root):
             run["view_error"] = repr(e)
     v = {"id": a["id"], "title": spec.get("title") or _nice(a["verb"]), "module": a["module"], "verb": a["verb"], "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"],
          "request": a.get("request"), "inputs": catalog.inputs_for(a["verb"], a["job"], a.get("stated", []), a.get("why", {})), "parts": parts, "joints": joints, "dims": dims, "results": results, "checks": checks,
-         "failure": _failure(run, failed, status), "sims": [], "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built."}
+         "failure": _failure(run, failed, status), "sims": charts.build(a["verb"], a["job"], out) + (sims.pending(a["verb"], parts) if simulate and status != "error" else []), "files": _files(root, out), "record": record, "view_error": run.get("view_error"), "note": "Simulation only. Nothing has been built."}
     n = len(checks)
     v["headline"] = {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
     return v
@@ -152,8 +153,8 @@ def _failure(run, failed, status):
     return None
 
 
-def write(root):
-    v = build(root)
+def write(root, simulate=False):
+    v = build(root, simulate)
     _write(os.path.join(root, "view", "view.json"), v)
     return v
 

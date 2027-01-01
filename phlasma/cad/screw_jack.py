@@ -71,6 +71,7 @@ def screw_jack(job, out, log, **opts):
     if chosen is None:
         raise BadJob(f"screw_jack: no listed motor delivers {margin:g}x of the raising torque on any screw that passes the strength rows (last tried {last[0]}: {last[1]:.3f} N m at {last[2]:.0f} rpm); lower the speed or add a reducer")
     P = chosen["P"]
+    log("picked", screw=f"Tr{chosen['d']}x{P}", motor=motor[0])
     rpm = v / P * 60.0
     locks = FR.power_screw_self_locks(P, chosen["d2"], mu_lo)
     man = {"name": req.get("name", "screw_jack"), "revision": "r1", "requirements": [], "_dir": out,

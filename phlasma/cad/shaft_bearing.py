@@ -166,6 +166,7 @@ def shaft_bearing(job, out, log, **opts):
     name, bl = pick_bearing(max(R1, R2), rpm, life, float(req.get("min_bore_mm", 10)), shaft_ok)
     b = BEARINGS[name]
     d = float(b["d"])
+    log("picked", bearing=name, bore_mm=d)
     M, sb, tau = shaft_stress(F, a, L, T, Db if Db is not None else d)
     m = MAT.MATERIALS[mat]
     sl1, sl2, defl = deflection(d)
