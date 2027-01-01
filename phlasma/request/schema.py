@@ -145,7 +145,7 @@ def _interface(raw, n):
 
 
 def validate(spec):
-    from ..cad.materials import MATERIALS
+    from .matdb import MATERIALS
     _keys(spec, TOP, "spec")
     if spec.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {spec['schema']!r}")

@@ -9,11 +9,15 @@ from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
 UV = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}
-CSK_OK = ("fixed", "mate", "load", "free")
+TIP = 8.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact. MY CHOICE
 
 
 def g(x):
     return f"{round(float(x), 6):.9g}"
+
+
+def grid(pat):
+    return [[round((i - (pat["nu"] - 1) / 2) * pat["d"], 6), round((j - (pat["nv"] - 1) / 2) * pat["d"], 6)] for i in range(pat["nu"]) for j in range(pat["nv"])]
 
 
 class Frame:
@@ -141,7 +145,13 @@ class Frame:
             p.assume(key + ".count", 2, "one at each end")
         k["count"] = n
         u, v = UV[normal[1]]
-        if pat and pat["k"] == "bcd":
+        if pat and pat["k"] == "grid":
+            pts = grid(pat)
+            if n != len(pts):
+                p.unsupported.append(f"{n} holes in a {pat['nu']} x {pat['nv']} grid")
+            k.update(layout="points", points=pts, count=len(pts))
+            p.assume(key + ".points", pts, "the grid is centred on the part")
+        elif pat and pat["k"] == "bcd":
             k.update(layout="circle", bcd_mm=pat["d"])
         elif pat and pat["k"] == "rect":
             if n != 4:
@@ -318,6 +328,9 @@ def mount_of(fr, default):
         for x in fr.p.facts:
             if x["t"] == "dist" and x["ref"] in ("wall", "table", "bench", "floor", "ceiling", "desk"):
                 m = [{"side": {"wall": "wall", "ceiling": "ceiling"}.get(x["ref"], "floor"), "word": x["ref"]}]
+    if any(x["side"] == "wall" for x in m):          # "the side of a machine ... on the machine side"
+        up = {x["word"] for x in m if x["side"] == "wall"}
+        m = [x for x in m if x["side"] == "wall" or x["word"] not in up]
     sides = {x["side"] for x in m}
     if len(sides) > 1:
         fr.p.unsupported.append("fixed to two different surfaces (" + ", ".join(sorted(x["word"] for x in m)) + ")")
@@ -369,7 +382,7 @@ def plate(fr, round_=False):
             p.derive("size_mm", D, f"2*{g(od['v'])}", "diameter from the radius")
             p.derive("stated_dims.0.value", D, f"2*{g(od['v'])}", "diameter from the radius")
         X = Y = D
-        fr.stated("outer_d", D)
+        fr.stated("outer_diameter", D)
         if not round_:
             round_ = True
     if X:
@@ -429,6 +442,9 @@ def plate(fr, round_=False):
         if not b.get("edge") and not b.get("center") and not round_:
             p.assume(f"interfaces.{iid}.at", "centred", "position not stated: in the middle")
         fr.bore(b, iid, "mate", "+z", at, fit="clearance")
+    b = fr.take("bearing")
+    if b:
+        flat_seat(fr, b)
     slots(fr)
     ld = p.find("load")
     if ld:
@@ -472,6 +488,22 @@ def face(fr, nema, normal, at, role):
     for k, v in (("motor.screw", d["screw"]), ("motor.count", 4), ("motor.dx", d["square"]), ("motor.dy", d["square"]), ("pilot.d_mm", None if own else d["pilot"])):
         if v is not None:
             p.assume(f"interfaces.{k}", v, why)
+
+
+def flat_seat(fr, b):
+    """a bearing pressed into a pocket from the top face"""
+    p, d = fr.p, BEARINGS.get(b["code"])
+    od, w = b.get("od") or d and d[1], b.get("w") or d and d[2]
+    if not od:
+        p.ask("bearing", f"What are the outside diameter and width of bearing {b['code']}?")
+        return
+    if d and (abs(od - d[1]) > 0.01 or abs(w - d[2]) > 0.01):
+        p.unsupported.append(f"a {b['code']} bearing is {d[1]} x {d[2]} mm, not {g(od)} x {g(w)} mm")
+    fr.add(id="seat", role="mate", kind="cavity", normal="+z", at=[0, 0, None], d_mm=float(od), depth_mm=float(w))
+    p.assume("context.bearing", b["code"], f"seat for a {b['code']} bearing; the spec has no fit for a blind seat, so the press fit is not applied")
+    if not b.get("od"):
+        p.assume("interfaces.seat.d_mm", float(od), BEARING_SOURCE)
+        p.assume("interfaces.seat.depth_mm", float(w), BEARING_SOURCE)
 
 
 def slots(fr):
@@ -530,7 +562,7 @@ def spacer(fr):
         elif len(v) == 3 and not od:
             b.used = True
             s = sorted(v[:2], reverse=True)
-            fr.stated("outer_d", s[0])
+            fr.stated("outer_diameter", s[0])
             for a in "xy":
                 fr.set_size(a, s[0])
             fr.set_size("z", v[2])
@@ -538,7 +570,7 @@ def spacer(fr):
             p.assume("size.order", "outer x inner x length", "three numbers for a round spacer are read in this order")
         elif len(v) == 2 and not od:
             b.used = True
-            fr.stated("outer_d", v[0])
+            fr.stated("outer_diameter", v[0])
             for a in "xy":
                 fr.set_size(a, v[0])
             fr.set_size("z", v[1])
@@ -546,7 +578,7 @@ def spacer(fr):
     if od:
         for a in "xy":
             fr.set_size(a, od["v"], od.op)
-        fr.stated("outer_d", od)
+        fr.stated("outer_diameter", od)
     L = fr.dim("length", "height", "thickness", "width")
     if L:
         fr.set_size("z", L["v"], L.op)
@@ -639,7 +671,7 @@ def link(fr, lever=False):
             fr.bolts(f, names[i], role, "+z", at)
             f.update(save)
     if lever and len(ends) == 1:
-        fr.add(id="end", role="load", kind="pad", normal="+y", at=[L, None, None])
+        p.ask("end", "What is at the other end of the lever (a hole and its diameter)?")
     for i, f in enumerate(("width",)):
         w = fr.dim(f, of=(None, "arm"))
         if w:
@@ -668,12 +700,12 @@ def link(fr, lever=False):
                 F = f["v"] / L
                 f.used = True
                 n = len(fr.loads)
-                fr.loads.append({"on": "end", "force_n": [0.0, round(F, 4), 0.0]})
+                fr.loads.append({"on": "end" if len(ends) > 1 else "pivot", "force_n": [0.0, round(F, 4), 0.0]})
                 p.derive(f"loads.{n}.force_n", round(F, 4), f"{g(f['v'])}/{g(L)}", "the torque about the pivot as a force at the other end")
             continue
         if f.get("reach"):
             continue
-        fr.load(f, "end", B, default=dflt[0], plain=dflt[1])
+        fr.load(f, "end" if len(ends) > 1 else "pivot", B, default=dflt[0], plain=dflt[1])
         f["placed"] = True
 
 
@@ -693,11 +725,11 @@ def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
         reach = reach_dim / 2
         p.derive(key, reach, f"{g(reach_dim)}/2", "a load spread along the arm acts at its middle")
         p.assume("context.spread", "resultant", "the spread load is applied as its sum at the middle of the arm")
-    elif rs:
+    elif rs and rs != {reach_dim}:
         reach = rs.pop()
     elif reach_dim:
-        reach = reach_dim
-        p.assume(key, reach, "the load acts at the end of the arm (the worst place)" if not any(f.get("tip") for f in ld) else "load at the end of the arm, as stated")
+        reach = round(reach_dim - min(TIP, reach_dim / 4), 6)
+        p.assume(key, reach, ("the load acts at the end of the arm (the worst place)" if not any(f.get("tip") for f in ld) else "load at the end of the arm, as stated") + f"; its patch sits just inside the tip, centre {g(reach_dim - reach)} mm in, MY CHOICE")
     for f in ld:
         f["placed"] = True
     if reach is None:
@@ -770,9 +802,6 @@ def bracket(fr):
     arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "length", "depth")
     if arm and R is None:
         R = arm["v"]
-        fr.stated("arm_length", arm)
-    elif arm:
-        fr.stated("arm_length", arm)
     w = fr.dim("width", of=(None, "arm", "plate", "leg"))
     h = fr.dim("height", of=(None, "plate"))
     t = fr.dim("thickness", of=(None, "plate", "leg", "arm"))
@@ -805,8 +834,8 @@ def bracket(fr):
         leg = R if R else None
         at = [None, 0, None]
         rs = [f["reach"] for f in ld if f.get("reach")]
-        if rs and side == "wall":
-            at[0] = rs[0]
+        if rs:
+            at[AX[horiz[0]]] = rs[0] if side != "ceiling" else -rs[0]
         fr.bolts(cp, "leg", "load" if ld else "mate", up, at, direction="dy", default=dflt)
         src.used = True
         tgt = "leg"
@@ -826,8 +855,6 @@ def bracket(fr):
             pn = ("-z" if hang else "+z") if side == "wall" else {"floor": "+z", "ceiling": "-z"}[side]
             fr.add(id="load", role="load", kind="pad", normal=pn, at=at)
             tgt = "load"
-        elif reach and side == "wall" and fr.ifs[-1]["at"][0] is None:
-            fr.ifs[-1]["at"][0] = None
         for f in ld:
             fr.load(f, tgt, {**BASIS, "away": out, "into": tuple(-c for c in out), "horizontal": (0, 1, 0), "perp": (0, 0, -1), "radial": (0, 0, -1), "compression": tuple(-c for c in out), "tension": out}, axis={"wall": "+x", "floor": "+z", "ceiling": "+z"}[side])
     elif tgt is None:
@@ -1052,7 +1079,7 @@ def hook(fr):
         r = round(o["v"] / 2 + 10, 3) if o else 30.0
         p.assume("interfaces.load.at", r, ("half the opening plus 10 mm from the fixed face" if o else "30 mm from the wall, room for a strap or coat loop") + ", MY CHOICE")
     if R:
-        fr.stated("arm_length", R)
+        fr.set_size({"wall": "x"}.get(side, "z"), R["v"], R.get("op") or "eq")
     if o:
         fr.stated("hook_opening", o["v"])
     k = {"wall": 0, "floor": 2, "ceiling": 2}[side]
@@ -1187,7 +1214,7 @@ def cap(fr):
         return
     fr.add(id="socket", role="mate", kind="cavity", normal="+z", at=[0, 0, None], d_mm=d, depth_mm=dp["v"])
     if od:
-        fr.stated("outer_d", od)
+        fr.stated("outer_diameter", od)
         for a in "xy":
             fr.set_size(a, od["v"], od.op)
     for f, what in ((fr.dim("thickness", of=("wall",)) or fr.dim("thickness"), "wall_thickness"),):
@@ -1274,7 +1301,7 @@ def shaft(fr):
     fr.set_size("x", L["v"])
     for a in "yz":
         fr.set_size(a, ds[0]["v"])
-    fr.stated("outer_d", ds[0])
+    fr.stated("outer_diameter", ds[0])
     for f in ends:
         f.used = True
         for n, (nm, x) in enumerate((("-x", 0), ("+x", 1))):
