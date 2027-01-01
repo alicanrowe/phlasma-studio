@@ -11,8 +11,9 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
   buckling     list of solid_buckling specs: linear buckling load factor of a solid part (solid_buckling.py)
   contact      list of solid_contact specs: contact between solid parts (solid_contact.py)
   plastic      list of solid_plastic specs: collapse load, plastic strain and permanent set of a solid part (solid_plastic.py)
+  bolted_fe    list of solid_bolted specs: bolted joints with preload between solid parts (solid_bolted_fe.py)
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
-The last four take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
+The last five take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
 when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
 is a FAILED row; bad input, an empty list or a missing package stops the run without a record. Each of these specs runs in its own Python process, so a crash inside Netgen is a
 FAILED row too, and so is one that takes longer than its time limit: "time_limit_s" in the spec, else "solid_time_limit_s" in the manifest, else 1800 s.
