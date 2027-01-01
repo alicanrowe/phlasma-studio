@@ -11,6 +11,12 @@ Pairs are found by a box search in the cloth's own triangle tree. They are found
 for a pair that is not on the list to touch, so none is missed between searches. Not covered: a piece through itself, and two
 edges that cross with no vertex near (the run's pieces_crossing check still counts those). Pairs of pieces with a stated
 order get the gap `near`, smaller than that rule's own; covered pairs (a collar swinging down) change sides on purpose and are left out.
+The first row of vertices beside a seam is left out as well: it folds with the seam.
+
+Runs on a GPU do not repeat exactly. A fine coat run six times there with the first version of this contact and the same settings (1 Jan
+2027): four runs agreed to 0.02 mm on average (at most 3 mm), one differed from them by 1.7 mm on average (99th percentile 10 mm, at most
+23 mm) and one by 3.5 mm (21 mm, 34 mm). Crossing edges were 20 to 23 in five runs and 47 in the last. Recording the steps is not the
+cause. So a difference of a few mm between two coats, or a crossing check passed once, can be chance: repeat the run before relying on it.
 """
 import numpy as np
 import warp as wp
