@@ -121,7 +121,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .probe{position:absolute;left:0;top:0;background:#000d;padding:2px 7px;border-radius:3px;font-size:.9rem;white-space:nowrap}
 .stage-top{position:absolute;right:14px;top:0;display:flex;gap:6px;font-size:.93rem}.stage-top>*{padding:7px 12px;background:#000b;border-radius:4px}.stage-top .quiet{color:#dcdcdc;text-decoration:underline;text-decoration-color:#777;text-underline-offset:.25em}
 /* the picture is the whole window; the words lie over it */
-.stage.full .canvas-box{position:fixed;inset:0;z-index:0}.stage.full .stage-main{position:static}.stage.full .stage-main>:not(.canvas-box){z-index:1}.work:has(.stage.full)>.left>.sentence,.stage.full .stage-foot,.work:has(.stage.full)>.proof,.work:has(.stage.full)>.leader{position:relative;z-index:1}.work:has(.stage.full)>.leader{position:absolute}
+.stage.full .canvas-box{position:fixed;inset:0;z-index:0}.stage.full .stage-main>:not(.canvas-box){z-index:1}.work:has(.stage.full)>.left>.sentence,.stage.full .stage-foot,.work:has(.stage.full)>.proof,.work:has(.stage.full)>.leader{position:relative;z-index:1}.work:has(.stage.full)>.leader{position:absolute}
 .top{position:relative;z-index:2}
 .caption{position:absolute;left:var(--edge);top:2px;width:min(330px,42%);pointer-events:none;color:var(--mid);font-size:.95rem;max-height:calc(100% - 8px);overflow:auto;scrollbar-width:none}
 .caption>*{pointer-events:auto}.caption h2{font:500 1.24rem/1.3 var(--display);letter-spacing:-.01em;color:#fff;margin-bottom:5px;text-wrap:balance}.caption p{text-wrap:pretty}
