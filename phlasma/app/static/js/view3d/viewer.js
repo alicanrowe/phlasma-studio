@@ -84,6 +84,7 @@ export class Viewer {
     if (this.size) { const key = rot.toFixed(4) + this.size; if (this.dirtyShadow || key !== this.shadeKey) { this.shadeKey = key; this.r.shadowMap.needsUpdate = true; } }
     for (const l of this.rims) { l.visible = !!this.dressed; l.position.set(...l.userData.dir).applyAxisAngle(new Vector3(0, 0, 1), rot); } this.scene.environmentIntensity = this.dressed ? 1.15 : 1;
     if (this.dirtyShadow && this.size) { this.dirtyShadow = false; this.floor.bake(this.scene, [this.floor.group, this.extra, ...this.lines()]); }
+    for (const l of this.loads) l.g?.children.forEach((m) => { if (m.userData.px) m.scale.setScalar(m.userData.px * o.dist * EDGE_PX.value); }); // marks are the same size on a large part and a small one
     this.r.render(this.scene, this.cam); this.hang();
     if (o.moved !== this.wasMoved) { this.wasMoved = o.moved; this.canvas.dispatchEvent(new CustomEvent('moved', { detail: { moved: o.moved } })); }
     this.onFrame?.(); for (const f of this.subs) f(this);
@@ -104,7 +105,7 @@ export class Viewer {
   clear() {
     this.dressed = false; this.flat = false; this.strain = null;
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
-    this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
+    this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.peak = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
   }
 
   add(id, geos, material, pose, { edges = 1 } = {}) {
@@ -236,28 +237,30 @@ export class Viewer {
     this.clearGhost(); this.solid = false; this.move(); this.measure(); if (fresh) return true; this.draw();
   }
 
-  /** stress on one part, its unbent outline kept as a faint line, the parts round it see-through */
+  /** stress on one part, in its own metal and under the same lights, with nothing else in the picture. sim.cut: the front half is left out, so the inside shows */
   async showStress(sim, url, pose, { parts = null } = {}) {
-    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !p.context);
-    const self = (parts || []).find((p) => p.id === sim.part), [geos, shape, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), self?.glb ? loadGLB(url(self.glb)).catch(() => null) : null, ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
+    const n = ++this.seq, self = (parts || []).find((p) => p.id === sim.part), made = sim.solid_glb || (sim.cut && self?.section_glb) || self?.glb, [geos, shape] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), made ? loadGLB(url(made)).catch(() => null) : null]);
     if (n !== this.seq) return false;
     if (!geos) return null;
     this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
-    const mat = stressSurface(sim.max_mpa, sim.yield_mpa);
+    const box = boxOf(shape || geos), round = self && finishOf(self, self.section_glb && self.bbox ? new Box3(new Vector3(...self.bbox[0]), new Vector3(...self.bbox[1])) : box, shape || geos), mat = stressSurface(sim.max_mpa, sim.yield_mpa, self?.material, round);
     for (const g of geos) {
       const c = g.getAttribute('position').count;
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
       if (!g.getAttribute('_disp')) g.setAttribute('_disp', new BufferAttribute(new Float32Array(c * 3), 3));
     }
-    const grp = this.add(sim.part || 'part', geos.map((g) => onto(smoothStress(g), shape)), mat, pose, { edges: 0 });
+    const grp = this.add(sim.part || 'part', geos.map((g) => onto(smoothStress(g), shape)), mat, pose, { edges: 0 }); this.stress = mat.userData.u;
     grp.children.forEach((x) => { if (solid(x)) { x.castShadow = false; x.receiveShadow = false; } });
+    for (const q of grp.children.filter(solid).map((x) => x.geometry)) { // the light on its edges, which bend with it
+      if (!q.userData.bevel) { const P = q.getAttribute('position').array, D = q.getAttribute('_disp').array, key = (a, i) => `${Math.round(a[i] * 1e3)},${Math.round(a[i + 1] * 1e3)},${Math.round(a[i + 2] * 1e3)}`, by = new Map(); for (let i = 0; i < P.length; i += 3) by.set(key(P, i), i); q.userData.edges = creases(q, 35); q.userData.bevel = bevels(q.userData.edges); const a = q.userData.bevel.getAttribute('position').array, d = new Float32Array(a.length); for (let i = 0; i < a.length; i += 3) { const j = by.get(key(a, i)); if (j != null) d.set(D.subarray(j, j + 3), i); } q.userData.bevel.setAttribute('_disp', new BufferAttribute(d, 3)); }
+      const m = new Mesh(q.userData.bevel, edgeLight(0.7, 0.9, this.stress)); m.userData.edge = q.userData.edges; m.userData.noShadow = true; m.frustumCulled = false; grp.add(m);
+    }
+    mat.polygonOffset = true; mat.polygonOffsetFactor = 1; mat.polygonOffsetUnits = 1;
     this.floor.group.visible = false; // it bends out of its place, so nothing stands under it to catch a shadow or cut it off
-    this.stress = mat.userData.u; this.move(); this.measure(); // framed on the part under load, not on what stands beside it
-    near.forEach((p, i) => { if (!rest[i]) return; const g = this.add(p.id, rest[i], veil(), p.pose, { edges: 0 }); g.userData.context = true; this.faint(g, 0.016, 0.2); });
-    for (const q of shape || geos) { const e = (q.userData.edges ||= creases(q, 28)); if (e.getAttribute('position').count > 1200) continue; const l = new LineSegments(e, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false })); l.renderOrder = 5; grp.add(l); } // where it stood before it bent
+    this.move(); this.measure();
     let peak = 0; for (const q of geos) { const a = q.getAttribute('_von_mises').array; for (let i = 0; i < a.length; i++) if (a[i] > peak) peak = a[i]; } this.clipped = peak > sim.max_mpa * 1.02;
-    this.move(); this.root.updateMatrixWorld(true);
-    this.bend = sim.max_disp_mm > 0 ? Math.min(2000, (this.size * 0.045) / sim.max_disp_mm) : 0;
+    this.root.updateMatrixWorld(true);
+    this.bend = sim.max_disp_mm > 0 ? Math.min(2000, (this.size * (sim.cut ? 0.02 : 0.03)) / sim.max_disp_mm) : 0;
     this.bend = this.bend > 10 ? Math.round(this.bend / 5) * 5 : Math.max(1, Math.round(this.bend)); this.stress.uBend.value = sim.max_disp_mm > 0 ? this.bend : 0;
     this.most = Math.max(1, ...(sim.cases || []).map((c) => c.scale || 1)); this.stressScale(this.scale); this.arrows(sim, pose);
     return true;
@@ -288,33 +291,42 @@ export class Viewer {
   /** loads as arrows with a real length, holds as small rings. Labels hang on viewer.loads. */
   arrows(sim, pose) {
     this.wipe('arrows'); const g = new Group(), M = pose ? new Matrix4().set(...pose) : new Matrix4(), L = this.size * 0.15, r = this.size * 0.0021; g.name = 'arrows'; this.loads = [];
-    let own = g; const mat = new MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, toneMapped: false }), put = (geo, at, dir) => { const m = new Mesh(geo, mat); m.position.copy(at); if (dir) m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), dir); m.renderOrder = 9; own.add(m); return m; };
+    let own = g; const mat = new MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, toneMapped: false }), dark = new MeshBasicMaterial({ color: 0x000000, depthTest: false, transparent: true, toneMapped: false }), dot = (at) => { for (const [R, mt, k] of [[5.5, dark, 8], [3.7, mat, 9]]) { const m = new Mesh(new SphereGeometry(1, 20, 14), mt); m.position.copy(at); m.renderOrder = k; m.userData.px = R; own.add(m); } }, put = (geo, at, dir) => { const m = new Mesh(geo, mat); m.position.copy(at); if (dir) m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), dir); m.renderOrder = 9; own.add(m); return m; };
     const skin = this.parts.get(sim.part || 'part')?.children.filter((m) => solid(m)).map((m) => m.geometry) || [], moves = (p) => { let d0 = Infinity, u = [0, 0, 0]; for (const q of skin) { const a = q.getAttribute('position').array, d = q.getAttribute('_disp'); for (let i = 0; i < a.length; i += 3) { const e = (a[i] - p[0]) ** 2 + (a[i + 1] - p[1]) ** 2 + (a[i + 2] - p[2]) ** 2; if (e < d0) { d0 = e; u = [d.getX(i / 3), d.getY(i / 3), d.getZ(i / 3)]; } } } const w = new Vector3(...u), len = w.length(); return len ? w.transformDirection(M).multiplyScalar(len).toArray() : [0, 0, 0]; };
-    const begin = (l) => { own = new Group(); g.add(own); return { g: own, u: moves(l.at) }; };
-    const arrow = (tip, dir, len, k = 1) => { const head = Math.min(len * 0.3, r * 13); put(new CylinderGeometry(r * k, r * k, len - head, 12), tip.clone().addScaledVector(dir, -(len + head) / 2), dir); put(new ConeGeometry(head * 0.22, head, 20), tip.clone().addScaledVector(dir, -head / 2), dir); return tip.clone().addScaledVector(dir, -len); };
+    let shafts = []; const begin = (l) => { own = new Group(); g.add(own); return { g: own, u: moves(l.at), arrows: (shafts = []) }; };
+    const arrow = (tip, dir, len, k = 1) => { const head = Math.min(len * 0.3, r * 13); put(new CylinderGeometry(r * k, r * k, len - head, 12), tip.clone().addScaledVector(dir, -(len + head) / 2), dir); put(new ConeGeometry(head * 0.22, head, 20), tip.clone().addScaledVector(dir, -head / 2), dir); shafts.push([tip.toArray(), tip.clone().addScaledVector(dir, -len).toArray()]); return tip.clone().addScaledVector(dir, -len); };
     for (const l of sim.loads || []) {
       const mine = begin(l);
       const at = new Vector3(...l.at).applyMatrix4(M), d = new Vector3(...(l.vec || [0, 0, 0])).transformDirection(M); let hang = at;
       if (l.kind === 'torque' && d.lengthSq()) { const R = this.size * 0.075, ring = new TorusGeometry(R, r, 8, 48, Math.PI * 1.5), m = put(ring, at); m.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), d); const e = new Vector3(0, -R, 0).applyQuaternion(m.quaternion).add(at), t = new Vector3(1, 0, 0).applyQuaternion(m.quaternion); put(new ConeGeometry(R * 0.2, R * 0.5, 20), e.clone().addScaledVector(t, R * 0.2), t); hang = new Vector3(-R, 0, 0).applyQuaternion(m.quaternion).add(at); }
       else if (l.kind === 'pressure' && d.lengthSq()) { // a row of short arrows pushing on the face
-        const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.05, n = 3, len = L * 0.5, tails = []; for (let k = -n; k <= n; k++) tails.push(arrow(at.clone().addScaledVector(side, k * gap), d, len, 0.8)); hang = tails[n].clone();
+        const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.055, len = L * 0.5, tails = []; for (const k of [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]) tails.push(arrow(at.clone().addScaledVector(side, k * gap), d, len, 0.8)); hang = tails[5].clone();
       } else if (d.lengthSq()) hang = arrow(at, d, L);
       this.loads.push({ ...mine, text: l.label, kind: 'load', from: hang.toArray(), at: hang.toArray(), dir: d.lengthSq() ? d.toArray() : null });
     }
-    for (const l of sim.fixed || []) { const mine = begin(l), at = new Vector3(...l.at).applyMatrix4(M); put(new SphereGeometry(r * 2.6, 20, 14), at); this.loads.push({ ...mine, text: l.label, kind: 'fixed', from: at.toArray(), at: at.toArray(), dir: null }); }
-    if (sim.max_mpa > 0) { const q = this.worst(sim); if (q) { const mine = begin({ at: q }), at = new Vector3(...q).applyMatrix4(M); put(new SphereGeometry(r * 2.6, 20, 14), at); this.loads.push({ ...mine, text: '', kind: 'peak', from: at.toArray(), at: at.toArray(), dir: null }); } }
+    for (const l of sim.fixed || []) { const mine = begin(l), at = new Vector3(...l.at).applyMatrix4(M); dot(at); this.loads.push({ ...mine, text: l.label, kind: 'fixed', from: at.toArray(), at: at.toArray(), dir: null }); }
+    if (sim.max_mpa > 0) { const q = this.worst(sim); if (q) { const mine = begin({ at: q }), at = new Vector3(...q).applyMatrix4(M); dot(new Vector3()); this.peak = { ...mine, moves, M, text: '', kind: 'peak', from: at.toArray(), at: at.toArray(), dir: null }; this.loads.push(this.peak); } }
     this.extra.add(g); this.sway(this.stress?.uLoad.value ?? 1);
   }
-  /** the place of the figure the page quotes: where the run says it is, or else the hottest solved point that isn't a sharp corner */
+  /** the place of the figure the page quotes: the hottest solved point that faces the camera and isn't a sharp corner. A symmetric part has the same figure on its far side, where a mark would point at nothing */
   worst(sim) {
-    if (sim.peak_at && !this.clipped) return sim.peak_at; let top = -1, at = null;
-    for (const m of this.parts.get(sim.part || 'part')?.children.filter(solid) || []) { const g = m.geometry, c = ['_c0', '_bary', 'position'].map((k) => g.getAttribute(k).array); for (let i = 0; i < c[0].length; i += 3) { const k = [0, 1, 2].find((j) => c[1][i + j] > 0.999); if (k == null) continue; const v = c[0][i + k]; if (v > top && v <= sim.max_mpa * 1.02) { top = v; at = [c[2][i], c[2][i + 1], c[2][i + 2]]; } } } return at;
+    const grp = this.parts.get(sim.part || 'part'), list = [], eye = this.framed && this.w ? this.cam.position : null, n = new Vector3(), q = new Vector3(), k = this.stress ? this.stress.uBend.value * this.stress.uLoad.value : 0;
+    for (const m of grp?.children.filter(solid) || []) { const g = m.geometry, c = ['_c0', '_bary', 'position', 'normal', '_disp'].map((a) => g.getAttribute(a).array); for (let i = 0; i < c[0].length; i += 3) { const j = [0, 1, 2].find((x) => c[1][i + x] > 0.999); if (j == null) continue; const v = c[0][i + j]; if (v > sim.max_mpa * 0.5 && v <= sim.max_mpa * 1.02) list.push([v, i, c, m]); } }
+    list.sort((a, b) => b[0] - a[0]); const at = ([, i, c]) => [c[2][i], c[2][i + 1], c[2][i + 2]]; if (!list.length) return sim.peak_at || null; if (!eye) return at(list[0]); let tries = 0;
+    for (const o of list) { const [, i, c, m] = o; q.set(c[2][i] + c[4][i] * k, c[2][i + 1] + c[4][i + 1] * k, c[2][i + 2] + c[4][i + 2] * k).applyMatrix4(m.matrixWorld); n.set(c[3][i], c[3][i + 1], c[3][i + 2]).transformDirection(m.matrixWorld); const to = eye.clone().sub(q).normalize(); if (to.dot(n) < 0.2) continue; if (++tries > 60) break; if (!this.covered(q.clone().addScaledVector(n, this.size * 0.002), m, k)) return at(o); }
+    return at(list[0]);
   }
+  /** is there bent metal between the camera and this place? */
+  covered(p, m, k) { const ray = (this._ray2 ||= new Raycaster()), d = p.clone().sub(this.cam.position), far = d.length(); ray.set(this.cam.position, d.normalize()); ray.far = far - this.size * 0.001; (this._pick ||= new Mesh(undefined, new MeshBasicMaterial())).geometry = bentCopy(m.geometry, k); this._pick.matrixWorld.copy(m.matrixWorld); return ray.intersectObject(this._pick, false).length > 0; }
+  /** put the mark where it can be seen from here. Called when the view stands still */
+  spotPeak() { const l = this.peak; if (!l || !this.stress) return; this.orbit.apply(); this.cam.updateMatrixWorld(true); const q = this.worst(this.sim); if (!q) return; const at = new Vector3(...q).applyMatrix4(l.M); l.from = at.toArray(); l.u = l.moves(q); this.sway(this.stress.uLoad.value); this.draw(); }
+  /** the arrows as drawn, in pixels: labels and their lines keep off them */
+  shafts() { const b = this.stress ? this.stress.uBend.value * this.stress.uLoad.value : 0; return this.loads.flatMap((l) => (l.arrows || []).map((a) => a.map((p) => this.project(p.map((x, i) => x + (l.u?.[i] || 0) * b))))); }
   /** where each label hangs, in pixels: on the tail of its arrow, on the side away from the head */
   hang() { for (const l of this.loads) { const p = this.project(l.at); l.x = p[0]; l.y = p[1]; l.visible = p.visible; if (l.dir) { const q = this.project(l.at.map((x, k) => x + l.dir[k] * this.size * 0.1)), dx = p[0] - q[0], dy = p[1] - q[1]; l.side = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom'; } else l.side = 'right'; } }
   load(k) { if (this.stress) { this.stress.uLoad.value = k; this.sway(k); this.draw(); } }
   /** arrows and marks go where the bent metal goes */
-  sway(k) { const b = this.stress?.uBend.value || 0; for (const l of this.loads) if (l.u) { l.at = l.from.map((x, i) => x + l.u[i] * b * k); l.g.position.set(...l.u).multiplyScalar(b * k); } }
+  sway(k) { const b = this.stress?.uBend.value || 0; for (const l of this.loads) if (l.u) { l.at = l.from.map((x, i) => x + l.u[i] * b * k); if (l.kind === 'peak') l.g.position.set(...l.at); else l.g.position.set(...l.u).multiplyScalar(b * k); } }
 
   /** cloth on a body: every frame is the cloth's own solved positions. The stitches and the zip ride on the cloth they are sewn to. */
   async showDrape(sim, url) {
@@ -495,6 +507,16 @@ export class Viewer {
   }
   /** each part's outline on screen, as a convex polygon */
   outlines() { const out = []; for (const pts of this.hull?.values() || []) { const q = pts.map((p) => { const v = (this._v ||= new Vector3()).copy(p).project(this.cam); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h]; }); if (q.length > 2) out.push(hull2(q)); } return out; }
+  /** the true shape of a stressed part on screen, as a coarse grid: (x, y) -> is there metal here? */
+  shape2() {
+    const g = this.parts.get(this.sim?.part || 'part'); if (!this.stress || !g) return null; const c = 5, k = this.stress.uBend.value, key = [this.cam.position.toArray(), this.orbit.az, this.orbit.elev, this.orbit.x, this.orbit.y, this.w, this.h, k].join(); if (this.seen2?.key === key) return this.seen2.on;
+    const W = Math.ceil(this.w / c), H = Math.ceil(this.h / c), map = new Uint8Array(W * H), v = new Vector3(), M = new Matrix4();
+    for (const m of g.children.filter(solid)) { const p = m.geometry.getAttribute('position').array, d = m.geometry.getAttribute('_disp').array, xy = new Float32Array((p.length / 3) * 2); M.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse).multiply(m.matrixWorld);
+      for (let i = 0, j = 0; i < p.length; i += 3, j += 2) { v.set(p[i] + d[i] * k, p[i + 1] + d[i + 1] * k, p[i + 2] + d[i + 2] * k).applyMatrix4(M); xy[j] = ((v.x + 1) / 2) * this.w / c; xy[j + 1] = ((1 - v.y) / 2) * this.h / c; }
+      for (let t = 0; t < xy.length; t += 6) { const [ax, ay, bx, by, qx, qy] = xy.subarray(t, t + 6), x0 = Math.max(0, Math.floor(Math.min(ax, bx, qx))), x1 = Math.min(W - 1, Math.floor(Math.max(ax, bx, qx))), y0 = Math.max(0, Math.floor(Math.min(ay, by, qy))), y1 = Math.min(H - 1, Math.floor(Math.max(ay, by, qy))), s = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax) < 0 ? -1 : 1;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y * W + x]) continue; const X = x + 0.5, Y = y + 0.5, e = (px, py, rx, ry) => s * ((rx - px) * (Y - py) - (ry - py) * (X - px)) > -0.7 * Math.hypot(rx - px, ry - py); if (e(ax, ay, bx, by) && e(bx, by, qx, qy) && e(qx, qy, ax, ay)) map[y * W + x] = 1; } } }
+    const on = (x, y) => map[Math.floor(y / c) * W + Math.floor(x / c)] === 1; this.seen2 = { key, on }; return on;
+  }
   /** outlines of the turned parts alone: on those the convex shape is the true one */
   rounds() { const all = this.outlines(), ids = [...(this.hull?.keys() || [])]; return all.length === ids.length ? all.filter((_, i) => this.parts.get(ids[i])?.userData.round) : []; }
   /** parts that can be cut open and are not: a size of the inside would point at nothing */
@@ -549,7 +571,7 @@ function spread(parts, joints) {
 /** a flattering three-quarter view for the shape of the thing */
 export function viewFor(verb, ext, low) {
   const V = { clamp: { az: -Math.PI / 2 - 0.5, elev: 0.2, up: 'y' }, stage: { az: -2.15, elev: 0.48 }, drape: { az: Math.PI / 2 - 0.42, elev: 0.06 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
-  if (V) return V;
+  if (V) return V; if (verb === 'cut') return { az: -1.83, elev: 0.3 };
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
   if (verb === 'make') return { az: -0.98, elev: low ? -0.34 : flat ? 0.72 : 0.36 }; // low: its arm would hide the screws from above. Its wall stands at x = 0 with the part in front of it, so it is looked at from the free side
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };

@@ -231,9 +231,18 @@ export function linen({ mid = [0, 0], waist = 1000 } = {}) {
   return mat;
 }
 /** light on the broken edges (edges.js makes the strips): bright only where a bevel there would catch a lamp */
-export function edgeLight(power = 1, thin = 1) {
-  return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, uniforms: { uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
-    vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
+/** bent: the load and bending of a stressed part (stressSurface), which its edges then follow */
+export function edgeLight(power = 1, thin = 1, bent = null) {
+  return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, defines: bent ? { PH_BENT: '' } : {}, uniforms: { ...(bent && { uLoad: bent.uLoad, uBend: bent.uBend }), uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
+    vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; 
+#ifdef PH_BENT
+attribute vec3 _disp; uniform float uLoad, uBend;
+#endif
+void main(){ vec3 P = position;
+#ifdef PH_BENT
+ P += _disp * uLoad * uBend;
+#endif
+ vec4 w = modelMatrix * vec4(P, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
       float px = length(cameraPosition - w.xyz) * uPx, r = clamp(0.5, 1.7 * px * uThin, 6.0 * px); vec3 to = normalize(cameraPosition - w.xyz); float s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to); O = s1 * s2 < 0.0 ? 1.0 : 0.0; if ((side < 0.0 && s1 < 0.0) || (side > 0.0 && s2 < 0.0)) r = 0.0; else r *= 1.0 + 0.5 * O; w.xyz += (modelMatrix * vec4(into, 0.0)).xyz * r; w.xyz += normalize(cameraPosition - w.xyz) * px * 1.2; W = w.xyz; N = n; S = side; E = abs(side); K = r / px; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `varying vec3 N, W; varying float S, K, O, E; uniform float uRot, uPower;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
@@ -244,30 +253,29 @@ export function edgeLight(power = 1, thin = 1) {
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
 
-/** stress painted on the part: uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
-export function stressSurface(top, yieldMpa) {
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.46, specularIntensity: 0.55 });
+/** stress shown in the metal itself: the same brushed or turned face and the same lights as the finished part, with the metal's own colour turning from plain grey to
+ *  gold to orange where it works harder. uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
+export function stressSurface(top, yieldMpa, m = null, fin = null) {
+  const mat = surface({ color: [1, 1, 1], metalness: 1, roughness: 0.34, ...(m && { roughness: m.roughness }) }, false, fin && { ...fin, color: null, metalness: 1, coat: 0 }), metal = mat.onBeforeCompile, key = fin ? mat.customProgramCacheKey() : '';
   const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: yieldMpa || 1e9 }, uTop: { value: top } };
-  mat.userData.u = u;
+  mat.userData.u = u; mat.metalness = 0.84; mat.specularIntensity = 0.7; mat.customProgramCacheKey = () => `phlasma-stress-${key}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, NEAR);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; attribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
-      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vPhW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad; varying vec3 vPhW; uniform vec3 uMidW; uniform float uInv;
+    if (fin) metal(sh); Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;')
+      .replace('#include <begin_vertex>', 'vec3 transformed = position + _disp * uLoad * uBend; vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;
 ${RAMP_GLSL}`)
       .replace('#include <color_fragment>', `vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 0.5;`)
-      .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''))
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 1.05;');
+        float w = max(fwidth(vS), 1e-5); diffuseColor.rgb = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield)) * 1.25;`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.14;'); // a little of its own colour, so the scale can still be read where the metal reflects nothing
   };
   return mat;
 }
-/** Bare steel, then pale, then warm: lightness carries the low half, so a part that is well inside its limit still shows where it works hardest,
- *  and colour only comes in on the way to the limit. Past it, one red. */
-const RAMP = ['#454a51', '#80858b', '#cdccc6', '#f7e1a8', '#f6ae45', '#ec6f1c'], PAST = '#ff2418';
+/** Plain grey metal where little happens, then gold, then orange on the way to the limit. Past it, one red. The grey has no tint of its own, so any colour means stress. */
+const RAMP = ['#9c9c9c', '#a6a39d', '#d3b473', '#f5b541', '#f4922d', '#eb691f', '#df4617'], PAST = '#ff1f14';
 /** how much of the scale is used when it is spread over a part that stays within its limit: none of the warning colours */
-export const CALM = 0.6;
+export const CALM = 0.55;
 function glsl(h) { return `vec3(${[1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(',')})`; }
 const RAMP_GLSL = `
       vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }

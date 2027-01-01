@@ -142,7 +142,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .slides{flex:1;display:flex;flex-wrap:wrap;gap:4px 30px;min-width:0}
 .slide>span{white-space:nowrap}.slide output{color:#fff}
 .legend{width:clamp(200px,18vw,330px);font-size:.86rem;color:var(--mid)}
-.ramp{height:6px;position:relative;background:var(--ramp)}.ramp-at{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 2px #000}
+.ramp-key{color:#fff;margin-bottom:7px}.ramp{height:6px;border-radius:3px;position:relative;background:var(--ramp)}.ramp-at{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 2px #000}
 .ramp-ends{position:relative;height:1.5em;color:#d0d0d0;margin-top:4px;white-space:nowrap}.ramp-ends span{position:absolute}.ramp-ends .mid{transform:translateX(-50%)}.ramp-ends .end{transform:translateX(-100%)}
 .stage-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding:clamp(14px,5vh,60px) var(--edge) 20px;max-width:58rem;color:var(--mid);overflow:auto}
 .msg-main{font:400 calc(var(--big)*.72)/1.3 var(--display);letter-spacing:-.016em;color:#fff;text-wrap:pretty}

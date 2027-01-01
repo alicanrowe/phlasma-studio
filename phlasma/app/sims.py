@@ -20,6 +20,7 @@ from . import nearest
 from .runs import _read, _write
 
 MAX_TETS = 9000       # keeps one solve to a few seconds on one core (about 45 000 unknowns)
+ROOT = 5.0            # elements to the rounded corner where a tube meets its flange
 FINE = 8.0            # elements to a corner radius at the two places a clamp frame is stressed most
 STALE_S = 180.0       # a placeholder older than this has lost its worker
 
@@ -60,13 +61,13 @@ def _results(M):
     return M.von_mises(M.nodal_stress()), M.u.reshape(-1, 3)[:M.mesh.nvertices].copy()
 
 
-def surface(M, vm, u, mirror=()):
+def surface(M, vm, u, mirror=(), narrow=1.0):
     """outer skin of the solved mesh -> points, triangles, von Mises, displacement. `mirror` = [(axis, at)]: unfold a symmetric model into the whole part."""
     import numpy as np
     m = M.mesh
     tri = m.facets[:, M.bfacets].T
     opp = m.p[:, m.t[:, m.f2t[0, M.bfacets]]].mean(axis=1).T       # middle of the tet behind each face: tells which way is out
-    p = m.p.T
+    p = m.p.T * (narrow, narrow, 1.0)          # a round bar widened for the solver (_model) goes back to its drawn size
     n = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
     inward = np.einsum("ij,ij->i", n, p[tri].mean(1) - opp) < 0
     tri[inward] = tri[inward][:, ::-1]
@@ -118,11 +119,12 @@ def _agree(ratio):
     return "they agree to within 1%" if d < 1 else f"the simulation is {d}% {'higher' if ratio > 1 else 'lower'}"
 
 
-def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, **kw):
+def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, solid=None, narrow=1.0, **kw):
+    """`solid`: the shape that was solved, unfolded like the results, so the picture's curves and edges are its own and not the mesh's"""
     import numpy as np
     if max_mpa > sy:
         note += f" The {max_mpa:.0f} MPa found here is over the {sy:g} MPa this metal takes before it bends for good, so the real part would stay bent."
-    return {"surface": surface(M, vm, u, mirror), "max_mpa": round(float(max_mpa), 2), "yield_mpa": sy, "max_disp_mm": round(float(np.linalg.norm(u, axis=1).max()), 5),
+    return {"surface": surface(M, vm, u, mirror, narrow), "solid": solid, "max_mpa": round(float(max_mpa), 2), "yield_mpa": sy, "max_disp_mm": round(float(np.linalg.norm(u, axis=1).max()), 5),
             "loads": loads, "fixed": fixed, "compare": {**compare, "ratio": round(compare["simulated"] / compare["formula"], 4)}, "note": note, "elements": int(M.mesh.nelements), **kw}
 
 
@@ -197,8 +199,10 @@ def _tube(job, out, s, k=1.0):
     half = Cylinder(ro, L / 2, align=c) + Pos(0, 0, L / 2 - tf) * Cylinder(R, tf, align=c)
     half = fillet(half.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE" and abs(e.radius - ro) < 1e-6 and abs(e.center().Z - L / 2 + tf) < 1e-6), float(s["flange_root_mm"]))
     part = _quarter(half - Cylinder(ri, L / 2, align=c), R, L)
-    area = math.pi * ri * L / 4
-    M = _model(part, max(k * min(math.sqrt(0.16 * ri * (ro - ri)), ri / 4, L / 6), math.sqrt(4.5 * area / (0.43 * MAX_TETS))))
+    area, root = math.pi * ri * L / 4, float(s["flange_root_mm"])
+    fine = max(k * root / ROOT, 0.02 * ro)          # the wall bends most where the flange's rounded corner runs out into it: small elements all the way round there
+    ring = [(ro * math.cos(q), ro * math.sin(q), L / 2 - tf - f * root, fine) for q in (math.pi / 2 * i / 24 for i in range(25)) for f in (0.3, 1.0)]
+    M = _model(part, max(k * min(math.sqrt(0.16 * ri * (ro - ri)), ri / 4, L / 6), math.sqrt(4.5 * area / (0.43 * MAX_TETS))), finer=ring)
     for ax in "xyz":
         M.fix({"plane": ax, "at": 0.0}, ax)
     M.load(lambda x, y, z: np.hypot(x, y) < ri + 0.3 * (ro - ri), pressure=p)
@@ -209,10 +213,42 @@ def _tube(job, out, s, k=1.0):
     bore = (np.hypot(M.mesh.p[0], M.mesh.p[1]) < ri + 1e-3) & (M.mesh.p[2] < L / 4)
     fea, hand = float(vm[bore].mean()), float(s["stresses_mpa"]["von_mises"])
     note = (f"At the bore the simulation gives {fea:.1f} MPa and the thick-wall formula in the record gives {hand:.1f} MPa: {_agree(fea / hand)}. "
-            f"The nuts pull the flanges out as the pressure pushes the caps, and that bends the wall where each flange meets it: {vm.max():.0f} MPa there, which the record doesn't check. "
+            f"The nuts pull the flanges out as the pressure pushes the caps, and that bends the wall where each flange meets it: {{most}}, which the record doesn't check. "
             "The cap is left out, so the flange bends more here than it would bolted up. Bolt holes and the O-ring groove are not modelled.")
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
-                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note)
+    rough = float(vm.max())
+    vm, u = _even_round(M, vm, u, 0.25 * (ro - ri))
+    note = note.replace("{most}", f"{vm.max():.0f} MPa there (single points of the mesh read up to {rough:.0f})")
+    return _done(M, vm, u, [(0, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [-ri, 0, 0], "vec": [-1, 0, 0], "label": "", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, solid=_behind(part, 2))
+
+
+def _behind(quarter, folds):
+    """a solved quarter as the half that is shown: mirrored to the other side, and for 2 folds down as well"""
+    from build123d import Plane, mirror
+    s = quarter + mirror(quarter, about=Plane.YZ)
+    return s + mirror(s, about=Plane.XY) if folds == 2 else s
+
+
+def _even_round(M, vm, u, h):
+    """results of a part that is round and loaded evenly all the way round: every point gets the value its distance from the axis and its height have (a straight-line fit
+    through the solved points within `h` of it in that plane). The mesh is not round, and its scatter would show as specks."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    x, y, z = M.mesh.p
+    r = np.hypot(x, y)
+    c, s = np.where(r > 1e-9, x / np.maximum(r, 1e-9), 1.0), np.where(r > 1e-9, y / np.maximum(r, 1e-9), 0.0)
+    P = np.c_[r, z]
+    V = np.c_[vm, c * u[:, 0] + s * u[:, 1], u[:, 2]]
+    out = V.copy()
+    for i, near in enumerate(cKDTree(P).query_ball_point(P, h)):
+        if len(near) < 6:
+            continue
+        d = P[near] - P[i]
+        w = np.sqrt(np.maximum(1e-6, 1 - (d ** 2).sum(1) / (h * h)))[:, None]
+        A = np.c_[np.ones(len(near)), d] * w
+        fit = np.linalg.lstsq(A, V[near] * w, rcond=1e-3)[0][0]
+        out[i] = np.clip(fit, V[near].min(0), V[near].max(0))
+    return out[:, 0], np.c_[c * out[:, 1], s * out[:, 1], out[:, 2]]
 
 
 def _quarter(shape, r, h):
@@ -241,8 +277,9 @@ def _cap(job, out, s, k=1.0):
     hand = float(s["cap_stress_mpa"])
     note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula in the record gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
             "The simulation also has the rim outside the bolts, which stiffens it a little. Bolt holes are not modelled.")
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
-                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"))
+    vm, u = _even_round(M, vm, u, 0.5 * t)
+    return _done(M, vm, u, [(0, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
+                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"), cut=True, solid=_behind(_quarter(Cylinder(R, t), R, t), 1))
 
 
 def _shaft(job, out, s, k=1.0):
@@ -296,7 +333,7 @@ def _shaft(job, out, s, k=1.0):
     if T:
         loads.append({"at": [0, 0, -half], "vec": [0, 0, T / 1000.0], "label": f"Torque, {T / 1000:g} N m", "kind": "torque"})
     return _done(M, vm, u, [], vm.max(), sy, loads, [{"at": [0, 0, -L / 2], "label": f"Bearing, carries {R1:.0f} N"}, {"at": [0, 0, L / 2], "label": f"Bearing, carries {R2:.0f} N"}],
-                 {"label": "Bending stress under the load", "unit": "MPa", "simulated": fea, "formula": hand}, note, compare_disp={"simulated": sag, "formula": sag_hand, "ratio": round(sag / sag_hand, 4)})
+                 {"label": "Bending stress under the load", "unit": "MPa", "simulated": fea, "formula": hand}, note, compare_disp={"simulated": sag, "formula": sag_hand, "ratio": round(sag / sag_hand, 4)}, solid=Cylinder(r, 2 * half), narrow=r / float(np.hypot(*M.mesh.p[:2]).max()))
 
 
 def _base_plate(job, out, s, k=1.0):
@@ -328,7 +365,7 @@ def _base_plate(job, out, s, k=1.0):
             "The plate rests on its two far edges only, which is the worst case. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
     edge = [span / 2, 0, 0] if ax == 0 else [0, span / 2, 0]
     return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
-                 {"label": "Sag at the middle", "unit": "mm", "simulated": fea, "formula": hand}, note, disp_limit_mm=lim)
+                 {"label": "Sag at the middle", "unit": "mm", "simulated": fea, "formula": hand}, note, disp_limit_mm=lim, solid=Box(bw, bd_, t, align=(Align.CENTER, Align.CENTER, Align.MIN)))
 
 
 STRESS = {  # verb -> [(sim id, title, part id, solver)]
@@ -351,6 +388,10 @@ def solve(verb, sim_id, job, out, path, k=1.0):
     t0 = time.time()
     r = fn({x: v for x, v in job.items() if v is not None}, out, _read(os.path.join(out, verb + ".json"), {}), k)
     write_glb(path, *r.pop("surface"))
+    solid = r.pop("solid", None)
+    if solid is not None:
+        from .view import glb
+        glb(solid, path[:-4] + "-solid.glb")
     return {"id": sid, "kind": "stress", "title": title, "part": part, "state": "done", **r, "seconds": round(time.time() - t0, 1)}
 
 
@@ -383,6 +424,8 @@ def stress(root):
         try:
             sim = solve(a["verb"], p["id"], a["job"], nearest.folder(root), os.path.join(root, "view", p["id"] + ".glb"))
             sim["glb"] = f"view/{p['id']}.glb"
+            if os.path.exists(os.path.join(root, "view", p["id"] + "-solid.glb")):
+                sim["solid_glb"] = f"view/{p['id']}-solid.glb"
         except Exception as e:  # noqa: BLE001 - a simulation that fails is shown as failed; it never touches the verdict
             sim = failed(p, repr(e))
         _put(root, sim)
