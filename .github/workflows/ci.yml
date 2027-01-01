@@ -13,7 +13,28 @@ jobs:
       - run: phlasma assure licenses --out out/lic
       - run: phlasma assure demo --out out/demo
       - run: pip install bandit pip-audit
-      - run: bandit -q -r phlasma/assure phlasma/core -ll
+      - run: bandit -q -r phlasma/assure phlasma/core phlasma/app -ll
       # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (published 22 Dec 2026): Pillow ImageMath integer division crash, no fixed release yet.
       # PHLASMA never calls ImageMath (grep). Remove this ignore once a fixed Pillow is on PyPI.
       - run: pip-audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PHLASMA_APP_HOME: ${{ github.workspace }}/../app-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      # a real install from a wheel, used from another folder: what a person gets
+      - run: pip install build && python -m build --wheel --outdir "$RUNNER_TEMP/wheel"
+      - run: pip install "$(ls "$RUNNER_TEMP"/wheel/*.whl)[app,dev]"
+      - run: python "$GITHUB_WORKSPACE/tools/app_smoke.py"
+        working-directory: ${{ runner.temp }}
+      - run: python -m pytest tests/test_app_*.py tests/test_mcp_install.py -q
+      - run: |
+          echo '{"extras": ["app"]}' > "$RUNNER_TEMP/app.json"
+          phlasma assure licenses "$RUNNER_TEMP/app.json" --out "$RUNNER_TEMP/lic"

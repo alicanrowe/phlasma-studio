@@ -15,3 +15,18 @@ base mesh (`makehuman/data/3dobjs/base.obj`) and the compiled macro morph target
 - Part ratings come from manufacturer datasheets (Trinamic TMC2209, ams AS5600, Avia HX711, Allegro A1104, Mean Well LRS-150-24, JST XH, Molex Micro-Fit); numbers only.
 - `printer.cfg` (Klipper, GPL-3.0) is read as a text file format by our own parser; no Klipper code is used.
 - The netlist is written in the KiCad `.net` S-expression format by our own writer (KiCad is GPL-3.0; none of its code is used). SKiDL (MIT) can read these netlists but is not a dependency.
+
+## The window (`phlasma/app/static`)
+
+Copied into the repo, so the page works with the network unplugged. Each licence text sits beside what it covers and ships in the wheel.
+
+| What | Version | Licence | Copyright | Text |
+|---|---|---|---|---|
+| three.js (`vendor/three.*.js` and the examples in `vendor/jsm`), https://github.com/mrdoob/three.js | r188 | MIT | 2010-2026 three.js authors | `vendor/three.LICENSE` |
+| Space Grotesk, https://github.com/floriankarsten/space-grotesk | 2.000 | SIL OFL 1.1 | 2020 The Space Grotesk Project Authors | `fonts/SpaceGrotesk.OFL.txt` |
+| DM Sans, https://github.com/googlefonts/dm-fonts | 4.004 | SIL OFL 1.1 | 2014 The DM Sans Project Authors | `fonts/DMSans.OFL.txt` |
+| IBM Plex Mono, https://github.com/IBM/plex | 2.3 | SIL OFL 1.1, Reserved Font Name "Plex" | 2017 IBM Corp. | `fonts/IBMPlexMono.OFL.txt` |
+
+The fonts are the Latin subsets served by Google Fonts, unmodified by us; the OFL texts are from https://github.com/google/fonts. The app icon (`icon/`, `favicon.ico`) is our own drawing.
+
+What `pip install "phlasma-studio[app]"` adds is audited from the installed packages: `phlasma assure licenses` with `{"extras": ["app"]}`. CI runs it. OpenCascade (`nanocct`, `netgen-occt`) and Netgen are LGPL: separate packages, never vendored.

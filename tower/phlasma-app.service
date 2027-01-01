@@ -1,0 +1,19 @@
+# PHLASMA's window as a background service of your own user on an Ubuntu tower. Nothing installs or enables this for you.
+#   mkdir -p ~/.config/systemd/user && cp tower/phlasma-app.service ~/.config/systemd/user/
+#   systemctl --user enable --now phlasma-app
+#   loginctl enable-linger "$USER"     # keep it running while you are signed out
+# It answers on the tower only. Read it from another machine through an SSH tunnel (docs/APP.md).
+[Unit]
+Description=PHLASMA window
+
+[Service]
+ExecStart=%h/.phlasma/app/bin/phlasma app --no-open --port 8760
+Restart=on-failure
+RestartSec=5
+# workers are stopped by the server itself; anything left after this is stopped by systemd
+TimeoutStopSec=20
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

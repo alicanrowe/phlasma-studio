@@ -74,7 +74,7 @@ cd "$HOME" || exit 1
 said=$({shlex.join(window_command())} 2>&1) && exit 0
 osascript -e 'on run a' -e 'display alert "PHLASMA could not open" message (item 1 of a)' -e 'end run' "$said"
 """)
-            os.chmod(run, 0o755)
+            os.chmod(run, 0o700)
     return {"ok": True, "path": app, "changed": True, "dry_run": dry}
 
 

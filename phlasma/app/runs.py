@@ -218,6 +218,7 @@ class Pool:
 
     def _spawn(self):
         cmd, env = command("app-worker")
+        env.setdefault("OPENBLAS_NUM_THREADS", "1")  # several runs side by side: BLAS threads spin against each other (a spring on a busy 4-core machine: 6 s with one, 60 s with four)
         return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=env, start_new_session=True)
 
     def submit(self, rid):

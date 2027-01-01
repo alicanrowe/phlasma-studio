@@ -53,7 +53,7 @@ def kept_key():
 
 def address(w, key=True):
     """the address to open. A server on every interface is named by this machine's name"""
-    host = {"0.0.0.0": socket.gethostname(), "::": socket.gethostname()}.get(w["host"], w["host"])  # nosec B104 - a comparison, nothing binds here
+    host = {"0.0.0.0": socket.gethostname(), "::": socket.gethostname()}.get(w["host"], w["host"])  # nosec B104
     return f"http://{'[' + host + ']' if ':' in host else host}:{w['port']}/" + (f"?key={w['key']}" if key and w.get("key") else "")
 
 
