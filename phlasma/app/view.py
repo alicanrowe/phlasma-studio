@@ -51,7 +51,7 @@ def write_parts(specs, joints, root, sub="view"):
         key = p.get("glb") or p["id"]
         url = f"{sub}/{key}.glb"
         if key not in done:
-            done[key] = glb(p["solid"], os.path.join(root, url))
+            done[key] = glb(p["solid"], os.path.join(root, url), *p.get("mesh", ()))
         vol = p.get("volume_mm3") or (volume(p["solid"]) if isinstance(p["solid"], tuple) else float(p["solid"].volume))
         cut = None
         if p.get("cut"):
@@ -60,7 +60,7 @@ def write_parts(specs, joints, root, sub="view"):
             if cut not in done:
                 done[cut] = glb(p["cut"](), os.path.join(root, cut))
         parts.append({"id": p["id"], "name": p["name"], "glb": url, "material": look(p["material"]), "bbox": done[key], "pose": p["pose"], "step": p["step"], "volume_mm3": round(vol, 2), **({"context": True} if p.get("context") else {}),
-                      **{k: p[k] for k in ("shown", "finish", "grain", "thread") if p.get(k)}, **({"section_glb": cut} if cut else {})})
+                      **{k: p[k] for k in ("shown", "finish", "grain", "thread", "copies") if p.get(k)}, **({"section_glb": cut} if cut else {})})
         if p.get("blend") is not None:
             url = f"{sub}/{key}_moved.glb"
             glb(p["blend"], os.path.join(root, url))

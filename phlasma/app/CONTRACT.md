@@ -34,7 +34,7 @@ Fixes: `set` goes over the run's own job; null removes the key (it lets go of a 
 ```
 {id, title, module, verb, status, seconds, created, parent, origin, request, headline, note,
  inputs:  [{key, label, unit, type: "number"|"choice", default, min, max, step, choices?, zero?, required, value, source: "stated"|"assumed"|"set"|"default", why}],
- parts:   [{id, name, glb, material: {id, label, color: linear rgb, metalness, roughness}, bbox, pose: row-major 4x4, step, volume_mm3, context?: true}],
+ parts:   [{id, name, glb, material: {id, label, color: linear rgb, metalness, roughness}, bbox, pose: row-major 4x4, step, volume_mm3, context?: true, copies?: n (alike parts drawn together from one file)}],
  joints:  [{id, name, kind: "prismatic"|"revolute", parent: id or null, child, origin, axis, min, max, value, ratio_of?: {joint, ratio}, blend?: {part, glb}}],   world frame; move the child by (value - home)
  dims:    [{id, label, value, unit, a, b, off, input: input key or null, pin?: job key, step?, at_least?: true, kind: "linear"|"diameter"|"angle"}],
  results: [{label, value, unit}],

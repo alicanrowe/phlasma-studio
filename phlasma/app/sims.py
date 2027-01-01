@@ -306,7 +306,7 @@ def _base_plate(job, out, s, k=1.0):
     P = _read(os.path.join(out, d))["params"]
     bw, bd_, t = 180.0 + float(job["x_travel_mm"]), float(P["yd"]) + 20.0 + float(job["y_travel_mm"]), float(P["bt"])
     E, nu, sy = _material("aluminium")
-    F = (s["masses_kg"]["xcar"] + s["masses_kg"]["ycar"] + float(job["payload_kg"])) * 9.81 + float(job.get("process_force_n", 0.0))
+    F = sum(float(v) for v in s["masses_kg"].values()) * 9.81 + float(job.get("process_force_n", 0.0))
     ax = 0 if bw >= bd_ else 1                                       # the manifest spans the longer side
     span, width = max(bw, bd_), min(bw, bd_)
     c = (Align.MIN, Align.MIN, Align.MIN)
@@ -322,12 +322,12 @@ def _base_plate(job, out, s, k=1.0):
     vm, u = _results(M)
     under = (M.mesh.p[ax] < 1e-4) & (M.mesh.p[2] < 1e-4)
     fea = float(-u[under, 2].mean())
-    hand = F * span ** 3 / (48 * E * width * t ** 3 / 12)
+    hand = F * span ** 3 / (48 * E * float(s.get("base_beam_width_mm", width)) * t ** 3 / 12)
     lim = float(job.get("max_plate_deflection_mm", job.get("resolution_mm") or 0.01))
     note = (f"The middle of the plate sags {fea * 1000:.1f} thousandths of a mm in the simulation and {hand * 1000:.1f} by the beam formula in the record: {_agree(fea / hand)}. "
             "The plate rests on its two far edges only, which is the worst case. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
     edge = [span / 2, 0, 0] if ax == 0 else [0, span / 2, 0]
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Carriages and payload, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
+    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
                  {"label": "Sag at the middle", "unit": "mm", "simulated": fea, "formula": hand}, note, disp_limit_mm=lim)
 
 

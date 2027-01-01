@@ -3,7 +3,7 @@ the parameters and of the built parts' bounding boxes, solved by the mate model.
 depends on it is rebuilt, so a dimension in one part moves the mate on the next.
 
 job: {"params": {name: value},
-      "parts": {name: {"features": <features job>, "material": "aluminium"}},
+      "parts": {name: {"features": <features job>, "material": "aluminium", "mesh": [0.02, 0.1]}},          mesh: flatness in mm and angle step in radians, for a part with many holes
       "joints": [{"name", "kind": "fixed"|"revolute"|"prismatic", "parent", "child", "origin": [x, y, z, (rx, ry, rz)], "axis": [..], "limits": [lo, hi]}],
       "at": {joint: value}, "measure": [{"name", "part", "point": [x, y, z] in the part's frame}]}
 A number in "origin", "axis" or "point" may be a string expression of the parameters (+ - * / ** and parentheses) and of bounding-box names
@@ -80,12 +80,12 @@ def build_design(job, params=None):
     built = {}
     for pn, spec in job["parts"].items():
         words = json.dumps(spec["features"], sort_keys=True, default=str)
-        key = (words, tuple(sorted((k, repr(v)) for k, v in P.items() if re.search(rf"\b{re.escape(k)}\b", words))))          # every number this part can depend on
+        key = (words, str(spec.get("mesh")), tuple(sorted((k, repr(v)) for k, v in P.items() if re.search(rf"\b{re.escape(k)}\b", words))))          # every number this part can depend on
         if _LAST.get(pn, (None,))[0] != key:
             res = FT.build(spec["features"], {k: v for k, v in P.items()})
             if not res["ok"]:
                 raise DesignError(f"part {pn}: {res['error']}")
-            _LAST[pn] = (key, res, _tess(res["solid"]))
+            _LAST[pn] = (key, res, _tess(res["solid"], *spec.get("mesh", ())))
             while len(_LAST) > 32:
                 _LAST.pop(next(iter(_LAST)))
         _, res, mesh = _LAST[pn]

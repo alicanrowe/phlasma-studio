@@ -120,7 +120,7 @@ def test_drawn_parts_are_the_parts_in_the_files(made, verb):
         if verb == "spur_gear" and p["id"] == "gear":            # reading a gear back takes half a minute; the pinion proves the outline
             continue
         s = import_step(os.path.join(root, "out", p["step"]))
-        assert p["volume_mm3"] == pytest.approx(float(s.volume), rel=2e-3), p["id"]
+        assert p["volume_mm3"] / p.get("copies", 1) == pytest.approx(float(s.volume), rel=2e-3), p["id"]          # alike parts are drawn together and share one file
         seen += 1
     assert seen
 

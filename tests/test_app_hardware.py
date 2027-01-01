@@ -1,4 +1,5 @@
 """The hardware drawn around each part: closed meshes at the maker's sizes, nothing inside anything else anywhere in its travel, and every check placed on the part it is about."""
+import itertools
 import json
 import math
 import os
@@ -20,7 +21,7 @@ def solid(m):
 
 
 @pytest.mark.parametrize("name, m", [("iso thread", H.thread(6, 1, 30)), ("four-start thread", H.thread(8, 2, 60, "trap", 4)), ("hex head", H.head(6)), ("nut", H.nut(6)), ("washer", H.washer(8)), ("rail", H.rail("MGN12H", 200)[0]), ("block", H.block("MGN9H")[0]),
-                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("retaining ring", H.snap_ring(35, 37, 1.5)), ("keyed shaft", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 50, 15, 20))])
+                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("retaining ring", H.snap_ring(35, 37, 1.5)), ("keyed shaft", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 30, 12))])
 def test_meshes_are_closed_and_face_outwards(name, m):
     V, F, N = m
     assert solid(m).is_watertight and H.volume(m) > 0 and np.isfinite(N).all()
@@ -78,7 +79,8 @@ def whole(verb):
         return assembly.from_design(C.build_jobs(job, screw)[0], {"a": 30.5, "t": 16}, None, verb, job, {"screw": screw})
     if verb == "stage":
         from phlasma.cad import stage as S
-        return assembly.from_design(S.build_design(JOB[verb], SUM[verb]["rail_blocks"]), None, None, verb, JOB[verb], SUM[verb])
+        design, cuts = S.undrilled(JOB[verb], SUM[verb]["rail_blocks"], {a: c["motor"] for a, c in SUM[verb]["chosen"].items()})
+        return assembly.from_design(design, None, None, verb, JOB[verb], {**SUM[verb], "drill": cuts})
     return (*assembly.PLACED[verb](JOB[verb], summary(verb), {}, assembly.Files()), {})
 
 
@@ -115,6 +117,15 @@ def test_nothing_sits_inside_anything_else(verb):
         M[p["id"]] = trimesh.Trimesh(s[0], s[1], process=False)
         M[p["id"]].merge_vertices(merge_norm=True)
     free = {frozenset(x[:2]) for x in assembly.OVERLAPS.get(verb, [])}
+    if verb == "stage":                                             # forty parts: the shared volume of every pair, not points
+        import manifold3d as m3
+        body = {i: m3.Manifold(m3.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32))) for i, m in M.items()}
+        assert all(b.status() == m3.Error.NoError and b.volume() > 0 for b in body.values())
+        for k in (None, 0.0, 0.5, 1.0):
+            T = moved(parts, joints, k)
+            B = {i: b.transform(T[i][:3]) for i, b in body.items()}
+            assert [(a, b) for a, b in itertools.combinations(B, 2) if frozenset((a, b)) not in free and (B[a] ^ B[b]).volume() > 0.05] == [], k
+        return
     skins = {}
     for i, m in M.items():                                          # points just under each part's own skin
         q, f = trimesh.sample.sample_surface(m, 1500, seed=int(rng.integers(1 << 30)))
