@@ -14,9 +14,10 @@ import pytest
 
 pytest.importorskip("build123d")
 
-from phlasma.app import charts, progress, runs, server, sims  # noqa: E402
+from phlasma.app import charts, nearest, progress, runs, server, sims  # noqa: E402
 from phlasma.cad import verify as VF  # noqa: E402
 from phlasma.cad.verbs import VERBS  # noqa: E402
+from phlasma.core.jobs import BadJob  # noqa: E402
 
 CLAMP = {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5, "a_mm": [14, 14], "t_mm": [12.5, 12.5]}      # a held frame that is too narrow: its spine fails
 
@@ -34,15 +35,20 @@ def make(tmp_path, monkeypatch):
             json.dump([LC.section_check(s, mech, mech._design_names) for s in st["section"]], open(os.path.join(w, "section.json"), "w"), default=float)
         if st.get("fatigue"):
             json.dump([LC.fatigue_check(s) for s in st["fatigue"]], open(os.path.join(w, "fatigue.json"), "w"), default=float)
-        return {"checks": {"no_requirement_failed": {"pass": True}, "sealed_and_accepted": {"pass": True}}, "metrics": {"record_status": "not sealed in this test"}, "outputs": {}}
+        ok = all(r["pass"] for r in (runs._read(os.path.join(w, "section.json")) or []))
+        return {"checks": {"no_requirement_failed": {"pass": ok}, "sealed_and_accepted": {"pass": True}}, "metrics": {"record_status": "not sealed in this test"}, "outputs": {}}
     monkeypatch.setattr(VF, "verify", quick)
     monkeypatch.setenv("PHLASMA_APP_STRICT", "1")
 
     def go(verb, job):
-        out, lines = str(tmp_path / verb), []
+        root, lines = str(tmp_path / verb), []
+        out = os.path.join(root, "out")
         os.makedirs(out, exist_ok=True)
-        VERBS[verb]({**job, "_dir": out}, out, lambda ev, lvl="info", **kw: lines.append(json.dumps({"ev": ev, **kw}, default=str)))
-        return out, lines
+        try:
+            VERBS[verb]({**job, "_dir": out}, out, lambda ev, lvl="info", **kw: lines.append(json.dumps({"ev": ev, **kw}, default=str)))
+        except BadJob as e:          # a clamp that fails is refused, and looked at through the design it leaves (nearest.py)
+            assert nearest.make(root, verb, job, {"status": "bad_job", "error": str(e)}), e
+        return nearest.folder(root), lines
     return go
 
 

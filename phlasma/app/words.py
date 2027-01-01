@@ -121,7 +121,7 @@ def held_sizes(job):
     return [{"key": k, "label": HELD[k], "value": v[0], "unit": "mm"} for k, v in (job or {}).items() if k in HELD and isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1]]
 
 
-FRAME = ("Frame spine holds the load", "Top arm holds the load", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
+FRAME = ("Frame spine holds the load", "Top arm holds the load", "Frame spine holds a hard twist", "Top arm holds a hard twist", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
 THICK = ("Enough metal beside the screw hole",)                 # only the plate's thickness moves it
 WIDE = ("Frame threads don't strip", "Screw reaches the full opening")          # only the frame's width does
 
@@ -190,13 +190,25 @@ def _clamp(job, m, say):
     return f"{say('hand_torque_nm')} of hand torque can't make {say('force_n')} of squeeze. With an {lasts[1]}, the smallest screw that would last at that force, it gives {num(lasts[0])} N.", ["force_n", "hand_torque_nm"], "hand-force"
 
 
+def _frame(job, m, say):
+    held = [f"{h['label'].lower()} held at {exact(h['value'])} mm" for h in held_sizes(job)]
+    return f"No frame here takes {say('force_n')} with a {say('throat_mm')} throat{' and the ' + joined(held) if held else ''}.", ["force_n", "throat_mm", "hand_torque_nm", "frame_material"], None
+
+
+def _base(job, m, say):
+    """the base plate is checked as a beam across its longer side, so the longer travel is what bends it most"""
+    far = sorted(("x_travel_mm", "y_travel_mm"), key=lambda k: -(float(job[k]) + (20 if k == "x_travel_mm" else 0)))          # the plates add 20 mm more along X (stage.build_design)
+    allowed = f"the {num(float(m[1]))} mm step asked for" if job.get("resolution_mm") else f"the {num(float(m[1]))} mm allowed"
+    return f"Even the thickest base plate here, 30 mm, would bend more than {allowed} with {say('x_travel_mm')} by {say('y_travel_mm')} of travel, {say('payload_kg')} on top and the plates' own weight.", [*far, "payload_kg", "process_force_n", "resolution_mm"], None
+
+
 def _gear(job, m, say):
     return f"Even the largest teeth here can't carry {say('torque_nm')} at a ratio of {say('ratio')} in this material with the margin asked for.", ["torque_nm", "ratio", "material", "design_factor"], None
 
 
 REFUSE = {  # verb -> [(words in the engine's own message, (job, match, say) -> (reason, inputs that clash, chart))]
-    "clamp": [(r"no M6-M12 screw", _clamp)],
-    "stage": [(r"drives the (\w)_?\w* axis", lambda j, m, say: (f"No motor and lead screw in the list can move {say('payload_kg')} along {m[1].upper()} at {say('max_speed_mm_s')} with {say('required_margin')} the torque to spare.", ["max_speed_mm_s", "payload_kg", "accel_mm_s2", "process_force_n"], None))],
+    "clamp": [(r"no M6-M12 screw", _clamp), (r"no frame with arm", _frame)],
+    "stage": [(r"base plate sags more than (\S+) mm", _base), (r"drives the (\w)_?\w* axis", lambda j, m, say: (f"No motor and lead screw in the list can move {say('payload_kg')} along {m[1].upper()} at {say('max_speed_mm_s')} with {say('required_margin')} the torque to spare.", ["max_speed_mm_s", "payload_kg", "accel_mm_s2", "process_force_n"], None))],
     "spring": [(r"no music-wire spring", lambda j, m, say: (f"No spring that fits inside {say('max_od_mm')} pushes {say('force_n')} at {say('deflection_mm')} without the wire giving way or the spring bowing sideways.", ["max_od_mm", "force_n", "deflection_mm"], None))],
     "shaft_bearing": [(r"no listed bearing", lambda j, m, say: (f"None of the bearings here, 10 to 20 mm bore, lasts {say('required_life_h')} under {say('radial_load_n')} at {say('rpm')}.", ["required_life_h", "radial_load_n", "rpm"], None)),
                       (r"but no shaft the size", lambda j, m, say: (f"The bearings would last, but a shaft thin enough to fit them bends too much under {say('radial_load_n')} across {say('span_mm')}.", ["radial_load_n", "span_mm"], None))],
@@ -344,6 +356,8 @@ def files(v):
     out = []
     for f in v.get("files") or []:
         path, name = f["path"], f["name"]
+        if f["group"] == "make" and v.get("status") == "failed" and v["verb"] in catalog.CATALOG:
+            continue          # a part that fails its checks is there to be looked at, not to be cut
         stem, ext = os.path.splitext(name)
         if name in EVERY:
             part, group, lab, what = EVERY[name]
@@ -414,6 +428,7 @@ def dress(v, root):
         v["files"] = files(v)
     f = v.get("failure")
     if f and v["status"] == "failed":
+        f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")
         bad = [c for c in v["checks"] if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [])
         if bad:

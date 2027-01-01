@@ -372,7 +372,7 @@ SAID = {  # a word of comparison -> the input it is about, when no other word sa
     "stage": {"faster|slower": "max_speed_mm_s", "heavier|lighter": "payload_kg"}, "spring": {"stronger|weaker|harder|softer": "force_n", "wider|narrower": "max_od_mm"}, "shaft_bearing": {"longer|shorter|further|closer": "span_mm", "faster|slower": "rpm"},
     "screw_jack": {"longer|shorter|higher|taller|further": "stroke_mm", "faster|slower": "speed_mm_s", "heavier|stronger|lighter": "load_n"}, "spur_gear": {"faster|slower": "pinion_rpm", "stronger|weaker": "torque_nm"},
     "pressure_vessel": {"longer|shorter": "length_mm", "wider|narrower|larger|bigger|smaller": "inner_diameter_mm", "higher|lower": "pressure_mpa"}, "shaft_key": {"stronger|weaker": "torque_nm", "longer|shorter": "hub_length_mm"},
-    "vest": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}, "skirt": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}}
+    "vest": {"longer|shorter": "length_mm", "deeper|shallower": "neck_drop_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}, "skirt": {"longer|shorter": "length_mm", "looser|roomier|wider": "ease_mm", "tighter|slimmer|narrower": "ease_mm"}}
 TIMES = {"double": 2.0, "twice": 2.0, "triple": 3.0, "halve": 0.5, "half": 0.5}
 PARTS = {"clamp": {"a_mm": r"frame(?: width)?|spine|arms?", "t_mm": r"plate(?: thickness)?"}}          # sizes the generator picks, which a person may hold
 
@@ -418,6 +418,8 @@ def edit(text, verb, job):
     held, t = _held(t, verb)
     put.update(held)
 
+    t = re.sub(rf"\b({GROW}|{SHRINK}|looser|roomier|tighter|slimmer)\s+by\s+(\d[^,;]*?)(?=\s*(?:$|[,;]|\.\s|\b(?:and|then|but)\b))", r"\2 \1", t)          # "deeper by 10 mm" is "10 mm deeper"
+
     def key_near(at, end, kinds=None):
         """the input named closest to a place in the text"""
         q, best = {"at": at, "end": end}, None
@@ -437,14 +439,15 @@ def edit(text, verb, job):
             t = t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():]
     if CATALOG[verb]["module"] == "garment":
         from .garment_cues import parse as garment
-        t = re.sub(r"\b(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower)\s+by\s+(\d+(?:\.\d+)?\s*(?:mm|cm|in(?:ch(?:es)?)?)?)", r"\2 \1", t)
-        step = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch(?:es)?)?|\")?\s*(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower)", t)
-        if step:
-            k = compared(step[3])
-            put[k] = now[k] + (-1 if re.fullmatch("shorter|tighter|slimmer|narrower", step[3]) else 1) * float(step[1]) * {"m": 1.0, "i": 25.4, '"': 25.4}.get((step[2] or "cm")[0], 10.0)
+        step = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch(?:es)?)?|\")?\s*(longer|shorter|looser|roomier|wider|tighter|slimmer|narrower|deeper|shallower)", t)
+        k = compared(step[3]) if step else None
+        if k:
+            put[k] = now[k] + (-1 if re.fullmatch("shorter|tighter|slimmer|narrower|shallower", step[3]) else 1) * float(step[1]) * {"m": 1.0, "i": 25.4, '"': 25.4}.get((step[2] or "cm")[0], 10.0)
             t = t[:step.start()] + " ; " + t[step.end():]
         g = garment(t, verb)
         put.update(g["job"])
+        if "material" in put and not put.get("colour") and not job.get("colour"):          # another cloth, the same colour: left alone, each cloth has a default of its own
+            put["colour"] = "navy" if job.get("material") == "twill" else "black"
         notes, unread = {a["key"]: a["why"] for a in g["assumed"] if a["key"] in g["job"]}, g["unread"]
     else:
         qs = _numbers(t)

@@ -42,6 +42,9 @@ def work(root):
         job = {**a["job"], "_dir": a.get("job_dir") or root}
         if a["module"] == "garment" and a.get("parent") and runs.root_of(a["parent"]):
             job["_parent"] = os.path.join(runs.root_of(a["parent"]), "out")  # an edited garment starts from the one it was edited from
+        if a["module"] == "garment" and a["verb"] in ("vest", "skirt"):
+            from . import garment_view
+            garment_view.cloth(root, a["job"])
         run_verb(a["module"], a["verb"], verbs(a["module"])[a["verb"]], job, os.path.join(root, "out"), echo=False, **(a.get("opts") or {}))
     finish(root)
 

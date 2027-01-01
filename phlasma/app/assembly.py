@@ -74,7 +74,7 @@ SECTION = {"pressure_vessel": {"label": "See inside", "on": False}, "shaft_beari
 OVERLAPS = {"clamp": [("frame", "screw", "the screw's thread in its tapped hole")],
             "pressure_vessel": [("cap_1", "bolts_1", "the cap's file has no bolt holes"), ("cap_2", "bolts_2", "the cap's file has no bolt holes"),
                                 ("flange_1", "bolts_1", "drawn without the holes the bolts fill"), ("flange_2", "bolts_2", "drawn without the holes the bolts fill")],
-            "shaft_bearing": [("housing", "shaft", "the housing's file has no hole for the shaft"), ("housing", "bearing_1", "pressed in"), ("housing", "bearing_2", "pressed in")]}
+            "shaft_bearing": [("housing", "bearing_1", "pressed in"), ("housing", "bearing_2", "pressed in")]}
 
 
 def notes(verb, job, s):
@@ -88,7 +88,7 @@ def notes(verb, job, s):
     return {"spur_gear": "The hubs and shafts are drawn for scale and aren't checked. The gear files are solid discs with no bore: cut it to fit your shaft.",
             "pressure_vessel": "The bolt check counts on a flange at each end. The tube and cap files don't have the flanges, bolt holes or the seal drawn here.",
             "screw_jack": "The screw's file is a plain rod; the thread is drawn to its real size. The nut is drawn as a plain block.",
-            "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing's file has no hole for the shaft yet.",
+            "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing has 1 mm of air round the shaft and no mounting holes yet.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
 
@@ -221,12 +221,13 @@ def shaft_bearing(job, s, man, get):
     from build123d import Box, Cylinder, Pos, Axis
     b, d, L = s["bearing_data"], float(s["shaft_diameter_mm"]), float(job["span_mm"])
     D, B = float(b["D"]), float(b["B"])
+    bore = float(s.get("body_diameter_mm") or d) + 2          # 1 mm of air round the shaft, as the generator cuts it
 
     def block():
         h = Box(L + 2 * B + 20, D + 16, D + 16)
         for x in (-L / 2, L / 2):
             h = h - Pos(x, 0, 0) * Cylinder(D / 2, B).rotate(Axis.Y, 90)
-        return h
+        return h - Cylinder(bore / 2, L + 2 * B + 30).rotate(Axis.Y, 90)
     shaft, f1 = get("shaft", lambda: Cylinder(d / 2, L + 2 * B + 10))
     housing, f2 = get("housing", block)
     ring, cage = H.bearing(float(b["d"]), D, B), H.cage(float(b["d"]), D, B)
@@ -235,7 +236,7 @@ def shaft_bearing(job, s, man, get):
     parts = [part("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), lie(0), f1, finish="ground", grain=[0, 0, 1]),
              part("bearing_1", f"Bearing {s['bearing']}, end 1", ring, "bearing_steel", lie(-L / 2), glb="bearing", finish="ground", volume_mm3=full), part("bearing_2", f"Bearing {s['bearing']}, end 2", ring, "bearing_steel", lie(L / 2), glb="bearing", finish="ground", volume_mm3=full),
              extra("cage_1", "Ball cage, end 1", cage, "steel_zinc", lie(-L / 2), glb="cage", finish="zinc"), extra("cage_2", "Ball cage, end 2", cage, "steel_zinc", lie(L / 2), glb="cage", finish="zinc"),
-             part("housing", "Housing block, shaft hole not cut", housing, "1018_cold_drawn", None, f2, context=True, finish="ground", grain=[1, 0, 0], cut=lambda: behind(housing))]
+             part("housing", "Housing block", housing, "1018_cold_drawn", None, f2, context=True, finish="ground", grain=[1, 0, 0], cut=lambda: behind(housing))]
     return parts, [joint("turn", "Shaft", "revolute", "shaft", (0, 0, 0), (1, 0, 0), -180, 180)]
 
 

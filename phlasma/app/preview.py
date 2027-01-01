@@ -79,8 +79,8 @@ RESIZE = {"clamp": _clamp, "stage": _stage, "spring": _spring, "shaft_bearing": 
 def build(root, verb, job):
     """-> {"parts", "joints", "dims"} with meshes in <root>/preview/<n>/, or {"unsupported": true, "why"}"""
     from ..core.jobs import BadJob
-    from . import anchors, assembly, view
-    out = os.path.join(root, "out")
+    from . import anchors, assembly, nearest, view
+    out = nearest.folder(root)
     s = _read(os.path.join(out, verb + ".json"))
     if verb not in RESIZE or not s:
         return {"unsupported": True, "why": "This run has no part to start from."}

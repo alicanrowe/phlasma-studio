@@ -4,6 +4,7 @@ import { nice, regroup } from './format.js';
 const WHY = [
   // connected, moving, colliding: the yes-or-no checks
   [/^parts are connected/i, 'No part is loose or floating.'],
+  [/^every part is a whole/i, 'The drawing has no holes in its skin, so what was checked is what a machine would cut.'],
   [/^moves only where it should/i, 'Nothing can slip or turn in a direction it isn’t meant to.'],
   [/^nothing collides/i, 'The parts were moved through their whole travel and never ran into each other.'],
   [/^reaches both ends/i, 'It gets all the way from one end to the other.'],
@@ -12,6 +13,8 @@ const WHY = [
   [/^no wall too thin/i, 'Every wall is thick enough to make and to last.'],
   [/^parts can be bought|^bought parts are/i, 'Each part is a stock size or can be cut and machined.'],
   // clamp
+  [/spine (?:at the force|holds a hard twist)/i, 'A hand can squeeze harder than you asked for. Even then the back of the frame must not stay bent.'],
+  [/top arm (?:at the force|holds a hard twist)/i, 'A hand can squeeze harder than you asked for. Even then the top arm must not stay bent.'],
   [/spine bending|frame spine/i, 'Squeezing tries to bend the frame open, and its back takes most of that. This asks how many times the load it could take before bending for good.'],
   [/(top )?arm bending|top arm holds/i, 'The screw pushes this arm away from the other one. This asks how many times the load it could take before bending for good.'],
   [/hand torque makes the force/i, 'Turning the screw by hand has to produce at least the squeeze you asked for.'],
@@ -36,6 +39,7 @@ const WHY = [
   [/soft end of the modulus|softest wire/i, 'Real wire varies. Even the softest batch must push about as hard as you asked.'],
   [/stiff end of the modulus|stiffest wire/i, 'Real wire varies. Even the stiffest batch must not push much harder than you asked.'],
   // shaft
+  [/static factor|^bearings don.t dent/i, 'Pressed too hard, the balls leave small dents in their tracks, and the bearing runs rough from then on.'],
   [/^bearing '.*L10h|basic rating life|^bearings last/i, 'How long nine bearings in ten would run at this load and speed.'],
   [/static yield factor|^shaft is strong/i, 'How many times the load it could take before staying bent.'],
   [/shaft slope|^shaft stays straight/i, 'A shaft that tilts too much inside its bearings wears them out.'],

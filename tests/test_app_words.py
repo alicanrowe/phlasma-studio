@@ -47,7 +47,7 @@ def test_a_ratio_to_perfect_is_shown_as_how_far_off_and_the_record_keeps_its_num
     assert near["text"] == "Closest to its limit: gears are wide enough, 5% clear."
 
 
-REFUSED = [("clamp", {"force_n": 5000}), ("clamp", {"hand_torque_nm": 20, "force_n": 12000}), ("stage", {"payload_kg": 30, "max_speed_mm_s": 300, "accel_mm_s2": 5000, "process_force_n": 300}), ("spring", {"force_n": 1000, "max_od_mm": 5}), ("shaft_bearing", {"radial_load_n": 10000}),
+REFUSED = [("clamp", {"force_n": 5000}), ("clamp", {"hand_torque_nm": 20, "force_n": 12000}), ("stage", {"payload_kg": 30, "max_speed_mm_s": 300, "accel_mm_s2": 5000, "process_force_n": 300}), ("stage", {"payload_kg": 3, "max_speed_mm_s": 400, "accel_mm_s2": 5000}), ("spring", {"force_n": 1000, "max_od_mm": 5}), ("shaft_bearing", {"radial_load_n": 10000}),
            ("shaft_bearing", {"span_mm": 600, "radial_load_n": 600, "required_life_h": 100}), ("screw_jack", {"load_n": 10000, "stroke_mm": 1500}), ("screw_jack", {"load_n": 3000, "speed_mm_s": 50}), ("spur_gear", {"torque_nm": 500, "design_factor": 6, "pinion_rpm": 10000, "material": "304_annealed"}), ("pressure_vessel", {"pressure_mpa": 30, "inner_diameter_mm": 300, "yield_factor": 6}),
            ("shaft_key", {"torque_nm": 2000})]
 
@@ -126,7 +126,8 @@ def test_how_long_it_will_take():
 
 @pytest.mark.parametrize("text, put", [
     ("make it stainless and open 90 mm", {"frame_material": "304_annealed", "opening_mm": 90}), ("20 mm deeper", {"throat_mm": 80}), ("twice the force", {"force_n": 4000}), ("10% wider", {"opening_mm": 88}), ("increase the throat by 20 mm", {"throat_mm": 80}), ("open it up by 15 mm", {"opening_mm": 95}),
-    ("reduce the force by 500 N", {"force_n": 1500}), ("3000 N", {"force_n": 3000}), ("make the frame 30 mm wide", {"a_mm": [30, 30]}), ("let go of the frame width", {"a_mm": None}), ("make the plate 10 mm thick and squeeze with 2.5 kN", {"t_mm": [10, 10], "force_n": 2500}), ("make the clamp open 90 mm", {"opening_mm": 90})])
+    ("reduce the force by 500 N", {"force_n": 1500}), ("3000 N", {"force_n": 3000}), ("make the frame 30 mm wide", {"a_mm": [30, 30]}), ("let go of the frame width", {"a_mm": None}), ("make the plate 10 mm thick and squeeze with 2.5 kN", {"t_mm": [10, 10], "force_n": 2500}), ("make the clamp open 90 mm", {"opening_mm": 90}),
+    ("deeper by 10 mm", {"throat_mm": 70}), ("make it wider by 12.5 mm and stronger by 500 N", {"opening_mm": 92.5, "force_n": 2500}), ("make the throat shallower by 1 cm", {"throat_mm": 50}), ("wider by 10%", {"opening_mm": 88})])
 def test_a_follow_up_changes_the_open_part(text, put):
     job = {**CLAMP, "a_mm": [14, 14]}
     r = parse.edit(text, "clamp", job)
@@ -195,3 +196,37 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     d = json.loads(one)
     assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Frame spine holds the load? No: it gets to 0.81\u00d7 and needs at least 2\u00d7."
     assert server.words is W
+
+
+@pytest.mark.parametrize("text, job, put", [("make it red", {}, {"colour": "oxblood"}), ("make it brown", {}, {"colour": "brown"}), ("neckline deeper by 10 mm", {"neck_drop_mm": 200}, {"neck_drop_mm": 210}), ("longer by 3 cm", {}, {"length_mm": 650}),
+                                            ("make it denim", {}, {"material": "twill", "colour": "black"}), ("make it leather", {"material": "twill"}, {"material": "leather", "colour": "navy"}), ("make it green", {}, {})])
+def test_a_follow_up_changes_an_open_garment(text, job, put):
+    r = parse.edit(text, "vest", {"chest_mm": 1000, "length_mm": 620, **job})
+    assert r["set"] == put and bool(r["refused"]) == (not put)
+
+
+def test_a_clamp_too_narrow_to_hold_is_still_shown_with_nothing_to_cut(tmp_path, monkeypatch):
+    """held at 14 mm the generator refuses; the person still sees that frame, what fails, why, and where"""
+    pytest.importorskip("build123d")
+    from phlasma.app import nearest, worker
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    monkeypatch.setattr("phlasma.app.sims.stress", lambda root: None)
+    rid, root = runs.new_run("cad", "clamp", {**CLAMP, "a_mm": [14, 14], "t_mm": [12.5, 12.5]})
+    worker.work(root)
+    runs.release(root)
+    v = W.dress(runs._read(os.path.join(root, "view", "view.json")), root)
+    assert runs._read(os.path.join(root, "out", "run.json"))["status"] == "bad_job" and v["status"] == runs.info(rid)["status"] == "failed" and v["view_error"] is None
+    bad = {c["name"] for c in v["checks"] if c["status"] == "fail"}
+    assert bad == {"Frame spine holds the load", "Frame spine holds a hard twist", "Top arm holds the load", "Top arm holds a hard twist"} and all(c["value_text"] and c["place"] for c in v["checks"] if c["status"] == "fail")
+    assert v["failure"]["cause"]["key"] == "a_mm" and "nothing to cut" in v["nearest"] and v["context_note"].startswith(v["nearest"])
+    assert {d["pin"]: d["value"] for d in v["dims"] if d.get("pin")} == {"a_mm": 14, "t_mm": 12.5} and [s["id"] for s in v["sims"]] == ["spine", "hand-force", "frame-stress"]
+    assert {f["group"] for f in v["files"]} == {"proof"} and not [f for _, _, fs in os.walk(root) for f in fs if f.endswith((".step", ".dxf"))]
+    assert nearest.folder(root) == os.path.join(root, "nearest")
+
+
+def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
+    from phlasma.app import nearest
+    for verb, error in (("clamp", "clamp: no M6-M12 screw makes 5000 N"), ("stage", "stage: even a 30 mm base plate sags more"), ("clamp", "clamp: no frame with arm a [14, 14] mm")):          # the last one left nothing behind
+        assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
+    r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
+    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width held at 9 mm."

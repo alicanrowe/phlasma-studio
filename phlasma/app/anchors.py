@@ -162,10 +162,11 @@ def _clamp_places(job, s, n, P):
     x, top = a + T, O + a + L
     screw, hole = _p("screw", x, O + 2 * a + 0.3 * (L - a), t / 2), _p("frame", x, O + 1.5 * a, t)
     grip = _p("handle", x, top + 8, t / 2) if "handle" in P else screw
-    return {"Frame spine holds the load": _p("frame", a, a + O / 2, t), "Top arm holds the load": _p("frame", a, O + 1.4 * a, t), "Hand torque makes the force": grip, "Screw survives a hard twist": screw, "Frame threads don't strip": hole,
+    return {"Frame spine holds the load": _p("frame", a, a + O / 2, t), "Top arm holds the load": _p("frame", a, O + 1.4 * a, t),
+            "Frame spine holds a hard twist": _p("frame", a, a + 0.35 * O, t), "Top arm holds a hard twist": _p("frame", a + 0.15 * T, O + 1.4 * a, t), "Hand torque makes the force": grip, "Screw survives a hard twist": screw, "Frame threads don't strip": hole,
             "Enough metal beside the screw hole": _p("frame", x, O + 2 * a, 0.85 * t), "Frame wide enough to cut": _p("frame", a / 2, a + 0.3 * O, t), "Screw reaches the full opening": _p("screw", x, O + a, t / 2), "Screw survives repeated use": screw,
             "Handle is short enough": grip, "Handle doesn't bend": grip, "Nothing collides through the travel": _p("frame", x, a, t), "Reaches both ends of travel": _p("screw", x, O + a, t / 2), "Does its job at both ends": _p("frame", x, a, t),
-            "Fits have the right clearance": hole, "Parts are connected": hole, "Moves only where it should": screw}
+            "Fits have the right clearance": hole, "Parts are connected": hole, "Every part is a whole solid": _p("frame", a / 2, H - a / 2, t), "Moves only where it should": screw}
 
 
 def _stage_places(job, s, n, P):
@@ -179,7 +180,7 @@ def _stage_places(job, s, n, P):
     sx, sy = (_p(f"{a}_screw", *q) if f"{a}_screw" in P else _p("base", *q) for a, q in (("x", (-xw / 2 - 8, 0, top + rx / 2 + 4)), ("y", (0, -yd / 2 - 5, bt + ry / 2 + 4))))
     out = {"X motor is strong enough": X, "Y motor is strong enough": Y, "X motor stays cool enough": X, "Y motor stays cool enough": Y, "X steps are fine enough": sx, "Y steps are fine enough": sy,
            "X carriage stays flat": _p("xcar", 0, 0, top + rx + xt), "Y carriage stays flat": _p("ycar", xw / 2 + 15, -yd / 2, top - yt / 2), "Base plate stays flat": _p("base", 0, -bd / 2, bt / 2), "X guide blocks carry the load": bx, "Y guide blocks carry the load": by,
-           "Nothing collides through the travel": _p("xcar", xw / 2, -xd / 2, top + rx + xt / 2), "Reaches both ends of travel": _p("ycar", yw / 2, -yd / 2, top - yt / 2), "Parts are connected": bx, "Moves only where it should": bx}
+           "Nothing collides through the travel": _p("xcar", xw / 2, -xd / 2, top + rx + xt / 2), "Reaches both ends of travel": _p("ycar", yw / 2, -yd / 2, top - yt / 2), "Parts are connected": bx, "Every part is a whole solid": _p("base", bw / 2, 0, bt / 2), "Moves only where it should": bx}
     for a, q in (("X", bx), ("Y", by)):
         for m in ("pitch", "roll"):
             out[f"{a} guide blocks resist {m}"] = q
@@ -196,7 +197,7 @@ def _spring_places(job, s, n, P):
 def _shaft_bearing_places(job, s, n, P):
     L, a, d, D = float(job["span_mm"]), float(job.get("load_position", 0.5)), float(s["shaft_diameter_mm"]), float(s["bearing_data"]["D"])
     load, one = _p("shaft", (a - 0.5) * L, -d / 2, 0), _p("bearing_1" if s["reactions_n"][0] >= s["reactions_n"][1] else "bearing_2", (-L if s["reactions_n"][0] >= s["reactions_n"][1] else L) / 2, -D / 2, 0)
-    return {"Bearings last long enough": one, "Bearings can run this fast": one, "Shaft is strong enough": load, "Shaft doesn't sag too much": load, "Shaft survives turning under load": load,
+    return {"Bearings last long enough": one, "Bearings don't dent under the load": one, "Bearings can run this fast": one, "Shaft is strong enough": load, "Shaft doesn't sag too much": load, "Shaft survives turning under load": load,
             "Shaft stays straight in the bearings": _p("shaft", (-L / 2) + 0.12 * L, -d / 2, 0), "Shaft step survives turning": _p("shaft", -L / 2, -d / 2, 0)}
 
 

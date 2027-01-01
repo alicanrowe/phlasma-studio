@@ -2,7 +2,7 @@
 import os
 
 from . import catalog
-from .runs import _read
+from .runs import _read, _write
 
 FORM = {"id": "form", "label": "Tailor's form", "color": [0.30, 0.30, 0.30], "metalness": 0, "roughness": 0.62}
 ONE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -17,11 +17,21 @@ def _materials(root, m):
             "thread": {"id": "thread", "label": "thread", "color": [min(1.0, 1.8 * c + 0.02) for c in rgb], "metalness": 0, "roughness": 0.7}, "metal": {"id": "nickel", "label": "nickel zip", "color": [0.60, 0.60, 0.58], "metalness": 1, "roughness": 0.3}}
 
 
+def cloth(root, job):
+    """view/cloth.json: the material and colour a run is about to hang, for the drape that is watched while it is made (the same look as the finished view's)"""
+    from ..garment import block as B
+    mat = job.get("material") or "leather"
+    col = job.get("colour") or ("black" if mat == "leather" else "navy")          # block.make's own defaults
+    if mat in B.MATERIAL and col in B.COLOUR:
+        os.makedirs(os.path.join(root, "view"), exist_ok=True)
+        _write(os.path.join(root, "view", "cloth.json"), {"material": _materials(root, {"id": mat, **B.MATERIAL[mat], "colour": col, "rgb": B.COLOUR[col]})["cloth"], "colour": col})
+
+
 def _inputs(a, sm):
     """the catalog's inputs, with the sizes this run really used where nobody gave one"""
     rows = catalog.inputs_for(a["verb"], a["job"], a.get("stated", []), a.get("why", {}))
     for r in rows:
-        v = sm.get("measurements", {}).get(r["key"][:-3] if r["key"].endswith("_mm") else r["key"])
+        v = sm["material"]["colour"] if r["key"] == "colour" else sm.get("measurements", {}).get(r["key"][:-3] if r["key"].endswith("_mm") else r["key"])
         if r["source"] == "default" and v is not None:
             r["value"], r["why"] = (round(v, 1) if isinstance(v, float) else v), sm["why"].get(r["key"], "")
     return rows
