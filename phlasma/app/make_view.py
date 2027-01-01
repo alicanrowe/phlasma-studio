@@ -150,8 +150,8 @@ def told(r, N):
     if m and m[1] in N.fs:
         return _face(r, N, m[1], m[2], yes)
     if r.get("source") == "fact":
-        said = re.sub(r"^[\w.-]+: ", "", name)
-        return {"name": make_spec._nice(r.get("fact_plain") or said).rstrip("?."), "question": q, "inputs": [], "yes_no": r.get("unit") in ("pass", None) or not isinstance(r.get("limit"), (int, float)), "say": "From the second reading of your words, which never saw the first one. Measured on the finished model." + (f" Your words: \u201c{r['quote']}\u201d." if r.get("quote") else "")}
+        said = re.sub(r"^[^:]*: ", "", name)
+        return {"name": make_spec._nice(said).rstrip("?."), "question": q, "inputs": [], "yes_no": r.get("unit") in ("pass", "", None) or not isinstance(r.get("limit"), (int, float)), "say": "From the second reading of your words, which never saw the first one. Measured on the finished model." + (f" Your words: \u201c{r['quote']}\u201d." if r.get("quote") else "")}
     for n, d in enumerate(N.spec.get("stated_dims") or []):
         if name.startswith(f"{d['what']} ") and (q.find(f" {float(d['value']):g} mm") >= 0):
             lab = make_spec.WHAT.get(d["what"]) or make_spec._nice(d["what"])
@@ -371,23 +371,26 @@ def dims(spec, design, params, box, N, holds):
     import numpy as np
     lo, hi = (np.array(x, float) for x in box)
     g = min(anchors.span(*(hi - lo)), max(2.5, 0.22 * float(max(hi - lo))))          # a small part keeps its lines close
-    D, out, ends = anchors.dim, [], {}
+    D, out, ends, low = anchors.dim, [], {}, under(spec, design, params)
     by = {i["key"]: i for i in N.ins}
     size = hi - lo
     round_ = by.get("outside_d")
     for k, a in enumerate("xyz"):
         key = next((q for q in (f"size_{a}", "outside_d") if q in by and abs(float(by[q]["value"]) - size[k]) < 0.06), None)
+        key = key or next((q for q, i in by.items() if q.startswith("d_") and isinstance(i["value"], (int, float)) and abs(float(i["value"]) - size[k]) < 0.02 and i["label"] in ("Length", "Width", "Height", "Thickness") and q not in {d["input"] for d in out}), None)
         if key == "outside_d" and "od" in ends:
             continue
-        lab = "Outside" if key == "outside_d" else N.axes[a].split(",")[0]
+        lab = "Outside" if key == "outside_d" else by[key]["label"] if (key or "").startswith("d_") else N.axes[a].split(",")[0]
         if lab in [d["label"] for d in out]:
             lab = {"x": "Depth", "y": "Width", "z": "Height"}[a] if {"x": "Depth", "y": "Width", "z": "Height"}[a] not in [d["label"] for d in out] else lab
         a0, b0 = lo.copy(), lo.copy()
         if k == 0:
-            a0[:], b0[:] = (lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2])
-            off = (0, -g, 0)
+            z = hi[2] if low else lo[2]          # seen from below, the overall sizes stand clear above the part
+            a0[:], b0[:] = (lo[0], lo[1], z), (hi[0], lo[1], z)
+            off = (0, 0, 1.6 * g) if low else (0, -g, 0)
         elif k == 1:
-            a0[:], b0[:] = (hi[0], lo[1], lo[2]), (hi[0], hi[1], lo[2])
+            z = hi[2] if low else lo[2]
+            a0[:], b0[:] = (hi[0], lo[1], z), (hi[0], hi[1], z)
             off = (g, 0, 0)
         else:
             a0[:], b0[:] = (lo[0], lo[1], lo[2]), (lo[0], lo[1], hi[2])

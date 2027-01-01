@@ -225,7 +225,7 @@ async function run(ch, again = false) {
 function follow(info, inputs, body) {
   stop?.();
   const t0 = performance.now() - Math.max(0, Date.now() - info.created * 1000), about_ = /([\d.]+) (s|min)/.exec(info.about || ''); // how long this kind usually takes, from the server
-  const live = { ...info, inputs, body, t0, usual: about_ ? about_[1] * (about_[2] === 'min' ? 60 : 1) : null, steps: [], tries: [], pct: null };
+  const live = { ...info, inputs, body, t0, usual: info.verb === 'make' ? null : about_ ? about_[1] * (about_[2] === 'min' ? 60 : 1) : null, steps: [], tries: [], pct: null };
   sentence.el.hidden = side.hidden = false; stage.message(); stage.inputs = inputs;
   set({ live, sel: null, fixes: null, note: '', cmp: null }); say('Designing and checking the part.'); roll.scrollTop = 0;
   document.title = `Working: ${info.title} | Phlasma`;
@@ -241,7 +241,7 @@ function follow(info, inputs, body) {
     }
     set({ note: 'This run stopped answering. Reload the page to see where it got to.' });
   });
-  if (!get().view) { stage.wait(info.verb, inputs, get().runs.find((r) => r.verb === info.verb && r.id !== info.id && r.status === 'verified'), () => get().live?.id === info.id && !get().view && !get().live.early && !get().live.watch); shapeFirst(info, body); }
+  if (!get().view) { stage.wait(info.verb, inputs, get().runs.find((r) => r.verb === info.verb && r.id !== info.id && r.status === 'verified' && (info.verb !== 'make' || r.title === info.title)), () => get().live?.id === info.id && !get().view && !get().live.early && !get().live.watch); shapeFirst(info, body); }
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
     progress: mine((d) => { if (d.current || d.best) trial(d, inputs); const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const at_ = l.steps.at(-1), now = performance.now(); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: at_?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),

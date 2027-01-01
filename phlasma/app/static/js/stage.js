@@ -376,7 +376,7 @@ export class Stage {
   async wait(verb, inputs, near, still) {
     if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = verb; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
     if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
-    if (!near) return; const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
+    if (!near) { if (verb === 'make') this.caption('', 'Your part is drawn here as soon as a design passes its checks.'); return; } const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
     const ok = await this.v.showParts(w.parts, w.joints, (p) => api.file(w.id, p)); if (!ok) return; if (!still() || this.mode === 'part') return; put(); say(false);
   }
   light(keys) { this.lit = keys; if (this.gl) this.dims.light(keys); }

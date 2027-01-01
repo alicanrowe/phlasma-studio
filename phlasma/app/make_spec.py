@@ -205,6 +205,8 @@ def _fields(spec):
             whole = bool(re.match(r"n(_|\d|$)|count|num", k)) and d["value"] == int(d["value"])
             ang = not whole and bool(re.search(r"deg|\u00b0|angle", f"{k} {q}"))
             name = {"od": "Outside diameter", "id": "Inside diameter", "l": "Length", "w": "Width", "h": "Height", "t": "Thickness", "d": "Diameter", "r": "Radius"}.get(k.lower()) or _nice(re.sub(r"_(mm|d|w|l|h|t|r)$", lambda m: {"d": " diameter", "w": " width", "l": " length", "h": " height", "t": " thickness", "r": " radius"}.get(m[1], ""), k))
+            if len(name) < 3:          # a letter says nothing: the words it was read from do
+                name = {"apart": "Holes apart", "spacing": "Holes apart", "thick": "Thickness", "wide": "Width", "long": "Length", "high": "Height", "tall": "Height", "deep": "Depth"}.get(next(iter(re.findall(r"apart|spacing|thick|wide|long|high|tall|deep", q)), ""), f"Size {name}")
             hint = f"From your words \u201c{d['quote']}\u201d." if d.get("quote") else ""
             i = _num(f"d_{k}", name, "", int(d["value"]), 1, max(12, 4 * int(d["value"])), 1, hint) if whole else _num(f"d_{k}", name, "\u00b0", d["value"], -180 if d["value"] < 0 else 0, 360, 1, hint) if ang else _length(f"d_{k}", name, d["value"], hint) if d["value"] > 0 else None
             if i:

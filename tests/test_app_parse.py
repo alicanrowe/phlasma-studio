@@ -155,10 +155,11 @@ def test_the_request_module_is_asked_only_about_what_the_window_does_not_know(mo
     pk.__path__ = []
     monkeypatch.setitem(sys.modules, "phlasma.request", pk)
     monkeypatch.setitem(sys.modules, "phlasma.request.parse", m)
-    ok = {"verb": "make", "module": "cad", "job": {"spec": {}}, "assumed": [], "missing": [], "refused": None}
-    monkeypatch.setitem(P.CATALOG, "make", P.CATALOG.get("make", {}))
+    spec = {"name": "plate", "text": "a flat plate 80 by 40 mm", "interfaces": [], "loads": [], "size_mm": {"x": {"eq": 80.0}, "y": {"eq": 40.0}}}
+    ok = {"verb": "make", "module": "cad", "job": {"spec": spec}, "assumed": [], "missing": [], "refused": None}
     m.parse = lambda t: ok
-    assert P.parse("a flat plate 80 by 40 mm") == ok and P.parse("a clamp that opens 80 mm")["job"] == {"opening_mm": 80}
+    r = P.parse("a flat plate 80 by 40 mm")
+    assert r["verb"] == "make" and r["job"]["spec"] == spec and {i["key"]: i["value"] for i in r["inputs"]}["size_x"] == 80 and P.parse("a clamp that opens 80 mm")["job"] == {"opening_mm": 80}
     for other in ({"verb": "rocket"}, {"verb": "spring"}, {"refused": "No."}):
         m.parse = lambda t, other=other: {**ok, **other}
         assert P.parse("a flat plate 80 by 40 mm")["refused"] == P.adapter("a flat plate 80 by 40 mm")["refused"]
