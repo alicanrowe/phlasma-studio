@@ -39,7 +39,7 @@ FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (h
 LENGTH_TOL = 10.0  # ours
 FLARE = 180.0  # mm added round the hem when nobody asked for a width. Ours
 SIM = dict(h=0.012, dt=1 / 1440, iters=2, thick=0.002, sew_s=0.5, settle_s=0.5, settle_iters=3, settle_iters_end=6, settle_more_s=2.2, settle_damp=0.98 ** (1 / 3), seam_last=True, bend_release="settle", pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)  # short steps with few sweeps: the same work as 480 a second with three times the sweeps, and far less false stretch
-SKIRT_SIM = dict(bend_release=None, h=0.014, dt=1 / 480, iters=4, sew_s=1.0, settle_s=0.6, settle_iters=8, settle_iters_end=8, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
+SKIRT_SIM = dict(bend_release=None, h=0.014, dt=1 / 720, iters=4, sew_s=0.8, settle_s=1.2, settle_iters=6, settle_iters_end=6, settle_more_s=3.0, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -289,8 +289,9 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     def tape(lines):
         return K.girth(skin, P, lines)
 
-    def path(lines, step=6):
-        Q = np.vstack([skin.put(P, skin.at(i, q)) for i, q in lines])
+    def path(lines, step=2):
+        """the same line on the outer face of the drawn cloth, for its dimension"""
+        Q = np.vstack([skin.put(Pp + Np * skin.t / 2, skin.at(i, q)) for i, q in lines])
         return (Q * 1000.0)[::step]
     if verb == "vest":
         fr = pieces[num["front right"]]
