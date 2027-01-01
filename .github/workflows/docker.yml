@@ -1,7 +1,13 @@
 name: docker
-on: [pull_request, push]
+on:
+  push:
+  pull_request:
+concurrency:
+  group: docker-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}
+  cancel-in-progress: true
 jobs:
   image:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
