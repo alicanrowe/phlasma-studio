@@ -16,7 +16,7 @@ ordinary jobs. Held-out 2 was the only set where new failures could surprise: th
 unfolded STEP had been caught by accident by the old 3 % volume check). It was fixed after being seen, so the 0 in that row is not a blind score; the blind score was 1.
 Correction: `sm-self-collision` was frozen with flange lengths that do not actually collide. They were changed to ones that do; the unfixed code passes the corrected part too, so the frozen row stands.
 
-Still open (`tests/breakit/open.json`): three `cam.py` cases (owned elsewhere), `verbs.py` drawing drops the 41st part, `shape.py` misses a crumple smaller than 5 % of the edges.
+Still open (`tests/breakit/open.json`): three `cam.py` cases (owned elsewhere). Closed afterwards and no longer held out: `dr-41-parts` (every part is drawn) and `sh-local-crumple` (listed as not checked, not detected), see [false_passes.md](false_passes.md).
 
 ## Nesting against published instances
 

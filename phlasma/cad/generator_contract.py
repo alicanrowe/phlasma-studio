@@ -31,9 +31,19 @@ GRIDS = {
 
 
 
-def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions=()):
+def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions=(), known=()):
     """every generator's first step: numbers it divides by or sizes from are finite and above zero (`zero_ok`: or zero), safety factors are at least 1, fractions are in (0, 1].
-    A negative torque or pressure used to pick the smallest part in the table and call it verified. Keys that are absent are skipped."""
+    A negative torque or pressure used to pick the smallest part in the table and call it verified. Keys that are absent are skipped.
+    `known` lists the other keys the verb reads. A requirement nothing reads is refused by name: a spring asked for max_free_length_mm came back "verified" at twice that length."""
+    from .verify import _comment
+    every = {"name", *positive, *zero_ok, *factors, *fractions, *known}
+    odd = sorted(k for k in req if k not in every and not _comment(k))
+    if odd:
+        raise BadJob(f"{verb}: nothing here reads {', '.join(map(repr, odd))}, so that requirement would not be met or checked; known: {', '.join(sorted(every))}. Start a comment key with '_'")
+    from . import materials as MAT
+    for k in req:
+        if k.endswith("material") and req[k] not in MAT.MATERIALS:
+            raise BadJob(f"{verb}: {k} {req[k]!r} is not in the materials table ({', '.join(sorted(MAT.MATERIALS))})")
     for keys, ok, want in ((positive, lambda x: x > 0, "above zero"), (zero_ok, lambda x: x >= 0, "zero or more"), (factors, lambda x: x >= 1, "at least 1 (a smaller factor accepts an overloaded part)"),
                            (fractions, lambda x: 0 < x <= 1, "above 0 and at most 1")):
         for k in keys:

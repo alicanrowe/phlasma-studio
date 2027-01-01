@@ -51,19 +51,29 @@ MIN_R_OVER_T = {"2024-T3": (1.5, 2, 3, 4, 4, 5), "2024-T61": (2, 3, 3, 4, 5, 6),
 
 
 def min_radius(material, t):
-    """(smallest inside radius in mm, why): at least the thickness; for the tempers in the FAA table the row of the next thinner sheet, whichever is more"""
+    """(smallest inside radius in mm, why): at least the thickness; for the tempers in the FAA table the value read between its two columns (the next thinner column alone
+    let 1/8 in 6061-T6, 0.003 in short of the 0.128 column, be bent at 1 t instead of 1.5), whichever is more"""
     m = str(material or "").upper().replace(" ", "-")
     for name, row in MIN_R_OVER_T.items():
         if name in m:
-            x = [v for c, v in zip(MIN_R_T_IN, row) if c * 25.4 <= t + 1e-9]
-            if x and x[-1] > 1.0:
-                return x[-1] * t, f"{name} at {t:g} mm: at least {x[-1]:g} t (FAA AC 43.13-1B, Table 4-6)"
+            x = float(np.interp(t / 25.4, MIN_R_T_IN, row))
+            if x > 1.0:
+                return x * t, f"{name} at {t:g} mm: at least {x:.3g} t (FAA AC 43.13-1B, Table 4-6)"
     return t, "inside radius >= thickness (soft alloys), thicker/harder needs the maker's chart"
+
+
+SPEC_KEYS = {"name", "t", "w", "k", "material", "segments", "bends", "cutouts", "widths", "relief", "note", "title"}
+BEND_KEYS = {"angle", "r", "dir", "k", "hem", "gap", "note"}
+CUT_KEYS = {"seg", "x", "y", "d", "w", "h", "note"}
 
 
 def validate(spec):
     """raise ValueError for a description that cannot mean one part: a misspelt direction or hem, an angle, K-factor or flange number out of range"""
     t, n = float(spec["t"]), len(spec["segments"])
+    for what, d, known in [("the part", spec, SPEC_KEYS), *[(f"bend {i}", b, BEND_KEYS) for i, b in enumerate(spec.get("bends", []), 1)], *[(f"cutout {i}", c, CUT_KEYS) for i, c in enumerate(spec.get("cutouts", []), 1)]]:
+        odd = sorted(k for k in d if k not in known and not k.startswith("_"))
+        if odd:
+            raise ValueError(f"{what} has {', '.join(map(repr, odd))}, which nothing reads; known: {', '.join(sorted(known))}")
     if t <= 0:
         raise ValueError(f"thickness must be positive, got {t}")
     for i, L in enumerate(spec["segments"]):
@@ -333,6 +343,10 @@ def checks(spec):
     hit = [[f"{items[i]['kind']} {items[i]['i']}", f"{items[j]['kind']} {items[j]['i']}"] for i in range(len(sec)) for j in range(i + 2, len(sec))
            if sec[i].intersection(sec[j]).area > 1e-3 * t * t]
     out["self_collision"] = {"pass": not hit, "rule": "no flange may pass through another (side view, widths and cutouts not considered)", "pairs": hit[:6]}
+    deep = [{"base_segment": s["i"], "base_mm": s["len"], "shorter_leg_mm": min(segs[s["i"] - 1]["len"], segs[s["i"] + 1]["len"])} for s in segs[1:-1]
+            if bends[s["i"] - 1]["up"] == bends[s["i"]]["up"] and min(bends[s["i"] - 1]["angle"], bends[s["i"]]["angle"]) >= 75 and s["len"] < min(segs[s["i"] - 1]["len"], segs[s["i"] + 1]["len"])
+            and not (bends[s["i"] - 1].get("hem") or bends[s["i"]].get("hem"))]
+    out["channel_depth"] = {"pass": not deep, "rule": "a U channel's base is at least as long as its shorter leg, or the leg already bent meets the punch on the second bend; SendCutSend asks for 2 to 1", "too_deep": deep}
     bad = []
     for c in spec.get("cutouts", []):
         seg = [s for s in segs if s["i"] == c["seg"]][0]

@@ -189,6 +189,62 @@ def _ray_hits(mesh, origins, directions):
     return loc, k
 
 
+def _ring_gaps(ma, mb, c, ax, z, steps, nearest=False):
+    """(radial gap between shaft skin and bore wall on each of `steps` rays from the axis at height z that meets both, largest shaft radius there)"""
+    oth = [i for i in range(3) if i != ax]
+    gaps, rmax = [], 0.0
+    o = np.array(c, float); o[ax] = z
+    D = np.zeros((steps, 3))
+    t = 2 * math.pi * np.arange(steps) / steps
+    D[:, oth[0]], D[:, oth[1]] = np.cos(t), np.sin(t)
+    O = np.tile(o, (steps, 1))          # every ray of the ring in one call: the same rays one at a time cost most of a parameter search
+    (ls, ks), (lb, kb) = _ray_hits(ma, O, D), _ray_hits(mb, O, D)
+    ds = np.linalg.norm(ls - o, axis=1) if len(ls) else np.zeros(0)
+    db = np.linalg.norm(lb - o, axis=1) if len(lb) else np.zeros(0)
+    for k in range(steps):
+        sk, rb_all = ds[ks == k], db[kb == k]
+        if not len(sk) or not len(rb_all):
+            continue
+        rs = max(sk)
+        rmax = max(rmax, float(rs))
+        rb = rb_all if nearest else rb_all[rb_all >= rs - 0.5]      # nearest: the bore wall is the first surface from the axis (an interference fit has it inside the shaft's skin)
+        buried = [r for r in rb_all if r < rs - 0.5 and int((sk > r).sum()) % 2 == 1]       # a bore wall deep inside the shaft's own metal is the bore too, far too small
+        if buried:
+            rb = np.array([min(buried)])
+        if len(rb):
+            gaps.append(float(rb.min() - rs))
+    return gaps, rmax
+
+
+def _along_fit(ma, mb, c, ax, z0, z1, rs, f, steps=72):
+    """(mm of the overlap z0..z1 where the gap is within hi, mm where the bore goes round the shaft at all, smallest gap, its height).
+    The heights are those where a corner of either part near the shaft lies, each stretch looked at close to both its ends; past 24 stretches (a curved
+    or tilted wall) 48 even slices instead, so a feature shorter than 1/48 of the overlap can then be missed."""
+    oth = [i for i in range(3) if i != ax]
+    V = np.vstack([ma.vertices, mb.vertices])
+    near = (np.linalg.norm(V[:, oth] - np.asarray(c)[oth], axis=1) < 3 * rs) & (V[:, ax] > z0) & (V[:, ax] < z1)
+    L = z1 - z0
+    z = np.unique(np.r_[z0, V[near, ax], z1])
+    z = z[np.r_[True, np.diff(z) > 1e-3 * L]]
+    if len(z) > 25:
+        z = np.linspace(z0, z1, 49)
+    held = bore = 0.0
+    low, zlow = math.inf, z0
+    for a, b in zip(z, z[1:]):
+        ends = []
+        for h in (a + 0.02 * (b - a), b - 0.02 * (b - a)):
+            g, _ = _ring_gaps(ma, mb, c, ax, h, steps, f.get("nearest"))
+            ends.append(max(g) if len(g) >= steps / 2 else None)            # fewer: an open stretch (between two lugs), no bore there
+            if g and min(g) < low:
+                low, zlow = min(g), float(h)
+        if None in ends:
+            continue
+        bore += b - a
+        (p, q), hi = sorted(ends), f["hi"] + 0.01
+        held += (b - a) * (1.0 if q <= hi else 0.0 if p > hi else (hi - p) / (q - p))
+    return float(held), float(bore), low, zlow
+
+
 class Mech:
     def __init__(self, name):
         self.name = name
@@ -293,6 +349,15 @@ class Mech:
         if lost:
             raise ValueError("no value for " + ", ".join(f"joint {n} (follows '{self.joints[n].mimic.of}')" for n in lost) + ": the joint it follows does not exist, or they follow each other in a circle")
         return v
+
+    def past_stops(self, q=None):
+        """what is wrong with a stated pose: a joint that does not exist, or a value outside that joint's limits"""
+        bad = [f"no joint is called {n!r}" for n in (q or {}) if n not in self.joints]
+        for n, v in ({} if bad else self.values(q)).items():
+            lim = self.joints[n].limits
+            if lim is not None and not lim[0] - 1e-6 <= v <= lim[1] + 1e-6:
+                bad.append(f"joint {n} at {v:g} is outside its stops, {lim[0]:g} to {lim[1]:g}")
+        return bad
 
     def pose(self, q=None):
         """{part: 4x4 world} for joint values q."""
@@ -649,8 +714,11 @@ class Mech:
 
     def check_fits(self, steps=180):
         """shaft in bore, measured: from the shaft's axis, cast a ray every 2 degrees at mid-height of the overlap; the
-        radial gap is (distance to the bore wall) - (distance to the shaft skin). Axis is world Z unless fit(axis=...)."""
-        out, ok = {}, True
+        radial gap is (distance to the bore wall) - (distance to the shaft skin). Axis is world Z unless fit(axis=...).
+        The same is then done at every other height where either part changes: a gap under lo anywhere fails; the length over which the gap is
+        within hi is reported (held_mm of bore_mm), and under 90 % of it is listed as not checked, because a counterbore or a relief is often meant
+        and the model does not say. 90 % leaves room for lead-in chamfers; it is this check's own choice, not from a standard."""
+        out, ok, part = {}, True, {}
         W = self.pose()
         for f in self.fits:
             ma, mb = self._world_mesh(f["shaft"], W), self._world_mesh(f["bore"], W)
@@ -663,27 +731,7 @@ class Mech:
                 continue
             zm = (z0 + z1) / 2
             c = (ma.bounds[0] + ma.bounds[1]) / 2
-            gaps = []
-            o = c.copy(); o[ax] = zm
-            D = np.zeros((steps, 3))
-            for k in range(steps):
-                t = 2 * math.pi * k / steps
-                D[k, oth[0]], D[k, oth[1]] = math.cos(t), math.sin(t)
-            O = np.tile(o, (steps, 1))          # every ray of the ring in one call: the same rays one at a time cost most of a parameter search
-            (ls, ks), (lb, kb) = _ray_hits(ma, O, D), _ray_hits(mb, O, D)
-            ds = np.linalg.norm(ls - o, axis=1) if len(ls) else np.zeros(0)
-            db = np.linalg.norm(lb - o, axis=1) if len(lb) else np.zeros(0)
-            for k in range(steps):
-                sk, rb_all = ds[ks == k], db[kb == k]
-                if not len(sk) or not len(rb_all):
-                    continue
-                rs = max(sk)
-                rb = rb_all if f.get("nearest") else rb_all[rb_all >= rs - 0.5]      # nearest: the bore wall is the first surface from the axis (an interference fit has it inside the shaft's skin)
-                buried = [r for r in rb_all if r < rs - 0.5 and int((sk > r).sum()) % 2 == 1]       # a bore wall deep inside the shaft's own metal is the bore too, far too small
-                if buried:
-                    rb = np.array([min(buried)])
-                if len(rb):
-                    gaps.append(float(rb.min() - rs))
+            gaps, rs = _ring_gaps(ma, mb, c, ax, zm, steps, f.get("nearest"))
             if not gaps:
                 out[f"{f['shaft']}/{f['bore']}"] = {"pass": False, "why": "no rays hit"}
                 ok = False
@@ -692,12 +740,52 @@ class Mech:
             g = (mn >= f["lo"] - 0.01) and (mx <= f["hi"] + 0.01)
             out[f"{f['shaft']}/{f['bore']}"] = {"pass": bool(g), "min_gap_mm": round(mn, 3), "max_gap_mm": round(mx, 3),
                                                 "want": [f["lo"], f["hi"]], "why": f["why"]}
+            key = f"{f['shaft']}/{f['bore']}"
+            held, bore, low, zlow = _along_fit(ma, mb, c, ax, z0, z1, rs, f)
+            out[key].update(held_mm=round(held, 3), bore_mm=round(bore, 3))
+            if low < f["lo"] - 0.01:
+                g = False
+                out[key].update({"pass": False, "tightest_gap_mm": round(low, 3), "tightest_at_mm": round(zlow, 3)})
+            elif g and held < 0.9 * bore:
+                part[key] = f"the gap is within {f['hi']} mm over {held:.2f} mm of the {bore:.2f} mm of bore round the shaft; whether the rest is meant to be wider was not judged"
             ok &= bool(g)
-        return {"pass": bool(ok), "fits": out, **({} if out else {"skipped": "no fit was declared with fit(), so none was measured"})}
+        return {"pass": bool(ok), "fits": out, **({"not_checked": part} if part else {}), **({} if out else {"skipped": "no fit was declared with fit(), so none was measured"})}
+
+    def check_assembly(self, steps=24):
+        """can each fitted shaft get into its bore at all? The shaft part is moved out in a straight line, both ways along the fit's axis and eight ways across it, against the bore part
+        alone; if every way is blocked by more than the seated overlap, two one-piece parts are locked together (a collar on each side of a closed bore). A part that is meant to be
+        captive (printed in place, a split housing drawn as one) says so with add(..., captive=True). Other parts in the way and bends are not considered."""
+        W, bad = self.pose(), {}
+        for f in self.fits:
+            a, b = f["shaft"], f["bore"]
+            pa, pb = self.parts[a], self.parts[b]
+            if pa.meta.get("captive") or pb.meta.get("captive") or pa.problem() or pb.problem():
+                continue
+            ma, mb = pa.manifold().transform(W[a][:3, :4]), pb.manifold().transform(W[b][:3, :4])
+            seated = float((ma ^ mb).volume())
+            ba, bb = self._world_mesh(a, W).bounds, self._world_mesh(b, W).bounds
+            ax = f.get("axis", 2)
+            o = [i for i in range(3) if i != ax]
+            dirs = [(ax, s, None) for s in (1, -1)] + [(None, 0, math.radians(45 * k)) for k in range(8)]
+            for i, s, th in dirs:
+                d = np.zeros(3)
+                if th is None:
+                    d[i] = s
+                else:
+                    d[o[0]], d[o[1]] = math.cos(th), math.sin(th)
+                # travel until the two boxes part along d's largest component
+                far = min(((bb[1][k] - ba[0][k]) if d[k] > 0 else (ba[1][k] - bb[0][k])) / abs(d[k]) for k in range(3) if abs(d[k]) > 1e-9)
+                if all(float((ma.translate(tuple(d * far * n / steps)) ^ mb).volume()) <= seated + self._tol(a, b) for n in range(1, steps + 1)):
+                    break
+            else:
+                bad[f"{a}/{b}"] = f"{a} cannot be put into {b} or taken out of it in a straight line: split one of them, or make a collar a separate part"
+        return {"pass": not bad, "locked": bad}
 
     def check_walls(self):
-        from .checks import wall_thickness
-        out, ok, unseen = {}, True, []
+        """each made part against its process' floor: the 2D web of a plate cut part, and for every process the 3D wall, as checks.walls() judges it (5th
+        percentile of the wall at the floor, no web under half of it, one in between is listed). A plate's 3D floor is never more than half its own sheet."""
+        from .checks import solid_problem, thinnest_web, wall_thickness
+        out, ok, unseen, near = {}, True, [], {}
         for n, p in self.parts.items():
             if p.role == "bought":
                 continue
@@ -713,13 +801,22 @@ class Mech:
                 frac = rule.get("web_frac_of_thickness", 0.5)
                 need = max(floor, frac * th)
                 res.update({"thickness_mm": round(th, 3), "web_mm": round(web, 3), "need_mm": round(need, 3), "pass": bool(web >= need - 1e-3)})
+                floor = min(floor, frac * th)
+            d = wall_thickness(p.mesh)
+            p5 = float(np.percentile(d, 5)) if len(d) else 99.0
+            res.update({"p5_mm": round(p5, 3), "pass": bool(res.get("pass", True) and p5 >= floor - 1e-3)})
+            res.update({"floor_mm": floor} if p.process == "plate_cut" else {"need_mm": floor})
+            if solid_problem(p.mesh):
+                near[n] = "not a sound solid (see solids), so thin webs were not looked for"
             else:
-                d = wall_thickness(p.mesh)
-                p5 = float(np.percentile(d, 5)) if len(d) else 99.0
-                res.update({"p5_mm": round(p5, 3), "need_mm": floor, "pass": bool(p5 >= floor)})
+                web3, at = thinnest_web(p.mesh, floor)
+                if web3 < floor - 1e-3:
+                    res.update(thinnest_web_mm=round(web3, 3), web_at=[round(float(x), 2) for x in at])
+                    res["pass"] = bool(res["pass"] and web3 >= 0.5 * floor)
+                    near[n] = f"a small web of {web3:.2f} mm at {res['web_at']} is under the {floor:g} mm floor of {p.process}; accepted because it is under 5 % of the surface"
             ok &= res["pass"]
             out[n] = res
-        return {"pass": bool(ok), "parts": out, **({"not_checked": f"no process named, so no wall rule: {unseen[:12]}"} if unseen else {})}
+        return {"pass": bool(ok), "parts": out, **({"not_checked": {**({"no process named, so no wall rule": unseen[:12]} if unseen else {}), **{n: w for n, w in near.items() if out[n]["pass"]}}} if unseen or near else {})}
 
     def check_purchasable(self):
         out, ok, unver = {}, True, []
@@ -767,6 +864,7 @@ class Mech:
         rep["checks"]["limits"] = self.check_limits(sw)
         rep["checks"]["function"] = self.check_functions()
         rep["checks"]["fits"] = self.check_fits()
+        rep["checks"]["assembly"] = self.check_assembly()
         rep["checks"]["walls"] = self.check_walls()
         rep["checks"]["purchasable"] = self.check_purchasable()
         if getattr(self, "mates", None):

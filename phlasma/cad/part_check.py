@@ -26,6 +26,7 @@ import numpy as np
 
 from phlasma.core.jobs import BadJob
 from ._occ import occ
+from .volume import volume
 
 TOL, TOL_D, ANG = 0.05, 0.02, 0.1           # mm, mm, degrees
 DIRS = {s + a: np.eye(3)[i] * (1 if s != "-" else -1) for i, a in enumerate("xyz") for s in ("", "+", "-")}
@@ -417,7 +418,8 @@ def _one(q, shape, m, found):
         n = _dir(q["plane"], "plane")
         c = n * float(q["offset_mm"]) if "offset_mm" in q else (lo + hi) / 2
         both = mirror(shape, about=Plane(origin=tuple(c), z_dir=tuple(n))) & shape
-        off = 1.0 - (both.volume if both is not None and not isinstance(both, list) else sum(s.volume for s in both or [])) / m["volume_mm3"]
+        parts = [] if both is None else both if isinstance(both, list) else [both]
+        off = 1.0 - sum(volume(s, 1e-6)[0] for s in parts) / volume(shape, 1e-6)[0]
         return abs(off) <= 1e-5, "0 of the volume outside its mirror image", f"{off:.3e} of the volume outside its mirror image", []
     raise AssertionError(t)
 
@@ -443,6 +445,7 @@ def check(shape, requirements, known=None):
         ids.add(q["id"])
         qs.append(q)
     m = measure(shape)
+    m["volume_mm3"] = volume(shape, 1e-5 if any(q.get("type") == "volume" for q in qs) else 1e-4)[0]        # OpenCascade's own `.volume` is off by up to 7 % on B-spline parts
     checks, found, claimed = {}, {}, set()
     checks["valid_solid"] = {"pass": m["valid"] and m["bodies"] >= 1 and m["volume_mm3"] > 0, "valid": m["valid"], "bodies": m["bodies"]}
     for q in sorted(qs, key=lambda q: q.get("type") == "distance"):       # distances last: they use what the others found

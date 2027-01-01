@@ -6,7 +6,7 @@ combined axial stress 4 F / (pi d3^2) and torsion 16 T / (pi d3^3) by distortion
 L = stroke, over the factor (Shigley ch. 4 and 8); (2) the raising torque from the power-screw equation at the worse end of the published nut friction range (friction.py), self-locking at the
 better end (a screw that does not lock needs a brake); (3) the smallest motor in the vendor chart table whose pull-out torque at the speed's rpm, at 70 % of rated current, is at least `margin` times that torque;
 (4) a verify manifest with the formulas, sealed with explain.md; (5) STEP of the screw as a rod and the nut as a block.
-Limits: nut thread bearing pressure and wear are NOT checked (no sourced allowable here), no thrust collar friction, no critical speed or end bearing design, rod-end fixity is the chosen K, no
+Limits: nut thread bearing pressure and wear are NOT checked (no sourced allowable here), no thrust collar friction, no end bearing design, rod-end fixity is the chosen K, no
 acceleration load, nothing built or tested."""
 import json
 import math
@@ -17,6 +17,7 @@ from . import generator_contract as GC
 
 # (nominal diameter mm, pitch mm = lead for a single start) trapezoidal threads, ISO 2904 geometry; the formulas are from the standard as quoted, not fetched from it
 SCREWS = [(10, 2), (12, 3), (14, 4), (16, 4), (20, 4), (24, 5)]
+WHIRL = {"pinned": math.pi, "fixed_free": 1.8751, "fixed_pinned": 3.9266}          # first root of the beam frequency equation for the same ends
 K_END = {"pinned": 1.0, "fixed_free": 2.0, "fixed_pinned": 0.7}
 
 
@@ -25,13 +26,18 @@ def geometry(d, P):
     return {"d": d, "P": P, "d2": d - 0.5 * P, "d3": d - P - 2 * ac}
 
 
+def critical_rpm(d3, L, E_gpa, ends):
+    """first bending critical speed of the bare screw on its root diameter: (lam / L)^2 sqrt(E I / (rho A)), steel 7850 kg/m^3"""
+    return (WHIRL[ends] / (L / 1000.0)) ** 2 * math.sqrt(E_gpa * 1e9 / 7850.0) * d3 / 4000.0 * 60.0 / (2 * math.pi)
+
+
 def screw_jack(job, out, log, **opts):
     from . import verify as VF, materials as MAT, friction as FR, friction_data as FD, vendor as V
     req = {k: v for k, v in job.items() if not k.startswith("_")}
     for k in ("load_n", "stroke_mm", "speed_mm_s"):
         if k not in req:
             raise BadJob(f"screw_jack: requirements need {k!r}")
-    GC.check_requirements("screw_jack", req, positive=("load_n", "stroke_mm", "speed_mm_s"), factors=("strength_factor", "margin"))
+    GC.check_requirements("screw_jack", req, positive=("load_n", "stroke_mm", "speed_mm_s"), factors=("strength_factor", "margin"), known=("end_condition", "screw_material", "nut", "lubrication",))
     if req.get("end_condition", "pinned") not in K_END:
         raise BadJob(f"screw_jack: end_condition must be one of {sorted(K_END)}")
     os.makedirs(out, exist_ok=True)
@@ -44,7 +50,7 @@ def screw_jack(job, out, log, **opts):
     mu_lo, mu_hi = FD.mu_range("steel", req.get("nut", "bronze"), req.get("lubrication", "oiled"))
     chosen = motor = None
     strong = 0
-    last = None
+    last = whips = None
     for d, P in SCREWS:
         g = geometry(d, P)
         T = FR.power_screw_torque(F, P, g["d2"], mu_hi)               # N m, worse end
@@ -59,6 +65,9 @@ def screw_jack(job, out, log, **opts):
             continue                                                  # would not self-lock at the better friction end: its own record row would fail
         strong += 1
         rpm = v / P * 60.0
+        if rpm > 0.8 * critical_rpm(g["d3"], L, m["E"], req.get("end_condition", "pinned")):
+            whips = f"Tr{d}x{P} at {rpm:.0f} rpm"
+            continue
         last = (f"Tr{d}x{P}", T, rpm)
         for name, mt in V.PULLOUT.items():
             if mt.get("output_is_gearbox"):
@@ -72,6 +81,8 @@ def screw_jack(job, out, log, **opts):
             break
     if chosen is None and strong == 0:
         raise BadJob("screw_jack: no listed screw (Tr10x2 to Tr24x5) passes the strength, buckling and self-lock rows at this load and stroke")
+    if chosen is None and last is None:
+        raise BadJob(f"screw_jack: every screw strong enough turns faster than 80 % of its first critical speed over {L:g} mm and would whip (last tried {whips}); lower the speed, shorten the stroke or fix the ends")
     if chosen is None:
         raise BadJob(f"screw_jack: no listed motor delivers {margin:g}x of the raising torque on any screw that passes the strength rows (last tried {last[0]}: {last[1]:.3f} N m at {last[2]:.0f} rpm); lower the speed or add a reducer")
     P = chosen["P"]
@@ -86,6 +97,8 @@ def screw_jack(job, out, log, **opts):
                 "source": f"P_cr = pi^2 E I / (K L)^2, E {m['E']} GPa, I of the root diameter, K {K:g} ({req.get('end_condition', 'pinned')}), L {L:g} mm; slenderness not checked against the Johnson limit (Euler is used throughout)"},
                {"name": "motor pull-out torque at the speed over the raising torque", "expr": f"{motor[1]} / {chosen['T_nm']}", "limit": margin, "op": ">=", "unit": "x",
                 "source": f"{motor[0]} chart at {rpm:.0f} rpm and 70 % of rated current (vendor.py, StepperOnline) against the raising torque {chosen['T_nm']:.3f} N m at friction {mu_hi:g} (worse end of the published range for steel on {req.get('nut', 'bronze')}, {req.get('lubrication', 'oiled')}); no collar friction"},
+               {"name": "first critical (whip) speed of the screw over its speed", "expr": f"{critical_rpm(chosen['d3'], L, m['E'], req.get('end_condition', 'pinned'))} / {rpm}", "limit": 1.25, "op": ">=", "unit": "x",
+                "source": "bare screw on its root diameter over the stroke, steel, same ends as the buckling row; run at most at 80 % of it (Thomson and MISUMI ball screw guides)"},
                {"name": "screw self-locks at the better end of the friction range", "expr": f"{math.pi * mu_lo / math.cos(math.radians(15)) * chosen['d2']} / {P}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": f"pi mu' d2 >= lead with mu {mu_lo:g}, 30 degree thread (friction.py); a vibrating load can still back-drive a screw that locks statically"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)

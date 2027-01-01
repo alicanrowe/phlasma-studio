@@ -7,8 +7,6 @@ import time
 
 VOL_TOL = 1e-3        # MY CHOICE: 0.1 % of volume, far under what any geometry change would give, above the STEP writer's rounding
 STL_TOL = 1e-2        # MY CHOICE: 1 %, the facets of round holes and fillets at the mesh settings below
-STL_MM, STL_RAD = 0.05, 0.2
-STL_STEPS = ((STL_MM, STL_RAD), (0.02, 0.2), (0.1, 0.5))      # MY CHOICE: when the mesh of the first setting does not close, the next is tried
 
 
 def _row(name, value, limit, op, unit, method, plain):
@@ -120,22 +118,8 @@ def flat_dxf(solid, normal, path):
 def mesh_files(solid, stl, glb, material):
     import numpy as np
     import trimesh
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.BRepTools import BRepTools
-    from OCP.IMeshTools import IMeshTools_Parameters
-    from OCP.StlAPI import StlAPI_Writer
-    for mm, rad in STL_STEPS:
-        BRepTools.Clean_s(solid.wrapped)                          # a mesh left from judging or drawing would be used again, whatever is asked for here
-        q = IMeshTools_Parameters()                               # not build123d's export_stl: its tolerance is RELATIVE to each edge, and with no least size the edges of gear flanks got points 0.01 mm apart
-        q.Deflection, q.Angle, q.Relative, q.MinSize, q.InParallel = mm, rad, False, mm, False      # and triangles of no area, which share an edge four ways
-        BRepMesh_IncrementalMesh(solid.wrapped, q)
-        w = StlAPI_Writer()
-        w.ASCIIMode = False
-        if not w.Write(solid.wrapped, str(stl)):
-            raise RuntimeError("the STL file could not be written")
-        m = trimesh.load_mesh(stl)
-        if m.is_watertight:
-            break
+    from ..cad._occ import write_stl
+    m = write_stl(solid, stl)
     g = m.copy()
     g.apply_scale(1e-3)                                           # glTF: metres, Y up
     g.apply_transform(np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]]))
@@ -198,6 +182,7 @@ def write_all(spec, cand, params, fin, out, log):
 
     m = mesh_files(solid, p(".stl"), p(".glb"), spec.get("material"))
     import numpy as np
+    from ..cad._occ import STL_STEPS
     loose = 0 if m.is_watertight else max(1, int((np.unique(m.edges_sorted, axis=0, return_counts=True)[1] != 2).sum()))
     rows.append(_row("delivered STL file: open edges", loose, 0, "<=", "edges", f"STL opened again; every edge has two triangles in a closed mesh; {len(STL_STEPS)} mesh settings are tried", "Is the STL a closed mesh?"))
     rows.append(_row("delivered STL file: volume against the judged part", abs(abs(m.volume) - vol) / vol, STL_TOL, "<=", "fraction", "STL opened again, volumes compared", "Does the STL hold the same part?"))

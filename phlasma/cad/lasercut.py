@@ -46,6 +46,9 @@ def part_polygon(spec, base="."):
     for f in spec.get("features", []):
         op = f["op"]
         if op in ("tab", "slot"):
+            lack = [k for k in ("center", "width_mm", "length_mm") if k not in f]
+            if lack:
+                raise BadJob(f"lasercut: part {name}: the {op} needs {', '.join(lack)}")
             c = f["center"]
             w, l = float(f["width_mm"]), float(f["length_mm"])        # width along the edge, length = how far it sticks out (tab) or goes in (slot)
             r = box(-w / 2, -l / 2, w / 2, l / 2) if op == "slot" else box(-w / 2, 0.0, w / 2, l)
@@ -110,6 +113,16 @@ def _angles(grain, sheet_grain):
 
 
 def nest(parts, sheet, kerf_mm, gap_mm):
+    """the greedy nest below, placing each part lowest first; if something is left over, leftmost first as well, and the one that places more wins"""
+    a = _nest(parts, sheet, gap_mm, lambda b: (b[3], b[2]))
+    if a[1]:
+        b = _nest(parts, sheet, gap_mm, lambda b: (b[2], b[3]))
+        if len(b[1]) < len(a[1]):
+            return b
+    return a
+
+
+def _nest(parts, sheet, gap_mm, order):
     """parts: [{"name", "poly" (path polygons, kerf already applied), "grain"}] already expanded by quantity. Returns placements and unplaced."""
     from shapely import affinity
     from shapely.geometry import box
@@ -134,7 +147,7 @@ def nest(parts, sheet, kerf_mm, gap_mm):
                     continue
                 if any(t.intersection(q["geom"]).area > 1e-9 or t.distance(q["geom"]) < gap_mm - 1e-9 for q in placed):
                     continue
-                score = (t.bounds[3], t.bounds[2])                 # lowest top edge, then leftmost
+                score = order(t.bounds)
                 if best is None or score < best[0]:
                     best = (score, t, ang)
                 break
@@ -155,6 +168,9 @@ def _known(d, keys, what):
 def cut_nest(job, out, log, **opts):
     from shapely.geometry import box
     base = job.get("_dir", ".")
+    for k in ("sheet", "parts"):
+        if k not in job:
+            raise BadJob(f"lasercut: job needs {k!r}")
     sheet = job["sheet"]
     _known(job, JOB_KEYS, "job")
     _known(sheet, SHEET_KEYS, "sheet")
@@ -164,8 +180,15 @@ def cut_nest(job, out, log, **opts):
     if kerf < 0 or gap < 0:
         raise BadJob("lasercut: kerf_mm and gap_mm cannot be negative")
     os.makedirs(out, exist_ok=True)
-    flat = []
+    flat, thin = [], []
     meta = {}
+    need = None
+    if sheet.get("thickness_mm") is not None:          # the same wall rule as the cut file check (buildable_rules.json)
+        from .buildable import load_rules, thinnest_web
+        r, t = load_rules()["sheet"], float(sheet["thickness_mm"])
+        if not t > 0:
+            raise BadJob(f"lasercut: sheet thickness_mm {t:g} must be above zero")
+        need = max(r["web_floor_mm"], r["web_frac_of_thickness"] * t)
     for sp in job["parts"]:
         _known(sp, PART_KEYS, f"part {sp.get('name')}")
         qty = sp.get("qty", 1)
@@ -175,6 +198,8 @@ def cut_nest(job, out, log, **opts):
             raise BadJob(f"lasercut: two parts are called {sp['name']}")
         poly = part_polygon(sp, base)
         path = kerf_path(poly, kerf)
+        if need is not None and (web := thinnest_web(poly, t)) < need - 1e-3:
+            thin.append({"part": sp["name"], "web_mm": round(web, 2), "need_mm": round(need, 2)})
         meta[sp["name"]] = {"finished_area_mm2": round(poly.area, 2), "path_area_mm2": round(path.area, 2), "grain": sp.get("grain", "free")}
         for i in range(int(sp.get("qty", 1))):
             flat.append({"name": sp["name"] + (f"_{i + 1}" if int(sp.get("qty", 1)) > 1 else ""), "poly": path, "grain": sp.get("grain", "free"), "base": sp["name"]})
@@ -204,5 +229,6 @@ def cut_nest(job, out, log, **opts):
     return {"outputs": {"dxf": dxf, "report": os.path.join(out, "nest.json")},
             "checks": {"all_parts_placed": {"pass": not unplaced, "unplaced": unplaced}, "inside_sheet": {"pass": inside}, "no_overlaps": {"pass": not overlaps, "pairs": overlaps},
                        "gap_respected": {"pass": not tight, "pairs": tight},
+                       "webs": {"pass": not thin, "thin": thin, **({} if need is not None else {"skipped": "sheet.thickness_mm not given: thin strips between cuts were not looked at"})},
                        "grain_respected": {"pass": not bad_grain, "parts": bad_grain}},
             "metrics": {"utilisation": rep["utilisation"], "placed": len(placed), "unplaced": len(unplaced)}}
