@@ -231,3 +231,88 @@ def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
         assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
     r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
     assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width held at 9 mm."
+
+
+def test_a_bare_pass_says_so_and_offers_more_margin():
+    c = {**check(1.0098, 1, name="Frame spine holds a hard twist", inputs=["force_n", "n_frame"]), "method": "", "source": ""}
+    W._check(c, CLAMP, None, "clamp")
+    got = W.closest([c], "clamp", CLAMP)
+    assert c["tight"] and c["short"] == "1.01\u00d7 what's needed" and got["text"] == "Back of the frame survives over-tightening, but with almost nothing to spare: 1.01\u00d7 what's needed." and got["more"]["set"] == {"n_frame": 2.5}
+    assert c["inputs"] == ["force_n", "n_frame", "a_mm", "t_mm"]
+    assert W.closest([c], "clamp", {**CLAMP, "a_mm": [20, 20]})["more"] is None          # a held frame can't get thicker
+
+
+def test_a_tolerance_is_what_was_reached_beside_what_was_asked():
+    c = {**check(4.84, 10, "<=", "mm", name="x"), "id": "length", "method": "along the cloth at centre back, neckline to hem: 625 mm", "source": ""}
+    for _ in range(2):
+        W._check(c, {"length_mm": 620}, "cm", "vest")
+        assert (c["kind"], c["actual_text"], c["asked_text"], c["short"]) == ("match", "62.5 cm", "asked 62, within 1 cm", "62.5 cm")
+    r = {**check(0, 3, "<=", "% off", name="Ratio is what you asked for"), "method": "60/20 = 3 against 3", "source": ""}
+    W._check(r, {"ratio": 3}, None, "spur_gear")
+    assert r["actual_text"] == "3 to 1" and r["asked_text"] == "asked 3, within 3%" and not r["tight"]
+
+
+def test_working_is_sentences_with_named_sources():
+    from phlasma.app import working
+    from phlasma.cad import vendor
+    raw = "sigma = F/A + M c/I on the frame section y = 63.50 mm (A 293.7 mm2, I 13519 mm4, c 11.75 mm); n = Sy/sigma; material data: typical (https://x.org/a.pdf), not in that sheet's search excerpt"
+    w = working.say("Frame spine holds the load", raw, "Aluminum Association typical values", "inputs are the manifest's")
+    assert "294 mm\u00b2" in w["method"] and not re.search("sigma|mm2|http|excerpt", w["method"]) and w["sources"][0]["url"].startswith("https://www.aerospacemetals.com") and w["assumes"] == ""
+    assert not re.search("http|excerpt", working.say("A row nobody knows", raw, "", "")["method"])
+    for k, url in working.MOTORS.items():
+        assert vendor.PULLOUT[k]["source"].startswith(url)
+
+
+def test_shopping_list_and_what_is_left_to_do(tmp_path):
+    os.makedirs(tmp_path / "out")
+    runs._write(str(tmp_path / "out" / "buy.json"), [{"name": "M10 rod, class 8.8", "qty": 1, "spec": "M10 x 117", "note": ""}])
+    runs._write(str(tmp_path / "out" / "todo.json"), ["Tap the top arm M10."])
+    fs = view._files(str(tmp_path), str(tmp_path / "out"))
+    got = W.files({"verb": "clamp", "title": "C-clamp", "status": "verified", "parts": [], "files": fs})
+    assert [(f["label"], f["save_as"], f["group"]) for f in got] == [("CSV shopping list", "shopping-list.csv", "make")] and '"M10 rod, class 8.8",1' in (tmp_path / "out" / "buy.csv").read_text()
+    assert W.to_do(str(tmp_path))[0] == ["Tap the top arm M10."]
+
+
+def test_versions_are_numbered(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHLASMA_APP_HOME", str(tmp_path))
+    def new(parent=None, **kw):
+        rid, root = runs.new_run("cad", "clamp", {**CLAMP, **kw}, parent=parent)
+        runs.release(root)
+        return rid
+    a = new()
+    b, c = new(a, force_n=2500), new(a, force_n=3000)
+    other = new()
+    assert [(runs.info(i)["version"], runs.info(i)["from_version"]) for i in (a, b, c, other)] == [(1, None), (2, 1), (3, 1), (1, None)]
+    runs.set_state(runs.root_of(b), origin="fix")
+    runs._count.cache_clear()
+    assert runs.version(b) is None and runs.version(c) == 2
+
+
+@pytest.mark.parametrize("text, put, unread", [("a bit stronger", {"n_frame": 2.5}, []), ("much stronger", {"n_frame": 4}, []), ("lighter", {"n_frame": 1.5}, []), ("20 mm deeper and red", {"throat_mm": 80}, ["red"]), ("a wider opening", {"opening_mm": 100}, []),
+                                               ("faster", {}, ["faster"]), ("open 90 mm and add a swivel base", {"opening_mm": 90}, ["swivel base"]), ("stronger by 500 N", {"force_n": 2500}, [])])
+def test_nothing_in_a_change_is_dropped_in_silence(text, put, unread):
+    r = parse.edit(text, "clamp", CLAMP)
+    assert r["set"] == put and r["unread"] == unread and bool(r["unread_say"]) == bool(unread)
+
+
+@pytest.mark.parametrize("key, text, want", [("opening_mm", "4 in", 101.6), ("opening_mm", "80+15", 95), ("opening_mm", "3 1/2 in", 88.9), ("opening_mm", "(80+15)/2", 47.5), ("force_n", "2 kN", 2000), ("opening_mm", "9000", None), ("opening_mm", "2 kN", None), ("opening_mm", "80 +", None), ("opening_mm", "__import__", None), ("opening_mm", "(" * 5000, None)])
+def test_a_value_may_be_a_sum_with_units(key, text, want):
+    r = parse.value("clamp", key, text)
+    assert r["value"] == want and bool(r["error"]) == (want is None)
+    if text == "9000":
+        assert r["error"] == "Opening can be 10 to 300 mm."
+
+
+def test_a_garment_size_out_of_range_is_said_in_its_own_unit():
+    r = parse.parse("a leather vest for a 300 cm chest")
+    assert "chest_mm" not in r["job"] and r["missing"][0]["question"].startswith("Chest can be 76 to 140 cm") and parse.value("vest", "chest_mm", "100", "cm")["value"] == 1000
+
+
+def test_a_jack_no_motor_can_drive_says_what_the_best_one_manages():
+    job = {"load_n": 1200, "stroke_mm": 150, "speed_mm_s": 5}
+    b = charts.jack_best(job)
+    with fixes.Quick("screw_jack") as q:
+        assert q.works({**job, "load_n": b["load"]}) and not q.works({**job, "load_n": b["load"] + 10})          # the generator agrees
+        r = W.refusal("screw_jack", job, q.why_not(job), [])
+    c = charts.build("screw_jack", job, "/nowhere")[0]
+    assert f"raises {b['load']} N at that speed" in r["reason"] and r["chart"] == c["id"] == "motor" and c["limit"]["met"] is False

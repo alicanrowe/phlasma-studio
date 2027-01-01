@@ -86,3 +86,14 @@ def test_a_fix_is_run_in_full_and_handed_over(tmp_path, monkeypatch):
     assert fixes.adopt(rid, "spring", {**job, "max_od_mm": 28}, {"stated": ["max_od_mm"]}) == f["run"]
     assert {i["id"] for i in runs.listing()} == {rid, f["run"]} and runs.info(f["run"])["status"] == "verified"
     json.load(open(os.path.join(runs.root_of(f["run"]), "view", "view.json")))
+
+
+def test_a_fix_stays_near_the_request_and_says_how_sure_it_is(tmp_path):
+    job = {"load_n": 500, "stroke_mm": 150, "speed_mm_s": 30}
+    with fixes.Quick("screw_jack") as q:
+        got = list(fixes.candidates("screw_jack", job, q, ["load_n"]))
+        assert got and all(c["far"] for c in got) and "lubrication" in q.none and "screw ends" in fixes._others("screw_jack", q.none, job)
+    f = {"text": "x", "set": {"load_n": 400}, "result": "buildable", "run": None, "change": 0.2}
+    for rows, title in (([f], "This should fix it"), ([f, f], "These should fix it"), ([{**f, "result": "verified"}] * 2, "Any one of these fixes it"), ([], "No small change fixes it")):
+        fixes._write(fixes._path(str(tmp_path)), {"state": "done", "fixes": rows})
+        assert fixes.read(str(tmp_path))["title"] == title

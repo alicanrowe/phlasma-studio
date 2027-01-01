@@ -566,7 +566,8 @@ def _leftover(left, verb, spec):
 def _unread_say(unread):
     """what was not understood, said out loud; "" when everything was"""
     from .words import joined
-    return f"I didn't understand {joined([f'\u201c{u}\u201d' for u in unread])}, so {'that changed' if len(unread) == 1 else 'those changed'} nothing." if unread else ""
+    said = joined(["\u201c" + u + "\u201d" for u in unread])
+    return f"I didn't understand {said}, so {'that' if len(unread) == 1 else 'they'} changed nothing." if unread else ""
 
 
 # ---------------------------------------------------------------- one field
