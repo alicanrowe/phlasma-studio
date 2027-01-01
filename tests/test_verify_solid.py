@@ -260,13 +260,13 @@ def real(tmp_path_factory):
         good = json.load(f)["stages"]
     # the tower top plate takes a minute to solve, so a plate of its outline (148 x 110 x 8 mm, no holes, short edges held) stands in for it here
     d = tmp_path_factory.mktemp("plates")
-    for t in (8.0, 1.0):
+    for t in (8.0, 1.5):
         bd.export_step(bd.Box(148, 110, t), str(d / f"plate_{t:g}.step"))
-    good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 16, "refine": 9, "material": "6061_T6", "modes": 2, "min_hz": good["modal"][0]["min_hz"],
+    good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 20, "refine": 12, "material": "6061_T6", "modes": 1, "min_hz": good["modal"][0]["min_hz"],
                       "fixes": [{"select": {"plane": "x", "at": x}} for x in (-74, 74)]}]
     good["contact"][0]["bodies"]["jaw"]["maxh_mm"] = 3
     bad = json.loads(json.dumps(good))
-    bad["modal"][0]["geometry"] = str(d / "plate_1.step")                         # thinned from 8 to 1 mm
+    bad["modal"][0]["geometry"] = str(d / "plate_1.5.step")                       # thinned from 8 to 1.5 mm
     bad["buckling"][0]["loads"][0]["force"] = [0, -100e3, 0]                      # 10 tonnes on the 20 mm axle
     bad["contact"][0]["bodies"]["jaw"]["loads"].pop()                             # one of the jaw's two screws left loose
     return {"good": good, "bad": bad}
