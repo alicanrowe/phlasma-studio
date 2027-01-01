@@ -1,0 +1,202 @@
+"""The second reading of a request: what must be true of the finished part, said without any coordinates (CONTRACT.md section 6). Pure data, no geometry, no model.
+
+    validate(facts, text) -> facts     every default filled; schema.BadSpec with one plain sentence per problem. A fact's numbers must stand in its quote, or carry a `why` that names a standard
+    refusal(facts) -> str | None       contradictory, vague or more than one part, in the reading's own words
+    unused(facts, text) -> [str]       numbers of the request no fact quotes (a doubt for the next try, not an error)
+    cross(spec, facts) -> (hard, soft) where the two readings cannot both be right, seen without building anything. For the spec's reader only: the facts reader never sees the spec
+
+Measuring a fact on the solid is the judge's job."""
+import math
+import re
+
+from ..core.jobs import BadJob
+from . import schema as S
+from .units import G0
+
+SCHEMA = "phlasma.facts/1"
+WHICH = ("length", "width", "height", "thickness", "diameter", "any")
+PATTERNS = ("pair", "row", "rect", "circle")
+DIRECTIONS = ("down", "along", "across", "pull", "any")
+_RANGE = {"mm": "p", "mm_min": "p", "mm_max": "p"}
+_HOLE = {"d_mm": "p", "d_min": "p", "d_max": "p", "screw": "s", "thread": "s"}
+FACTS = {          # fact -> (its keys, [groups of which one key at least is needed])
+    "size": ({**_RANGE, "which": WHICH}, [tuple(_RANGE)]), "thickness": (_RANGE, [tuple(_RANGE)]),
+    "holes": ({"count": "i", "count_min": "i", **_HOLE, "through": "b", "depth_mm": "p"}, [("count", "count_min"), tuple(_HOLE)]),
+    "spacing": ({"mm": "p", **_HOLE, "pattern": PATTERNS, "dx": "p", "dy": "p", "bcd_mm": "p", "count": "i"}, [("mm", "dx", "bcd_mm")]),
+    "bore": ({"d_mm": "p", "depth_mm": "p"}, [("d_mm",)]), "outer_d": ({"d_mm": "p", "length_mm": "p"}, [("d_mm",)]),
+    "slot": ({"count": "i", "w_mm": "p", "l_mm": "p"}, [("w_mm",)]), "pocket": ({"w_mm": "p", "l_mm": "p", "d_mm": "p", "depth_mm": "p"}, [("w_mm", "d_mm")]),
+    "across_flats": ({"mm": "p", "n": "i"}, [("mm",)]), "angle": ({"deg": "p", "between": ("faces", "hole and face", "holes")}, [("deg",)]),
+    "distance": ({"mm": "p", "from": "s", "to": "s"}, [("mm",), ("from",), ("to",)]),
+    "load": ({"force_n": "p", "mass_kg": "p", "torque_nmm": "p", "arm_mm": "p", "direction": DIRECTIONS}, [("force_n", "mass_kg", "torque_nmm")]),
+    "limit": ({"deflection_mm": "p", "mass_g": "p", "safety_factor": "p"}, [("deflection_mm", "mass_g", "safety_factor")]),
+    "material": ({"name": "s"}, [("name",)]), "process": ({"name": "s"}, [("name",)]),
+}
+DEFAULT = {"which": "any", "pattern": None, "direction": "any", "between": "faces"}
+_UNIT = {"force_n": "FK", "mass_kg": "K", "torque_nmm": "T", "mass_g": "K"}
+
+
+def _fact(f, n, text, q):
+    key = f"facts[{n}]"
+    if not isinstance(f, dict):
+        raise BadJob(f"{key} must be an object, got {f!r}")
+    kind = S._pick(f.get("fact"), tuple(FACTS), key + ".fact")
+    keys, need = FACTS[kind]
+    S._keys(f, ("fact", "quote", "why", *keys), key)
+    key = f"{key} ({kind})"
+    out = {"fact": kind, "quote": S._words(f.get("quote"), key + ".quote")}
+    for k, how in keys.items():
+        v = f.get(k)
+        if v is None:
+            out[k] = DEFAULT.get(k)
+        elif how in "pi":
+            out[k] = S._num(v, f"{key}.{k}", lo=0, whole=how == "i")
+        elif how == "b":
+            if not isinstance(v, bool):
+                raise BadJob(f"{key}.{k} must be true, false or null, got {v!r}")
+            out[k] = v
+        elif how == "s":
+            out[k] = S._words(v, f"{key}.{k}")
+        else:
+            out[k] = S._pick(v, how, f"{key}.{k}")
+    for group in need:
+        if all(out[k] is None for k in group):
+            raise BadJob(f"{key} needs {' or '.join(group)}")
+    for lo, hi in (("mm_min", "mm_max"), ("d_min", "d_max")):
+        if out.get(lo) and out.get(hi) and out[lo] > out[hi]:
+            raise BadJob(f"{key}: {lo} {out[lo]:g} is above {hi} {out[hi]:g}")
+    at = S.spans(out["quote"], text)
+    if not at:
+        raise BadJob(f"{key}: the quote {out['quote']!r} is not in the request; copy the words exactly")
+    if f.get("why"):
+        out["why"] = S._words(f["why"], key + ".why")
+        return out
+    mine = [t for t in q if any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
+    for k, v in out.items():
+        if k in keys and keys[k] in "pi" and v is not None and not any(_says(t, k, v) for t in mine) and not (v in S._COUNT and re.search(S._COUNT[v], S._plain(out["quote"]))):
+            says = ", ".join(S._say(t) for t in mine)
+            raise BadJob(f"{key}.{k} is {v:g}, but the quote {out['quote']!r} says {says or 'no number'}; correct one of them, or add a why that names the standard it comes from")
+    return out
+
+
+def _says(t, k, v):
+    if k in _UNIT:
+        return t["k"] in _UNIT[k] and S._close(v, t["v"] * (G0 / 1000 if t["k"] == "K" and k == "force_n" else 1e-3 if k == "mass_kg" else 1))
+    return t["k"] not in "FKTP" and any(S._close(v, x) for x in t["vals"])
+
+
+def validate(facts, text):
+    if not isinstance(facts, dict):
+        raise BadJob(f"the facts must be one object, got {type(facts).__name__}")
+    S._keys(facts, ("schema", "facts", "contradictions", "vague", "not_one_part", "notes"), "facts")
+    if facts.get("schema", SCHEMA) != SCHEMA:
+        raise BadJob(f"schema must be {SCHEMA!r}, got {facts['schema']!r}")
+    c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": []}
+    for n, f in enumerate(S._list(facts, "facts")):
+        with c:
+            out["facts"].append(_fact(f, n, text, q))
+    for k in ("contradictions", "vague", "notes"):
+        with c:
+            out[k] = S._list(facts, k)
+            if not all(isinstance(x, str) and x.strip() for x in out[k]):
+                raise BadJob(f"{k} must be a list of sentences")
+    with c:
+        v = facts.get("not_one_part")
+        out["not_one_part"] = S._words(v, "not_one_part") if v else None
+    c.done()
+    if not out["facts"] and not refusal(out):
+        raise BadJob("facts is empty: list what the request states, or say in vague why nothing can be checked")
+    return out
+
+
+def refusal(facts):
+    if facts.get("not_one_part"):
+        return f"not one part: {facts['not_one_part']}"
+    for k, say in (("contradictions", "the request contradicts itself"), ("vague", "the request is too vague")):
+        if facts.get(k):
+            return f"{say}: {'; '.join(facts[k])}"
+    return None
+
+
+def unused(facts, text):
+    at = [s for f in facts["facts"] for s in S.spans(f["quote"], text)] + [s for n in facts.get("notes", []) for s in S.spans(n, text)]
+    return [f"{S._near(t, text)} is in the request and no fact quotes it" for t in S.readings(text)
+            if not t["code"] and not t["soft"] and not (t["k"] == "C" and t["v"] == 1) and not any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
+
+
+# ---------------------------------------------------------------- two readings against each other
+FAMILY = (          # words -> what the spec's material may then be. The first row that fits a word decides
+    (r"stainless|inox|\b304l?\b|\b316l?\b", ("304", "316")), (r"alum\w*|\balu\b|6061|5052|7075|6082|5083|2024|6063", ("6061", "5052", "7075", "alum", "alu")), (r"\b\w*steel\b|\ba36\b|\bs\d{3}\w*|\b10\d\d\b|\bc45\b|\b41[34]0\b", ("A36", "1018", "A1008", "4140", "steel")),
+    (r"\bbrass\b", ("brass",)), (r"\bbronze\b", ("bronze",)), (r"\bcopper\b", ("copper",)), (r"titanium|\bti-?6", ("Ti_", "titan")), (r"delrin|acetal|\bpom\b", ("delrin", "acetal", "pom")), (r"acrylic|plexi\w*|\bpmma\b|perspex", ("acrylic", "pmma")),
+    (r"\bpla\b", ("PLA",)), (r"\bpetg\b", ("PETG",)), (r"\babs\b", ("ABS",)), (r"\bnylon\b|\bpa ?\d\d?\b", ("nylon", "pa")), (r"carbon fib\w*|\bcfrp\b", ("carbon", "cfrp")), (r"plywood|\bply\b", ("ply",)), (r"\boak\b", ("oak",)))
+# "print" says fdm and so on; a process the request names and the spec changes is a requirement lost
+PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\bbend\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
+
+
+def families(words):
+    return [names for pat, names in FAMILY if re.search(pat, words, re.I)]
+
+
+def same_material(spec, words):
+    """None when the spec's material fits the words, or they name no material this table knows; else False"""
+    fam, have = families(words), " ".join(str(spec.get(k) or "") for k in ("material", "material_name")).lower()
+    return None if not fam or any(n.lower() in have for names in fam for n in names) else False
+
+
+def _match(f, h):
+    """may the fact's holes be the spec's hole h?"""
+    want = f.get("screw") or f.get("thread")
+    if want:
+        m = re.match(r"M\s?(\d+(?:\.\d+)?)", want, re.I)
+        if h.get("thread") or f.get("thread"):
+            a, b = (re.sub(r"\s|UN[CF]|x[\d.]+$", "", str(x or h.get("screw") or ""), flags=re.I).upper() for x in (want, h.get("thread")))
+            return a == b or a.split("-")[0] == b.split("-")[0]
+        if h.get("screw"):
+            return not m or float(m[1]) == float(h["screw"][1:])
+        return not m or h["d"] is None or 0.8 * float(m[1]) - 0.5 <= h["d"] <= 1.3 * float(m[1]) + 0.5          # from its tapping drill to a coarse clearance hole
+    if h["d"] is None:
+        return True
+    lo, hi = f.get("d_min") or f.get("d_mm") or 0, f.get("d_max") or f.get("d_mm") or math.inf
+    return lo * 0.98 - 0.01 <= h["d"] <= hi * 1.12 + 0.01          # MY CHOICE: "holes for 4 mm screws" may be drilled 4.5
+
+
+def cross(spec, facts):
+    hard, soft = [], []
+    say = lambda f: f"the other reading of {f['quote']!r}"
+    hs = S.holes(spec)
+    loads = [(k, math.hypot(*w[k])) for w in spec["loads"] for k in ("force_n", "moment_nmm") if w.get(k)]
+    given = [v for v in S.env(spec).values()] + [v for d in S.nominal(spec).values() for v in d.values()] + [v for _, k, v in S._leaves(spec) if isinstance(v, (int, float))]
+    for f in facts["facts"]:
+        k = f["fact"]
+        if k == "material" and same_material(spec, f["name"]) is False:
+            hard.append(f"{say(f)} makes the material {f['name']}; the spec has {spec.get('material') or spec.get('material_name') or 'none'}")
+        elif k == "process":
+            p = next((v for pat, v in PROCESS if re.search(pat, f["name"], re.I)), None)
+            if p and spec["process"] and spec["process"] != p and {p, spec["process"]} != {"laser", "sheet"}:
+                hard.append(f"{say(f)} makes the process {f['name']}; the spec has {spec['process']}")
+        elif k == "limit":
+            for a, b in (("deflection_mm", "max_deflection_mm"), ("mass_g", "max_mass_g"), ("safety_factor", "min_safety_factor")):
+                if f[a] is not None and (not isinstance(spec["limits"].get(b), (int, float)) or not S._close(spec["limits"][b], f[a])):
+                    hard.append(f"{say(f)} sets {a} {f[a]:g}; the spec's limits.{b} is {spec['limits'].get(b)}")
+        elif k == "load":
+            n = f["force_n"] or (f["mass_kg"] and f["mass_kg"] * G0)
+            if n:
+                mine = [v for w, v in loads if w == "force_n"]
+                total = math.hypot(*[sum(w["force_n"][i] for w in spec["loads"] if w.get("force_n")) for i in range(3)])
+                if not loads and not any(w.get("pressure_mpa") for w in spec["loads"]):
+                    hard.append(f"{say(f)} is a load of {n:.4g} N; the spec has no load")
+                elif mine and not any(abs(v - n) <= 0.01 * n for v in [*mine, total]):
+                    soft.append(f"{say(f)} is a load of {n:.4g} N; the spec's forces are {', '.join(format(v, '.4g') for v in mine)} N")
+            elif f["torque_nmm"] and not loads:
+                hard.append(f"{say(f)} is a torque of {f['torque_nmm']:g} N mm; the spec has no load")
+            elif f["torque_nmm"] and not any(w == "moment_nmm" and abs(v - f["torque_nmm"]) <= 0.01 * v for w, v in loads):
+                soft.append(f"{say(f)} is a torque of {f['torque_nmm']:g} N mm; no moment in the spec has that size (a force with an arm gives it too)")
+        elif k == "holes" and (spec.get("solid") or hs):
+            n, d = f["count"] or f["count_min"], f.get("screw") or f.get("thread") or "diameter " + "-".join(format(f[x], "g") for x in ("d_mm", "d_min", "d_max") if f.get(x))
+            got = sum(h["count"] for h in hs if _match(f, h))
+            if got < n:
+                (soft if any(v["type"] in ("prism", "hull_prism", "revolve") and v.get("mode") == "cut" for v in spec.get("solid") or []) else hard).append(f"{say(f)} has {n} holes of {d}; the spec has {got}")
+        elif k in ("bore", "outer_d", "across_flats", "thickness", "size") and spec.get("solid"):
+            v = f.get("d_mm") or f.get("mm")
+            if v and not any(S._close(v, x) or k in ("bore", "outer_d") and S._close(v / 2, x) for x in given):
+                soft.append(f"{say(f)} is a {k.replace('_', ' ')} of {v:g} mm; no number in the spec is that")
+    return list(dict.fromkeys(hard)), list(dict.fromkeys(soft))

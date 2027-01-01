@@ -17,6 +17,7 @@ import operator
 import re
 
 from ..cad import design as D
+from ..cad.threads import tap_drill
 from ..core.jobs import BadJob
 from .units import G0, LB, SCREWS, quantities
 
@@ -322,18 +323,18 @@ def _unplug(v, path, got):
 # ---------------------------------------------------------------- solid: the feature tree of cad/features.py with expressions over dims
 # field -> how it is checked: v3 three numbers, n number, p more than 0, i whole number of at least 1, uv/uvd/rw list of pairs or triples, ax signed axis, a axis, id an earlier feature, others by name
 _M = {"mode": "mode", "allow_overlap": "flag"}
+_AIM = {"axis": "ax", "dir": "v3"}
 SOLID = {          # type -> (needed, optional)
-    "box": ({"min": "v3", "size": "p3"}, _M), "cylinder": ({"base": "v3", "d": "p", "length": "p"}, {"axis": "ax", "dir": "v3", **_M}),
+    "box": ({"min": "v3", "size": "p3"}, _M), "cylinder": ({"base": "v3", "d": "p", "length": "p"}, {**_AIM, **_M}),
     "prism": ({"normal": "a", "points": "uv", "from": "n", "depth": "p"}, {"round": "n", **_M}), "hull_prism": ({"normal": "a", "circles": "uvd", "from": "n", "depth": "p"}, _M),
-    "regular_prism": ({"n": "i", "across_flats": "p", "at": "v3", "axis": "ax", "length": "p"}, _M), "revolve": ({"axis": "a", "at": "v3", "profile": "rw"}, _M),
-    "gear": ({"at": "v3", "axis": "ax", "module": "p", "teeth": "i", "face": "p"}, _M),
-    "hole_at": ({"at": "v3"}, {"axis": "ax", "dir": "v3", "d": "p", "thread": "thread", "depth": "p", "through": "flag", "cbore": "cbore", "csk": "csk"}),
-    "pattern_linear": ({"of": "id", "count": "i", "step": "v3"}, {}), "pattern_rect": ({"of": "id", "du": "v3", "dv": "v3", "nu": "i", "nv": "i"}, {}),
-    "pattern_circular": ({"of": "id", "axis": "a", "at": "v3", "count": "i"}, {}),
+    "regular_prism": ({"n": "i", "across_flats": "p", "at": "v3", "length": "p"}, {**_AIM, "turn_deg": "n", **_M}), "revolve": ({"axis": "a", "at": "v3", "profile": "rw"}, _M),
+    "gear": ({"at": "v3", "module": "p", "teeth": "i", "face": "p"}, {**_AIM, "pressure_deg": "p", **_M}),
+    "hole_at": ({"at": "v3"}, {**_AIM, "d": "p", "thread": "thread", "depth": "p", "through": "flag", "cbore": "cbore", "csk": "csk"}),
+    "pattern_linear": ({"of": "id", "count": "i", "step": "v3"}, {"uneven": "flag"}), "pattern_rect": ({"of": "id", "du": "v3", "dv": "v3", "nu": "i", "nv": "i"}, {"uneven": "flag"}),
+    "pattern_circular": ({"of": "id", "axis": "a", "at": "v3", "count": "i"}, {"uneven": "flag"}),
     "fillet": ({"r": "n", "edges": "edges"}, {"optional": "flag"}), "chamfer": ({"r": "n", "edges": "edges"}, {"optional": "flag"}),
 }
 _ALSO = ("id", "type", "skip_if", "quote", "why", "note")
-_THREAD = re.compile(r"M\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)?|#\d+-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?-\d+(?: UN[CF])?|\d+(?:[- ]\d+)?(?:/\d+)?(?:-\d+)? ?NPTF?|(?:G|Rp|Rc) ?\d+(?:/\d+)?", re.I)
 
 
 def _rows(v, n, key):
@@ -381,17 +382,14 @@ def _feature(f, n, vals, earlier):
                 x = [val(w, f"{k}.{i}", 0 if how == "p3" else None) for i, w in enumerate(v)]
                 if k == "dir" and not any(abs(a) > 1e-9 for a in x):
                     raise BadJob(f"{key}.dir has no direction")
-            elif how in ("uv", "rw", "uvd"):
-                _rows(v, 3 if how == "uvd" else 2, f"{key}.{k}")
-                x = [[val(w, f"{k}.{i}.{j}") for j, w in enumerate(r)] for i, r in enumerate(v)]
-                if how != "uvd" and len(x) < 3:
-                    raise BadJob(f"{key}.{k} needs at least 3 corners")
+            elif how == "uvd":
+                _rows(v, 3, f"{key}.{k}")
+                if min([val(w, f"{k}.{i}.{j}") for j, w in enumerate(r)][2] for i, r in enumerate(v)) < 0:
+                    raise BadJob(f"{key}.{k} has a negative diameter")
+            elif how in ("uv", "rw"):
+                x = _outline(v, k, f"{key}.{k}", val)
                 if how == "rw" and min(r for r, _ in x) < -1e-9:
                     raise BadJob(f"{key}.{k} has a negative radius (the first number of each pair is the distance from the axis)")
-                if how == "uvd" and min(r[2] for r in x) < 0:
-                    raise BadJob(f"{key}.{k} has a negative diameter")
-                if how != "uvd":
-                    _simple(x, f"{key}.{k}")
             elif how == "ax":
                 _pick(v, ("+x", "-x", "+y", "-y", "+z", "-z"), f"{key}.{k}")
             elif how == "a":
@@ -407,8 +405,10 @@ def _feature(f, n, vals, earlier):
                 if earlier[v] in ("fillet", "chamfer"):
                     raise BadJob(f"{key}.of names the {earlier[v]} {v!r}; only solids, holes and patterns can be repeated")
             elif how == "thread":
-                if not isinstance(v, str) or not _THREAD.fullmatch(v.strip()):
-                    raise BadJob(f"{key}.thread must read like \"M5\", \"M10x1\", \"1/4-20\", \"#8-32\", \"1/8 NPT\" or \"G 1/4\", got {v!r}")
+                try:
+                    num["drill"] = tap_drill(v)["drill_mm"]
+                except ValueError as e:
+                    raise BadJob(f"{key}: {e}") from None
             elif how in ("cbore", "csk"):
                 two = ("d", "depth") if how == "cbore" else ("d", "angle_deg")
                 _keys(v, two, f"{key}.{k}")
@@ -417,7 +417,7 @@ def _feature(f, n, vals, earlier):
             elif how == "edges":
                 _edges(v, key, earlier)
     with c:
-        if t in ("cylinder", "hole_at") and (f.get("axis") is None) == (f.get("dir") is None):
+        if "dir" in opt and (f.get("axis") is None) == (f.get("dir") is None):
             raise BadJob(f"{key}: give axis or dir, one of them")
         if t == "hole_at":
             if (f.get("d") is None) == (f.get("thread") is None):
@@ -457,6 +457,30 @@ def _edges(v, key, earlier):
     for i in names:
         if i not in earlier:
             raise BadJob(f"{key}.edges names {i!r}, which is not an earlier element of solid")
+
+
+def _outline(v, k, key, val):
+    """a profile of [u, v], [u, v, corner radius] or {"via": [u, v], "to": [u, v]} (an arc) -> its corners and arc middles"""
+    if not isinstance(v, (list, tuple)) or not v:
+        raise BadJob(f"{key} must be a list of points, got {v!r}")
+    out, arcs = [], 0
+    for i, q in enumerate(v):
+        rows = [(f"{k}.{i}", q)]
+        if isinstance(q, dict):
+            if set(q) != {"via", "to"}:
+                raise BadJob(f"{key}[{i}]: an arc is {{\"via\": [u, v], \"to\": [u, v]}}, got {q!r}")
+            rows, arcs = [(f"{k}.{i}.via", q["via"]), (f"{k}.{i}.to", q["to"])], arcs + 1
+        for path, r in rows:
+            if not isinstance(r, (list, tuple)) or len(r) not in ((2,) if isinstance(q, dict) else (2, 3)):
+                raise BadJob(f"{key}[{i}] must be [u, v], [u, v, corner radius] or an arc, got {q!r}")
+            x = [val(w, f"{path}.{j}") for j, w in enumerate(r)]
+            if len(x) == 3 and x[2] < 0:
+                raise BadJob(f"{key}[{i}] has a negative corner radius")
+            out.append(x[:2])
+    if len(out) < 3:
+        raise BadJob(f"{key} needs at least 3 corners")
+    _simple(out, key)
+    return out
 
 
 def _simple(pts, key):
@@ -500,7 +524,7 @@ def nominal(spec):
 
 
 def holes(spec):
-    """[{"id", "d" (None when tapped), "thread", "through", "count"}] of every round hole the spec names, interfaces and solid, counted through the patterns"""
+    """[{"id", "d" (of a tapped hole: its drill), "thread", "through", "count"}] of every round hole the spec names, interfaces and solid, counted through the patterns"""
     num, out, mult = numbers(spec), [], {}
     for f in spec.get("solid") or []:
         v, t = num[f["id"]], f["type"]
@@ -511,7 +535,7 @@ def holes(spec):
                 src["count"] += src["each"].get(f["of"], src["count"]) * (k - 1)
                 src["each"][f["id"]], mult[f["id"]] = src["each"].get(f["of"], 1) * k, src
         elif t == "hole_at" or t == "cylinder" and f.get("mode") == "cut":
-            h = {"id": f["id"], "d": v.get("d"), "thread": f.get("thread"), "through": bool(f.get("through")) if t == "hole_at" else None, "count": 1, "each": {f["id"]: 1}}
+            h = {"id": f["id"], "d": v.get("d", v.get("drill")), "thread": f.get("thread"), "through": bool(f.get("through")) if t == "hole_at" else None, "count": 1, "each": {f["id"]: 1}}
             out.append(h)
             mult[f["id"]] = h
     for h in out:
@@ -520,7 +544,7 @@ def holes(spec):
     for f in spec.get("interfaces") or []:
         if f["kind"] == "bolt_pattern":
             m = f["screw"] and float(f["screw"][1:])
-            if any(h["count"] == f["count"] and (h["thread"] == f["screw"] if f["hole"] == "tapped" else h["d"] and (_close(h["d"], _value(f["d_mm"], vals, "d_mm")) if f["d_mm"] else m <= h["d"] <= 1.25 * m + 0.5)) for h in out):
+            if any(h["count"] == f["count"] and ((h["thread"] or "").upper().split("X")[0] == f["screw"] if f["hole"] == "tapped" else h["d"] and (_close(h["d"], _value(f["d_mm"], vals, "d_mm")) if f["d_mm"] else m <= h["d"] <= 1.25 * m + 0.5)) for h in out):
                 continue          # the interface names holes the solid already has
             out.append({"id": f["id"], "d": _value(f["d_mm"], vals, "d_mm") if f["d_mm"] else None, "thread": f["screw"] if f["hole"] == "tapped" else None, "screw": f["screw"], "through": None, "count": f["count"]})
         elif f["kind"] == "bore" and not any(h["d"] and _close(h["d"], _value(f["d_mm"], vals, "d_mm")) for h in out):
@@ -992,7 +1016,7 @@ def ground(spec, text=None):
     """every number of the spec has a source and every number of the text has a use. BadSpec for the first; `unused_numbers` (the caller refuses) for the second; `doubts` are for the reader's next try only"""
     s = validate(spec)
     text = s["text"] if text is None else text
-    outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes"))
+    outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes") or any(w.get("quote") for w in s["interfaces"] + s["loads"]))
     q = readings(text) if outside else quantities(text)
     hits = {i: set() for i in range(len(q))}          # text number -> places that use it
     loose, bad, items, inter = [], [], [], s.get("exprs", {})
