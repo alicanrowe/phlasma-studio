@@ -14,7 +14,7 @@ trust the tool's own rows. The same agent wrote the requests and the scorer. The
 | Set 2, one retry on the 7 misses | 9c8b05e | outside, second answer from the tool's feedback | 43 of 45 | | 0 of 43 |
 | **Set 3, blind** | dff59d3 | outside, **first answer** | **33 of 45** (73 %, 95 % interval 59 to 84 %) | 15 of 15 | 0 of 33 |
 | Set 3, one retry on the 12 misses and 2 impossible requests | dff59d3 | outside, second answer from the tool's feedback | 37 of 45 | 15 of 15 | 0 of 37 |
-| Set 3, same answers, no longer blind, after fixes to the fact checks | RERUN | outside, second answer | TOTAL of 45 | 15 of 15 | 0 of TOTAL |
+| Set 3, same answers, no longer blind, after fixes to the fact checks | 31481e5 | outside, second answer | 41 of 45 | 15 of 15 | 0 of 41 |
 
 Sets 2 and 3 together, blind, first answer: 71 of 90 (79 %, interval 69 to 86 %).
 
