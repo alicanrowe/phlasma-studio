@@ -1,4 +1,4 @@
-"""Read a part request with language models instead of the built-in parser. This is the only place where phlasma/request meets a model; the library never calls one.
+"""Read a part request with language models instead of the built-in parser, from the command line. phlasma/router/part_reader.py does the asking; phlasma/request never calls a model.
 
     python tools/request_llm.py "an L bracket that ..." --backend claude --out job.json
     python tools/request_llm.py "..." --prompt spec          print the message for the first reader (or: facts, for the second), call nothing, paste it anywhere
@@ -13,43 +13,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from phlasma.request import llm_spec          # noqa: E402
-
-
-def ask(bid, messages):
-    from phlasma.router import backends as B
-    from phlasma.router.config import Config
-    conf = Config()
-    all_ = conf.load()["backends"]
-    if bid not in all_:
-        raise SystemExit(f"no backend {bid!r}; the router knows {', '.join(sorted(all_))}")
-    b, key = all_[bid], conf.key(all_[bid].get("key"))
-    ok, why = B.ready(bid, b, key)
-    if not ok:
-        raise SystemExit(f"backend {bid} is not ready: {why}")
-    try:
-        return "".join(v for k, v in B.STREAMS[b["kind"]](b, key, None, messages) if k == "d")
-    except B.BackendError as e:
-        raise SystemExit(f"backend {bid}: {e}") from None
-
-
-TRIES = 3          # CONTRACT.md section 6: a first answer and at most two retries
-
-
-def read(text, bid, tries=TRIES, call=ask):
-    """both readings, each its own conversation; only the one with a slip is asked again. A refusal because of the request itself is final"""
-    spec = call(bid, [{"role": "user", "content": llm_spec.prompt_spec(text)}])
-    facts = call(bid, [{"role": "user", "content": llm_spec.prompt_facts(text)}])
-    for n in range(1, tries + 1):
-        res = llm_spec.accept(spec, text, facts)
-        if res["job"]:
-            res["job"]["try"] = n
-        if n == tries or not res["feedback"] and not res["feedback_facts"]:
-            return res
-        if res["feedback"]:
-            spec = call(bid, [{"role": "user", "content": llm_spec.prompt_retry(text, spec, res["feedback"] + res["doubts"])}])
-        if res["feedback_facts"]:
-            facts = call(bid, [{"role": "user", "content": llm_spec.prompt_retry(text, facts, res["feedback_facts"], kind="facts")}])
+from phlasma.request import llm_spec
+from phlasma.router.part_reader import NotReady, read
 
 
 def main(argv=None):
@@ -74,7 +39,10 @@ def main(argv=None):
         if res["job"]:
             res["job"]["try"] = 1
     elif o.backend:
-        res = read(o.text, o.backend)
+        try:
+            res = read(o.text, o.backend)
+        except NotReady as e:
+            raise SystemExit(str(e)) from None
     else:
         a.error("name a --backend, or use --prompt or --answer")
     for d in res["doubts"]:

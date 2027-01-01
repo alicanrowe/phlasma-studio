@@ -108,6 +108,9 @@ With only `text`, the built-in parser is used as before. `llm_spec.accept(spec, 
 `{"job", "facts", "refused", "feedback", "feedback_facts", "doubts"}`. `feedback` and `feedback_facts` are plain sentences for each reader's next try (the second never mentions the spec); both are
 empty when the readings are accepted, and when `refused` is a reading's own verdict on the request, which is final. `doubts` stop nothing and are kept in `assumed` under `context.doubts`.
 
+Asking a real model is done outside this package, in `phlasma/router/part_reader.py`: `read(text, backend)` holds both conversations, `again(text, backend, last, make_json)` sends a failed part's feedback
+to the reader it concerns, and together they never use more than three tries.
+
 **Described solids.** A spec may carry, besides or instead of interfaces:
 
     "dims": {"od": {"value": 30, "quote": "30mm OD"},                     stated: the quote stands in the text and says this number (after conversion to mm)
