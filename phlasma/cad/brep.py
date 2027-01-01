@@ -14,7 +14,7 @@ prims:  box {size:[x,y,z]}            centred on the origin
         ref {part: "name"}            the solid of a part built earlier in the same job
         {"macro": {...}}              a jewelry block (see jewelry.macro): band, bezel, prongs
 ops:    union / cut / intersect {items:[node, ...]}               cut = first minus the rest; every separate body of every cutter must meet the first
-        fillet / chamfer {item: node, r, edges: "all" | ">Z" | "<Z" | "|Z"}
+        fillet / chamfer {item: node, r, edges: "all" | ">Z" | "<Z" | "|Z" | {"meet": [node, node]}}    meet: the edges of item that lie on the surface of both nodes
         polar {item: node, n, axis: "z", start=0}                 n copies round the axis, unioned
         linear {item: node, n, step:[dx,dy,dz]}
         mirror {item: node, plane: "yz"|"xz"|"xy", keep: true}
@@ -38,8 +38,16 @@ def _place(s, node):
     return s
 
 
-def _edges(s, sel):
+def _edges(s, sel, refs=None):
     E = s.edges()
+    if isinstance(sel, dict):
+        if set(sel) != {"meet"} or len(sel["meet"]) != 2:
+            raise TreeError(f"edge selector {sorted(sel)}: a {{meet: [node, node]}} names two nodes")
+        from .edges_ext import meeting
+        got = meeting(s, *[build(n, refs) for n in sel["meet"]])
+        if not got:
+            raise TreeError("edge selector meet: the two nodes share no edge on the item")
+        return got
     if sel in (None, "all"):
         return E
     if sel == ">Z":
@@ -102,7 +110,7 @@ def build(node, refs=None):
         base = build(node["item"], refs)
         fn = _fillet if op == "fillet" else _chamfer
         try:
-            s = fn(_edges(base, node.get("edges")), node["r"])
+            s = fn(_edges(base, node.get("edges"), refs), node["r"])
         except Exception as e:  # OCC fillet failures are common: report, never hang
             raise TreeError(f"{op} r={node['r']} failed on {node.get('edges', 'all')}: {e}")
     elif op == "polar":

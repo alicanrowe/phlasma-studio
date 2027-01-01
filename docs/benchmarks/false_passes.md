@@ -1,24 +1,28 @@
 # False-pass score: known-wrong parts PHLASMA used to accept (1 Jan 2027)
 
-Simulation only, nothing built. `tests/breakit/` holds 590 cases (12 later garments, lane `blind`, are not in the table) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
+Simulation only, nothing built. `tests/breakit/` holds 732 cases (528 wrong parts, 204 right ones; the table counts the wrong ones) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
 checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is what still passes today, each with its reason in `tests/breakit/open.json`. Reproduce: `PYTHONPATH=. python -m tests.breakit.harness`.
 
 | Area | dev: bad cases | false passes before | crashes before | open now | held out: bad cases | false passes before | crashes before | open now |
 |---|---|---|---|---|---|---|---|---|
-| Parts, assemblies, STEP and mesh files | 42 | 34 | 5 | 0 | 39 | 29 | 5 | 0 |
+| Parts, assemblies, STEP and mesh files | 42 | 34 | 5 | 0 | 39 | 29 | 4 | 0 |
 | Engineering checks and generators | 40 | 32 | 1 | 0 | 41 | 28 | 5 | 0 |
-| Laser, sheet metal, drawing and cut files | 41 | 40 | 0 | 2 | 53 | 42 | 2 | 1 |
-| Feature history, part checks and edits | 19 | 13 | 4 | 0 | 12 | 2 | 9 | 0 |
-| Feature history, second set | 7 | 2 | 5 | 0 | 6 | 2 | 2 | 0 |
+| Laser, sheet metal, drawing and cut files | 41 | 40 | 0 | 0 | 53 | 42 | 2 | 0 |
+| Feature history, part checks and edits | 19 | 13 | 2 | 0 | 12 | 2 | 7 | 0 |
+| Feature history, second set | 7 | 2 | 3 | 0 | 6 | 2 | 0 | 0 |
+| Edits, folded sheet, volumes | 7 | 3 | 0 | 0 | 8 | 4 | 0 | 0 |
 | Garment drape | 25 | 18 | 0 | 0 | 18 | 9 | 0 | 0 |
 | Stress analysis, topology optimisation, structural rows | 25 | 17 | 3 | 14 | 25 | 15 | 1 | 11 |
 | Siblings of the nine closed below | 9 | 9 | 0 | 0 | 17 | 15 | 0 | 0 |
-| **Total** | **208** | **165** | **18** | **16** | **211** | **142** | **24** | **12** |
+| **Blind round**: author had not seen the checks | 0 | 0 | 0 | 0 | 94 | 17 | 1 | 0 |
+| **Total** | **215** | **168** | **14** | **14** | **313** | **163** | **20** | **11** |
 
 How to read it
+- **The blind round is the fairest number here.** Its author had read only the manual, the examples and the error messages: 17 of 94 wrong parts passed and 4 of 32 right ones were refused (2 of those 4 came from malformed cases, later corrected). "Open now" in that row is after fixes. See `breakit_blind2.md`.
+- "Crashes before" counts wrong parts only.
 - The cases were written by reading the code to find weak spots, so the "before" share is not a failure rate for ordinary jobs.
 - One author wrote each lane's cases and fixes. Held-out cases were not used to design fixes, with these exceptions: 19 fabrication cases (`p2-`) were written after the fixes, one of them led to a further fix, and
-  two geometry cases influenced a fix (see `breakit_geometry.md`). Held out here means untuned, not blind.
+  two geometry cases influenced a fix (see `breakit_geometry.md`), and two `cadgen2` volume cases were written after the fault was found. Held out here means untuned, not blind.
 - **Nine cases are no longer held out** (released for fixing on 1 Jan 2027, see the next section): their zeros in the held-out columns are not a held-out result. They keep `split="heldout"`
   in the files so the frozen baseline still matches. Before the release the held-out column read 21 open.
 - In geometry, 11 dev and 7 held-out cases count as caught because the run now lists the check under `not_checked`. A clean result is `status: ok` AND an empty `not_checked`.
@@ -50,4 +54,4 @@ Two held-out bad ones were refused before only because `material_class` was an u
   within 0.004 in over half its area, listed under 90 %; 90 % of the bore held; 20 % between a named material and a given modulus.
 - Limits: with more than 24 changes of section a fit is looked at in 48 slices, so a shorter lip can be missed. A modulus slip inside one stated class is not seen. A dent that bends one way only is not listed.
 
-Published benchmarks: [CADGenBench](cadgenbench.md) (16 of 81 tasks, not the official score). [CADAgentBench](engineering_benchmarks.md) (10 of 100 design tasks, not the official set-up). MUSE: no score possible without its LLM judge. [CADTestBench](cadtestbench.md) (29 of 40, then 13 of 20 on a fresh sample, first attempts). Details per area: `breakit_geometry.md`, `breakit_verifier.md`, `breakit_fab.md`, `breakit_garment.md`.
+Published benchmarks: [CADGenBench](cadgenbench.md) (32 of 81 tasks, not the official score; a second sample's first attempts: 0 of 8 drawings, 4 of 8 edits). [CADAgentBench](engineering_benchmarks.md) (10 of 100 design tasks, not the official set-up). MUSE: no score possible without its LLM judge. [CADTestBench](cadtestbench.md) (29 of 40, then 13 of 20 on a fresh sample, first attempts). Details per area: `breakit_geometry.md`, `breakit_verifier.md`, `breakit_fab.md`, `breakit_garment.md`.
