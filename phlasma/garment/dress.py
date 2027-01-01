@@ -13,6 +13,9 @@ EDGE, SEAM = 0.0045, 0.003  # stitch distance from a free edge and from a seam, 
 TURNED = ("lapel", "collar_fall")  # edges folded back and sewn, so they show two hides
 
 
+SLIDER_HID = 0.025   # m, a slider is still drawn when no more than this of its end of the zip is covered
+
+
 def can_dress(job):
     """belts, held tools, inserts and shaped buttons still use drape.py's own path"""
     return not any(job.get(k) for k in ("belts", "held", "inserts", "buttons"))
@@ -252,12 +255,15 @@ def dress(job, G, X, tris, pid, thick, body_V, color, mat, stitch=None, tones=No
                     j, v = (i, q) if hw.get("face") == "under" else cover.top(i, q)
                     extra += trims.snap_items(_face(sk, hw), j, v[None], r=hw.get("r", 0.0062), color=metal, name=nm)
             elif hw["kind"] == "zip":
+                whole = uv
                 uv, a0, a1 = (uv, True, True) if hw.get("face") == "under" else _longest(uv, cover.open(i))
                 if len(uv) < 2:
                     continue
                 pull = hw.get("pull", "start")
                 if not {"start": a0, "end": a1}.get(pull, True):
-                    pull = "none"  # the slider's end is under leather
+                    e = 0 if pull == "start" else -1
+                    if np.linalg.norm(whole[e] - uv[e]) > SLIDER_HID:  # the slider's end is well under leather
+                        pull = "none"                                  # (a shorter cover, such as the corner of a lapel, only pushes the slider down to where the zip comes out)
                 bottom = hw.get("bottom") if a0 and a1 else "none"
                 L = float(np.linalg.norm(np.diff(uv, axis=0), axis=1).sum())
                 size = int(hw.get("size", 8 if L > 0.3 else 5))
