@@ -494,6 +494,9 @@ class Face:
             self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":
             self.d = SH.hole_dia(i, p)[0]
+            if i.get("fit") == "clearance":          # MY CHOICE: 2 % of the diameter, between 0.2 and 1 mm, so a tube or shaft slides in
+                self.d = self.fill["bore_mm"] = _f(self.d + min(1.0, max(0.2, 0.02 * self.d)))
+                p.assume(f"{self.id}.bore_mm", self.d, f"clearance on the {i['d_mm']:g} mm shaft or pipe; MY CHOICE 2 %, 0.2 to 1 mm")
             self.need = self.d / 2 + max(3.0, 0.15 * self.d)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
             self.tneed = i.get("min_length_mm") or 0.0
             self.head = self.d if self.role != "free" else 0.0

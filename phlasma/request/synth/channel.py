@@ -81,7 +81,7 @@ def _u(p, spec):
     reach = max([abs(f.coord(k) - pa) for f in side if f.coord(k) is not None] + [20.0])
     hi = thick(spec, reach, max(f.span(m)[1] - f.span(m)[0] for f in F), p.tmin)
     lowb = max([p.tmin] + [f.tneed for f in base])
-    gap = p.dim(GAP)
+    gap = p.dim(GAP, [f.id for f in F])
     te = p.var("t_ear", p.tmin, max(hi, 0.8 * side[0].d if bores else 0), EAR, [f.id for f in side], wall=True)
     tb = p.var("t_base", lowb, max(hi, 1.5 * lowb), THICK, ids, wall=True)
     r = p.var("r", 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
