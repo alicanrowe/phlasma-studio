@@ -351,7 +351,7 @@ def _feature(f, n, vals, earlier):
     if not isinstance(fid, str) or fid in earlier:
         raise BadJob(f"{key}.id must be a name used once, got {fid!r}")
     t, key = f.get("type"), f"solid.{fid}"
-    if t not in SOLID:
+    if not isinstance(t, str) or t not in SOLID:
         raise BadJob(f"{key}.type must be one of {', '.join(SOLID)}, got {t!r}")
     need, opt = SOLID[t]
     _keys(f, (*_ALSO, *need, *opt), key)
@@ -713,8 +713,10 @@ def validate(spec):
             f["at"] = [(a + b) / 2 if not isinstance(a, str) and not isinstance(b, str) else f"(({a}) + ({b})) / 2" for a, b in zip(f["min"], f["max"])]
     ex = {p: e for p, (e, fr) in got.items() if not fr}
     for p, e in (spec.get("exprs") or {}).items():          # a spec that was validated before
-        v = next((v for q, _, v in _leaves(s) if q == p), None)
-        if v is not None and not isinstance(v, str) and _close(v, _value(e, vals, p)):
+        v = s
+        for k in str(p).split("."):
+            v = v.get(k) if isinstance(v, dict) else next((w for i, w in enumerate(v) if isinstance(w, dict) and w.get("id") == k or str(i) == k), None) if isinstance(v, list) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and _close(v, _value(e, vals, p)):
             ex[p] = e
     if ex:
         s["exprs"] = ex
@@ -950,7 +952,8 @@ def _items(s, text, q):
     each = {}
     for f in s.get("solid", []):
         v = list(num[f["id"]].values())
-        each.setdefault(_plain(f.get("quote", "")), []).append(f["id"])
+        if not f["type"].startswith("pattern"):
+            each.setdefault(_plain(f.get("quote", "")), []).append(f["id"])
         if f["type"] == "pattern_rect":
             v.append(num[f["id"]]["nu"] * num[f["id"]]["nv"])
         v += [abs(x) for x in v] + [2 * abs(x) for k, x in num[f["id"]].items() if k.startswith(("r", "profile"))]
@@ -965,7 +968,7 @@ def _items(s, text, q):
             items.append({"key": f"solid.{f['id']}", "at": where(f["quote"], f"solid.{f['id']}"), "vals": v, "text": str(f.get("thread", "")), "names": True, "count": bool(f.get("why")), "shared": _plain(f["quote"])})
     for it in items:
         if "shared" in it:          # "four holes" given as four elements with one quote
-            it["vals"] = [*it["vals"], len(each[it["shared"]])]
+            it["vals"] = [*it["vals"], len(each.get(it["shared"], []))]
     for f in s["interfaces"]:
         if f.get("quote"):
             v = [x for _, _, x in _leaves({**s, "interfaces": [f], "loads": [], "size_mm": {}, "features": [], "limits": {}, "stated_dims": [], "keepouts": []}) if isinstance(x, (int, float))]

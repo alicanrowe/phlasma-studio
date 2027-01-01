@@ -138,7 +138,7 @@ Elements with "mode": "add" (default) or "cut":
   hull_prism     normal, circles [[u,v,d],...], from, depth. The outline round all circles: links, slots (two equal circles), plates with rounded corners (four circles). d = 0 is a sharp corner
   regular_prism  n (sides, 6 = hex), across_flats, at = centre of the start face, axis, length. turn_deg optional
   revolve        axis "x"|"y"|"z", at [x,y,z], profile [[r,w],...]. Full turn. r = distance from the axis, w = height along it from `at`. Points as in prism. For stepped, grooved and tapered round parts
-  gear           at, axis, module, teeth, face. Spur gear
+  gear           at, axis, module, teeth, face. Involute spur gear, pressure_deg 20 unless given
 Holes, always cut:
   hole_at        at [x,y,z] = a point ON THE SURFACE where the drill enters, axis = direction the drill moves INTO the part (from the top face "-z"), d, and depth or "through": true. A through hole goes through everything ahead of it; use depth when it must stop in a gap
                  tapped: "thread": "M5" ("M10x1", "#8-32", "1/4-20", "1/8 NPT") INSTEAD of d. Counterbore: "cbore": {{"d","depth"}}. Countersink: "csk": {{"d","angle_deg"}} (90 metric, 82 inch)
@@ -150,11 +150,12 @@ Edges:
   fillet, chamfer   r, edges: "vertical" (parallel to z), "all", {{"parallel": "x", "of": id}}, or {{"between": [id, id]}} (where two elements meet). "optional": true for cosmetic ones. Put fillets BEFORE the holes unless the holes are meant
 "skip_if": expression: the element is left out when it is 0 or less. "allow_overlap": true on an add that may lie inside what is there.
 The first element adds. Every add must touch the body and add something; every cut must remove something, and should overshoot by 1 mm at open faces (start at -1, length t + 2). The result is ONE body. Words like rib, lip, notch, keyway are boxes or prisms; a keyway in a bore is a box cut from the centre.
+It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
 Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
   bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v); bcd_mm; points [[u,v],...]; countersunk, counterbored
-  bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis
+  bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis. Optional fit "H7"|"clearance"|"press"|"plain", min_length_mm
   boss           d_mm, length_mm: a round peg.   pad: a flat face, w_mm h_mm or d_mm, or none of them
   slot           w_mm, l_mm, along "u"|"v".   cavity: open pocket, w_mm l_mm or d_mm, and depth_mm
   region         min [x,y,z], max [x,y,z], and for a fixed one restraint "clamped" or "supported" (resting: held only along normal): all the surface inside that box. Use it for an edge, an end or a patch of a described solid. Make the box reach 0.1 past the surface

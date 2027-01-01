@@ -1,0 +1,237 @@
+"""Outside readings: dims, described solids and facts, their validation and grounding, the prompts, and the tool that asks. No model is called."""
+import copy
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from phlasma.cad import features as FT
+from phlasma.core.jobs import BadJob
+from phlasma.request import facts as F
+from phlasma.request import llm_spec as L
+from phlasma.request import schema as S
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+T = 'Bronze spacer block 2 inch long, 30 x 20 mm, two 6.5 mm holes 1-1/4" apart, rounded edges'
+SPEC = {"name": "block", "material_name": "Bronze", "interfaces": [], "loads": [],
+        "dims": {"L": {"value": 50.8, "quote": "2 inch long"}, "w": {"value": 30, "quote": "30 x 20 mm"}, "h": {"value": 20, "quote": "30 x 20 mm"}, "d": {"value": 6.5, "quote": "two 6.5 mm holes"},
+                 "p": {"value": 31.75, "quote": '1-1/4" apart'}, "r": {"value": 2, "why": "radius not given"}},
+        "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["L", "w", "h"], "quote": "block 2 inch long"}, {"id": "e", "type": "fillet", "r": "r", "edges": "vertical", "quote": "rounded edges"},
+                  {"id": "h1", "type": "hole_at", "at": ["L/2 - p/2", "w/2", "h"], "axis": "-z", "d": "d", "through": True, "quote": "two 6.5 mm holes"},
+                  {"id": "h2", "type": "pattern_linear", "of": "h1", "count": 2, "step": ["p", 0, 0], "quote": "two 6.5 mm holes"}]}
+FACTS = {"facts": [{"fact": "holes", "count": 2, "d_mm": 6.5, "quote": "two 6.5 mm holes"}, {"fact": "size", "mm": 50.8, "quote": "2 inch long"}, {"fact": "material", "name": "bronze", "quote": "Bronze"}]}
+
+
+def ac(change=None, text=T, spec=SPEC, facts=None):
+    s = copy.deepcopy(spec)
+    if change:
+        change(s)
+    return L.accept(s, text, facts)
+
+
+def test_a_described_solid_is_accepted_and_keeps_its_choices_in_view():
+    r = ac(facts=FACTS)
+    assert r["refused"] is None and r["feedback"] == r["feedback_facts"] == []
+    s = r["job"]["spec"]
+    assert {"key": "dims.r", "value": 2, "why": "radius not given"} in s["assumed"] and r["job"]["facts"]["facts"][0]["count"] == 2
+    again = S.validate(s)          # validating twice changes nothing
+    assert again == s and S.ground(s, T)["unused_numbers"] == []
+    assert [(h["d"], h["count"]) for h in S.holes(s)] == [(6.5, 2)]
+
+
+@pytest.mark.parametrize("change, word", [
+    (lambda s: s["dims"]["L"].update(value=2), "its quote '2 inch long' says '2 inch' (50.8 mm)"), (lambda s: s["dims"]["p"].update(value=32), "dims.p is 32"), (lambda s: s["dims"]["d"].update(quote="two 7 mm holes"), "not in the request"),
+    (lambda s: s["dims"]["d"].pop("quote"), "needs a quote"), (lambda s: s["dims"].update(x=5), "bare number"), (lambda s: s["dims"].update(x={"free": [5, 2], "why": "w"}), "lowest below highest"),
+    (lambda s: s["dims"].update(x={"expr": "y"}, y={"expr": "x"}), "defined by each other"), (lambda s: s["dims"].update(x={"expr": "q + 1"}), "'q', which is not in dims"), (lambda s: s["solid"][0].update(size=["L", "ww", "h"]), "'ww', which is not in dims"),
+    (lambda s: s["solid"][0].update(size=["L", "w - 40", "h"]), "more than 0, but w - 40 is -10"), (lambda s: s["solid"][0].update(depth=3), "unknown key 'depth'"), (lambda s: s["solid"][0].update(type="cube"), "must be one of box"),
+    (lambda s: s["solid"][2].update(depth=4), "depth or"), (lambda s: s["solid"][2].update(axis="down"), "must be one of +x"), (lambda s: s["solid"][2].update(d=None, thread="M99"), "M99"), (lambda s: s["solid"][3].update(of="h9"), "not an earlier element"),
+    (lambda s: s["solid"][1].update(r=3.7), "3.7, which is not in the request"), (lambda s: s["solid"][0].pop("quote"), "needs a quote"), (lambda s: s["solid"][0].update(mode="cut"), "first element must add"),
+    (lambda s: s.pop("material_name"), "names bronze"), (lambda s: s.update(material="A36"), "names bronze"), (lambda s: (s["dims"].pop("p"), s["solid"].pop(3), s["solid"][2].update(at=["L/2", "w/2", "h"])), '1-1/4"'), (lambda s: s["solid"][3].update(count=3), "count uses 3")])
+def test_a_slip_gets_one_plain_sentence(change, word):
+    r = ac(change)
+    found = r["feedback"] + r["doubts"]
+    assert any(word in f for f in found), found
+    assert all("\n" not in f and "Traceback" not in f for f in found)
+
+
+def test_all_problems_come_at_once():
+    r = ac(lambda s: (s["dims"]["L"].update(value=2), s["dims"]["d"].update(value=7), s["solid"][1].update(r=3.7)))
+    assert len(r["feedback"]) == 3 and r["job"] == {}
+
+
+def test_words_the_grammar_does_not_know_refuse_nothing():
+    """the built-in parser refused 45 of 45 good requests of the first blind set for an unknown word"""
+    t = T + ", for the wobbly flibbertigibbet my uncle welded"
+    assert ac(text=t)["refused"] is None
+
+
+def test_numbers_of_the_request_need_a_use_or_a_note():
+    t = T + ". It sits under a 90 mm pipe and holds 12 kg"
+    r = ac(text=t)
+    assert len(r["feedback"]) == 2 and "90 mm" in r["feedback"][0] and "12 kg" in r["feedback"][1]
+    r = ac(lambda s: s.update(notes=[{"quote": "under a 90 mm pipe", "why": "where it stands"}, {"quote": "holds 12 kg", "why": "not much"}]), text=t)
+    assert len(r["feedback"]) == 1 and "may not be dropped" in r["feedback"][0]
+
+
+@pytest.mark.parametrize("text, dim", [
+    ("pin 3/8 dia, 2 inch long", {"value": 9.525, "quote": "3/8 dia"}), ("plate 1 x 2 x 4 inch", {"value": 50.8, "quote": "1 x 2"}), ("a 40 x 40 foot", {"value": 40, "quote": "40 x 40 foot"}), ("VESA 75 plate", {"value": 75, "quote": "VESA 75", "why": "VESA MIS-D"}),
+    ("slots for a 28 mm pole", {"value": 28.6, "quote": "28 mm pole", "why": "0.6 mm of play"}), ("at least 6mm thick", {"free": [6, 15], "quote": "at least 6mm"}), ("a  Lifting   Bar, 5mm", {"value": 5, "quote": "lifting bar ... 5mm"}),
+    ("holes on both ends, C45", {"value": 2, "quote": "both ends"})])
+def test_fair_readings_of_a_number(text, dim):
+    s = {"dims": {"x": dim, "y": {"value": 50.8, "why": "chosen"}}, "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["x", "y", "y"], "why": "body"}]}
+    g = S.ground(s, text)          # raises when the quote or the value is not accepted
+    assert not any("long" not in u and "4" not in u for u in g["unused_numbers"])
+
+
+def test_expressions_in_interfaces():
+    s = {"dims": {"a": {"value": 40, "quote": "40 mm"}, "t": {"free": [3, 9], "why": "load"}}, "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["a", "a", "t"], "quote": "40 mm square"}],
+         "interfaces": [{"id": "end", "role": "fixed", "kind": "region", "normal": "-x", "min": [-0.1, 0, 0], "max": [0.1, "a", "t"]}, {"id": "tip", "role": "load", "kind": "pad", "normal": "+z", "at": ["a - 5", "a/2", "t"]}],
+         "loads": [{"on": "tip", "force_n": [0, 0, -50], "quote": "50 N"}]}
+    v = S.validate(s)
+    end, tip = v["interfaces"]
+    assert end["restraint"] == "clamped" and end["at"] == [0, 20, "((0) + (t)) / 2"] and tip["at"] == [35.0, 20.0, "t"]          # numbers where nothing is free, expressions where the search decides
+    assert v["exprs"]["interfaces.tip.at.0"] == "a - 5" and S.validate(v) == v
+    assert S.ground(v, "40 mm square plate clamped along one edge, 50 N near the other")["unused_numbers"] == []
+    with pytest.raises(BadJob, match="min must be below max"):
+        S.validate({**s, "interfaces": [{**s["interfaces"][0], "max": [-1, 1, 1]}, s["interfaces"][1]]})
+
+
+def test_the_ends_of_a_free_range_are_looked_at():
+    s = {"dims": {"t": {"free": [2, 9], "why": "w"}}, "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": [20, 20, "t - 4"], "why": "body"}]}
+    assert any("with t at its lowest value 2" in d for d in S.doubts(S.validate(s)))
+
+
+def test_no_strength_record_means_no_load():
+    assert "no strength record for 'Bronze'" in L.accept({**SPEC, "limits": {"max_mass_g": 200}}, T + ", under 200 g")["refused"]
+
+
+# ---------------------------------------------------------------- loads, limits, materials
+LT, LS = L.EXAMPLES[0]
+
+
+@pytest.mark.parametrize("change, word", [
+    (lambda s: s["interfaces"][0].update(dx=55), "not in the request"), (lambda s: s.update(loads=[], derived=[]), "8 kg"), (lambda s: s.update(material="A36"), "aluminium"), (lambda s: s["loads"][0].update(force_n=[0, 0, 78.4532]), "points down"),
+    (lambda s: s.update(limits={}), "0.3 mm"), (lambda s: s.update(size_mm={}), "60 mm"), (lambda s: s.update(shape="nice"), "shape"), (lambda s: s["loads"][0].update(quote="carries 9 kg"), "carries 9 kg"),
+    (lambda s: (s["loads"].append({"on": "load", "force_n": [0, 500, 0]}), s["assumed"].append({"key": "loads.1.force_n", "value": [0, 500, 0], "why": "to be safe"})), "has to come from the request"),
+    (lambda s: s["derived"][0].update(expr="-8*10"), "-8*10 is -80")])
+def test_a_wrong_answer_is_refused(change, word):
+    r = ac(change, LT, LS)
+    assert r["refused"] and any(word in f for f in r["feedback"]), r["feedback"]
+
+
+def test_a_process_the_words_name():
+    t = "Plate 40 x 30 mm, 3 mm thick, laser cut steel"
+    s = {"material": "A36", "dims": {"a": {"value": 40, "quote": "40 x 30"}, "b": {"value": 30, "quote": "40 x 30"}, "t": {"value": 3, "quote": "3 mm thick"}}, "solid": [{"id": "p", "type": "box", "min": [0, 0, 0], "size": ["a", "b", "t"], "quote": "Plate 40 x 30 mm"}]}
+    assert "laser" in L.accept(s, t)["feedback"][0] and L.accept({**s, "process": "laser"}, t)["refused"] is None
+
+
+# ---------------------------------------------------------------- facts
+@pytest.mark.parametrize("fact, word", [
+    ({"fact": "holes", "count": 3, "d_mm": 6.5, "quote": "two 6.5 mm holes"}, "count is 3"), ({"fact": "size", "mm": 2, "quote": "2 inch long"}, "50.8 mm"), ({"fact": "holes", "count": 2, "quote": "two 6.5 mm holes"}, "needs d_mm or"),
+    ({"fact": "weight", "quote": "x"}, "must be one of size"), ({"fact": "size", "mm": 50.8}, "quote"), ({"fact": "size", "mm": 50.8, "quote": "two inches"}, "not in the request"), ({"fact": "size", "mm": 50.8, "wich": "any", "quote": "2 inch long"}, "wich")])
+def test_a_wrong_fact_gets_one_plain_sentence(fact, word):
+    with pytest.raises(S.BadSpec) as e:
+        F.validate({"facts": [fact]}, T)
+    assert len(e.value.problems) == 1 and word in e.value.problems[0]
+    r = ac(facts={"facts": [fact]})
+    assert r["feedback_facts"] == e.value.problems and r["feedback"] == [] and r["job"] == {}
+
+
+@pytest.mark.parametrize("key, value", [("contradictions", ["a bore larger than the outside"]), ("vague", ["no size"]), ("not_one_part", "a gearbox has many parts")])
+def test_a_refusing_facts_reading_is_final(key, value):
+    r = ac(facts={"facts": [], key: value})
+    assert (value if isinstance(value, str) else value[0]) in r["refused"] and r["feedback"] == r["feedback_facts"] == []
+
+
+def test_the_two_readings_are_held_against_each_other():
+    r = ac(facts={"facts": [{"fact": "holes", "count": 2, "d_mm": 6.5, "quote": "two 6.5 mm holes"}]}, change=lambda s: s["solid"].pop(3))
+    assert any("has 2 holes" in f and "the spec has 1" in f for f in r["feedback"]) and r["feedback_facts"] == []
+    f = F.validate({"facts": [{"fact": "load", "mass_kg": 8, "quote": "carries 8 kg"}, {"fact": "limit", "deflection_mm": 0.3, "quote": "no more than 0.3 mm"}]}, LT)
+    s = S.validate({**LS, "text": LT})
+    assert F.cross(s, f) == ([], [])
+    hard, _ = F.cross({**s, "loads": [], "limits": {}}, f)
+    assert len(hard) == 2
+
+
+# ---------------------------------------------------------------- prompts
+def test_the_prompts_are_complete():
+    p, f = L.prompt_spec('a plate called "x"'), L.prompt_facts('a plate called "x"')
+    for q in (p, f):
+        assert q.rstrip().endswith("Answer:") and '"a plate called \\"x\\""' in q and len(q) < 25_000
+    for t, (need, opt) in S.SOLID.items():
+        assert t in p and all(k in p for k in (*need, *opt)), t
+    for k, keys in S.KINDS.items():
+        assert k in p and all(x in p for x in keys), k
+    for k, (keys, _) in F.FACTS.items():
+        assert k in f and all(x in f for x in keys), k
+    assert "solid" not in f.replace("one solid part", "") and "spec" not in f.split("EXAMPLES")[0].replace("speci", "")          # the facts reader learns nothing of the other reading
+    assert json.dumps(L.json_schema())
+    r = L.prompt_retry("a plate", SPEC, ["dims.x is wrong"])
+    assert r.startswith(L.prompt_spec("a plate")) and "- dims.x is wrong" in r and '"Bronze"' in r
+    assert L.prompt_retry("a plate", "{}", ["no"], kind="facts").startswith(L.prompt_facts("a plate"))
+
+
+@pytest.mark.parametrize("n", range(len(L.EXAMPLES)))
+def test_the_spec_examples_hold_and_build(n):
+    t, s = L.EXAMPLES[n]
+    r = L.accept(json.dumps(s), t)
+    if s.get("unsupported"):
+        assert r["refused"] and not r["feedback"]
+        return
+    assert r["refused"] is None, r["feedback"]
+    spec = r["job"]["spec"]
+    if spec.get("solid"):
+        for pick in ("lo", "hi"):
+            b = FT.build({"params": S.env(spec, pick), "features": spec["solid"]}, fast=True)
+            assert b["ok"], b["error"]
+
+
+def test_the_facts_examples_hold():
+    for t, f in L.FACT_EXAMPLES:
+        v = F.validate(f, t)
+        assert bool(F.refusal(v)) == bool(f.get("vague") or f.get("contradictions")) and (F.refusal(v) or not F.unused(v, t))
+    r = L.accept(L.EXAMPLES[2][1], L.EXAMPLES[2][0], L.FACT_EXAMPLES[0][1])
+    assert r["refused"] is None
+
+
+def test_the_examples_are_not_development_requests():
+    for f in ("dev.json", "dev2.json"):
+        if os.path.exists(f"/home/user/devset/{f}"):
+            texts = {r["text"] for r in json.load(open(f"/home/user/devset/{f}"))}
+            assert not texts & {t for t, _ in [*L.EXAMPLES, *L.FACT_EXAMPLES]}
+
+
+@pytest.mark.parametrize("answer", ["", "no", "[1]", "{", '{"schema": NaN}', None, 3, "{" * 5000, "x" * 300_000, {"dims": 3}, {"dims": {"a": None}}, {"solid": [None]}, {"solid": [{"type": ["box"]}]}, {"interfaces": [{"kind": {}}]}, {"interfaces": {"a": 1}}, {"loads": [3]}, {"size_mm": []},
+                                    {"dims": {"a": {"expr": "9**9**9**9"}}, "solid": []}, {"dims": {"a": {"value": 1, "why": "w"}}, "solid": [{"type": "box", "min": "abc", "size": [1, 2, 3], "why": "x"}]}])
+def test_an_answer_that_is_not_a_spec(answer):
+    r = L.accept(answer, "a plate")
+    assert r["refused"] and r["job"] == {}
+    r = L.accept(SPEC, T, answer if answer is not None else "")
+    assert r["refused"] and r["feedback_facts"]
+
+
+# ---------------------------------------------------------------- the tool
+def test_the_tool_checks_answers_and_retries(tmp_path):
+    (tmp_path / "s.json").write_text("Here you are:\n```json\n" + json.dumps(SPEC) + "\n```")
+    (tmp_path / "f.json").write_text(json.dumps(FACTS))
+    tool = os.path.join(ROOT, "tools", "request_llm.py")
+    r = subprocess.run([sys.executable, tool, T, "--answer", str(tmp_path / "s.json"), "--facts", str(tmp_path / "f.json"), "--out", str(tmp_path / "job.json")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    job = json.loads((tmp_path / "job.json").read_text())
+    assert job["spec"]["name"] == "block" and job["facts"]["facts"] and job["text"] == T and job["try"] == 1
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import request_llm
+    sent = []
+
+    def call(bid, messages):
+        sent.append(messages[0]["content"])
+        if "list the facts" in messages[0]["content"]:
+            return json.dumps(FACTS)
+        return "sorry" if len(sent) == 1 else json.dumps(SPEC)
+    r = request_llm.read(T, "any", call=call)
+    assert r["refused"] is None and r["job"]["try"] == 2 and len(sent) == 3 and "Your last answer was:\nsorry" in sent[2]
+    assert len([1 for s in sent if "list the facts" in s]) == 1          # the facts were fine, so they are not read again
+    n = []
+    assert request_llm.read(T, "any", call=lambda b, m: n.append(1) or "no")["refused"] and len(n) == 6          # three tries of two readings, then it gives up

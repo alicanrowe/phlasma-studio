@@ -138,7 +138,7 @@ def families(words):
 
 def same_material(spec, words):
     """does the spec's material fit the words? None when they name no material this table knows"""
-    fam, have = families(words), " ".join(str(spec.get(k) or "") for k in ("material", "material_name")).lower()
+    fam, have = families(words), str(spec.get("material") or spec.get("material_name") or "").lower()
     return None if not fam else any(n.lower() in have for names in fam for n in names)
 
 
