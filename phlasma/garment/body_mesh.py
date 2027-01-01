@@ -74,7 +74,9 @@ class Body:
         lab, _ = ndimage.label(~wall)          # 6-connected air: a thin 26-connected shell seals the inside
         outside = lab == lab[0, 0, 0]
         g = np.where(outside, d, -d).astype(np.float32)
-        np.savez_compressed(cache, g=g)
+        tmp = f"{cache[:-4]}.{os.getpid()}.tmp.npz"      # written aside and moved in: runs that share a body start together and must not mix their writes
+        np.savez_compressed(tmp, g=g)
+        os.replace(tmp, cache)
         self.lo, self.n, self.g = lo, n, g
 
     def field(self, p, arm_angle=None):
