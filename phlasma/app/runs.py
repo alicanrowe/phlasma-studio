@@ -121,7 +121,8 @@ def _obj(path):
 
 def new_run(module, verb, job, **meta):
     """make the folder and app.json, held by this process until release(); -> (id, run folder root)"""
-    rid = time.strftime("%y%m%d-%H%M%S-") + secrets.token_hex(3)
+    now = time.time()
+    rid = time.strftime("%y%m%d-%H%M%S-", time.localtime(now)) + f"{int(now % 1 * 4096):03x}{secrets.randbelow(4096):03x}"  # sorts by time within a second too
     root = os.path.join(runs_dir(), rid)
     os.makedirs(os.path.join(root, "out"))
     hold(root)
