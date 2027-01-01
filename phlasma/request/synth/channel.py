@@ -1,6 +1,6 @@
 """Plates joined by upright walls: clevises and U brackets (a base with two facing ears), Z and C offset brackets (two parallel faces at different heights) and hat saddles (a raised face
 between two feet)."""
-from ._build import AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick
+from ._build import AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, through
 
 GAP = {"gap", "ear_gap", "clevis_gap", "fork_gap", "slot_width", "inside_width", "jaw_width", "opening", "inner_width", "ears_gap"}
 EAR = {"ear_thickness", "wall_thickness", "wall", "thickness", "arm_thickness", "web_thickness"}
@@ -81,7 +81,7 @@ def _u(p, spec):
     reach = max([abs(f.coord(k) - pa) for f in side if f.coord(k) is not None] + [20.0])
     hi = thick(spec, reach, max(f.span(m)[1] - f.span(m)[0] for f in F), p.tmin)
     lowb = max([p.tmin] + [f.tneed for f in base])
-    gap = p.dim(GAP)
+    gap = p.dim(GAP, [f.id for f in F])
     te = p.var("t_ear", p.tmin, max(hi, 0.8 * side[0].d if bores else 0), EAR, [f.id for f in side], wall=True)
     tb = p.var("t_base", lowb, max(hi, 1.5 * lowb), THICK, ids, wall=True)
     r = p.var("r", 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
@@ -185,17 +185,16 @@ def _u(p, spec):
         p.fillet("base", id, rr, optional=not fix)
     for f in base:
         f.make(tb, others=F)
-    if bores:          # one cut through both ears; the pin passes the gap
+    if bores:          # the pin passes both ears
         for f in side:
             p.register(f.i, f.at(), **f.fill)
-        y0, y1 = S(ivs[0][0], -1.0), S(ivs[1][1], 1.0)
-        for f in side[:1] if len({x.d for x in side}) == 1 else side:
-            iv = (y0, y1) if len({x.d for x in side}) == 1 else ivs[side.index(f)]
-            at = [0, 0, 0]
-            at[c], at[k], at[m] = iv[0], f.coord(k), f.coord(m)
-            uv = [f.c[0], f.c[1], f.d]
-            pr = {"kind": "cyl", "ax": c, "pts": [uv], "w": list(iv)}
-            p.cut({"type": "hole_at", "at": at, "axis": "+" + AX[c], "d": f.d, "depth": S(iv[1], N(iv[0]))}, pr, f.id)
+        if len({f.d for f in side}) == 1:
+            through(p, side[0])
+        else:
+            for f, iv in zip(side, ivs):          # two bore sizes: each ear its own, drilled from outside
+                at, s = [0, 0, 0], iv is ivs[0]
+                at[c], at[k], at[m] = iv[0] if s else iv[1], f.coord(k), f.coord(m)
+                p.cut({"type": "hole_at", "at": at, "axis": ("+" if s else "-") + AX[c], "d": f.d, "depth": S(te, 0.2)}, {"kind": "cyl", "ax": c, "pts": [[*f.c, f.d]], "w": list(iv)}, f.id)
         # the thing the pin holds: as wide as the gap, as round as the ring
         p.keep_clear("the part held between the ears", {"kind": "cyl", "ax": c, "pts": [[*side[0].c, D]], "w": [ivs[0][1], ivs[1][0]]})
     else:

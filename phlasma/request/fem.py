@@ -20,7 +20,7 @@ from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
 
-DIRECT_MAX = 75000           # unknowns; above it smoothed-aggregation CG. MY CHOICE, from solid_fea.py's timings and the better ordering
+DIRECT_MAX = 16000           # unknowns; above it smoothed-aggregation CG. MY CHOICE from timings on brackets, 1 Jan 2027: 12 k direct 0.55 s, CG 1.0 s; 20 k 3.3 s and 2.1 s; answers equal to 1e-9
 
 
 def _bary(d, powers):
@@ -76,6 +76,33 @@ _TP, _TW = _tri_rule()
 _TN = np.column_stack([_TP * (2 * _TP - 1), 4 * _TP[:, 0] * _TP[:, 1], 4 * _TP[:, 1] * _TP[:, 2], 4 * _TP[:, 0] * _TP[:, 2]])
 
 
+def mesh_part(src, maxh, curvature=1.0, grading=0.35, near=()):
+    """tet mesh of a STEP file or a build123d solid: solid_fea.mesh_geometry with Netgen's curvature refinement exposed (its default 2 doubles the element count of a small bracket with
+    screw holes). near: [(point, h)], places where the elements may be no larger than h. -> {"points", "tets"}"""
+    import os
+    import tempfile
+    from build123d import export_step
+    from netgen.meshing import MeshingParameters
+    from netgen.occ import OCCGeometry
+    tmp = None
+    if not isinstance(src, (str, os.PathLike)):
+        fd, tmp = tempfile.mkstemp(suffix=".step")
+        os.close(fd)
+        export_step(src, tmp)
+    try:
+        mp = MeshingParameters(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
+        for q, h in near:
+            mp.RestrictH(*(float(x) for x in q), h=float(h))
+        m = S._glued(OCCGeometry(str(tmp or src))).GenerateMesh(mp)
+    finally:
+        if tmp:
+            os.unlink(tmp)
+    p, t, _, _ = S._netgen_mesh_to_arrays(m)
+    if not len(t):
+        raise ValueError("the mesher produced no tetrahedra")
+    return {"points": p, "tets": t}
+
+
 class Region:
     """quadrature points of a loaded or held part of the surface: x (N, 3), n (N, 3), w (N,) areas, nodes (N, 6), N (N, 6) shape values"""
 
@@ -93,9 +120,17 @@ class Region:
             ok = np.asarray(mask(self.x), bool)
             self.x, self.n, self.w, self.nodes, self.N = (a[ok] for a in (self.x, self.n, self.w, self.nodes, self.N))
         self.area = float(self.w.sum())
+        self.s = np.ones(len(self.w))                     # share of the spring stiffness or traction at each point; see taper
 
     def centroid(self):
-        return (self.w[:, None] * self.x).sum(0) / self.area
+        q = self.w * self.s
+        return (q[:, None] * self.x).sum(0) / q.sum()
+
+    def taper(self, f):
+        """scale the region's stiffness or traction by f(x) >= 0, mean kept at 1. A washer ring whose pressure falls to nothing at its rim has no jump there, and so no singularity"""
+        s = f(self.x)
+        self.s = s * self.w.sum() / (s * self.w).sum()
+        return self
 
 
 class Fem:
@@ -168,15 +203,15 @@ class Fem:
         return f.ravel()
 
     def wrench(self, r, force, moment=(0, 0, 0), about=None):
-        """traction a + b x (x - c) over r whose resultant at `about` is exactly (force, moment)"""
+        """traction s (a + b x (x - c)) over r, s the region's taper, whose resultant at `about` is exactly (force, moment)"""
         c = r.centroid()
         about = c if about is None else np.asarray(about, float)
         F = np.asarray(force, float)
         Mc = np.asarray(moment, float) + np.cross(about - c, F)
         d = r.x - c
-        J = np.einsum("q,qij->ij", r.w, np.einsum("qk,qk->q", d, d)[:, None, None] * np.eye(3) - d[:, :, None] * d[:, None, :])
+        J = np.einsum("q,qij->ij", r.w * r.s, np.einsum("qk,qk->q", d, d)[:, None, None] * np.eye(3) - d[:, :, None] * d[:, None, :])
         b = np.linalg.lstsq(J, Mc, rcond=1e-9)[0]
-        return self._vec(r, F / r.area + np.cross(b, d))
+        return self._vec(r, r.s[:, None] * (F / r.area + np.cross(b, d)))
 
     def bearing(self, r, force):
         """cosine pressure on the half of a round wall that faces `force` (which has no part along the axis)"""
@@ -195,7 +230,7 @@ class Fem:
         K = self.stiffness(E, nu)
         I, J, V = [], [], []
         for r, k, _ in self.springs:
-            B = np.einsum("qi,qj->qij", r.N, r.N) * (k * r.w)[:, None, None]
+            B = np.einsum("qi,qj->qij", r.N, r.N) * (k * r.w * r.s)[:, None, None]
             for c in range(3):
                 I.append(np.broadcast_to(3 * r.nodes[:, :, None] + c, B.shape).ravel())
                 J.append(np.broadcast_to(3 * r.nodes[:, None, :] + c, B.shape).ravel())
@@ -213,8 +248,8 @@ class Fem:
                 B[c::3, c] = 1.0
             for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
                 B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-            ml = pyamg.smoothed_aggregation_solver(A.tocsr(), B=B, max_coarse=1000)
-            X = np.column_stack([ml.solve(f, tol=1e-8, accel="cg", maxiter=400) for f in F.T])
+            ml = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=500)
+            X = np.column_stack([ml.solve(f, tol=1e-7, accel="cg", maxiter=400) for f in F.T])
             self.solver = "pyamg SA + CG"
         res = np.abs(A @ X - F).max() / max(np.abs(F).max(), 1e-30)
         if not res < 1e-4:
@@ -226,13 +261,14 @@ class Fem:
         """[(name, force on the part, moment about the region's centroid, centroid)] of each support"""
         out = []
         for r, k, name in self.springs:
-            t = -k * np.einsum("qi,qic->qc", r.N, u[r.nodes]) * r.w[:, None]
+            t = -k * np.einsum("qi,qic->qc", r.N, u[r.nodes]) * (r.w * r.s)[:, None]
             c = r.centroid()
             out.append((name, t.sum(0), np.cross(r.x - c, t).sum(0), c))
         return out
 
     def von_mises(self, u):
-        """node-averaged von Mises at the mesh vertices (x = self.p), and the raw element-corner maximum"""
+        """node-averaged von Mises at the mesh vertices (x = self.p), and the raw element-corner maximum. Superconvergent patch recovery was tried and dropped: on the coarse mesh it
+        flattened the steep gradient beside a washer and read 15 to 25 % LOW, where plain averaging reads a few percent high"""
         p = self.p[self.conn[:, :4]]
         Gi = np.linalg.inv(p[:, 1:] - p[:, :1])
         G = np.concatenate([-Gi.sum(2, keepdims=True), Gi], axis=2)              # (ne, c, a)

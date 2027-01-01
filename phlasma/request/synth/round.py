@@ -87,7 +87,7 @@ def plan(spec):
     if ask.feature("rib") or ask.feature("cutout"):
         raise No("a rib or an unplaced cutout is not turned")
     floor = ask.dim("floor_thickness", "end_thickness")
-    bore_L = max([float(it["i"]["min_length_mm"]) for it in st.items if it["kind"] == "bore" and it["i"].get("min_length_mm")] or [0.0])
+    bore_L = max([st.bore_need(it) for it in st.items] or [0.0])
     L = st.t_pin
     if floor:
         if len(cups) != 1:
@@ -187,7 +187,7 @@ def make(spec):
         why_not = f"the hub needs at least {d_lo:g} mm and the screw heads leave {d_hi:g} mm" if d_lo > d_hi else None
         L_lo = P["L"] or P["l"][0]
         sunk = max([h["it"]["head_h"] for h in near + far] or [0.0])
-        f_lo = max(w, 1.5, sunk + (w if sunk else 0.0))
+        f_lo = max(w, 1.5, sunk + (w if sunk else 0.0))          # a wall under the sunk head
         n_f = 2 if two else 1
         if P["tf"]:
             f_lo = P["tf"]
