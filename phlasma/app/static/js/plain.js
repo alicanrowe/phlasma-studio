@@ -1,6 +1,6 @@
 // What each check is called and what it means, in plain English. The numbers always come from the check itself.
 // A check with no entry here keeps its own name, tidied of raw figures.
-import { num, unit, nice } from './format.js';
+import { num, nice, withUnit } from './format.js';
 
 const R = [
   // connected, moving, colliding: the yes-or-no checks
@@ -96,31 +96,34 @@ export function ratio(c) {
 }
 
 const times = (u) => /^x\b/.test(u || '');
-const fig = (v, u) => (times(u) ? `${Number(v) < 10 ? Number(v.toFixed(2)) : num(v)}×` : [num(v), unit(u)].filter(Boolean).join(' ').replace(/(\d) %/, '$1%'));
+const two = (v) => (Math.abs(v) < 10 ? String(Number(v.toFixed(2))) : num(v));
+const fig = (v, u) => (times(u) ? `${two(v)}×` : withUnit(v, u));
+/** units that come with a tail of words ("% of rated load") keep only the unit */
+const bare = (u) => ((u || '').length > 7 && !times(u) ? u.replace(/^(%|mm|N m|N|MPa|h)?(\s.*)?$/, '$1') || u : u);
 
-/** the figure on the right of a row: what it reached, and what it was held to */
-export function figures(c) {
-  if (c.yes_no || typeof c.value !== 'number') return { got: { pass: 'Yes', fail: 'No', open: 'Not settled' }[c.status], need: '' };
-  const most = c.op?.startsWith('<');
-  if (Math.abs(c.value) > 1e5 && times(c.unit)) return { got: 'Exact', need: '' };
-  if (!c.unit && most && c.limit === 1) return { got: `${num(c.value * 100)}%`, need: 'of what it can take' };
-  return { got: fig(c.value, c.unit), need: `${most ? 'limit' : 'needs'} ${fig(c.limit, (c.unit || '').length > 7 ? c.unit.replace(/^(%|mm|N|MPa)?\s.*$/, '$1') : c.unit)}` };
+/** one plain distance from the limit, the same kind for every check */
+export function short(c) {
+  if (c.short) return c.short;
+  if (c.status === 'open') return 'not settled';
+  const r = ratio(c);
+  if (c.yes_no || r == null) return c.status === 'fail' ? 'no' : 'yes';
+  const most = c.op?.startsWith('<'), past = most && r > 0 ? 1 / r - 1 : 1 - r;
+  if (c.status === 'fail') return `${past < 0.01 ? 'just' : `${num(Math.round(past * 100))}%`} ${most ? 'over' : 'short'}`;
+  if (r > 1e5) return 'exact';
+  if (r < 1.005) return 'right at its limit';
+  return r < 4 ? `${Math.max(1, Math.round((r - 1) * 100))}% clear` : r > 100 ? 'over 100× clear' : `${num(Math.round(r))}× clear`;
 }
 
-/** how far past or short of the limit, as a phrase */
-export function verdict(c) {
-  const r = ratio(c);
+/** the answer to the check's own question, in one sentence */
+export function answer(c) {
   if (c.status === 'open') return 'There isn’t enough information to settle this one.';
-  if (c.yes_no || r == null) return c.status === 'fail' ? 'It doesn’t.' : '';
-  const most = c.op?.startsWith('<');
-  if (c.status === 'fail') {
-    if (most) return `It’s at ${fig(c.value, c.unit)}, over the limit of ${fig(c.limit, c.unit)}.`;
-    return `It reaches ${fig(c.value, c.unit)} and needs ${fig(c.limit, c.unit)}, so it’s ${Math.max(1, Math.round((1 - r) * 100))}% short.`;
-  }
-  if (r > 1e5) return 'There’s nothing to measure here: it’s exact.';
-  if (r < 1.005) return 'It’s right at its limit.';
-  if (r < 2) return `It clears its limit by ${Math.round((r - 1) * 100)}%.`;
-  return most ? `It uses only ${num(100 / r)}% of what’s allowed.` : `It’s ${num(r)} times what’s needed.`;
+  const yes = c.status === 'pass' ? 'Yes.' : 'No.', r = ratio(c);
+  if (c.yes_no || r == null || typeof c.value !== 'number') return yes;
+  if (r > 1e5) return `${yes} There’s nothing between them to measure.`;
+  const most = c.op?.startsWith('<'), u = bare(c.unit);
+  if (!c.unit && most && c.limit === 1) return `${yes} It uses ${num(c.value * 100)}% of what it can take.`;
+  if (most) return `${yes} It comes to ${fig(c.value, u)}, and up to ${fig(c.limit, u)} is allowed.`;
+  return times(c.unit) && /strong|hold|surviv|last|strip|bend|shear|crush|flat|load/i.test(`${c.name} ${c.question}`) ? `${yes} It could take ${two(c.value)} times the load, and ${two(c.limit)} times is asked for.` : `${yes} It comes to ${fig(c.value, u)}, and needs at least ${fig(c.limit, u)}.`;
 }
 
 /** the generator's reason for refusing, tidied; the facts are left as they are */
@@ -145,11 +148,13 @@ export const stageWords = (x) => STAGE[String(x || '').toLowerCase()] || nice(x)
 const PART = { ycar: 'Y carriage', xcar: 'X carriage', ymove: 'Y axis', xmove: 'X axis' };
 export const partName = (x) => PART[String(x).toLowerCase()] || nice(x);
 
-const KIND = { step: ['Solid model', 'Opens in any CAD program, and is what a machine shop asks for'], dxf: ['Cutting outline', 'For a laser, waterjet or router'], stl: ['Mesh', 'For a 3D printer'], glb: ['3D model', 'For viewing and rendering'], nc: ['Machine instructions', 'For a CNC machine'], svg: ['Drawing', 'With dimensions, to print or send'], html: ['Report', 'Every check, with its working'], json: ['Sealed record', 'Proves the results haven’t been changed since'] };
-export function fileWords(f) {
-  const ext = f.name.split('.').pop().toLowerCase(), stem = f.name.slice(0, -ext.length - 1);
-  const dirs = f.path.split('/'), up = dirs[dirs.length - 2];
-  const who = ['report', 'sealed_record'].includes(stem) ? '' : stem === 'profile' ? (['cut', 'out'].includes(up) ? '' : partName(up)) : partName(stem);
-  const [what, use] = KIND[ext] || [f.label, ''];
-  return { who: who || what, what: who ? what : '', use, ext: ext.toUpperCase() };
+const KIND = { step: ['Solid model', 'Opens in any CAD program, and is what a machine shop asks for'], stl: ['Mesh', 'For a 3D printer'], glb: ['3D model', 'For viewing and rendering'], nc: ['Machine instructions', 'For a CNC machine'], svg: ['Drawing', 'With its sizes, to print or send'], pdf: ['Drawing', 'With its sizes, to print or send'], html: ['Report', 'Every check, with its working'], json: ['Sealed record', 'Shows if the results are ever changed'] };
+const SHEET = { dxf: ['Cutting outline', 'Full size, for a laser, waterjet or router'] };
+/** what a file is, whose it is, and what to do with it. Only an outline made for cutting is called one. */
+export function fileWords(f, view) {
+  const ext = f.name.split('.').pop().toLowerCase(), stem = f.name.slice(0, -ext.length - 1), up = f.path.split('/').slice(-2)[0];
+  const parts = (view?.parts || []).filter((p) => !p.context), cut = /\/cut\//.test(f.path) || /pattern/.test(stem), flat = parts.filter((p) => p.step);
+  const own = parts.find((p) => p.id === stem) || (stem === 'profile' ? parts.find((p) => p.id === up) || flat[0] : null);
+  const [what, use] = f.use ? [f.label, f.use] : ext === 'dxf' ? (cut ? SHEET.dxf : ['Flat views', 'To scale, to open in a drawing program']) : KIND[ext] || [f.label, ''];
+  return { who: f.part || (own ? partName(own.name) : ''), what: /pattern|vest|skirt|garment/.test(stem) && !f.use ? f.label : what, use, ext: ext.toUpperCase(), cut };
 }

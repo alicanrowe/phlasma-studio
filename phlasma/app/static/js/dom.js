@@ -32,7 +32,7 @@ export function say(text) {
   clearTimeout(sayTimer);
   const el = document.getElementById('say');
   el.textContent = '';
-  sayTimer = setTimeout(() => { el.textContent = text; }, 60);
+  sayTimer = setTimeout(() => { el.textContent = text; sayTimer = setTimeout(() => { el.textContent = ''; }, 6000); }, 60); // read out once, then gone, so it never describes an earlier part
 }
 
 /** pass, fail and open differ by shape as well as colour */
