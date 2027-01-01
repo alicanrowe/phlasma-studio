@@ -20,7 +20,7 @@ PATIENCE = 1.5          # times run.py's clock guards: here someone sees it work
 def ready(root, a):
     """-> (job, options, error or None) for run_verb. An edited spec is the person's own, so it is not held against the sentence it started from"""
     from ..core.jobs import BadJob
-    job, opts = a.get("job") or {}, {"watch": True, "patience": PATIENCE, **(a.get("opts") or {}), "show": Tries(root, job)}
+    job, opts = a.get("job") or {}, {"watch": True, "patience": PATIENCE, **(a.get("opts") or {}), "show": Tries(root, a.get("job") or {})}
     top = os.path.join(root, "stress")
     os.makedirs(top, exist_ok=True)
     os.environ["PHLASMA_STRESS_DIR"] = top

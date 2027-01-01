@@ -30,12 +30,12 @@ from concurrent.futures.process import BrokenProcessPool
 from ..core.jobs import BadJob
 
 LABEL = "simulation only, nothing built"
-# the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends in about 1 to 3 minutes on one core
-BUDGET = 42              # coarse judge calls over all topologies, screening included
+# the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends within about a minute on four processors
+BUDGET = 54              # coarse judge calls over all topologies, screening included
 BUDGET_ONE = 22          # the same when every topology has one free value at most: bisection and a pattern search need no more
 SCREEN_U = (0.5, 0.85, 0.2)   # screening: every free value at the middle of its range, then at the high or the low fraction
 KEEP = 3                 # topologies that get search budget
-SHARE = (0.5, 0.3, 0.2)  # of the budget left after screening, by screening rank
+SHARE = (1, 1, 1)          # of the budget left after screening, by screening rank. They are searched side by side, so a longer search for one of them is what a person would wait for
 GIVE_UP = 2.0            # a topology whose first passing designs weigh this many times the best part so far is dropped (the searches measured here took 0.5 to 0.8 off a first design)
 MODEL_PART = 0.75        # of a topology's budget for the fitted model, the rest for the pattern search
 ROUND = (1.0, 1.04, 1.1, 1.2)          # how much more than needed each design of a round should have by the fit. MY CHOICE
@@ -614,6 +614,7 @@ class Topology:
         self.space = Space(self.vars) if self.vars else None
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
         self.why, self.stop_at, self.fast = None, 0, []
+        self.corner = CORNER if "r" in (cand.get("free") or {}) else 1.0
         self.round = 0.0                                          # the smallest inside radius to offer, once the final judge has shown that the quick mesh cannot be trusted at a smaller one
 
     def key(self, p):
@@ -639,7 +640,11 @@ class Topology:
         if "error" in rec:
             return {"build": 10.0}
         r = rec["params"].get("r")
-        return {**violations(rec["rows"], self.floors), **({"round": 1.0 - r / self.round} if isinstance(r, (int, float)) and r < self.round else {})}
+        return {**violations(rec["rows"], {r["name"]: self.need(r["name"]) for r in rec["rows"]}), **({"round": 1.0 - r / self.round} if isinstance(r, (int, float)) and r < self.round else {})}
+
+    def need(self, name):
+        """how much more than its limit a row must have in the search"""
+        return max(self.floors.get(name, 1.0), self.corner if name.startswith("strength (") else 1.0)
 
     def rank(self, rec):
         v = sum(max(0.0, x) for x in self.g(rec).values())
@@ -920,9 +925,11 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
         if f:
             heapq.heappush(heap, (f[0]["mass_g"], t.cand["id"], n, t, f[0]))
     for t in tops:
+        if not t.feasible():                                      # nothing has the extra a corner is asked for: what just holds goes up
+            t.corner = 1.0
         push(t)
     while heap and n < tries:
-        for m, _, _, t, rec in sorted(heap, key=lambda h: h[:3])[:3]:          # the next ones in line, and of each one with strength to spare, are judged beside it
+        for m, _, _, t, rec in sorted(heap, key=lambda h: h[:3])[:2]:          # the next one in line is judged beside it
             judge.ahead(t.spec, t.cand, [rec["params"]], "final")
         if n and time.time() - t0 > seconds:
             judge.stopped = True
@@ -962,11 +969,12 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             t.pattern(len(t.seen) + RETRY_BUDGET, start=rec)
         if not t.feasible():                                      # nothing has that much to spare: then only what this failure showed is needed
             t.floors.update(least)
-            t.round = 0.0
+            t.round, t.corner = 0.0, 1.0
         push(t)
     return _stout(tops, judge, log, fails)
 
 
+CORNER = 1.12            # what a shape with a free inside corner is asked for in the search from the start, for the same reason: most first choices then pass the final judge, which saves a second search. MY CHOICE
 QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
