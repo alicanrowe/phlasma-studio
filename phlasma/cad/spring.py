@@ -120,6 +120,7 @@ def spring(job, out, log, **opts):
     if best is None:
         raise BadJob(f"spring: no music-wire spring (d {WIRES[0]:g} to {WIRES[-1]:g} mm, C 4 to 12) meets {F:g} N at {y:g} mm inside OD {od:g} mm with solid factor {nf:g} and absolute stability ({tried} sized, none passed)")
     b = best
+    log("picked", sizes_tried=tried, wire_mm=b["d"], outside_mm=b["D"] + b["d"], coils=b["Nt"])
     man = {"name": req.get("name", "spring"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "shear stress at solid height against torsional yield over the factor", "expr": f"{0.45 * sut(b['d'])} / {b['tau_solid'] * g_hi / (G / 1000.0)}", "limit": nf, "op": ">=", "unit": "x",

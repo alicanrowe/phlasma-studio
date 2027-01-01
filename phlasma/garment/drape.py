@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from collections import deque
 
 import numpy as np
 
@@ -583,26 +584,27 @@ def drape(job, out, log, **opts):
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
     # The settled check compares the cloth's mean place over two halves of the last 0.25 s, so a bounded buzz of a millimetre or two is not read as travel.
+    # With settle_tol the end is not known in advance, so the samples are kept as the phase runs and the last 0.25 s is cut out afterwards.
     n_half = min(n_settle // 2, max(1, int(0.125 / dt)))
-    half, n_in = [0.0, 0.0], [0, 0]
-    i_settle, why, end = i0 if ph0 == 2 else 0, "cap", n_settle
+    every = max(1, n_half // 10)
+    late = deque(maxlen=2 * n_half // every + 2)
+    i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
-    while i_settle < end:  # 3. settle; settle_tol brings the end forward, never closer than the settled check's own window
-        i = i_settle
+    for i in range(i_settle, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
         i_settle = i + 1
-        if rule and why == "cap" and rule.due(i + 1):
+        if (n_settle - i_settle) % every == 0 and (rule or n_settle - i_settle < 2 * n_half):
+            late.append((i_settle, cl.positions()))
+        if rule and rule.due(i + 1):
             stop = rule.update(i + 1, cl.positions(), cl.metrics())
             log("settle", step=i + 1, of=n_settle, **{**rule.last, "piece": G["meshes"][rule.last["piece"]]["name"]})
-            if stop and i + 1 + 2 * n_half < n_settle:
-                why, end = "settled", i + 1 + 2 * n_half
-        q = end - 1 - i
-        if q < 2 * n_half and q % max(1, n_half // 10) == 0:
-            k = int(q < n_half)
-            half[k], n_in[k] = half[k] + cl.positions(), n_in[k] + 1
+            if stop:
+                why = "settled"
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
+        if why == "settled":
+            break
     if dev.startswith("cuda") if isinstance(dev, str) else False:
         wp.synchronize()
     T["simulate"] = time.time() - t
@@ -624,23 +626,29 @@ def drape(job, out, log, **opts):
     if getattr(cl, "order", None) is not None:
         ws = cl.order.wrong_side() * 100
         checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
-    from .straight import check as straight_lines  # a buckled front passes every check above, but its zips and welts bend
-    sl = straight_lines([M["piece"].spec for M in G["meshes"]], job.get("hardware"), Xf, uv, tris, pid)
-    if sl:
-        checks["lines_straight"] = sl
     from . import truth_check  # right garment, worn, at rest, nothing torn or through anything: job["spec"] says what was asked for
     move, over = None, None
+    n_half = min(i_settle // 2, n_half)
+    half, n_in = [0.0, 0.0], [0, 0]
+    for at, P in late:
+        if i_settle - at < 2 * n_half:
+            k = int(i_settle - at < n_half)
+            half[k], n_in[k] = half[k] + P, n_in[k] + 1
     if all(n_in):
         move, over = half[1] / n_in[1] - half[0] / n_in[0], n_half * dt
     elif n_sew + n_pose and not n_settle:  # no settle phase to look at: the final velocity
         move, over = cl.v.numpy().astype(float) * dt, dt
     more, unseen = truth_check.for_drape(job, dict(X=Xf, uv=uv, tris=tris, piece=pid, pairs=G["pairs"]), (bVp[:n_body], bF), None if move is None else Xf + move, over,
-                                         None if o.get("from_state") else n_sew + n_pose + n_settle, depth=cl.depth)
+                                         None if o.get("from_state") else n_sew + n_pose + i_settle, depth=cl.depth)
     for k, old in (("seam_gap", "seams_closed"), ("penetration", "no_penetration"), ("stretch", "stretch")):  # the same quantity: one check, both verdicts
         v = more.pop(k, None)
         if v is not None:
             checks[old] = {**v, **checks[old], "pass": bool(v["pass"] and checks[old]["pass"])}
     checks.update(more)
+    from .straight import check as straight_lines  # a buckled front passes every check above, but its zips and welts bend
+    sl = straight_lines([M["piece"].spec for M in G["meshes"]], job.get("hardware"), Xf, uv, tris, pid)
+    if sl:
+        checks["lines_straight"] = sl
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
@@ -1100,7 +1108,7 @@ def drape(job, out, log, **opts):
         T["render"] = time.time() - t
     return {"outputs": files, "checks": checks, "not_checked": unseen, "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
-            "steps": n_sew + n_pose + n_settle}, "seams": G["seam_report"]}
+            "steps": n_sew + n_pose + i_settle}, "seams": G["seam_report"]}
 
 
 def radial_hull(P, z=(0.40, 1.70), rmax=0.21, dz=0.005, dphi_deg=2.0, axis=(0.0, -0.005), smooth=2, rmax_z=None):

@@ -134,10 +134,11 @@ def test_drape_options_end_to_end(tmp_path):
     kw = dict(render=False, device="cpu", mannequin_res=2.0, pose_s=0.05, settle_s=0.1)
     drape(json.loads(json.dumps(job)), str(tmp_path / "c"), log, h=0.024, sew_s=0.3, checkpoint=str(tmp_path / "ck.npz"), checkpoint_every=24, **kw)
     assert not [e for e, _ in logs if e in ("steps", "settle", "warm_start")]  # off by default
-    drape(json.loads(json.dumps(job)), str(tmp_path / "w"), log, h=0.016, warm_start=str(tmp_path / "c"),
-          settle_tol=1e6, settle_window_s=0.01, settle_min_s=0.03, **{**kw, "settle_s": 0.45})  # a stop still leaves the 0.25 s the settled check looks at
+    r = drape(json.loads(json.dumps(job)), str(tmp_path / "w"), log, h=0.016, warm_start=str(tmp_path / "c"),
+          settle_tol=1e6, settle_window_s=0.01, settle_min_s=0.03, **kw)
     st = [k for e, k in logs if e == "steps"][-1]
-    assert st["sew"] == st["pose"] == 0 and st["settle"] < st["settle_cap"] and st["stopped"] == "settled" and st["settle"] >= 2 * int(0.125 * 480)
+    assert st["sew"] == st["pose"] == 0 and st["settle"] < st["settle_cap"] and st["stopped"] in ("settled", "cap")
+    assert "settled" in r["checks"] and r["metrics"]["steps"] == st["settle"]  # an early stop is still judged, on the steps that ran
     drape(json.loads(json.dumps(job)), str(tmp_path / "s"), log, h=0.024, sew_s=0.3, **{**kw, "pose_s": 0, "settle_s": 0})
     drape(json.loads(json.dumps(job)), str(tmp_path / "p"), log, h=0.016, warm_start=str(tmp_path / "s"), warm_pose=True, **kw)
     st = [k for e, k in logs if e == "steps"][-1]

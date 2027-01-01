@@ -1,5 +1,7 @@
 """Known-answer problems for every solver the judge uses, run on each change (tests/test_judge.py). A solver that
 disagrees with a textbook answer cannot be trusted to judge a design. Each case: expected, got, tolerance, source."""
+import functools
+
 import numpy as np
 from shapely.geometry import Point, Polygon
 
@@ -67,6 +69,12 @@ CASES = [cantilever_stress, cantilever_deflection, move_torque, monte_carlo_prob
 
 
 def run():
+    """every case, solved once per process: they take no input, so a second record in the same process gets the same answers"""
+    return [dict(r) for r in _run()]
+
+
+@functools.lru_cache(maxsize=1)
+def _run():
     out = []
     for fn in CASES:
         r = fn()
