@@ -12,6 +12,8 @@ BAND = {"light": 0.60, "nominal": 0.55, "heavy": 0.48}     # fibre weight fracti
 def layup(plies_per_face=2, fabric_gsm=200.0, core_mm=3.0, core_kg_m3=60.0, bond_gsm=150.0, paint_gsm=200.0, structure=0.25, faces=2):
     """a sandwich panel (faces=2, with a core) or a single skin (faces=1, core_mm=0). structure: share added for ribs, spars,
     inserts and joints. Returns kg/m^2 for each band, the breakdown of the nominal case, and the panel thickness."""
+    if plies_per_face <= 0 or fabric_gsm <= 0 or faces not in (1, 2) or min(core_mm, core_kg_m3, bond_gsm, paint_gsm, structure) < 0:
+        raise ValueError("a layup needs at least one ply of fabric on 1 or 2 faces, and no negative weights or thicknesses")
     out = {}
     for name, wf in BAND.items():
         face = plies_per_face * fabric_gsm / wf

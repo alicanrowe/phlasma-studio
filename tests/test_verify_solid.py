@@ -129,7 +129,7 @@ def test_missing_module_and_empty_stage_are_bad_jobs(tmp_path, monkeypatch, stag
     with pytest.raises(BadJob, match="pip install"):
         go(tmp_path, {stage: [{"name": "p"}]})
     for empty in ([], {}, None, ["x"]):
-        with pytest.raises(BadJob, match="non-empty list"):
+        with pytest.raises(BadJob, match="would check nothing|must be an object"):
             go(tmp_path, {stage: empty})
 
 
@@ -186,7 +186,8 @@ def test_unknown_stage_or_manifest_key_and_an_empty_manifest_never_verify(tmp_pa
     with pytest.raises(BadJob, match="requirments"):
         go(tmp_path, {"modal": [{"name": "p"}]}, requirments=[])
     for stages in ({}, {"fatigue": []}):
-        assert_rejected(*go(tmp_path, stages))
+        with pytest.raises(BadJob, match="nothing"):
+            go(tmp_path, stages)
     assert go(tmp_path, {"modal": [{"name": "p"}], "_why": "a note"}, _doc="a note")[1]["status"] == "verified"
 
 
@@ -198,7 +199,7 @@ def test_every_manifest_in_the_repo_uses_known_keys_and_stages():
     for p in found:
         with open(p) as f:
             m = json.load(f)
-        assert not [k for k in m if k not in V.KEYS and not k.startswith("_")] and not [k for k in m["stages"] if k not in V.STAGES], p
+        V._validate(m)
 
 
 def test_two_specs_with_one_name_both_show(tmp_path, stub):
@@ -263,8 +264,8 @@ def test_warnings_and_assumptions_reach_the_readable_reports(tmp_path, stub):
 
 
 def test_cache_reruns_on_a_changed_limit_part_or_source(tmp_path, stub, monkeypatch):
-    src = tmp_path / "src"
-    src.mkdir()
+    src = tmp_path / "phlasma" / "cad"          # the cache hashes the whole package
+    src.mkdir(parents=True)
     (src / "solid_modal.py").write_text("A = 1")
     monkeypatch.setattr(V, "__file__", str(src / "verify.py"))          # the cache hashes the sources beside verify.py
     man = tmp_path / "man"
@@ -287,8 +288,7 @@ def test_cache_reruns_on_a_changed_limit_part_or_source(tmp_path, stub, monkeypa
     assert ran() == [1, 1, 1] and ran() == [0, 0, 0]
 
 
-@pytest.mark.parametrize("checks, status", [({"solver": {"pass": True}, "requirement_given": {"pass": True}}, "verified"), ({"solver": {"pass": True}, "requirement_given": {"pass": False}}, "failed"),
-                                            ({}, "failed")])
+@pytest.mark.parametrize("checks, status", [({"solver": {"pass": True}, "requirement_given": {"pass": True}}, "verified"), ({"solver": {"pass": True}, "requirement_given": {"pass": False}}, "failed"), ({}, None)])
 def test_run_stage_keeps_a_solid_verbs_failing_check(tmp_path, monkeypatch, checks, status):
     pytest.importorskip("build123d")
     for s in STAGES:
@@ -296,7 +296,12 @@ def test_run_stage_keeps_a_solid_verbs_failing_check(tmp_path, monkeypatch, chec
         setattr(mod, "solid_" + s, lambda job, out, log, **o: {"checks": checks})
         monkeypatch.setitem(sys.modules, mod.__name__, mod)
     (tmp_path / "j.json").write_text("{}")
-    _, rec = go(tmp_path, {"run": [{"name": s, "module": "cad", "verb": "solid_" + s, "job": "j.json"} for s in STAGES]})
+    runs = {"run": [{"name": s, "module": "cad", "verb": "solid_" + s, "job": "j.json"} for s in STAGES]}
+    if status is None:
+        with pytest.raises(BadJob, match="returned no checks"):
+            go(tmp_path, runs)
+        return
+    _, rec = go(tmp_path, runs)
     assert rec["status"] == status and rec["counts"]["failed"] == (0 if status == "verified" else 3)
 
 

@@ -108,34 +108,43 @@ def _bounds(polys):
 
 
 def holes(shape, min_d=0.5):
-    """full cylinders (holes and bosses): diameter, length along the axis, centre and axis. Cylinder faces that are
-    only part of a circle (fillets) are skipped."""
-    out = []
+    """full cylinders (holes and bosses): diameter, length along the axis, centre and axis. A wall written as two half cylinders counts as one, and the
+    ends need not be flat circles (a radial hole in a tube, a hole through a sloped face: the length is then the longest line of the wall).
+    Cylinder faces that never close the circle (fillets, slot ends) are skipped."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    found = []
     for f in shape.faces():
         if _gt(f) != "CYLINDER":
             continue
-        try:
-            r = f.radius
-        except Exception:
+        s = BRepAdaptor_Surface(f.wrapped, True)          # True: the parameter range of this face, not of the endless cylinder
+        cyl = s.Cylinder()
+        r, p, d = cyl.Radius(), cyl.Location(), cyl.Axis().Direction()
+        if 2 * r < min_d:
             continue
-        # a full cylinder has a closed circular edge pair
-        circ = [e for e in f.edges() if _gt(e) == "CIRCLE"]
-        if len(circ) < 2:
+        P, D = np.array([p.X(), p.Y(), p.Z()]), np.array([d.X(), d.Y(), d.Z()])
+        if D[int(np.argmax(np.abs(D)))] < 0:
+            D = -D
+        u = s.LastUParameter() - s.FirstUParameter()
+        va, vb = sorted(float((np.array([q.X(), q.Y(), q.Z()]) - P) @ D) for q in (s.Value(s.FirstUParameter(), v) for v in (s.FirstVParameter(), s.LastVParameter())))
+        foot = P - D * (P @ D)
+        va, vb = va + float(P @ D), vb + float(P @ D)
+        q = f.position_at(0.5, 0.5)
+        n = f.normal_at(q)
+        q, n = np.array([q.X, q.Y, q.Z]), np.array([n.X, n.Y, n.Z])
+        hole = float((foot + D * (q @ D) - q) @ n) > 0          # the outward normal of a hole's wall points at the axis
+        for g in found:                                        # the other half of a split wall: same axis, radius and side, overlapping along the axis
+            if g["hole"] == hole and abs(g["r"] - r) < 1e-4 and np.linalg.norm(g["foot"] - foot) < 1e-3 and np.linalg.norm(g["D"] - D) < 1e-6 and va < g["b"] - 1e-6 and vb > g["a"] + 1e-6:
+                g["u"], g["a"], g["b"] = g["u"] + u, min(g["a"], va), max(g["b"], vb)
+                break
+        else:
+            found.append({"r": r, "foot": foot, "D": D, "a": va, "b": vb, "u": u, "hole": hole})
+    out = []
+    for g in found:
+        if g["u"] < 2 * math.pi - 1e-3:
             continue
-        full = [e for e in circ if abs(e.length - 2 * math.pi * e.radius) < 1e-3 * max(1.0, e.radius)]
-        if len(full) < 2 or 2 * r < min_d:
-            continue
-        a, b = full[0].arc_center, full[1].arc_center
-        L = float((b - a).length)
-        # hole or boss: at a point on the surface, does the outward normal point toward the axis?
-        P = full[0].position_at(0.0)
-        n = f.normal_at(P)
-        cen = (a + b) * 0.5
-        hole = float((cen - P).dot(n)) > 0
-        ax = (b - a)
-        out.append({"d": round(2 * r, 3), "len": round(L, 3), "kind": "hole" if hole else "boss",
-                    "at": [round(cen.X, 2), round(cen.Y, 2), round(cen.Z, 2)],
-                    "axis": [round(ax.X / max(L, 1e-9), 4), round(ax.Y / max(L, 1e-9), 4), round(ax.Z / max(L, 1e-9), 4)]})
+        cen = g["foot"] + g["D"] * (g["a"] + g["b"]) / 2
+        out.append({"d": round(2 * g["r"], 3), "len": round(g["b"] - g["a"], 3), "kind": "hole" if g["hole"] else "boss",
+                    "at": [round(float(x), 2) for x in cen], "axis": [round(float(x), 4) for x in g["D"]]})
     return out
 
 
@@ -251,6 +260,7 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
     if out_dxf:
         import ezdxf
         doc = ezdxf.new("R2010")
+        doc.units = ezdxf.units.MM              # paper millimetres: the sheet is W x H, the part is drawn at the stated scale
         doc.layers.add("VISIBLE", color=7)
         doc.layers.add("HIDDEN", color=8, linetype="DASHED") if "DASHED" in doc.linetypes else doc.layers.add("HIDDEN", color=8)
         doc.layers.add("NOTE", color=2)
@@ -259,6 +269,7 @@ def sheet(shape, title, out_svg, out_dxf=None, size="A3", info=None, bom=None, f
             for pl in pls:
                 msp.add_lwpolyline(pl, dxfattribs={"layer": layer})
         msp.add_text(NOTE, dxfattribs={"layer": "NOTE", "height": 3.0}).set_placement((m + 4, m + 4))
+        msp.add_text(f"{title}   SCALE {_scale_txt(s)} (PAPER MM, SHEET {size}): DO NOT MEASURE OR CUT FROM THIS FILE WITHOUT SCALING IT BACK", dxfattribs={"layer": "NOTE", "height": 3.0}).set_placement((m + 4, m + 9))
         doc.saveas(out_dxf)
     return {"size_mm": [round(sx, 3), round(sy, 3), round(sz, 3)], "scale": _scale_txt(s), "holes": hs, **({"gdt": gd} if gd else {})}
 
@@ -304,6 +315,7 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
     {"datums": {"A": "-z", "B": "-x", "C": "-y"},
      "holes": [{"d_min", "d_max", "size_tol": [lo, hi], "modifier": "MMC"|"RFS"|"LMC", "position": zone, "datums": ["A","B","C"]}],
      "faces": [{"face": "-z", "flatness": 0.05} | {"face": "+z", "parallelism": 0.1, "datum": "A"}]}"""
+    from ..core.jobs import BadJob
     wf, hf, wt, ht = wh
     fxF, fxT = fxs
     placed = {}
@@ -329,8 +341,11 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
     row = 0
     for spec in g.get("holes", []):
         sel = [h for h in hs if spec.get("d_min", 0) <= h["d"] <= spec.get("d_max", 1e9)]
+        rng = f"d {spec.get('d_min', 0):g} to {spec.get('d_max', 1e9):g} mm"
         if not sel:
-            continue
+            raise BadJob(f"gdt: no hole of {rng} on this part (it has {sorted({h['d'] for h in hs})}): the position tolerance would be missing from the sheet")
+        if max(h["d"] for h in sel) - min(h["d"] for h in sel) > 1e-3:
+            raise BadJob(f"gdt: {rng} catches holes of different size {sorted({h['d'] for h in sel})}: one callout states one diameter, give each size its own row")
         lo, hi_ = spec.get("size_tol", [0.0, 0.0])
         d0 = sel[0]["d"]
         mod = spec.get("modifier", "RFS")
@@ -354,6 +369,8 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
         view, kind, hi = _FACE[spec["face"]]
         y = ty + 12 * row
         sym = "flatness" if "flatness" in spec else "parallelism"
+        if sym not in spec:
+            raise BadJob(f"gdt: face {spec['face']}: only flatness and parallelism can be drawn, got {sorted(set(spec) - {'face', 'datum'})}")
         cells = [f"{spec[sym]:.2f}"] + ([spec["datum"]] if sym == "parallelism" else [])
         svg.append(f'<text class="t" x="{tx:.2f}" y="{y - 1.2:.2f}">face {spec["face"]}</text>')
         _fcf(svg, tx, y, sym, cells)

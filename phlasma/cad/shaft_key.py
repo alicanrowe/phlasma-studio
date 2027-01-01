@@ -13,6 +13,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
+from . import generator_contract as GC
 
 # (shaft diameter above, up to and including, key width b, key height h) mm: DIN 6885-1 (1968) as reproduced at fasten.it, 13 Dec 2026
 KEYS = [(6, 8, 2, 2), (8, 10, 3, 3), (10, 12, 4, 4), (12, 17, 5, 5), (17, 22, 6, 6), (22, 30, 8, 7), (30, 38, 10, 8), (38, 44, 12, 8), (44, 50, 14, 9), (50, 58, 16, 10)]
@@ -37,6 +38,7 @@ def shaft_key(job, out, log, **opts):
     for k in ("shaft_diameter_mm", "torque_nm", "hub_length_mm"):
         if k not in req:
             raise BadJob(f"shaft_key: requirements need {k!r}")
+    GC.check_requirements("shaft_key", req, positive=("shaft_diameter_mm", "torque_nm", "hub_length_mm"), zero_ok=("min_key_length_mm",), factors=("safety_factor",))
     os.makedirs(out, exist_ok=True)
     d, T, hub = float(req["shaft_diameter_mm"]), float(req["torque_nm"]), float(req["hub_length_mm"])
     n = float(req.get("safety_factor", 2.0))

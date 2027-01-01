@@ -47,6 +47,9 @@ def shape_check(spec, base="."):
     mesh = trimesh.load(p, force="mesh")
     m = surface_metrics(mesh, spec.get("region"))
     out = {"name": spec["name"], **m, "limits": {}, "pass": True}
+    if m["edges"] == 0 or not (np.isfinite(m["kappa_p95_per_mm"]) and np.isfinite(m["area_mm2"])):  # nothing was measured: r95 = inf would read as a perfect surface
+        out.update(**{"pass": False}, note="no edge between two faces could be measured (loose triangles or non-finite positions)")
+        return out
     r95 = m["r95_mm"]
     if "min_r95_mm" in spec or not any(k in spec for k in ("min_r95_over_spacing", "min_ratio_to_reference")):
         lim = float(spec.get("min_r95_mm", 20.0))
