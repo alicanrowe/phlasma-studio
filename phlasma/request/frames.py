@@ -134,6 +134,9 @@ class Frame:
             return None
         if f.get("depth"):
             p.unsupported.append(f"threaded hole depth {g(f['depth'])} mm")
+        if n is None and pat and pat["k"] == "grid":
+            n = pat["nu"] * pat["nv"]
+            p.derive(key + ".count", n, f"{pat['nu']}*{pat['nv']}", "holes in the grid")
         if n is None:
             if f.get("corners") or pat and pat["k"] == "rect":
                 n = 4
@@ -163,6 +166,7 @@ class Frame:
                 p.unsupported.append(f"{n} holes in a {pat['nu']} x {pat['nv']} grid")
             k.update(layout="points", points=pts, count=len(pts))
             p.assume(key + ".points", pts, "the grid is centred on the part")
+            p.assume("context.grid", [pat["nu"], pat["nv"], pat["d"]], "rows, columns and pitch of the hole grid")
         elif pat and pat["k"] == "bcd":
             k.update(layout="circle", bcd_mm=pat["d"])
         elif pat and pat["k"] == "rect":
@@ -209,13 +213,16 @@ class Frame:
                 k.update(layout="line", **{("dx", "dy")[w]: d[w]})
                 p.derive(key + (".dx", ".dy")[w], d[w], f"{g(host[w])} - 2*{g(inset)}", "hole centres in from both ends")
         elif n in (2, 3, 4):
-            s = round(8 * nom, 3)
             sq = n == 4
             way = {"h": "dx", "v": "dy"}.get(f.get("line")) or direction or "dx"
-            k.update(layout="rect" if sq else "line", **({"dx": s, "dy": s} if sq else {way: s}))
-            p.assume(key + ".dx" if sq or way == "dx" else key + ".dy", s, "hole spacing not stated: 8 screw diameters, MY CHOICE")
-            if sq:
-                p.assume(key + ".dy", s, "hole spacing not stated: 8 screw diameters, MY CHOICE")
+
+            def space(w):          # 8 diameters, less when the stated size leaves no room for 2 diameters to each edge
+                full = self.size.get(u if w == "dx" else v, {})
+                full = full.get("eq") or full.get("max")
+                return round(min(8 * nom, max(2.5 * nom, (full - 4 * nom) / (1 if sq else n - 1))) if full else 8 * nom, 3)
+            k.update(layout="rect" if sq else "line", **({"dx": space("dx"), "dy": space("dy")} if sq else {way: space(way)}))
+            for w in ("dx", "dy") if sq else (way,):
+                p.assume(f"{key}.{w}", k[w], "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE")
         else:
             p.ask(key + ".spacing", f"Where do the {n} holes go (bolt circle or spacing)?")
             k.update(count=1, layout="single")
@@ -336,10 +343,13 @@ def mount_of(fr, default):
     m = fr.p.find("mount")
     for x in m:
         x.used = True
+    if not m:
+        w = next((w for w in ("ceiling", "wall", "table", "bench", "floor") if re.search(rf"\b{w}\b", fr.p.head["word"])), None)
+        m = [{"side": w if w in ("ceiling", "wall") else "floor", "word": w}] if w else m
     if not m:          # "80 mm above the table" also says what it stands on
         for x in fr.p.facts:
-            if x["t"] == "dist" and x["ref"] in ("wall", "table", "bench", "floor", "ceiling", "desk"):
-                m = [{"side": {"wall": "wall", "ceiling": "ceiling"}.get(x["ref"], "floor"), "word": x["ref"]}]
+            if x["t"] == "dist" and (x["ref"] in ("wall", "table", "bench", "floor", "ground", "ceiling", "desk") or x["above"] or x["below"]):
+                m = [{"side": "ceiling" if x["ref"] == "ceiling" or x["below"] else "wall" if x["ref"] == "wall" else "floor", "word": x["ref"]}]
     if any(x["side"] == "wall" for x in m):          # "the side of a machine ... on the machine side"
         up = {x["word"] for x in m if x["side"] == "wall"}
         m = [x for x in m if x["side"] == "wall" or x["word"] not in up]
@@ -540,7 +550,12 @@ def slots(fr):
         if i:
             p.ask("window", "Where do the windows go?")
             break
-        fr.add(id="window", role="mate", kind="window", normal="+z", at=[0, 0, None], w_mm=w["a"], h_mm=w["b"])
+        t = fr.size.get("z", {}).get("eq") if p.frame in ("plate", "disc", "flange", "motor") else None
+        if t is None:
+            p.ask("plate_thickness", "How thick is the plate with the rectangular opening?")
+            break
+        fr.add(id="window", role="mate", kind="cavity", normal="+z", at=[0, 0, None], w_mm=w["a"], l_mm=w["b"], depth_mm=t)
+        p.assume("interfaces.window.depth_mm", t, "a rectangular opening is a pocket as deep as the plate is thick")
         if not w.get("center"):
             p.assume("interfaces.window.at", "centred", "position not stated: in the middle")
     for s in p.find("slot"):
@@ -615,6 +630,10 @@ def spacer(fr):
     if idd:
         fr.bore(idd, "bore", "mate", "+z", [0, 0, None], fit="clearance")
     for i, h in enumerate(hs):
+        if (h.get("n") or 1) > 1 and not h.get("ends"):
+            X, Y = (fr.size.get(a, {}).get("eq") for a in "xy")
+            fr.bolts(h, f"holes{i + 1}", "mate", "+z", [0, 0, None], host=(X, Y) if X and Y and not od else None, bcd=(X, idd["d"] if idd else None) if od and X else None)
+            continue
         if h.get("n") in (None, 1) or h.get("ends"):
             h["n"], h["ends"] = 1, None
             fr.bolts(h, "bore" if not idd and not i else f"hole{i + 1}", "mate", "+z", [0, 0, None])
@@ -826,10 +845,10 @@ def bracket(fr):
     second = next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
     main = both or next((h for h in hs if h is not second), None)
     ld = p.find("load")
-    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "length", "depth", of=(None, "arm"))
+    arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "depth", *(() if R and H else ("length",)), of=(None, "arm"))
     if arm and R is None:
         R = arm["v"]
-    w = fr.dim("width", of=(None, "arm", "plate", "leg"))
+    w = fr.dim("width", of=(None, "arm", "plate", "leg")) or (fr.dim("length") if R and H else None)          # an angle 50 x 50, 80 long
     h = fr.dim("height", of=(None, "plate"))
     t = fr.dim("thickness", of=(None, "plate", "leg", "arm"))
     fr.outer()
@@ -1082,6 +1101,13 @@ def channel(fr):
         fr.bolts(h, f"side{i or ''}", "load" if p.find("load") else "mate", "+y", [None, None, None])
     fr.outer()
     ld = p.find("load")
+    if not ld and len(fr.ifs) < 2:
+        y = round(gap["v"] / 2 + t["v"], 6) if gap and t else None
+        for n, i in (("-y", 1), ("+y", 2)):
+            fr.add(id=f"side{i}", role="mate", kind="pad", normal=n, at=[None, y and (-y if i == 1 else y), None])
+            if y:
+                p.derive(f"interfaces.side{i}.at.1", -y if i == 1 else y, f"{'-' if i == 1 else ''}({g(gap['v'])}/2 + {g(t['v'])})", "outer face of the wall: half the inside width and the sheet")
+        p.assume("interfaces.side", "two plain walls", "nothing is said about the sides of the channel: plain faces")
     if ld:
         if len(fr.ifs) < 2:
             fr.add(id="load", role="load", kind="pad", normal="+z", at=[0, None, None])
@@ -1112,6 +1138,9 @@ def hook(fr):
     k = {"wall": 0, "floor": 2, "ceiling": 2}[side]
     at = [None, 0, None]
     at[k] = r if side != "ceiling" else -r
+    if side == "ceiling" and not any(b.get("bcd_mm") or b.get("dx") for b in fr.ifs):          # under a single screw the hook would block the driver
+        at[0] = round(r / 2 + 10, 3)
+        p.assume("interfaces.load.at.0", at[0], "the hook hangs beside its only screw so that a driver reaches the screw, MY CHOICE")
     fr.add(id="load", role="load", kind="pad", normal="+z", at=at)
     for a, n in (("y", "width"), ("z", "height")):
         fr.size_dim(a, n)

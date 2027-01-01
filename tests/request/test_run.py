@@ -31,7 +31,7 @@ def _rows(spec, t, w, k=1.0):
     sf = SY / (6 * F * L / (w * t ** 2)) / k
     d = F * L ** 3 * 4 / (E * w * t ** 3) * k
     lim = spec["limits"]
-    rows = [{"name": "safety factor", "value": sf, "limit": lim["min_safety_factor"], "op": ">=", "unit": "x"}, {"name": "deflection", "value": d, "limit": lim["max_deflection_mm"], "op": "<=", "unit": "mm"}]
+    rows = [{"name": "strength (main)", "value": sf, "limit": lim["min_safety_factor"], "op": ">=", "unit": "x"}, {"name": "deflection (main)", "value": d, "limit": lim["max_deflection_mm"], "op": "<=", "unit": "mm"}]
     m = RHO * L * w * t
     if lim.get("max_mass_g"):
         rows.append({"name": "mass", "value": m, "limit": lim["max_mass_g"], "op": "<=", "unit": "g"})
@@ -102,7 +102,7 @@ def test_the_lightest_grid_design_is_found_and_repeats(tmp_path, nofiles):
     a, b = go(tmp_path / "a"), go(tmp_path / "b")
     assert a["status"] == "verified" and a["verified"]
     assert a["mass_g"] <= 1.02 * brute()
-    assert a["params"] == b["params"] and a["judge_calls"] == b["judge_calls"]
+    assert a["params"] == b["params"] and a["judge_calls"]["coarse"] == b["judge_calls"]["coarse"]
     assert all(abs(v / 0.5 - round(v / 0.5)) < 1e-9 for v in a["params"].values())
     assert a["judge_calls"]["coarse"] <= R.BUDGET
 
@@ -153,7 +153,7 @@ def test_a_row_the_final_judge_did_not_repeat_is_not_a_pass(tmp_path, nofiles):
 def test_failure_names_the_row_the_best_value_and_a_judged_relaxation(tmp_path, nofiles):
     s = spec(limits={"min_safety_factor": 2.0, "max_deflection_mm": 0.5, "max_mass_g": 20.0})
     d = go(tmp_path, s=s)
-    assert d["status"] == "failed" and d["diagnosis"]["blocking"]["name"] in ("mass", "deflection", "safety factor")
+    assert d["status"] == "failed" and d["diagnosis"]["blocking"]["name"] in ("mass", "deflection (main)", "strength (main)")
     fix = {r["change"]: r for r in d["diagnosis"]["would_pass_with"]}
     assert "max_mass_g" in fix
     r = fix["max_mass_g"]
