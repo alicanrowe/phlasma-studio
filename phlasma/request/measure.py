@@ -342,16 +342,17 @@ class Measured:
 
     def min_wall(self, n=500, seed=0):
         """(thinnest wall mm, where, rays used): from points on the surface straight in to the far side, kept when the far side faces back (within 25 deg), so that a chamfer's or a
-        wedge's edge is not called a wall. Each round hole also sends rays out to its surroundings, 48 around at three heights, which finds the web between a hole and an edge."""
+        wedge's edge is not called a wall. Each round hole also sends rays out to its surroundings, 16 to 48 around (fewer when there are many holes) at three heights, which finds the web between a hole and an edge."""
         a, b, c, N, A = self.tri
         rng = np.random.default_rng(seed)
         i = rng.choice(len(A), n, p=A / A.sum())
         r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
         P = [(1 - r1)[:, None] * a[i] + (r1 * (1 - r2))[:, None] * b[i] + (r1 * r2)[:, None] * c[i]]
         D = [-N[i]]
-        for h in self.holes():
+        hs = self.holes()
+        th = np.linspace(0, 2 * np.pi, 4 * min(12, max(4, 75 // max(len(hs), 1))), endpoint=False)
+        for h in hs:
             u, v = basis(h["axis"])
-            th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
             R = np.cos(th)[:, None] * u + np.sin(th)[:, None] * v
             for f in (0.1, 0.5, 0.9):
                 P.append(h["at"] + h["axis"] * (h["lo"] + f * h["length"]) + R * h["d"] / 2)

@@ -272,6 +272,16 @@ def _slot(M, w, iid):
 
 def _cavity(M, w, iid):
     r = M.cavity_at(w["n"], w["at"])
+    if w.get("d_mm"):                                    # a round one is a hole with a floor or a shoulder, so that a bearing seat with a smaller hole on through is found too
+        p = float(w["at"] @ w["n"])
+        hs = []
+        for e, h in M.holes_near(w["n"], w["at"], 2.0):
+            s = float(h["axis"] @ w["n"])
+            if abs(max(s * h["lo"], s * h["hi"]) - p) < TOL and set(h["ends"]) & {"closed", "step"}:
+                hs.append((abs(h["d"] - w["d_mm"]), e, h))
+        if hs:
+            _, e, h = min(hs, key=lambda x: x[:2])
+            r = {"u": h["d"], "v": h["d"], "d": h["d"], "depth": h["length"], "closed": True, "off_mm": e}
     rows, dims = [], [("d", w.get("d_mm"), "diameter")] if w.get("d_mm") else [("u", w.get("w_mm"), "width"), ("v", w.get("l_mm"), "length")]
     if r and not w.get("d_mm") and w.get("w_mm") and w.get("l_mm") and abs(r["u"] - w["w_mm"]) + abs(r["v"] - w["l_mm"]) > abs(r["v"] - w["w_mm"]) + abs(r["u"] - w["l_mm"]):
         r = {**r, "u": r["v"], "v": r["u"]}              # w and l are not tied to an axis by the contract: take the better match
@@ -282,6 +292,7 @@ def _cavity(M, w, iid):
     if w.get("depth_mm"):
         rows.append(row(f"{iid}: cavity depth error", abs(r["depth"] - w["depth_mm"]) if r else w["depth_mm"], TOL, "<=", "mm", "stated", f"measured {r['depth']:.3f} mm to the floor" if r else "no floor below that point", "",
                         "Is the pocket the right depth?"))
+    rows.append(row(f"{iid}: cavity position error", r["off_mm"] if r else 1e3, TOL, "<=", "mm", "stated", "centre of the opening against the asked centre", "", "Is the pocket where it should be?"))
     return rows, r
 
 
