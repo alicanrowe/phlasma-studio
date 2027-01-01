@@ -200,3 +200,10 @@ def test_files_are_written_reopened_and_sealed(tmp_path):
     assert len(poly.interiors) == 1 and abs(poly.area - (L * d["params"]["w"] - 23.76)) < 1.0
     assert V.accepted(V.verify(V.load(d["files"]["record"]), base=str(tmp_path / "record"), rerun=True))
     assert all(r["ok"] for r in d["rows"]) and any("STEP" in r["name"] for r in d["rows"])
+
+
+def test_a_named_shape_is_kept_even_when_another_family_is_lighter(tmp_path, nofiles):
+    cs = [{**cand("hook", 2, 20), "family": "peg"}, {**cand("ell", 12, 20), "family": "angle"}]
+    d = go(tmp_path / "a", cands=cs, s=spec(text="an L bracket"))
+    assert d["winner"] == "ell" and any(c["id"] == "hook" and "L bracket" in c["why_lost"] for c in d["candidates"])
+    assert go(tmp_path / "b", cands=cs, s=spec(text="a bracket"))["winner"] == "hook"

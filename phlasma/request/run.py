@@ -18,6 +18,7 @@ import heapq
 import json
 import math
 import os
+import re
 import time
 
 from ..core.jobs import BadJob
@@ -325,6 +326,20 @@ def variables(cand, spec):
     return var, fixed, notes
 
 
+# the shape a request names, where the spec has no key for it and a lighter family would otherwise win (an L bracket must not come out as a hook). MY CHOICE of words
+SHAPES = ((r"\b(?:l|angle|right[- ]angled?|90[- ]degree)[- ](?:shaped[- ])?bracket", "angle", "an L bracket"), (r"\bhooks?\b", "peg", "a hook"))
+
+
+def named_shape(spec, cands):
+    """(candidates of the family the request names, the ones left out, what it is called); all of them when it names none or that family has no candidate"""
+    for pat, fam, what in SHAPES:
+        if re.search(pat, spec.get("text") or "", re.I):
+            keep = [c for c in cands if c.get("family") == fam]
+            if keep:
+                return keep, [c for c in cands if c not in keep], what
+    return cands, [], None
+
+
 # ------------------------------------------------------------------------------------------------------------- search
 
 class Topology:
@@ -588,7 +603,7 @@ def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET):
     try:
         if contradictions(spec):
             return None
-        cands = stages["candidates"](spec)
+        cands = named_shape(spec, stages["candidates"](spec))[0]
         if not cands:
             return None
         tops = search_all(spec, cands, judge, log, budget, seed, keep=1)
@@ -834,6 +849,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
     log("candidates", ids=[c["id"] for c in cands])
     if not cands:
         raise Refused(f"no part family here can do this: {stages['why_none'](spec)}")
+    cands, out_of_shape, what = named_shape(spec, cands)
+    left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
     tops = search_all(spec, cands, judge, log, budget, seed)
     win, rec, fin = finalists(tops, judge, log)
@@ -845,13 +862,13 @@ def _make(spec, doc, out, log, stages, judge, opts):
                 d["reason"] += ". It would pass with " + ", or with ".join(r["plain"] for r in d["would_pass_with"])
             else:
                 d["reason"] += ". No single change tried (a stated limit, a larger envelope, a stronger material) gave a design that passes"
-        doc.update(status="failed", reason=d["reason"], diagnosis=d, candidates=summaries(tops, None))
+        doc.update(status="failed", reason=d["reason"], diagnosis=d, candidates=summaries(tops, None) + left_out)
         b = None if d.get("params") is None else next((r for t in tops if t.cand["id"] == d["candidate"] for r in t.seen.values() if r["params"] == d["params"]), None)
         doc["rows"] = b["rows"] if b else []
         doc["rows_are"] = "the closest design tried; it does NOT meet the request and no part files were written"
         return
     from . import files as F
-    doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win))
+    doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
