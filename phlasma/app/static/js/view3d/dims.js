@@ -62,14 +62,17 @@ export class Dims {
     }
     if (!A) { // stand the line further off while it would still run across a turned part
       const to = (k) => [d.a, d.b].map((p) => P(p.map((x, i) => x + d.off[i] * k))), polys = off ? v.rounds() : []; [A, B] = to(1);
-      if (off && v.moved && !this.items.some((o) => o.d.path)) { // from another side: the nearest place to stand that is clear of the part and square to what it measures
-        let best = 1e9; const la = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const near = (must = false) => { // the nearest place to stand that is clear of the part and square to what it measures
+        let best = 1e9, won = null, clear = false; const la = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
         this.sides(d).forEach((o, n) => { for (const k of [1, 1.35, 1.8, 2.4, 3.2, 4.2]) {
           const [p, q] = [d.a, d.b].map((u) => P(u.map((x, i) => x + o[i] * k))), ex = [p[0] - a[0], p[1] - a[1]], el = Math.hypot(...ex), lean = Math.abs(ex[0] * (b[1] - a[1]) - ex[1] * (b[0] - a[0])) / (la * (el || 1)); let over = 0;
           for (let t = 0; t <= 8; t++) if (all.some((c) => within(p[0] + ((q[0] - p[0]) * t) / 8, p[1] + ((q[1] - p[1]) * t) / 8, c, 9))) over++;
-          const c = over * 60 + el + (lean < 0.4 ? 260 : lean < 0.65 ? 60 : 0) + n * 12; if (c < best) { best = c; A = p; B = q; } if (!over) break;
+          const c = over * 60 + el + (lean < 0.4 ? 260 : lean < 0.65 ? 60 : 0) + n * 12; if (c < best) { best = c; won = [p, q]; clear = !over && lean > 0.4; } if (!over) break;
         } });
-      } else if (polys.length) for (let k = 1; k < 14; k *= 1.15) { const [p, q] = to(k); if ([0, 0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88, 1].every((t) => !polys.some((c) => within(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, c, 9)))) { if (k > 1) [A, B] = to(k * 1.08); break; } }
+        if (!won || (must && !clear)) return false; [A, B] = won; return true;
+      };
+      if (off && v.moved && !this.items.some((o) => o.d.path)) near();
+      else if (polys.length) for (let k = 1; k < 14; k *= 1.15) { const [p, q] = to(k); if ([0, 0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88, 1].every((t) => !polys.some((c) => within(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, c, 9)))) { if (!(k > 2 && d.kind === 'diameter' && near(true)) && k > 1) [A, B] = to(k * 1.08); break; } }
     }
     const dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy), m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], o0 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     let out = off && !cloth ? [m[0] - o0[0], m[1] - o0[1]] : [m[0] - mid[0], m[1] - mid[1]], nx, ny;
@@ -128,6 +131,7 @@ export class Dims {
       }
       // every place by the line is taken or on the part: the nearest clear patch of black, if there is one
       if (ok && (!best || cost > 380)) { const [p] = spots; let far = 1e9, got = null; for (let y = y0 + it.hh / 2 + 2; y < low - it.hh / 2; y += 14) for (let x = x0 + it.w / 2 + 2; x <= x1 - it.w / 2 - 2; x += 18) { const d = Math.hypot(x - p[2], y - p[3]); if (d >= far) continue; const q = boxAt(x, y, it); if (taken.some((z) => hit(q, z)) || all.some((o) => over(q, o))) continue; far = d; got = { p: [x, y, p[2], p[3], 99], q, k: -2 }; } if (got && far < (it.pr === 2 ? 130 : 420)) best = got; else if (best && it.pr === 2) best = null; }
+      if (best && it.pr === 2 && !g.cloth && this.items.some((o) => { const l = geo.get(o); return o !== it && o.pr < 2 && o.spot != null && !l.cloth && beside(g, l); })) best = null;
       if (best && best.k >= 0 && it.pr === 2 && cost > 140) best = null; // a size nobody can change is left out rather than tangled
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(x1 - it.w / 2 - 2, Math.max(x0 + it.w / 2 + 2, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(y0 + it.hh / 2 + 2, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
@@ -139,7 +143,8 @@ export class Dims {
   }
   draw(it, g, { p, q }) {
     const [under, ext, run, ticks, lead] = it.g.children, { A, B, a, b } = g;
-    const past = (o0, e, dark) => { const o = leave(o0, e, dark ? g.all : g.round || []); const l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (l < 2) return ''; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; return L(o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5); };
+    const past = (o0, e, dark) => { let o = leave(o0, e, dark ? g.all : g.round || []); if (dark && Math.hypot(o[0] - o0[0], o[1] - o0[1]) > 90) o = leave(o0, e, g.round || []); // never so far from what it measures that the two come apart
+      const l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (l < 2) return ''; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; return L(o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5); };
     ext.setAttribute('d', g.off ? past(a, A, g.dark?.[0]) + past(b, B, g.dark?.[1]) : '');
     const line = g.cloth ? g.cloth.map((u, i) => `${i ? 'L' : 'M'}${f1(u[0])} ${f1(u[1])}`).join('') : g.pin ? [[A, B], [B, A]].map(([p, q]) => { const k = 16 / (g.len || 1); return L(p[0], p[1], p[0] + (p[0] - q[0]) * k, p[1] + (p[1] - q[1]) * k); }).join('') : L(A[0], A[1], B[0], B[1]); run.setAttribute('d', line); under.setAttribute('d', line);
     // end marks: a slash on a straight line, a short bar square to the tape on cloth
@@ -151,6 +156,8 @@ export class Dims {
   }
 }
 
+/** two measured lines so close along one another that they read as one */
+const beside = (g, l) => { const d = (p) => { const x = l.B[0] - l.A[0], y = l.B[1] - l.A[1], q = x * x + y * y || 1, t = Math.min(1, Math.max(0, ((p[0] - l.A[0]) * x + (p[1] - l.A[1]) * y) / q)); return Math.hypot(p[0] - l.A[0] - x * t, p[1] - l.A[1] - y * t); }; let n = 0; for (let k = 0; k <= 10; k++) if (d([g.A[0] + ((g.B[0] - g.A[0]) * k) / 10, g.A[1] + ((g.B[1] - g.A[1]) * k) / 10]) < 15) n++; const back = (p) => { const x = g.B[0] - g.A[0], y = g.B[1] - g.A[1], q = x * x + y * y || 1, t = Math.min(1, Math.max(0, ((p[0] - g.A[0]) * x + (p[1] - g.A[1]) * y) / q)); return Math.hypot(p[0] - g.A[0] - x * t, p[1] - g.A[1] - y * t); }; return n > 2 || (back(l.A) < 15 && back(l.B) < 15); };
 const off_ = (it, v, g) => v.moved && g.off;
 /** a line followed along the cloth, without the small steps of its mesh */
 function even(P, times = 3) { let Q = P.map((p) => [...p]); for (let t = 0; t < times; t++) Q = Q.map((p, i) => (i && i < Q.length - 1 ? p.map((x, k) => (Q[i - 1][k] + 2 * x + Q[i + 1][k]) / 4) : p)); return Q; }

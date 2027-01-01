@@ -37,7 +37,7 @@ export function studioLight(renderer) {
         L += 0.50 * box(n, vec3(0.95, 0.35, 0.9), vec2(0.40, 0.55), 0.40, 0.0);      // weaker twin, right
         L += 5.2 * box(n, vec3(-1.0, -0.18, 0.16), vec2(0.13, 0.95), 0.07, 0.0);     // tall strip, left: the crisp line down a round bar
         L += 6.0 * box(n, vec3(1.0, 0.22, 0.12), vec2(0.07, 0.95), 0.05, 0.0);       // rim strip, right
-        L += 1.25 * panel(n, vec3(-0.60, -1.0, 0.24), vec2(0.90, 0.95), 0.40, 0.18, vec2(-0.70, 0.62)); // beside the camera, for faces that look at us
+        L += 2.35 * panel(n, vec3(-0.60, -1.0, 0.24), vec2(0.90, 0.95), 0.40, 0.18, vec2(-1.05, 0.90)); // beside the camera, for faces that look at us
         L += 0.16 * box(n, vec3(0.9, -1.0, -0.1), vec2(0.5, 0.9), 0.5, 0.0);         // the far side of the camera: keeps the dark end readable
         L *= mix(0.30, 1.0, smoothstep(-0.98, -0.6, n.z));
         gl_FragColor = vec4(vec3(L), 1.0);
@@ -59,7 +59,7 @@ export function lamps() {
   return [[-0.55, 0.5, 1.5, 0.34], [0.5, 0.1, 1.5, 0.16], [-0.05, -0.5, 1.5, 0.18]].map(([x, y, z, power]) => {
     const l = new DirectionalLight(0xffffff, power);
     l.castShadow = true; l.userData.dir = [x, y, z];
-    l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 15; l.shadow.bias = -0.0008;
+    l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 8; l.shadow.bias = -0.0008;
     return l;
   });
 }
@@ -96,7 +96,7 @@ const FINISH = {
   zinc: { mode: 2, flat: 0.32, side: 0.30, lay: 0.10, mark: 0.03, color: [0.60, 0.61, 0.63] },
   bronze: { mode: 2, flat: 0.23, side: 0.22, lay: 0.55, mark: 0.05, color: [0.60, 0.395, 0.215] },
   painted: { mode: 0, flat: 0.42, side: 0.42, lay: 0, mark: 0.05, metalness: 0, color: [0.018, 0.018, 0.019], coat: 0.35 },
-  cast: { mode: 4, flat: 0.44, side: 0.44, lay: 0, mark: 0.10, color: [0.52, 0.525, 0.535] },   // die cast: a fine skin with no direction
+  cast: { mode: 4, flat: 0.42, side: 0.42, lay: 0, mark: 0.022, color: [0.52, 0.525, 0.535] },   // die cast: a fine skin with no direction
   rubber: { mode: 4, flat: 0.80, side: 0.80, lay: 0, mark: 0.06, metalness: 0, color: [0.020, 0.020, 0.021] },
 };
 const BY_MATERIAL = { '8.8_steel': 'blackoxide', bronze: 'bronze', motor: 'painted', bearing_steel: 'polished', music_wire: 'drawn', nickel: 'polished', zinc: 'zinc', zinc_steel: 'zinc' };
@@ -154,7 +154,8 @@ export function surface(m, cloth = false, fin = null) {
         #else
           sp *= uGrain; float mark = fine > 0.0 ? ph_streak(vec2(sp.x / uGrain * 0.25, sp.y), fine) : 0.0;
         #endif
-        float roughnessFactor = clamp(mix(uRough.y, uRough.x, end) + mark * uRough.z, 0.05, 1.0);`)
+        float roughnessFactor = clamp(mix(uRough.y, uRough.x, end) + mark * uRough.z, 0.05, 1.0);
+        float bore = PH_MODE == 2 && end < 0.5 ? smoothstep(0.55, 0.85, -dot(oN, rad)) : 0.0; roughnessFactor = mix(roughnessFactor, 0.5, bore); // the inside of a hole sees mostly its own other side, not the lamps`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         #ifdef USE_ANISOTROPY
           { vec3 along = normalize(normalMatrix * phDir); vec3 T = normalize(cross(normal, along)); tbn = mat3(T, cross(normal, T), normal); }
@@ -166,7 +167,8 @@ export function surface(m, cloth = false, fin = null) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
  float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02); reflectedLight.indirectSpecular *= mix(1.0, 0.34, cutF); reflectedLight.directSpecular *= mix(1.0, 0.3, cutF);
 #endif
-float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.16 + 0.84 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut; reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3; // the lamps are for shadows; the softboxes make the shine`);
+float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.40 + 0.60 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut; { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
+ reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); // the lamps are for shadows; the softboxes make the shine`);
     sh.fragmentShader = `#define PH_MODE ${fin.mode}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
@@ -174,10 +176,10 @@ float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() 
 
 const BUMP = `
 vec3 ph_tilt(vec3 p, vec3 n, vec2 dh, float face){ vec3 sx = dFdx(p), sy = dFdy(p), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1) * face; return normalize(abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2)); }`;
-/** leather, worked out at every pixel from its place on the hide in mm: pores and pebbles close up, soft creases and a wandering shine from further off.
+/** leather, worked out at every pixel from its place on the hide in mm: an even, fine grain and one clean sheen. The folds do the rest.
  *  Nothing repeats, and each scale fades out before it is finer than the picture can carry. */
 function hide(mat, wear = 1) {
-  mat.defines.USE_UV = ''; mat.roughness = 0.42; mat.sheen = 0; mat.specularIntensity = 1;
+  mat.defines.USE_UV = ''; mat.roughness = 0.40; mat.sheen = 0; mat.specularIntensity = 0.6; mat.clearcoat = 0.22; mat.clearcoatRoughness = 0.24; // a waxed face over a soft one
   const u = { uWear: { value: wear } };
   mat.customProgramCacheKey = () => 'phlasma-hide';
   mat.onBeforeCompile = (sh) => {
@@ -188,11 +190,11 @@ function hide(mat, wear = 1) {
       float hd_cell(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(ph_h(i + g), ph_h(i + g + 37.3)) * 0.85, r = g + o - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a)); }
       float hd_fold(vec2 p){ float n = ph_n(p) * 0.65 + ph_n(p * 2.13 + 5.7) * 0.35; return 1.0 - smoothstep(0.0, 0.10, abs(n - 0.5)); }
       float hd_h(vec2 p, vec3 on){ vec2 q = p + 7.0 * vec2(ph_n(p * 0.035) - 0.5, ph_n(p * 0.035 + 19.0) - 0.5);
-        float h = on.x > 0.0 ? 0.10 * on.x * hd_cell(q * 0.85) + 0.03 * on.x * ph_n(q * 3.1) : 0.0;             // pebbles, a bit over a millimetre
-        if (on.y > 0.0) h += on.y * (0.045 * ph_n(q * 0.24 + 3.0) - 0.05 * hd_fold(q * vec2(0.085, 0.06)) * ph_n(q * 0.02)); // pull-up and fine creases
-        return h + (1.15 * ph_n(q * 0.021 + 8.0) + 0.16 * ph_n(q * 0.07 + 2.0)) * uWear; }                        // how the skin lies: soft, hand-sized`)
-      .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(1.2, 3.2, hw), 1.0);
-        float roughnessFactor = clamp(roughness + 0.13 * (ph_n(hp * 0.021) - 0.5) + 0.10 * (ph_n(hp * 0.075 + 4.0) - 0.5) + 0.05 * (1.0 - hon.x), 0.2, 1.0);`)
+        float h = on.x > 0.0 ? 0.085 * on.x * hd_cell(q * 0.95) + 0.02 * on.x * ph_n(q * 3.1) : 0.0;             // pebbles, a millimetre across
+        if (on.y > 0.0) h += on.y * (0.10 * hd_cell(q * 0.34) - 0.035 * hd_fold(q * vec2(0.11, 0.08)) * ph_n(q * 0.03)); // the larger grain and its fine creases
+        return h * uWear; }`)
+      .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(0.7, 2.0, hw), 1.0);
+        float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y), 0.2, 1.0);`)
       .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))), faceDirection); }`);
   };
   return mat;
@@ -232,12 +234,12 @@ export function linen({ mid = [0, 0], waist = 1000 } = {}) {
 export function edgeLight(power = 1, thin = 1) {
   return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, uniforms: { uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
     vertexShader: `attribute vec3 into, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, K, O, E; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vec3 n = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
-      float px = length(cameraPosition - w.xyz) * uPx, r = clamp(0.35, 1.25 * px * uThin, 5.0 * px); vec3 to = normalize(cameraPosition - w.xyz); float s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to); O = s1 * s2 < 0.0 ? 1.0 : 0.0; if ((side < 0.0 && s1 < 0.0) || (side > 0.0 && s2 < 0.0)) r = 0.0; else r *= 1.0 + 0.5 * O; w.xyz += (modelMatrix * vec4(into, 0.0)).xyz * r; w.xyz += normalize(cameraPosition - w.xyz) * px * 1.2; W = w.xyz; N = n; S = side; E = abs(side); K = r / px; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      float px = length(cameraPosition - w.xyz) * uPx, r = clamp(0.5, 1.7 * px * uThin, 6.0 * px); vec3 to = normalize(cameraPosition - w.xyz); float s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to); O = s1 * s2 < 0.0 ? 1.0 : 0.0; if ((side < 0.0 && s1 < 0.0) || (side > 0.0 && s2 < 0.0)) r = 0.0; else r *= 1.0 + 0.5 * O; w.xyz += (modelMatrix * vec4(into, 0.0)).xyz * r; w.xyz += normalize(cameraPosition - w.xyz) * px * 1.2; W = w.xyz; N = n; S = side; E = abs(side); K = r / px; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `varying vec3 N, W; varying float S, K, O, E; uniform float uRot, uPower;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
         float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
         float e = mix(abs(S), max(0.0, E), O), body = mix(1.0, smoothstep(0.0, 0.5, e) * 0.8, O) * (1.0 - smoothstep(0.35, 1.0, e)); // on the outline itself it stands just inside, or it would break into dashes
-        gl_FragColor = vec4(vec3(1.0), clamp(0.10 + k * 0.8, 0.0, 0.95) * body * uPower); }` });
+        gl_FragColor = vec4(vec3(1.0), clamp(0.13 + k * 0.85, 0.0, 0.95) * body * uPower); }` });
 }
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
