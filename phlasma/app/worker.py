@@ -44,7 +44,9 @@ def work(root):
             job["_parent"] = os.path.join(runs.root_of(a["parent"]), "out")  # an edited garment starts from the one it was edited from
         if a["module"] == "garment" and a["verb"] in ("vest", "skirt"):
             from . import garment_view
+            from .words import length_unit
             garment_view.cloth(root, a["job"])
+            job["_unit"] = length_unit(a["verb"], a.get("request"))          # the words on the pattern and the lists are in what the person measures in
         fn = verbs(a["module"])[a["verb"]]
         if a["verb"] == "make":
             from . import make_view

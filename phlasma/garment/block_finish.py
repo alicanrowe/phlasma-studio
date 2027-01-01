@@ -147,9 +147,12 @@ def strain(skin, meshes, X):
     T = np.vstack([M["tris"] + M["offset"] for M in meshes])
     D = np.stack([uv[T[:, 1]] - uv[T[:, 0]], uv[T[:, 2]] - uv[T[:, 0]]], -1)
     E = np.stack([X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]], -1)
-    G = E @ np.linalg.inv(D)
-    e = (np.linalg.svd(G, compute_uv=False)[:, 0] - 1.0) * 100.0
     A = 0.5 * np.abs(np.linalg.det(D))
+    flat = A > 1e-12          # m2. The mesh can hold a triangle whose three corners lie on one straight edge: there is no cloth in it, and its stretch is nought over nought
+    D[~flat] = np.eye(2)
+    G = E @ np.linalg.inv(D)
+    e = np.where(flat, (np.linalg.svd(G, compute_uv=False)[:, 0] - 1.0) * 100.0, 0.0)
+    A = np.where(flat, A, 0.0)
     top, bot = np.zeros(len(uv)), np.zeros(len(uv))
     for c in range(3):
         np.add.at(top, T[:, c], e * A), np.add.at(bot, T[:, c], A)

@@ -36,20 +36,74 @@ def test_edges_sewn_together_carry_one_letter_and_one_length(verb, job):
 
 @pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760})])
 def test_printed_sheets_show_all_of_every_piece_and_none_is_almost_empty(verb, job):
-    from shapely.affinity import translate
+    from shapely.affinity import rotate, translate
     from shapely.geometry import Polygon, box
     from shapely.ops import unary_union
-    BP, *_, drawn, _ = _pattern(verb, job)
-    shapes = [Polygon(L[0][1] + o) for L, _, o in drawn]
-    place, tiles = BP.sheets(shapes)
-    laid = [translate(g, *q) for g, q in zip(shapes, place)]
-    windows = [box(x, y, x + BP.TILE[0], y + BP.TILE[1]) for _, _, x, y in tiles]
+    from phlasma.garment import block_print as PR
+    *_, drawn, _ = _pattern(verb, job)
+    shapes, tile = [Polygon(L[0][1]) for L, _, _ in drawn], PR.PAPER["cm"]["tile"]
+    place, tiles = PR.nest(shapes, tile)
+    laid = [translate(rotate(g, a, origin=(0, 0)), x, y) for g, (a, x, y) in zip(shapes, place)]
+    assert len(tiles) <= {"vest": 17, "skirt": 23}[verb]          # 21 and 31 before the pieces could be turned
+    windows = [box(x, y, x + tile[0], y + tile[1]) for _, _, x, y in tiles]
     assert unary_union(laid).difference(unary_union(windows)).area < 1e-6 and all(a.distance(b) > 1 for i, a in enumerate(laid) for b in laid[:i])
     assert min(unary_union(laid).intersection(w).area for w in windows) > 0.02 * windows[0].area
     for r, c, x, y in tiles:          # neighbours overlap by exactly LAP, so their crosses meet
         for r2, c2, x2, y2 in tiles:
             if (r2, c2) == (r, c + 1):
-                assert x2 - x == pytest.approx(BP.TILE[0] - BP.LAP) and y2 == pytest.approx(y)
+                assert x2 - x == pytest.approx(tile[0] - PR.LAP) and y2 == pytest.approx(y)
+
+
+@pytest.mark.parametrize("unit", ["cm", "in"])
+@pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760})])
+def test_no_word_is_cut_by_a_join_or_lies_on_another(verb, job, unit):
+    from shapely.geometry import LineString, Polygon, box
+
+    from phlasma.garment import block_print as PR
+    BP, *_, drawn, _ = _pattern(verb, job)
+    tile = PR.PAPER[unit]["tile"]
+    place, tiles = PR.nest([Polygon(L[0][1]) for L, _, _ in drawn], tile)
+    windows = [box(x, y, x + tile[0], y + tile[1]) for _, _, x, y in tiles]
+    for (L, W, _), (a, x, y) in zip(drawn, place):
+        one = PR._lay(L, W, a, (x, y))
+        got = PR.words(*one, windows)
+        assert sorted(q[0] for q in got) == sorted(q[0] for q in W)
+        at = [PR._box(p, BP.wide(t, h), h, r).buffer(-1.4) for t, p, h, r in got]
+        grain = [LineString(P) for k, P, _ in one[0] if k == "GRAIN"]
+        assert all(any(w.contains(b) for w in windows) for b in at) and not any(b.intersects(c) for i, b in enumerate(at) for c in [*at[:i], *grain])
+
+
+@pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760}), ("skirt", {"waist_mm": 980, "length_mm": 780, "flare_mm": 400})])
+def test_the_copy_shop_sheets_hold_whole_pieces_apart(verb, job):
+    from shapely.affinity import rotate, translate
+    from shapely.geometry import Polygon, box
+
+    from phlasma.garment import block_print as PR
+    *_, drawn, _ = _pattern(verb, job)
+    shapes = [Polygon(L[0][1]) for L, _, _ in drawn]
+    place, sheets = PR.pack(shapes, PR.PAPER["cm"]["roll"])
+    on = [(n, translate(rotate(g, a, origin=(0, 0)), x, y)) for g, (n, a, x, y) in zip(shapes, place)]
+    assert all(box(0, 0, *sheets[n]).buffer(-14).contains(g) for n, g in on) and all(g.distance(h) > 7 for i, (n, g) in enumerate(on) for m, h in on[:i] if m == n)
+    assert all(w <= PR.WIDEST for w, _ in sheets) and PR.pack([box(0, 0, 1500, 1500)], (841.0, 1189.0)) is None
+
+
+def test_type_is_as_wide_as_the_font_says():
+    """the widths of Helvetica as matplotlib ships them (Adobe Core 14 AFM)"""
+    import os
+    matplotlib = pytest.importorskip("matplotlib")
+
+    from phlasma.garment import block_pattern as BP
+    afm = open(os.path.join(matplotlib.get_data_path(), "fonts", "pdfcorefonts", "Helvetica.afm")).read()
+    w = {int(m[1]): int(m[2]) for m in re.finditer(r"^C (\d+) ; WX (\d+)", afm, re.M)}
+    assert all(w[c] == BP.AFM[c - 32] for c in range(32, 127) if c not in (39, 96))          # those two are other characters in the font's own order
+
+
+def test_a_pattern_in_inches_says_inches(tmp_path):
+    BP, pieces, seams, *_ = _pattern("vest", {"chest_mm": 1066.8})
+    edges, key = BP.marks(pieces, seams, "in")
+    assert all(t.endswith(" in") or t == "Dart" for p in pieces for *_, t in edges[p.name]) and BP.cm(946.15, "in") == "37 1/4 in" and BP.small(9.525, "in") == "3/8 in" and BP.cm(304.8, "in") == "12 in"
+    say = " ".join([*BP.order("vest", pieces, 9.525, True, 400, 3.5, "in"), *(f"{r['spec']} {r['note']}" for r in BP.shopping("vest", pieces, 9.525, 1524, 700, True, "", "black", 0.5, 400, 9000, 0.8, "in"))])
+    assert " cm" not in say and "3/8 in" in say and not re.search(r"\d+ mm(?! (?:thick|teeth))", say)
 
 
 def test_pattern_svg_is_black_with_no_background_and_the_dxf_is_closed_in_mm(tmp_path):

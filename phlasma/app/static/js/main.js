@@ -193,7 +193,7 @@ async function told() {
 
 // ---- solving
 async function start(body, own) {
-  const info = await api.start(body);
+  const info = await api.start(body); if (info.job) body = { ...body, job: info.job, why: info.why }; // a garment's assumed sizes follow the one that changed
   if (!LIVE.includes(info.status)) { // these numbers have been worked out before: that version is the answer
     if (info.id === get().view?.id) { discard(); set({ live: null }); return go(`/run/${info.id}`); }
     known = info.reused ? { id: info.id, say: body.parent ? `You’ve solved this before. It’s version ${info.version}.` : 'You’ve asked for this before, so here is the same part.' } : null; if (get().live) { stop?.(); stop = null; set({ live: null }); } return go(`/run/${info.id}`);

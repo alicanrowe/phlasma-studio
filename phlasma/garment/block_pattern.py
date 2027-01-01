@@ -1,7 +1,7 @@
-"""The pattern ready to cut: DXF and SVG at full size, and a PDF at full size on A4 sheets to print and tape together. All three carry the same lines.
+"""The pattern ready to cut: DXF and SVG at full size. The sheets to print are in block_print.py; all of them carry the same lines.
 Millimetres; layers CUT, STITCH, FOLD, GRAIN, NOTCH, TEXT. Two edges sewn to each other carry the same letter. Also the sewing order and the shopping list."""
 import html
-import zlib
+import re
 
 import numpy as np
 
@@ -33,18 +33,60 @@ def layout(pieces, sa, width):
 
 
 def sewn(p, edges, folds=()):
-    """the same letters and lengths for the window's pattern view: [{text, at, turn}], only the edges that are sewn to another piece"""
-    return [{"text": t, "at": np.round(c, 1).tolist(), "turn": round(float(r), 1)} for e, a, b, t in edges if t[1:2] == " " or t.startswith("Zip") for c, r in [along(p, e, a, b, 8.0, SMALL)]]
+    """the same letters and lengths for the window's pattern view: [{text, at, turn}], the edges that are sewn to another piece and the centre back. A band is too low for its words to sit
+    along its edge: they go in the middle of it"""
+    band, mid = np.ptp(p.outline()[:, 1]) <= 90, p.outline()[:, 1].mean()
+    out = []
+    for e, a, b, t in edges:
+        t = re.sub(r"^Centre back.*, ", "Centre back ", t)
+        if t[1:2] == " " or t.startswith(("Zip", "Centre back")):
+            if t.startswith("Centre back"):          # below the notch where the zip ends, not across it
+                cuts = sorted({a, b, *(f for n, f in p.notches if n == e and a < f < b)})
+                a, b = max(zip(cuts, cuts[1:]), key=lambda q: q[1] - q[0])
+            c, r = along(p, e, a, b, 11.0, SMALL)
+            out.append({"text": t, "at": np.round([c[0], mid] if band else c, 1).tolist(), "turn": 0.0 if band else round(float(r), 1)})
+    return out
 
 
 PLAIN = {"hem_f": "Hem", "hem_s": "Hem", "armhole_l": "Armhole", "armhole_r": "Armhole", "top": "Top edge", "neck": "Neckline"}          # an edge that is sewn to nothing
 
 
-def cm(mm):
-    return f"{mm / 10:.1f} cm"
+def _inches(mm, part):
+    """the nearest 1/part of an inch, as a tape reads it: "7 5/8 in\""""
+    from math import gcd
+    n = max(1, round(mm / 25.4 * part))
+    k, r = divmod(n, part)
+    g = gcd(r, part)
+    return f"{k} {r // g}/{part // g} in" if r and k else f"{r // g}/{part // g} in" if r else f"{k} in"
 
 
-def marks(pieces, seams):
+def cm(mm, unit="cm"):
+    """a length on the pattern: centimetres, or inches to the nearest eighth when the sizes were given in inches"""
+    return _inches(mm, 8) if unit == "in" else f"{mm / 10:.1f} cm"
+
+
+def small(mm, unit="cm"):
+    """a seam allowance or the like: millimetres, or inches to the nearest sixteenth"""
+    return _inches(mm, 16) if unit == "in" else f"{mm:g} mm"
+
+
+class Words(tuple):
+    """(text, place, height, angle) written along an edge. `spots` = every (place, angle) along that edge it could stand at as well, nearest to the middle first: paper is printed in
+    sheets, and no word is cut in two by a join"""
+    spots = ()
+
+
+# widths of the characters from space to ~, in thousandths of the type size: Adobe's Helvetica.afm (Core 14 AFM files, version 002.000), the font every PDF reader has
+AFM = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, *[556] * 10, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
+       278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
+
+
+def wide(text, h):
+    """mm: how long a line of Helvetica is with figures about h tall (type size 1.35 h)"""
+    return sum(AFM[ord(c) - 32] if 32 <= ord(c) < 127 else 584 for c in text) * 1.35 * h / 1000.0
+
+
+def marks(pieces, seams, unit="cm"):
     """what to write along each edge, so that the pieces can be measured and matched: a letter that its partner carries too, and the length of the stitch line
     -> ({piece name: [(edge, from, to, text)]}, [(letter, piece, piece, mm)])"""
     out, key, used = {p.name: [] for p in pieces}, [], {p.name: set() for p in pieces}
@@ -64,12 +106,12 @@ def marks(pieces, seams):
             continue
         if ea == "back":          # a skirt's zip ends at the notch; the seam goes on
             tag = "Centre back, zip above the notch,"
-        out[a.name].append((ea, a0, a1, f"{tag} {cm(mm)}"))
-        out[b.name].append((eb, b0, b1, f"{tag} {cm(draft.length(b.line(eb)) * (b1 - b0))}"))
+        out[a.name].append((ea, a0, a1, f"{tag} {cm(mm, unit)}"))
+        out[b.name].append((eb, b0, b1, f"{tag} {cm(draft.length(b.line(eb)) * (b1 - b0), unit)}"))
     for p in pieces:
         for e in p.edges:
             if e not in used[p.name] and draft.length(p.line(e)) > 60:
-                out[p.name].append((e, 0.0, 1.0, f"{PLAIN.get(e, e.replace('_', ' ').capitalize())} {cm(draft.length(p.line(e)))}"))
+                out[p.name].append((e, 0.0, 1.0, f"{PLAIN.get(e, e.replace('_', ' ').capitalize())} {cm(draft.length(p.line(e)), unit)}"))
     return out, key
 
 
@@ -86,7 +128,7 @@ def along(p, e, a, b, off, h):
     return q[1] + n * (off + bow + h / 2), ang
 
 
-def lines(p, sa, sheet, folds=(), edges=()):
+def lines(p, sa, sheet, folds=(), edges=(), unit="cm"):
     """everything drawn for one piece: [(layer, polyline, closed)], [(text, place, height, None or the angle of words centred there)]. edges = this piece's own from marks(). folds = [(edge, mm inside it, how far down from its top, or None for all of it)]"""
     L = [("CUT", p.cut_line(sa), True), ("STITCH", p.outline(), True)]
     for e, d, upto in folds:
@@ -109,13 +151,22 @@ def lines(p, sa, sheet, folds=(), edges=()):
         c = p.line("dart_f")[-1] if p.line("dart_f")[-1][1] > p.line("dart_f")[0][1] else p.line("dart_f")[0]
         L += [("NOTCH", c + np.array([[-4.0, 0], [4, 0]]), False), ("NOTCH", c + np.array([[0, -4.0], [0, 4]]), False)]
     w, tall = np.ptp(p.cut_line(sa), axis=0), np.ptp(p.outline()[:, 1]) > 90
-    name, size = p.name[:1].upper() + p.name[1:], f"{w[0] / 10:.1f} x {w[1] / 10:.1f} cm as cut"
-    words = [name, f"Cut {p.cut} in {sheet}, grain along the arrow", f"Seam allowance {sa:g} mm, included" if sa else "No seam allowance", size] if tall else [name, f"Cut {p.cut} in {sheet}, {size}"]
+    name, size = p.name[:1].upper() + p.name[1:], f"{_bare(w[0], unit)} x {cm(w[1], unit)} as cut"
+    words = [name, f"Cut {p.cut} in {sheet}, grain along the arrow", f"Seam allowance {small(sa, unit)}, included" if sa else "No seam allowance", size] if tall else [name, f"Cut {p.cut} in {sheet}, {size}"]
     at, step = label_at(p), 11.0 if tall else 8.0
     W = [(t, at - [0, step * i], HEAD if not i else SMALL, None) for i, t in enumerate(words)]
     for e, a, b, t in edges:
-        W.append((t, *(lambda c: (c[0], SMALL, c[1]))(along(p, e, a, b, 3.0 + max([d for f, d, _ in folds if f == e], default=0.0), SMALL))))
+        off, run = 3.0 + max([d for f, d, _ in folds if f == e], default=0.0), draft.length(p.line(e)) * (b - a)
+        reach = max(0.0, (run - wide(t, SMALL)) / 2 / run - 0.01) * (b - a)          # how far it can move from the middle and still be on its own stretch
+        spots = [along(p, e, a + k, b + k, off, SMALL) for k in (reach * q for q in (0, .15, -.15, .3, -.3, .45, -.45, .6, -.6, .8, -.8, 1, -1))]
+        w = Words((t, spots[0][0], SMALL, spots[0][1]))
+        w.spots = spots
+        W.append(w)
     return L, W
+
+
+def _bare(mm, unit):
+    return cm(mm, unit).rsplit(" ", 1)[0]
 
 
 HEAD, SMALL = 8.0, 5.0          # mm: a piece's name, and everything else that is written on it
@@ -173,176 +224,38 @@ def write_svg(path, drawn, title, width, used):
         fh.write("\n".join(s) + "\n</g>\n</svg>\n")
 
 
-# ---- the printable file: black on white paper, drawn at full size, cut into A4 sheets
-PT = 72 / 25.4
-PAGE, TILE, LAP = (210.0, 297.0), (190.0, 260.0), 10.0  # mm: sheet, drawn window (it fits US letter paper too), overlap
-
-
-def _esc(t):
-    return t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)").encode("latin-1", "replace").decode("latin-1")
-
-
-def sheets(shapes):
-    """how to lay the pieces out for printing: each goes where it adds the fewest sheets, and no sheet is left with only a sliver on it
-    shapes = polygons, mm -> ([(dx, dy)], [(row, column, x, y)]) with x, y the lower left corner of each sheet's window"""
-    import shapely
-    import shapely.affinity
-    C, nx, ny = 10.0, int(round((TILE[0] - LAP) / 10)), int(round((TILE[1] - LAP) / 10))          # worked out in squares of 10 mm; the first row and column of each sheet's are on the sheet before too
-    masks = []
-    for g in shapes:
-        x0, y0, x1, y1 = g.bounds
-        X, Y = np.meshgrid(x0 + C * np.arange(int((x1 - x0) // C) + 1), y1 - C * np.arange(int((y1 - y0) // C) + 1))
-        masks.append(shapely.intersects(g, shapely.box(X, Y - C, X + C, Y)))
-    R, Q = (sum(-(-m.shape[k] // n) + 1 for m in masks) for k, n in ((0, ny), (1, nx)))
-    R = min(R, max(-(-m.shape[0] // ny) for m in masks) + 2)
-    full, place = np.zeros((R * ny, Q * nx), bool), [None] * len(shapes)
-    near = np.zeros_like(full)          # the pieces so far and one square round them
-    for k in sorted(range(len(shapes)), key=lambda k: -shapes[k].area):
-        m, own = masks[k], full.copy()
-        own[::ny], own[:, ::nx] = False, False
-        now = own.reshape(R, ny, Q, nx).sum((1, 3))
-        h, w = m.shape
-        edge = np.nonzero(full.any(0))[0].max(initial=-1) + 1
-        best = None
-        for py in range(ny):
-            for px in range(nx):
-                a = np.zeros((-(-(py + h) // ny) * ny, -(-(px + w) // nx) * nx), bool)
-                a[py:py + h, px:px + w] = m
-                a[::ny], a[:, ::nx] = False, False
-                hit = a.reshape(a.shape[0] // ny, ny, a.shape[1] // nx, nx).sum((1, 3))
-                for r in range(R - hit.shape[0] + 1):
-                    for c in range(min(Q - hit.shape[1], edge // nx + 1) + 1):
-                        old, y, x = now[r:r + hit.shape[0], c:c + hit.shape[1]], r * ny + py, c * nx + px
-                        new = (hit > 0) & (old == 0)
-                        least = min(int((hit + old)[hit > 0].min()), 40)          # squares on the emptiest sheet it touches
-                        score = (int(new.sum()), -least, max(edge, x + w), y)
-                        if (best is None or score < best[0]) and not (near[y:y + h, x:x + w] & m).any():
-                            best = (score, y, x)
-        _, y, x = best
-        full[y:y + h, x:x + w] |= m
-        b = np.pad(full, 1)
-        near = b[1:-1, 1:-1] | b[:-2, 1:-1] | b[2:, 1:-1] | b[1:-1, :-2] | b[1:-1, 2:]
-        place[k] = (x * C - shapes[k].bounds[0], -y * C - shapes[k].bounds[3])
-    laid = shapely.union_all([shapely.affinity.translate(g, *q) for g, q in zip(shapes, place)])
-    see = {(r, c): shapely.box(c * nx * C, -r * ny * C - TILE[1], c * nx * C + TILE[0], -r * ny * C) for r in range(R) for c in range(Q)}
-    see = {k: b for k, b in see.items() if laid.intersects(b)}
-    for k in sorted(see, key=lambda k: laid.intersection(see[k]).area):          # a sheet goes only when the others show all that is on it
-        rest = shapely.union_all([b for q, b in see.items() if q != k])
-        if laid.intersection(see[k]).difference(rest).is_empty:
-            del see[k]
-    r0, c0 = (min(k[i] for k in see) for i in (0, 1))
-    return place, [(r - r0, c - c0, *see[r, c].bounds[:2]) for r, c in sorted(see)]
-
-
-def write_pdf(path, drawn, title, todo, key=()):
-    """-> number of sheets, the cover included. key = the seams from marks(), listed on the cover"""
-    from shapely.geometry import LineString, Polygon, box
-    place, tiles = sheets([Polygon(L[0][1] + o) for L, _, o in drawn])
-    drawn = [(L, W, o + np.array(q)) for (L, W, o), q in zip(drawn, place)]
-    lo, hi = (np.array([f(t[2] + a * TILE[0] for t in tiles), f(t[3] + a * TILE[1] for t in tiles)]) for f, a in ((min, 0), (max, 1)))
-    style = {"CUT": "0.35 w [] 0 d 0 G", "STITCH": "0.25 w [4 2] 0 d 0.35 G", "FOLD": "0.2 w [1 1.6] 0 d 0.35 G", "GRAIN": "0.3 w [] 0 d 0 G", "NOTCH": "0.35 w [] 0 d 0 G"}
-
-    def poly(P, close=False):
-        return " ".join(f"{x:.2f} {y:.2f} {'l' if i else 'm'}" for i, (x, y) in enumerate(P)) + (" s" if close else " S")
-
-    def text(x, y, h, w, turn=None):
-        if turn is None:
-            return f"BT /F1 {h * 1.35:.2f} Tf {x:.2f} {y:.2f} Td ({_esc(w)}) Tj ET"
-        c, n, half = np.cos(np.radians(turn)), np.sin(np.radians(turn)), 0.5 * 0.5 * 1.35 * h * len(w)          # Helvetica is about half its size wide
-        return f"BT /F1 {h * 1.35:.2f} Tf {c:.4f} {n:.4f} {-n:.4f} {c:.4f} {x - half * c + h / 2 * n:.2f} {y - half * n - h / 2 * c:.2f} Tm ({_esc(w)}) Tj ET"
-    mx, my = (PAGE[0] - TILE[0]) / 2, (PAGE[1] - TILE[1]) / 2
-    pages, edge, mx = [], mx, 15.0
-    # cover: how to check the scale, which sheet goes where, the sewing order
-    s = [text(mx, 276, 4.6, title), text(mx, 269, 3.0, "Print every sheet at 100 %, never fit to page."), text(mx, 264, 3.0, "Measure this square first: it must be exactly 100 mm on each side."), style["CUT"], poly([[mx, 158], [mx + 100, 158], [mx + 100, 258], [mx, 258]], True), text(mx + 34, 206, 4, "100 x 100 mm")]
-    k = min(70.0 / (hi[0] - lo[0]), 95.0 / (hi[1] - lo[1]))
-    ox, oy = mx + 108, 258.0
-    s += ["0.15 w [] 0 d 0.5 G"] + [poly(np.array([[x, y], [x + TILE[0], y], [x + TILE[0], y + TILE[1]], [x, y + TILE[1]]]) * k + [ox - lo[0] * k, oy - hi[1] * k], True) for _, _, x, y in tiles]
-    s += [style["CUT"]] + [poly((L[0][1] + o) * k + [ox - lo[0] * k, oy - hi[1] * k], True) for L, _, o in drawn]
-    s += [text(ox + (x - lo[0] + 20) * k, oy + (y - hi[1] + 20) * k, 2.2, f"{chr(65 + r)}{c + 1}") for r, c, x, y in tiles]
-    y = 148.0
-    s.append(text(mx, y, 4.2, "Order of work"))
-    for i, t in enumerate(todo):
-        row, rows = "", []
-        for w in f"{i + 1}. {t}".split():
-            if len(row) + len(w) > 112:
-                rows.append(row), (row := "   ")
-            row += (" " if row.strip() else "") + w
-        for w in rows + [row]:
-            y -= 5.2
-            s.append(text(mx, y, 2.7, w))
-        y -= 1.2
-    if key:
-        y -= 8
-        s.append(text(mx, y, 4.2, "Edges with the same letter are sewn together"))
-        for i, (tag, a, b, mm) in enumerate(key):
-            s.append(text(mx + 92 * (i % 2), y - 6 - 5.2 * (i // 2), 2.7, f"{tag}   {a} to {b}, {cm(mm)}"))
-    pages.append(s)
-    mx = edge
-    for r, c, x, y in tiles:
-        o = np.array([mx - x, my - y])
-        win = box(x - 1, y - 1, x + TILE[0] + 1, y + TILE[1] + 1)
-        s = [f"q {mx:.2f} {my:.2f} {TILE[0]:.2f} {TILE[1]:.2f} re W n"]
-        for L, W, d in drawn:
-            for layer, P, close in L:
-                Q = P + d
-                Q = np.vstack([Q, Q[:1]]) if close else Q
-                if LineString(Q).intersects(win):
-                    s += [style[layer], poly(Q + o)]
-            s += [text(*(at + d + o), h, w, turn) for w, at, h, turn in W if win.intersects(box(*(at + d - [0, 5]), *(at + d + [150, 12])) if turn is None else box(*(at + d - 40), *(at + d + 40)))]
-        s += ["Q", "0.12 w [] 0 d 0.6 G", poly([[mx, my], [mx + TILE[0], my], [mx + TILE[0], my + TILE[1]], [mx, my + TILE[1]]], True)]
-        for a in (mx + LAP / 2, mx + TILE[0] - LAP / 2):  # crosses in the middle of the overlap: lay one sheet's on the next one's
-            for b in (my + LAP / 2, my + TILE[1] - LAP / 2):
-                s += [poly([[a - 3, b], [a + 3, b]]), poly([[a, b - 3], [a, b + 3]])]
-        s.append(text(mx, my - 6, 3.2, f"Sheet {chr(65 + r)}{c + 1}. Lay its crosses on the next sheet's crosses."))
-        pages.append(s)
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
-    kids = []
-    for s in pages:
-        z = zlib.compress((f"{PT:.6f} 0 0 {PT:.6f} 0 0 cm\n" + "\n".join(s)).encode("latin-1"))
-        objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(z) + z + b"\nendstream")
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE[0] * PT:.2f} {PAGE[1] * PT:.2f}] /Resources << /Font << /F1 3 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
-        kids.append(f"{len(objs)} 0 R")
-    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()
-    out, at = bytearray(b"%PDF-1.4\n"), []
-    for i, b in enumerate(objs):
-        at.append(len(out))
-        out += b"%d 0 obj\n" % (i + 1) + b + b"\nendobj\n"
-    x = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
-    with open(path, "wb") as fh:
-        fh.write(out)
-    return len(pages)
-
-
 # ---- words for the person who makes it
-def order(verb, pieces, sa, leather, zip_mm, setback):
+def order(verb, pieces, sa, leather, zip_mm, setback, unit="cm"):
     """-> [sentence]: what is left to do, in the order it is done"""
-    dart = any("dart_f" in p.edges for p in pieces)
+    dart, mm = any("dart_f" in p.edges for p in pieces), lambda v: small(v, unit)
+    zip_long = cm(zip_mm, unit) if unit == "in" else f"{zip_mm:.0f} mm"
     hold = "Hold the edges with clips, not pins: a pin leaves a hole in leather." if leather else "Pin the edges together at the notches."
     press = "glue the allowances open and tap them flat" if leather else "press the allowances open"
-    edge = f"turn {sa:g} mm to the inside and topstitch it 6 mm from the fold" if sa else "leave it raw, or bind it: this pattern has no allowance to turn"
+    edge = f"turn {mm(sa)} to the inside and topstitch it {mm(6)} from the fold" if sa else "leave it raw, or bind it: this pattern has no allowance to turn"
     cut = f"Cut the pieces ({', '.join(f'{p.name} x{p.cut}' for p in pieces)}) with the grain arrow along the {'backbone of the hide' if leather else 'length of the cloth'}, and mark every notch{' and both dart tips' if dart else ''}."
     sew = ["Cut and sew a trial in cheap cloth first. Nothing here has been sewn yet, only simulated.", cut, hold]
     if verb == "vest":
         sew += ([f"Close the two front darts from the hem up to the tip, then {'glue' if leather else 'press'} each fold toward the side."] if dart else [])
-        sew += [f"Sew the shoulder seams, then {press}.", f"Sew the side seams, matching the waist notches, then {press}.", "Topstitch both sides of each seam, 3 mm from it.",
+        sew += [f"Sew the shoulder seams, then {press}.", f"Sew the side seams, matching the waist notches, then {press}.", f"Topstitch both sides of each seam, {mm(3)} from it.",
                 f"Neckline and armholes: {edge}." + (" Snip the curves first." if sa else ""), f"Hem: {edge}.",
-                f"Fold each front edge back {setback:g} mm past the stitch line so the teeth show, lay the zip ({zip_mm:.0f} mm, separating) under it and stitch 7 mm from the middle."]
+                f"Fold each front edge back {mm(setback)} past the stitch line so the teeth show, lay the zip ({zip_long}, separating) under it and stitch {mm(7)} from the middle."]
     else:
-        sew += [f"Sew the two side seams, matching the notches, then {press}.", f"Sew the centre back from the hem up to the zip notch, {zip_mm:.0f} mm below the top of the waistband.",
-                "Join the skirt to the outer waistband, matching the quarter notches.", f"Fold both back edges {setback:g} mm past the stitch line, lay the zip under them and stitch 7 mm from the middle.",
+        sew += [f"Sew the two side seams, matching the notches, then {press}.", f"Sew the centre back from the hem up to the zip notch, {zip_long} below the top of the waistband.",
+                "Join the skirt to the outer waistband, matching the quarter notches.", f"Fold both back edges {mm(setback)} past the stitch line, lay the zip under them and stitch {mm(7)} from the middle.",
                 "Sew the second waistband to the first along the top, turn it inside and stitch it down.", f"Hem: {edge}. Let the skirt hang for a day first if it is cloth."]
     return sew
 
 
-def shopping(verb, pieces, sa, width, used, leather, label, colour, area, zip_mm, seams_mm, t_mm):
+def shopping(verb, pieces, sa, width, used, leather, label, colour, area, zip_mm, seams_mm, t_mm, unit="cm"):
     """-> [{name, qty, spec, note}]"""
     up = (lambda v, s: float(np.ceil(v / s - 1e-9) * s))
-    m2 = up(area * 1.3, 0.1)
-    sheet = {"name": f"{colour.capitalize()} garment leather", "qty": 1, "spec": f"{t_mm:g} mm thick, {m2:.1f} m² ({m2 * 10.7639:.0f} sq ft)", "note": f"The pieces are {area:.2f} m²; the other 30 % is for holes and edges (ours). Check that each piece fits the hide before buying."} if leather else \
-            {"name": f"{colour.capitalize()} cotton twill", "qty": 1, "spec": f"8 oz, {up(used + 50, 100) / 1000:.1f} m off a roll {width:g} mm wide", "note": "Length of the layout in the cut file. Wash it first: the pattern has nothing added for shrinkage."}
+    m2, inch = up(area * 1.3, 0.1), unit == "in"
+    size = lambda a: f"{a * 10.7639:.0f} sq ft" if inch else f"{a:.1f} m²"  # noqa: E731
+    roll = _inches(up((used + 50) / 914.4, 0.125) * 25.4, 8).removesuffix(" in")          # yards, to the next eighth
+    sheet = {"name": f"{colour.capitalize()} garment leather", "qty": 1, "spec": f"{t_mm:g} mm thick, " + (f"{size(m2)}" if inch else f"{m2:.1f} m² ({m2 * 10.7639:.0f} sq ft)"), "note": f"The pieces are {f'{area * 10.7639:.1f} sq ft' if inch else f'{area:.2f} m²'}; the other 30 % is for holes and edges (ours). Check that each piece fits the hide before buying."} if leather else \
+            {"name": f"{colour.capitalize()} cotton twill", "qty": 1, "spec": f"8 oz, {roll} yd off a roll {_inches(width, 8)} wide" if inch else f"8 oz, {up(used + 50, 100) / 1000:.1f} m off a roll {width:g} mm wide", "note": "Length of the layout in the cut file. Wash it first: the pattern has nothing added for shrinkage."}
     thread = up(seams_mm * 3 / 1000, 10)
-    return [sheet, {"name": "Separating metal zip" if verb == "vest" else "Closed-end metal zip", "qty": 1, "spec": f"5 mm teeth, {zip_mm:.0f} mm long", "note": "Buy the next length up and shorten it at the top."},
-            {"name": "Polyester thread", "qty": 1, "spec": f"{'heavy, Tex 70' if leather else 'all-purpose, Tex 30'}, at least {thread:.0f} m", "note": "Three times the length of every stitch line (ours)."},
+    return [sheet, {"name": "Separating metal zip" if verb == "vest" else "Closed-end metal zip", "qty": 1, "spec": f"5 mm teeth, {cm(zip_mm, unit) if inch else f'{zip_mm:.0f} mm'} long", "note": "Buy the next length up and shorten it at the top."},
+            {"name": "Polyester thread", "qty": 1, "spec": f"{'heavy, Tex 70' if leather else 'all-purpose, Tex 30'}, at least " + (f"{up(thread / 0.9144, 10):.0f} yd" if inch else f"{thread:.0f} m"), "note": "Three times the length of every stitch line (ours)."},
             {"name": "Leather needle" if leather else "Universal needle", "qty": 1, "spec": "size 90/14" + (", wedge point" if leather else ""), "note": ""},
-            {"name": "Lining", "qty": 1, "spec": f"light woven lining, about {up(area * 1.3, 0.1):.1f} m²", "note": f"Only if you want it lined: the {verb} here is drawn and simulated without one."}]
+            {"name": "Lining", "qty": 1, "spec": f"light woven lining, about {size(m2)}", "note": f"Only if you want it lined: the {verb} here is drawn and simulated without one."}]

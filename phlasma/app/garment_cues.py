@@ -15,14 +15,69 @@ FORM = {r"curved (?:form|body|figure|shape|dummy)|wom[ae]n(?:['\u2019]?s)?|lad(?
 FORM_WHY = "a {} doesn't say which body it is for; change it if the other form is closer"
 LENGTHS = {"mini": 400, "knee[- ]length": 560, "midi": 720}
 KNOWN = r"\b(?:" + "|".join([*NOUN.values(), *WORD.values(), *COLOUR, *FORM, *(k for k in NEAREST), *LENGTHS, "leather|suede|hide|twill|cotton|denim|canvas|wool|linen|fabric|cloth", r"(?:round|crew|v)[- ]?neck\w*", "round", "white|cream|gr[ae]y|silver|green|olive|khaki|yellow|gold|orange|pink|purple"]) + r")\b"          # every word read below
-NUM = r"(\d+(?:[.,]\d+)?)\s*(mm|cm|centimet(?:er|re)s?|millimet(?:er|re)s?|in(?:ch(?:es)?)?\b|\")?"
+NUM = r"(\d+[ -]\d+/\d+|\d+/\d+|\d+(?:[.,]\d+)?)\s*(mm|cm|centimet(?:er|re)s?|millimet(?:er|re)s?|in(?:ch(?:es)?)?\b|\")?"
 
 
 def _mm(v, unit):
+    if "/" in v:          # "37 1/4": only inches are said that way
+        whole, top, low = re.fullmatch(r"(?:(\d+)[ -])?(\d+)/(\d+)", v).groups()
+        return (float(whole or 0) + float(top) / max(float(low), 1.0)) * 25.4
     v = float(v.replace(",", "."))
     if unit:
         return v * (25.4 if unit[0] in 'i"' else 10.0 if unit[0] == "c" else 1.0)
     return v * 10.0 if v < 300 else v  # a tailor's bare number is centimetres
+
+
+def _whole(v):
+    return int(round(v)) if abs(v - round(v)) < 0.005 else round(v, 3)          # a sixteenth of an inch is 1.5875 mm
+
+
+STEP_IN = {"allowance_mm": 0.125, "width_mm": 5.0, "length_mm": 0.5, "ease_mm": 0.5, "neck_drop_mm": 0.5, "flare_mm": 1.0}          # inches; 1/4 for the rest. Ours: the nearest size a tape or a shop would say
+STEP_MM = {"allowance_mm": 1.0, "width_mm": 10.0, "waist_ease_mm": 5.0}          # 5 mm for the rest
+
+
+def round_size(key, v, unit, lo=0.0, hi=9e9):
+    """a size nobody gave, as someone who measures in this unit would say it: 8 in and not 7.87, 3/8 in and not 0.39"""
+    if not v:
+        return v
+    step = STEP_IN.get(key, 0.25) * 25.4 if unit == "in" else STEP_MM.get(key, 5.0)
+    n = round(v / step)
+    while n * step > hi:
+        n -= 1
+    while n * step < lo:
+        n += 1
+    return _whole(n * step)
+
+
+COMMON = "not in the request; a common starting value"
+
+
+def settle(verb, job, unit="cm", why=None, was=None):
+    """every size of a garment that nobody gave, worked out before it is made, so that what is read on the screen is what is cut and nothing moves while it runs
+    -> {key: (value, why)}. `why` = the sizes of an earlier version that were assumed there, `was` = its job: those follow what has changed since"""
+    from ..core.jobs import BadJob
+    from ..garment import block
+    keys = {i["key"]: i for i in CATALOG[verb]["inputs"] if i["type"] == "number"}
+    loose = {k for k in why or {} if k in keys and job.get(k) == (was or {}).get(k)}
+    given = {k: v for k, v in job.items() if v is not None and k not in loose}
+    out = {}
+    for _ in range(3):          # hips follow the waist, and the waist the chest: each is rounded before the next one counts from it
+        try:
+            m, src, _ = getattr(block, "measure_" + verb)({**given, **{k: v for k, (v, _) in out.items()}})
+        except BadJob:
+            return out if out and not loose else {}          # it can't be made like this, and the run says why
+        todo = [k for k in keys if k not in given and k not in out]
+        first = next((k for k in ("waist_mm", *todo) if k in todo), None)
+        for k in [first] if first == "waist_mm" else todo:
+            v = m.get(k[:-3], keys[k]["default"])
+            out[k] = round_size(k, v, unit, keys[k]["min"], keys[k]["max"]), src.get(k) or COMMON
+    return out
+
+
+def follow(verb, job, why, was, unit="cm"):
+    """a changed garment: the sizes that were assumed before, worked out again from the new ones -> (job, why)"""
+    got = settle(verb, job, unit, why, was)
+    return {**job, **{k: v for k, (v, _) in got.items()}}, {**(why or {}), **{k: w for k, (_, w) in got.items()}}
 
 
 def parse(text, verb=None):
@@ -50,7 +105,7 @@ def parse(text, verb=None):
     for cost, j, k, v in sorted(pairs):
         if cost < 45 and j not in used and k not in job:
             used.add(j)
-            job[k] = int(round(v)) if abs(v - round(v)) < 0.05 else round(v, 1)
+            job[k] = _whole(v)
     for rx, v in COLOUR.items():
         if re.search(rf"\b(?:{rx})\b", t):
             job["colour"] = v
@@ -82,15 +137,8 @@ def parse(text, verb=None):
         if verb == "skirt" and "length_mm" not in job and re.search(rf"\b(?:{rx})\b", t):
             job["length_mm"], why["length_mm"] = v, "what that word usually means on a 168 cm figure"
     assumed = [{"key": k, "value": job[k], "why": w} for k, w in why.items()]
-    if verb == "vest" and "waist_mm" not in job:
-        drop = 160 if form == "curved" else 120
-        assumed.append({"key": "waist_mm", "value": job.get("chest_mm", 1000) - drop, "why": f"chest less {drop // 10} cm, the {'step' if form == 'curved' else 'regular drop'} in EN 13402-3"})
-    if verb == "skirt" and "hip_mm" not in job:
-        from ..garment.form import hip_for
-        assumed.append({"key": "hip_mm", "value": round(hip_for(job.get("waist_mm", 760), "woman" if form == "curved" else "man")), "why": "the hip EN 13402-3 pairs with this waist" if form == "curved" else "waist and 12 cm, as on a straight figure"})
     if "form" not in job and not given:
         assumed.append({"key": "form", "value": form, "why": FORM_WHY.format("chest size" if verb == "vest" else "waist size")})
-    assumed += [{"key": k, "value": i["default"], "why": "not in the request; a common starting value"} for k, i in keys.items() if i["required"] and k not in job]
     unread, missing = [n[0].strip() for j, n in enumerate(nums) if j not in used], []
     if not given:          # a size nobody can be: said, and never used
         from .parse import _question
@@ -98,5 +146,8 @@ def parse(text, verb=None):
         for k in [k for k, v in job.items() if keys[k]["type"] == "number" and not keys[k]["min"] <= v <= keys[k]["max"]]:
             missing.append({"key": k, "question": _question(keys[k], job.pop(k), length_unit(verb, text)), "min": keys[k]["min"], "max": keys[k]["max"]})
         gone = {m["key"] for m in missing}
-        assumed = [a for a in assumed if a["key"] not in gone and not (a["key"] == "waist_mm" and "chest_mm" in gone) and not (a["key"] == "hip_mm" and "waist_mm" in gone)]
+        if not gone:
+            got = settle(verb, {**job, "form": form}, length_unit(verb, text))
+            assumed += [{"key": k, "value": v, "why": w} for k, (v, w) in got.items()]
+        assumed += [{"key": k, "value": round_size(k, i["default"], length_unit(verb, text), i["min"], i["max"]), "why": COMMON} for k, i in keys.items() if i["type"] == "number" and i["required"] and k not in job and k not in gone and k not in {a["key"] for a in assumed}]
     return {"verb": verb, "module": "garment", "job": job, "assumed": assumed, "missing": missing, "refused": None, "unread": unread}

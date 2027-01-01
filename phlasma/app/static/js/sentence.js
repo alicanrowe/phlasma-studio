@@ -2,10 +2,12 @@
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { api } from './api.js';
 import { h, say } from './dom.js';
-import { exact, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
+import { exact, inches, measure, num, scaleOf, shown, shownUnit, unit, withUnit } from './format.js';
 import { compose, choiceLabel, feel, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
+/** a quantity as it stands in the sentence */
+const said = (i, v) => (typeof v === 'number' && scaleOf(i) === 25.4 ? inches(shown(i, v)) : exact(shown(i, v)));
 let uid = 0;
 
 /** what a typed entry comes to: {v} when it can be used, else {msg}. `more` is a number that is only too small so far, and `reads` says what a sum or another unit came to */
@@ -85,7 +87,7 @@ export class Sentence {
   paint(k, b) {
     const i = this.by.get(k), was = this.model.was?.[k], d = this.drafts[k];
     const v = d ?? i.value, bad = this.wrong[k], editing = (document.activeElement === b.input && b.typing) || bad;
-    const text = i.type === 'choice' ? choiceLabel(i, v) : exact(shown(i, v)), none = offWord(i, v);
+    const text = i.type === 'choice' ? choiceLabel(i, v) : said(i, v), none = offWord(i, v);
     if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = bad && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }
@@ -94,7 +96,7 @@ export class Sentence {
     b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
-    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : exact(shown(i, was))) : '';
+    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : said(i, was)) : '';
   }
 
   wire(k, b) {

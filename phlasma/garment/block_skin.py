@@ -195,7 +195,7 @@ class Skin:
             off = mean(P)[g] - P[k]
             far = np.zeros(len(n))
             np.maximum.at(far, g, np.linalg.norm(off, axis=1))
-            met = (far[g] < 0.004)[:, None]
+            met = np.clip((0.008 - far[g]) / 0.004, 0.0, 1.0)[:, None]          # a seam that is closing draws together by degrees: all or nothing would leave its edge in steps
             move, turn = np.zeros_like(P), np.zeros_like(P)
             move[k], turn[k] = off * met, (mean(N)[g] - N[k]) * met
             P, N = P + self.moves_with @ move, N + self.turns_with @ turn
@@ -246,6 +246,24 @@ class Skin:
             best[ok], W[ok] = own[near[ok, c]], w[ok]
         return best, W
 
+    def rides(self, piece, Q):
+        """for points of a pattern (metres) in the piece of each: the drawn point nearest to it on that piece, and the one that is sewn to the nearest point of that piece's seams when
+        it runs within 8 mm of one, else the same again. The two are apart while the seam is open"""
+        from scipy.spatial import cKDTree
+        own, other = np.zeros(len(Q), int), np.zeros(len(Q), int)
+        to = np.full(self.N, -1)
+        to[self.pairs[:, 0]], to[self.pairs[:, 1]] = self.pairs[:, 1], self.pairs[:, 0]
+        for i in np.unique(piece):
+            me, mine = piece == i, np.flatnonzero(self.pid == i)
+            own[me] = other[me] = mine[cKDTree(self.uv[mine]).query(Q[me])[1]]
+            seam = mine[to[mine] >= 0]
+            if len(seam):
+                d, j = cKDTree(self.uv[seam]).query(Q[me])
+                near = d < 0.008
+                k = np.flatnonzero(me)[near]
+                own[k], other[k] = seam[j[near]], to[seam[j[near]]]
+        return own, other
+
     def put(self, P, where):
         """points of the draped surface for `at`'s answer"""
         t, W = where
@@ -264,8 +282,8 @@ def girth(skin, P, lines):
 
 
 def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00048):
-    """thread: dashes along rows (piece number, pattern polyline in metres) lying on the outer face -> (V, VN, F)"""
-    Vs, Ns, Fs, n = [], [], [], 0
+    """thread: dashes along rows (piece number, pattern polyline in metres) lying on the outer face -> (V, VN, F, the piece of each point, the middle of its stitch on the pattern)"""
+    Vs, Ns, Fs, Ps, Qs, n = [], [], [], [], [], 0
     a = np.linspace(0, 2 * np.pi, 5)[:-1]
     for i, Q in rows:
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
@@ -290,8 +308,9 @@ def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00048):
         f = np.vstack([b[:, [0, 2, 1]], b[:, [0, 3, 2]]])
         Fs.append((f[None] + 16 * np.arange(m)[:, None, None]).reshape(-1, 3) + n)
         Vs.append(V.reshape(-1, 3)), Ns.append(ring.reshape(-1, 3))
+        Ps.append(np.full(16 * m, i)), Qs.append(np.repeat(q.reshape(-1, 4, 2)[good].mean(1), 16, axis=0))
         n += 16 * m
-    return (np.vstack(Vs), np.vstack(Ns), np.vstack(Fs)) if Vs else None
+    return (np.vstack(Vs), np.vstack(Ns), np.vstack(Fs), np.concatenate(Ps), np.vstack(Qs)) if Vs else None
 
 
 def write_glb(path, V, F, VN=None, uv=None):
