@@ -1,12 +1,12 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  RepeatWrapping, TextureLoader,
-  ACESFilmicToneMapping, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, ConeGeometry, CylinderGeometry, MeshBasicMaterial, RepeatWrapping, ShapeGeometry, SphereGeometry, TextureLoader, TorusGeometry, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineSegments, LineBasicMaterial, Matrix4, Mesh, VSMShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
 import { creases } from './edges.js';
 import { Orbit } from './orbit.js';
-import { Floor, lamps, stressSurface, studioLight, surface } from './studio.js';
+import { bindTrim } from './trim.js';
+import { EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, rampCSS, stressSurface, studioLight, surface } from './studio.js';
 
 const AZ = -Math.PI / 2; // the lights are drawn for a camera standing at -Y
 
@@ -14,18 +14,18 @@ const FORM = { color: [0.13, 0.13, 0.134], metalness: 0, roughness: 0.66 }; // t
 
 export class Viewer {
   constructor(canvas, { onFrame, onFit } = {}) {
-    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit;
+    this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.subs = new Set(); this.loads = []; this.scale = 'yield';
     const r = this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.12; r.outputColorSpace = SRGBColorSpace;
+    r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = SRGBColorSpace;
     r.shadowMap.enabled = true; r.shadowMap.type = VSMShadowMap; r.shadowMap.autoUpdate = false;
     this.scene = new Scene(); this.scene.environment = studioLight(r);
     this.cam = new PerspectiveCamera(26, 1, 1, 1e5);
     this.lamps = lamps(); this.lamps.forEach((l) => this.scene.add(l, l.target));
     this.floor = new Floor(r); this.scene.add(this.floor.group);
-    this.root = new Group(); this.scene.add(this.root);
+    this.root = new Group(); this.root.matrixAutoUpdate = false; this.scene.add(this.root); this.extra = new Group(); this.extra.matrixAutoUpdate = false; this.scene.add(this.extra); // arrows and the old outline: drawn, never measured
     this.parts = new Map(); this.joints = []; this.values = {}; this.pad = { l: 60, r: 60, t: 40, b: 90 };
     this.orbit = new Orbit(canvas, this.cam, () => this.draw());
-    this.seq = 0;
+    this.seq = 0; this.wasMoved = false;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.scene.environment = studioLight(r); this.dirtyShadow = true; this.draw(); });
@@ -50,26 +50,27 @@ export class Viewer {
     const o = this.orbit, rot = o.az - AZ;
     o.apply();
     if (this.size) { this.cam.near = Math.max(0.5, o.dist - this.size * 4); this.cam.far = o.dist + this.size * 6; this.cam.updateProjectionMatrix(); }
-    this.scene.environmentRotation.set(0, 0, rot);
+    this.scene.environmentRotation.set(0, 0, rot); EDGE_ROT.value = rot; this.floor.mat.uniforms.view.value.set(this.canvas.width, this.canvas.height);
     if (this.size) for (const l of this.lamps) { // the lamps follow the camera round, like a turntable
       const d = new Vector3(...l.userData.dir).normalize().applyAxisAngle(new Vector3(0, 0, 1), rot), c = l.shadow.camera, q = this.size * 0.85;
       l.position.copy(this.mid).addScaledVector(d, this.size * 3); l.target.position.copy(this.mid); l.target.updateMatrixWorld();
       Object.assign(c, { left: -q, right: q, top: q, bottom: -q, near: this.size, far: this.size * 5 }); c.updateProjectionMatrix();
       this.r.shadowMap.needsUpdate = true;
     }
-    if (this.dirtyShadow && this.size) { this.dirtyShadow = false; this.floor.bake(this.scene, [this.floor.group, ...this.lines()]); }
-    this.r.render(this.scene, this.cam);
-    this.onFrame?.();
+    if (this.dirtyShadow && this.size) { this.dirtyShadow = false; this.floor.bake(this.scene, [this.floor.group, this.extra, ...this.lines()]); }
+    this.r.render(this.scene, this.cam); this.hang();
+    if (o.moved !== this.wasMoved) { this.wasMoved = o.moved; this.canvas.dispatchEvent(new CustomEvent('moved', { detail: { moved: o.moved } })); }
+    this.onFrame?.(); for (const f of this.subs) f(this);
   }
 
   lines() { const out = []; this.root.traverse((x) => { if (x.isLineSegments || x.userData.noShadow) out.push(x); }); return out; }
 
   clear() {
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
-    this.root.clear(); this.parts.clear(); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
+    this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
   }
 
-  add(id, geos, material, pose, { edges = 0.34 } = {}) {
+  add(id, geos, material, pose, { edges = 1 } = {}) {
     const g = new Group();
     g.userData.base = pose ? new Matrix4().set(...pose) : new Matrix4();
     g.matrixAutoUpdate = false;
@@ -77,7 +78,8 @@ export class Viewer {
       const m = new Mesh(geo, material); m.castShadow = true; m.receiveShadow = true; g.add(m);
       if (edges) {
         geo.userData.edges ||= creases(geo, 28);
-        g.add(new LineSegments(geo.userData.edges, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: edges, depthWrite: false })));
+        const n = geo.userData.edges.getAttribute('position').count / 2; // a thread or a fine gear has thousands of edges: quieter, or they turn to frost
+        g.add(new LineSegments(geo.userData.edges, edgeLight(0.07 * edges, edges * (n > 3000 ? 0.35 : n > 900 ? 0.7 : 1))));
         m.material.polygonOffset = true; m.material.polygonOffsetFactor = 1; m.material.polygonOffsetUnits = 1;
       }
     }
@@ -86,27 +88,63 @@ export class Viewer {
   }
 
   /** the finished parts. Resolves false when a newer call overtook it. */
-  async showParts(parts, joints, url) {
+  async showParts(parts, joints, url, { ghost = false } = {}) {
     const n = ++this.seq;
     const geos = await Promise.all(parts.map((p) => loadGLB(url(p.glb)).catch(() => null)));
     const bends = await Promise.all((joints || []).map((j) => (j.blend ? loadGLB(url(j.blend.glb)).catch(() => null) : null)));
     if (n !== this.seq) return false;
-    this.clear(); this.spread = spread(parts, joints);
+    if (ghost) this.keepGhost(); else this.clearGhost();
+    this.clear(); this.spread = spread(parts, joints); this.kit = { at: url(''), parts: parts.filter((p) => TRIM.includes(p.material?.id)), url };
     parts.forEach((p, i) => {
       if (!geos[i]) return;
       const pose = [...p.pose];
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
-      const form = p.context && p.id === 'body', mat = surface(form ? FORM : p.material, !form && p.material?.metalness === 0); if (p.material?.normal_map) this.weave(mat, p.material, url);
-      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : p.context ? { edges: 0.13 } : k >= 0 ? { edges: 0 } : {});
-      if (form) g.userData.body = true; else if (p.context) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
+      const form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = surface(form ? FORM : p.material, cloth, form || cloth ? null : finishOf(p, boxOf(geos[i]), geos[i])); if (p.material?.normal_map) this.weave(mat, p.material, url);
+      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || p.material?.id === 'thread' ? { edges: 0 } : p.context ? { edges: 0.6 } : k >= 0 ? { edges: 0 } : {});
+      if (form) g.userData.body = true; else if (p.context && !p.shown) { g.userData.context = true; Object.assign(mat, { transparent: true, opacity: 0.2, depthWrite: false }); g.children.forEach((x) => { x.castShadow = false; x.renderOrder = 2; x.userData.noShadow = true; }); }
       if (k >= 0) { g.children.forEach((x) => { if (x.isMesh) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
     });
     this.joints = joints || [];
     for (const j of this.joints) this.values[j.id] = j.value;
-    this.move(); this.measure();
+    this.solid = true; this.move(); this.measure();
     return geos.some(Boolean);
   }
+  /** the new shape while a number is being changed, over an outline of the last finished one. The camera stays. */
+  preview(parts, { joints, url, ghost = true } = {}) { return this.showParts(parts, joints || this.joints, url, { ghost }); }
+  keepGhost() {
+    if (this.ghosted || !this.solid) return; this.ghosted = true; // one old shape: the finished one, not the last guess
+    const g = new Group(); g.name = 'ghost';
+    for (const p of this.parts.values()) if (!p.userData.context && !p.userData.body) for (const c of p.children) if (c.isLineSegments) { const l = new LineSegments(c.geometry, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: c.geometry.getAttribute('position').count > 1800 ? 0.12 : 0.42, depthWrite: false })); l.matrixAutoUpdate = false; l.matrix.copy(p.matrix); g.add(l); }
+    this.extra.add(g);
+  }
+  clearGhost() { this.ghosted = false; this.wipe('ghost'); this.draw(); }
+  wipe(name) { for (const g of [...this.extra.children]) if (g.name === name) { g.traverse((x) => { x.material?.dispose?.(); if (name !== 'ghost') x.geometry?.dispose?.(); }); this.extra.remove(g); } }
+
+  /** look at some parts with the rest out of the way; null brings everything back */
+  hideOthers(ids) { const keep = ids && new Set(ids); for (const [id, g] of this.parts) g.visible = !keep || keep.has(id); this.dirtyShadow = true; this.draw(); }
+
+  home(glide = true) { if (glide) this.orbit.reset(); else if (this.orbit.home) this.orbit.set({ ...this.orbit.home, target: this.orbit.home.target }, false); }
+  get moved() { return this.orbit.moved; }
+  on(what, f) { if (what === 'frame') { this.subs.add(f); return () => this.subs.delete(f); } this.canvas.addEventListener(what, f); return () => this.canvas.removeEventListener(what, f); }
+
+  /** one pass through the travel and back to where it stood, one joint after another */
+  play(id = null, { passes = 1, onvalue, onend } = {}) {
+    this.pause();
+    const list = this.joints.filter((j) => !j.ratio_of && (!id || j.id === id)); if (!list.length) { onend?.(); return; }
+    let k = 0, t = 0, n = 0, last = performance.now(); const me = this.playing = {}, from = new Map(list.map((j) => [j.id, this.values[j.id] ?? j.value]));
+    const step = (now) => {
+      if (this.playing !== me) return;
+      const j = list[k], v0 = from.get(j.id), u = (v0 - j.min) / (j.max - j.min || 1), T = j.kind === 'revolute' ? 7 : 5.5; t += Math.min(0.05, (now - last) / 1000) / T; last = now;
+      // starts and ends at rest at v0, and touches both ends of the travel (or only the far one when it stands at an end)
+      const q = Math.min(1, t), edge = u < 0.02 || u > 0.98, w = edge ? (1 - Math.cos(2 * Math.PI * q)) / 2 : 0, x = edge ? (u < 0.5 ? w : 1 - w) : threePoint(q, u);
+      const v = q >= 1 ? v0 : j.min + x * (j.max - j.min); this.setJoint(j.id, v); onvalue?.(j.id, v);
+      if (q >= 1) { t = 0; if (++k >= list.length) { k = 0; if (++n >= passes) { this.playing = null; onend?.(); return; } } }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  pause() { this.playing = null; }
 
   /** the grain of leather or the weave of cloth, at its true size */
   weave(mat, m, url) {
@@ -120,42 +158,86 @@ export class Viewer {
     const key = [O, T, a, t].join(); if (key === this.frameKey && this.parts.has('trial')) return;
     this.seq++; const fresh = !this.parts.has('trial'); this.clear(); this.frameKey = key; this.spread = null;
     const W = T + 2 * a, H = O + 2 * a, s = new Shape(); s.moveTo(0, 0); for (const [x, y] of [[W, 0], [W, a], [a, a], [a, a + O], [W, a + O], [W, H], [0, H]]) s.lineTo(x, y); s.closePath();
-    const g = new ExtrudeGeometry(s, { depth: t, bevelEnabled: false }); const grp = this.add('trial', [g], surface({ color: [0.78, 0.79, 0.8], metalness: 1, roughness: 0.34 })); grp.children[0].userData.own = true;
+    const g = new ExtrudeGeometry(s, { depth: t, bevelEnabled: false }); const grp = this.add('trial', [g], surface({ color: [0.78, 0.79, 0.8], metalness: 1 }, false, finishOf({ finish: 'plate', grain: [0, 1, 0] }, new Box3(new Vector3(), new Vector3(W, H, t))))); this.clearGhost(); this.solid = false; grp.children[0].userData.own = true;
     this.move(); this.measure(); if (fresh) return true; this.draw();
   }
 
-  /** stress on one part, its unbent outline kept as a faint line */
-  async showStress(sim, url, pose) {
-    const n = ++this.seq, geos = await loadGLB(url(sim.glb)).catch(() => null);
+  /** stress on one part, its unbent outline kept as a faint line, the parts round it see-through */
+  async showStress(sim, url, pose, { parts = null } = {}) {
+    const n = ++this.seq, near = (parts || this.around?.(url) || []).filter((p) => p.id !== sim.part && !(p.context && !p.shown));
+    const [geos, ...rest] = await Promise.all([loadGLB(url(sim.glb)).catch(() => null), ...near.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
     if (n !== this.seq) return false;
     if (!geos) return null;
-    this.clear();
+    this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
     const mat = stressSurface(sim.max_mpa, sim.yield_mpa);
     for (const g of geos) {
       const c = g.getAttribute('position').count;
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
       if (!g.getAttribute('_disp')) g.setAttribute('_disp', new BufferAttribute(new Float32Array(c * 3), 3));
     }
-    const grp = this.add(sim.part || 'part', geos, mat, pose, { edges: 0.22 });
+    const grp = this.add(sim.part || 'part', geos, mat, pose, { edges: 0.8 });
     grp.children.forEach((x) => { if (x.isMesh) { x.castShadow = false; x.receiveShadow = false; } });
-    this.stress = mat.userData.u; this.move(); this.measure();
+    this.stress = mat.userData.u; this.move(); this.measure(); // framed on the part under load, not on what stands beside it
+    near.forEach((p, i) => { if (!rest[i]) return; const g = this.add(p.id, rest[i], new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.035, depthWrite: false }), p.pose, { edges: 0.9 }); g.userData.context = true; g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.renderOrder = 3; x.userData.noShadow = true; }); });
+    this.move(); this.root.updateMatrixWorld(true);
     this.bend = sim.max_disp_mm > 0 ? Math.min(2000, (this.size * 0.045) / sim.max_disp_mm) : 0;
     this.bend = this.bend > 10 ? Math.round(this.bend / 5) * 5 : Math.max(1, Math.round(this.bend)); this.stress.uBend.value = sim.max_disp_mm > 0 ? this.bend : 0;
+    this.stressScale(this.scale); this.arrows(sim, pose);
     return true;
   }
-  load(k) { if (this.stress) { this.stress.uLoad.value = k; this.draw(); } }
+  /** 'yield': the same colours on every part, straw at the point where it bends for good. 'part': spread over what this part sees. */
+  stressScale(kind) {
+    const s = this.sim, y = s?.yield_mpa; this.scale = kind; if (!this.stress) return;
+    const own = kind === 'part' || !y; this.scaleTop = own ? s.max_mpa : Math.max(y * 1.25, Math.min(s.max_mpa, y * 2)); this.yieldAt = y && y < this.scaleTop ? y / this.scaleTop : null;
+    this.stress.uSpan.value = own ? Math.min(s.max_mpa, y || 1e9) : y; this.draw();
+  }
+  rampCSS() { return rampCSS(this.yieldAt); }
+  /** the stress under a point of the picture (canvas pixels), or null off the part */
+  stressAt(x, y) {
+    const g = this.stress && this.parts.get(this.sim.part || 'part'); if (!g) return null;
+    const ray = (this._ray ||= new Raycaster()); ray.setFromCamera({ x: (x / this.w) * 2 - 1, y: 1 - (y / this.h) * 2 }, this.cam);
+    const hit = ray.intersectObjects(g.children.filter((m) => m.isMesh), false)[0]; if (!hit) return null;
+    const geo = hit.object.geometry, s = geo.getAttribute('_von_mises'), p = geo.getAttribute('position'), f = [hit.face.a, hit.face.b, hit.face.c], q = hit.object.worldToLocal(hit.point.clone());
+    const [A, B, C] = f.map((i) => new Vector3().fromBufferAttribute(p, i)), all = B.clone().sub(A).cross(C.clone().sub(A)).length() || 1, wa = B.clone().sub(q).cross(C.clone().sub(q)).length() / all, wb = C.clone().sub(q).cross(A.clone().sub(q)).length() / all;
+    return { mpa: (s.getX(f[0]) * wa + s.getX(f[1]) * wb + s.getX(f[2]) * Math.max(0, 1 - wa - wb)) * this.stress.uLoad.value, at: hit.point.toArray() };
+  }
+  /** loads as arrows with a real length, holds as small rings. Labels hang on viewer.loads. */
+  arrows(sim, pose) {
+    this.wipe('arrows'); const g = new Group(), M = pose ? new Matrix4().set(...pose) : new Matrix4(), L = this.size * 0.17, r = this.size * 0.0042; g.name = 'arrows'; this.loads = [];
+    let own = g; const mat = new MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, toneMapped: false }), put = (geo, at, dir) => { const m = new Mesh(geo, mat); m.position.copy(at); if (dir) m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), dir); m.renderOrder = 9; own.add(m); return m; };
+    const skin = this.parts.get(sim.part || 'part')?.children.filter((m) => m.isMesh).map((m) => m.geometry) || [], moves = (p) => { let d0 = Infinity, u = [0, 0, 0]; for (const q of skin) { const a = q.getAttribute('position').array, d = q.getAttribute('_disp'); for (let i = 0; i < a.length; i += 3) { const e = (a[i] - p[0]) ** 2 + (a[i + 1] - p[1]) ** 2 + (a[i + 2] - p[2]) ** 2; if (e < d0) { d0 = e; u = [d.getX(i / 3), d.getY(i / 3), d.getZ(i / 3)]; } } } const w = new Vector3(...u), len = w.length(); return len ? w.transformDirection(M).multiplyScalar(len).toArray() : [0, 0, 0]; };
+    const begin = (l) => { own = new Group(); g.add(own); return { g: own, u: moves(l.at) }; };
+    const arrow = (tip, dir, len) => { const head = len * 0.24; put(new CylinderGeometry(r, r, len - head, 12), tip.clone().addScaledVector(dir, -(len + head) / 2), dir); put(new ConeGeometry(head * 0.36, head, 20), tip.clone().addScaledVector(dir, -head / 2), dir); return tip.clone().addScaledVector(dir, -len); };
+    for (const l of sim.loads || []) {
+      const mine = begin(l);
+      const at = new Vector3(...l.at).applyMatrix4(M), d = new Vector3(...(l.vec || [0, 0, 0])).transformDirection(M); let hang = at;
+      if (l.kind === 'torque' && d.lengthSq()) { const R = this.size * 0.075, ring = new TorusGeometry(R, r, 8, 48, Math.PI * 1.5), m = put(ring, at); m.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), d); const e = new Vector3(0, -R, 0).applyQuaternion(m.quaternion).add(at), t = new Vector3(1, 0, 0).applyQuaternion(m.quaternion); put(new ConeGeometry(R * 0.2, R * 0.5, 20), e.clone().addScaledVector(t, R * 0.2), t); hang = new Vector3(-R, 0, 0).applyQuaternion(m.quaternion).add(at); }
+      else if (l.kind === 'pressure' && d.lengthSq()) { // a row of short arrows pushing on the face
+        const side = Math.abs(d.z) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), gap = this.size * 0.09; for (const k of [-2, -1, 0, 1, 2]) { const tail = arrow(at.clone().addScaledVector(side, k * gap), d, L * 0.45); if (!k) hang = tail; }
+      } else if (d.lengthSq()) hang = arrow(at, d, L);
+      this.loads.push({ ...mine, text: l.label, kind: 'load', from: hang.toArray(), at: hang.toArray(), dir: d.lengthSq() ? d.toArray() : null });
+    }
+    for (const l of sim.fixed || []) { const mine = begin(l), at = new Vector3(...l.at).applyMatrix4(M); put(new SphereGeometry(r * 2.2, 20, 14), at); this.loads.push({ ...mine, text: l.label, kind: 'fixed', from: at.toArray(), at: at.toArray(), dir: null }); }
+    this.extra.add(g); this.sway(this.stress?.uLoad.value ?? 1);
+  }
+  /** where each label hangs, in pixels: on the tail of its arrow, on the side away from the head */
+  hang() { for (const l of this.loads) { const p = this.project(l.at); l.x = p[0]; l.y = p[1]; l.visible = p.visible; if (l.dir) { const q = this.project(l.at.map((x, k) => x + l.dir[k] * this.size * 0.1)), dx = p[0] - q[0], dy = p[1] - q[1]; l.side = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom'; } else l.side = 'right'; } }
+  load(k) { if (this.stress) { this.stress.uLoad.value = k; this.sway(k); this.draw(); } }
+  /** arrows and marks go where the bent metal goes */
+  sway(k) { const b = this.stress?.uBend.value || 0; for (const l of this.loads) if (l.u) { l.at = l.from.map((x, i) => x + l.u[i] * b * k); l.g.position.set(...l.u).multiplyScalar(b * k); } }
 
-  /** cloth on a body: every frame is the cloth's own solved positions */
+  /** cloth on a body: every frame is the cloth's own solved positions. The stitches and the zip ride on the cloth they are sewn to. */
   async showDrape(sim, url) {
-    const n = ++this.seq;
-    const [body, cloth] = await Promise.all([sim.body_glb ? loadGLB(url(sim.body_glb)).catch(() => null) : null, loadGLB(url(sim.glb)).catch(() => null)]);
+    const n = ++this.seq, kit = this.kit?.at === url('') ? this.kit.parts : [];
+    const [body, cloth, ...trim] = await Promise.all([sim.body_glb ? loadGLB(url(sim.body_glb)).catch(() => null) : null, loadGLB(url(sim.glb)).catch(() => null), ...kit.map((p) => loadGLB(url(p.glb)).catch(() => null))]);
     if (n !== this.seq) return false;
     if (!cloth) return null;
-    this.clear();
+    this.clearGhost(); this.clear(); this.solid = false;
     if (body) { const g = this.add('body', body, surface(FORM), null, { edges: 0 }); g.userData.body = true; }
     const own = cloth.map(copy);
     this.cloth = own;
     own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], this.weave(surface(sim.material || { color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), sim.material, url), null, { edges: 0 }); grp.children[0].userData.own = true; });
+    this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; return bindTrim(g, own); }));
     this.move(); this.measure();
     return true;
   }
@@ -166,7 +248,31 @@ export class Viewer {
       if (at + p.array.length > f.length) return;
       p.array.set(f.subarray(at, at + p.array.length)); at += p.array.length; p.needsUpdate = true; g.computeVertexNormals();
     }
+    for (const t of this.trim || []) t();
     this.dirtyShadow = true; this.draw();
+  }
+
+  /** the flat pieces laid out in the real material, seen from above, as they will be cut. Returns where to write each name. */
+  async showPattern(pattern, { material, url } = {}) {
+    ++this.seq; this.clearGhost(); this.clear(); this.solid = false; this.spread = null; this.setUp(null);
+    const pcs = (pattern?.pieces || []).filter((p) => p.outline?.length > 2).map((p) => { const xs = p.outline.map((q) => q[0]), ys = p.outline.map((q) => q[1]); return { p, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; });
+    if (!pcs.length) return [];
+    // shelves, tallest first, filling a sheet about as wide as the picture
+    const gap = 0.07 * Math.max(...pcs.map((q) => Math.max(q.w, q.h))), aspect = Math.max(0.6, (this.w || 1400) / (this.h || 800)) * 1.15, lay = (W) => { let x = 0, y = 0, row = 0, far = 0; for (const q of [...pcs].sort((a, b) => b.h - a.h)) { if (x && x + q.w > W) { x = 0; y += row + gap * 1.7; row = 0; } q.X = x; q.Y = y; x += q.w + gap; row = Math.max(row, q.h); far = Math.max(far, x - gap); } return [far, y + row]; };
+    let best = null; const sum = pcs.reduce((a, q) => a + q.w + gap, 0); for (let k = 1; k <= 24; k++) { const W = (sum * k) / 24; if (W < Math.max(...pcs.map((q) => q.w))) continue; const [w, h] = lay(W), s = Math.max(w / aspect, h); if (!best || s < best.s) best = { s, W }; } const [, H] = lay(best.W);
+    const thick = pattern.thickness_mm || 1.2, out = [];
+    pcs.forEach((q, i) => {
+      const dx = q.X - q.x, dy = H - q.Y - q.h - q.y, pts = q.p.outline, s = new Shape(); pts.forEach(([x, y], k) => (k ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath();
+      const geo = new ExtrudeGeometry(s, { depth: thick, bevelEnabled: false }); const mat = this.weave(surface(material || { color: [0.3, 0.3, 0.3], metalness: 0, roughness: 0.8 }, true), material, url);
+      const pose = [1, 0, 0, dx, 0, 1, 0, dy, 0, 0, 1, 0, 0, 0, 0, 1], grp = this.add(`piece${i}`, [geo], mat, pose, { edges: 0 }); grp.children[0].userData.own = true;
+      const line = (P, closed, op, lift = thick + 0.3) => { const a = []; for (let k = 0; k + (closed ? 0 : 1) < P.length; k++) { const u = P[k], w = P[(k + 1) % P.length]; a.push(u[0], u[1], lift, w[0], w[1], lift); } const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); };
+      line(pts, true, 0.75);
+      if (q.p.seam?.length > 2) { const g = new BufferGeometry(), a = stitches(q.p.seam, 5).flatMap(([x, y]) => [x, y, thick + 0.35]); g.setAttribute('position', new BufferAttribute(new Float32Array(a), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
+      if (q.p.grain?.length === 2) { const [a, b] = q.p.grain, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(14, L * 0.06); const V = [a, b, b, [b[0] - u[0] * t + u[1] * t * 0.4, b[1] - u[1] * t - u[0] * t * 0.4], b, [b[0] - u[0] * t - u[1] * t * 0.4, b[1] - u[1] * t + u[0] * t * 0.4]].flatMap(([x, y]) => [x, y, thick + 0.4]); const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(V), 3)); const l = new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, toneMapped: false })); l.userData.own = true; l.userData.noShadow = true; grp.add(l); }
+      out.push({ name: q.p.name, size: q.p.size || [q.w, q.h], at: [q.X + q.w / 2, H - q.Y - q.h - gap * 0.45, 0], box: [q.X, H - q.Y - q.h, q.X + q.w, H - q.Y] });
+    });
+    this.move(); this.measure(); this.fit(out.map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, false); this.draw();
+    return out;
   }
 
   setJoint(id, v) { this.values[id] = v; this.move(); this.dirtyShadow = true; this.draw(); }
@@ -195,20 +301,35 @@ export class Viewer {
   }
 
   measure() {
-    this.root.updateMatrixWorld(true);
-    const b = this.box = new Box3().setFromObject(this.root);
+    this.root.updateMatrixWorld(true); this.extra.matrix.copy(this.root.matrix); this.extra.updateMatrixWorld(true);
+    this.hull = this.corners(); const b = this.box = new Box3().setFromPoints([...this.hull.values()].flat());
+    if (b.isEmpty()) b.set(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
     this.mid = b.getCenter(new Vector3()); this.ext = b.getSize(new Vector3()); this.size = Math.max(this.ext.x, this.ext.y, this.ext.z) || 1;
     this.root.traverse((x) => { if (x.material?.userData.grain) x.material.userData.grain.value = Math.min(3, Math.max(0.3, 70 / this.size)); });
+    NEAR.uMidW.value.copy(this.mid); NEAR.uInv.value = 0.75 / this.size;
     this.floor.place(this.mid, b.min.z, Math.max(this.ext.x, this.ext.y, this.size * 0.5)); this.dirtyShadow = true;
   }
+  /** the outermost points of each part in a few dozen directions: enough to frame it closely and to keep labels off it */
+  corners() {
+    const out = new Map();
+    for (const [id, g] of this.parts) {
+      const pts = []; for (const m of g.children) if (m.isMesh) { m.geometry.userData.far ||= farPoints(m.geometry); for (const p of m.geometry.userData.far) pts.push(p.clone().applyMatrix4(m.matrixWorld)); }
+      out.set(id, pts);
+    }
+    return out;
+  }
+  /** which way is up for this kind of thing: a clamp is drawn lying down in its own file and stands when it is used */
+  setUp(up) { if (this.up === up) return false; this.up = up; this.root.matrix.identity(); if (up === 'y') this.root.matrix.makeRotationX(Math.PI / 2); this.root.matrixWorldNeedsUpdate = true; return true; }
 
   /** frame everything, leaving room at the edges for the dimensions */
-  fit(points, view, glide) {
+  fit(points, view, glide, { travel = false, panel = null } = {}) {
     if (!this.size) return;
+    if (this.setUp(view.up || null)) this.measure();
+    if (panel) this.pad = { l: panel.left ?? 64, r: panel.right ?? 64, t: panel.top ?? 30, b: panel.bottom ?? 84 };
     this.framed = true;
     if (!this.w) return;
-    const P = points.map((p) => new Vector3(...p));
-    for (const x of [this.box.min.x, this.box.max.x]) for (const y of [this.box.min.y, this.box.max.y]) for (const z of [this.box.min.z, this.box.max.z]) P.push(new Vector3(x, y, z));
+    const P = points.map((p) => new Vector3(...p).applyMatrix4(this.root.matrix)), some = [...this.hull].filter(([id]) => !(this.stress && this.parts.get(id)?.userData.context)).flatMap(([, p]) => p); P.push(...some);
+    if (travel && this.joints.length) { const was = { ...this.values }; for (const j of this.joints.filter((j) => !j.ratio_of)) for (const v of [j.min, j.max]) { this.values[j.id] = v; this.move(); this.root.updateMatrixWorld(true); P.push(...[...this.corners().values()].flat()); this.values[j.id] = was[j.id]; } this.values = was; this.move(); this.root.updateMatrixWorld(true); }
     const az = view.az, elev = view.elev, c = Math.cos(elev), f = new Vector3(-c * Math.cos(az), -c * Math.sin(az), -Math.sin(elev)), rt = new Vector3().crossVectors(f, new Vector3(0, 0, 1)).normalize(), up = new Vector3().crossVectors(rt, f);
     const t = this.mid.clone(), th = Math.tan((this.cam.fov * Math.PI) / 360), q = this.pad;
     const W = Math.max(120, this.w - q.l - q.r), H = Math.max(120, this.h - q.t - q.b), ox = (q.l - q.r) / 2, oy = (q.b - q.t) / 2;
@@ -228,25 +349,41 @@ export class Viewer {
     this.orbit.set({ az, elev, dist, target: t }, glide);
   }
 
-  /** world point -> pixels in the stage; z > 1 means behind the camera */
-  project(p) { const v = (this._v ||= new Vector3()).set(...p).project(this.cam); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h, v.z]; }
-  /** is there metal behind this patch of screen? */
-  covers([x0, y0, x1, y1]) {
-    const ray = (this._ray ||= new Raycaster()), ms = []; for (const g of this.parts.values()) for (const m of g.children) if (m.isMesh) ms.push(m);
-    for (let k = 0; k < 15; k++) {
-      const x = x0 + ((x1 - x0) * (k % 5)) / 4, y = y0 + ((y1 - y0) * Math.floor(k / 5)) / 2;
-      ray.setFromCamera({ x: (x / this.w) * 2 - 1, y: 1 - (y / this.h) * 2 }, this.cam); if (ray.intersectObjects(ms, false).length) return true;
-    }
-    return false;
+  /** point -> [x, y, z] in pixels of the picture, z > 1 behind the camera; also .x .y .visible. With a part's id the point travels with that part. */
+  project(at, part) {
+    const v = (this._v ||= new Vector3()).set(...at), g = part && this.parts.get(part);
+    if (g) v.applyMatrix4((this._m ||= new Matrix4()).copy(g.userData.base).invert()).applyMatrix4(g.matrix);
+    v.applyMatrix4(this.root.matrix).project(this.cam);
+    const out = [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h, v.z]; out.x = out[0]; out.y = out[1]; out.visible = v.z < 1 && v.x > -1 && v.x < 1 && v.y > -1 && v.y < 1; return out;
   }
+  /** is there metal between the camera and this point? */
+  hidden(at) {
+    const p = new Vector3(...at).applyMatrix4(this.root.matrix), d = p.clone().sub(this.cam.position), ray = (this._ray ||= new Raycaster()), far = d.length(), ms = []; for (const g of this.parts.values()) for (const m of g.children) if (m.isMesh) ms.push(m);
+    ray.set(this.cam.position, d.normalize()); ray.far = far - this.size * 0.02; const hit = ray.intersectObjects(ms, false).length > 0; ray.far = Infinity; return hit;
+  }
+  /** each part's outline on screen, as a convex polygon */
+  outlines() { const out = []; for (const pts of this.hull?.values() || []) { const q = pts.map((p) => { const v = (this._v ||= new Vector3()).copy(p).project(this.cam); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h]; }); if (q.length > 2) out.push(hull2(q)); } return out; }
   /** the part's outline box on screen, for keeping labels off it */
   screenBox() {
-    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; const b = this.box;
-    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) { const [u, v] = this.project([x, y, z]); x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const poly of this.outlines()) for (const [u, w] of poly) { x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, w); y1 = Math.max(y1, w); }
     return [x0, y0, x1, y1];
   }
 }
 
+const TRIM = ['thread', 'nickel']; // sewn on, so they follow the cloth
+const boxOf = (geos) => { const b = new Box3(); for (const g of geos) { g.boundingBox || g.computeBoundingBox(); b.union(g.boundingBox); } return b; };
+/** from u to one end, to the other end, and back to u, easing at each turn; q runs 0 to 1 */
+function threePoint(q, u) { const stops = [u, 1, 0, u], len = [1 - u, 1, u], t = q; let a = 0; for (let k = 0; k < 3; k++) { if (t <= a + len[k] / 2 || k === 2) { const s = Math.min(1, Math.max(0, (t - a) / (len[k] / 2 || 1))), e = (1 - Math.cos(Math.PI * s)) / 2; return stops[k] + (stops[k + 1] - stops[k]) * e; } a += len[k] / 2; } return u; }
+/** the line broken into stitches, as pairs of points */
+function stitches(P, step) { const out = []; let on = true, left = step; for (let k = 0; k + 1 < P.length; k++) { let [x, y] = P[k]; const [X, Y] = P[k + 1]; let L = Math.hypot(X - x, Y - y); while (L > 1e-6) { const d = Math.min(L, left), nx = x + ((X - x) * d) / L, ny = y + ((Y - y) * d) / L; if (on) out.push([x, y], [nx, ny]); x = nx; y = ny; L -= d; left -= d; if (left <= 1e-6) { on = !on; left = on ? step : step * 0.7; } } } return out; }
+const DIRS = (() => { const d = []; for (let i = 0; i < 60; i++) { const z = 1 - (2 * i + 1) / 60, r = Math.sqrt(1 - z * z), a = i * 2.399963; d.push([r * Math.cos(a), r * Math.sin(a), z]); } for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) d.push([x, y, z]); return d; })();
+function farPoints(geo) {
+  const p = geo.getAttribute('position').array, n = p.length / 3, best = new Float64Array(DIRS.length).fill(-Infinity), at = new Int32Array(DIRS.length), step = n > 60000 ? 3 : 1;
+  for (let i = 0; i < n; i += step) { const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2]; for (let k = 0; k < DIRS.length; k++) { const d = DIRS[k], v = x * d[0] + y * d[1] + z * d[2]; if (v > best[k]) { best[k] = v; at[k] = i; } } }
+  return [...new Set(at)].map((i) => new Vector3(p[3 * i], p[3 * i + 1], p[3 * i + 2]));
+}
+function hull2(P) { P.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const half = (L) => { const h = []; for (const p of L) { while (h.length > 1 && (h[h.length - 1][0] - h[h.length - 2][0]) * (p[1] - h[h.length - 2][1]) - (h[h.length - 1][1] - h[h.length - 2][1]) * (p[0] - h[h.length - 2][0]) <= 0) h.pop(); h.push(p); } h.pop(); return h; }; return [...half(P), ...half([...P].reverse())]; }
 const copy = (g) => { const c = new BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) c.setAttribute(k, a.clone()); c.setIndex(g.index); return c; };
 
 /** Parts the run wrote without an assembly all sit on the same spot. Stand them side by side instead of inside each other. */
@@ -264,7 +401,7 @@ function spread(parts, joints) {
 
 /** a flattering three-quarter view for the shape of the thing */
 export function viewFor(verb, ext) {
-  const V = { clamp: { az: -0.62, elev: 0.80 }, stage: { az: -2.2, elev: 0.55 }, drape: { az: Math.PI / 2 - 0.35, elev: 0.08 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
+  const V = { clamp: { az: -Math.PI / 2 - 0.5, elev: 0.2, up: 'y' }, stage: { az: -2.15, elev: 0.48 }, drape: { az: Math.PI / 2 - 0.42, elev: 0.06 } }[['vest', 'skirt'].includes(verb) ? 'drape' : verb];
   if (V) return V;
   const flat = ext.z < 0.4 * Math.max(ext.x, ext.y);
   return flat ? { az: -2.0, elev: 0.75 } : { az: -2.0, elev: 0.32 };
