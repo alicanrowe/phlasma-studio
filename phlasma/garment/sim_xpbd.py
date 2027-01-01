@@ -592,6 +592,9 @@ class Cloth:
                 seg = []
             seg.append("last" if it == iters - 1 else "body")
         self._run(seg, ops, frozen)
+        if contact is not None and contact in hooks:
+            for _ in range(contact.final):  # where the body squeezes two sheets together (arm on torso), its clearance gives way, not their order
+                contact.project()
         wp.launch(k_vel, n, [self.x, self.xp, self.v, dt, 3.0], device=self.dev)
 
     def _split(self, kernel, args):
