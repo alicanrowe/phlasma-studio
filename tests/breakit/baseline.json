@@ -53,6 +53,15 @@
   "detail": "seams_closed=2.97/3.93 no_penetration=0.0/0.0 stretch=2.82/12.19",
   "commit": "f2e0447"
  },
+ "garment/collar-flopped": {
+  "area": "garment/drape",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "seams_closed=2.58/4.77 no_penetration=0.0/0.37 stretch=2.85/47.44",
+  "commit": "d00f0b2"
+ },
  "garment/collar-seam-open": {
   "area": "garment/drape",
   "truth": "bad",
