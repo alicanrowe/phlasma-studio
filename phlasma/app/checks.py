@@ -227,7 +227,7 @@ def load(out, verb, summary):
             tired = fatigue.get(q[1]) if q else None
             note = (tired or {}).get("marin", {}).get("note", "") if tired else ""
             whole = " ".join(x for x in (r.get("method") or "", extra["material_source"] if extra else "", note) if x)
-            row["source"] = cite(text + " " + whole) or "The geometry itself"
+            row["source"] = cite(text + " " + whole) or ("Stress is force over area" if "MPa" in whole else "The geometry itself")
             row["method"] = _tidy(f"{expr}: {why}" if symbolic else (why if why and re.fullmatch(r"[\d\s.+\-*/(),esqrtmax]+", expr) else r.get("method") or ""))
         _restate(verb, text, row, summary or {})
         if isinstance(row["value"], float) and not math.isfinite(row["value"]):

@@ -121,17 +121,20 @@ def build(root):
     return v
 
 
-def plain(msg):
-    """a generator's refusal without its own name in front, and with materials called what they are"""
+def plain(msg, verb=None):
+    """a generator's refusal without its own name in front, with inputs and materials called what the window calls them"""
     msg = re.sub(r"^[a-z_]+: ", "", msg)
+    for i in catalog.CATALOG.get(verb, {}).get("inputs", []):
+        msg = re.sub(rf"'?\b{i['key']}\b'?", i["label"].lower(), msg)
     for k, v in CK.LABELS.items():
         msg = msg.replace(k, v)
+    msg = re.sub(r"; see [^;]*\.json", "", msg.replace("requirements need ", "This needs a value for "))
     return msg[:1].upper() + msg[1:] + ("" if msg.endswith((".", "?")) else ".") if msg else ""
 
 
 def _failure(run, failed, status):
     if status == "refused":
-        return {"title": "Can't be built as asked", "reason": plain(run.get("error", "")), "checks": [], "fixes": []}
+        return {"title": "Can't be built as asked", "reason": plain(run.get("error", ""), run.get("verb")), "checks": [], "fixes": []}
     if status == "error":
         return {"title": "Something broke", "reason": run.get("error", ""), "checks": [], "fixes": []}
     if status == "failed":

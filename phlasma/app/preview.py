@@ -103,7 +103,7 @@ def build(root, verb, job):
         parts, joints = view.write_parts(specs, joints, root, sub)
         dims, _ = anchors.describe(verb, job, s, sizes, parts)
     except BadJob as e:
-        return {"unsupported": True, "why": view.plain(str(e))}
+        return {"unsupported": True, "why": view.plain(str(e), verb)}
     except Exception:  # noqa: BLE001 - sizes that don't make a shape have no preview; the run itself says why
         return {"unsupported": True, "why": "These sizes don't make a shape."}
     for old in sorted(os.listdir(os.path.join(root, "preview")))[:-3]:       # the window may still be loading the one before
