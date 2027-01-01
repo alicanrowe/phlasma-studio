@@ -150,14 +150,14 @@ its `quote`, and with a `why` when the number comes from a standard the quote on
 | edge | `mm` or range: short side of a narrow flat end face (thin end of a wedge, a lip) |
 | across_flats | `mm`, `n` = number of sides (6 for a hex) |
 | angle | `deg` between two faces, or a hole axis and a face |
-| distance | `mm` or range, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...). Both "pattern M3": the holes of that size fall into two equal groups, one the other moved by `mm` |
+| distance | `mm` or range, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...). "pattern M3" is the centre of a group of holes that a `spacing` fact describes; "hole edge" twice is the metal between two holes |
 | load | `force_n` or `mass_kg` or `torque_nmm`, `arm_mm`\|null, `direction`: "down"\|"along"\|"across"\|"pull"\|"any" |
 | limit | `deflection_mm` \| `mass_g` \| `safety_factor` |
 | material, process | `name` |
 
 A fact may leave out what the text leaves out, as long as one key that can be measured is left. A count that is not in its quote is a doubt ("each leg", the gaps between prongs): the solid is counted
 anyway. What the vocabulary cannot say goes to `unmeasured`, by the reader, or by `validate()` when a distance names something unknown or `facts.form(f)` names a form that is not in `factcheck.FORMS`
-("edge", "slot.screw", "slot.open", "pocket.depth", "distance.pattern", "distance.pattern-to-other"). Nothing unmeasured fails the part; the report lists it under `context.unmeasured`. Loads, masses and limits may not stand there.
+("edge", "slot.screw", "slot.open", "pocket.depth", "distance.pattern"; the last one also needs a `spacing` fact). Nothing unmeasured fails the part; the report lists it under `context.unmeasured`. Loads, masses and limits may not stand there.
 
 `facts.cross(spec, facts)` compares the readings before anything is built: material, process, limits and loads present. Fewer holes than the facts count is a doubt here; the judge counts them on the solid.
 Contradictory, vague or more-than-one-part readings refuse the run with the reading's own reason. When a run fails, `make.json` has `feedback`: a list of plain sentences meant for the reader's next try.

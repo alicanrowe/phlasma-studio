@@ -241,8 +241,8 @@ UNITS: mm, N, kg for a carried mass, N mm, g for the part's own mass, degrees. C
 Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Leave out every key the request does not state, also a count ("M4 holes at 50 x 35" has none), as long as one key is left that can be measured. Kinds and keys:
 {_fact_lines()}
 
-  size           an overall size of the whole part, from end to end. Use mm_min or mm_max for "at least", "no more than". How far a part sticks out or reaches to where something hangs or sits is mm_min: the part may go on a little past it. which is "any" when the words do not say
-  thickness      of a plate, sheet, wall or prong, and the width of a ring or rim: metal between two parallel or coaxial faces
+  size           an overall size of the whole part, from end to end. Use mm_min or mm_max for "at least", "no more than". How far a part sticks out from its wall is a size too, with mm: copy those words ("sticks out 300 mm"), for then it is measured from the held face. which is "any" when the words do not say
+  thickness      of a plate, sheet, wall or prong
   edge           the height of a narrow end face: the thin end of a wedge or ramp, a lip, a blunt tip. "tapers to 2 mm at the tip" is edge with mm 2, never a distance
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
   spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
@@ -251,7 +251,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   pocket         an open recess or the inside of a box. depth_mm alone is enough when the words give no more
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
-  distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"). No other words
+  distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice and a spacing fact describes it: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"), "hole edge" (metal left between two holes is from "hole edge" to "hole edge"). No other words. The width of a rim or ring is from "face" to "face", with the word rim in the quote
   load           mass_kg for something carried, force_n, or torque_nmm. direction: down, along (along the part's length), across, pull (away from its fixing), any. arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made

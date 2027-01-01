@@ -300,6 +300,7 @@ def test_a_fact_may_leave_out_what_the_text_leaves_out():
     assert "5 mm from the logo" in said and len(f["facts"]) + len(said) == 8          # nothing is lost: measured, or listed as not measured
     assert all(F.form(g) is None or F.form(g) in getattr(factcheck, "FORMS", ()) for g in f["facts"]) and F.validate(f, t) == f
     assert {3, None} >= {g["count"] for g in f["facts"] if g["fact"] == "holes"} - {2}
+    assert "block centres 70 mm apart" in said          # no spacing fact says what makes the group
     with pytest.raises(BadJob, match="give it as a load"):
         F.validate({"facts": f["facts"], "unmeasured": [{"quote": "8 kg", "why": "x"}]}, t)
     with pytest.raises(BadJob, match="needs"):

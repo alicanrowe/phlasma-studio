@@ -107,8 +107,7 @@ def form(f):
         return "slot.screw" if f.get("screw") else "slot.open"
     if k == "pocket" and f.get("w_mm") is None and f.get("l_mm") is None and f.get("d_mm") is None:
         return "pocket.depth"
-    n = sum(f[e].lower().removeprefix("the ").startswith("pattern") for e in ("from", "to")) if k == "distance" else 0
-    return (None, "distance.pattern-to-other", "distance.pattern")[n]
+    return "distance.pattern" if k == "distance" and any(f[e].lower().removeprefix("the ").startswith("pattern") for e in ("from", "to")) else None
 
 
 def _unmeasured(facts, text, q):
@@ -155,7 +154,8 @@ def validate(facts, text, doubts=None):
                     continue
             if form(g):
                 from .factcheck import __dict__ as known          # only here: this module is pure data otherwise
-                if form(g) not in known.get("FORMS", ()):
+                spaced = any(isinstance(h, dict) and h.get("fact") == "spacing" and h.get("pattern") in ("rect", "pair", None) for h in facts["facts"])          # what makes the group: without it there is no centre
+                if form(g) not in known.get("FORMS", ()) or form(g) == "distance.pattern" and not spaced:
                     out["unmeasured"].append({"quote": g["quote"], "why": f"no measurement for this kind of fact ({form(g)})"})
                     continue
             out["facts"].append(g)
