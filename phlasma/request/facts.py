@@ -66,17 +66,29 @@ def _fact(f, n, text, q):
     for lo, hi in (("mm_min", "mm_max"), ("d_min", "d_max")):
         if out.get(lo) and out.get(hi) and out[lo] > out[hi]:
             raise BadJob(f"{key}: {lo} {out[lo]:g} is above {hi} {out[hi]:g}")
-    at = S.spans(out["quote"], text)
-    if not at:
-        raise BadJob(f"{key}: the quote {out['quote']!r} is not in the request; copy the words exactly")
+    at, odd = S.spans(out["quote"], text), []
+    nums = {k: v for k, v in out.items() if k in keys and keys[k] in ("p", "i") and v is not None}
     if f.get("why"):
         out["why"] = S._words(f["why"], key + ".why")
-        return out
-    mine = [t for t in q if any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)]
-    for k, v in out.items():
-        if k in keys and keys[k] in ("p", "i") and v is not None and not (k == "count" and v == 1) and not any(_says(t, k, v) for t in mine) and not (v in S._COUNT and re.search(S._COUNT[v], S._plain(out["quote"]))):
-            says = ", ".join(S._say(t) for t in mine)
-            raise BadJob(f"{key}.{k} is {v:g}, but the quote {out['quote']!r} says {says or 'no number'}; correct one of them, or add a why that names the standard it comes from")
+    mine = [t for t in q if S._in(t, at)]
+    for k, v in nums.items():
+        if k == "count" and v == 1 or any(_says(t, k, v) for t in mine) or f.get("why"):
+            continue
+        says = ", ".join(S._say(t) for t in mine) or "no number"
+        if k in _UNIT:          # a load or a limit has to be the request's own number
+            how = "error"
+        elif kind == "across_flats" and k == "n":          # a hexagon has six
+            continue
+        else:
+            how, says = S.fair(v, out["quote"], at, q) if at or k != "count" else ("doubt", says)
+        if how == "error":
+            raise BadJob(f"{key}.{k} is {v:g}, but the quote {out['quote']!r} {'says ' + says if at else 'is not in the request and neither is the number'}; correct one of them, or add a why that names the standard it comes from")
+        if how:
+            odd.append(f"{key}.{k} is {v:g} and its quote {out['quote']!r} says {says}")
+    if not at:
+        odd.append(f"{key}: the quote {out['quote']!r} is not in the request")
+    if odd:
+        out["_odd"] = odd
     return out
 
 
@@ -86,7 +98,8 @@ def _says(t, k, v):
     return t["k"] not in "FKTP" and any(S._close(v, x) for x in t["vals"])
 
 
-def validate(facts, text):
+def validate(facts, text, doubts=None):
+    """`doubts`, a list, gets what is odd about a fact and proves nothing"""
     if not isinstance(facts, dict):
         raise BadJob(f"the facts must be one object, got {type(facts).__name__}")
     S._keys(facts, ("schema", "facts", "contradictions", "vague", "not_one_part", "notes"), "facts")
@@ -95,7 +108,11 @@ def validate(facts, text):
     c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": []}
     for n, f in enumerate(S._list(facts, "facts")):
         with c:
-            out["facts"].append(_fact(f, n, text, q))
+            g = _fact(f, n, text, q)
+            odd = g.pop("_odd", [])
+            if doubts is not None:
+                doubts += odd
+            out["facts"].append(g)
     for k in ("contradictions", "vague", "notes"):
         with c:
             out[k] = S._list(facts, k)
@@ -209,7 +226,7 @@ def cross(spec, facts):
             n, d = f["count"] or f["count_min"], f.get("screw") or f.get("thread") or "diameter " + "-".join(format(f[x], "g") for x in ("d_mm", "d_min", "d_max") if f.get(x))
             got = sum(h["count"] for h in hs if _match(f, h))
             if got < n:
-                (soft if any(v["type"] == "revolve" or v["type"] in ("prism", "hull_prism", "regular_prism") and v.get("mode") == "cut" for v in spec.get("solid") or []) else hard).append(f"{say(f)} has {n} holes of {d}; the spec has {got}")
+                soft.append(f"{say(f)} has {n} holes of {d}; the spec has {got}")          # the judge counts them on the solid
         elif k in ("bore", "outer_d", "across_flats", "thickness", "size") and spec.get("solid"):
             v = f.get("d_mm") or f.get("mm")
             if v and not any(S._close(v, x) or k in ("bore", "outer_d") and S._close(v / 2, x) for x in given):

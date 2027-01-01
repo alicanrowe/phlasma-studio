@@ -30,7 +30,7 @@ FLAT.update({"kgs": FLAT["kg"], "lbs": FLAT["lb"], "ins": FLAT["in"], "hrs": FLA
 
 _U = "|".join(sorted((re.escape(u) for u in FLAT), key=len, reverse=True))
 _NUM = r"(?:\d+(?:\s+|-)\d+/\d+|\d+/\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\.\d+|\d+)"
-_WORDNUM = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "sixteen": 16,
+_WORDNUM = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
             "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 _VULGAR = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8"}
 SCREWS = (1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 33, 36, 42, 48)          # ISO 262 coarse sizes, M1.6 to M48 (first and second choice)
@@ -82,9 +82,12 @@ def number(s):
 
 def _words_to_numbers(t):
     """Number words to digits in a text of the same length is not possible, so spans are kept with a map: returns (text, map from new index to old index)."""
-    subs = [(r"\b(" + "|".join(_WORDNUM) + r")(?= \d+/\d)", lambda m: f"{_WORDNUM[m[1].lower()]}\u200b"),          # "one 1/4 inch hole": a spelled number is a count, never 1 1/4
+    big = r"(?=[- ](?:met(?:er|re)|foot\b|kilo|newton|pound|millimet|centimet|mm\b|cm\b|kg\b|lbs?\b))"
+    subs = [(r"\bhalf(?:[- ]an?)?" + big, "0.5"), (r"\b(?:one and a half|one-and-a-half)" + big, "1.5"), (r"\b(?:an? |one )?(met(?:er|re)|foot|kilo|pound) and a half\b", lambda m: "1.5 " + m[1]), (r"\b(?:an? |one )?inch and a quarter\b", "1.25 inch"),
+            (r"\b(two|three|four|five|six) and a half\b", lambda m: f"{_WORDNUM[m[1].lower()]}.5"), (r"\b(two|three|four|five|six) and a quarter\b", lambda m: f"{_WORDNUM[m[1].lower()]}.25"),
+            (r"\b(" + "|".join(_WORDNUM) + r")(?= \d+/\d)", lambda m: f"{_WORDNUM[m[1].lower()]}\u200b"),          # "one 1/4 inch hole": a spelled number is a count, never 1 1/4
             (r"\b(?:one and a half|one-and-a-half)(?= inch)", "1.5"), (r"\b(?:an? |one )?inch and a half\b", "1.5 inch"), (r"\b(?:three[- ]quarters?)(?: of an)?(?=[- ]inch\b)", "3/4"), (r"\bhalf(?:[- ]an?)?(?=[- ]inch\b|[- ]in\b)", "1/2"),
-            (r"\b(?:a )?quarter(?:[- ]of an)?(?=[- ]inch\b|[- ]in\b)", "1/4"), (r"\b(?:an?|one)(?= (?:inch|millimet|newton|kilo\b|kilogram|pound))", "1"), (r"\b(?:a )?pair of\b|\ba couple(?: of)?\b", "2"), (r"\bhalf a dozen\b", "6"), (r"\ba dozen\b", "12"),
+            (r"\b(?:a )?quarter(?:[- ]of an)?(?=[- ]inch\b|[- ]in\b)", "1/4"), (r"\b(?:an?|one)(?=[ -](?:inch|millimet|centimet|met(?:er|re)\b|foot\b(?! (?:plate|pad|print))|newton|kilo\b|kilonewton|kilogram|pound|tonne))", "1"), (r"\b(?:a )?pair of\b|\ba couple(?: of)?\b", "2"), (r"\bhalf a dozen\b", "6"), (r"\ba dozen\b", "12"),
             (r"\b(?:an?|one) hundred\b", "100"), (r"\b(" + "|".join(_WORDNUM) + r") hundred\b", lambda m: str(100 * _WORDNUM[m[1].lower()])),
             (r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](one|two|three|four|five|six|seven|eight|nine)\b", lambda m: str(_WORDNUM[m[1].lower()] + _WORDNUM[m[2].lower()])),
             (r"\bone(?= (?:m?\d|hole|bolt|screw|single|clearance|tapped|threaded|counter|through|slot))", "1"), (r"\b(" + "|".join(w for w in _WORDNUM if w != "one") + r")\b", lambda m: str(_WORDNUM[m[1].lower()])),

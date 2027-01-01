@@ -43,12 +43,12 @@ def test_a_described_solid_is_accepted_and_keeps_its_choices_in_view():
 
 @pytest.mark.parametrize("change, word", [
     (lambda s: s["dims"]["L"].update(value=2), "its quote '2 inch long' says '2 inch' (50.8 mm)"), (lambda s: s["dims"]["p"].update(value=32), "dims.p is 32"), (lambda s: s["dims"]["d"].update(quote="two 7 mm holes"), "not in the request"),
-    (lambda s: s["dims"]["d"].pop("quote"), "needs a quote"), (lambda s: s["dims"].update(x=5), "bare number"), (lambda s: s["dims"].update(x={"free": [5, 2], "why": "w"}), "lowest below highest"),
+    (lambda s: s["dims"]["d"].update(value=7, quote="two 7 mm holes"), "neither is the number"), (lambda s: s["dims"].update(x={"free": [5, 2], "why": "w"}), "lowest below highest"),
     (lambda s: s["dims"].update(x={"expr": "y"}, y={"expr": "x"}), "defined by each other"), (lambda s: s["dims"].update(x={"expr": "q + 1"}), "'q', which is not in dims"), (lambda s: s["solid"][0].update(size=["L", "ww", "h"]), "'ww', which is not in dims"),
     (lambda s: s["solid"][0].update(size=["L", "w - 40", "h"]), "more than 0, but w - 40 is -10"), (lambda s: s["solid"][0].update(depth=3), "unknown key 'depth'"), (lambda s: s["solid"][0].update(type="cube"), "must be one of box"),
     (lambda s: s["solid"][2].update(depth=4), "depth or"), (lambda s: s["solid"][2].update(axis="down"), "must be one of +x"), (lambda s: s["solid"][2].update(d=None, thread="M99"), "M99"), (lambda s: s["solid"][3].update(of="h9"), "not an earlier element"),
-    (lambda s: s["solid"][1].update(r=3.7), "3.7, which is not in the request"), (lambda s: s["solid"][0].pop("quote"), "needs a quote"), (lambda s: s["solid"][0].update(mode="cut"), "first element must add"),
-    (lambda s: s.pop("material"), "names bronze"), (lambda s: s.update(material="A36"), "names bronze"), (lambda s: (s["dims"].pop("p"), s["solid"].pop(3), s["solid"][2].update(at=["L/2", "w/2", "h"])), '1-1/4"'), (lambda s: s["solid"][3].update(count=3), "count uses 3")])
+    (lambda s: s["solid"][1].update(r=3.7), "no reason given: solid.e.r = 3.7"), (lambda s: s["solid"][0].update(mode="cut"), "first element must add"),
+    (lambda s: s.pop("material"), "names bronze"), (lambda s: s.update(material="A36"), "names bronze"), (lambda s: (s["dims"].pop("p"), s["solid"].pop(3), s["solid"][2].update(at=["L/2", "w/2", "h"])), '1-1/4"'), (lambda s: s["solid"][3].update(count=3), "solid.h2.count = 3")])
 def test_a_slip_gets_one_plain_sentence(change, word):
     r = ac(change)
     found = r["feedback"] + r["doubts"]
@@ -58,7 +58,37 @@ def test_a_slip_gets_one_plain_sentence(change, word):
 
 def test_all_problems_come_at_once():
     r = ac(lambda s: (s["dims"]["L"].update(value=2), s["dims"]["d"].update(value=7), s["solid"][1].update(r=3.7)))
-    assert len(r["feedback"]) == 3 and r["job"] == {}
+    assert len(r["feedback"]) >= 2 and r["job"] == {} and "3.7" in str(r["doubts"])
+    r = ac(lambda s: (s.update(material="A36"), s["dims"].pop("p"), s["dims"].update(q={"free": [5, 2], "why": "w"}, z={"expr": "nope + 1"}), s["solid"][0].update(depth=3), s["solid"][2].update(axis="down")), text=T + ", holds 12 kg")
+    for word in ("lowest below highest", "'nope'", "unknown key 'depth'", "must be one of +x", "names bronze", "12 kg"):
+        assert sum(word in f for f in r["feedback"]) == 1, (word, r["feedback"])
+    assert not any("has 6.5 mm" in f or "first element" in f for f in r["feedback"])          # the number of a broken element is not a dropped one
+
+
+def test_what_does_not_build_is_said_at_once():
+    def change(s):
+        s["solid"][1].update(r=25)
+        s["solid"].append({"id": "air", "type": "box", "min": [200, 0, 0], "size": ["d", "d", "d"], "mode": "cut", "why": "misses"})
+    r = ac(change)
+    assert [w in " ".join(r["feedback"]) for w in ("feature e", "feature air")] == [True, True]
+
+
+HT = "Steel arm for a hex rod 10 mm across flats, one metre long, load of 300 lbf at the end, 45 degree bevel, at least 30 mm wide, 5/16 bolt hole"
+HS = {"name": "arm", "material": "A36", "dims": {"L": {"value": 1000, "quote": "one metre long"}, "w": {"value": 36, "quote": "at least 30 mm wide"}, "d": {"value": 8.4, "quote": "5/16 bolt hole"}, "af": {"value": 10, "quote": "hex rod 10 mm across flats"}, "t": 20},
+      "solid": [{"id": "b", "type": "box", "min": [0, 0, 0], "size": ["L", "w", "t"], "quote": "arm"}, {"id": "hex", "type": "regular_prism", "n": 6, "across_flats": "af", "length": "t", "at": [20, "w/2", 0], "axis": "+z", "mode": "cut", "quote": "hex rod 10 mm across flats"},
+                {"id": "h", "type": "hole_at", "at": [500, "w/2", "t"], "axis": "-z", "d": "d", "through": True, "quote": "5/16 bolt hole"}, {"id": "c", "type": "chamfer", "r": 3, "edges": "vertical", "quote": "45 degree bevel"}],
+      "interfaces": [{"id": "end", "role": "fixed", "kind": "region", "normal": "-x", "min": [-0.1, 0, 0], "max": [0.1, "w", "t"]}, {"id": "tip", "role": "load", "kind": "pad", "normal": "+z", "at": ["L - 5", "w/2", "t"]}],
+      "loads": [{"on": "tip", "force_n": [0, 0, -1334.4666], "quote": "300 lbf at the end"}], "derived": [{"key": "loads.0.force_n", "value": [0, 0, -1334.4666], "expr": "-300*4.448222"}]}
+
+
+def test_an_honest_first_answer_passes():
+    """number words, unit factors, a quoted angle the element implies, a margin over "at least", a bare dim, a count that the word gives: none is invented, dropped or misconverted"""
+    r = ac(text=HT, spec=HS, facts={"facts": [{"fact": "across_flats", "mm": 10, "n": 6, "quote": "10 mm across flats"}, {"fact": "size", "mm": 1000, "quote": "one metre long"}, {"fact": "load", "force_n": 1334.47, "quote": "300 lbf"}]})
+    assert r["feedback"] == r["feedback_facts"] == [] and r["job"]
+    assert {"key": "dims.t", "value": 20, "why": S.NO_WHY} in r["job"]["spec"]["assumed"] and "45 degree" in str(r["doubts"])
+    for f in (1000, 300):          # the force with a wrong factor is not honest arithmetic
+        bad = ac(lambda s: s.update(loads=[{**s["loads"][0], "force_n": [0, 0, -f]}], derived=[]), text=HT, spec=HS)
+        assert (f == 1000 or bad["feedback"]) and bad["feedback"]
 
 
 def test_words_the_grammar_does_not_know_refuse_nothing():
@@ -123,7 +153,7 @@ LT, LS = L.EXAMPLES[0]
 
 
 @pytest.mark.parametrize("change, word", [
-    (lambda s: s["interfaces"][0].update(dx=55), "not in the request"), (lambda s: s.update(loads=[], derived=[]), "8 kg"), (lambda s: s.update(material="A36"), "aluminium"), (lambda s: s["loads"][0].update(force_n=[0, 0, 78.4532]), "points down"),
+    (lambda s: s["interfaces"][0].update(dx=55), "its quote says '50 mm'"), (lambda s: s.update(loads=[], derived=[]), "8 kg"), (lambda s: s.update(material="A36"), "aluminium"), (lambda s: s["loads"][0].update(force_n=[0, 0, 78.4532]), "points down"),
     (lambda s: s.update(limits={}), "0.3 mm"), (lambda s: s.update(size_mm={}), "60 mm"), (lambda s: s.update(shape="nice"), "shape"), (lambda s: s["loads"][0].update(quote="carries 9 kg"), "carries 9 kg"),
     (lambda s: (s["loads"].append({"on": "load", "force_n": [0, 500, 0]}), s["assumed"].append({"key": "loads.1.force_n", "value": [0, 500, 0], "why": "to be safe"})), "has to come from the request"),
     (lambda s: s["derived"][0].update(expr="-8*10"), "-8*10 is -80")])
@@ -141,7 +171,7 @@ def test_a_process_the_words_name():
 # ---------------------------------------------------------------- facts
 @pytest.mark.parametrize("fact, word", [
     ({"fact": "holes", "count": 3, "d_mm": 6.5, "quote": "two 6.5 mm holes"}, "count is 3"), ({"fact": "size", "mm": 2, "quote": "2 inch long"}, "50.8 mm"), ({"fact": "holes", "count": 2, "quote": "two 6.5 mm holes"}, "needs d_mm or"),
-    ({"fact": "weight", "quote": "x"}, "must be one of size"), ({"fact": "size", "mm": 50.8}, "quote"), ({"fact": "size", "mm": 50.8, "quote": "two inches"}, "not in the request"), ({"fact": "size", "mm": 50.8, "wich": "any", "quote": "2 inch long"}, "wich")])
+    ({"fact": "weight", "quote": "x"}, "must be one of size"), ({"fact": "size", "mm": 50.8}, "quote"), ({"fact": "size", "mm": 77, "quote": "two inches"}, "not in the request"), ({"fact": "size", "mm": 50.8, "wich": "any", "quote": "2 inch long"}, "wich")])
 def test_a_wrong_fact_gets_one_plain_sentence(fact, word):
     with pytest.raises(S.BadSpec) as e:
         F.validate({"facts": [fact]}, T)
@@ -158,7 +188,7 @@ def test_a_refusing_facts_reading_is_final(key, value):
 
 def test_the_two_readings_are_held_against_each_other():
     r = ac(facts={"facts": [{"fact": "holes", "count": 2, "d_mm": 6.5, "quote": "two 6.5 mm holes"}]}, change=lambda s: s["solid"].pop(3))
-    assert any("has 2 holes" in f and "the spec has 1" in f for f in r["feedback"]) and r["feedback_facts"] == []
+    assert any("has 2 holes" in f and "the spec has 1" in f for f in r["doubts"]) and r["feedback_facts"] == []
     f = F.validate({"facts": [{"fact": "load", "mass_kg": 8, "quote": "carries 8 kg"}, {"fact": "limit", "deflection_mm": 0.3, "quote": "no more than 0.3 mm"}]}, LT)
     s = S.validate({**LS, "text": LT})
     assert F.cross(s, f) == ([], [])
