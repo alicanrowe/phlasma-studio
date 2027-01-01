@@ -145,5 +145,102 @@ def _columns(C, N, end, v, y_out, hub, dome, top, foot, h=.2):
     return body + 6 * float(np.maximum(0, hi - lo)[ok].sum()) * h * h
 
 
-JOBS = {147: g147}
+# ------------------------------------------------------------------------------------------------ 142: hook lever
+def g142():
+    """x along the arm from the dia 6 hole, z up from the hook's centre, y from the face with the pin (y = 0) to the far face (74). Every edge carries a 0.5 round, and several of the sheet's sizes are
+    taken at the inner line of that round: 131.1 + 0.5, 156.4 + 0.5 = 135.8 + 21.1, dia 19.7 + 1 (only so do 142, 99.8, 71 and 18.7 of the front view fit the side view)"""
+    A, B, I, M = (18.7, 81.6), (18.1, 0.0), (17.9, 69.6), (135.8, 110.5)
+    RB, top, low = 10.35, 131.6, -10.35
+    f = math.acos((50 - RB) / math.dist(A, B))
+    w = math.atan2(B[1] - A[1], B[0] - A[0]) - f
+    n = (math.cos(w), math.sin(w))
+    T = (B[0] + math.sqrt(RB ** 2 - (low + 18.7) ** 2), low + 18.7)          # the hook's tip: 18.7 above the lowest point
+    L = 64.8 + 2 * .5 / math.tan(30 * DEG)          # 64.8 runs between the ends of the two R0.5 corner rounds
+    N, U_, W = polar(1, 25), polar(1, 115), polar(1, 55)
+
+    def notch(d):
+        """line at 65 degrees, d from the hook's centre -> lower corner, upper corner, and the point 7.9 off the line"""
+        h = (T[0] - B[0] - d * N[0], T[1] - B[1] - d * N[1])
+        D = U_[0] * W[1] - U_[1] * W[0]
+        t = (h[0] * W[1] - h[1] * W[0]) / D
+        V = (B[0] + d * N[0] + t * U_[0], B[1] + d * N[1] + t * U_[1])
+        U = (V[0] + L * U_[0], V[1] + L * U_[1])
+        q = polar(7.9 / math.sin(60 * DEG), -5)
+        return V, U, (U[0] + q[0], U[1] + q[1])
+    lo, hi = 0.0, 4.0
+    for _ in range(60):          # the upper corner's outer point lies on the R19.9 arc: that places the line (1.44 from the hook's centre)
+        d = (lo + hi) / 2
+        lo, hi = (lo, d) if math.dist(notch(d)[2], I) < 19.9 else (d, hi)
+    V, U, P = notch(d)
+    at = lambda c, r: (c[0] + r * n[0], c[1] + r * n[1])
+    body, nb = sketch("side", {"s": [(135.8, 89.4, M, 1), (135.8, top), (18.7, top, A, 1), at(A, 50), (*at(B, RB), B, 1), T, V, U, (*P, I, -1), (17.9, 89.5)]}, "XZ", offset=-74)
+    # the bulge: R50 above and R138 below its widest point at x = 156.9 - 195, both measured off the sheet; its inner side is buried in the body
+    K, Q, far = (11.9, 81.6), (-38.1, 81.6), (98.739 - math.sqrt(138 ** 2 - 107.167 ** 2), -7.7)
+    m, c = ((Q[0] + far[0]) / 2, (Q[1] + far[1]) / 2), math.dist(Q, far)
+    k = math.sqrt(138 ** 2 - c * c / 4) / c
+    G = (m[0] - (far[1] - Q[1]) * k, m[1] + (far[0] - Q[0]) * k)
+    # the two arcs meet at 10 degrees, which the kernel cannot carry the crown's R5 across: an R8 takes the corner off, and the outline moves out by the 0.03 that costs
+    D8, a8, b8 = math.dist(K, G), 50 - 8, 138 - 8
+    u8 = (a8 * a8 - b8 * b8 + D8 * D8) / (2 * D8)
+    h8 = math.sqrt(a8 * a8 - u8 * u8)
+    e8 = ((G[0] - K[0]) / D8, (G[1] - K[1]) / D8)
+    J = min(((K[0] + u8 * e8[0] + t * h8 * e8[1], K[1] + u8 * e8[1] - t * h8 * e8[0]) for t in (1, -1)), key=lambda p: p[0])
+    out = lambda o, R: (o[0] + (J[0] - o[0]) * R / (R - 8), o[1] + (J[1] - o[1]) * R / (R - 8))
+    dx = J[0] - 8 - Q[0]
+    left = lambda p: (p[0] - dx, p[1])
+    hump, nh = sketch("humps", {"h": [(*left((11.9, top)), left(K), 1), (*left(out(K, 50)), left(J), 1), (*left(out(G, 138)), left(G), 1), left(far), (17, -1.5), (-14, 60), (-20, 82), (18.7, 115), (18.7, top)]}, "XZ", offset=-54)
+    R = (22.5 ** 2 + 42.15 ** 2) / 45          # slot end: a round wall through x = 41 at the underside and 63.5 at the top, measured off the plan and the pictorial view
+    slot, ns = sketch("slots", {"s": [(170, 80), (170, 140), (63.5, 140), (63.5, top, (41 + R, 89.45), 1), (41, 89.45), (41, 80)]}, "XZ", offset=-59)
+    F = [hump, {"id": "hump", "type": "extrude", "sketch": "humps", "outer": nh["h"], "depth": 34},
+         {"id": "crown", "type": "fillet", "r": 5, "edges": [{"of": "hump", "cap": e, "arcs": ["h_0", "h_1", "h_2"]} for e in ("start", "end")]},
+         body, {"id": "body", "type": "extrude", "sketch": "side", "outer": nb["s"], "depth": 74}]
+    F += [slot, {"id": "slot", "type": "extrude", "sketch": "slots", "outer": ns["s"], "depth": 44, "mode": "cut"},
+          {"id": "eye", "type": "cylinder", "base": [135.8, -1, 110.5], "axis": "+y", "d": 22, "length": 80, "mode": "cut"},
+          {"id": "pinhole", "type": "cylinder", "base": [0, -1, 29.1], "axis": "+y", "d": 6, "length": 80, "mode": "cut"},
+          {"id": "edges", "type": "fillet_rest", "r": .5},          # before the pin: its foot runs over the top edge of the face, and that edge could no longer be rounded
+          {"id": "pin", "type": "cylinder", "base": [45.8, -10, 123.1], "axis": "+y", "d": 16, "length": 12, "allow_overlap": True},
+          {"id": "pinfoot", "type": "fillet", "edges": [{"of": "body", "meets": "pin"}], "r": 1},
+          {"id": "tip", "type": "fillet_rest", "r": .5, "only": "convex"}]
+    # ---- the dimension list
+    yax = lambda x, z, rr, y, solid: round_(x, y, z, rr, solid, "y")
+    f2 = lambda q, a, y=7.0: face((q[0], y, q[1]), (math.cos(a * DEG), 0, math.sin(a * DEG)))          # a point of the side view and the direction out of the metal
+    arc = lambda o, rr, A_, inner=False, y=7.0: [t for a in A_ for t in f2((o[0] + rr * math.cos(a * DEG), o[1] + rr * math.sin(a * DEG)), a + (180 if inner else 0), y)]
+    go = lambda q, a, t: (q[0] + t * math.cos(a * DEG), q[1] + t * math.sin(a * DEG))
+    h = math.sqrt(.5)
+    rim = lambda c0, e1, e2, rr=.5, sign=1: face([c_ + sign * rr * h * (a + b) for c_, a, b in zip(c0, e1, e2)], [h * (a + b) for a, b in zip(e1, e2)])
+    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    neg = lambda v: tuple(-t for t in v)
+    half = [t for y, e in ((.5, neg(Y)), (73.5, Y)) for x in (70, 110) for t in rim((x, y, top - .5), Z, e)] + [t for y, e in ((.5, neg(Y)), (73.5, Y)) for t in rim((156.4, y, 110.5), X, e)]
+    half += [t for y, e in ((14.5, Y), (59.5, neg(Y))) for t in rim((100, y, top - .5), Z, e)] + [t for z in (29.1 - 3.5,) for t in rim((0, .5, z), Z, neg(Y))] + rim((0, 73.5, 29.1 - 3.5), Z, Y)
+    half += [t for y, e in ((.5, neg(Y)), (14.5, Y), (59.5, neg(Y)), (73.5, Y)) for t in rim((135.8, y, 110.5 - 11.5), Z, e)] + rim((-30.8, .5, 81.6), neg(X), neg(Y))
+    half += [(a, b, c_, not m) for y, e in ((54.5, Y), (19.5, neg(Y))) for a, b, c_, m in rim((-31.8, y, 81.6), X, neg(e))] + rim((45.8, -9.5, 123.1 - 7.5), neg(Z), neg(Y))
+    on = [t for k_ in (10, 30, 55) for t in f2(go(V, 115, k_), 25)]
+    probes = [("195 over all", face((-38.1, 37, J[1]), neg(X)) + f2((156.9, 110.5), 0)), ("6.9 bulge (the sheet's rounded numbers give 6.8 to 6.9)", [(-31.2 + .14, 5, 81.6, True), (-31.2 - .14, 5, 81.6, False)]),
+              ("75.9 to the pin", face((37.8, -5, 123.1), neg(X))), ("131.1, to the inner line of the R0.5", face((90, 7, 131.6), Z)), ("81.6, 17.9 + 0.8: outer arc", arc(A, 50, (100, 130, 160, 185))),
+              ("69.6, 17.9, (R1)9.9: inner arc", arc(I, 19.9, (110, 140, 170, 190), True)), ("29.1, dia 6 thru", yax(0, 29.1, 3, 5, False) + yax(0, 29.1, 3, 37, False) + yax(0, 29.1, 3, 70, False)), ("dia 7 rim", rim((0, .5, 29.1 + 3.5), neg(Z), neg(Y))),
+              ("18.1, dia 19.7 inside the R0.5", arc(B, RB, (-100, -45, 0, 35))), ("45.8, dia 16 pin", yax(45.8, 123.1, 8, -5, True)), ("dia 18 pin foot", [(a, b, c_, not m) for a, b, c_, m in face((45.8, -1 + h, 123.1 - 9 + h), (0, h, h))]),
+              ("135.8, 2 x dia 22", yax(135.8, 110.5, 11, 7, False) + yax(135.8, 110.5, 11, 66, False)), ("156.4, dia 42.2", arc(M, 21.1, (-60, -20, 30, 70))), ("65 deg", on),
+              ("60 deg, lower, and 18.7", f2(go(V, 55, 4), 145) + f2(go(T, 235, 1.5), 145) + arc(B, RB, (math.degrees(math.asin(8.35 / RB)) - 8,))), ("60 deg, upper, and 64.8", f2(go(U, -5, 4), -95)),
+              ("7.9 and 71", f2(go(P, 175, 1.5), -95) + arc(I, 19.9, (math.degrees(math.atan2(P[1] - I[1], P[0] - I[0])) - 5,), True)), ("84", face((45.8, -10, 123.1), neg(Y)) + face((100, 74, 120), Y)),
+              ("69 and 25: slot", face((100, 15, 120), Y) + face((100, 59, 120), neg(Y))), ("10", face((100, 0, 120), neg(Y))), ("142", arc(B, RB, (-90,))), ("99.8", face((76.85, 7, 89.45), neg(Z))),
+              ("0.5 on all edges", half), ("the leader on the bulge in detail A: its text is cut off the sheet", [])]
+    from shapely.geometry import Polygon
+    ring = lambda *parts: Polygon([q for part_ in parts for q in part_])
+    sweep = lambda o, rr, a, b: [(o[0] + rr * math.cos(a + (b - a) * k_ / 200), o[1] + rr * math.sin(a + (b - a) * k_ / 200)) for k_ in range(201)]
+    w0 = math.atan2(n[1], n[0]) + 2 * math.pi
+    side = ring(sweep(M, 21.1, -math.pi / 2, math.pi / 2), sweep(A, 50, math.pi / 2, w0), sweep(B, RB, w0, 2 * math.pi + math.asin(8.35 / RB)), [V, U], sweep(I, 19.9, math.atan2(P[1] - I[1], P[0] - I[0]) % (2 * math.pi), math.pi / 2))
+    gap = ring(sweep((41 + R, 89.45), R, math.pi, math.pi - math.asin(42.15 / R)), [(200, 131.6), (200, 89.45)])
+    bump = ring(sweep(K, 50, math.pi / 2, math.pi), sweep(G, 138, math.pi + math.atan2(G[1] - Q[1], G[0] - Q[0]), math.pi + math.atan2(G[1] - far[1], G[0] - far[0])), [(17, -1.5), (-14, 60), (-20, 82), (18.7, 115), (18.7, top)]).difference(side)
+    hole = math.pi * 121 * 30 + math.pi * 9 * 74
+    vol = side.area * 74 - side.intersection(gap).area * 44 - hole + math.pi * 64 * 10 + bump.area * (34 - 2 * (1 - math.pi / 4) * 25 / 5)          # the crown's R5 takes about this much off the bulge's width
+    reqs = [{"id": "overall", "type": "bbox", "min_mm": [-38.1, -10, low], "max_mm": [156.9, 74, top]}, {"type": "bodies", "count": 1}, {"id": "2 x dia 22", "type": "holes", "d_mm": 22, "axis": "y", "count": 2},
+            {"id": "dia 6", "type": "holes", "d_mm": 6, "axis": "y", "through": True, "count": 1}, {"id": "pin", "type": "bosses", "d_mm": 16, "axis": "y", "count": 1},
+            {"id": "volume by plane areas", "type": "volume", "value_mm3": vol, "tol_pct": 0.5}]
+    return {"verb": "feature_tree", "job": {"name": "g142", "features": F, "requirements": reqs}, "probes": probes,
+            "unstated": "height of the pin (123.1), width, crown R5 and outline of the bulge (34, R50, R138), the round end of the slot; all measured off the sheet. The bulge's feet are drawn with about R5, without a "
+                        "number; the kernel cannot run an R5 out to nothing where the bulge melts into the body, so they have the general 0.5",
+            "uncertain": "one leader of detail A has lost its text at the edge of the view (it points at the bulge), and another shows only '9.9', read as R19.9 because 99.8, 142 and 69.6 give 19.85"}
+
+
+JOBS = {147: g147, 142: g142}
 NOT_BUILT = {}
