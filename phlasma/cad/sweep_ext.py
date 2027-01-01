@@ -307,6 +307,9 @@ def smooth(sections, tangent=(), pull=1.0):
     levels = []
     for j in range(K - 1):
         mine = [p for i, q, p in patches if i == j]
+        end = min(abs(moments(s)[0]) for s in segs[j:j + 2])
+        if _waist(mine) < .05 * end:          # opposite corners joined: every side runs through the axis, and the solid is pinched to a point there without any section crossing itself
+            raise ExtError("loft: the sides cross between the sections: side k of one outline must face side k of the next, so start both at matching corners")
         for v in np.linspace(0, 1, 11)[1:-1]:
             zc = H[j] + (H[j + 1] - H[j]) * v
             ring, area = _level(mine, zc)
@@ -354,6 +357,21 @@ def _eval(p, u, v):
     bu, bv = np.array([(1 - u) ** 2, 2 * u * (1 - u), u * u]), np.array([(1 - v) ** 3, 3 * v * (1 - v) ** 2, 3 * v * v * (1 - v), v ** 3])
     q = np.einsum("a,b,abk->k", bu, bv, p)
     return q[:3] / q[3]
+
+
+def _waist(mine):
+    """the smallest area any section between has, over sections at one share of the height"""
+    from scipy.optimize import minimize_scalar
+    P, u = np.array(mine), np.linspace(0, 1, 9)[:-1]
+    U = np.stack([(1 - u) ** 2, 2 * u * (1 - u), u * u])
+
+    def area(v):
+        q = np.einsum("pabk,au,b->puk", P, U, [(1 - v) ** 3, 3 * v * (1 - v) ** 2, 3 * v * v * (1 - v), v ** 3]).reshape(-1, 4)
+        x, y = q[:, 0] / q[:, 3], q[:, 1] / q[:, 3]
+        return abs(float(x @ np.roll(y, -1) - y @ np.roll(x, -1))) / 2
+    V = np.linspace(0, 1, 41)
+    k = int(np.argmin([area(v) for v in V]))
+    return float(minimize_scalar(area, bounds=(V[max(0, k - 1)], V[min(40, k + 1)]), method="bounded", options={"xatol": 1e-9}).fun)
 
 
 def _level(mine, z):
