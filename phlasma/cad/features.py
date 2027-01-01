@@ -27,6 +27,7 @@ of earlier parameters. Solids that need no sketch, all in mm in the part frame (
     revolve also as   sketch, outer, axis = a line of the sketch, angle_deg (360)      told from the form above by its "sketch"
     fillet, chamfer also with edges as a LIST of sketch names: [{"of": id, "cap": "start"|"end", "lines": [...]}, {"of": id, "side": [points]}].
                  The size is r, and for a chamfer d says the same
+shell, draft, sweep, loft with "smooth", fillet_rest, pattern_group, mirror      hollow bodies, leaning faces, carried profiles, "all other edges", groups: model_ext.py names the module with each format
 Arc outlines, tilted sketch planes, draft, revolve from a sketch, loft, and edges named from a sketch: features_ext.py, which has their formats.
 "of" takes edges whose two faces that feature made; "between" takes edges where a face only one feature made meets a face only the other
 made. A pattern's id stands for the original and all its copies. "skip_if": expr leaves a feature out when expr <= 0, and with it whatever
@@ -44,6 +45,7 @@ import math
 from . import constraints as K
 from . import design as D
 from . import features_ext as X
+from . import model_ext as M
 from .threads import tap_drill
 
 
@@ -119,7 +121,7 @@ _KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "arcs", "co
          "regular_prism": {"n", "across_flats", "at", "axis", "dir", "length", "turn_deg"} | _MODE, "gear": {"at", "axis", "dir", "module", "teeth", "face", "pressure_deg"} | _MODE,
          "hole_at": {"at", "axis", "dir", "d", "thread", "depth", "through", "cbore", "csk"}, "pattern_linear": {"of", "count", "step", "uneven"},
          "pattern_rect": {"of", "du", "dv", "nu", "nv", "uneven"}, "pattern_circular": {"of", "axis", "at", "count", "uneven"},
-         "revolve sketch": {"sketch", "outer", "axis", "angle_deg", "mode"}, "loft": {"sections", "mode"},
+         "revolve sketch": {"sketch", "outer", "axis", "angle_deg", "mode"}, **M.KEYS,
          "chamfer": {"r", "d", "edges", "optional"}, "fillet": {"r", "edges", "optional"}}
 _END = object()          # closes the list of features: whatever still waits is applied there
 _BATCH = {"box", "cylinder", "prism", "hull_prism", "revolve", "loft", "regular_prism", "gear", "hole_at", "pattern_rect", "pattern_circular"}
@@ -725,7 +727,7 @@ def _refs(f):
             out += [q.get("of"), q.get("hole"), *(q.get("between") or [])]
     if isinstance(f.get("sections"), (list, tuple)):
         out += [q.get("sketch") for q in f["sections"] if isinstance(q, dict)]
-    return [x for x in out if isinstance(x, str)]
+    return [x for x in out if isinstance(x, str)] + M.refs(f)
 
 
 def _sketched(f, sk, P):
@@ -785,7 +787,8 @@ def build(job, params=None, fast=False):
     except FeatureError as e:
         return {"solid": None, "history": [], "params": {**job.get("params", {}), **(params or {})}, "threads": [], "ok": False, "error": f"FeatureError: {e}"}
     uneven, threads = [], {}          # pattern copies that did not do what the patterned feature did; tapped holes
-    patterned = {f.get("of") for f in job.get("features", []) if str(f.get("type")).startswith("pattern")}
+    patterned = {f["of"] for f in job.get("features", []) if str(f.get("type")).startswith("pattern") and isinstance(f.get("of"), str)}
+    single, snaps = M.grouped(job.get("features", [])), []          # features a later group copies, and every feature's body before and after
     sketches, solid, hist, made, skipped = {}, None, [], {}, set()
     names, valid = {}, None          # extrudes and holes as edge names need them; validity of the solid so far, None when not looked at
     ok, err, volume, pending, at_fault = True, None, 0.0, [], None
@@ -800,6 +803,7 @@ def build(job, params=None, fast=False):
             sz = new.bounding_box().size
             row.update(bbox_mm=[round(v, 3) for v in (sz.X, sz.Y, sz.Z)], valid=valid)
         row.update(extra or {})
+        snaps.append((f["id"], solid, new))
         solid, volume = new, vol
         hist.append(row)
         return row
@@ -816,10 +820,11 @@ def build(job, params=None, fast=False):
     def place(f, groups, V, cut, extra=None):
         """add or cut `groups` (one list of tools per copy, closed-form volume V each). No copy can change the body by more than V, so a total
         above (n - 1) V proves that every copy did something, and a total of n V that each did all of it; otherwise each copy is measured."""
-        if pending and (not fast or pending[0][3] != cut):
+        alone = not fast or f["id"] in single
+        if pending and (alone or pending[0][3] != cut):
             flush()
         pending.append((f, groups, V, cut, extra))
-        if not fast:
+        if alone:
             flush()
 
     def flush():
@@ -935,7 +940,8 @@ def build(job, params=None, fast=False):
                     raise FeatureError(f"feature {fid}: depth must be positive, got {depth}")
                 z0 = -depth / 2 if f.get("symmetric") else 0.0
                 tool, area = None, 0.0
-                draft = _num(f["draft_deg"], P, f"feature {fid} draft_deg") if "draft_deg" in f else 0.0
+                draft = f.get("draft_deg", 0.0)
+                draft = {k: _num(v, P, f"feature {fid} draft_deg") for k, v in draft.items()} if isinstance(draft, dict) else _num(draft, P, f"feature {fid} draft_deg")
                 circles = f.get("circles") or ([f["circle"]] if "circle" in f else [])
                 names[fid] = {"sketch": s, "plane": pl, "z0": z0, "depth": depth, "draft": draft}
                 if draft:
@@ -943,7 +949,7 @@ def build(job, params=None, fast=False):
                         raise FeatureError(f"feature {fid}: draft_deg works on one outline or one circle with a stated depth on one side of the sketch")
                     if circles and circles[0] not in s.circles:
                         raise FeatureError(f"feature {fid}: sketch {sid} has no circle {circles[0]!r}")
-                    tool, v = X.drafted([(s.get(s.circles[circles[0]][0]), s.r(circles[0]))] if circles else X.chain(s, f["outer"]), depth, draft)
+                    tool, v = M.leaned_by_side(s, f, depth, draft) if isinstance(draft, dict) else X.drafted([(s.get(s.circles[circles[0]][0]), s.r(circles[0]))] if circles else X.chain(s, f["outer"]), depth, draft)
                     area, circles = v / depth, []
                 elif t == "extrude" and "outer" in f:
                     for ln in f["outer"]:
@@ -1003,6 +1009,21 @@ def build(job, params=None, fast=False):
                     row["check_closed_form"] = d <= want * (1 + 1e-3)
                     if not row["check_closed_form"]:
                         raise FeatureError(f"feature {fid}: added {row['delta_mm3']} mm3, more than area x depth {want:.3f}")
+                continue
+            if M.takes(f):
+                flush()
+                kind, new, x = M.run(f, _Args(f, P), solid, sk, made, names, snaps)
+                if kind == "body":
+                    was = volume
+                    row = rec(f, new, x)
+                    row["check_changes_body"] = abs(volume - was) > 1e-9 * was or t == "draft"          # a draft about a plane half way up may give as much as it takes
+                    if not row["check_changes_body"]:
+                        raise FeatureError(f"feature {fid}: the {t} changed nothing")
+                    continue
+                cut = f.get("mode", "add") == "cut"
+                made[fid] = {"tools": [new], "cut": cut, "volume": x}
+                names.setdefault(fid, {})["tool"] = new
+                place(f, [[new]], x, cut)
                 continue
             if t == "loft" or _from_sketch(f):
                 tool, want = _sketched(f, sk, P)

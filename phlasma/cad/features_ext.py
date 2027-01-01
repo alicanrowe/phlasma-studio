@@ -129,7 +129,8 @@ def drafted(segs, h, deg):
         n = segs[(k + 1) % len(segs)]
         turn = math.atan2(_cross(_dir(g, 1), _dir(n, 0)), sum(a * b for a, b in zip(_dir(g, 1), _dir(n, 0))))
         if "arc" in (g[0], n[0]) and abs(turn) > 1e-6:
-            raise ExtError("draft: an arc must run smoothly into its neighbours (a sharp corner at an arc has no closed-form offset here)")
+            from .sweep_ext import leaned
+            return leaned(segs, h, deg)          # a sharp corner at an arc: its path up the side is no straight line, and has its own closed form
         K += math.tan(turn / 2) + (g[4] / 2 if g[0] == "arc" else 0.0)
         P += math.dist(g[1], g[2]) if g[0] == "line" else g[2] * abs(g[4])
     d = h * t

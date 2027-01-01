@@ -359,6 +359,9 @@ def after():
 
 def jobs(a):
     """(drawing jobs, why the others were not built, edits, why the others were not made) for the sample and attempt asked for"""
+    if a.sample == "model3":
+        import cadgenbench_model3 as M3
+        return M3.JOBS, M3.NOT_BUILT, {}, {}
     if a.attempt == 3:
         g, e = after()[a.sample]
         skip = dict.fromkeys(GEN + EDIT, "no job written after the change")
@@ -489,17 +492,17 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--part", nargs="*", default=["gen", "edit", "fixtures", "planted"])
     p.add_argument("--only", nargs="*", type=int)
-    p.add_argument("--sample", choices=["first", "fresh"], default="first")
+    p.add_argument("--sample", choices=["first", "fresh", "model3"], default="first")
     p.add_argument("--attempt", type=int, choices=[1, 2, 3], default=1, help="fresh sample: 1 is the headline, 2 came after PHLASMA's own errors. Both samples: 3 came after new capabilities were built, and is not blind")
     p.add_argument("--gate-python", default=sys.executable, help="python of an environment where the benchmark runs (OCP 7.9)")
     a = p.parse_args()
     GATE_PY[:] = [a.gate_python, os.path.join(os.path.abspath(a.cgb), "src")]
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
-    g, e = sample(a.sample)
+    g, e = ([147, 142, 116, 127, 120], []) if a.sample == "model3" else sample(a.sample)          # model3: seen drawings tried again with the operations of model_ext.py
     if a.only:
         g, e = [i for i in g if int(i) in a.only], [i for i in e if int(i) in a.only]
-    res = {"sample": a.sample, "seed": SEED if a.sample == "first" else SEED_FRESH, "dataset_revision": REV}
+    res = {"sample": a.sample, "seed": {"first": SEED, "fresh": SEED_FRESH}.get(a.sample), "dataset_revision": REV}
     for k in a.part:
         res[k] = {"gen": lambda: gen(a, g), "edit": lambda: edit(a, e), "planted": lambda: planted(a), "fixtures": lambda: fixtures(a)}[k]()
     with open(os.path.join(a.out, "results.json"), "w") as f:
