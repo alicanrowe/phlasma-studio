@@ -126,7 +126,7 @@ def write_pdf(path, drawn, title, todo):
     for r in range(ny):
         for c in range(nx):
             x, y = lo[0] + c * sx, hi[1] - r * sy - TILE[1]
-            if any(g.intersects(box(x, y, x + TILE[0], y + TILE[1])) for g in shapes):
+            if any(g.intersects(box(x + (LAP if c else 0), y, x + TILE[0], y + TILE[1] - (LAP if r else 0))) for g in shapes):  # what lies only in the overlap is on the sheet before
                 tiles.append((r, c, x, y))
     style = {"CUT": "0.35 w [] 0 d 0 G", "STITCH": "0.25 w [4 2] 0 d 0.35 G", "FOLD": "0.2 w [1 1.6] 0 d 0.35 G", "GRAIN": "0.3 w [] 0 d 0 G", "NOTCH": "0.35 w [] 0 d 0 G"}
 
@@ -138,7 +138,7 @@ def write_pdf(path, drawn, title, todo):
     mx, my = (PAGE[0] - TILE[0]) / 2, (PAGE[1] - TILE[1]) / 2
     pages = []
     # cover: how to check the scale, which sheet goes where, the sewing order
-    s = [text(mx, 275, 6.5, title), text(mx, 265, 3.2, "Print every sheet at 100 %, never fit to page. Measure this square first: it must be exactly 100 mm on each side."), style["CUT"], poly([[mx, 158], [mx + 100, 158], [mx + 100, 258], [mx, 258]], True), text(mx + 34, 206, 4, "100 x 100 mm")]
+    s = [text(mx, 276, 4.6, title), text(mx, 269, 3.0, "Print every sheet at 100 %, never fit to page."), text(mx, 264, 3.0, "Measure this square first: it must be exactly 100 mm on each side."), style["CUT"], poly([[mx, 158], [mx + 100, 158], [mx + 100, 258], [mx, 258]], True), text(mx + 34, 206, 4, "100 x 100 mm")]
     k = min(70.0 / (nx * sx + LAP), 95.0 / (ny * sy + LAP))
     ox, oy = mx + 108, 258.0
     s += ["0.15 w [] 0 d 0.5 G"] + [poly(np.array([[x, y], [x + TILE[0], y], [x + TILE[0], y + TILE[1]], [x, y + TILE[1]]]) * k + [ox - lo[0] * k, oy - hi[1] * k], True) for _, _, x, y in tiles]
@@ -172,7 +172,7 @@ def write_pdf(path, drawn, title, todo):
         for a in (mx + LAP / 2, mx + TILE[0] - LAP / 2):  # crosses in the middle of the overlap: lay one sheet's on the next one's
             for b in (my + LAP / 2, my + TILE[1] - LAP / 2):
                 s += [poly([[a - 3, b], [a + 3, b]]), poly([[a, b - 3], [a, b + 3]])]
-        s.append(text(mx, my - 6, 3.2, f"Sheet {chr(65 + r)}{c + 1}. Lay its crosses on the next sheet's crosses. {title}"))
+        s.append(text(mx, my - 6, 3.2, f"Sheet {chr(65 + r)}{c + 1}. Lay its crosses on the next sheet's crosses."))
         pages.append(s)
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
     kids = []
@@ -201,7 +201,7 @@ def order(verb, pieces, sa, leather, zip_mm, setback):
     press = "glue the allowances open and tap them flat" if leather else "press the allowances open"
     edge = f"turn {sa:g} mm to the inside and topstitch it 6 mm from the fold" if sa else "leave it raw, or bind it: this pattern has no allowance to turn"
     cut = f"Cut the pieces ({', '.join(f'{p.name} x{p.cut}' for p in pieces)}) with the grain arrow along the {'backbone of the hide' if leather else 'length of the cloth'}, and mark every notch{' and both dart tips' if dart else ''}."
-    sew = [cut, "Sew a trial in cheap cloth first. Nothing here has been sewn yet, only simulated.", hold]
+    sew = ["Cut and sew a trial in cheap cloth first. Nothing here has been sewn yet, only simulated.", cut, hold]
     if verb == "vest":
         sew += ([f"Close the two front darts from the hem up to the tip, then {'glue' if leather else 'press'} each fold toward the side."] if dart else [])
         sew += [f"Sew the shoulder seams, then {press}.", f"Sew the side seams, matching the waist notches, then {press}.", "Topstitch both sides of each seam, 3 mm from it.",

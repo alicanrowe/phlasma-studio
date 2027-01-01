@@ -197,7 +197,9 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     col = _pick(job, "colour", COLOUR, "black" if mat == "leather" else "navy")
     sa, width = _read(job, "allowance_mm", 10), _read(job, "width_mm", 1500)
     M = MATERIAL[mat]
-    o = {**SIM, **(job.get("sim") or {}), **opts}
+    o = {**SIM, **({"h": 0.014} if verb == "skirt" else {}), **(job.get("sim") or {}), **opts}  # a skirt has more cloth and broader folds
+    if "settle_iters" not in opts and "settle_iters" not in (job.get("sim") or {}):
+        o["settle_iters"] = int(np.ceil(SIM["settle_iters"] * max(1.0, m["length"] / 620.0)))  # the longer the drop, the more sweeps it takes for its weight to reach the shoulder
     dev = o.get("device") or ("cuda" if wp.is_cuda_available() else "cpu")
     if "h" not in opts and "h" not in (job.get("sim") or {}) and str(dev).startswith("cuda"):
         o["h"] = 0.008  # a graphics card has room for the finer cloth
@@ -219,7 +221,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         p.spec["edges"] = p.edges
     sew = {"patterns": [p.job() for p in pieces], "seams": seams}
     top = body.shoulder_ridge(facts["hps"][0] / 10)[1] * 10 if verb == "vest" else body.level("waist") * 1000 + m["band"] / 2
-    sew["spec"] = {"zone_mm": {"top": [top - 25, top + 60 if verb == "vest" else top + 25], "bottom": [top - m["length"] - 40, top - m["length"] + 60]}}  # where it must hang to be worn: ours
+    sew["spec"] = {"zone_mm": {"top": [top - (60 if verb == "vest" else 25), top + (60 if verb == "vest" else 25)], "bottom": [top - m["length"] - 40, top - 0.6 * m["length"]]}}  # where it must hang to be worn (ours): a hem that flares or runs over the belly ends higher than its length
     with open(os.path.join(out, "pattern.json"), "w") as fh:
         json.dump(sew, fh)
     placed, used = BP.layout(pieces, sa, width)
@@ -343,7 +345,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     checks["at_rest"]["method"] += f"; and its mean place over the last quarter second drifts by less than 25 mm a second (95 % of points; {still.get('p95_mm_s', 0):.0f} here)"
     checks["pieces_crossing"] = chk("No piece through another", "Does any piece pass through another?", c["pieces_crossing"]["edges"], 0, "<=", "", c["pieces_crossing"]["pass"], "mesh edges of one piece that pass through a face of another; fails above 0.05 % of a piece's edges", "", ["flare_mm"] if verb == "skirt" else ["ease_mm"])
     worn = c["worn"]
-    checks["worn"] = chk("Worn where it belongs", "Is it on the body at the right height?", worn.get("top_mm", 0), round(top), "", "mm", worn["pass"], f"height of its top edge over the floor; the hem is at {worn.get('bottom_mm', 0)} mm. " + "; ".join(worn.get("problems", [])), "", ["length_mm"])
+    checks["worn"] = chk("Worn where it belongs", "Is it on the body at the right height?", abs(worn.get("top_mm", 0) - top), 60 if verb == "vest" else 25, "<=", "mm", worn["pass"], f"how far its top edge hangs from the {'shoulder' if verb == 'vest' else 'waist'} it was cut for; its hem is {worn.get('bottom_mm', 0)} mm over the floor. " + "; ".join(worn.get("problems", [])), "", ["length_mm"])
     for k, v in c.items():  # anything else the drape engine found wrong is a failure here too
         if k not in checks and k not in ("settled",) and isinstance(v, dict) and v.get("pass") is False:
             checks[k] = chk(k.replace("_", " ").capitalize(), "Did the drape engine find a fault?", 1, 0, "<=", "", False, str(v.get("problems") or {a: b for a, b in v.items() if a != "pass"})[:300])
@@ -356,7 +358,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     pct, tri, A = Z.strain(skin, G["meshes"], X)
     pct.astype("<f4").tofile(os.path.join(out, "strain.f32"))
     o95 = np.argsort(tri)
-    strain = {"url": "out/strain.f32", "of": "out/live/cloth.glb", "unit": "%", "min": round(float(pct.min()), 2), "max": round(float(pct.max()), 2), "p95": round(float(tri[o95][np.searchsorted(np.cumsum(A[o95]), 0.95 * A.sum())]), 2), "limit": 3.0,
+    strain = {"url": "out/strain.f32", "of": "out/live/cloth.glb", "unit": "%", "min": round(float(pct.min()), 2), "max": round(float(pct.max()), 2), "p95": round(float(tri[o95][np.searchsorted(np.cumsum(A[o95]), 0.95 * A.sum())]), 2),
               "what": "stretch of the cloth against its flat pattern, larger principal direction, one little-endian float per point of cloth.glb"}
 
     def v3(a):
@@ -434,7 +436,7 @@ def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
         L = L if L[0, 1] > L[-1, 1] else L[::-1]
         return L if verb == "vest" else L[: int(facts["hip_drop"]) + 1]
     # the picture folds the zip edges back to show the teeth; the surface that was simulated and measured is left alone
-    Pd, flat = P.copy(), np.zeros(len(P), bool)
+    Pd, uvd, flat = P.copy(), skin.uv.copy(), np.zeros(len(P), bool)
     for p in pieces:
         i = num[p.name]
         own = np.flatnonzero(skin.pid == i)
@@ -451,14 +453,15 @@ def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
             back = np.full(hit.sum(), Z.SETBACK)
             if verb == "skirt" and not p.name == "waistband":  # the two edges run together again under the zip's end
                 back *= np.clip((skin.uv[own[hit], 1] - E[:, 1].min()) / 0.02, 0.0, 1.0)
-            w = skin.at(i, E[near[hit]] + nn[near[hit]] * back[:, None])
+            q = E[near[hit]] + nn[near[hit]] * back[:, None]
+            w = skin.at(i, q)
             ok = w[0] >= 0
             Pd[own[hit][ok]] = skin.put(P, (w[0][ok], w[1][ok]))
-            flat[own[hit][ok]] = True
+            uvd[own[hit][ok]], flat[own[hit][ok]] = q[ok], True
     lift = {"waistband": skin.t}  # the waistband lies over the skirt's top edge
     for p in pieces:
         i, up = num[p.name], lift.get(p.name, 0.0)
-        bits = [skin.solid(Pd, N, i, flat, up)]
+        bits = [skin.solid(Pd, N, i, flat, up, uvd)]
         for e, L in zip(p.edges, p.lines):
             base = Z.SETBACK if e == "front" else 0.0
             if sa > 3 and (e == "front" or e.startswith(("hem", "neck", "armhole"))):

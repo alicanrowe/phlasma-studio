@@ -421,7 +421,8 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
         pv = float((d[: ins[:len(X)].sum()] > 0.5).sum() / len(X) * 100)
         out["penetration"] = res(max(pv, deep) < L["penetration_pct"] and mx <= L["penetration_max_mm"], vertices_pct=round(pv, 3), points_pct=round(pct, 3), max_mm=round(mx, 2), points=len(Q))
         bad, c = [], X.mean(0)
-        sl = V[(np.abs(V[:, 2] - c[2]) < 0.03) & (np.abs(V[:, 0]) < 0.25)]
+        at = min(max(c[2], V[:, 2].min() + 0.03), V[:, 2].max() - 0.03)      # a tailor's form ends above the middle of a long skirt: compare with its lowest slice
+        sl = V[(np.abs(V[:, 2] - at) < 0.03) & (np.abs(V[:, 0]) < 0.25)]
         off = float(np.linalg.norm(c[:2] - (sl.min(0) + sl.max(0))[:2] / 2) * 1000) if len(sl) else math.inf
         if off > L["centre_mm"]:
             bad.append(f"garment centre is {off:.0f} mm from the body's centre in plan")

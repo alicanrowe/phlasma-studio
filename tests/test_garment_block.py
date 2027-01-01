@@ -19,6 +19,8 @@ def _pieces(verb, job):
     body = form.Form(**spec)
     if verb == "skirt":
         m["profile"] = body.profile("waist", "hip")
+    else:
+        m["ridge"] = [(x * 10.0, body.shoulder_ridge(x)[1] * 10.0) for x in np.arange(5.0, m["shoulder"] / 20.0 + 0.1, 0.5)]
     return m, body, *getattr(draft, verb)(m)
 
 
@@ -40,11 +42,48 @@ def test_draft_is_sound(verb, job):
         assert draft.edge_length(pieces, s, "a") == pytest.approx(draft.edge_length(pieces, s, "b"), abs=0.05)
     if verb == "vest":
         assert 4 * facts["quarter"] == pytest.approx(m["chest"] + m["ease"])
-        back = pieces[0].line("neck")
-        assert back[len(back) // 2][1] - facts["hem_y"] == pytest.approx(m["length"])   # length runs from the neckline at centre back to the hem
+        fr, (x, y) = pieces[1], facts["hps"]
+        hem = np.vstack([fr.line(e) for e in fr.edges if e.startswith("hem")])
+        assert np.allclose(fr.line("shoulder")[-1], [x, y]) and y - np.interp(x, hem[:, 0], hem[:, 1]) == pytest.approx(m["length"], abs=0.1)   # length runs from the neck point straight down the front to its hem
     else:
         assert draft.length(pieces[0].line("waist")) + sum(draft.length(p.line("waist")) for p in pieces[1:3]) == pytest.approx(m["waist"] + m["waist_ease"], abs=0.2)
         assert facts["hip_girth"] >= m["hip"] + m["ease"] - 1
+
+
+@pytest.mark.parametrize("verb,job", [(v, j) for v in SIZES for j in SIZES[v]])
+def test_pattern_is_marked_for_cutting(verb, job, tmp_path):
+    """grain arrows run true and clear of the darts, every sewn edge but a dart leg has a notch that meets its partner's, and the printed sheets are at full size"""
+    import re
+    import zlib
+
+    from shapely.geometry import LineString, Polygon
+
+    from phlasma.garment import block_pattern as BP
+    _, _, pieces, seams, _ = _pieces(verb, job)
+    for p in pieces:
+        g = np.array(p.grain)
+        assert g[0][0] == g[1][0] or p.name == "waistband"
+        assert Polygon(p.outline()).contains(LineString(g)) and all(LineString(g).distance(LineString(p.line(e))) > 15 for e in p.edges if e.startswith("dart"))
+    for s in seams:
+        a, b = pieces[s["a"]], pieces[s["b"]]
+        if s["kind"] == "plain" and "waistband" not in (a.name, b.name):
+            na, nb = (sorted(f if e != b.edges[s["lb"]] or p is a else 1 - f for e, f in p.notches if e == p.edges[k]) for p, k in ((a, s["la"]), (b, s["lb"])))
+            assert na and na == pytest.approx(nb), (a.name, b.name)
+    drawn = [(*BP.lines(p, 10, "leather"), np.array([dx, dy])) for p, dx, dy in BP.layout(pieces, 10, 1500)[0]]
+    n = BP.write_pdf(tmp_path / "p.pdf", drawn, "a title", ["Cut it."])
+    raw = (tmp_path / "p.pdf").read_bytes()
+    assert raw.count(b"/Type /Page ") == n > 5
+    cover = zlib.decompress(re.search(rb"stream\n(.*?)\nendstream", raw, re.S)[1]).decode("latin-1")
+    assert cover.startswith("2.834646 0 0 2.834646") and "15.00 158.00 m 115.00 158.00 l 115.00 258.00 l" in cover   # a 100 mm square in a page scaled from mm to points
+
+
+def test_strain_is_the_stretch_put_in():
+    from scipy import sparse
+
+    from phlasma.garment import block_finish as Z
+    uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]]) * 0.1
+    pct, tri, A = Z.strain(type("S", (), {"S": sparse.identity(4, format="csr")}), [{"uv": uv, "tris": np.array([[0, 1, 2], [0, 2, 3]]), "offset": 0}], np.c_[uv * [1.05, 1.0], np.zeros(4)])
+    assert pct == pytest.approx(5.0) and tri == pytest.approx(5.0) and A.sum() == pytest.approx(0.01)
 
 
 def test_fronts_mirror_and_brian_numbers():
@@ -89,6 +128,13 @@ def test_coarse_drape_cut_files_and_warm_edit(tmp_path):
     by = {layer: [e for e in doc.modelspace() if e.dxf.layer == layer] for layer in ("CUT", "STITCH", "GRAIN", "NOTCH", "TEXT")}
     assert len(by["CUT"]) == len(by["STITCH"]) == 3 and all(e.closed for e in by["CUT"]) and by["NOTCH"] and not doc.audit().errors
     assert open(tmp_path / "a" / "pattern.svg").read().count("<path") > 9
+    assert [k for k in ("CUT", "STITCH", "FOLD", "GRAIN", "NOTCH", "TEXT") if not [e for e in doc.modelspace() if e.dxf.layer == k]] == []
+    todo, buy = (json.load(open(tmp_path / "a" / f"{k}.json")) for k in ("todo", "buy"))
+    assert len(todo) > 6 and all(isinstance(t, str) for t in todo) and {"name", "qty", "spec", "note"} == set(buy[0]) and any("zip" in b["name"] for b in buy)
+    assert os.path.getsize(tmp_path / "a" / "strain.f32") == 4 * n and s["strain"]["max"] >= s["strain"]["p95"] > 0
+    L = next(d for d in s["dims"] if d["id"] == "length")
+    assert L["path"][-1] == L["b"] and L["path"][0] == L["a"]
+    assert {"zip", "zip_tape", "stitching"} < {p["id"] for p in s["parts"]}
     b = run_verb("garment", "vest", VERBS["vest"], {"chest_mm": 1030, "length_mm": 570, "_parent": str(tmp_path / "a")}, str(tmp_path / "b"), echo=False, **sim)
     assert b["metrics"]["warm_start"] and b["metrics"]["steps"] < a["metrics"]["steps"]
     assert b["checks"]["chest_ease"]["pass"] and b["checks"]["no_penetration"]["pass"] and b["checks"]["length"]["pass"]

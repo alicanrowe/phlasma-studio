@@ -34,7 +34,7 @@ def test_the_cloth_falls_in_its_own_colour(tmp_path):
 
     from phlasma.app import garment_view
     from phlasma.garment import block
-    for job, col, label in (({}, "black", "black leather, 1.2 mm"), ({"material": "twill"}, "navy", "navy cotton twill, 8 oz"), ({"colour": "oxblood"}, "oxblood", "oxblood leather, 1.2 mm")):
+    for job, col, label in (({}, "black", "black leather, 0.8 mm"), ({"material": "twill"}, "navy", "navy cotton twill, 8 oz"), ({"colour": "oxblood"}, "oxblood", "oxblood leather, 0.8 mm")):
         garment_view.cloth(str(tmp_path), job)
         c = json.load(open(tmp_path / "view" / "cloth.json"))
         assert c["colour"] == col and c["material"]["label"] == label and c["material"]["color"] == block.COLOUR[col] and (tmp_path / c["material"]["normal_map"]).exists()

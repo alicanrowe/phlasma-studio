@@ -123,7 +123,7 @@ class Skin:
     def faces(self):
         return self.F if self.sign > 0 else self.F[:, ::-1]
 
-    def solid(self, P, N, piece=None, flat=None, lift=0.0):
+    def solid(self, P, N, piece=None, flat=None, lift=0.0, uv=None):
         """-> (V, VN, F, uv): outer face, inner face and cut edge of one piece (or all), metres. A seam is pressed into a groove, except at the points in
         the mask `flat`; `lift` = how far a piece that lies on top of the others is raised"""
         keep = np.ones(self.N, bool) if piece is None else self.pid == piece
@@ -142,8 +142,9 @@ class Skin:
         rf = np.vstack([np.c_[q, q + 2 * m, q + m], np.c_[q + m, q + 2 * m, q + 3 * m]])
         V = np.vstack([O[keep], I[keep], A.reshape(-1, 3)])
         VN = np.vstack([N[keep], -N[keep], np.tile(rn, (4, 1))])
-        u = self.uv[keep]
-        return V, VN, np.vstack([F, F[:, ::-1] + k, rf]), np.vstack([u, u, np.vstack([self.uv[R[:, 0]], self.uv[R[:, 1]]] * 2)])
+        uv = self.uv if uv is None else uv
+        u = uv[keep]
+        return V, VN, np.vstack([F, F[:, ::-1] + k, rf]), np.vstack([u, u, np.vstack([uv[R[:, 0]], uv[R[:, 1]]] * 2)])
 
     def at(self, piece, Q):
         """(triangle, weights) of pattern points Q (metres) in a piece; points outside get triangle -1"""
@@ -180,7 +181,7 @@ def girth(skin, P, lines):
     return L * 1000.0
 
 
-def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00042):
+def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00048):
     """thread: dashes along rows (piece number, pattern polyline in metres) lying on the outer face -> (V, VN, F)"""
     Vs, Ns, Fs, n = [], [], [], 0
     a = np.linspace(0, 2 * np.pi, 5)[:-1]
@@ -195,7 +196,7 @@ def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00042):
         good = (w[0].reshape(-1, 4) >= 0).all(1)
         X, M = skin.put(P, w), skin.put(N, w)
         M /= np.maximum(np.linalg.norm(M, axis=1, keepdims=True), 1e-9)
-        X = X + M * (skin.t / 2) + M * (np.tile([-0.0003, 0.0002, 0.0002, -0.0003], k)[:, None])
+        X = X + M * (skin.t / 2) + M * (np.tile([-0.0002, 0.00035, 0.00035, -0.0002], k)[:, None])
         X, M = X.reshape(-1, 4, 3)[good], M.reshape(-1, 4, 3)[good]
         t = X[:, 3] - X[:, 0]
         t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
@@ -257,7 +258,7 @@ def grain_map(path, kind="leather", n=1024, seed=3):
     Image.fromarray(np.uint8(N * 127.5 + 127.5)).save(path, quality=90)
 
 
-STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s), and twice what 95 % of them may. Ours
+STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s), and three times what 95 % of them may. Ours
 
 
 class Live:
@@ -269,7 +270,7 @@ class Live:
         os.makedirs(root, exist_ok=True)
 
     def still(self):
-        return not self.moves or self.moves[-1] < STILL and self.most[-1] < STILL / 2
+        return not self.moves or self.moves[-1] < STILL and self.most[-1] < STILL / 3
 
     def start(self, X, total, **_):
         self.skin.orient(X)
