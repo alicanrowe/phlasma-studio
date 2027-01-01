@@ -59,8 +59,7 @@ echo "Installing PHLASMA. This takes a few minutes."
 "$DIR/bin/python" -m pip install --quiet --upgrade "phlasma-studio[app,cad,robot,sign] @ $SRC"
 mkdir -p "$HOME/.local/bin"
 if [ ! -e "$LINK" ] || [ -L "$LINK" ]; then ln -sf "$DIR/bin/phlasma" "$LINK"; fi
-"$DIR/bin/phlasma" install
-echo ""
+"$DIR/bin/phlasma" install > "$DIR/install.json"  # what it registered and where
 echo "PHLASMA is installed. Open it from your applications, or run: $LINK app"
 echo "If it was open during this upgrade, run $LINK app --stop and open it again."
 echo "Your LLM client can use it too: tell it to start with phlasma_help."
