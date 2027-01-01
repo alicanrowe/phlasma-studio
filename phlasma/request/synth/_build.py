@@ -8,17 +8,15 @@ import functools
 import json
 import math
 
-import numpy as np
+from . import _shared as SH
+from ._shared import No
 
 AX = "xyz"
 UV = {0: (1, 2), 1: (0, 2), 2: (0, 1)}          # face axes of CONTRACT.md by normal axis
 FAR = 500.0          # mm, "without end" for the space of a mating part
 CLR = 0.5          # mm between a screw head or driver and the next wall. MY CHOICE: ISO 2768-m is +-0.2 on a 6-30 mm size, both sides, rounded up
+DRIVER = lambda d: _f(3.4 * d + 13)          # mm of free space behind a screw's seat: its head plus the short arm of a hex key. MY CHOICE (34 mm for M6)
 ARC = 32          # segments per quarter circle in the 2D check
-
-
-class No(Exception):
-    """this family or variant cannot do the spec; the message is the reason"""
 
 
 # ---------------------------------------------------------------- expressions: numbers fold, names stay
@@ -67,17 +65,6 @@ _FN = {"__builtins__": {}, "min": min, "max": max, "abs": abs, "sqrt": math.sqrt
 
 def ev(x, P):
     return float(eval(_code(x), _FN, P)) if isinstance(x, str) else float(x)          # only strings made by S, K, MAX, MIN and the families reach this
-
-
-# ---------------------------------------------------------------- hole data
-try:
-    from ._shared import hole_data          # lane synthA
-except ImportError:
-    hole_data = None
-# clearance hole: ISO 273 medium series; head: ISO 4762 socket cap head dk max (knurled not included); cbore diameter and depth: MY CHOICE head + 1 mm, head height (= d) + 0.5 mm
-_CLEAR = {1.6: 1.8, 2: 2.4, 2.5: 2.9, 3: 3.4, 4: 4.5, 5: 5.5, 6: 6.6, 8: 9.0, 10: 11.0, 12: 13.5, 14: 15.5, 16: 17.5, 18: 20, 20: 22.0, 22: 24, 24: 26.0, 27: 30, 30: 33.0}
-_PITCH = {1.6: 0.35, 2: 0.4, 2.5: 0.45, 3: 0.5, 4: 0.7, 5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 18: 2.5, 20: 2.5, 22: 2.5, 24: 3.0, 27: 3.0, 30: 3.5}          # ISO 261 coarse; tap drill = d - P
-_HEAD = {1.6: 3.0, 2: 3.8, 2.5: 4.5, 3: 5.5, 4: 7.0, 5: 8.5, 6: 10.0, 8: 13.0, 10: 16.0, 12: 18.0, 14: 21, 16: 24.0, 18: 27, 20: 30.0, 22: 33, 24: 36.0, 27: 40, 30: 45.0}
 
 
 # ---------------------------------------------------------------- prisms
@@ -151,8 +138,8 @@ class Part:
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
-        # thinnest wall offered to the optimizer. MY CHOICE per process (the judge holds the process rule): printed 1.2 = three 0.4 mm lines, sheet 1, milled and unstated 2
-        self.tmin = max({"fdm": 1.2, "sheet": 1.0}.get(self.proc, 2.0), lim.get("min_wall_mm") or 0.0)
+        self.process = self.proc
+        self.tmin = self.wall = max(SH.MIN_WALL.get(self.proc, 1.5), lim.get("min_wall_mm") or 0.0)          # `wall` is the name _shared's helpers read
 
     # ---- parameters
     def dim(self, names, of=()):
@@ -231,7 +218,8 @@ class Part:
         self.space.append({"name": name, "prism": prism, "but": set(but)})
 
     def fillet(self, a, b, r, optional=True):
-        self.blends.append({"type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
+        # made right after the solids so far: a rib added later lands on the fillet, and there are fewer edges to search
+        self.blends.append({"after": len(self.adds), "type": "fillet", "r": r, "edges": {"between": [a, b]}, **({"optional": True} if optional else {})})
 
     # ---- interfaces
     def register(self, i, at, **filled):
@@ -315,14 +303,18 @@ class Part:
         out = []
         for end in (lo, hi):
             end = {k: limit(base, {**base, k: end[k]})[k] for k in names}          # each dimension alone
-            if bad(end):          # together: give way with the one dimension that cures it and loses least, else with all of them
-                best = None
-                for k in names:
-                    if end[k] != base[k] and not bad({**end, k: base[k]}):
-                        x = limit({**end, k: base[k]}, end)
-                        loss = abs(x[k] - end[k]) / (abs(end[k] - base[k]) + 1e-9)
-                        best = min(best or (9, None), (loss, x), key=lambda b: b[0])
-                end = best[1] if best else limit(base, end)
+            for _ in range(12):          # together: find a smallest set of dimensions that clash and let those give way equally
+                if not bad(end):
+                    break
+                core = [k for k in names if end[k] != base[k]]
+                for k in list(core):
+                    rest = [j for j in core if j != k]
+                    if bad({**base, **{j: end[j] for j in rest}}):
+                        core = rest
+                x = limit(base, {**base, **{j: end[j] for j in core}})
+                end.update({j: x[j] for j in core})
+            else:
+                end = limit(base, end)
             out.append(end)
         for k in names:
             a, b = sorted((out[0][k], out[1][k]))
@@ -398,7 +390,7 @@ class Part:
                 v = 2.0
                 self.assume(f"features.{i}.value_mm", v, f"the request asks for a {kind} without a size; MY CHOICE 2 mm")
             for id, k in on:
-                self.blends.append({"type": "chamfer" if kind == "chamfer" else "fillet", "r": v, "edges": {"parallel": AX[k], "of": id}})
+                self.blends.append({"after": len(self.adds), "type": "chamfer" if kind == "chamfer" else "fillet", "r": v, "edges": {"parallel": AX[k], "of": id}})
             self.used_feats.add(i)
 
     # ---- result
@@ -416,9 +408,10 @@ class Part:
                 raise No(f"it cannot make the {i['kind']} {i['id']}")
         self._pull_in()
         feats = []
-        for p in self.adds:
-            feats.append({"id": p["id"], **_json(p), **({"allow_overlap": True} if feats else {}), **({"skip_if": p["skip"]} if p.get("skip") is not None else {})})
-        feats += [{"id": f"blend{i}", **b} for i, b in enumerate(self.blends)]
+        for n in range(len(self.adds) + 1):
+            feats += [{"id": f"blend{i}", **{k: v for k, v in b.items() if k != "after"}} for i, b in enumerate(self.blends) if b["after"] == n]
+            for p in self.adds[n:n + 1]:
+                feats.append({"id": p["id"], **_json(p), **({"allow_overlap": True} if feats else {}), **({"skip_if": p["skip"]} if p.get("skip") is not None else {})})
         feats += [{"id": f"cut{i}", **c["feat"]} for i, c in enumerate(self.cuts)]
         return {"id": id, "family": self.family, "why": why, "design": {"params": self.params, "features": feats}, "free": self.free, "interfaces": self.ifs,
                 "walls": [w for w in self.walls if w in self.params], "flat": flat, "assumed": self.assumed}
@@ -440,21 +433,6 @@ def _json(p):
 
 
 # ---------------------------------------------------------------- planar interfaces
-def points(i):
-    """hole centres [(du, dv)] of a bolt pattern about its centre"""
-    n = i["count"]
-    L = i.get("layout") or "single"
-    if L == "line":
-        s = i.get("dx") or i.get("dy")
-        r = [_f((j - (n - 1) / 2) * s) for j in range(n)]
-        return [(x, 0.0) for x in r] if i.get("dx") else [(0.0, x) for x in r]
-    if L == "rect":
-        return [(a * i["dx"] / 2, b * i["dy"] / 2) for a in (-1, 1) for b in (-1, 1)]
-    if L == "circle":
-        return [(_f(i["bcd_mm"] / 2 * math.cos(2 * math.pi * j / n)), _f(i["bcd_mm"] / 2 * math.sin(2 * math.pi * j / n))) for j in range(n)]
-    return [tuple(p) for p in i["points"]] if L == "points" else [(0.0, 0.0)]
-
-
 class Face:
     """a planar interface (bolt_pattern, slot, pad, boss, or a bore through the plate) with its face coordinate `f`, centre `c` on (u, v), and what must fit around it: `need` is the distance from
     each of `pts` to the plate's edge"""
@@ -466,20 +444,23 @@ class Face:
         self.f, self.c = i["at"][self.k], [i["at"][a] for a in self.uv]
         self.fill, self.head, self.tap, self.tneed, self.pts, self.half = {}, 0.0, False, 0.0, [(0.0, 0.0)], [0.0, 0.0]
         k = self.kind
+        self.blind = i.get("depth_mm")
         if k == "bolt_pattern":
             self._holes()
         elif k == "slot":
             self.d = i["w_mm"]
             if i["l_mm"] is None:
-                self.fill["l_mm"] = _f(2 * self.d)
-                p.assume(f"{self.id}.l_mm", self.fill["l_mm"], "slot length not stated; MY CHOICE twice its width")
+                self.fill["l_mm"] = _f(3 * self.d)          # as plate.py
+                p.assume(f"{self.id}.l_mm", self.fill["l_mm"], "MY CHOICE: slot length not stated, three widths")
             L = self.fill.get("l_mm") or i["l_mm"]
+            if int(i.get("count") or 1) > 1:
+                raise No(f"it places one slot per interface, and {self.id} has {i['count']}")
             j = 0 if i["along"] == "u" else 1
             self.pts = [tuple(_f(sg * (L - self.d) / 2) if a == j else 0.0 for a in (0, 1)) for sg in (-1, 1)] if L > self.d else [(0.0, 0.0)]
-            self.need = self.d / 2 + max(self.d / 2, 2 * p.tmin)          # as a hole of the same width
-            self.head = 2 * self.d if self.role != "free" else 0.0
+            self.need = SH.edge_min(self.d, None, p.tmin)
+            self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":
-            self.d = bore_d(p, i)
+            self.d = SH.hole_dia(i, p)[0]
             self.need = self.d / 2 + max(3.0, 0.15 * self.d)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
             self.tneed = i.get("min_length_mm") or 0.0
             self.head = self.d if self.role != "free" else 0.0
@@ -493,25 +474,18 @@ class Face:
 
     def _holes(self):
         i, p = self.i, self.p
-        s = float(i["screw"][1:]) if i.get("screw") else None
-        if s is not None and s not in _CLEAR:
-            raise No(f"no clearance hole size is on file for {i['screw']}")
+        self.d, sc = SH.hole_dia(i, p)
         self.tap = i["hole"] == "tapped"
-        self.d = i["d_mm"] if i["hole"] == "plain" else _f(s - _PITCH[s]) if self.tap else _CLEAR[s]
-        self.fill["d_mm"] = self.d
-        self.pts = points(i)
-        self.screw = s
-        self.head = 0.0 if self.tap or self.role == "free" else (_HEAD[s] if s else 1.8 * self.d) + 2 * CLR
-        self.cb = (_HEAD[s] + 1.0, s + 0.5) if i.get("counterbored") else None
-        self.cs = (2.0 * s + 0.5, 90.0) if i.get("countersunk") else None          # ISO 10642 head dk theoretical = 2.24 d for M3 to M6, 2 d above; the judge owns the exact seat
-        if self.cb:
-            self.tneed = self.cb[1] + max(p.tmin, 0.3 * s)
-        if self.cs:
-            self.tneed = (self.cs[0] - self.d) / 2 + max(p.tmin, 0.2 * s)
-        if self.tap:
-            self.tneed = s          # thread engagement of one diameter, MY CHOICE; the judge holds the strength row
-        # edge distance: 1.5 d from hole centre, the usual least value in aluminium and steel joints (EN 1993-1-8 table 3.3 asks 1.2 d0); never less than the head's seat
-        self.need = max(1.5 * self.d, self.head / 2, self.cb[0] / 2 + p.tmin if self.cb else 0, self.cs[0] / 2 + p.tmin if self.cs else 0)
+        self.pts = [tuple(q) for q in SH.points(i, p)]
+        self.fill.update(d_mm=self.d, points=[list(q) for q in self.pts], screw=sc or i.get("screw"))
+        sunk, D, h = SH.head_of(i, self.d, sc, p)
+        self.sunk = {k: v for k, v in sunk.items() if v}
+        row = SH.SCREWS.get(sc)
+        self.head = 0.0 if self.tap or self.role == "free" else _f(max(row["washer"] if row else 1.8 * self.d, D) + 2 * CLR)
+        self.tneed = h + max(p.tmin, 0.3 * self.d) if self.sunk else row["d"] if self.tap and row else 0.0          # tapped: one diameter of thread, MY CHOICE; the judge holds the strength row
+        if self.blind:
+            self.tneed = self.blind + p.tmin
+        self.need = max(SH.edge_min(self.d, sc, p.tmin), self.head / 2, D / 2 + p.tmin if D else 0.0)
 
     def _pad(self):
         i, p = self.i, self.p
@@ -565,23 +539,19 @@ class Face:
         """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part"""
         p, i = self.p, self.i
         p.register(i, self.at(), **self.fill)
-        skin = depth if depth is not None else t
+        skin = self.blind or (depth if depth is not None else t)
         if self.kind in ("bolt_pattern", "bore"):
             for j, q in enumerate(self.pts):
                 c2 = self._on(q, 0)
                 pr = {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.d]], "w": self.out(N(skin), 0)}
-                if self.tap:
+                if self.tap or self.blind:          # from the contact face
                     f = {"type": "hole_at", "at": self._on(q, self.f), "axis": self._dir(-self.s), "d": self.d, "depth": skin}
                 else:          # drilled from the back, where the head sits; 1 mm past the face
                     f = {"type": "hole_at", "at": self._on(q, S(self.f, K(-self.s, t))), "axis": self._dir(self.s), "d": self.d, "depth": S(t, 1.0)}
-                    if self.kind == "bolt_pattern" and self.cb:
-                        f["cbore"] = {"d": self.cb[0], "depth": self.cb[1]}
-                    if self.kind == "bolt_pattern" and self.cs:
-                        f["csk"] = {"d": self.cs[0], "angle_deg": self.cs[1]}
+                    f.update(getattr(self, "sunk", {}))
                 p.cut(f, pr, self.id)
-                if self.head:
-                    # driver space behind the head: 5 hole diameters + 10 mm. MY CHOICE: head (1 d) + the short leg of a hex key and room to turn it
-                    L = head_len or 5 * self.d + 10
+                if self.head and not self.blind:
+                    L = head_len or DRIVER(self.d)
                     p.keep_clear(f"the {'screw head and driver' if self.kind == 'bolt_pattern' else 'shaft'} at {self.id}",
                                  {"kind": "cyl", "ax": self.k, "pts": [[c2[self.uv[0]], c2[self.uv[1]], self.head]], "w": self.out(S(N(t), N(L)), N(t))})
         elif self.kind == "slot":
@@ -590,7 +560,7 @@ class Face:
             pr = {"kind": "hull", "ax": self.k, "pts": c, "w": w}
             p.cut({**_json(pr), "mode": "cut"}, {**pr, "w": self.out(N(t), 0)}, self.id)
             if self.head:
-                p.keep_clear(f"the screw head and driver at {self.id}", {"kind": "hull", "ax": self.k, "pts": [[*c_[:2], self.head] for c_ in c], "w": self.out(S(N(t), N(5 * self.d + 10)), N(t))})
+                p.keep_clear(f"the screw head and driver at {self.id}", {"kind": "hull", "ax": self.k, "pts": [[*c_[:2], self.head] for c_ in c], "w": self.out(S(N(t), N(DRIVER(self.d))), N(t))})
         elif self.kind == "boss":
             c = self._on((0, 0), 0)
             p.cyl(f"boss_{self.id}", self.k, c, self.d, self.out(K(-0.5, t), self.L))
@@ -611,17 +581,6 @@ class Face:
             pts = [[S(self.c[0], a[0]), S(self.c[1], b[0])], [S(self.c[0], a[1]), S(self.c[1], b[1])]]
         p.keep_clear(f"the part that {self.id} touches", {"kind": "box", "ax": self.k, "pts": pts, "w": self.out(0, FAR)},
                      but={*but, *(f"boss_{o.id}" for o in others if o.kind == "boss")})
-
-
-def bore_d(p, i):
-    """finished bore diameter for the stated fit"""
-    d = i["d_mm"]
-    if i.get("fit") == "clearance":
-        # MY CHOICE: 2 % of the diameter, between 0.2 and 1 mm, so a tube or pipe slides in
-        v = _f(d + min(1.0, max(0.2, 0.02 * d)))
-        p.assume(f"{i['id']}.bore_mm", v, f"clearance on the {d:g} mm shaft or pipe; MY CHOICE 2 %, 0.2 to 1 mm")
-        return v
-    return d
 
 
 # ---------------------------------------------------------------- loads -> how thick is thick
@@ -681,3 +640,19 @@ def process_ok(spec, sheet=False):
 
 def faces(p, spec, kinds=("bolt_pattern", "slot", "pad", "boss", "bore")):
     return [Face(p, i) for i in spec["interfaces"] if i["kind"] in kinds]
+
+
+def stated_feature(p, kind, name, ids, keep_if_null=False):
+    """pin the parameter `name` to a stated feature of this kind; True when the request states a size for it"""
+    got = False
+    for n, f in enumerate(p.spec.get("features") or []):
+        if f["kind"] != kind or not (f.get("of") is None or f["of"] in ids):
+            continue
+        if f.get("value_mm"):
+            p.free.pop(name, None)
+            p.params[name] = f["value_mm"]
+            got = True
+        elif kind != "fillet" and not keep_if_null:
+            continue
+        p.used_feats.add(n)
+    return got
