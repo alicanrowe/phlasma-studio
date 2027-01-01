@@ -13,6 +13,8 @@ worm_self_locks    a worm drive cannot be back-driven when mu / cos(alpha_n) >= 
 """
 import math
 
+from ..core.jobs import BadJob
+
 
 def bearing_torque(load_n, bore_mm, mu=0.0015):
     """friction torque (N m) of a rolling bearing under radial load load_n (N) on a bore of bore_mm: mu F d / 2"""
@@ -49,6 +51,10 @@ def power_screw_torque(force_n, lead_mm, pitch_dia_mm, mu, thread_angle_deg=30.0
     T = F dm/2 (pi mu' dm - l)/(pi dm + mu' l) (negative: the load drives it). mu is nut on screw (steel on bronze 0.08 to 0.15 lubricated, in Shigley's table)."""
     mu_t = float(mu) / math.cos(math.radians(thread_angle_deg / 2.0))
     l, dm, F = float(lead_mm), float(pitch_dia_mm), float(force_n)
+    if not (l > 0 and dm > 0 and mu_t >= 0 and math.isfinite(F)):
+        raise BadJob(f"power screw: lead {lead_mm}, pitch diameter {pitch_dia_mm} and friction {mu} must be positive numbers")
+    if raising and math.pi * dm <= mu_t * l:
+        raise BadJob(f"power screw: lead {l:g} mm at pitch diameter {dm:g} mm and friction {mu} jams: no torque raises the load (pi d <= mu' lead)")
     if raising:
         t = F * dm / 2.0 * (l + math.pi * mu_t * dm) / (math.pi * dm - mu_t * l)
     else:

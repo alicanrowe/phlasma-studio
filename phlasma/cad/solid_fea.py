@@ -36,6 +36,7 @@ LABEL = "simulation only, nothing built"
 DIRECT_MAX_DOFS = 60000  # MY CHOICE: above this the pyamg iterative solver is used. Measured 17 Dec 2026 on NAFEMS LE10 at 71k dofs:
 #                          SuperLU 71 s, pyamg SA+CG 11 s (37 iterations), same answer to 1e-12
 AMG_MAXITER = 300        # MY CHOICE
+MAX_TOL_REL = 0.02       # MY CHOICE: a selector tolerance above 2 % of the part size is a mistake (a tol of 290 mm on a 300 mm strut held all of it, 1 Jan 2027)
 
 
 # ---------------------------------------------------------------- meshing
@@ -109,6 +110,8 @@ def _predicate(sel, scale):
     if not isinstance(sel, dict):
         raise ValueError(f"solid_fea: bad selector {sel!r}")
     tol = float(sel.get("tol", 1e-6 * scale))
+    if not 0 <= tol <= MAX_TOL_REL * scale:
+        raise ValueError(f"solid_fea: selector tol {tol:g} mm is over {MAX_TOL_REL:.0%} of the part size ({scale:g} mm): it would pick far more than the face meant; use a box")
     if "plane" in sel:
         pl = sel["plane"]
         if isinstance(pl, str):

@@ -86,6 +86,7 @@ def box_gap(a, b):
 def check(m):
     unit_in = 1.0 if m.units == "in" else IN / m.mm
     W, WEB, FAR, END = 0.25 * unit_in, 0.25 * unit_in, 0.125 * unit_in, 0.5 * unit_in
+    CLEAR = unit_in / 16
     tol = 1e-6
     out, ok = [], True
     joints = m.meta.get("joints", [])
@@ -105,6 +106,13 @@ def check(m):
         gi = AX[g]
         end_dist = float(min(mlo[gi] - plo[gi], phi[gi] - mhi[gi])) if gi != a else None
         flags = []
+        tlo, thi = map(np.array, j["tenon"])
+        room = (mhi - thi) if sgn > 0 else (tlo - mlo)
+        if room[a] > CLEAR + tol:
+            flags.append("bottom_gap")
+        loose = [float(max(tlo[i] - mlo[i], mhi[i] - thi[i])) for i in range(3) if i != a]
+        if max(loose) > CLEAR + tol:
+            flags.append("loose_tenon")
         through = walls["far_face"] <= tol
         if not through and walls["far_face"] < FAR - tol:
             flags.append("far_face")

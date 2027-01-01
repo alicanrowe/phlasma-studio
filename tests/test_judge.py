@@ -59,7 +59,7 @@ def test_plate_stress_decides(cal):
 
 
 def test_rules_only_warn(tmp_path, cal):
-    d = ezdxf.new(); m = d.modelspace()
+    d = ezdxf.new(units=4); m = d.modelspace()          # 4 = mm; the default is metres, which buildable rejects
     m.add_lwpolyline([(0, 0), (100, 0), (100, 80), (0, 80)], close=True); m.add_circle((10.75, 40), 10); d.saveas(tmp_path / "p.dxf")
     job = {"flat": [{"file": "p.dxf", "material": "6061", "stock_in": 0.25}],
            "plates": [{"name": "p", "dxf": "p.dxf", "material": "6061", "stock_in": 0.25, "supports": [{"edge": "x_min"}],
@@ -94,7 +94,7 @@ def test_unconverged_mesh_fails_and_extra_uncertainty_can_fail(cal):
 
 
 def test_override_is_recorded_not_needed(tmp_path, cal):
-    d = ezdxf.new(); m = d.modelspace()
+    d = ezdxf.new(units=4); m = d.modelspace()          # 4 = mm; the default is metres, which buildable rejects
     m.add_lwpolyline([(0, 0), (100, 0), (100, 80), (0, 80)], close=True); m.add_circle((10.75, 40), 10); d.saveas(tmp_path / "p.dxf")
     job = {"flat": [{"file": "p.dxf", "material": "6061", "stock_in": 0.25}],
            "overrides": [{"match": "thinnest wall", "by": "alican", "reason": "decorative flange, carries no load", "when": "2026-12-03"}],
