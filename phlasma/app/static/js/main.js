@@ -116,7 +116,7 @@ async function edit(ch, release = [], again = false) {
   const stated = [...new Set([...inputs.filter((i) => i.source === 'stated').map((i) => i.key), ...Object.keys(real)])], why = Object.fromEntries(inputs.filter((i) => i.source === 'assumed' && !(i.key in real)).map((i) => [i.key, i.why || 'not in the request']));
   const now = inputs.map((i) => (i.key in real ? { ...i, value: real[i.key] } : i));
   if (live) { stop?.(); stop = null; api.cancel(live.id).catch(() => {}); }
-  try { await start({ verb: from.verb, job: next, request: plainSentence(from.verb, from.title, now), stated, why, parent: view?.id || undefined }); sentence.settle(); paint(); } catch (e) { set({ note: e.message }); }
+  try { await start({ verb: from.verb, job: next, request: plainSentence(from.verb, from.title, now), stated, why, parent: view?.id || undefined }); sentence.settle(); paint(); } catch (e) { sentence.sent = ''; set({ note: e.message }); }
 }
 
 function follow(info, inputs, body) {
@@ -138,12 +138,24 @@ function follow(info, inputs, body) {
     }
     set({ note: 'This run stopped answering. Reload the page to see where it got to.' });
   });
+  if (!get().view) shapeFirst(info, body);
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
     progress: mine((d) => { const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const last = l.steps.at(-1), now = performance.now(); if (d.current || d.best) trial(d, inputs); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: last?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
     drape_start: mine((d) => { if (!get().live.watch) set({ live: { ...get().live, watch: true } }); stage.liveStart(d, (p) => api.file(info.id, p)); }), frame: mine((d) => stage.liveFrame(d, (p) => api.file(info.id, p))),
     done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800), gone: mine(() => patch({ gone: true })), back: mine(() => get().live.gone && patch({ gone: false })),
   });
+}
+
+/** with an earlier part of the same kind to build from, the new shape can be seen long before it is checked */
+async function shapeFirst(info, body) {
+  const base = get().runs.find((r) => r.verb === info.verb && r.id !== info.id && ['verified', 'failed'].includes(r.status)), still = () => get().live?.id === info.id && !get().view && (!get().live.watch || get().live.early);
+  if (!base || !body || info.verb === 'clamp') return; // a clamp's own size search is shown instead
+  try {
+    const [v, p] = await Promise.all([api.view(base.id), api.preview({ verb: info.verb, job: body.job, base: base.id })]);
+    if (!p.parts?.length || !v.parts?.length || !still()) return;
+    set({ live: { ...get().live, watch: true, early: true } }); await stage.early(p, v, still);
+  } catch { /* the progress is shown on its own */ }
 }
 
 /** simulations that land after the verdict go straight into the page */

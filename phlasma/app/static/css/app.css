@@ -320,3 +320,4 @@ summary:hover{color:#fff}
 @media (max-width:900px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--edge));padding-right:var(--edge)}.tabs button{white-space:nowrap;flex:none}}
 .pattern text{paint-order:stroke;stroke:#1b1b1b;stroke-width:7px;stroke-linejoin:round}
 .figure:has(.pattern){padding:0}
+.ctl:has(.cap):is(.tabs:empty + .ctl){max-width:none;flex:1;justify-content:flex-start}.tabs:empty + .ctl .cap{text-align:left}

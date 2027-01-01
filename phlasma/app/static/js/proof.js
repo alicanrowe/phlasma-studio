@@ -70,5 +70,5 @@ export function summary(view) {
   const m = (view.checks || []).filter((c) => !c.yes_no && c.status === 'pass').map((c) => ({ c, r: ratio(c) })).filter((x) => x.r != null).sort((a, b) => a.r - b.r)[0];
   if (!m) return '';
   const n = low(checkWords(m.c).name);
-  return m.r < 1.005 ? `The closest call is “${n}”, right at its limit.` : `The closest call is “${n}”, ${m.r < 2 ? `${Math.round((m.r - 1) * 100)}% clear of its limit` : `${num(m.r)} times better than its limit`}.`;
+  return m.r < 1.01 ? `The closest call is “${n}”, right at its limit.` : `The closest call is “${n}”, ${m.r < 2 ? `${Math.round((m.r - 1) * 100)}% clear of its limit` : `${num(m.r)} times better than its limit`}.`;
 }

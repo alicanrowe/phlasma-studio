@@ -19,7 +19,7 @@ export function chart(sim, W, H) {
   const t = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: cls, 'text-anchor': anchor }, text);
   for (const v of ticks(y0, y1, 5)) svg.append(s('path', { class: 'grid', d: `M${L} ${py(v)}H${W - R}` }), t(L - 12, py(v) + 4, num(v), 'tick', 'end'));
   for (const v of ticks(x0, x1, Math.max(3, Math.floor((W - L - R) / 110)))) svg.append(t(px(v), H - B + 22, num(v), 'tick', 'middle'));
-  svg.append(t(L - 12, 16, `${sim.y.label}${sim.y.unit ? `, ${sim.y.unit}` : ''}`, 'axis', 'start'), t(W - R, H - 8, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
+  svg.append(t(L - 12, 16, `${sim.y.label}${sim.y.unit && sim.y.unit !== 'x' ? `, ${sim.y.unit}` : ''}`, 'axis', 'start'), t(W - R, H - 8, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
   const ends = [];
   sim.series.forEach((q, n) => {
     let d = '', pen = 'M';
@@ -35,7 +35,7 @@ export function chart(sim, W, H) {
   }
   if (sim.point) {
     const { x, y, label } = sim.point, right = px(x) < W * 0.55;
-    svg.append(s('circle', { class: 'point', cx: px(x), cy: py(y), r: 5 }), t(px(x) + (right ? 12 : -12), py(y) + 24, label || withU(y, sim.y.unit), 'point-name', right ? 'start' : 'end'));
+    svg.append(s('circle', { class: 'point', cx: px(x), cy: py(y), r: 5 }), t(px(x) + (right ? 12 : -12), py(y) + 24, label?.replace(/(\d)x\b/g, '$1×') || withU(y, sim.y.unit), 'point-name', right ? 'start' : 'end'));
   }
   const rule = s('path', { class: 'rule' }), read = t(0, T - 8, '', 'read'); svg.append(rule, read);
   svg.addEventListener('pointermove', (e) => {

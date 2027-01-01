@@ -46,7 +46,7 @@ export class Sentence {
   }
 
   token(i, stop) {
-    const label = h('span', { class: 'sr', text: `${i.label}${i.unit ? `, in ${unitText(i) || i.unit}` : ''}` });
+    const label = h('span', { class: 'sr', text: `${i.label} ` });
     const b = { old: h('s', { class: 'was' }) };
     if (i.type === 'choice') {
       b.input = h('select', { id: `q${++uid}`, name: i.key }, (i.choices || []).map((o) => h('option', { value: o.value, text: choiceLabel(i, o.value) })));
@@ -55,13 +55,14 @@ export class Sentence {
       b.input = h('input', { id: `q${++uid}`, name: i.key, type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', role: 'spinbutton', enterkeyhint: 'done', 'aria-invalid': 'false' });
       this.wire(i.key, b);
     }
-    b.input.addEventListener('focus', () => this.open(i.key));
-    b.input.addEventListener('click', () => this.open(i.key));
+    const show = () => { if (performance.now() - (this.dragged || 0) > 80) this.open(i.key); };
+    b.input.addEventListener('focus', show); b.input.addEventListener('click', show);
     b.input.addEventListener('blur', (e) => { this.maybeClose(e); setTimeout(() => this.boxes.get(i.key) === b && this.paint(i.key, b), 0); });
     b.input.addEventListener('focus', () => this.paint(i.key, b));
     b.fit = h('span', { class: 'fit' }, b.input);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
     b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit);
+    b.el.addEventListener('click', (e) => { if (performance.now() - (this.dragged || 0) < 80) e.preventDefault(); }); // letting go of a drag isn't a click
     this.boxes.set(i.key, b);
     return h('span', { class: 'hold' }, b.el, stop);
   }
@@ -109,7 +110,7 @@ export class Sentence {
     addEventListener('pointerup', () => {
       if (!drag) return;
       const was = drag; drag = null; document.documentElement.classList.remove('dragging');
-      if (was.on) { if (this.auto) { this.commit(); this.close(); } } else if (document.activeElement === el) el.select();
+      if (was.on) { this.dragged = performance.now(); if (this.auto) { this.commit(); this.close(); el.blur(); } } else if (document.activeElement === el) el.select();
     });
   }
 
@@ -133,9 +134,10 @@ export class Sentence {
   commit() {
     const ch = { ...this.drafts };
     if (!Object.keys(ch).length) return;
-    this.onCommit(ch);
+    const key = JSON.stringify(ch); if (this.auto && this.sent === key) return; // already on its way
+    this.sent = key; this.onCommit(ch);
   }
-  settle() { this.drafts = {}; }
+  settle() { this.drafts = {}; this.sent = ''; }
 
   focus(k) { const b = this.boxes.get(k); if (b) { b.input.focus({ preventScroll: false }); b.input.select?.(); } }
 

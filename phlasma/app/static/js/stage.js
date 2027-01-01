@@ -204,7 +204,16 @@ export class Stage {
     if (!this.gl || this.tab !== 'part' || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
     const ok = await this.v.showParts(parts, p.joints || base.joints, this.url);
-    if (ok && this.view === base) { this.shown = null; this.dims.set(p.dims || [], new Map((base.dims || []).map((d) => [d.id, d.value]))); this.dims.hide(false); this.v.draw(); }
+    if (ok && this.view === base) { this.shown = null; this.dims.set(p.dims || [], new Map((base.dims || []).map((d) => [d.id, d.value]))); this.dims.hide(false); const q = this.v.screenBox(); if (!this.v.orbit.moved && (q[0] < 8 || q[1] < 4 || q[2] > this.v.w - 8 || q[3] > this.v.h - 70)) this.frame(true); this.v.draw(); }
+  }
+  /** the shape a new request will have, drawn while its checks are still running */
+  async early(p, base, still) {
+    if (!this.gl) return;
+    const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
+    if (!ok || !still()) return;
+    this.canvas.style.visibility = ''; this.mode = 'early'; this.shown = null; this.dims.set([]); this.dims.hide(true);
+    this.mode = 'part'; const v = this.view; this.view = { verb: base.verb }; this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
+    this.ctl.replaceChildren(h('p', { class: 'cap', text: 'A first shape, built on the last one like it. The final sizes are still being worked out.' }));
   }
   /** the frame the search is trying, drawn from the sizes it reports */
   trial(sizes, label) {

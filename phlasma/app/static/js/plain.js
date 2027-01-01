@@ -104,7 +104,7 @@ export function figures(c) {
   const most = c.op?.startsWith('<');
   if (Math.abs(c.value) > 1e5 && times(c.unit)) return { got: 'Exact', need: '' };
   if (!c.unit && most && c.limit === 1) return { got: `${num(c.value * 100)}%`, need: 'of what it can take' };
-  return { got: fig(c.value, c.unit), need: `${most ? 'limit' : 'needs'} ${fig(c.limit, c.unit)}` };
+  return { got: fig(c.value, c.unit), need: `${most ? 'limit' : 'needs'} ${fig(c.limit, (c.unit || '').length > 7 ? c.unit.replace(/^(%|mm|N|MPa)?\s.*$/, '$1') : c.unit)}` };
 }
 
 /** how far past or short of the limit, as a phrase */
