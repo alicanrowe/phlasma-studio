@@ -250,6 +250,25 @@ def read(root):
     return got
 
 
+def _reach(app, fixes):
+    """a clamp's smaller force is offered with ROOM to spare, and the chart beside it shows the most a hand can just reach: say why the two differ"""
+    from ..cad import clamp as C
+    from ..core.jobs import BadJob
+    from .words import num
+    job, less = app.get("job") or {}, next((f["set"]["force_n"] for f in fixes if f["set"].get("force_n")), None)
+    if app.get("verb") != "clamp" or not less or not job.get("hand_torque_nm") or not less < float(job["force_n"]):
+        return ""
+    T = float(job["hand_torque_nm"])
+    for _, d, _, _ in C.ISO_COARSE:          # the thinnest screw that holds makes the most force
+        most = T * 1000.0 / (C.K_TORQUE * d)
+        try:
+            C.pick_screw(most, T, fatigue_force_n=most, opening_mm=float(job["opening_mm"]))
+        except BadJob:
+            continue
+        return f"{num(T)} N m on the handle just reaches {num(most)} N, with nothing to spare. {num(less)} N keeps about a tenth in hand." if 1.02 < most / less < 1.3 else ""
+    return ""
+
+
 def _told_apart(fixes):
     """letting go of a size says which one comes out instead; a second fix that only sets that same size is the same answer, so it is left out"""
     out, got = [], {}
@@ -359,6 +378,7 @@ def search(root):
         note = f"No single change cures this. {tried} designs were tried, and safety margins were left alone."
         if far:
             note = f"It would take a big change: {' or '.join(c['text'][:1].lower() + c['text'][1:] for c in far[:2])}. That is another part, so it isn't offered here."
+    note = f"{note} {_reach(app, found)}".strip()
     save("done")
     return 0
 

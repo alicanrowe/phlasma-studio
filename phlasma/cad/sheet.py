@@ -507,7 +507,8 @@ class View:
         words = []
         for d, h, edge, a, b, w, tail in texts:          # after every line is down, so that each text can keep clear of all of them
             spots = [(a + b) / 2, a + w / 2, b - w / 2] + [a + (b - a) * k for k in (0.35, 0.65, 0.25, 0.75)] if d["inside"] else [b + 4 + w / 2 if tail > 0 else a - 4 - w / 2]
-            spots = [(m, edge - 1.5) if h else (edge - 1.5, m) for m in spots if not d["inside"] or a + w / 2 - 0.01 <= m <= b - w / 2 + 0.01]
+            up = 2.1 if d.get("basic") else 1.5
+            spots = [(m, edge - up) if h else (edge - up, m) for m in spots if not d["inside"] or a + w / 2 - 0.01 <= m <= b - w / 2 + 0.01]
             clear = [q for q in spots if not pg.hits(box(*q, d["text"], TEXT, "middle", not h), 0.15)]
             E = np.asarray(lines, float).reshape(-1, 4)
             best = next((q for q in clear if not cuts(E, *box(*q, d["text"], TEXT, "middle", not h)).any()), None)
@@ -515,7 +516,7 @@ class View:
             pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, "middle", not h)
             if d.get("basic"):          # an exact size in a box: the frame on the feature gives the tolerance (ASME Y14.5)
                 x0, y0, x1, y1 = pg.boxes[-1]
-                x0, y0, x1, y1 = (x0 - 0.9, edge - 5.0, x1 + 0.9, edge - 0.7) if h else (edge - 5.0, y0 - 0.9, edge - 0.7, y1 + 0.9)
+                x0, y0, x1, y1 = (x0 - 0.9, edge - 5.6, x1 + 0.9, edge - 1.3) if h else (edge - 5.6, y0 - 0.9, edge - 1.3, y1 + 0.9)
                 pg.line("f", [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
                 pg.boxes[-1] = (x0, y0, x1, y1)
             words.append(pg.boxes[-1])
@@ -1496,7 +1497,7 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
         pg.text(x, y + 4.2, name, 2.2, grey=0.35)
         h = 5.0 if big else 3.3
         pg.text(x, y + 11.4, _fit(str(text), room, h, big), h, bold=big)
-    note = ["Simulation only. Nothing has been built or measured. No engineer has reviewed this sheet.", "General tolerance ISO 2768-m. No special fit or finish unless a note says so." + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
+    note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.", "General tolerance ISO 2768-m. No special fit or finish unless a note says so." + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
             *([meta["note"]] if meta.get("note") else []), *([info] if info else [])]
     y = t + 5.0
     for para in note:

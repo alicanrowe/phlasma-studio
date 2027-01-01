@@ -9,7 +9,7 @@ from . import catalog
 from .runs import _obj, _read
 
 GROUPS = ["cut", "send", "print", "buy", "proof", "more"]
-FOLDER = {"cut": "1 Cut it", "send": "2 Send to a shop", "print": "3 Print at home", "buy": "4 Buy", "proof": "5 Keep with it", "more": "More formats"}          # inside export.zip
+FOLDER = {"cut": "Cut it", "send": "Send to a shop", "print": "Print at home", "buy": "Buy", "proof": "Keep with it", "more": "More formats"}          # inside export.zip, numbered by `folders`
 NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring", "pad": "Swivel pad"}
 RANK = ["DXF pattern to cut", "DXF cutting file", "DXF tooth outline", "G-code toolpath", "STEP solid", "STEP whole assembly", "PDF drawing", "PDF pattern to print", "CSV shopping list", "HTML check report", "STL mesh", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model"]
 ONE = {  # files with a name of their own -> (part, group, label, about)
@@ -20,9 +20,15 @@ ONE = {  # files with a name of their own -> (part, group, label, about)
     "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
     "sealed_record.json": ("Proof", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
 KIND = {  # ending -> (group, label, about)
-    ".step": ("send", "STEP solid", "The part itself, in mm. What a machine shop or another CAD program asks for."), ".pdf": ("send", "PDF drawing", "Views, sizes and notes on one A3 sheet. Send it with the solid."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."),
+    ".step": ("send", "STEP solid", "The part itself, in mm. What a machine shop or another CAD program asks for."), ".pdf": ("send", "PDF drawing", "Views, sizes and notes on one sheet. Send it with the solid."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."),
     ".stl": ("more", "STL mesh", "For a 3D printer."), ".svg": ("more", "SVG drawing", "The drawing again, for a web page or a vector program."), ".dxf": ("more", "DXF drawing", "The drawing again, to scale, for a CAD program. Not a cutting file."),
     ".glb": ("more", "GLB 3D model", "For a viewer or a render."), ".html": ("proof", "HTML check report", "Every check with its numbers, method and source, to print or read.")}
+
+
+def folders(groups):
+    """{group: folder in export.zip}, numbered from 1 over the groups this run has, so no number is missing"""
+    have = [g for g in GROUPS if g in set(groups)]
+    return {g: FOLDER[g] if g == "more" else f"{i} {FOLDER[g]}" for i, g in enumerate(have, 1)}
 
 
 def _nice(s):
@@ -53,7 +59,7 @@ def files(v):
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
             part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
-            group, label, about = ("cut", "DXF tooth outline", "The true teeth and bore at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
+            group, label, about = ("cut", "DXF tooth outline", "The true teeth and bore at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router. " + ("The screw hole's centre line is on the CENTRE layer: don't cut it." if v["verb"] == "clamp" else "Cut the CUT layers only: DRILL and CENTRE show where the holes go."))
         elif f["name"] == f"{v.get('verb')}.json":
             part, group, label, about = "Proof", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
         if failed and group in ("cut", "send", "buy"):
