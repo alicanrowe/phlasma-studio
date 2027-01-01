@@ -90,6 +90,9 @@ def test_held_at_the_start_keeps_each_points_own_height():
     up = ((P[g.v.numpy()] - (P[t] * b).sum(1)) * N).sum(1)
     assert np.allclose(np.abs(up), -1.0 - X[n:, 1], atol=1e-4)
     assert np.allclose((X[t] * b).sum(1)[:, [0, 2]], X[n:, [0, 2]], atol=1e-6)   # over its own spot, not the nearest vertex
+    loose = X.copy()
+    loose[n:n + 10, 1] -= 0.05                                   # a few points far off the host are left free, not refused
+    assert PatchGlue(cl, meshes, loose, log=lambda *a, **k: None).n == len(X) - n - 10
     X[n:, 1] -= 0.05
     with pytest.raises(ValueError, match="at the start"):
         PatchGlue(cl, meshes, X)
