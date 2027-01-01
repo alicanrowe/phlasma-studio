@@ -298,6 +298,7 @@ class Cloth:
             self.qbend = QuadraticBending(self, uv, tris, Gh)
         elif bending != "cross":
             raise ValueError(f"unknown bending model {bending!r}")
+        self.native = None  # native_cpu.Native, made at the first step; False = use the Warp kernels
         log("colouring", colours=len(self.colour_ranges), constraints=len(C))
         log("cloth", particles=n, stretch=len(Eu), bend=len(B), seams=len(pairs), mass_kg=round(float(m.sum()), 3),
             device=str(self.dev))
@@ -330,15 +331,26 @@ class Cloth:
         sb = getattr(self, "sbend", None)
         if sb is not None:
             sb.reset(dt)
+        if self.native is None:
+            from . import native_cpu
+            self.native = native_cpu.make(self) or False
+        nat = self.native
+        if nat:
+            nat.begin_step(a_s, a_b, a_m, a_c, seam_scale)
         for it in range(iters):
-            for start, cnt in self.colour_ranges:
-                wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b, a_m,
-                                           a_c, seam_scale, self.Cs], device=self.dev)
-            if self.qbend is not None:
-                self.qbend.project()
+            if nat:
+                nat.constraints()
+            else:
+                for start, cnt in self.colour_ranges:
+                    wp.launch(k_dist_gs, cnt, [self.x, self.w, self.Cc, self.Cr, self.Ck, self.lam, start, a_s, a_b,
+                                               a_m, a_c, seam_scale, self.Cs], device=self.dev)
+                if self.qbend is not None:
+                    self.qbend.project()
             if sb is not None:
                 sb.project()
-            if self_r > 0 and it % self_every == 0:
+            if self_r > 0 and it % self_every == 0 and nat:
+                nat.self_collide(self_r)
+            elif self_r > 0 and it % self_every == 0:
                 self.grid.build(self.x, self_r)
                 wp.launch(k_self, n, [self.x, self.w, self.grid.id, self.uv, self.piece, self.root, self_r, self.dx,
                                       self.cnt], device=self.dev)
