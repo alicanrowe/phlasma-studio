@@ -591,6 +591,9 @@ def search_all(spec, cands, judge, log, budget, seed, keep=KEEP):
     """screen every topology, search the promising ones. -> [Topology] in rank order"""
     tops = []
     for c in cands:
+        if tops and judge.late():
+            log("candidate_skipped", "warning", candidate=c.get("id"), why="time limit")
+            continue
         try:
             t = Topology(c, spec, judge, log)
             t.screen()
@@ -1064,6 +1067,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
     judge.stop_at = time.time() + SEARCH_S
     tops = search_all(spec, cands, judge, log, budget, seed)
+    left_out += [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": "not judged: the time limit was reached, or it could not be set up (see the log)", "best_mass_g": None, "designs_judged": 0} for c in cands if c["id"] not in {t.cand["id"] for t in tops}]
     win, rec, fin = finalists(tops, judge, log)
     if win is None:
         d = diagnose(tops, fin)
