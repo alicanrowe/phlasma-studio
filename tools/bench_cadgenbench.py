@@ -362,12 +362,13 @@ def edit(a, ids):
 
 
 def metrics(cand, gt):
-    """the benchmark's own shape and topology scores, and the share of the CAD Score they make when a sample has no interface regions"""
+    """the benchmark's own shape and topology scores (its alignment step included). It counts a component that crashed as 0, so a crash (open3d without libEGL, say) stops the run here."""
     from cadgenbench.eval.shape_similarity import compare_step_files
     from cadgenbench.eval.topo_match import topo_match
-    s = compare_step_files(cand, gt, align=True, aligned_output=os.path.join(os.path.dirname(cand), "aligned.step")).scores["shape_similarity_score"]
-    t = topo_match(cand, gt).score
-    return {"shape": round(float(s), 4), "topology": round(float(t), 4)}
+    r = compare_step_files(cand, gt, align=True, aligned_output=os.path.join(os.path.dirname(cand), "aligned.step"))
+    if r.metric_errors:
+        raise RuntimeError(f"the benchmark's shape metric did not run: {r.metric_errors}")
+    return {"shape": round(float(r.scores["shape_similarity_score"]), 4), "topology": round(float(topo_match(cand, gt).score), 4)}
 
 
 def planted(a):
