@@ -13,7 +13,7 @@ from . import catalog, working
 from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
-    "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
+    "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
     "Gears are not too wide": "Gears are narrow enough"}
 OLD = {v: k for k, v in NEW.items()}
 TIGHT, MORE = 1.03, 1.25          # a pass with less than this is called what it is; a pass with less than this can be given more margin in one click

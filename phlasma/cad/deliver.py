@@ -4,7 +4,6 @@
 buy.json   [{"name", "qty", "spec", "note"}]
 todo.json  ["Do this.", ...]
 driving    [{"label", "value", "from": [x, y, z], "to": [x, y, z], "unit", "side"}]: the sizes that make the part, in its own frame, for the drawing (drawing.sheet)"""
-import inspect
 import json
 import os
 
@@ -41,10 +40,11 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
     files = {f"{name}_step": os.path.join(out, name + ".step")}
     export_step(solid, files[f"{name}_step"])
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
-    known = inspect.signature(DR.sheet).parameters
-    more = {k: v for k, v in {"driving": [dict(x) for x in driving], **kw}.items() if k in known}
+    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}}
+    if kw.get("tapped") and gdt and gdt.get("holes"):          # the sheet names the thread, not the drill
+        gdt = {**gdt, "holes": [{**h, "tapped": h.get("tapped", kw["tapped"])} for h in gdt["holes"]]}
     try:
-        rep = DR.sheet(draw if draw is not None else solid, title, svg, dxf, info=info, gdt=gdt, **more)
+        rep = DR.sheet(draw if draw is not None else solid, title, svg, dxf, gdt=gdt, driving=[dict(x) for x in driving], meta=meta)
         files[f"{name}_drawing"] = svg
     except Exception as e:  # noqa: BLE001 - see above
         rep = {"error": str(e)[:200]}

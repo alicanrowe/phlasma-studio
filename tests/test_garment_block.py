@@ -118,9 +118,7 @@ def test_coarse_drape_cut_files_and_warm_edit(tmp_path):
     assert a["status"] in ("ok", "check_failed"), a.get("error")
     for k in ("seams_closed", "no_penetration", "seam_lengths", "chest_ease", "length", "fits_width"):  # at_rest needs the full settle
         assert a["checks"][k]["pass"], (k, a["checks"][k])
-    # KNOWN FAULT of the vest, found 1 Jan 2027, not a pass: cloth at the shoulder seams is pulled past the peak stretch limit (54 % on examples/garment/vest.json, limit 25 %)
-    # while the 95th percentile is fine. The run says check_failed. When the block is fixed this line fails: put "stretch" back in the list above.
-    assert a["checks"]["stretch"]["value"] < 3.0 and not a["checks"]["stretch"]["pass"] and a["status"] == "check_failed"
+    assert a["checks"]["stretch"]["pass"], a["checks"]["stretch"]          # 54 % at the shoulder seams until the shoulder was cut to the body (1 Jan 2027)
     s = json.load(open(tmp_path / "a" / "vest.json"))
     assert len(s["frames"]) > 5
     n = os.path.getsize(tmp_path / "a" / "live" / "0000.f32") // 12
