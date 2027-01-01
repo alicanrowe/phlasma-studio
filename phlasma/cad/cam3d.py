@@ -29,8 +29,8 @@ import numpy as np
 from ..core.jobs import BadJob
 from . import cam3d_parts as Q, cam_finish as F, cam_posts as P, cam_sim3d as J
 from .cam import Program, cycle_time
-from .cam3d_core import NOTE, Tool3, demo_dome, height_field, undercut_area
-from .cam_rough import rough
+from .cam3d_core import NOTE, HeightField, Tool3, cl_surface, demo_dome, grid_for, height_field, undercut_area
+from .cam_rough import rough, tip_region
 
 PLAN = {"finish": F.finish, "raster": F.raster, "waterline": F.waterline, "rest": F.rest, "pencil": F.pencil}
 ASSUMED = "surface speed, chip load, holder sizes, acceleration and rapid speed are whatever the job says; the demo values are assumed, not recommendations"
@@ -118,6 +118,38 @@ def _on_grid(hf, like):
     return like.like(z[np.ix_(j, i)])
 
 
+def _top_field(tri, bounds, px, floor, k=3):
+    """height field whose pixel holds the highest of k x k samples in it: a thin wall or an edge between pixel centres is never planned through"""
+    x0, y0, nx, ny = grid_for(bounds, px)
+    z = height_field(tri, (x0, y0, x0 + nx * px, y0 + ny * px), px / k, floor).z[:ny * k, :nx * k]
+    return HeightField(x0, y0, px, z.reshape(ny, k, nx, k).max((1, 3)))
+
+
+def _holder_region(tri, tool, left, top, bx, px, floor, leave, clear=0.3):
+    """where the tip may go in a finishing op so that shank and holder stay `clear` off the stock that is there when it starts. -> (None = everywhere, or the
+    shapely region of tool centres, blocked mm^2). left: HeightField after roughing, None = the full block"""
+    m = tool.r + leave + 0.05 + 3 * px
+    hf = _top_field(tri, (bx[0] - m, bx[1] - m, bx[2] + m, bx[3] + m), px, floor)
+    X, Y = np.meshgrid(hf.xc, hf.yc)
+    inside = (X > bx[0]) & (X < bx[2]) & (Y > bx[1]) & (Y < bx[3])
+    there = np.full(hf.z.shape, -1e6)
+    there[inside] = top
+    if left is not None:
+        i, j = np.clip(((X - left.x0) / left.px).astype(int), 0, left.z.shape[1] - 1), np.clip(((Y - left.y0) / left.px).astype(int), 0, left.z.shape[0] - 1)
+        there[inside] = left.z[j, i][inside]
+    cl = cl_surface(hf, tool, leave).z
+    bad = np.full(hf.z.shape, -1e5)
+    for z_low, r, _ in tool.body():
+        if r > tool.r + 1e-9 or z_low < top - floor:                    # the same-width shank matters only when walls are taller than the flutes
+            wide = Tool3(0, 2 * (r + clear), kind="flat")
+            bad = np.maximum(bad, cl_surface(hf.like(there), wide).z - z_low - cl)
+    if bad.max() <= 0:
+        return None, 0.0
+    from shapely.geometry import MultiPolygon
+    ok = MultiPolygon(tip_region(bad, hf.x0, hf.y0, px, px))
+    return ok, float((bad[inside] > 0).sum()) * px * px
+
+
 def plan(job, stock=None):
     """-> dict(prog, tools, mesh, target (triangles incl. the floor round the part), box, stats, ...). stock: HeightField of an earlier setup, else a block"""
     tri, mesh = load_part(job)
@@ -138,9 +170,17 @@ def plan(job, stock=None):
         raise BadJob(f"cam3d: {px} mm pixels give more than 25 million columns; raise sim.px_mm")
     a, b, c, d = [bx[0], bx[1], floor], [bx[2], bx[1], floor], [bx[2], bx[3], floor], [bx[0], bx[3], floor]
     full = np.concatenate([tri, np.array([[a, b, c], [a, c, d]])])               # the plane the cutter stops on round the part
-    prog = Program(safe_z=top + float(job.get("safe_above_stock_mm", 5.0)))
+    ppx = float(job.get("plan_px_mm", 0.25))
+    over = {}                                                        # highest stock above the surface a finishing op can meet, op by op
+    worst = top - floor
+    for k, op in enumerate(job["ops"]):
+        if op["op"] == "rough":
+            worst = min(worst, float(op.get("stepdown", worst)) + float(op.get("leave", 0.0)))
+        over[k] = worst + 1.0
+    need = max([0.0] + [float(op.get("stock", over[k])) for k, op in enumerate(job["ops"]) if op["op"] in PLAN])
+    prog = Program(safe_z=top + max(float(job.get("safe_above_stock_mm", 5.0)), need + 1.0))
     left, hf, stats = None, None, []
-    for op in job["ops"]:
+    for k, op in enumerate(job["ops"]):
         if op.get("tool") not in tools:
             raise BadJob(f"cam3d: op {op.get('op')} names tool {op.get('tool')}, which is not in tools")
         t = tools[op["tool"]]
@@ -149,7 +189,7 @@ def plan(job, stock=None):
         prog.use(t)
         if op["op"] == "rough":
             if hf is None:
-                hf = height_field(full, bx, float(job.get("plan_px_mm", 0.25)), floor)
+                hf = _top_field(full, bx, ppx, floor)
                 if stock is not None:
                     left = _on_grid(stock, hf)
                     left = hf.like(np.maximum(left.z, floor))
@@ -163,7 +203,15 @@ def plan(job, stock=None):
             kw = _opts(fn, op, {"prog", "tri", "tool", "prev_tool"})
             if op.get("prev_tool") is not None:
                 kw["prev_tool"] = tools[op["prev_tool"]]
-            stats.append({"op": op["op"], "tool": t.id, **(fn(prog, full, t, **{"z_floor": floor, **kw}) or {})})
+            blocked = 0.0
+            if "boundary" not in kw:
+                ok, blocked = _holder_region(full, t, left if left is not None else stock, top, bx, ppx, floor, float(kw.get("leave", 0.0)))
+                if ok is not None:
+                    if ok.is_empty:
+                        stats.append({"op": op["op"], "tool": t.id, "skipped": "shank or holder would hit stock everywhere", "holder_blocked_mm2": round(blocked, 1)})
+                        continue
+                    kw.update(boundary=ok, overrun=0.0)
+            stats.append({"op": op["op"], "tool": t.id, "holder_blocked_mm2": round(blocked, 1), **(fn(prog, full, t, **{"z_floor": floor, "stock": over[k], **kw}) or {})})
         else:
             raise BadJob(f"cam3d: unknown op {op['op']}; have rough, drill, {', '.join(PLAN)}")
         prog.rapid(z=prog.safe_z)
@@ -173,15 +221,16 @@ def plan(job, stock=None):
 
 def replay(files, controller, pl, job):
     """read the posted text back and replay it. files: {name: text} in running order. -> (Sim3, rule problems, moves)"""
-    moves, errors, rules = [], [], []
+    moves, errors, rules, table = [], [], P.same_program(pl["prog"], files, controller), {}
     for name, text in files.items():
         rules += [{"file": name, **q} for q in P.validate(text, controller)]
         rb = P.read_back(text, controller)
         errors += [f"{name}: {e}" for e in rb["errors"]]
         moves += P.program_moves(rb)
+        table.update(rb["tools"])
     stock = pl.get("stock") or pl["box"]
     target = Q.target_of(pl["target"], pl.get("stock") or J.box_stock(pl["box"], pl["px"]), pl["box"][2])
-    sim = J.simulate3({"moves": moves, "errors": errors}, pl["tools"], stock, px=pl["px"], bottom=pl["box"][2], target=target, limits=job.get("limits"),
+    sim = J.simulate3({"moves": moves, "errors": errors, "tools": table}, pl["tools"], stock, px=pl["px"], bottom=pl["box"][2], target=target, limits=job.get("limits"),
                       fixtures=job.get("fixtures", ()), **({"table_z": job["table_z"]} if "table_z" in job else {}))
     return Q.true_points(sim, moves, pl["tools"], pl.get("points", {}), stock, pl["px"], pl["box"][2]), rules, moves
 
@@ -281,7 +330,7 @@ def two_sides(job, cid, out, log):
 
 
 def cam3d(job, out, log, **opts):
-    """verb: mesh, stock, tools and ops (rough | finish | raster | waterline | rest | pencil) -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)"""
+    """verb: mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)"""
     if not job.get("ops"):
         job = {**demo_job(), **{k: v for k, v in job.items() if v is not True}}
     cid = job.get("controller", "grbl")

@@ -1067,7 +1067,7 @@ _solid_buckling = _lazy('solid_buckling', 'solid_buckling', 'phlasma cad solid_b
 _solid_contact = _lazy('solid_contact', 'solid_contact', 'phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
-_cam3d = _lazy('cam3d', 'cam3d', 'mesh, stock, tools and ops (rough | finish | raster | waterline | rest | pencil) -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
+_cam3d = _lazy('cam3d', 'cam3d', 'mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
 _laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut)')
 
 from .part_check import part_check as _part_check  # noqa: E402

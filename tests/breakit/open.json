@@ -1,8 +1,5 @@
 {
  "cadgen/build-cut-misses": "brep.py cut (heldout case, left unfixed by the freeze rule): a cutter that misses the body removes nothing and the build still says ok. Same hole as the feature_tree one fixed in features.py; the fix belongs in brep.build.",
- "fab/cam-inch-dxf": "cam.py _dxf_regions ignores $INSUNITS: a 2 x 1.5 in DXF is cut 2 x 1.5 mm; buildable.read_cut_dxf reads units",
- "fab/cam-not-cut-through": "cam.py (owner: 3D toolpaths thread): run_job passes the outside region with expected depth None, so a profile that stops half way through the plate is not checked",
- "fab/cam-pocket-corners-left": "cam.py cam(): stock_left_mm2 is a metric only, no check fails when a pocket keeps metal the tool could not reach",
  "fab/dr-41-parts": "verbs.py drawing(): items[:max_parts] drops parts after the 40th without a check or a note (verbs.py is outside the fab lane)",
  "fab/sh-local-crumple": "shape.py judges the 95th percentile curvature, so a crumple on under 5 % of the edges passes; it needs a local measure with a limit calibrated on photographs, which does not exist yet",
  "geometry/cnc-narrow-notch": "same rule: a notch open at the edge, narrower than the bit but shorter than 1.6 bit widths, is not told apart from a corner (checks._narrow)",
