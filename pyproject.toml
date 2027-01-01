@@ -18,7 +18,7 @@ render = ["bpy"]                                                           # GPL
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
-dev = ["pytest", "pytest-xdist"]
+dev = ["pytest", "pytest-xdist", "hypothesis"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
 optimize = ["optuna", "cmaes"]
 fea = ["netgen-mesher", "meshio"]  # netgen-mesher LGPL-2.1 (optional runtime import, never vendored); meshio MIT

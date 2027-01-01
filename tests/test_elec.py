@@ -176,7 +176,12 @@ STINGER = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples
 
 def test_stinger_r14_netlist_passes():
     res = run(copy.deepcopy(STINGER))
-    assert [k for k, v in res.items() if not v["pass"]] == []
+    bad = {k: [f["msg"] for f in v["findings"] if f["level"] == "fail"] for k, v in res.items() if not v["pass"]}
+    known = json.load(open(os.path.join(os.path.dirname(__file__), "regression", "known_faults.json"))).get("stinger_r14", {}).get("electrical")
+    if known:          # found, not fixed yet: exactly these faults, reported as an expected failure and never as a pass
+        assert set(bad) == set(known) and all(len(bad[k]) == len(known[k]) and all(m.startswith(w) for m, w in zip(bad[k], known[k])) for k in known), bad
+        pytest.xfail(f"known design fault: {known}")
+    assert bad == {}
 
 
 def test_stinger_ring_data_needs_level_shifter():

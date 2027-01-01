@@ -2,11 +2,12 @@
 import json
 import os
 import time
+from collections import deque
 
 import numpy as np
 
 from . import mannequin as mq
-from . import dress, pattern, place
+from . import dress, looks, pattern, place
 from .sim_xpbd import Cloth
 
 DEFAULTS = dict(h=0.012, pose_from=50.0, pose_to=15.0, dt=1 / 480, iters=4, sew_s=2.0, pose_s=0.8, settle_s=0.6,
@@ -171,6 +172,8 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
         lay = int(M["piece"].spec.get("layer", 0) or 0)
         if M["name"] in seamed and lay == 0:
             continue
+        if M["piece"].spec.get("glue_exact"):  # held at its exact pattern point instead (patch_glue.py)
+            continue
         own = np.nonzero(pid == i)[0]
         other = np.nonzero(pid != i)[0]
         gt = M["piece"].spec.get("glue_to")  # optional: glue only to pieces whose name starts with one of these (a chest pocket to the front, not the sleeve beside it)
@@ -182,7 +185,10 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
             uv = np.vstack([m["uv"] for m in G["meshes"]]) * 1000.0
             tree, got = cKDTree(uv[other]), 0
             for a in at:
-                idx = own[np.linalg.norm(uv[own] - a["p"], axis=1) < a["r"]]
+                away = np.linalg.norm(uv[own] - a["p"], axis=1)
+                idx = own[away < a["r"]] if away.min() < a["r"] else own[[away.argmin()]]  # a coarse mesh may have no vertex that close
+                if away.min() > a["r"] + 20.0:
+                    raise ValueError(f"{M['name']}: glue_at point {a['p']} is not on the piece")
                 j = tree.query(uv[idx] + np.asarray(a.get("pull", (0.0, 0.0)), float))[1]
                 out += list(zip(idx, other[j]))
                 got += len(idx)
@@ -316,6 +322,7 @@ def drape(job, out, log, **opts):
     import warp as wp
     wp.init()
     dev = o["device"] or ("cuda" if wp.is_cuda_available() else "cpu")
+    o = {**looks.look(job, {**o, "gpu": str(dev) != "cpu"}), **o}
     T = {}
     t = time.time()
     G = pattern.build(job, h=o["h"], log=log)
@@ -442,7 +449,11 @@ def drape(job, out, log, **opts):
         bend_kw = dict(bending="quadratic", G=Gv * CLOTH_Q_SCALE, keep_cross=bool(o.get("bend_keep_cross", True)))
         log("bend", G=o["bend_G"], G_collar=o.get("bend_G_collar"), scale=CLOTH_Q_SCALE)
     cl = Cloth(X, uv, tris, pid, G["pairs"], grow(0.05) if grow and not o.get("from_state") else bV, bF,
-               density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, **bend_kw)
+               density=o["density"], device=dev, log=log, glue=glue, stiff=stiff, graph=o.get("graph"), **bend_kw)
+    if any(M["piece"].spec.get("glue_exact") for M in G["meshes"]):
+        from .patch_glue import PatchGlue
+        cl.patch = PatchGlue(cl, G["meshes"], X if not o.get("from_state") else np.vstack(Xs), log=log)
+        glue = np.vstack([glue, cl.patch.pairs]).astype(int)  # the renderer lays every glued piece flat on its host
     if o.get("bend_seam") and o.get("bend_G"):
         # Stiff junction between a stand collar (a piece with stiff > 1) and the neckline: quadratic bending across the seam
         # with a REST ANGLE taken from the placed pattern (ASSUMED), turned by bend_seam_dtheta degrees. Plain seam ties are
@@ -456,7 +467,7 @@ def drape(job, out, log, **opts):
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
     if job.get("order"):  # which overlapping piece lies on top: lists of names, lowest first
         from .layer_order import LayerOrder
-        cl.order = LayerOrder(cl, G["meshes"], job["order"], X)
+        cl.order = LayerOrder(cl, G["meshes"], job["order"], X, both=bool(o.get("order_both")))
         log("order", pairs=cl.order.n)
     if job.get("cover"):  # pieces that swing down onto others (a collar leaf on the fronts): contact found as they move
         from .layer_contact import LayerContact
@@ -479,12 +490,46 @@ def drape(job, out, log, **opts):
         return out_
 
     n_sew, n_pose, n_settle = (int(o[k] / dt) for k in ("sew_s", "pose_s", "settle_s"))
+    # Optional `warm_start=<garment_state.npz or run folder>` of a finished drape of the same pattern (any h): every vertex
+    # starts where its pattern point lies in that drape, in the final pose, at rest, seams closed; sew and pose are skipped.
+    # `warm_relax_s` (default 0) first runs that many seconds at the pose phase's settings, without moving the arms.
+    # It inherits the coarse drape's folds, so it is NOT a stand-in for the cold run: on the IKIYA coat (h 12 mm from 18 mm,
+    # 8 and 32 iterations) the left sleeve kept the coarse fold, up to 45-51 mm off, and longer settling did not mend it. The Cloth above is still built from the placed pattern, so glue pairs and the
+    # bend_seam rest angles are those of a cold run.
+    # `warm_pose=true`: the coarse drape is sewn but its arms are still up (run it with pose_s=0, settle_s=0); only sew is
+    # skipped and the fine mesh makes its own folds as the arms come down. Closer to the cold run (mean 0.5 mm at 8
+    # iterations, 2.8 mm at 32) but not proven equal: at 32 iterations the left sleeve still differed beyond a 5 % dt change.
+    warm, arms_up = bool(o.get("warm_start")), bool(o.get("warm_pose"))
+    if arms_up and not warm:
+        raise ValueError("warm_pose needs warm_start")
+    if warm:
+        if o.get("from_state"):
+            raise ValueError("warm_start and from_state can't be combined")
+        from .warm import map_state
+        x0 = map_state(o["warm_start"], G["meshes"], log=log).astype(np.float32)
+        cl.x.assign(x0)
+        cl.xp.assign(x0)
+        cl.v.zero_()
+        n_sew = 0
+        if not arms_up:
+            n_pose = int(float(o.get("warm_relax_s", 0.0)) / dt)
+        cl.set_body(_posed(o["pose_from"] if arms_up else o["pose_to"]))
+        m0 = cl.metrics()
+        log("warm_checks", "warn" if m0["penetrating_pct"] > 2.0 else "info",  # many points inside the body: the arms are in another pose
+            **{k: round(v, 4) for k, v in m0.items()})
     if o.get("from_state"):
         n_sew = n_pose = n_settle = 0
         cl.set_body(_posed(o["pose_to"]))
     step = 0
     mk = {k: o[k] for k in ("bend_alpha", "stretch_alpha", "compress_alpha", "mu", "pair_collide", "thick") if k in o}  # cloth stiffness
     pins = np.nonzero(np.isin(pid, [i for i, M in enumerate(G["meshes"]) if M["piece"].spec.get("pin")]))[0]
+    if warm and len(pins):
+        cl.pin(pins)
+    rule = None
+    if o.get("settle_tol") is not None:  # optional early stop of the settle phase [mm per 0.1 s]; settle_s stays the cap
+        from .warm import SettleRule
+        rule = SettleRule(o["settle_tol"], dt, pid, window=float(o.get("settle_window_s", 0.1)),
+                          min_s=float(o.get("settle_min_s", 0.2)))
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
     # Optional checkpoint file (`checkpoint=path`, `checkpoint_every=N` steps): a long drape survives a restart. The file holds
     # the loop position and the cloth's x, xp, v and inverse masses (pins); on start it is loaded and the loops resume.
@@ -492,6 +537,8 @@ def drape(job, out, log, **opts):
     ph0, i0 = 0, 0
     if ck and os.path.exists(ck):
         z = np.load(ck)
+        if bool(z["warm"] if "warm" in z else False) != warm:
+            raise ValueError(f"checkpoint {ck} is from a {'cold' if warm else 'warm'} run; use another checkpoint file")
         ph0, i0 = int(z["phase"]), int(z["i"])
         cl.x.assign(z["x"])
         cl.xp.assign(z["xp"])
@@ -499,15 +546,18 @@ def drape(job, out, log, **opts):
         cl.w.assign(z["w"])
         if ph0 == 0 and grow:
             cl.set_body(grow(0.05 + 0.95 * min(1.0, i0 / (0.6 * max(n_sew, 1)))))
-        elif ph0 == 1:
+        elif ph0 == 1 and (arms_up or not warm):  # else the body is in the final pose already
             cl.set_body(_posed(o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * max(i0, 1) / max(n_pose, 1)))))
         elif ph0 == 2:
             cl.set_body(_posed(o["pose_to"]))
+        if rule and ph0 == 2:
+            rule.load(z)
         log("resume", phase=ph0, i=i0, path=ck)
 
     def save_ck(phase, i):
         tmp = ck + ".tmp.npz"
-        np.savez(tmp, phase=phase, i=i, x=cl.x.numpy(), xp=cl.xp.numpy(), v=cl.v.numpy(), w=cl.w.numpy())
+        np.savez(tmp, phase=phase, i=i, x=cl.x.numpy(), xp=cl.xp.numpy(), v=cl.v.numpy(), w=cl.w.numpy(),
+                 warm=warm, **(rule.state() if rule and phase == 2 else {}))
         os.replace(tmp, ck)
 
     for i in range(i0 if ph0 == 0 else n_sew, n_sew):  # 1. sew: seam rest length shrinks to zero, low gravity, A-pose
@@ -526,26 +576,42 @@ def drape(job, out, log, **opts):
             save_ck(0, i + 1)
     for i in range(i0 if ph0 == 1 else (n_pose if ph0 == 2 else 0), n_pose):  # 2. arms come down to the photo pose while the cloth settles under full gravity
         a = o["pose_from"] + (o["pose_to"] - o["pose_from"]) * (0.5 - 0.5 * np.cos(np.pi * (i + 1) / n_pose))
-        cl.set_body(_posed(a))
+        if arms_up or not warm:
+            cl.set_body(_posed(a))
         cl.step(dt, o["iters"], seam_scale=0.0, g=-9.81, damp=0.985, **mk)
         if i % 60 == 0:
             log("pose", step=i, angle=round(float(a), 1))
         if ck and (i + 1) % ck_every == 0:
             save_ck(1, i + 1)
     # The settled check compares the cloth's mean place over two halves of the last 0.25 s, so a bounded buzz of a millimetre or two is not read as travel.
+    # With settle_tol the end is not known in advance, so the samples are kept as the phase runs and the last 0.25 s is cut out afterwards.
     n_half = min(n_settle // 2, max(1, int(0.125 / dt)))
-    half, n_in = [0.0, 0.0], [0, 0]
-    for i in range(i0 if ph0 == 2 else 0, n_settle):  # 3. settle
+    every = max(1, n_half // 10)
+    late = deque(maxlen=2 * n_half // every + 2)
+    i_settle, why = i0 if ph0 == 2 else 0, "cap"
+    if rule and rule.prev is None:
+        rule.update(i_settle, cl.positions(), cl.metrics())
+    for i in range(i_settle, n_settle):  # 3. settle
         cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=0.96, **mk)
-        q = n_settle - 1 - i
-        if q < 2 * n_half and q % max(1, n_half // 10) == 0:
-            k = int(q < n_half)
-            half[k], n_in[k] = half[k] + cl.positions(), n_in[k] + 1
+        i_settle = i + 1
+        if (n_settle - i_settle) % every == 0 and (rule or n_settle - i_settle < 2 * n_half):
+            late.append((i_settle, cl.positions()))
+        if rule and rule.due(i + 1):
+            stop = rule.update(i + 1, cl.positions(), cl.metrics())
+            log("settle", step=i + 1, of=n_settle, **{**rule.last, "piece": G["meshes"][rule.last["piece"]]["name"]})
+            if stop:
+                why = "settled"
         if ck and (i + 1) % ck_every == 0:
             save_ck(2, i + 1)
+        if why == "settled":
+            break
     if dev.startswith("cuda") if isinstance(dev, str) else False:
         wp.synchronize()
     T["simulate"] = time.time() - t
+    if warm or rule:
+        it_s = o.get("settle_iters", 3 * o["iters"])
+        log("steps", sew=n_sew, pose=n_pose, settle=i_settle, settle_cap=n_settle, stopped=why if rule else "fixed",
+            solver_iters=int((n_sew + n_pose) * o["iters"] + i_settle * it_s))
     Xf = cl.positions()
     bVp = _posed(o["pose_to"])
     checks_m = cl.metrics()
@@ -562,17 +628,27 @@ def drape(job, out, log, **opts):
         checks["layer_order"] = {"pass": ws < 2.0, "wrong_side_pct": round(ws, 2)}
     from . import truth_check  # right garment, worn, at rest, nothing torn or through anything: job["spec"] says what was asked for
     move, over = None, None
+    n_half = min(i_settle // 2, n_half)
+    half, n_in = [0.0, 0.0], [0, 0]
+    for at, P in late:
+        if i_settle - at < 2 * n_half:
+            k = int(i_settle - at < n_half)
+            half[k], n_in[k] = half[k] + P, n_in[k] + 1
     if all(n_in):
         move, over = half[1] / n_in[1] - half[0] / n_in[0], n_half * dt
     elif n_sew + n_pose and not n_settle:  # no settle phase to look at: the final velocity
         move, over = cl.v.numpy().astype(float) * dt, dt
     more, unseen = truth_check.for_drape(job, dict(X=Xf, uv=uv, tris=tris, piece=pid, pairs=G["pairs"]), (bVp[:n_body], bF), None if move is None else Xf + move, over,
-                                         None if o.get("from_state") else n_sew + n_pose + n_settle, depth=cl.depth)
+                                         None if o.get("from_state") else n_sew + n_pose + i_settle, depth=cl.depth)
     for k, old in (("seam_gap", "seams_closed"), ("penetration", "no_penetration"), ("stretch", "stretch")):  # the same quantity: one check, both verdicts
         v = more.pop(k, None)
         if v is not None:
             checks[old] = {**v, **checks[old], "pass": bool(v["pass"] and checks[old]["pass"])}
     checks.update(more)
+    from .straight import check as straight_lines  # a buckled front passes every check above, but its zips and welts bend
+    sl = straight_lines([M["piece"].spec for M in G["meshes"]], job.get("hardware"), Xf, uv, tris, pid)
+    if sl:
+        checks["lines_straight"] = sl
     log("checks", **{k: v for k, v in checks.items()})
     # outputs
     import trimesh
@@ -1032,7 +1108,7 @@ def drape(job, out, log, **opts):
         T["render"] = time.time() - t
     return {"outputs": files, "checks": checks, "not_checked": unseen, "must_check": list(truth_check.MUST_STATE), "metrics": {"seconds": {k: round(v, 2) for k, v in T.items()},
             "particles": cl.n, "triangles": int(len(tris)), "seam_pairs": int(len(G["pairs"])), "device": str(dev),
-            "steps": n_sew + n_pose + n_settle}, "seams": G["seam_report"]}
+            "steps": n_sew + n_pose + i_settle}, "seams": G["seam_report"]}
 
 
 def radial_hull(P, z=(0.40, 1.70), rmax=0.21, dz=0.005, dphi_deg=2.0, axis=(0.0, -0.005), smooth=2, rmax_z=None):

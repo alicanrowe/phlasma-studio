@@ -41,7 +41,8 @@ def test_tie_line_outside_the_piece_is_refused():
         pattern.build(tied([[400, 60], [400, 270]]), h=0.02, **QUIET)
 
 
-def test_swapped_sheets_are_put_back_in_order():
+@pytest.mark.parametrize("both", [False, True])
+def test_swapped_sheets_are_put_back_in_order(both):
     pytest.importorskip("warp")
     import trimesh
     from phlasma.garment.layer_order import LayerOrder
@@ -54,8 +55,8 @@ def test_swapped_sheets_are_put_back_in_order():
     pid = np.repeat([0, 1], [len(m["uv"]) for m in G["meshes"]])
     body = trimesh.creation.box(extents=(.4, .1, .6))
     cl = Cloth(X, uv, tris, pid, np.zeros((0, 2), int), np.array(body.vertices), np.array(body.faces), device="cpu", **QUIET)
-    cl.order = LayerOrder(cl, G["meshes"], [["under", "over"]], X)
-    assert cl.order.n == 2 * len(G["meshes"][0]["uv"]) and cl.order.wrong_side() == 0
+    cl.order = LayerOrder(cl, G["meshes"], [["under", "over"]], X, both=both)
+    assert cl.order.n == (2 if both else 1) * len(G["meshes"][0]["uv"]) and cl.order.wrong_side() == 0
     swapped = place({"under": 0.110, "over": 0.102}).astype(np.float32)
     for use in (False, True):
         cl.x.assign(swapped), cl.xp.assign(swapped), cl.v.zero_()
@@ -64,6 +65,11 @@ def test_swapped_sheets_are_put_back_in_order():
             cl.step(1 / 480, 4, g=0.0)
         cl.order = keep
         assert (cl.order.wrong_side() == 0) == use
+    cl.x.assign(swapped)
+    for _ in range(50):
+        cl.order.project()
+    m = 1 / cl.w.numpy()[:, None]
+    assert np.abs(((cl.positions() - swapped) * m).sum(0) / m.sum()).max() < 1e-6     # sorting the layers does not move the garment as a whole
     with pytest.raises(ValueError):
         LayerOrder(cl, G["meshes"], [["under", "nope"]], X)
 
