@@ -51,7 +51,7 @@ def plan(spec):
     ks = {S.parse_normal(i)[0] for i in ask.ifaces}
     if len(ks) == 1:
         for i in ask.ifaces:
-            if i["kind"] in ("slot", "cavity", "window"):
+            if i["kind"] in ("slot", "cavity"):
                 raise No(f"{i['id']} is a {i['kind']}; a link joins round bores and pins only")
             if i["kind"] == "bolt_pattern" and not 1 <= int(i.get("count") or 1) <= 3:
                 raise No(f"{i['id']} has {i['count']} holes; a link's eyes have one hole each")

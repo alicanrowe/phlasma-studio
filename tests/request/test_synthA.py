@@ -42,7 +42,7 @@ CASES = {
                                              I("b", "bore", "+x", [N, -30, -10], d_mm=8, min_length_mm=20)], loads=load("p", [-500, 0, 0]))),
     "peg_plate": ("plate", dict(interfaces=[I("m", "bolt_pattern", "+y", role="fixed", screw="M5", count=4, bcd_mm=60), I("p", "boss", "-y", [0, N, 0], "load", d_mm=12, length_mm=15)], loads=load("p", [0, 0, -200]),
                                 features=[dict(kind="chamfer", value_mm=0.5)])),
-    "window_plate": ("plate", dict(size_mm=eq(x=70, y=35, z=3), interfaces=[I("m", "bolt_pattern", role="fixed", screw="M4", count=4, dx=49.5, dy=10), I("w", "window", "+z", [0, 0, N], w_mm=40.5, h_mm=20.5)])),
+    "window_plate": ("plate", dict(size_mm=eq(x=70, y=35, z=3), interfaces=[I("m", "bolt_pattern", role="fixed", screw="M4", count=4, dx=49.5, dy=10), I("w", "cavity", "+z", [0, 0, N], w_mm=40.5, l_mm=20.5, depth_mm=3)])),
     "slotted_cover": ("plate", dict(size_mm=eq(x=120, y=80), stated_dims=[dim("plate_thickness", 2), dim("corner_radius", 5)], interfaces=[
         I("m", "bolt_pattern", role="fixed", screw="M3", count=4, dx=110, dy=70), *[I(f"v{n}", "slot", "+z", [0, 8 * n - 16, N], w_mm=3, l_mm=40) for n in range(5)]])),
     "blank": ("plate", dict(size_mm=eq(x=100, y=100, z=10))),
@@ -71,7 +71,7 @@ CASES = {
         I("lid", "bolt_pattern", "+z", [0, 0, N], screw="M3", hole="tapped", count=4, dx=86, dy=46), I("cab", "bore", "+x", [N, N, N], d_mm=12)])),
     "pcb_case": ("box", dict(interfaces=[I("m", "bolt_pattern", role="fixed", screw="M4", count=4, dx=130, dy=40), I("c", "cavity", "+z", [0, 0, N], w_mm=94, l_mm=54, depth_mm=27),
                                          I("pcb", "bolt_pattern", "+z", [0, 0, N], screw="M3", hole="tapped", count=4, dx=60, dy=30), I("usb", "slot", "-y", [0, N, N], w_mm=6, l_mm=12, along="u"),
-                                         I("port", "window", "+x", [N, N, N], w_mm=20, h_mm=9), I("vent", "slot", "+z", [0, 0, N], w_mm=4, l_mm=30)], loads=load("pcb", [0, 0, -20]))),
+                                         I("vent", "slot", "+z", [0, 0, N], w_mm=4, l_mm=30)], loads=load("pcb", [0, 0, -20]))),
     "wall_bin": ("box", dict(interfaces=[I("m", "bolt_pattern", "-x", role="fixed", screw="M4", count=2, layout="line", dx=40), I("c", "cavity", "+z", [N, 0, N], w_mm=60, l_mm=80, depth_mm=40)])),
     "two_bins": ("box", dict(interfaces=[I("m", "pad", "-y", role="fixed"), I("c", "cavity", "+y", [-22, N, 0], "load", w_mm=40, l_mm=80, depth_mm=20), I("d", "cavity", "+y", [22, N, 0], w_mm=40, l_mm=80, depth_mm=20)], loads=load("c", [0, -100, 0]))),
 }
@@ -132,8 +132,8 @@ def measure(cand, params):
             ring = [(h[0] * 0.995 * math.cos(t), h[1] * 0.995 * math.sin(t)) for t in [x * math.pi / 4 + 0.1 for x in range(8)]]
             if sum(full(pt(a, b, -0.01)) for a, b in ring) < 3 or any(full(pt(a, b, 0.01)) for a, b in ring):
                 bad.append(f"{iid}: the face is not flat and full at its place")
-        elif i["kind"] in ("slot", "cavity", "window"):
-            w, l = (i["w_mm"] / 2, i["h_mm"] / 2) if i["kind"] == "window" else (i["d_mm"] / 2, i["d_mm"] / 2) if i.get("d_mm") else (i["w_mm"] / 2, i["l_mm"] / 2)
+        elif i["kind"] in ("slot", "cavity"):
+            w, l = (i["d_mm"] / 2, i["d_mm"] / 2) if i.get("d_mm") else (i["w_mm"] / 2, i["l_mm"] / 2)
             if i["kind"] == "slot" and i["along"] == "u":
                 w, l = l, w
             dep = i.get("depth_mm") or 0.5
