@@ -70,9 +70,9 @@ def log(*a, **k):
     pass
 
 
-def go(tmp, job=None, isolate=False, monkeypatch=None, **st):
+def go(tmp, job=None, isolate=False, budget=None, **st):
     try:
-        R.make(job or {"text": "a plate"}, str(tmp), log, stages=stages(**st), isolate=isolate)
+        R.make(job or {"text": "a plate"}, str(tmp), log, stages=stages(**st), isolate=isolate, budget=budget)
     except BadJob as e:
         d = json.load(open(tmp / "make.json"))
         assert d["status"] == "refused" and d["reason"] == str(e)
@@ -127,7 +127,7 @@ def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):
 
 
 def test_a_crash_of_the_worker_costs_one_design(tmp_path, nofiles):
-    d = go(tmp_path, j=judge_dies, isolate=True)
+    d = go(tmp_path, j=judge_dies, isolate=True, budget=14)
     assert d["status"] == "verified" and d["params"]["t"] <= 12
     assert d["candidates"][0]["errors"] >= 1
 
