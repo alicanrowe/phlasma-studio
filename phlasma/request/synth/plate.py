@@ -92,7 +92,7 @@ def plan(spec):
         raise No("a bore length is more than the overall size allows")
     wall_d = ask.dim("rim_width")
     pinned_all = all(eq) and (st.t_pin is not None)
-    ribs_ok = not flat_only and not st.t_stated and not pinned_all or bool(rib)
+    ribs_ok = bool(ask.loads) and not flat_only and not st.t_stated and st.total is None and not pinned_all or bool(rib) or bool(wall_d) and not flat_only       # a stated thickness means a plate that thick
     if rib and flat_only:
         raise No(f"ribs are stated, but process {ask.process} makes a flat part")
     if rib and not any(it["kind"] in ("pad", "boss", "bolt_pattern", "bore") for it in st.items):

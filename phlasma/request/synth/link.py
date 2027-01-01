@@ -300,7 +300,7 @@ def make(spec):
     if ask.loads and (P["b"] or 1e9) >= w_lo and min(eye_hi) >= w_lo and min(P["b_lim"][1], P["lim"]) >= w_lo:
         for cid, web, why in (("link_ibeam", True, "pockets in both faces leave an I-section: nearly the bending stiffness of a solid arm for much less mass"),
                               ("link_slotted", False, "an open window along the arm: two straps carry the bending, still one flat cut")):
-            if web and (flat_only or st.t_stated or (st.t_pin or P["t"][1]) < 3 * wall):
+            if web and (flat_only or st.t_stated or st.total is not None or (st.t_pin or P["t"][1]) < 3 * wall):
                 continue
             p = strap(w_lo)
             b_hi = P["b"] or p.free.get("b", [0, p.p["b"]])[1]
