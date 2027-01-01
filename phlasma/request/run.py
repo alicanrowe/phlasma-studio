@@ -20,6 +20,7 @@ import math
 import os
 import re
 import time
+import traceback
 
 from ..core.jobs import BadJob
 
@@ -61,7 +62,18 @@ def default_stages():
     def read(answer, text, facts):
         from .llm_spec import accept
         return accept(answer, text, facts)
-    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": synth.candidates, "why_none": synth.why_none, "judge": judge.judge, "mass": mass_of}
+    def candidates(spec):
+        """a described solid is built as it is described. A family that only meets the interfaces would drop the shape the request asked for, and no row would say so"""
+        if not spec.get("solid"):
+            return synth.candidates(spec)
+        from .synth import described
+        return described.make(spec) if described.match(spec) is None else []
+    def why_none(spec):
+        if not spec.get("solid"):
+            return synth.why_none(spec)
+        from .synth import described
+        return f"described: {described.match(spec)}"
+    return {"parse": parse, "read": read, "facts": measure_facts, "validate": schema.validate, "ground": schema.ground, "candidates": candidates, "why_none": why_none, "judge": judge.judge, "mass": mass_of}
 
 
 def measure_facts(result, facts, spec, cand, params, level):
@@ -944,13 +956,16 @@ def make(job, out, log, **opts):
     except (Refused, BadJob) as e:
         doc.update(status="refused", reason=str(e))
         doc["feedback"], doc["feedback_facts"] = feedback(doc, e)
+    except Exception as e:  # noqa: BLE001 - a fault of this program, never of the request: said as such, with no part and no feedback for the reader
+        log("internal_error", "error", error=traceback.format_exc()[-3000:])
+        doc.update(status="failed", reason=f"internal error, not a fault of the request: {type(e).__name__}: {e}", files={}, internal_error=True)
     finally:
         if judge is not None:
             doc["judge_calls"] = judge.calls
             if judge.stopped:
                 doc["stopped_by_clock"] = True
             judge.close()
-    if doc["status"] == "failed":
+    if doc["status"] == "failed" and not doc.get("internal_error"):
         doc["feedback"], doc["feedback_facts"] = feedback(doc)
     doc["seconds"] = round(time.time() - t0, 1)
     try:
@@ -982,8 +997,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
     log("candidates", ids=[c["id"] for c in cands])
     if not cands:
         why = stages["why_none"](spec)
-        raise Refused(f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
-    cands, out_of_shape, what = named_shape(spec, cands)
+        raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
+    cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0)
     judge.stop_at = time.time() + SEARCH_S
