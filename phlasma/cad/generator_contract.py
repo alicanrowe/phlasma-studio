@@ -23,6 +23,10 @@ GRIDS = {
     "honing_guide": ("examples/cad/honing_guide/guide.req.json", {"blade_width_mm": [15, 25.4, 38], "blade_thickness_mm": [3, 6, 8], "setup_angle_deg": [25, 30, 35], "roller_radius_mm": [5, 6.35, 9]}),
     "shaft_key": ({"name": "k", "hub_length_mm": 40}, {"shaft_diameter_mm": [8, 20, 35, 55], "torque_nm": [1, 20, 150, 800], "hub_length_mm": [20, 40, 80]}),
     "pressure_vessel": ({"name": "pv", "material": "6061_T6"}, {"pressure_mpa": [0.2, 1, 5, 20], "inner_diameter_mm": [20, 60, 200], "length_mm": [50, 150, 400]}),
+    # make takes a whole request, so its grid is requests: an ordinary part, a part with a load, and one it must refuse (holes outside the plate)
+    "make": ({"name": "m"}, {"text": ["Flat plate, 6 mm thick 6061 aluminium, 80 x 60 mm, with four M5 clearance holes on a 60 x 40 mm pattern.",
+                                      "L bracket in 6061. One leg screws to a wall with two M5 screws 40 mm apart, the other leg carries 150 N hanging 60 mm out from the wall.",
+                                      "Aluminium plate 50 mm square, 6 mm thick, with four M8 clearance holes on a 60 mm square bolt pattern."]}),
 }
 
 
@@ -43,7 +47,7 @@ def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions
                 raise BadJob(f"{verb}: {k} = {req[k]} must be {want}")
 
 
-SLOW = ("clamp", "stage")          # 30 s or more a case
+SLOW = ("clamp", "stage", "make")          # 30 s or more a case
 
 
 def corners(verb):
