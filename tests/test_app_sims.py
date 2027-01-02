@@ -75,7 +75,7 @@ def test_clamp_frame_stress_matches_the_beam_formula(make, tmp_path):
     hand = 2000 / (14 * 12.5) + 6 * 2000 * (60 + 7) / (12.5 * 14 ** 2)
     assert s["compare"]["formula"] == pytest.approx(hand)
     assert s["compare"]["ratio"] == pytest.approx(1.0, abs=0.02)
-    assert s["max_mpa"] > s["yield_mpa"] and "stay bent" in s["note"]
+    assert s["max_mpa"] > s["yield_mpa"] and "stays bent" in s["note"]
     K = (1 / math.log(3.5) - 0.4) / (6 * (0.9 - 1 / math.log(3.5)) * 0.4)                     # Winkler, a corner of radius 0.4 a in an arm of depth a
     assert s["corner"]["formula"] == pytest.approx(2000 / (14 * 12.5) + K * 6 * 2000 * 67 / (12.5 * 14 ** 2), rel=1e-4)
     assert 0.75 < s["corner"]["simulated"] / s["corner"]["formula"] < 1.0          # the record's corner row is on the safe side of the simulation

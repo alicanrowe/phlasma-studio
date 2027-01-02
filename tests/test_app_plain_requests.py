@@ -45,3 +45,87 @@ def wrong(c):
     told = " ".join(r.get("unused") or [])
     quiet = [w for w in c["left_out"] if w.lower() not in told.lower()]
     return "; ".join([*([f"lost {lost}"] if lost else []), *([f"says nothing of {quiet}"] if quiet else []), *([f"unread {r['unread']}"] if r.get("unread") else [])])
+
+
+# read wrongly today, and why. Take a line out when it is fixed; never add one to make a change pass
+KNOWN = {
+    "6082 plate": "6082 has no record of its own, so its name is asked about, though another grade would do",
+    "phone stand": "a stand is not a part the window makes, and it says so instead of asking",
+    "hook for a coat": "the screw and the reach are assumed, where a person would be asked",
+}
+
+
+def known(c):
+    return next((why for k, why in KNOWN.items() if all(w in c["text"].lower() for w in k.split())), None)
+
+
+@pytest.mark.parametrize("c", CASES, ids=[c["text"][:50] for c in CASES])
+def test_a_plain_request_is_read_or_asked_about(c):
+    bad = wrong(c)
+    if bad and known(c):
+        pytest.xfail(known(c))
+    assert not bad
+
+
+def test_there_are_enough_requests_and_few_known_misses():
+    assert len(CASES) >= 40 and sum(known(c) is not None for c in CASES) == len(KNOWN)
+
+
+def value(r, label):
+    return [i["value"] for i in r["inputs"] if i["label"] == label]
+
+
+@pytest.mark.parametrize("text, size", [
+    ("plate 140 x 90 x 6 mm with four 7 mm holes on a 116 x 66 mm pattern", 7),
+    ("an aluminium plate 120 x 80 x 6 mm with a 6.5 mm hole in each corner, 12 mm from the edges", 6.5),
+])
+def test_plain_hole_sizes_are_kept(text, size):
+    r = parse(text)
+    assert r["verb"] == "make" and not r["refused"] and size in value(r, "Hole diameter")
+
+
+@pytest.mark.parametrize("text, marked, rest", [
+    ("waterproof box 120 x 80 x 50 mm with 3 mm walls in ABS", ["waterproof"], "box 120 x 80 x 50 mm with 3 mm walls in ABS"),
+    ("plate 140 x 90 x 6 mm with a 7 mm hole on a 116 x 66 mm pattern", ["a 7 mm hole", "116 x 66 mm pattern"], "plate 140 x 90 x 6 mm with four 7 mm holes on a 116 x 66 mm pattern"),
+    ("a steel and aluminium plate 100 x 60 x 5 mm", ["steel", "aluminium"], None),
+])
+def test_an_unclear_word_is_marked_in_the_persons_own_sentence(text, marked, rest):
+    r = parse(text)
+    assert [text[a:b] for a, b in r["unclear"]] == marked and r["refused"].count("?") == 1
+    assert (r["rest"] or {}).get("text") == rest
+    if rest:
+        assert parse(rest)["verb"] == "make"
+
+
+def test_a_missing_size_is_asked_for_and_never_guessed():
+    from phlasma.app import make_spec
+    r = parse("plate 140 x 90 mm with four 5 mm holes 116 by 66 mm apart")
+    assert value(r, "Thickness") == [None] and [m["question"] for m in r["missing"]] == ["How thick is it?"]
+    with pytest.raises(make_spec.BadJob):
+        make_spec.resolve(r["job"])
+
+
+def test_a_word_that_only_describes_is_left_out_and_said():
+    r = parse("A wall bracket for a wooden shelf, 180 mm deep, that carries 300 N, fixed with two M5 screws")
+    assert r["verb"] == "make" and not r["refused"] and any("wooden" in n for n in r["unused"])
+
+
+@pytest.mark.parametrize("text", ["a birch plywood plate 100 x 60 x 12 mm", "a plate 100 x 60 x 12 mm, birch ply", "a white oak plate 100 x 60 x 12 mm"])
+def test_the_woods_with_figures_are_read(text):
+    assert parse(text)["verb"] == "make"
+
+
+def test_wood_alone_is_asked_about_with_a_way_on():
+    r = parse("a wooden box 200 x 120 x 60 mm with walls 6 mm thick")
+    assert "Which wood" in r["refused"] and parse(r["rest"]["text"])["verb"] == "make"
+
+
+@pytest.mark.parametrize("text", ["a table leg for an oak table, 720 mm high", "a hinge for a cabinet door"])
+def test_nothing_near_is_offered_when_nothing_is(text):
+    assert not parse(text).get("near")
+
+
+def test_what_was_assumed_is_said_plainly():
+    from phlasma.app.taken import say
+    line = say({"key": "material", "value": "6061_T6", "why": "the request names no material"})
+    assert line.startswith("Material: 6061") and line.endswith("because you didn\u2019t name one.")
