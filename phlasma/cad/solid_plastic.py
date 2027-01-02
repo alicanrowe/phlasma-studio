@@ -1008,7 +1008,7 @@ def _curve_change(a, b):
 
 
 # ---------------------------------------------------------------- the check
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "ultimate_mpa", "hardening_mpa", "stress_strain", "kinematic_mpa", "fixes", "loads",
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "ultimate_mpa", "hardening_mpa", "stress_strain", "kinematic_mpa", "fixes", "loads",
          "min_collapse_factor", "max_plastic_strain", "max_permanent_set_mm", "repeated", "max_mesh_change", "symmetry", "bonded", "trace_to_collapse", "_dir", "note", "why"}
 _FIX_KEYS, _LOAD_KEYS = {"select", "dofs", "on"}, {"select", "force", "pressure"}
 W = "solid_plastic"
@@ -1071,7 +1071,7 @@ def _material(spec):
         if spec.get(k) is not None:
             _number(spec, k, lo=-1.0 if k == "nu" else 0.0, hi=0.499 if k == "nu" else math.inf)
     try:
-        E, nu, sy, src = SF.material_props(name, spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = SF.material_props(name, spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (ValueError, KeyError, TypeError) as e:
         raise BadJob(f"{W}: material: {e}")
     if sy is None:
@@ -1176,6 +1176,7 @@ def _check(spec, base, log=None):
         SC.require_bonded(mesh.get("solids", 1), bonded, W)
         while True:
             M, r = solve_mesh(mesh, mat, spec["fixes"], spec["loads"], cap, MAX_STRAIN if hard else None, log)
+            SC.check_mirror(M, spec.get("symmetry"), W)
             r.setdefault("maxh_mm", h)
             runs.append(r)
             if len(runs) > 1:
@@ -1213,6 +1214,7 @@ def _check(spec, base, log=None):
         names.append(key)
         rows.append(_row(*a))
     force = np.array([ld["resultant_n"] for ld in M.loads]).sum(0)
+    size = sum(ld.get("magnitude_n", np.linalg.norm(ld["resultant_n"])) for ld in M.loads)  # a pressure that balances itself has no sum
     lam = fine["collapse_factor"]
     how = {"plateau": f"it gives way at {lam:.4g} x on the finest mesh (the load stops rising while the displacement keeps growing)",
            "cap": f"it still carries {lam:.4g} x on the finest mesh, where the run was stopped (a LOWER BOUND, collapse was not reached)",
@@ -1220,7 +1222,7 @@ def _check(spec, base, log=None):
            "unsolved": f"the last load in equilibrium was {lam:.4g} x on the finest mesh, then the solver stopped WITHOUT a plateau ({fine['why']})"}[fine["end"]]
     ok = j["collapse"] >= bar
     unsolved = not ok and any(r["end"] == "unsolved" for r in runs)
-    first_text = (f"The part must carry at least {bar:g} x the service load (total {np.linalg.norm(force):.4g} N) before it gives way: {how}; {j['collapse']:.4g} x after taking off the change "
+    first_text = (f"The part must carry at least {bar:g} x the service load ({f'total {np.linalg.norm(force):.4g} N' if np.linalg.norm(force) > 1e-6 * size else f'{size:.4g} N on its faces, balanced: no net force'}) before it gives way: {how}; {j['collapse']:.4g} x after taking off the change "
                   f"between the meshes. First yield at {fine['first_yield_factor']:.3g} x." + (" UNSOLVED: this is not evidence of collapse, but the part is not shown to hold." if unsolved else ""))
     add("collapse", first_text + f" Based on {mtext}.", "Does it hold without giving way?", ok, j["collapse"], bar, ">=", "x load", assumes)
     if sv is not None and sv["max_plastic_strain"] and lim_p is None and lim_u is None:  # nobody asked, so say it

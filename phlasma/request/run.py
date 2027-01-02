@@ -28,6 +28,7 @@ from concurrent.futures import TimeoutError as Late
 from concurrent.futures.process import BrokenProcessPool
 
 from ..core.jobs import BadJob
+from . import words as W
 from .units import G0
 
 LABEL = "simulation only, nothing built"
@@ -1968,7 +1969,7 @@ def _mended(spec, stages, judge, log, free, seconds):
 SHEET_BUDGET = 16         # designs a bent version may take before a milled one is looked for. MY CHOICE
 PROVED_BUDGET = 14        # designs a run may take to better one that is known to pass. MY CHOICE
 SHEET_TRIES = 2           # and how many of them go to the final judge. MY CHOICE
-BENT = ("A36", "S235", "A1008_CS", "galvanised_CS", "5052_H32", "304_annealed", "316_annealed")          # metals a job shop bends at a radius of about their thickness (judge.BEND_T)
+BENT = ("A36", "S235", "A1008_CS", "galvanised_CS", "5052_H32", "304_annealed", "316_annealed", "304L_annealed", "316L_annealed")          # metals a job shop bends at a radius of about their thickness (judge.BEND_T)
 
 
 def _too_thin(s, key):
@@ -2072,6 +2073,9 @@ def _make(spec, doc, out, log, stages, judge, opts):
     open_way = None if spec.get("process") or "candidates" in (opts.get("stages") or {}) else spec
     spec = defaults(spec)
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
+    bad = W.material(spec.get("text"), spec.get("material"))
+    if bad:
+        raise Refused("the request's own words name another material: " + "; ".join(bad), feedback=[_sentence(x) for x in bad])
     bad = contradictions(spec)
     if bad:
         raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
@@ -2176,19 +2180,42 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc["threads"].append({"thread": t["thread"], "d": t["major_mm"], "count": 1, "depth": None, "outside": True})
         doc["warnings"].append(f"the {t['thread']} outside thread is a plain {t['major_mm']:g} mm round in the files: cut it with a die or on a lathe" + (". The strength was worked out for the plain round, which is stronger than the thread's core" if spec.get("loads") else ""))
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
+    fin = {**fin, "rows": fin["rows"] + own_words(doc, spec)}
+    bad = [r for r in fin["rows"] if not r["ok"]]
+    if bad:
+        doc.update(status="failed", rows=fin["rows"], reason="the finished part is not what the request's own words say: " + "; ".join(r["method"] for r in bad))
+        return
     try:
-        files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
+        files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log, [f["screw"] for f in (doc.get("facts") or {}).get("facts") or [] if f.get("screw") and not f.get("thread")] + [i["screw"] for i in spec.get("interfaces") or [] if i.get("kind") == "bolt_pattern" and i.get("screw") and i.get("hole") != "tapped"])
     except Exception as e:  # noqa: BLE001 - a part whose files cannot be written or do not match the judged part is not delivered
         log("files_error", "error", error=f"{type(e).__name__}: {e}")
         doc.update(status="failed", reason=f"the design passed the final judge but its files could not be written and checked: {type(e).__name__}: {e}")
         return
     doc["files"], doc["rows"] = files, fin["rows"] + extra["rows"]
     doc["warnings"] += [str(r["warning"]) for r in extra["rows"] if r.get("warning")]
+    doc["clearances"] = extra.get("clearances") or []
+    doc["asked"] = W.account(spec.get("text"), spec, extra.get("fits") or (), doc["clearances"])
+    doc["unread"] = next((a["value"] for a in spec.get("assumed") or [] if a.get("key") == "context.unread"), [])
+    doc["quantity"] = W.quantity(spec.get("text") or "") or 1
+    doc["warnings"] += [W.says(w) for w in doc["asked"] if w["state"] != "met"] + W.stands(spec.get("text"), spec.get("material")) + [x for x in [W.units(spec.get("text")), W.two_ways(spec.get("text"), doc.get("facts"))] if x]
     bad = [r for r in doc["rows"] if not r["ok"]]
     if bad or not extra["record_ok"]:
         doc.update(status="failed", reason="the written files do not match the judged part: " + "; ".join(_say(r) for r in bad) if bad else f"the evidence record was not accepted: {extra['record_why']}")
         return
     doc.update(status="verified", reason=None, stock=stock_of(out))
+
+
+def own_words(doc, spec):
+    """rows that hold the finished part's material and threads against the words of the request itself. Both readings may have missed the same word; these rows do not come from either"""
+    from .judge import row
+    text = spec.get("text")
+    if not text:
+        return []
+    out = []
+    for name, bad, plain in (("the request's own words: material", W.material(text, spec.get("material")), "Is it the grade, temper and filling the request names?"),
+                             ("the request's own words: threads", W.threads(text, [t["thread"] for t in doc.get("threads") or []], [*(spec.get("solid") or []), *(spec.get("interfaces") or [])]), "Do the threads have the pitch the request names?")):
+        out.append(row(name, len(bad), 0, "<=", "mismatches", "words", "; ".join(bad) or "the words of the request, read by rule and without a language model, against the finished part", "", plain))
+    return out
 
 
 def _valued(a, cand, params):

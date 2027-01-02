@@ -62,6 +62,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `solid_bolted` | `verbs.py` | phlasma cad solid_bolted: bolted joints with preload between solid parts (mortar contact, two meshes, smallest and largest preload). Simulation only, nothing built. |
 | `solid_buckling` | `verbs.py` | phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_contact` | `verbs.py` | phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built. |
+| `solid_fatigue` | `verbs.py` | phlasma cad solid_fatigue: fatigue of a STEP/STL part under repeated load (critical plane, sourced S-N data, rainflow, Miner; quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets on two meshes: peak stress, factor of safety, sharp corners, buckling under compression, displacement, reaction balance; simulation only. |
 | `solid_modal` | `verbs.py` | phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built. |
 | `solid_plastic` | `verbs.py` | phlasma cad solid_plastic: collapse load, plastic strain and permanent set of a STEP/STL part (von Mises, quadratic tets, two meshes). Simulation only, nothing built. |
@@ -71,6 +72,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `step_edit` | `step_edit.py` | edit an imported STEP by geometry-named operations (resize / move / add / remove hole, add, cut, move_face, remove_faces, fillet, chamfer): refuses an ambiguous selection, reports the volume change and checks that nothing else moved. |
 | `step_mates` | `step_mates.py` | verb step_mates: {"step": file.step, "ground": optional part name} -> inferred_mates.json and inferred_mates.txt (and the tree as a mech summary) |
 | `topopt` | `verbs.py` | density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt) |
+| `turn` | `verbs.py` | verb: a round part (STEP, material, threads) -> lathe programs for both ends, judged by replaying their own text against the part, or a refusal that names the place no tool reaches (simulation only, nothing turned) |
 | `vehicle` | `verbs.py` | one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the |
 | `verify` | `verify.py` | `phlasma verify machine.verify.json`: every check PHLASMA has for a whole machine, in one run, ending in one sealed evidence record. |
 | `what_if` | `what_if.py` | Verb `what_if`: change one requirement, re-run everything that depends on it, and list what changed. Non-interactive. |
