@@ -108,3 +108,17 @@ def test_one_number_governs_and_notes_stand_beside_the_checks():
     assert "84.0 mm of play" in checks.caveat("spring", job, {"hole_play_mm": 84.0}) and checks.caveat("spring", {"max_od_mm": 16}, {"hole_play_mm": 0.8}) == ""
     assert "13 mm isn't" in checks.caveat("clamp", {}, {"rounded": {"t": 13.0}, "stock_plate": False}) and "13 mm" not in checks.caveat("clamp", {}, {"rounded": {"t": 15.0}, "stock_plate": True})
     assert "isn't checked" in checks.caveat("spur_gear", {"material": "6061_t6"}, {}) and checks.caveat("spur_gear", {}, {"surface_strength_mpa": 413.0}) == ""
+
+
+def test_a_number_nobody_gave_moves_far_enough_to_keep_the_same_spare():
+    """the torque of a hand was this program's guess: 8 N m just reaches 5,000 N and 11 N m keeps a tenth, as the smaller force does"""
+    class Q:
+        none = []
+
+        def works(self, job, room=False):
+            return job["hand_torque_nm"] >= (11 if room else 8)
+    job = {"opening_mm": 80, "throat_mm": 60, "force_n": 5000, "hand_torque_nm": 5.0}
+    got = {f["set"]["hand_torque_nm"]: f for f in fixes.candidates("clamp", job, Q(), ["opening_mm", "throat_mm", "force_n"]) if "hand_torque_nm" in f["set"]}
+    assert set(got) == {11} and not got[11]["far"] and "tight" not in got[11]
+    got = [f for f in fixes.candidates("clamp", job, Q(), list(job)) if "hand_torque_nm" in f["set"]]          # one that was asked for isn't moved that far; that it has nothing to spare is said
+    assert [f["set"]["hand_torque_nm"] for f in got] == [8] and got[0]["tight"]

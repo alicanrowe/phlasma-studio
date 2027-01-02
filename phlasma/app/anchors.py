@@ -50,7 +50,7 @@ def stage(job, s, n, parts):
     foot = BAR[1] if any(p["id"] == "base_bars" for p in parts) else 0.0          # the bars under the base
     dims = [dim("x_travel", "X travel", tx, (-tx / 2, -bd / 2, bt), (tx / 2, -bd / 2, bt), (0, -g, 0), "x_travel_mm"), dim("y_travel", "Y travel", ty, (bw / 2, -ty / 2, bt), (bw / 2, ty / 2, bt), (g, 0, 0), "y_travel_mm"),
             dim("width", "Width", bw, (-bw / 2, -bd / 2, 0), (bw / 2, -bd / 2, 0), (0, -2.2 * g, 0)), dim("depth", "Depth", bd, (bw / 2, -bd / 2, 0), (bw / 2, bd / 2, 0), (2.2 * g, 0, 0)),
-            dim("height", "Height", top + foot, (-bw / 2, -bd / 2, -foot), (-bw / 2, -bd / 2, top), (-g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
+            dim("height", "Height", top + foot, (-xw / 2, xw / 2, -foot), (-xw / 2, xw / 2, top), (-(bw - xw) / 2 - 0.5 * g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
     out = []
     c = s.get("chosen") or {}
     for ax in ("x", "y"):
@@ -86,18 +86,19 @@ def shaft_bearing(job, s, n, parts):
 def screw_jack(job, s, n, parts):
     d, L = float(s["geometry"]["d"]), float(job["stroke_mm"])
     from ..cad import screw_jack as SJ
-    k, long = SJ.nut_size(d), SJ.rod_length(d, L)
-    w, z = k["flange"] / 2, SJ.END + k["length"]               # the nut's top face at the bottom of its travel
+    k, f, long = SJ.nut_size(d), SJ.foot(s), SJ.rod_length(s, L)
+    w, z, foot, tip = k["flange"] / 2, f["nut"] + k["length"], -f["below"], long - f["below"]               # the nut's top face at the bottom of its travel
     motor = next((p for p in parts if p["id"] == "motor"), None)
     g = span(long)
-    dims = [dim("stroke", "Stroke", L, (w, 0, z), (w, 0, z + L), (g, 0, 0), "stroke_mm"), dim("screw", "Screw", d, (-d / 2, 0, long), (d / 2, 0, long), (0, 0, g), kind="diameter"), dim("length", "Screw length", long, (-d / 2, 0, 0), (-d / 2, 0, long), (-g - w, 0, 0)),
+    dims = [dim("stroke", "Stroke", L, (w, 0, z), (w, 0, z + L), (g, 0, 0), "stroke_mm"), dim("screw", "Screw", d, (-d / 2, 0, tip), (d / 2, 0, tip), (0, 0, g), kind="diameter"), dim("length", "Screw length", long, (-d / 2, 0, foot), (-d / 2, 0, tip), (-g - w, 0, 0)),
             dim("nut", "Nut", 2 * w, (-w, 0, z), (w, 0, z), (0, -g - w, 0), kind="diameter")]
     if motor:
         from ..cad.materials import MOTORS
         m = MOTORS[s["motor"]]
-        f, lo = m["frame_mm"] / 2, -float(m["body_mm"])
-        dims += [dim("motor", "Motor", 2 * f, (-f, -f, lo), (f, -f, lo), (0, -g, 0)), dim("motor_length", "Motor length", -lo, (f, -f, lo), (f, -f, 0), (g, 0, 0))]
-    return dims, [res("Screw", s["screw"]), res("Motor", s["motor"]), res("Torque to lift", s["raising_torque_nm"], "N m"), res("Motor gives", s["motor_torque_nm"], "N m"), res("Motor speed", s["rpm"], "rpm"), res("Buckles at", s["buckling_load_n"], "N", -1)]
+        h, face = m["frame_mm"] / 2, f["motor"]
+        lo = face - float(m["body_mm"])
+        dims += [dim("motor", "Motor", 2 * h, (-h, -h, lo), (h, -h, lo), (0, -g, 0)), dim("motor_length", "Motor length", face - lo, (h, -h, lo), (h, -h, face), (g, 0, 0))]
+    return dims, [res("Screw", s["screw"]), res("Motor", s["motor"]), *([res("Thrust bearing", "NSK " + s["thrust"]["name"])] if s.get("thrust") else []), res("Torque to lift", s["raising_torque_nm"], "N m"), res("Motor gives", s["motor_torque_nm"], "N m"), res("Motor speed", s["rpm"], "rpm")]          # what it buckles at stands in its own check
 
 
 def spur_gear(job, s, n, parts):
@@ -221,11 +222,11 @@ def _screw_jack_places(job, s, n, P):
     from ..cad.materials import MOTORS
     d, L = float(s["geometry"]["d"]), float(job["stroke_mm"])
     from ..cad import screw_jack as SJ
-    k = SJ.nut_size(d)
-    low = SJ.END + k["length"]
+    k, f = SJ.nut_size(d), SJ.foot(s)
+    low = f["nut"] + k["length"]
     m = MOTORS.get(s["motor"])
-    motor = _p("motor", 0, -m["frame_mm"] / 2, -m["body_mm"] / 2) if m and "motor" in P else _p("screw", 0, 0, 0)
-    return {"Screw is strong enough": _p("screw", 0, -d / 2, low + 0.15 * L), "Screw doesn't buckle": _p("screw", 0, -d / 2, low + 0.55 * L), "Screw turns without whipping": _p("screw", 0, -d / 2, low + 0.55 * L), "Motor is strong enough": motor, "Holds the load with the power off": _p("nut", 0, -k["body"] / 2, low - 0.6 * k["length"])}
+    motor = _p("motor", 0, -m["frame_mm"] / 2, f["motor"] - m["body_mm"] / 2) if m and "motor" in P else _p("screw", 0, 0, 0)
+    return {"Screw is strong enough": _p("screw", 0, -d / 2, low + 0.15 * L), "Screw doesn't buckle": _p("screw", 0, -d / 2, low + 0.55 * L), "Screw turns without whipping": _p("screw", 0, -d / 2, low + 0.55 * L), "Motor is strong enough": motor, "Thrust bearing carries the load": _p("thrust_bearing", 0, -f["bearing"]["outside"] / 2, f["bearing"]["height"] / 2), "Holds the load with the power off": _p("nut", 0, -k["body"] / 2, low - 0.6 * k["length"])}
 
 
 def _spur_gear_places(job, s, n, P):
@@ -250,7 +251,7 @@ def _pressure_vessel_places(job, s, n, P):
     k = round(a / (2 * math.pi / int(s["bolts"]))) * 2 * math.pi / int(s["bolts"])
     top = L / 2 + tc
     bolt = _p("bolts_1", rb * math.cos(k), rb * math.sin(k), top + 5)
-    return {"Bolts hold the caps": bolt, "Bolts have room": bolt, "Caps stay shut": _p("cap_1", 0, -rb - 9, L / 2), "Caps don't slide": _p("cap_1", 0, -rb - 9, L / 2), "Flanges hold the end force": _p("tube", 0, -ro - 3, L / 2 - float(s["flange_thickness_mm"])), "Tube wall holds the pressure": _p("tube", 0, -ro, 0), "End caps hold the pressure": _p("cap_1", 0, 0, top)}
+    return {"Bolts hold the caps": bolt, "Bolts have room": bolt, "Caps stay shut": _p("cap_1", 0, -rb - 9, L / 2), "Caps don't slide": _p("cap_1", 0, -rb - 9, L / 2), "Flanges hold the end force": _p("tube", 0, -ro - 3, L / 2 - float(s["flange_thickness_mm"])), "Tube wall holds the pressure": _p("tube", 0, -ro, 0), "Wall holds where the flange bends it": _p("tube", 0, -ro, L / 2 - float(s["flange_thickness_mm"]) - float(s.get("flange_root_mm", 2.0))), "End caps hold the pressure": _p("cap_1", 0, 0, top)}
 
 
 def _shaft_key_places(job, s, n, P):

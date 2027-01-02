@@ -416,7 +416,7 @@ def test_zip_holds_the_job_and_every_file_and_nothing_from_outside(app, tmp_path
     ended(rid)
     code, b, h = ask(app, "GET", f"/api/runs/{rid}/export.zip")
     z = zipfile.ZipFile(io.BytesIO(b))
-    assert code == 200 and z.testzip() is None and h["Content-Disposition"] == f'attachment; filename="spring-{rid}.zip"'
+    assert code == 200 and z.testzip() is None and h["Content-Disposition"] == 'attachment; filename="Compression spring, force 40 N, deflection 15 mm.zip"'
     assert sorted(z.namelist()) == ["1 Send to a shop/part-solid.step", "job.json"]
     assert json.loads(z.read("job.json"))["force_n"] == 40
     h = ask(app, "GET", f"/api/runs/{rid}/files/out/part.step?download")[2]

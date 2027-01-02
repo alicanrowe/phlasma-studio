@@ -6,7 +6,9 @@ import { count, lengthUnit, low, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 import { picture } from './thumbs.js';
 
-const FEW = 6; // what fits above the fold: the rest is a click away
+const FEW = 6, BESIDE = 3; // what fits above the fold: the rest is a click away. With parts of one's own, three of them stand beside three examples
+const SAMPLE = 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2,000 N'; // the grey line, which Solve makes while the box is empty
+const glue = (t) => t.replace(/(\d) (?=(?:N m|N|kN|mm|cm|m|in|kg|g|lb|rpm|MPa|bar)(?![\w]))/g, '$1\u00a0'), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 export function inputsFrom(spec, parsed, text) {
   if (parsed.inputs) return parsed.inputs; // a made part: its values are its own, and the server says what each one is
@@ -23,7 +25,7 @@ export function inputsFrom(spec, parsed, text) {
 export class Home {
   constructor({ onStart, onOpen }) {
     this.onStart = onStart; this.onOpen = onOpen; this.runs = []; this.parsed = null;
-    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2,000 N' });
+    this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: glue(SAMPLE) });
     this.sentence = new Sentence({ small: true, auto: false, onDraft: () => this.gap(), onCommit: () => this.go.focus(), onRelease: () => {} });
     this.go = h('button', { class: 'solid', type: 'submit', text: 'Solve' });
     this.got = h('div', { class: 'got', 'aria-live': 'polite' });
@@ -33,12 +35,21 @@ export class Home {
     this.grid = h('ul', { class: 'examples' }); this.all = false;
     this.past = h('section', { 'aria-labelledby': 'past', hidden: true }, h('div', { class: 'row-head' }, h('h2', { id: 'past', text: 'Your last parts' })), this.mine = h('ul', { class: 'examples' }));
     this.more = h('button', { type: 'button', class: 'link', 'aria-expanded': 'false', onclick: () => { this.all = !this.all; this.sig = ''; this.examples(); } });
-    this.el = h('main', { class: 'home', id: 'main' }, this.form, this.past, h('section', { 'aria-labelledby': 'ex' }, h('div', { class: 'row-head' }, this.ex = h('h2', { id: 'ex' }), this.more), this.grid), this.foot = h('p', { class: 'dim-text home-foot', hidden: true }));
-    this.ta.addEventListener('input', () => { this.size(); this.err.textContent = ''; clearTimeout(this.t); this.t = setTimeout(() => this.parse(), 260); });
+    this.el = h('main', { class: 'home', id: 'main' }, this.form, h('div', { class: 'rows' }, this.past, h('section', { 'aria-labelledby': 'ex' }, h('div', { class: 'row-head' }, this.ex = h('h2', { id: 'ex' }), this.more), this.grid)), this.foot = h('p', { class: 'dim-text home-foot', hidden: true }));
+    this.ta.addEventListener('input', (e) => { this.join(e); this.size(); this.err.textContent = ''; clearTimeout(this.t); this.t = setTimeout(() => this.parse(), 260); });
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, n ? h('b', { text: 'Phlasma makes parts out of one piece, like brackets, plates, spacers, boxes and holders, to the sizes and load you give. It also makes the ' + count(n - 1) + ' kinds of machine and garment in the examples. ' }) : null, 'Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.'); }
+  hint() { const n = this.cat?.length; return h('p', { class: 'hint' }, h('b', { text: 'The grey line is an example. Solve makes it, or type your own over it. ' }), `Phlasma makes brackets, plates, spacers, boxes and holders out of one piece${n ? ', and the machines and garments in the examples' : ''}. Say what yours has to do, and how big. Anything you leave out is assumed, marked with a dashed line, and easy to change.`); }
+  /** a number never parts from its unit at the end of a line: the space between them is swapped for one that holds, as it is typed. insertText keeps the browser's own undo */
+  join(e) {
+    if (this.joining || e?.isComposing || /^history/.test(e?.inputType || '')) return; const ta = this.ta, was = ta.value, now = glue(was); if (now === was) return;
+    const a = ta.selectionStart, b = ta.selectionEnd; this.joining = true;
+    for (let k = 0; k < now.length; k++) if (now[k] !== was[k]) { ta.setSelectionRange(k, k + 1); if (!document.execCommand('insertText', false, '\u00a0')) { ta.value = now; break; } }
+    ta.setSelectionRange(a, b); this.joining = false;
+  }
+  /** what is in the box, with plain spaces */
+  words() { return this.ta.value.replace(/\u00a0/g, ' ').trim(); }
   size() { this.ta.style.height = 'auto'; this.ta.style.height = `${this.ta.scrollHeight}px`; }
   catalog(cat) { this.cat = cat; if (!this.ta.value.trim()) this.got.replaceChildren(this.hint()); this.examples(); }
   /** what this computer can't do yet, said once */
@@ -46,19 +57,19 @@ export class Home {
   /** an example that has already been made opens finished; one that hasn't is made */
   examples(runs = this.runs) {
     this.runs = runs; if (!this.cat) return;
-    const same = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
-    const order = [...this.cat].sort((a, b) => (b.verb === this.cat[0].verb) - (a.verb === this.cat[0].verb) || !!b.free - !!a.free), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), mine = this.lately(runs, same), sig = JSON.stringify([list.map((x) => [x.c.verb, x.run?.id]), mine.map((r) => r.id), this.all]); if (sig === this.sig) return; this.sig = sig;
-    const some = this.all ? list : mine.length ? [] : list.slice(0, FEW); this.ex.textContent = mine.length ? 'Or start from an example' : 'Open one to start from it'; this.more.textContent = this.all ? (mine.length ? 'Hide them' : 'Show fewer') : `Show all ${count(list.length)}`; this.more.setAttribute('aria-expanded', String(this.all)); this.more.hidden = !mine.length && list.length <= FEW;
-    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); }, !!r.thumb); if (r.verb !== 'make') pic.style.setProperty('--ph', `url(/img/${r.verb}.webp)`); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', text: regroup(r.request || r.title) }), r.status === 'failed' ? h('small', { text: 'Fails a check' }) : null)); }));
+    const same = (t) => String(t || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim();
+    const mark_ = [this.cat.find((c) => c.free), this.cat.find((c) => c.verb === 'stage'), this.cat.find((c) => c.module === 'garment')], rank = (c) => (mark_.includes(c) ? mark_.indexOf(c) : 9), order = [...this.cat].sort((a, b) => rank(a) - rank(b)), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), mine = this.lately(runs, same), sig = JSON.stringify([list.map((x) => [x.c.verb, x.run?.id]), mine.map((r) => r.id), this.all]); if (sig === this.sig) return; this.sig = sig;
+    const some = this.all ? list : list.slice(0, mine.length ? BESIDE : FEW); this.ex.textContent = mine.length ? 'Or start from an example' : 'Open one to start from it'; this.more.textContent = this.all ? 'Show fewer' : `Show all ${count(list.length)}`; this.more.setAttribute('aria-expanded', String(this.all)); this.more.hidden = list.length <= (mine.length ? BESIDE : FEW); this.el.classList.toggle('pair', !!mine.length && !this.all);
+    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); }, !!r.thumb); if (r.verb !== 'make') pic.style.setProperty('--ph', `url(/img/${r.verb}.webp)`); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', text: cap(regroup(r.request || r.title)) }), r.fixed || r.status === 'failed' ? h('small', { text: [r.fixed && cap(r.fixed), r.status === 'failed' && 'Fails a check'].filter(Boolean).join('. ') }) : null)); }));
     this.grid.replaceChildren(...some.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
       h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.free ? 'Makes it now, in about a minute' : c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
   /** the last few parts this person made, the newest version of each. A part that is only an example, opened as it came, isn't one */
   lately(runs, same) {
     const own = new Set(this.cat.map((c) => same(c.example)));
-    return [...family(runs).values()].map((l) => [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status))).filter((r) => r && r.origin !== 'agent' && !own.has(same(r.request))).sort((a, b) => b.created - a.created).slice(0, FEW);
+    return [...family(runs).values()].map((l) => [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status))).filter((r) => r && r.origin !== 'agent' && !own.has(same(r.request))).sort((a, b) => b.created - a.created).slice(0, BESIDE);
   }
-  async use(text, now) { this.ta.value = text; this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
+  async use(text, now) { this.ta.value = glue(text); this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   cant(text, p) {
     const names = p.can || [], n = names.length;
     return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), this.yours(text, p.unclear), p.rest ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(p.rest.text), text: regroup(p.rest.say) })) : null, p.can_read ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.readOut(), text: 'Have your language model read it' }), ' instead. Your words go to the model you set up, and nowhere else.') : p.near?.length || p.rest ? null : this.works(), p.near?.length ? h('div', { class: 'can' }, h('p', { text: 'Close to it, and ready to change:' }), h('ul', { class: 'near' }, ...p.near.map((t) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(t), text: regroup(t) }))))) : null, n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
@@ -74,14 +85,14 @@ export class Home {
   works() { return h('p', { class: 'can', text: 'This reads best: name the part, give its sizes, then the holes or screws, then the load and where it acts. “A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart.” “A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N.”' }); }
   /** a request the built-in reader gave up on, read by the language model this computer has set up. Only when it's asked for */
   async readOut() {
-    const text = this.ta.value.trim(), n = (this.n = (this.n || 0) + 1); clearTimeout(this.t); this.form.classList.remove('ready'); this.go.disabled = true;
+    const text = this.words(), n = (this.n = (this.n || 0) + 1); clearTimeout(this.t); this.form.classList.remove('ready'); this.go.disabled = true;
     this.got.replaceChildren(h('p', { class: 'looking', role: 'status', text: 'The language model is reading it, twice and separately. This can take a minute or two.' }));
     try { const p = await api.readOut(text); if (n === this.n) this.show(text, p); } catch (e) { if (n === this.n) { this.got.replaceChildren(this.hint()); this.err.textContent = e.message; } } finally { this.go.disabled = false; }
   }
   open() { this.size(); this.ta.focus({ preventScroll: true }); }
 
   async parse() {
-    const text = this.ta.value.trim(), n = (this.n = (this.n || 0) + 1);
+    const text = this.words(), n = (this.n = (this.n || 0) + 1);
     if (!text) { this.parsed = null; this.got.replaceChildren(this.hint()); this.form.classList.remove('ready'); return null; }
     let p;
     try { p = await api.parse(text); } catch (e) { if (n === this.n) { this.parsed = null; this.err.textContent = e.message; } return null; }
@@ -114,8 +125,8 @@ export class Home {
 
   async submit() {
     clearTimeout(this.t);
-    const text = this.ta.value.trim();
-    if (!text) { this.err.textContent = 'Type what you need first, or pick one below.'; this.ta.focus(); return; }
+    const text = this.words();
+    if (!text) return this.use(SAMPLE, true);
     const drafts = { ...this.sentence.drafts };
     if (!this.parsed || this.last !== text) { await this.parse(); this.last = text; this.sentence.drafts = drafts; }
     const p = this.parsed;

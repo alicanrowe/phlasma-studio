@@ -262,8 +262,12 @@ def _tube(job, out, s, k=1.0):
     rough = float(vm.max())
     vm, u, six = _even_round(M, u, 0.25 * (ro - ri))
     note = note.replace("{most}", f"{vm.max():.0f} MPa there (single points of the mesh read up to {rough:.0f})")
+    bent = float(s.get("wall_bend_mpa") or 0)          # absent in runs made before the check
+    if bent:
+        note = note.replace("which the checks don't cover", f"where the check counts on {bent:.0f} MPa")
     return _done(M, vm, u, [(0, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [-ri, 0, 0], "vec": [-1, 0, 0], "label": "", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
-                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the inside of the wall", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, six=six, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the inside of the wall", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, six=six, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2),
+                 **({"governs": _governs(bent, float(vm.max()), "it takes the flange where a bolt hole and the O-ring groove make it weakest, and leaves out the rounded corner, which stiffens the wall")} if bent else {}))
 
 
 def _behind(quarter, folds):

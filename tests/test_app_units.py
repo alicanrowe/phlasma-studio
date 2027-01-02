@@ -15,7 +15,7 @@ def test_units_are_read_and_kept_through_versions():
     u = units.of_run({"verb": "clamp", "job": p["job"], **first})
     assert units.shown(p["job"]["opening_mm"], "mm", u.of("opening_mm", "mm")) == (4, "in")
     assert units.shown(p["job"]["force_n"], "N", u.common("N")) == (300, "lb")
-    assert units.say("Opening from 101.6 mm to 88.9 mm", u) == "Opening from 4 in to 3.5 in"
+    assert units.say("Opening from 101.6 mm to 88.9 mm", u) == "Opening from 4 in to 3 1/2 in"
 
 
 def test_metric_words_store_no_units():

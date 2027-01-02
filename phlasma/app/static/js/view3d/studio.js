@@ -4,6 +4,7 @@ import {
   BackSide, Color, DirectionalLight, DoubleSide, FrontSide, Group, HalfFloatType, LinearFilter, Mesh, MeshBasicMaterial, MeshDepthMaterial, MeshPhysicalMaterial, OrthographicCamera, PMREMGenerator, PlaneGeometry,
   Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget,
 } from '/vendor/three.module.js';
+import { isWood, wood } from './wood.js';
 
 /** softboxes painted on the inside of a sphere. Z is up; +Y points away from the camera, because the lights follow it round. */
 export function studioLight(renderer) {
@@ -72,7 +73,7 @@ const SOFT = ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleave
 export const TAPS = { value: 20 };
 /** three would look the shadows up once for each lamp and the metal again for what it reflects: here the metal looks once */
 const ONCE = ShaderChunk.lights_fragment_begin.replace(/#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS \)/g, '#if 0');
-const soften = (sh) => { sh.uniforms.uTaps = TAPS; sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
+export const soften = (sh) => { sh.uniforms.uTaps = TAPS; sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
 
 const GRAIN = `
 float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -86,7 +87,7 @@ float ph_streak(vec2 p, float fine){ // long along x, hair-thin across y; each o
 
 /** the softboxes stand near the work, not at infinity: what a face reflects shifts from one end of it to the other, which is what gives flat metal its falloff */
 export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
-const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
+export const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
   plate: { mode: 1, flat: 0.29, side: 0.42, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet
@@ -113,29 +114,30 @@ export function finishOf(part, box, geos = []) {
   const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
-  return { id, ...f, round, axis, grain, mid: c, size: Math.max(...e), cut: part?.cut ?? null };
+  return { id, ...f, round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null };
 }
 
 /** a real surface: the run's own colour, metalness and roughness, and the marks the tool left in it */
 export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
-  if (!fin) return mat;
+  if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
   const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker, cooler-looking of the two and takes a finer grain
   if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.62);
   if (fin.color) mat.color.setRGB(...fin.color);
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
   mat.roughness = fin.flat;
-  const lay = fin.lay > 0;
+  const lay = fin.lay > 0, dark = Math.max(mat.color.r, mat.color.g, mat.color.b) < 0.09;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
+  mat.userData.seat = (key) => { u.uSeatA.value.set(...key.bbox[0]).addScalar(-0.5); u.uSeatB.value.set(...key.bbox[1]).addScalar(0.5); };
   mat.userData.grain = u.uGrain; mat.userData.fine = steel ? 1.9 : 1.25;
-  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
+  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${dark}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough, uSeatA, uSeatB; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
       .replace('#include <shadowmap_pars_fragment>', `${SOFT}\n#include <shadowmask_pars_fragment>`)
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
@@ -172,11 +174,17 @@ export function surface(m, cloth = false, fin = null) {
  float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02);
 #endif
 float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.66 + 0.34 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut * max(0.0, 1.0 + mark * uRough.z * PH_LINES); { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
+ { vec3 inA = step(uSeatA, vObj) * step(vObj, uSeatB); float walls = inA.x * inA.y * step(uSeatA.z, vObj.z) * (1.0 - end); reflectedLight.indirectSpecular *= 1.0 - 0.9 * walls; }
+ #if PH_DARK
+ { float turned = 1.0 - saturate(dot(normal, geometryViewDir)); reflectedLight.indirectSpecular += vec3(0.012 + 0.16 * turned * turned * turned) * (0.45 + 0.55 * smoothstep(-0.5, 0.6, vUp)); } // black things on black: a little light round their outline, or they are lost
+ #endif
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
 #ifdef PH_CUT
- reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, diffuseColor.rgb * 0.34, cutF); reflectedLight.directSpecular *= 1.0 - cutF; // where the saw went: one flat, even tone with no shine or grain, unlike any face that is really there
+ if (cutF > 0.5) { // where the saw went: milled flat, fine lines at 45 degrees, the light falling off across it and the shade of what stands in front of it. Duller and more even than any face that is really there
+   vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.60 - 0.42 * to.x + 0.34 * to.z, 0.16, 1.15), shade = mix(0.42, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
+   reflectedLight.indirectSpecular = diffuseColor.rgb * 0.36 * fall * shade * (1.0 + 0.30 * lines); reflectedLight.directSpecular = vec3(0.0); }
 #endif`);
-    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
+    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_DARK ${dark ? 1 : 0}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
 }
@@ -318,9 +326,9 @@ export class Floor {
     this.mat = new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { t: { value: this.a.texture }, k: { value: 1 }, view: { value: new Vector2(1, 1) }, mid: { value: new Vector2() } },
       vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D t; uniform float k; uniform vec2 view, mid; varying vec2 u; float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-        void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.6), 2.0) * 0.055 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
+        void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.5), 2.0) * 0.065 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
           vec2 e = (gl_FragCoord.xy - mid) / view * 2.0; pool *= smoothstep(0.92, 0.35, length(e)); // round, and gone well before the edge of the picture: no frame ever shows
-          float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * step(0.003, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
+          float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * smoothstep(0.0, 0.002, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
     this.plane = new Mesh(new PlaneGeometry(1, 1), this.mat); this.plane.renderOrder = -5;
     this.group.add(this.plane);
   }
@@ -354,14 +362,11 @@ export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({
   fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))); gl_FragColor = vec4(vec3(0.92), uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f); }' });
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
 export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
-/** a piece of wall behind a part: lightest behind the middle and gone before its edge, and not there at all from behind */
-export const patch = () => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, vertexShader: 'varying vec2 P; void main(){ P = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec2 P; void main(){ float r = length(P), a = smoothstep(1.0, 0.15, r); float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); gl_FragColor = vec4(vec3(0.9), 0.10 * a * a + (n - 0.5) / 255.0); }' });
 /** one line round the outside of several meshes taken together. Their filled shape is marked first, then drawn again eight times a little to each side, and only what falls outside it is kept.
- *  A thin dark line outside the white one keeps it readable where it crosses bright metal. Each entry: [order, material, copies] */
+ *  A thin dark line outside the white one keeps it readable where it crosses bright metal.  The first two entries go over the new shape: where the old line would only run along the new outline it is left out, so what is drawn is what changed. Each entry: [order, material, copies, over the new shape] */
 export const outline = (renderer) => {
-  const px = { value: new Vector2() }, size = new Vector2(), make = (far, tone) => { const m = new ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, side: DoubleSide, colorWrite: !!far, toneMapped: false, uniforms: { px },
+  const px = { value: new Vector2() }, size = new Vector2(), make = (far, tone, mark = null) => { const m = new ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, side: DoubleSide, colorWrite: !!far && mark === null, toneMapped: false, uniforms: { px },
     vertexShader: `uniform vec2 px; void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);${far ? ` float a = float(gl_InstanceID) * 0.7853982; gl_Position.xy += vec2(cos(a), sin(a)) * ${far.toFixed(2)} * px * gl_Position.w;` : ''} }`,
-    fragmentShader: `void main(){ gl_FragColor = vec4(${tone}); }` }); Object.assign(m, { stencilWrite: true, stencilRef: far ? 0 : 1, stencilFunc: far ? EqualStencilFunc : AlwaysStencilFunc, stencilZPass: far ? IncrementStencilOp : ReplaceStencilOp }); m.onBeforeRender = () => { renderer.getSize(size); px.value.set(2 / size.x, 2 / size.y); m.uniformsNeedUpdate = true; }; return m; };
-  return [[0, make(0, 'vec3(0.0), 0.0'), 1], [1, make(1.15, 'vec3(1.0), 0.95'), 8], [2, make(2.3, 'vec3(0.0), 0.6'), 8]];
+    fragmentShader: `void main(){ gl_FragColor = vec4(${tone}); }` }); Object.assign(m, { stencilWrite: true, stencilRef: far ? 0 : 1, stencilFunc: far ? EqualStencilFunc : AlwaysStencilFunc, stencilZPass: far ? IncrementStencilOp : ReplaceStencilOp }); if (mark !== null) Object.assign(m, { stencilRef: mark, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp }); m.onBeforeRender = () => { renderer.getSize(size); px.value.set(2 / size.x, 2 / size.y); m.uniformsNeedUpdate = true; }; return m; };
+  return [[-2, make(3.2, 'vec3(0.0), 0.0', 1), 8, true], [-1, make(0, 'vec3(0.0), 0.0', 0), 1, true], [0, make(0, 'vec3(0.0), 0.0'), 1], [1, make(1.15, 'vec3(1.0), 0.95'), 8], [2, make(2.3, 'vec3(0.0), 0.6'), 8]];
 };
