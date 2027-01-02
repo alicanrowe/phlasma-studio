@@ -36,17 +36,16 @@ All 79 parts that passed their own checks in sets 2 (with its retry) and 4. The 
 |---|---|
 | Laser | 17 |
 | Laser, then bend | 7 |
-| 3-axis mill | 31 |
+| 3-axis mill | 32 |
 | Print | 16 |
-| **With a usable file** | **71** |
-| Refused | 1 |
-| Still running | 7 |
+| **With a usable file** | **72** |
+| Refused | 7 |
 
 In a sheet the laser vendor does not list: 18 (s2_g01, s2_g02, s2_g06, s2_g11, s2_g22, s2_g23, s2_g24, s2_g29, s2_g33, s2_g34, s2r_g16, s2r_g36, s4_m07, s4_m20, s4_m24, s4_m28, s4_m35, s4_m43).
 
-Refused: s4_m25 (no straight cutter gets at it, 45 s).
+Refused: s2_g13 (not finished in the time allowed, 2700 s); s2_g14 (a program was tried and failed its own simulated cut, 1640 s); s2_g26 (a program was tried and failed its own simulated cut, 2621 s); s2_g40 (not finished in the time allowed, 2700 s); s4_m05 (not finished in the time allowed, 2700 s); s4_m13 (not finished in the time allowed, 2700 s); s4_m25 (no straight cutter gets at it, 45 s).
 
-Still running when this was written: s2_g05, s2_g13, s2_g14, s2_g26, s2_g40, s4_m05, s4_m13.
+Two of these (s2_g05, s4_m13) were killed once when the test machine ran out of memory, and were run again on the same code. s4_m13 alone took over 7 GB.
 
 ## How it is run
 The requests were written by agents that had not seen the tool; they say what the part is for and how big it is, and some name a process. Run it with `python tools/howto_exam.py PARTS OUT`, then `--table OUT`. Up to five planners shared
