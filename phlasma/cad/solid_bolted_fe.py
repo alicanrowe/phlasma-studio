@@ -82,6 +82,7 @@ OWN_KEYS = set(DEFAULTS) | {"bolts", "bearing_limit_mpa", "bolt_mesh_mm", "tight
 USUAL_FRICTION = 0.2         # MY CHOICE: a friction above this is pointed out in the row (CERN-THESIS-2018-006 appendix C-1a table 6 takes 0.2 for steel on steel)
 CURVE_RELIEF = 1.7           # MY CHOICE: Netgen's curvature rule relaxed by this, about 7 curved elements round a hole on the first mesh, 11 on the second
 EXACT_TRIES = 8              # MY CHOICE: iterations given to each try without the proximal term, and between two tries
+HOLE_TRIES = 3               # MY CHOICE: so often the elements round the bolts are made 0.6 x as large when they show less than 95 % of a threaded hole's wall
 LITTLE_LOAD = 0.01           # MY CHOICE: a service load under this share of the smallest preload is pointed out in a row
 EDGE_DENT = 0.1              # MY CHOICE, in d: a CAD-sharp edge pressing on a clamped face has endless elastic stress; what happens closer than this to it is a local dent, not judged
 OPEN_GAP = 3e-4              # mm, MY CHOICE: faces further apart than this count as open. Small against the 2 um of roughness that one interface flattens. Nine meshes of one joint read 0.76 to 0.81;
@@ -427,6 +428,10 @@ def _subdivide(k):
     return T.mean(axis=1)
 
 
+class CoarseHole(ValueError):
+    """the mesh shows too little of a threaded hole's wall; a finer one may show all of it."""
+
+
 class Tie:
     """an area of a body that a bolt end holds: mean motion of the area (6 rows) and, transposed, a linearly varying traction with a given force and moment."""
 
@@ -458,7 +463,7 @@ class Tie:
         self.area = W = float(w.sum())
         self.hole_d = 2 * math.sqrt(max(0.25 * b.dw ** 2 - W / math.pi, 0.0)) if flat else 2 * float(w @ rr / W)
         if not flat and W < 0.95 * math.pi * self.hole_d * b.Le:
-            raise ValueError(f"{b.where}: the thread finds only {100 * W / (math.pi * self.hole_d * b.Le):.0f} % of its hole wall in {body.name!r}: the engaged length {b.Le:g} mm is longer than the hole, or the mesh round the hole is too coarse (give a smaller bolt_mesh_mm)")
+            raise CoarseHole(f"{b.where}: the thread finds only {100 * W / (math.pi * self.hole_d * b.Le):.0f} % of its hole wall in {body.name!r}: the engaged length {b.Le:g} mm may be longer than the hole, or the mesh round the hole stays too coarse (give a smaller bolt_mesh_mm)")
         xm = w @ x / W
         r = x - xm
         Ji = np.linalg.inv(np.sum(w * np.sum(r * r, axis=1)) * np.eye(3) - (r * w[:, None]).T @ r)
@@ -1350,7 +1355,8 @@ def measure(bm, bolts, own, owner, lo, hi, limits):
 
 def _pressed_edges(p, qp, d, dent):
     """the sharp edges of contact pair p that, under the pressures qp at its points, press into a face which goes on beyond them, with their mean pressure over `dent`: pressure is K / sqrt(s) at the distance s from such an edge, K from a
-    strip of EDGE_STRIP facets or half the contact's width (more would count the far edge too). Found by asking for the other part's metal just beyond the edge: solid_contact's contact_edges takes the
+    strip one bolt diameter wide, or half the contact's width if that is less (more would count the far edge too): the same strip on every mesh. Three facets, as solid_contact takes, reached into the
+    bolt's pressure cone on a coarse mesh and not on a finer one, so the two meshes measured different things. Found by asking for the other part's metal just beyond the edge: solid_contact's contact_edges takes the
     far side of a small ring for a flush end on a coarse mesh."""
     load, sides = p.qw * qp, [b for b in (p.S, p.M) if b is not None]
     sy, soft = min((b.sy, b.name) for b in sides)
@@ -1366,11 +1372,11 @@ def _pressed_edges(p, qp, d, dent):
             if not len(x) or x[0] > 0.5 * e["facet"] or other is not None and not other.probe.inside(at - EDGE_MATCH * d * inward + np.outer((-1, 1), 0.02 * d * n)).any():
                 continue
             gap = np.nonzero(np.diff(x) > 1.5 * e["facet"])[0]   # the contact's width ends at the first opening
-            t = np.arange(1, 1 + math.ceil(2 * SC.EDGE_STRIP * e["facet"] / (0.05 * d))) * 0.05 * d   # or where the metal of either part ends, which coarse facets may step over
+            t = np.arange(1, 1 + math.ceil(2 * d / (0.05 * d))) * 0.05 * d   # or where the metal of either part ends, which coarse facets may step over
             ray = at + t[:, None] * inward
             metal = np.all([q.probe.inside(ray + 0.02 * d * n) | q.probe.inside(ray - 0.02 * d * n) for q in sides], axis=0)
             far = float(t[int(np.argmin(metal))]) if not metal.all() else math.inf
-            w = min(0.5 * float(x[gap[0]] if len(gap) else x[-1]), 0.5 * far, SC.EDGE_STRIP * e["facet"])
+            w = min(0.5 * float(x[gap[0]] if len(gap) else x[-1]), 0.5 * far, d)
             on &= s <= w
             if w <= 0 or not p.qw[on].sum() > 0:
                 continue
@@ -1477,7 +1483,17 @@ def _judge(spec, base):
             if "mesh" in b and not callable(b["mesh"]):
                 raise ValueError(f"body {bn!r}: a fixed mesh cannot be refined, so it cannot be checked; give geometry or a function of the size scale")
         fac = float(con.get("refine_factor", SC.REFINE_FACTOR))
-        bm, r1 = solve(con, own, bolts, base, 1.0)
+        early = _strips_anyway(con, own, bolts)
+        if early:
+            return early, None
+        for k in range(HOLE_TRIES + 1):
+            try:
+                bm, r1 = solve(con, own, bolts, base, 1.0)
+                break
+            except CoarseHole:   # probe_bolt has already found metal round the whole thread, so it is the mesh: make it finer there
+                if k == HOLE_TRIES:
+                    raise
+                own = {**own, "bolt_mesh_mm": 0.6 * float(own.get("bolt_mesh_mm", 0.4 * min(b.d for b in bolts if b.tapped)))}
         for b in bm.solids:  # nothing below may see the cut's jump as strain
             bm.bodies[b.body].u = bm.bodies[b.body].u - bm.bodies[b.body].s * bm.bodies[b.body].w
             bm.bodies[b.body].s = 0.0
@@ -1527,6 +1543,25 @@ def _judge(spec, base):
     if con.get("note"):
         res["result"]["note"] = con["note"]   # recorded, never judged
     return res, bm
+
+
+def _strips_anyway(con, own, bolts):
+    """a thread that strips at the largest preload even with the thickest wall round it (C1 = 1) needs no mesh: the failed result, or None."""
+    rows, out = [], {}
+    for b in bolts:
+        if not b.tapped:
+            continue
+        d = con["bodies"][b.bodies[1]]
+        sy = d.get("yield_mpa") or SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), None)[2]
+        lim, area, _, c3 = strip_force(b, 0.577 * sy, 0.577 * b.sy, 2 * b.d)
+        if b.Fmax <= lim:
+            continue
+        out[b.name] = {"F_max_n": b.Fmax, "strip_n": lim, "strip_area_mm2": area, "strip_c3": c3}
+        rows.append(SC._row(f"{con.get('name', 'bolted joint')}/{b.name}: the thread in {b.bodies[1]!r} STRIPS when the bolt is tightened: {b.Le:g} mm of engagement hold at most {lim:.4g} N (VDI 2230 R11: {area:.4g} mm2 x C3 {c3:.3g}, "
+                            f"shear yield 0.577 x {sy:g} MPa, thick wall), the largest preload is {b.Fmax:.4g} N. That is clear from the numbers alone, so nothing was meshed and no other row was judged. "
+                            f"More engaged thread, a stronger part, a threaded insert or less preload would help.",
+                            "Will the thread in the part hold without stripping?", False, b.Fmax, lim, "<=", "N", "thread geometry from the size; " + LABEL, "hand formula before meshing"))
+    return {"name": con.get("name", "bolted joint"), "pass": False, "rows": rows, "result": {"label": LABEL, "meshes": 0, "bolts": out}} if rows else None
 
 
 def _edge_grows(a, d, m):
@@ -1726,16 +1761,17 @@ def _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut=None):
         v = r2["bodies"][w][key]
         row(f"{name}: largest {unit if unit == 'strain' else 'rotation'} {v:.3g} in {w!r} must stay under {lm:g}, or this small-deformation answer does not hold.", "Are the deformations small enough for this kind of calculation?",
             fin(v) and v <= lm, v, lm, "<=", unit)
-    change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf), x) for t, a, b, x in track]
+    change = [(t, 0.0 if b == a else abs(b / a - 1) if a and fin(a, b) else math.inf, x) for t, a, b, x in track]   # equal covers inf = inf: an open joint carries no friction on either mesh
+    pc = lambda v: f"{100 * v:.2g} %" if fin(v) else "without limit (one of the meshes gives no number)"  # noqa: E731
     big = max(r2["bodies"], key=lambda q: r2["bodies"][q]["service_displacement_mm"])
     u1, u2 = (r["bodies"][big]["service_displacement_mm"] for r in (r1, r2))
     moves = abs(u2 / u1 - 1) if u1 else 0.0
     w = max((t for t in change if not t[2]), key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
     lim = float(con.get("max_mesh_change", SC.MAX_MESH_CHANGE))
-    spared = [f"{t} ({100 * v:.2g} %)" for t, v, x in change if x and v > lim]
+    spared = [f"{t} ({pc(v)})" for t, v, x in change if x and v > lim]
     if solved and w[1] > lim and w[0].endswith("max von Mises"):
         inside[len(rows)] = ("stress", w[0].removesuffix(" max von Mises"))
-    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %."
+    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {pc(w[1])} ({w[0]}); limit {100 * lim:g} %."
         + (f" Not counted: {', '.join(spared)}: moved by {SC.PEAK_MARGIN:g}x that change ({SC.FAR_MARGIN:g}x if it is above {100 * CM.MAX_MESH_CHANGE:g} %) it still clears its limit." if spared else "")
         + ("" if only else f" Not judged: displacement under the service load of {big!r}, {r2['bodies'][big]['service_displacement_mm']:.3g} mm, changes by {100 * moves:.2g} %.")
         + CM.loosened(lim, SC.MAX_MESH_CHANGE, "mesh-change"), "Is the mesh fine enough to trust these numbers?", solved and fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
@@ -1761,13 +1797,15 @@ def solid_bolted(job, out, log, **opts):
     job: see the module docstring. Writes solid_bolted.json and .npz / .vtu per body (finer mesh, largest preload, in service)."""
     res, bm = _judge(job, job.get("_dir") or ".")
     os.makedirs(out, exist_ok=True)
-    files = bm.write(out)
+    files = bm.write(out) if bm is not None else {}   # None: refused from the numbers, nothing was meshed
     path = os.path.join(out, "solid_bolted.json")
     with open(path, "w") as f:
         json.dump(res, f, indent=1, default=float)
-    fine = res["result"]["fine"]
-    log("solid_bolted_solved", ok=res["pass"], iterations=fine["iterations"])
+    fine = res["result"].get("fine")
+    log("solid_bolted_solved", ok=res["pass"], iterations=fine["iterations"] if fine else 0)
     checks = {f"row{i + 1}": {"pass": r["pass"], "value": r["value"], "limit": r["limit"], "text": r["text"]} for i, r in enumerate(res["rows"])}
+    if not fine:
+        return {"outputs": {"summary": path}, "checks": checks, "metrics": {"requirement_given": True, "label": LABEL}}
     bl = fine["bolts"].values()
     return {"outputs": {"summary": path, **files}, "checks": checks,
             "metrics": {"max_bolt_force_n": max(b["bolt_force_service_n"] for b in bl), "min_closed_fraction": min(b["closed_fraction"] for b in bl), "max_bearing_mpa": max(b["bearing_mpa"] for b in bl),
