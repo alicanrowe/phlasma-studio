@@ -307,6 +307,51 @@ def test_contact_away_from_the_bolts_is_judged():
     assert not r["pass"] and r["value"] > 300 and "'prop'" in row_of(res, "factor of safety against yield")["text"]
 
 
+def test_edge_pressure_is_taken_over_the_same_strip_on_every_mesh():
+    """two plates 40 x 10 lapped with two M8 (blind case bol_r02): a strip of three facets reached 13 mm in on the first mesh and 6 on the second, and the edge pressure moved by 82 %"""
+    m = {**STEEL, "maxh_mm": 6}
+    lap = lambda x, y, z: (abs(z) < 0.01) & (abs(x) < 30.1)  # noqa: E731
+    top, bot = box(-30, -20, 0, 80, 20, 10), box(-80, -20, -10, 30, 20, 0)
+    for x in (-15, 15):
+        top, bot = top - cyl(4.5, -1, 11, x), bot - cyl(4.5, -11, 1, x)
+    r = one({"bodies": {"top": {"geometry": top, **m, "loads": [{"select": at("x", 80), "force": [1000, 0, 0]}]}, "bot": {"geometry": bot, **m, "fixes": [{"select": at("x", -80)}]}},
+             "contacts": [{"name": "joint", "a": "top", "select_a": lap, "b": "bot", "select_b": lap, "friction": 0.2}],
+             "bolts": [{"name": n, "size": "M8", "class": "10.9", "head": {"body": "top", "at": [x, 0, 10]}, "nut": {"body": "bot", "at": [x, 0, -10]}, "preload_n": 12000} for n, x in (("A", -15), ("B", 15))]})[1]
+    assert r["edges"] and all(0 < e["strip_mm"] <= 8 and e["mean_pressure_mpa"] < 80 for e in r["edges"].values())
+
+
+def short_thread(yield_mpa, preload):
+    """M6 in 3 mm of thread, hole 4 mm deep (blind case bol_w04)"""
+    m = {"E_mpa": 205e3, "nu": 0.3, "yield_mpa": yield_mpa, "ductile": True, "maxh_mm": 5}
+    return {"bodies": {"top": {"geometry": box(-15, -15, 0, 15, 15, 15) - cyl(3.3, -1, 16), **m, "loads": [{"select": at("x", 15), "force": [60, 0, 0]}]},
+                       "bot": {"geometry": box(-15, -15, -20, 15, 15, 0) - cyl(2.5, -4, 1), **m, "fixes": [{"select": at("z", -20)}]}},
+            "contacts": [{"name": "joint", "a": "top", "select_a": at("z", 0), "b": "bot", "select_b": at("z", 0), "friction": 0.15}],
+            "bolts": [{"name": "b", "size": "M6", "class": "8.8", "head": {"body": "top", "at": [0, 0, 15]}, "thread": {"body": "bot", "at": [0, 0, 0], "length_mm": 3}, "preload_n": preload}]}
+
+
+def test_stripping_is_judged_before_meshing(tmp_path, monkeypatch):
+    """0.75 pi d L x 0.577 x 276 = 6.8 kN at most against F_max 11.1 kN"""
+    monkeypatch.setattr(SB, "solve", lambda *a, **k: pytest.fail("meshed"))
+    res = SB.bolted_fe_check(short_thread(276, 9000))
+    assert not res["pass"] and len(res["rows"]) == 1 and "STRIPS" in res["rows"][0]["text"] and 5000 < res["rows"][0]["limit"] < 6800
+    out = SB.solid_bolted(short_thread(276, 9000), str(tmp_path), lambda *a, **k: None)   # the verb writes its summary without a mesh as well
+    assert not out["checks"]["row1"]["pass"] and os.path.exists(out["outputs"]["summary"])
+
+
+def test_coarse_threaded_hole_is_meshed_finer_by_itself():
+    """the first mesh shows 88 % of the 3 mm of thread; that is the mesh, not the hole"""
+    con, own, bolts, _, _ = SB._normalise(short_thread(355, 3500))
+    with pytest.raises(SB.CoarseHole):
+        SB.solve(con, own, bolts, ".")
+    res = SB.bolted_fe_check(short_thread(355, 3500))
+    assert res["result"]["fine"]["converged"] and row_of(res, "it strips at")["pass"]
+
+
+def test_open_joint_has_no_nan_in_its_text():
+    res, bad, text = judged(lambda s: [q.update(force=[0, 0, 15000]) for q in s["bodies"]["top"]["loads"]])
+    assert not res["pass"] and "nan" not in text and "0 % of the smallest preload is left" in bad
+
+
 # ---------------------------------------------------------------- the check, through the CLI and the manifest
 def plates(**bolt):
     """M12 8.8 through two 60 x 60 x 16 plates as plain JSON (STEP files are written by the fixture), 4 kN pulling the upper one off"""
