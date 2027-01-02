@@ -292,7 +292,21 @@ def named_edges(solid, specs, made):
     E = [(e, [np.array(tuple(e.position_at(t))) for t in (0, .25, .5, .75, 1)]) for e in solid.edges()]
     for q in specs:
         if not isinstance(q, dict):
-            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets}")
+            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets} / {at}")
+        if "at" in q:          # a point on one edge, as `left` in the history names it
+            try:
+                p = np.array([float(v) for v in q["at"]])
+            except (TypeError, ValueError):
+                p = np.zeros(0)
+            if set(q) != {"at"} or p.shape != (3,) or not np.isfinite(p).all():
+                raise ExtError(f"edge {q}: 'at' is a point [x, y, z] in numbers, and stands alone")
+            from .skin_ext import gap
+            hits = [k for k, (e, _) in enumerate(E) if gap(p, e)[0] < 1e-3]
+            if len(hits) != 1:
+                raise ExtError(f"edge {q}: " + ("no edge of the body passes there" if not hits else f"{len(hits)} edges meet there: give a point further along the one that is meant"))
+            got += [E[k][0] for k in hits if k not in seen]
+            seen |= set(hits)
+            continue
         if "meets" in q:
             if set(q) != {"of", "meets"}:
                 raise ExtError(f"edge {q}: 'meets' goes with 'of' and nothing else")
