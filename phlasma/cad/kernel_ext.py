@@ -223,6 +223,8 @@ def combine(solid, tools, op, quick=False):
     if solid is None:
         return one(tools[0] + tools[1:] if tools[1:] else tools[0]), None
     if quick:
+        from build123d import Part
+        solid = Part([solid]) if type(solid).__name__ == "Solid" else solid          # a plain Solid read back from a worker takes another path through build123d: same volume, but the next round at the joint is refused
         return one(solid + tools if op == "add" else solid - tools if op == "cut" else solid & tools[0]), None
     v0, n0 = solid.volume, _solids(solid)
     both, first = None, None

@@ -281,7 +281,14 @@ def _missed(new, xs, spared, kind, r, gap):
             phi = math.pi - math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(n1, n2)))))
             want = blend_gap(kind, r, phi)
             a = _param_at(x[0], t)
-            if abs(gap(a, skin)[0] - want) <= .1 * want + 1e-4:
+            near = gap(a, skin)[0]
+            if near > 1e-6 and phi < math.pi - 1e-3:          # the nearest surface may be another one: a round of R18 on a 6 mm wall has the back of the wall behind it. Then look where the round itself should be
+                w = np.array(n1, float) + np.array(n2, float)          # towards the ball's middle: out of an inside corner, into an outside one
+                q = np.array(a) + w / np.linalg.norm(w) * want * (1 if turn > 0 else -1)
+                off = gap(q, skin)[0]
+                tol = min(.1, .5 * math.sin(phi / 2)) * want          # with the edge still sharp this point is want * sin(phi / 2) from both walls
+                near = want if off <= tol + 1e-4 else 0.0
+            if near and abs(near - want) <= .1 * want + 1e-4:
                 ok = True
                 break
         if not ok:

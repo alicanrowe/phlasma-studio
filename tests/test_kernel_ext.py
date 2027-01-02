@@ -178,3 +178,18 @@ def test_a_body_whose_inside_the_kernel_cannot_tell_is_seen(monkeypatch):
     assert not KX.lost(part)
     monkeypatch.setattr(KX, "inside", lambda shape, p: False)          # what the kernel answered for a bracket with 146 rounds
     assert KX.lost(part) and KX.settled(part) == (None, KX.LOST)
+
+
+def test_a_round_bigger_than_the_wall_is_thick():
+    """R18 inside a bracket of 6 mm plate: the back of the wall is nearer to the old corner than the round is"""
+    from build123d import Box, Pos
+    from phlasma.cad import rounds_ext as R
+    import math
+    s = Pos(3, 0, 30) * Box(6, 40, 60) + Pos(30, 0, 3) * Box(60, 40, 6)
+    e = [x for x in s.edges() if abs((x @ .5).X - 6) < 1e-6 and abs((x @ .5).Z - 6) < 1e-6]
+    new, _ = R.named(s, "fillet", e, 18.0)
+    assert len(e) == 1 and abs(new.volume - s.volume - (1 - math.pi / 4) * 18 ** 2 * 40) < 1e-3
+    gap = __import__("phlasma.cad.skin_ext", fromlist=["gap"]).gap
+    xs = [x for x in F._edge_sides(s) if x[0].wrapped.IsSame(e[0].wrapped)]
+    assert R._missed(s, xs, [], "fillet", 18.0, gap) and not R._missed(new, xs, [], "fillet", 18.0, gap)          # the untouched corner is still called missing
+    assert R._missed(new, xs, [], "fillet", 14.0, gap)
