@@ -958,7 +958,7 @@ def bracket(fr):
     two = bool(re.search(r"(?:^| )(?:l|angle|corner|right-angle|90|l-shape|l-bracket|angle-bracket)(?: |$|-)", word + " ")) or bool(re.search("angle|corner", word))
     hs = p.find("holes")
     both = next((h for h in hs if h.get("legs") == "both"), None)
-    second = next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
+    second = next((h for h in hs if p.shelf and h.get("legs") == "upper"), None) or next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
     main = both or next((h for h in hs if h is not second), None)
     ld = p.find("load")
     arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "depth", *(() if R and H else ("length",)), of=(None, "arm"))
@@ -998,9 +998,18 @@ def bracket(fr):
         rs = [f["reach"] for f in ld if f.get("reach")]
         if rs:
             at[AX[horiz[0]]] = rs[0] if side != "ceiling" else -rs[0]
-        fr.bolts(cp, "leg", "load" if ld else "mate", up, at, direction="dy", default=dflt)
+        on_top = bool(p.shelf)          # screws that only hold the shelf down: what it carries stays at the full depth, or where the request puts it
+        if on_top:
+            at[AX[horiz[0]]] = None
+            cp["n"] = cp.n or (1 if cp.one else 2)
+            if cp["n"] > 1 and R and not cp.get("pat"):
+                step = 12.7 if p.default != 1.0 else 5.0
+                d = round(round(R / 2 / (cp["n"] - 1) / step) * step, 3)
+                cp["pat"] = type(p.head)("pat", k="pair", d=d, o=None)
+                p.assume("interfaces.leg.dx", d, "spacing of the screws into the shelf not stated: spread over half the bracket's depth, MY CHOICE")
+        fr.bolts(cp, "leg", "load" if ld and not on_top else "mate", up, at, direction="dx" if on_top else "dy", default="M5" if on_top else dflt)
         src.used = True
-        tgt = "leg"
+        tgt = None if on_top else "leg"
         if both:
             for a in [x for x in p.assumed if x["key"].startswith("interfaces.mount.")]:
                 p.assume(a["key"].replace("mount", "leg"), a["value"], a["why"])

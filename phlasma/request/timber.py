@@ -313,6 +313,11 @@ def spread(spec, f):
     return round(max(math.floor(v / step + (0.5 if why == "dy" else 1e-9)) * step, 2.5 * d), 3), WHY[why]
 
 
+def _along(i, f):
+    """do these screws stand in one line along the arm, or is there just the one? Then they fit in the thickness of a board"""
+    return i.get("layout") in ("single", None) or i.get("layout") == "line" and not i.get("dy") and str(i.get("normal"))[1:] == "z" and f["normal"][1] == "x"
+
+
 def settle(spec, text=None, word=None):
     """the same spec with the open points of a part in solid wood filled in (in place). Nothing stated is touched, and another material is left alone"""
     if not sawn(spec) or spec.get("solid"):
@@ -339,7 +344,7 @@ def settle(spec, text=None, word=None):
         assume("grain", spec["grain"], WHY["grain" if bracket else "flat"])
     rows = [i for i in spec.get("interfaces") or [] if i.get("kind") == "bolt_pattern"]
     wall = bracket and f["normal"] == "-x" and re.search("bracket", str(spec.get("name"))) and f["kind"] == "bolt_pattern"
-    if wall and f.get("layout") in ("line", "single", None) and not f.get("dx") and not any(i is not f and (i.get("dx") or i.get("dy") or i.get("layout") in ("rect", "circle", "points")) for i in rows):
+    if wall and f.get("layout") in ("line", "single", None) and not f.get("dx") and not any(i is not f and not _along(i, f) for i in rows):
         size, dims = spec.setdefault("size_mm", {}), spec.get("stated_dims") or []
         t = next((d for d in dims if d["what"] in ("thickness", "plate_thickness") and d.get("op", "eq") == "eq" and d.get("of") is None and isinstance(d["value"], (int, float))), None)
         if t and "y" not in size and t["value"] >= 12.0:
@@ -362,18 +367,23 @@ def settle(spec, text=None, word=None):
     for i in rows:
         key, iid = f"interfaces.{i['id']}", i["id"]
         gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))
-        said = i.get("wood_screw") or ("#" + gauge[1] if gauge and i.get("hole") == "plain" else None)
+        metric = (why.get(f"context.{iid}_screw_mm") or {}).get("value") if re.search(r"\bwood\s?screws?\b|^(?:stud|timber|plugs):", f"{(why.get('context.behind') or {}).get('value') or text}\n{text}", re.I) else None
+        said = i.get("wood_screw") or ("#" + gauge[1] if gauge and i.get("hole") == "plain" else f"{metric:g} mm" if metric and f"{metric:g} mm" in SCREWS else None)
         open_ = key + ".screw" in why and "no screw size" in str(why[key + ".screw"]["why"])
         ours = i is f and wall and i.get("layout") == "line" and (key + ".dy" in why and str(why[key + ".dy"]["why"]).startswith("hole spacing not stated"))
         if said in SCREWS and not open_:
             if i.get("wood_screw") != said or i.get("d_mm") != SCREWS[said]:
                 i.update(wood_screw=said, screw=None, hole="plain", d_mm=SCREWS[said])
-            drop(key + ".d_mm")
+            drop(key + ".d_mm", *([key + ".screw"] if metric else []))
         elif open_ and i.get("hole") != "tapped" and (not i.get("counterbored") or key + ".counterbored" in why) and not i.get("countersunk") and i.get("role") == "fixed":
             s = screw(spec, i, inch)
             if i is f and wall and ours:          # under a stated height a large screw may leave the others no room: the largest that stays clear of its neighbour
                 row = INCH if inch else METRIC
                 s = next((q for q in reversed(row[:row.index(s) + 1]) if spread(spec, {**i, "d_mm": SCREWS[q]})[0] >= END * SCREWS[q]), row[0])
+            i.update(wood_screw=s, screw=None, hole="plain", d_mm=SCREWS[s])
+            assume(key + ".screw", s, WHY["screw"])
+        elif open_ and i.get("role") == "mate" and i is not f and wall and _along(i, f) and i.get("hole") == "clearance":          # up into the shelf: they hold it down and carry nothing
+            s = (INCH if inch else METRIC)[0]
             i.update(wood_screw=s, screw=None, hole="plain", d_mm=SCREWS[s])
             assume(key + ".screw", s, WHY["screw"])
         if i is f and wall and i.get("wood_screw") and not i.get("countersunk") and (not i.get("counterbored") or key + ".counterbored" in why):
