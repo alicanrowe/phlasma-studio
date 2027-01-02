@@ -287,6 +287,7 @@ def _shapely(P, z):
 # ------------------------------------------------------------------------------------------------ edges by name
 def _one_arc(hits, solid):
     """the edges of `hits` that nobody would call different ones: a round wall's seam is no edge at all, and where the seam cuts a circle in two the halves are one. Else None"""
+    from ._occ import occ
     T = occ("BRep").BRep_Tool
     real = [(k, e) for k, e in hits if not any(T.IsClosed_s(e.wrapped, f.wrapped) for f in solid.faces() if any(e.wrapped.IsSame(x.wrapped) for x in f.edges()))]
     if not real or any(e.geom_type.name != "CIRCLE" for _, e in real):
