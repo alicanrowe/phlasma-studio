@@ -55,6 +55,7 @@ export class Stage {
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
+    let tall = 0; new ResizeObserver(() => { const H = this.figure.clientHeight; if (this.fig && H && Math.abs(H - tall) > 1) { tall = H; this.drawFigure(); } }).observe(this.figure); // a chart under words is as tall as they leave it
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
   }
 
