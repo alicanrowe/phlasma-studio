@@ -56,7 +56,7 @@ def wall_bend(p, ri, ro, F, rbc, tf, rc, free, E, nu, seal=None, hole=0.0, at=No
     The wall is a cylinder bent by a moment and a shear at its edges: beta = [3 (1 - nu^2) / (R^2 t^2)]^(1/4), D = E t^3 / (12 (1 - nu^2)), surface stress 6 M / t^2: ASME III appendix A, article A-2000
     (A-2120, A-2240, A-2260), as copied at ocw.mit.edu, course 22.314J. Solved here for a tube of any length with the same flange at both ends, so a short one is not taken for a long one.
     Left out, each on the safe side: the rounded corner at the flange, the cap's own stiffness. Left out, on the other side: prying at the bolts. A test solves the same tube with finite elements.
-    free: mm of plain wall between the two flanges. at: look only this far from the flange, not for the worst place."""
+    free: mm of plain wall between the two flanges. at: the outside of the wall this far from the flange, in place of the worst spot."""
     import numpy as np
     t, rm, h, l = ro - ri, (ri + ro) / 2, tf / 2, free / 2
     D, b = E * t ** 3 / (12 * (1 - nu * nu)), (3 * (1 - nu * nu) / (rm * t) ** 2) ** 0.25
@@ -81,7 +81,7 @@ def wall_bend(p, ri, ro, F, rbc, tf, rc, free, E, nu, seal=None, hole=0.0, at=No
     (f0, g0), _, (f2, g2), _ = shape(y)
     w, curl = a * f0 + g * g0 + free_w, a * f2 + g * g2
     best = {"mpa": -1.0}
-    for side, sr in ((1, 0.0), (-1, -p)):                             # outside and inside surface: 6 M / t^2 = E t w'' / (2 (1 - nu^2))
+    for side, sr in ((1, 0.0), (-1, -p))[:2 if at is None else 1]:                             # outside and inside surface: 6 M / t^2 = E t w'' / (2 (1 - nu^2))
         bend = -side * E * t / (2 * (1 - nu * nu)) * curl
         sx = axial + bend
         st = E * w / rm + nu * axial + nu * bend

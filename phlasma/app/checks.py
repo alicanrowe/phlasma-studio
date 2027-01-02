@@ -54,7 +54,7 @@ ROWS = {
                       (r"shaft slope", "Shaft stays straight in the bearings", "Does the shaft tilt too much inside the bearings?", [*SHAFT, "shaft_material"]), (r"deflection under the load", "Shaft doesn't sag too much", "Does the shaft sag too much under the load?", [*SHAFT, "shaft_material"]),
                       (r"grease limit", "Bearings can run this fast", "Is the speed under the limit for grease?", ["rpm", *SHAFT, "shaft_material"]), (r"load point, rotating", "Shaft survives turning under load", "Does the shaft last through every turn?", [*SHAFT, "torque_nm", "shaft_material"]),
                       (r"shoulder fillet", "Shaft step survives turning", "Does the step at the bearing last through every turn?", [*SHAFT, "torque_nm", "shaft_material"])],
-    "screw_jack": [(r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
+    "screw_jack": [(r"thrust bearing", "Thrust bearing carries the load", "Does the bearing under the screw take the load without its balls marking their tracks?", ["load_n"]), (r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
                    (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication", "margin"]), (r"critical \(whip\) speed|critical +speed of the screw", "Screw turns without whipping", "Does the screw stay straight as it spins?", ["speed_mm_s", "stroke_mm", "end_condition", "load_n", "strength_factor", "screw_material"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
     "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format({'pinion': 'small gear', 'gear': 'large gear'}[w]), GEAR) for w in ("pinion", "gear") for rx, name, q in (
                       ("shaft is strong", "shaft is strong enough", "Does the {0} shaft carry the twist?"), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
@@ -65,7 +65,8 @@ ROWS = {
                   (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
                   (r"at least 17 teeth", "Pinion has enough teeth", "Are there enough teeth to keep their roots full?", GEAR), (r"face width at least", "Gears are wide enough", "Is the face wide enough for the tooth size?", GEAR), (r"face width at most", "Gears are not too wide", "Is the face narrow enough to share the load?", GEAR),
                   (r"tooth ratio", "Ratio is what you asked for", "Is the tooth count close enough to the ratio?", ["ratio"])],
-    "pressure_vessel": [(r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
+    "pressure_vessel": [(r"where the flange bends it", "Wall holds where the flange bends it", "The bolts pull outside the wall and bend it where the flange begins. Does it spring back?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]),
+                        (r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
                         (r"tube von mises", "Tube wall holds the pressure", "Is the wall thick enough?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"flat cap bending", "End caps hold the pressure", "Are the caps thick enough?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]),
                         (r"bolt count fits", "Bolts have room", "Is there room for a tool between the bolts?", ["inner_diameter_mm", "min_wall_mm", "pressure_mpa"])],
     "shaft_key": [(r"shaft torsion", "Shaft holds the twist", "Is the shaft itself strong enough?", ["torque_nm", "shaft_diameter_mm", "safety_factor"]), (r"key shear", "Key doesn't shear", "Is the key strong enough across its width?", ["torque_nm", "shaft_diameter_mm", "safety_factor", "min_key_length_mm"]), (r"crushing", "Key sides don't crush", "Do the sides of the key, shaft and hub hold?", ["torque_nm", "shaft_diameter_mm", "safety_factor", "min_key_length_mm"]),
@@ -77,7 +78,7 @@ SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], 
 
 # what a row's text may name -> how the window says it (None = the words as they stand)
 CITES = [(r"Shigley(?:'s)?(?: 10th ed\.| 8th ed\.)?(?:,?\s*(?:ch\.|eq\.|[Tt]able|fig\.) ?[\dA-Z][\w-]*)?", None), (r"ISO 898-1", None), (r"ISO 281", None), (r"DIN \d[\d-]*", None), (r"ASTM A\d+", None), (r"VDI 2230", None), (r"Roark", None), (r"Timoshenko", None),
-         (r"Lame thick-wall", "Lam\u00e9 thick-wall equations"), (r"P_cr = pi\^2 E I", "Euler column formula"), (r"HIWIN", "HIWIN catalogue G99TE24-2410"), (r"NSK", "NSK bearing data"), (r"StepperOnline|omc-stepperonline\.com", "StepperOnline motor data"),
+         (r"Lame thick-wall", "Lam\u00e9 thick-wall equations"), (r"P_cr = pi\^2 E I", "Euler column formula"), (r"HIWIN", "HIWIN catalogue G99TE24-2410"), (r"NSK", "NSK bearing data"), (r"catalogue E1102m", "NSK catalogue E1102m, static load factor"), (r"J\. Eng\. Studies[^,;)]*", None), (r"ASME III[^;:)]*", None), (r"StepperOnline|omc-stepperonline\.com", "StepperOnline motor data"),
          (r"Aluminum Association", "Aluminum Association typical values"), (r"vendor's own speed-torque chart", "The motor maker's speed and torque chart"), (r"Palmgren-Miner", None), (r"Jones and Ryffel", None), (r"Zimmerli", None), (r"self-lock|pi mu' d2", "Power-screw equations"), (r"[Dd]istortion[ -]energy|von Mises", "Distortion energy theory"),
          (r"k = G d\^4|soft end of the band|stiff end of the band", "Spring rate formula, with two published values for the wire's stiffness"), (r"Lewis", "Lewis bending"), (r"simply supported beam", "Beam bending formula"), (r"lead / driver pulses", "Screw lead over the driver's steps per turn"), (r"moment-area", "Beam bending formula")]
 CHOSEN = r"my choice|\bchosen\b|rule of thumb|stated layout rule|not a standard|used by the sketch verb"
@@ -212,6 +213,9 @@ def reasons(verb, job, s):
     """{check name: one line to stand beside its verdict}: what its number leaves out, or takes in, that a maker should know there and then"""
     if verb == "clamp":
         return {"Frame survives repeated use": f"For {float(job.get('tighten_cycles', 20000)):,.0f} tightenings to the force you asked for, on smooth edges.", "Screw survives repeated use": "Counts the pull on the screw, not its twist.", "Screw stays straight": "With the jaws almost closed, when most of the screw stands free."}
+    if verb == "screw_jack" and s.get("thrust"):
+        h = s["thrust"]["L10h"]
+        return {"Thrust bearing carries the load": f"{'Over 100,000' if h > 1e5 else f'About {float(f"{h:.2g}"):,.0f}'} hours of lifting at this speed, for 9 bearings in 10."}
     if verb == "spur_gear" and s.get("contact_load_factor"):
         return {"Tooth faces don't pit": "For 10 million turns or more, kept oiled and clean."}
     return {}
@@ -229,7 +233,7 @@ def caveat(verb, job, s):
     if verb == "spur_gear" and s.get("surface_strength_mpa") is None:
         return f"Wear of the tooth faces isn't checked: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}. The teeth are checked for breaking only."
     if verb == "pressure_vessel":
-        return "Where each flange meets the wall, the wall bends. The checks don't cover that; the stress picture shows it."
+        return "" if s.get("wall_bend_mpa") else "Where each flange meets the wall, the wall bends. The checks don't cover that; the stress picture shows it."
     return ""
 
 

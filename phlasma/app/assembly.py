@@ -86,8 +86,8 @@ def notes(verb, job, s):
     if verb == "spur_gear":
         solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
         return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a hole for a shaft would leave too little metal. The shafts are sized for twist only.")
-    return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. The flange check is a simple one; how the flange bends the thin wall isn't checked.",
-            "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The thrust bearing and the support at the top are drawn in proportion: pick them for the load. Wear of the nut isn't checked.",
+    return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. How the caps pry on the bolts isn't checked.",
+            "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The collar, the plate and posts over the motor, the coupling and the top support are drawn to show how it goes together; they aren't checked. Neither is wear of the nut.",
             "shaft_bearing": "The bearings' hole, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
@@ -252,22 +252,35 @@ def behind(solid):
 def screw_jack(job, s, man, get):
     from ..cad import screw_jack as SJ
     from ..cad.materials import MOTORS
-    d, P, L = float(s["geometry"]["d"]), float(s["geometry"]["P"]), float(job["stroke_mm"])
-    long, low = SJ.rod_length(d, L), SJ.END + SJ.nut_size(d)["length"] / 2
-    screw, f1 = get("screw", lambda: SJ.rod_solid(d, P, long))                          # drawn standing on the motor's face, with its thread
+    d, P, L, k, f = float(s["geometry"]["d"]), float(s["geometry"]["P"]), float(job["stroke_mm"]), SJ.nut_size(s["geometry"]["d"]), SJ.foot(s)
+    b, c, q = f["bearing"], f["collar"], f["coupling"]
+    long, low = SJ.rod_length(s, L), f["nut"] + k["length"] / 2                          # z = 0 is the top of the plate the bearing stands on; the screw reaches down through it into the coupling
+    screw, f1 = get("screw", lambda: SJ.rod_solid(d, P, long))
     nut, f2 = get("nut", lambda: SJ.nut_solid(d, P))
-    parts = [part("screw", f"{s['screw']} screw", H.thread(d, P, long, "trap"), job.get("screw_material", "1018_cold_drawn"), None, f1, volume_mm3=float(screw.volume), finish="turned", thread={"d": d, "pitch": P, "length": long}),
-             part("nut", "Nut", nut, job.get("nut", "bronze"), at(z=low), f2, finish="bronze", grain=[0, 0, 1])]
+    parts = [part("screw", f"{s['screw']} screw", H.thread(d, P, long, "trap"), job.get("screw_material", "1018_cold_drawn"), at(z=-f["below"]), f1, volume_mm3=float(screw.volume), finish="turned", thread={"d": d, "pitch": P, "length": long}),
+             part("nut", "Nut", nut, job.get("nut", "bronze"), at(z=low), f2, finish="bronze", grain=[0, 0, 1]),
+             part("thrust_bearing", f"Thrust bearing {b['name']}", H.thrust_bearing(b["bore"], b["outside"], b["height"]), "bearing_steel", finish="ground", volume_mm3=math.pi / 4 * (b["outside"] ** 2 - b["bore"] ** 2) * b["height"]),
+             hardware("collar", "Collar on the screw", H.collar(d, c["od"], c["wide"]), "steel_zinc", at(z=b["height"] + c["wide"] / 2 + 0.02), finish="turned", grain=[0, 0, 1])]
     m = MOTORS.get(s["motor"])
     if m:
-        black, bells = H.motor(m["frame_mm"], m["body_mm"], d / 2)
-        parts += [part("motor", f"Motor {s['motor']}", black, "motor", finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), hardware("motor_ends", "Motor end bells", bells, "cast_aluminium", finish="cast")]
-    room, D = SJ.END - 2.4, 2.5 * d                                                       # what fits between the motor, or the top end, and the nut at the end of its travel
-    parts.append(hardware("thrust_bearing", "Thrust bearing under the screw", H.thrust_bearing(d, room), "bearing_steel", at(z=1.9), finish="polished", grain=[0, 0, 1]))
+        frame, big = float(m["frame_mm"]), m["frame_mm"] > 50
+        pin, post, out = (6.35 if big else 5.0) / 2, 4.0 if big else 2.5, 23.57 if big else 15.5          # the shaft, and posts on the motor's own four holes
+        black, bells = H.motor(frame, m["body_mm"], pin)
+        half, hole = max(frame, b["outside"] + 8) / 2, 0.5 * d + 1.0
+        r = 0.06 * frame
+        corner = [(half - r + r * math.cos(a), half - r + r * math.sin(a)) for a in (math.pi / 16 * i for i in range(9))]
+        square = [p for n in range(4) for p in [((x, y), (-y, x), (-x, -y), (y, -x))[n] for x, y in corner]]
+        q = {**q, "od": min(q["od"], 2 * (out * math.sqrt(2) - post - 1))}
+        parts += [part("motor", f"Motor {s['motor']}", black, "motor", at(z=f["motor"]), finish="painted", volume_mm3=m["frame_mm"] ** 2 * m["body_mm"]), hardware("motor_ends", "Motor end bells", bells, "cast_aluminium", at(z=f["motor"]), finish="cast"),
+                  hardware("foot_plate", "Plate under the bearing", H.sheet(square, [H.slot(0, 0, hole, n=32)], f["plate"]), "6061_T6", at(z=-f["plate"] - 0.02), finish="plate", grain=[1, 0, 0]),
+                  hardware("posts", "Posts under the plate", H.join(*[H.move(H.lathe([(0, 0), (post, 0), (post, f["gap"] - 0.06), (0, f["gap"] - 0.06)], 32), x * out, y * out) for x in (-1, 1) for y in (-1, 1)]), "6061_T6", at(z=f["motor"] + 0.02), finish="turned", grain=[0, 0, 1]),
+                  hardware("coupling", "Shaft coupling", H.join(H.coupling(q, d, 2 * pin), H.lathe([(0, -q["long"] / 2 - 1.9), (pin, -q["long"] / 2 - 1.9), (pin, -1.0), (0, -1.0)], 32)), "6061_T6", at(z=f["motor"] + 2 + q["long"] / 2), finish="turned", grain=[0, 0, 1])]
+    room, D = SJ.END - 2.4, 2.5 * d                                                       # what fits between the top end and the nut at the end of its travel
     if job.get("end_condition", "pinned") != "fixed_free":
-        top = long - SJ.END + 1.2
+        top = long - f["below"] - SJ.END + 1.2
         parts += [hardware("top_support", "Support at the top", H.end_plate(d, D, room), "6061_T6", at(z=top), finish="plate", grain=[1, 0, 0]), hardware("top_bearing", "Bearing in the top support", H.bearing(d, D, room - 0.6), "bearing_steel", at(z=top + room / 2), finish="polished")]
-    return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, low), (0, 0, 1), 0, L), joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})]
+    turn = joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})
+    return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, low), (0, 0, 1), 0, L), turn, *(rides(n + "_turn", n, turn) for n in ("collar", "coupling") if any(p["id"] == n for p in parts))]
 
 
 def prism(outline, height, crease=0.5):
