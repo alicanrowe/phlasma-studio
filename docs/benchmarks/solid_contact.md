@@ -196,13 +196,14 @@ checked, and `refine_factor` 1.0001. A second one found 1200 MPa on a 250 MPa yi
 
 **Peaks at sharp edges.** The elastic stress at a sharp edge grows without end as the mesh is refined, so a 5 % limit on it refused every ordinary part. A peak
 pressure or peak von Mises stress is now excused when its value, moved by twice the change between the meshes, still clears its limit (ten times if
-the change is above 30 %). The row names each excused peak and its change. Force, closed area and displacement are never excused. At default settings (not in
+the change is above 30 %), or when the closed form for a contact edge clears it (see "Edges of a contact"). The row names each excused peak and its change. Force, closed area and displacement are never excused. At default settings (not in
 the test, except the first):
 
 | part | elements (mm) | judged factor / asked | mesh change of the peaks | verdict |
 |---|---|---|---|---|
-| pad on a jaw, 10 MPa | 6 / 8 | 4.0 / 2 | 15 % | pass |
-| block on a block | 5 / 8 | 10.7 / 1.5 | 11 % | pass |
+| pad on a wider jaw, 10 MPa, edge drawn sharp | 6 to 3 | none / 2 | | refused: no radius given |
+| same, `edge_radius_mm` 1 | 6 to 3 | 1.04 to 1.21 / 2 | | refused: NOT PROVEN |
+| block on a block, both end together | 6 to 3 | 12.0 to 9.7 / 2 | | pass |
 | lug on a 10 mm pin, 1 kN | 3.5 / 2.1 | 4.2 / 1.5 | 20 %, then settled | pass, after two extra meshes |
 | same lug | 5 / 3 | 3.5 / 1.5 before the error band | 60 % | fail: 8 nodes in contact, peak unsettled |
 
@@ -245,12 +246,37 @@ Reference differences, kept apart from the mesh error:
 | peak | two meshes | after a mesh that is finer at the peaks |
 |---|---|---|
 | von Mises | x 1.20 (worst found 1.16) | x 1.05 (worst found 1.01) |
-| von Mises at the edge of a contact the mesh does not resolve | x 8 (worst found 7.67) | x 8 (worst found 7.63) |
 | pressure | x 1.05 (never found low) | same |
-| pressure at the edge of a contact the mesh does not resolve | x 5 (worst found 3.33) | x 5 (worst found 4.50) |
+| edge of a contact, resolved | same bands; the raw peak was never low (0 to +37 %) | same |
+| edge of a contact, not resolved | closed form x 1.05 (never low) | refused if that does not clear |
+| rough peak beside a contact where no edge was found | x 8 von Mises, x 5 pressure (earlier bands, kept as a fallback) | same |
 
-"Does not resolve": within three elements of a loaded point, a single element shows over 10 % more stress than the averaged peak; or the pressure beside the peak node
-is on average under 45 % of the peak.
+**Edges of a contact.** No constant band covers an edge: what is needed grows with facet size over the width of the zone that carries the peak (0.002-0.013 mm for radii 0.1-1 mm on steel at 40 MPa).
+A reviewer's punch with a 0.2 mm radius passed at x 4. So every outward edge of a contact face is now found, with its radius from the curved mesh, and:
+
+1. An edge where both parts end, or in a mirror plane, raises nothing. Sliding counts: blocks slid apart by 0.05 mm have an edge.
+2. Otherwise the peak comes from a closed form. Beside an edge the pressure goes as K / sqrt(s), so the force in a strip three facets wide gives K, which a coarse mesh gets right. Peak pressure =
+   1.074 (K^2 E* / R)^(1/3) ([10], equation 8), zone width (1.5 pi K R / E*)^(2/3) (equation 5). Von Mises = 0.54 of the peak pressure: my measurement, 0.49-0.54 in 24 plane-strain runs of the reviewer's 2D code.
+3. If that clears the limit, the edge passes. If not, and a mesh under 100 k unknowns can do it, up to two more meshes resolve the edge (1.5 facets across the zone, then twice as fine) and the
+   mesh is judged. If no mesh can, the check refuses and names the edge, its radius, the element size needed and the radius that would clear.
+4. An edge drawn perfectly sharp has no finite peak. Without `edge_radius_mm` on the contact it is refused, unless even a 0.001 mm radius would clear the limit.
+
+The pressure limit goes the same way. Closed form / true on coarse meshes, 66 runs (E ratio 1/3 to 13, radius 0.1-10 mm, 10-160 MPa, half-plane punch and NAFEMS punch): pressure 1.06-2.17, von Mises 1.07-2.24.
+
+| judged / true, radius (mm) | 0.1 | 0.2 | 0.5 | 1 |
+|---|---|---|---|---|
+| reviewer's punch, 40 MPa, von Mises (3, 2, 1.5 mm elements) | 1.85-1.94 | 1.65-1.73 | 1.44-1.49 | 1.32-1.34 |
+| same, pressure | 1.76-1.85 | 1.60-1.68 | 1.37-1.42 | 1.28-1.31 |
+
+These four cannot be resolved (zone 0.002-0.013 mm) and rest on the closed form. Resolved ones, judged / true in the runs at a true factor of 1.35: NAFEMS punch 1.24-1.30 (12 to 5 mm), half-plane punch
+with a 10 mm radius 1.25-1.34 for von Mises and 1.36-2.24 for pressure. The smallest is 1.24, so true / judged was at most 0.81.
+
+Facets against the edge zone, half-plane punch, R 10 mm, raw peak / true:
+
+| load (N/mm) | facet / zone | pressure | von Mises, punch / block |
+|---|---|---|---|
+| 20000 | 0.97, 0.64, 0.45, 0.33, 0.24, 0.19 | 1.36, 1.24, 1.13, 1.09, 1.04, 1.02 | 1.13, 1.25, 1.20, 1.17, 1.11, 1.07 / 1.00, 1.15, 1.19, 1.18, 1.11, 1.06 |
+| 4000 | 0.91, 0.61, 0.51, 0.33 | 1.24, 1.32, 1.37, 1.21 | 1.07, 1.25, 1.22, 1.10 / 1.03, 1.22, 1.17, 1.11 |
 
 **Second edge case: flat punch with rounded edges on a half-plane.** The edge bands were x 4 and x 2 and rested on the NAFEMS punch alone. The pressure under a flat punch (half-width b = 10 mm, edge
 radius R) has a closed form [10, equations 11-12, no moment]. I also inverted the half-plane integral numerically: the two agree to 1e-9 in shape, and [10]'s peak formula (equation 8) to 0.2 %. The true von
@@ -268,20 +294,32 @@ Mises peak is integrated from that pressure, plane strain. Model: punch E 900 GP
 | 1, 2000 | 0.045 | 5.1-6.7 | 2.0-5.7 | 0.3-2.2 | 0.3-**4.5** |
 | 0.3, 2000 | 0.020 | 4.1-**7.7** | 4.2-**7.6** | 2.0-**3.3** | 0-3.4 |
 
-This case is worse, so the bands were raised to x 8 and x 5, also after local meshes. All these runs were recognised as unresolved. **A constant cannot cover every edge:** what is needed grows about as the square
-root of facet size over edge zone, so an edge sharper than 0.3 mm on 2 mm facets is not covered. Use `refine_at` at such an edge.
+The last table is from the earlier version, without the closed form. It is why a constant band was given up.
 
-What it costs: sound parts with sharp edges are refused sooner. The pad on a jaw at 4 / 4 mm elements is now refused against 150 MPa (computed peak 30 MPa, judged 183); at 6 / 8 and 3 / 3 mm it passes.
-Two equal 10 mm blocks slid by 0.05 mm under 20 MPa reach a judged factor of 1.37 on a 250 MPa yield.
+What it costs: a pad on a wider jaw at 10 MPa is refused against 150 MPa and a factor of 2, even with a 3 mm edge radius (judged 284 MPa, factor 1.63). That is elastic edge stress the mesh alone never showed
+(it gave 23-31 MPa). The closed form is up to 2.2 times too high when the pressed parts are equally stiff or the punch is the softer one, so some sound parts are refused.
 
 If only a band or an unsettled peak stands in the way, up to two more meshes are made with three times smaller elements at the peaks alone. On the web, holes and fillet that cut the raw
 error to at most 2.7 %. If that is not enough, the row says the result is INSIDE the known error band and what would clear it.
 
-Does it work? With the yield set so that the true factor is 0.99, all 32 runs I made were refused (web 9, fillet 7, holes 7, hub 2, ball 3,
-punch 4). With a true factor of 1.35, 22 of 28 runs on the same parts without the punch passed; the six refused were the web at starting sizes of 3.5 mm and above, whose overall
-displacement had not settled. The coarse punch was refused at a true factor of 3 as well, by the overlap row.
+Does it work? With the limit set so that the true factor is 0.99, all 89 runs were refused: web 9, holes 14, fillet 7, hub 5, ball 6, NAFEMS punch 6, reviewer's punch 24, half-plane punch 18.
+With a true factor of 1.35, 49 of 89 passed:
 
-**Cost.** The extra meshes took 2-15 s on the small parts, 40-80 s on the ball and about 4 minutes on the lug at 3.5 / 2.1 mm (95 k unknowns, machine busy with other jobs).
+| part | passed | refused because |
+|---|---|---|
+| holes, fillet, hub | 26 of 26 | |
+| web | 3 of 9 | starting sizes of 3.5 mm and above: displacement not settled |
+| ball | 5 of 6 | coarsest: 8 nodes in contact |
+| NAFEMS punch | 5 of 6 | 4 mm: overlap, and no room for a finer mesh |
+| reviewer's punch, radius 1 mm | 6 of 6 | |
+| reviewer's punch, radius 0.1-0.5 mm | 0 of 18 | closed form 1.37-1.94 x true |
+| half-plane punch, R 10, von Mises | 4 of 5 | one unsettled at 3 mm |
+| half-plane punch, R 10, pressure | 0 of 5 | computed peak falls with each mesh, so it is raised by a large change |
+| half-plane punch, R 3 | 0 of 8 | overlap or too few nodes, and no mesh fine enough |
+
+Before this, the coarse NAFEMS punch was refused at a true factor of 3.
+
+**Cost.** Resolving an edge took 15 s to 5 minutes (machine busy). The other extra meshes took 2-15 s on the small parts, 40-80 s on the ball and about 4 minutes on the lug at 3.5 / 2.1 mm (95 k unknowns, machine busy with other jobs).
 
 **Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
 d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
@@ -305,7 +343,11 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 - CAD meshes are curved (quadratic), and refused if their volume is more than 0.5 % off the CAD volume. An STL or a mesh given in Python stays straight-sided; its
   curved contact faces need `surface_a` / `surface_b`, spheres and cylinders only. The shrink fit gives Lame's 75 MPa within 1 % with and without them.
 - A body folding onto itself is not checked; the overlap row says so.
-- Sharp punch edges have infinite pressure in theory: a pressure limit near the computed peak fails the mesh-change row, which is the right answer.
+- The closed form for contact edges is plane strain and frictionless. It was not checked at a CORNER where two contact edges meet, where the pressure is higher, nor with friction, which adds shear.
+  Nor where a notch or a second edge lies within a strip of the edge. The mesh's own peak is still judged there, with the ordinary bands.
+- It is elastic. Local yielding at a pad's edge is often accepted in practice; no published criterion for that is built in.
+- An edge that is recognised as neither sharp nor rounded (a fine chamfer counts as sharp corners) is judged as sharp. `edge_radius_mm` is taken on trust.
+- `solid_bolted_fe` uses this contact solver but not these edge rules.
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
 - With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
 - Friction has no published check where a body slips as a whole; only benchmark 1 is checked to better than 1 %.

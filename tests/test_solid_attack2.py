@@ -55,7 +55,6 @@ def test_4_strain_at_a_sharp_corner_does_not_pass(tmp_path):
 
 
 # ---------------------------------------------------------------- solid_contact
-@pytest.mark.xfail(strict=True, reason="finding 2: the edge band x 4 was fitted to one punch")
 def test_2_punch_with_a_small_edge_radius():
     """steel block 10 wide with 0.2 mm edge radii pressed by 40 MPa on a wide steel base (half model, plane strain). Converged peak von Mises in the base 359 MPa (separate 2D code, linear
     triangles 0.00125 to 0.00016 mm at the edge: 310, 343, 354, 359), so the factor at yield 200 is 0.56"""
@@ -67,6 +66,8 @@ def test_2_punch_with_a_small_edge_radius():
                                                                   "base": {"geometry": box(0, 0, -10, 12, 1, 0), **m, "yield_mpa": 200, "fixes": hold + [{"select": at("z", -10)}]}},
                             "contacts": [{"name": "c", "a": "punch", "select_a": lambda x, y, z: z < 0.35 * r, "b": "base", "select_b": at("z", 0)}]})
     assert not res["pass"]
+    text = next(q["text"] for q in res["rows"] if "factor of safety" in q["text"])
+    assert all(w in text for w in ("edge of 'punch' at (4.8,", "radius 0.2 mm as drawn", "elements of 0.00", "along this edge"))
 
 
 # ---------------------------------------------------------------- solid_bolted_fe
