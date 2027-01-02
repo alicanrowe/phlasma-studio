@@ -25,10 +25,10 @@ def test_a_stated_thickness_is_the_board_and_the_screws_are_wood_screws():
     s = spec_of(OAK)
     i = s["interfaces"][0]
     assert s["grain"] == "x" and s["size_mm"]["y"]["eq"] == pytest.approx(38.1) and not s["stated_dims"]
-    assert i["wood_screw"] == "#10" and i["d_mm"] == 4.83 and not i.get("screw")
+    assert i["wood_screw"] == "#10" and i["d_mm"] == 5.159 and not i.get("screw")
     assert i["dy"] > 100 and "follow the height" in why(s)["interfaces.mount.dy"]
     c, = angle.make(s)
-    assert c["id"] == "angle_plain" and c["free"]["t_fixed"][0] > 2 * c["free"]["t_load"][0]          # the back bends across the grain
+    assert c["id"] == "angle_corner" and any(f.get("id") == "corner" for f in c["design"]["features"])          # the back bends across the grain, so the corner is filled
 
 
 @pytest.mark.parametrize("word,key", [("red oak", "red_oak"), ("ash", "ash"), ("walnut", "walnut"), ("hard maple", "hard_maple"), ("cherry", "cherry"), ("beech", "beech"), ("southern yellow pine", "yellow_pine"), ("pine", "white_pine")])
@@ -55,7 +55,7 @@ def test_grain_is_not_taken_silently_in_a_metal_part():
 def test_an_edit_lets_the_rest_follow_and_metal_takes_machine_screws():
     job = {"text": OAK, "spec": spec_of(OAK)}
     now = lambda t: make_spec.resolve(make_spec.edit(t, job)["job"])["spec"]["interfaces"][0]
-    assert now("three screws")["dy"] < now("use #12 screws")["dy"] and now("use #12 screws")["d_mm"] == timber.SCREWS["#12"]
+    assert now("three screws")["dy"] < now("use #12 screws")["dy"] and now("use #12 screws")["d_mm"] == timber.HOLES["#12"]
     i = now("make it from aluminium")
     assert i["screw"] == "M5" and i["wood_screw"] is None
 
@@ -69,8 +69,8 @@ def test_cures_try_our_own_guesses_first_and_less_load_last():
         asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
     names = [m[0] for m in moves]
-    assert names[0] == "interfaces.0.dy" and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)
-    for name, was, tos, change in moves:          # each leaves a request that can be drawn
+    assert names[:4] == ["material", "material", "grain", "interfaces.0.dy"] and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)
+    for name, was, tos, change, *_ in moves:          # each leaves a request that can be drawn
         s2 = copy.deepcopy(s)
         change(s2, tos[0])
         assert s2 != s and (name.startswith("loads") or angle.make(s2))
@@ -91,9 +91,9 @@ def test_wood_screws_come_in_lengths_that_are_sold_and_a_thick_back_sinks_their_
     c = angle.make(thick)[0]
     cut = [f for f in c["design"]["features"] if f.get("cbore")]
     left = timber.under_head(i["wood_screw"])
-    assert len(cut) == i["count"] and all(f["cbore"]["d"] >= timber.HEAD * i["d_mm"] for f in cut)
+    assert len(cut) == i["count"] and all(f["cbore"]["d"] >= timber.HEAD * timber.SCREWS[i["wood_screw"]] for f in cut)
     from phlasma.cad.design import _num
-    deep = _num(cut[0]["cbore"]["depth"], {"t_fixed": 92.0})
+    deep = _num(cut[0]["cbore"]["depth"], {"t_fixed": 22.0, "corner": 70.0})
     assert 92.0 - deep <= left and timber.screw_length(i["wood_screw"], 92.0 - deep) is not None
     assert not timber.settle({**copy.deepcopy(thick), "loads": [{"on": "load", "force_n": [0, 0, -20]}]})["interfaces"][0]["counterbored"]          # a lighter load, a thinner back
 
@@ -105,3 +105,58 @@ def test_the_rough_board_is_one_size_in_whole_millimetres_or_sixteenths():
     b = timber.rough({**s, "grid": "in"}, [254.0, 38.1, 200.0])
     assert b["sawn"] == pytest.approx(44.45) and all(abs(v / 1.5875 - round(v / 1.5875)) < 1e-6 for v in b["rough"])
     assert timber.rough({**s, "material": "white_pine"}, [254.0, 38.1, 200.0])["sawn"] is None          # pine is sold planed
+
+
+STUD = "An oak shelf bracket 10 inches deep that holds 40 lb, three #10 wood screws into a stud"
+
+
+def test_screws_into_a_stud_are_held_to_the_timber_code():
+    s = spec_of(STUD)
+    assert timber.behind(s) == ("stud", "a stud") and timber.behind(spec_of(OAK)) == (None, "")
+    n, deep = timber.holds("#10", 63.5, 20.0, 12.7)          # NDS 2015 eq. 12.2-2: 2850 x 0.42^2 x 0.190 = 95.5 lb an inch, 0.9 of it for a load that stays
+    assert deep == pytest.approx(30.8) and n == pytest.approx(0.9 * 2850 * 0.42 ** 2 * 4.83 / 25.4 * 4.44822 * 30.8 / 25.4)
+    i = s["interfaces"][0]
+    got = timber.stud_screw(s, i, 25.4, 300.0)
+    assert got["length"] in timber.LENGTHS["#10"] and got["holds_n"] >= 300.0
+    assert timber.stud_screw(spec_of(OAK), i, 25.4, 300.0) is None          # nothing says what is behind: no claim about it
+    lag = timber.holds("1/4", 76.2, 20.0, 12.7)
+    assert lag[1] == pytest.approx(43.5 - 3.97) and lag[0] > 0
+
+
+def test_a_bracket_of_one_board_is_one_outline_with_drilled_holes():
+    from phlasma.cad import blank
+    from phlasma.request import files
+    s = spec_of(STUD)
+    c = angle.make(s)[0]
+    got = blank.of(files.build(c, {}))
+    assert got and got["axis"] == "y" and len(got["holes"]) == 3
+
+
+def test_a_shelf_keeps_its_depth_and_plywood_comes_first():
+    s = run.defaults(spec_of(STUD))
+    row = {"name": "strength (main)", "value": 1.0, "limit": 3.0, "margin": 0.33, "op": ">=", "ok": False, "unit": "x", "method": ""}
+
+    class T:
+        seen = {"a": {"rows": [row], "mass_g": 1.0, "params": {}}}
+        asked, corner, floors = 1.12, 1.12, {}
+    moves, _ = run._moves(s, [T()])
+    assert [m[2] for m in moves[:3]] == [["birch_ply"], ["birch_ply"], ["z"]]
+    assert all(v >= 0.75 * m[1] for m in moves if m[0] == "size_mm.x" for v in m[2])
+
+
+@pytest.mark.parametrize("text, deep, behind", [
+    (STUD, 254.0, "stud"), ("A walnut shelf bracket 8 inches deep that holds 30 lb of books, screwed into studs", 203.2, "stud"),
+    ("Oak bracket for a shelf on top, 250 mm deep, 15 kg, two 5 mm wood screws into a wooden post", 250.0, "post"),
+    ("A steel shelf bracket 10 inches deep that holds 40 lb, two screws into drywall anchors", 254.0, "plugs")])
+def test_the_load_of_a_shelf_bracket_sits_at_its_full_depth(text, deep, behind):
+    s = spec_of(text)
+    on = next(i for i in s["interfaces"] if i["id"] == s["loads"][0]["on"])
+    assert on["at"][0] == pytest.approx(deep) and timber.behind(s)[0] in (behind, "timber") and sum(i["kind"] in ("bolt_pattern", "bore") for i in s["interfaces"]) == 1
+
+
+def test_screws_up_into_the_shelf_are_a_row_of_their_own():
+    s = spec_of(STUD + ", two screws up into the shelf")
+    wall, shelf = [i for i in s["interfaces"] if i["kind"] == "bolt_pattern"]
+    assert wall["role"] == "fixed" and shelf["role"] == "mate" and shelf["count"] == 2 and angle.make(s)
+    from phlasma.app import make_spec
+    assert make_spec.rows_of(s) == {wall["id"]: "Wall screws", shelf["id"]: "Shelf screws"}

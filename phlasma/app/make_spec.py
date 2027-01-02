@@ -181,6 +181,16 @@ def _why(spec):
     return {str(a["key"]): a for a in spec.get("assumed") or [] if isinstance(a, dict)}
 
 
+def rows_of(spec):
+    """{interface: "Wall screws" or "Shelf screws"} of a bracket that is screwed to the wall and up into what lies on it; {} for any other part"""
+    rows = [f for f in spec.get("interfaces") or [] if f["kind"] == "bolt_pattern"]
+    wall = [f for f in rows if f.get("role") == "fixed" and str(f.get("normal"))[1:] in ("x", "y")]
+    shelf = [f for f in rows if f.get("role") != "fixed" and str(f.get("normal"))[1:] == "z"]
+    if len(rows) != 2 or len(wall) != 1 or len(shelf) != 1 or not re.search("bracket", str(spec.get("name"))):
+        return {}
+    return {wall[0]["id"]: "Wall screws", shelf[0]["id"]: "Shelf screws"}
+
+
 def _fields(spec, like=None):
     """[(input, put(spec, value))] of a spec, in the order of the sentence. `path`s name the assumption an input goes by"""
     out, fs, size = [], spec.get("interfaces") or [], spec.get("size_mm") or {}
@@ -254,12 +264,16 @@ def _fields(spec, like=None):
     for n, f in enumerate(fs):
         if described:
             continue          # a described shape has its sizes in dims; its interfaces follow them
-        k, who, pre = f["kind"], f"interfaces.{f['id']}", ("" if len(holes) < 2 or f["kind"] != "bolt_pattern" else _nice(f["id"]) + ": ")
-        lab = lambda s, pre=pre: pre + (s[:1].lower() + s[1:] if pre and not re.match(r"[A-Z]{2}", s) else s)
+        k, who, pre = f["kind"], f"interfaces.{f['id']}", ("" if len(holes) < 2 or f["kind"] != "bolt_pattern" else (rows_of(spec).get(f["id"]) or _nice(f["id"])) + ": ")
+        if pre in ("Wall screws: ", "Shelf screws: "):          # which row it is says already that they are screws
+            short = {"Wood screw size": "size", "Screw size": "size", "Number of screws": "how many", "Number of holes": "how many", "Screws apart": "distance apart", "Holes apart": "distance apart", "Screw heads": "heads"}
+            lab = lambda s, pre=pre, short=short: pre + short.get(s, s[:1].lower() + s[1:])
+        else:
+            lab = lambda s, pre=pre: pre + (s[:1].lower() + s[1:] if pre and not re.match(r"[A-Z]{2}", s) else s)
         if k == "bolt_pattern":
             if f.get("wood_screw"):
                 def put_wood(s, v, n=n):
-                    s["interfaces"][n].update(wood_screw=v, d_mm=timber.SCREWS[v])
+                    s["interfaces"][n].update(wood_screw=v, d_mm=timber.HOLES[v])
                 inch = str(f["wood_screw"]).startswith("#")
                 add(_choice(f"i{n}_wscrew", lab("Wood screw size"), f["wood_screw"], [(q, q) for q in timber.SCREWS if q.startswith("#") == inch] + [(q, q) for q in timber.SCREWS if q.startswith("#") != inch]), put_wood, f"{who}.screw", who)
             elif f.get("screw"):
@@ -406,6 +420,15 @@ def _settle(s, base, ch=()):
                 for q in [*(s.get("assumed") or []), *(s.get("derived") or [])]:
                     if q["key"] == a["key"]:
                         q["value"] = abs(s["interfaces"][n]["at"][k])
+    for a in base.get("assumed") or []:          # the screws up into the shelf keep their place along the arm
+        m = re.fullmatch(r"interfaces\.(\w+)\.at", str(a.get("key")))
+        f = next((f for f in s.get("interfaces") or [] if m and f["id"] == m[1]), None)
+        x, was = ((q.get("size_mm") or {}).get("x", {}).get("eq") for q in (s, base))
+        if f and str(a.get("why")).startswith("where the screws go up into the shelf") and x and was and x != was and isinstance(f["at"][0], (int, float)):
+            f["at"][0] = tape(s, round(f["at"][0] * x / was, 3))
+            n = s["interfaces"].index(f)
+            if f"i{n}_dx" not in ch and f.get("dx"):
+                f["dx"] = tape(s, round(f["dx"] * x / was, 3))
     for a in base.get("assumed") or []:          # screws nobody gave a spacing stay where the leg on the wall has room for them
         m = re.fullmatch(r"interfaces\.(\w+)\.dy", str(a.get("key")))
         n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
@@ -574,6 +597,7 @@ def sentence(spec, ins):
             what = f"{{{p}screw}}" if p + "screw" in by else f"{{{p}d}}"
             n_ = f"{{{p}count}} " if p + "count" in by else ("one " if f["count"] == 1 else f"{f['count']} ")
             t = n_ + (f"{{{p}wscrew}} wood " + ("screw" if f["count"] == 1 else "screws") if p + "wscrew" in by else what + (" {%shole}" % p if p + "hole" in by else "") + (" hole" if f["count"] == 1 else " holes"))
+            t += {"Wall screws": " into the " + ("stud" if timber.behind(spec)[0] == "stud" else "wall"), "Shelf screws": " up into the shelf"}.get(rows_of(spec).get(f["id"]), " into the stud" if p + "wscrew" in by and timber.behind(spec)[0] == "stud" and f.get("role") == "fixed" else "")
             if f.get("dx") and f.get("dy") and has(p + "dx", p + "dy"):
                 a, b = ("dx", "dy") if f["dx"] >= f["dy"] else ("dy", "dx")
                 t += f", {{{p}{a}}} by {{{p}{b}}} apart"
@@ -605,7 +629,8 @@ def sentence(spec, ins):
     for k in [k for k in by if k.endswith("_fit") and k not in used]:
         say(tail, f"with a {{{k}}} fit")
     for k in [k for k in by if k.endswith("_head") and k not in used]:
-        say(tail, f"screw heads {{{k}}}")
+        row = rows_of(spec).get(spec["interfaces"][int(k[1:-5])]["id"]) if re.fullmatch(r"i\d+_head", k) else None
+        say(tail, f"{row.lower()[:-1] if row else 'screw'} heads {{{k}}}")
     return {"main": first, "tail": ", ".join(tail)}
 
 
@@ -619,9 +644,9 @@ def summary(job, unit=None):
 # ---------------------------------------------------------------- a change said in words
 CUE = [  # words -> the label they point at (a pattern over labels)
     (r"thick(?:ness)?|thicker|thinner|gauge|boards?", r"hickness"), (r"walls?", r"Wall thickness"), (r"long|length|longer|shorter", r"^Length|Arm length|length"), (r"wide|width|wider|narrower", r"^Width|width"), (r"high|tall|height|higher|taller|lower", r"^Height|height"),
-    (r"apart|spacing|between|centres|centers|pitch", r"Holes apart|Screws apart"), (r"bolt circle|circle|pcd|bcd", r"Bolt circle"), (r"bore|(?:middle|cent(?:er|re)) hole", r"^Middle hole"), (r"lips?|upstand|turned[ -]up", r"^Lip"), (r"stick(?:s|ing)? out|project(?:s|ing|ion)?", r"^Depth"), (r"(?:wall|back|vertical|upright) leg", r"^Height"), (r"bore|hole diameter|(?:middle|cent(?:er|re)) hole", r"Hole(?: \d)? diameter"), (r"outside|od|outer|across", r"Outside diameter"), (r"inside|inner", r"^Inside|Inside diameter"),
+    (r"apart|spacing|between|centres|centers|pitch", r"[Hh]oles apart|[Ss]crews apart|distance apart"), (r"bolt circle|circle|pcd|bcd", r"Bolt circle"), (r"bore|(?:middle|cent(?:er|re)) hole", r"^Middle hole"), (r"lips?|upstand|turned[ -]up", r"^Lip"), (r"stick(?:s|ing)? out|project(?:s|ing|ion)?", r"^Depth"), (r"(?:wall|back|vertical|upright) leg", r"^Height"), (r"bore|hole diameter|(?:middle|cent(?:er|re)) hole", r"Hole(?: \d)? diameter"), (r"outside|od|outer|across", r"Outside diameter"), (r"inside|inner", r"^Inside|Inside diameter"),
     (r"from the wall|from wall|out from|reach(?:es)?|away|arm|further|farther|closer", r"Distance from"), (r"load|holds?|carr(?:y|ies)|force|weight|stronger for", r"^Load( \d)?$|Torque|Pressure"), (r"safety|margin|factor|stronger|sturdier", r"Safety margin"), (r"bend|deflect\w*|sag", r"bend"), (r"weigh|mass|heavy", r"weigh"),
-    (r"depth|deep|deeper", r"[Dd]epth"), (r"pipe|tube|rod|shaft|bar|pole|bearing|pin", r"^(Pipe|Tube|Rod|Shaft|Bar|Pole|Bearing|Pin) diameter"), (r"corner|radius|fillet", r"radius"), (r"holes?|screws?|bolts?", r"Number of (?:holes|screws)"), (r"holes?", r"[Hh]ole diameter")]
+    (r"depth|deep|deeper", r"[Dd]epth"), (r"pipe|tube|rod|shaft|bar|pole|bearing|pin", r"^(Pipe|Tube|Rod|Shaft|Bar|Pole|Bearing|Pin) diameter"), (r"corner|radius|fillet", r"radius"), (r"holes?|screws?|bolts?", r"[Nn]umber of (?:holes|screws)|how many"), (r"holes?", r"[Hh]ole diameter")]
 MORE = r"more|longer|wider|deeper|taller|higher|larger|bigger|stronger|sturdier|thicker|further|farther|heavier"
 LESS = r"less|shorter|narrower|shallower|lower|smaller|lighter|thinner|closer|fewer"
 COUNT = dict(zip("one two three four five six seven eight nine ten twelve".split(), (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)))
@@ -705,6 +730,21 @@ def edit(text, job, units=None, drawn=None):
             f = {"double": 2.0, "twice": 2.0, "triple": 3.0}.get(m[4], 0.5) if m[4] else 1 + (-1 if re.fullmatch(LESS, m[2]) else 1) * float(m[1]) / 100
             put[hit["key"]] = int(round(hit["value"] * f)) if hit.get("number") else round(hit["value"] * f, 4)
             t = blank(*m.span())
+    far = next((i for i in ins if i["label"].startswith("Distance from") and i["key"] not in put), None)
+    if far:          # "the load 6 in out", "load at 8 inches", "the load at the end": where the load sits
+        L = r"(?:\d[\d./ ]*\s*(?:mm|cm|m|in(?:ch(?:es)?)?|\"))"
+        t = re.sub(rf"\b(load|weight)\b((?:\s+(?:is|sits|acts|to|goes|hangs))?)\s+(?:at\s+|to\s+)?({L})(?:\s+(?:out|away|off|along(?: the arm)?|from (?:it|there)))?(?=\s*(?:$|[,;.]|and\b))", rf"\1\2 \3 from the {far['label'].split()[-1]}", t)
+        deep = next((i["value"] for i in ins if i["key"] == "size_x" and i["label"] == "Depth" and isinstance(i["value"], (int, float))), None)
+        m = re.search(r"\b(?:load|weight)\b(?:\s+(?:is|sits|acts|right|out|to|hang(?:s|ing)?))*\s+(?:at|on|to|near)\s+(?:the |its )?(?:very |far |front |outer )*(?:end|tip|edge|front)(?:\s+of (?:the |its )?(?:arm|bracket|shelf))?\b", t)
+        if m and deep and far["label"].endswith("wall"):
+            put[far["key"]] = put.get("size_x", deep)
+            t = t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():]
+    two, rows = re.search(r"\b(wall|mounting|shelf)\s+(?:screws?|holes?)\b|\bscrews?\s+(?:into|in|to|up into)\s+the\s+(wall|stud|shelf)\b", t), {i["label"].split(":")[0] for i in ins if re.match("(?:Wall|Shelf) screws:", i["label"])}
+    if two and rows:          # which of the two rows is meant
+        keep = "Shelf" if (two[1] or two[2]) == "shelf" else "Wall"
+        ins = [i for i in ins if not re.match("(?:Wall|Shelf) screws:", i["label"]) or i["label"].startswith(keep)]
+        by = {i["key"]: i for i in ins} | {k: v for k, v in by.items() if k in put}
+        t = re.sub(r"\b(?:wall|mounting|shelf)\s+(?=screws?|holes?)|(?<=screws)\s+(?:up )?(?:into|in|to)\s+the\s+(?:wall|stud|shelf)\b", "", t)
     if re.match(r"\s*(?:another|a new|an?)\s+(?!bit|little|touch|lot)", t) and re.search(r"\b(?:bracket|plate|spacer|holder|box|flange|clamp|spring|gear|washer|hook|block|ring|vest|skirt)\b", t) and len(P._numbers(t)) > 1:
         return None
     # ---- names: a screw, a material, a process, a direction, heads
@@ -842,6 +882,9 @@ def edit(text, job, units=None, drawn=None):
             lo, hi = (i["min"], i["max"]) if i["type"] == "number" else (None, None)
             missing.append({"key": k, "question": f"{i['label']} can be {U.span(i, U.Units({**own.keys, **typed}, ins))}, and the text says {U.told(v, i['unit'], U.Units({**own.keys, **typed}, ins), k)}. What should it be?" if lo is not None else f"{i['label']} can be {words.joined([c['label'] for c in i['choices']]).replace(' and ', ' or ')} here.", **({"min": lo, "max": hi} if lo is not None else {})})
             del put[k]
+    for k, v in put.items():          # "the 40 lb load" names the load it already has
+        if all(isinstance(q, (int, float)) and not isinstance(q, bool) for q in (v, now[k])) and v != now[k] and abs(v - now[k]) <= 1e-4 * abs(now[k]):
+            put[k] = now[k]
     left = [w for w in re.findall(r"[a-z][a-z'-]+", t) if w not in FILL and not any(re.fullmatch(rx, w) for rx, _ in CUE)]
     if left:
         unread.append(" ".join(left))
@@ -853,6 +896,7 @@ def edit(text, job, units=None, drawn=None):
         if put[k] == by[k]["default"]:
             new.pop(k, None)
     said, diff = None, words.changes("make", job, new, U.Units({**own.keys, **typed}, ins))
+    diff.sort(key=lambda d: d["key"] not in put)          # what was asked for first, then what moves with it
     said = (words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else "That is what it already is." if put else ""
     like = next((i for i in ins if i["type"] == "number" and i["unit"]), None)
     no = None if said or missing else "I don\u2019t see a change to this part in that. Name a size and its new value" + (f", like \u201c{like['label'].split(',')[0].lower()} {words.value_of(like, U.round_to(like['value'] * 1.2, like, own.of(like['key'], like['unit'])), own)}\u201d." if like else ".")
@@ -911,7 +955,7 @@ def reading(r, text):
             if not f or not isinstance(a.get("value"), (int, float)):
                 continue
             if m[2] == "dy" and f.get("dy") == a["value"]:
-                f["dy"] = a["value"] = tape(spec, f["dy"])
+                f["dy"] = a["value"] = timber.spread(spec, f)[0] if f.get("wood_screw") and timber.sawn(spec) and a.get("why") in timber.WHY.values() else tape(spec, f["dy"])
             elif m[2] == "at":
                 k = next((k for k, v in enumerate(f["at"]) if isinstance(v, (int, float)) and v and abs(abs(v) - a["value"]) < 1e-6), None)
                 if k is not None and not (spec.get("exprs") or {}):

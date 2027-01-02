@@ -102,7 +102,10 @@ class Stalled(Exception):
     pass
 
 
-def _pcg(mul, b, x, pre, most, rtol=1e-7):
+TIGHT, LOOSE = 1e-7, 1e-3          # residual over the load: of every answer, and while it is only being found which patches of the wall touch
+
+
+def _pcg(mul, b, x, pre, most, rtol=TIGHT):
     """preconditioned conjugate gradients -> (x, steps). Raises Stalled when, from step 60 on, the pace of the last 30 steps would not
     get there within `most`. Not sooner and not by the mean: on a slender bracket the residual first rises for 30 steps and then falls 1e-7 within 90; on a thin shelf it never falls"""
     x = np.zeros_like(b) if x is None else x.copy()
@@ -385,16 +388,21 @@ class Fem:
             B[c::3, c] = 1.0
         for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
             B[a::3, 3 + k], B[b::3, 3 + k] = -self.X[:, b], self.X[:, a]
-        pre = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu").aspreconditioner()
+        # wood is so much stiffer along its grain that lumping every neighbour together loses the weak way: only the stronger couplings are lumped. On an oak bracket, 204 000 unknowns, 189 steps became 64 with the same answer
+        weak = {"strength": ("symmetric", {"theta": 0.06})} if self.wood else {}
+        pre = pyamg.smoothed_aggregation_solver(A.tobsr((3, 3)), B=B, max_coarse=300, coarse_solver="splu", **weak).aspreconditioner()
         A_, Cs, U, steps = A.tocsr(), csr_matrix(C), [], 0
         for i in range(F.shape[1]):
-            x, on, spent = None, np.ones(m, bool), 0
+            x, on, spent, rtol = None, np.ones(m, bool), 0, LOOSE
             for _ in range(25):                              # which patches touch: guess, solve, look again (an active set, the semi-smooth Newton of cad/solid_contact.py)
-                x, k = _pcg(lambda v: A_ @ v + Cs @ (np.where(on, kp, 0.0) * (Cs.T @ v)), F[:, i], x, pre.matvec, most)
+                x, k = _pcg(lambda v: A_ @ v + Cs @ (np.where(on, kp, 0.0) * (Cs.T @ v)), F[:, i], x, pre.matvec, most, rtol)
                 steps, spent = steps + k, spent + k
                 w = Cs.T @ x
                 if ((w > 0) == on).all():
-                    break
+                    if rtol == TIGHT:
+                        break
+                    rtol = TIGHT                                 # the patches have settled: the answer itself, and the patches once more with it
+                    continue
                 if spent > 2 * most:
                     raise Stalled(f"the wall contact had not settled after {spent} CG steps")
                 on = w > 0

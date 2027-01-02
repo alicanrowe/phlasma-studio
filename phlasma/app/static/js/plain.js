@@ -96,6 +96,8 @@ const WHY = [
   [/bolt count fits|^bolts have room/i, 'Each bolt needs space around it for a spanner.'],
   // key
   [/key shear|shear .*key|key doesn.t shear/i, 'The turning force tries to cut the key in half along its length.'],
+  [/screws? (?:don.t )?crush|crush the hole/i, 'The load pushes each screw sideways against the wall of its hole.'],
+  [/hold in the (?:stud|timber)|out of the (?:stud|timber)/i, 'The load tries to turn the bracket off the wall, which pulls the top screws straight out of the wood behind it.'],
   [/crush|bearing stress/i, 'The turning force presses the key’s side into the shaft and the hub.'],
   [/hub wall/i, 'The groove for the key must leave enough metal in the hub.'],
   [/key length|^key fits/i, 'The key can’t be longer than the hub it sits in.'],

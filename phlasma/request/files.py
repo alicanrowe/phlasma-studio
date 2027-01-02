@@ -166,7 +166,7 @@ def write_all(spec, cand, params, fin, out, log):
     try:
         made = {**cand, "_at": params}
         q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
-        got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
+        got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q, fin.get("rows"))
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
         say = WS.note(spec, q)

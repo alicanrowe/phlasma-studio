@@ -71,7 +71,7 @@ import time
 import numpy as np
 
 from ..cad.design import _num as _dnum
-from . import grain as GR, matdb
+from . import grain as GR, matdb, timber
 from .measure import Measured, basis, normal
 from .timber import HEAD as WOOD_HEAD, SCREWS as WOOD_SCREWS
 
@@ -584,7 +584,7 @@ class _Given:
         return self._dim(r, r"rad|bend|round|fillet|^\w*_r\b|^r\b|\br\s?\d") or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
 
 
-_PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "fixed face", "thread length")
+_PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "screw withdrawal", "fixed face", "thread length")
 
 
 def _soften(rows, warn):
@@ -1239,9 +1239,9 @@ def _prised(w, d, N, Mo):
     return abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (washer_d(w, d) / 2)
 
 
-def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
+def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None, spec=None):
     """`least` {interface: N}: the pull leverage alone gives its hardest-pulled screw; no screw there is checked for less"""
-    worst = {}
+    worst, held = {}, {}
 
     def put(name, factor, method, plain, assumes=""):
         if name not in worst or factor < worst[name][0]:
@@ -1253,14 +1253,15 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
         n = w["n"]
         hs = [found[iid][i]] if w["kind"] == "bolt_pattern" else found[iid]
         d, t = hs[0]["d"], sum(h["length"] for h in hs)
+        shank = min(d, WOOD_SCREWS.get(w.get("wood_screw"), d))          # a wood screw presses with its shank, not with the hole's width
         N, V = float(F @ n), F - n * (F @ n)
         Vm = float(np.linalg.norm(V))
         lab = "bolt" if w["kind"] == "bolt_pattern" else "bore"
         if Vm > 1e-6:
             e = V / Vm
-            sb = Vm / (d * t)
+            sb = Vm / (shank * t)
             sc = GR.at_angle(g["crush"], g["crush_across"], run, e) if g else sy
-            put(f"{iid}: {lab} bearing", sc / sb, f"{Vm:.0f} N on {d:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sc:.4g} (" + ("the wood's crushing strength in the direction of the push, by Hankinson's formula, FPL-GTR-282 eq. 5-2, n = 2" if g else "Shigley ch. 8, bearing on the members: F / (t d)") + f"); case {case}", "Will the hole be crushed?",
+            put(f"{iid}: {lab} bearing", sc / sb, f"{Vm:.0f} N on {shank:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sc:.4g} (" + ("the wood's crushing strength in the direction of the push, by Hankinson's formula, FPL-GTR-282 eq. 5-2, n = 2" if g else "Shigley ch. 8, bearing on the members: F / (t d)") + f"); case {case}", "Will the hole be crushed?",
                 "the whole side load goes through the hole wall, as if friction had slipped")
             o = [h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + e * d / 2 for h in hs]
             lc = min(M.extent_hit(x + e * 0.02, e) + 0.02 for x in o)
@@ -1283,6 +1284,14 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
         else:
             put(f"{iid}: head pull-through", ty / max(tau, 1e-9), f"{T:.0f} N on a {D:g} mm ring x {t:.2f} mm: {tau:.1f} MPa shear against 0.577 x {sy:g}; case {case}", "Will the screw head pull through?",
                 "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)")
+        st = timber.stud_screw(spec, {**w, "id": iid}, t, T) if spec and w.get("role") == "fixed" else None
+        if st:
+            k_ = st["holds_n"] / max(T, 1e-9)
+            if f"{iid}: screw withdrawal" not in worst or k_ < worst[f"{iid}: screw withdrawal"][0]:
+                worst[f"{iid}: screw withdrawal"] = (k_, f"{T:.0f} N pull on a {st['name']} screw {st['length']:.4g} mm long with {st['deep']:.1f} mm of its thread in the wood: {st['holds_n']:.0f} N is allowed, {'1800 G^1.5 D^0.75, NDS 2015 eq. 12.2-1' if st['name'] in timber.LAGS else '2850 G^2 D lb/in, NDS 2015 eq. 12.2-2'}"
+                                                     f"{', a fifth of what the average screw held in tests (commentary C12.2.2.1)' if st['name'] not in timber.LAGS else ''}, with G = {timber.STUD_G} and 0.9 for a load that stays; case {case}", "Do the screws hold in the wood behind?",
+                                                     f"softwood of specific gravity {timber.STUD_G} (spruce-pine-fir), {'%.1f mm of plasterboard before it, ' % st['gap'] if st['gap'] else ''}the screw in the middle of the timber's face, not in its end grain")
+                held[f"{iid}: screw withdrawal"] = {**st, "pull_n": float(T)}
         if w.get("screw"):
             sz = _size(w)
             As = math.pi / 4 * (sz - 0.9382 * SCREWS[sz][3]) ** 2              # ISO 898-1 tensile stress area, as cad/fits.py
@@ -1303,7 +1312,7 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
                     continue
                 put(f"{iid}: strength at the fixed face", sy / max(vm, 1e-9), f"N/A + M c/I = {sig:.1f} MPa and 1.5 V/A = {tau:.1f} MPa on the face's own section, {vm:.1f} MPa against {sy:g}; case {case}", "Is it strong enough where it is held?",
                     "twist of the section is not included")
-    return [row(k, f, sf, ">=", "x", sf_src, m, a, p) for k, (f, m, p, a) in worst.items()]
+    return [row(k, f, 1.0, ">=", "x", "rule", m, a, p) | {"screw": held[k]} if k.endswith(": screw withdrawal") else row(k, f, sf, ">=", "x", sf_src, m, a, p) for k, (f, m, p, a) in worst.items()]
 
 
 def _names(W, fixed, cases, lim, level):
@@ -1512,7 +1521,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None, spec)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]

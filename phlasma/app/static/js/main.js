@@ -140,16 +140,16 @@ function pin(k, v) {
 function discard() { tellSay.replaceChildren(); set({ pins: {}, guess: {}, note: '' }); stage.hold(new Set(get().held.map((x) => x.key)), {}); if (Object.keys(sentence.drafts).length || stuck()) sentence.discard(); else drafted(); say('Your change was put back.'); }
 function solve() { if (stuck()) { const k = Object.keys(sentence.wrong)[0]; sentence.focus(k); say(sentence.wrong[k].msg); return; } if (staged()) run(waiting()); }
 
-let noShape = new Set(), pt, ps = 0;
+let noShape = new Set(), pt, ps = 0, sketched = null; // sketched: the sizes of the shape drawn ahead of its checks
 function drafted() {
   if (staged() && get().note === STOPPED) set({ note: '' });
   paint(); clearTimeout(pt); const n = ++ps, { view, job, live } = get();
-  if (!staged()) { stage.typed(null); stage.before(false); stage.unsketch(); return; }
+  if (!staged()) { sketched = null; stage.typed(null); stage.before(false); stage.unsketch(); return; }
   if (view?.parts?.length && !live) { stage.typed(waiting()); if (noShape.has(view.verb)) stage.before(true); }
   if (!view?.parts?.length || noShape.has(view.verb) || live || get().cmp) return;
   pt = setTimeout(async () => {
     const next = { ...job, ...waiting() }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
-    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) { await stage.unsketch(); stage.typed(waiting()); stage.before(true); } return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
+    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) { await stage.unsketch(); stage.typed(waiting()); stage.before(true); } return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) { sketched = { id: view.id, dims: p.dims || [] }; paint(); await stage.preview(p); } } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
   }, 60);
 }
 
@@ -211,6 +211,7 @@ async function told() {
     tellIn.removeAttribute('aria-invalid'); const note = [p.start.say, p.unread_say || (lost && `${lost}, so that part was left out.`), open].filter(Boolean).map(regroup).join(' ');
     try { const info = await start({ verb: p.verb || v.verb, job: p.job, request: p.start.request, stated: [], why: {}, units: p.units || {}, parent: v.id }); tellIn.value = ''; tellSay.replaceChildren(); if (info && !known) known = { id: info.id, say: note }; say(note); } catch (e) { no(e.message); } return;
   }
+  if (p.edit && !p.refused && !ask && some && p.changes && !p.changes.length && !Object.keys(p.set).some((k) => k in sentence.drafts || k in get().pins)) { no(regroup([p.understood, p.unread_say].filter(Boolean).join(' '))); return; } // what it already is
   if (p.refused || !p.edit || ask || !Object.keys(p.set || {}).length) { no(regroup(ask || p.refused || regroup(p.unread_say) || (lost && `${lost}. Nothing was changed.`) || 'I don’t see a change to this part in that. Name a size and its new value.')); return; }
   set({ guess: Object.fromEntries((p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => [a.key, a.why])), note: [regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : ''), regroup(open || '')].filter(Boolean).join(' ') });
   for (const [k, x] of Object.entries(p.set)) { const i = v.inputs.find((q) => q.key === k); if (i) sentence.draft(k, x ?? i.default, p.units?.[k]); else pin(k, Array.isArray(x) ? x[0] : x); }
@@ -495,6 +496,8 @@ const headline = (v) => {
 function notYet(v, n) {
   delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}`); }),
     ...Object.entries(get().pins).map(([k, x]) => { const d = dimOf(v, k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || (/_fit$/.test(k) ? 'Fit' : k); const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', typeof x === 'string' ? (v.inputs.find((q) => q.key === k)?.choices?.find((c) => c.value === x)?.label || x) : x === null ? 'unlocked' : `${sized({ ...of, value: x })}, locked`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
+  // sizes nobody touched that move with the change: the picture shows them, so the list does too
+  if (sketched?.id === v.id) for (const d of sketched.dims) { const o = (v.dims || []).find((x) => x.id === d.id); if (o && typeof o.value === 'number' && typeof d.value === 'number' && !(d.input in sentence.drafts) && !Object.keys(get().pins).some((k) => isFor(d, k)) && inWriting(d, o.value) !== inWriting(d, d.value)) rows.push(pair(d.label, inWriting(d, o.value), sized(d))); }
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();
