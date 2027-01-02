@@ -124,6 +124,8 @@ def times(r):
         return f"{r:.0f}\u00d7"
     if 0.995 <= r < 1:
         return f"{math.floor(r * 1000 + 1e-9) / 1000:g}\u00d7" if r < 0.9999 else "just under 1\u00d7"
+    if r < 1:
+        return f"{float(f'{r:.2f}'):g}\u00d7"
     return f"{f'{r:.2f}' if abs(r - round(r)) >= 0.005 else round(r)}\u00d7" if r < 3 else f"{num(r, 2)}\u00d7"
 
 
@@ -552,7 +554,7 @@ def compare(new, old, unit=None):
     if not new.get("checks") or not old.get("checks"):
         say = ""
     elif fails:
-        say = f"{joined([wrong.wrong(fails[0]['name']), *(low(wrong.wrong(r['name'])) for r in fails[1:])])}: {'this check' if len(fails) == 1 else 'these checks'} passed before and {'fails' if len(fails) == 1 else 'fail'} now."
+        say = f"{joined([wrong.wrong(fails[0]['name']), *(low(wrong.wrong(r['name'])) for r in fails[1:])])}. {'This' if len(fails) == 1 else 'These checks'} passed before."
     elif bad:
         say = f"{len(bad)} {'check still fails' if len(bad) == 1 else 'checks still fail'}."
     else:

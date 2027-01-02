@@ -85,7 +85,7 @@ def test_versions_are_named_by_what_changed(tmp_path, monkeypatch):
     v, _ = runs.new_run("garment", "vest", {"chest_mm": 1000, "length_mm": 620}, request="a vest, 100 cm chest, 62 cm long")
     w, _ = runs.new_run("garment", "vest", {"chest_mm": 1040, "length_mm": 620}, parent=v, request="a vest, 100 cm chest, 62 cm long")
     rows = {r["id"]: r for r in runs.listing()}
-    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width fixed at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer fixed"]
+    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width locked at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer locked"]
     assert {rows[i]["root"] for i in ids} == {ids[0]} and rows[w]["label"] == "Chest 100 \u2192 104 cm" and rows[w]["root"] == v
     assert rows[ids[0]]["summary"] == "opening 80 mm, throat 60 mm, clamp force 2000 N"
 
@@ -102,7 +102,7 @@ def test_what_changed_reports_values_and_verdicts():
     c = v(check(125, 100, unit="mm", name="Screw reaches the full opening"), check(1.5, 2, name="Frame spine holds the load"))
     r = W.compare(b, a)
     assert r["sentence"] == "Every check still passes. Nearest its limit of those that moved: screw reaches the full opening, 105 mm \u2192 125 mm." and [q["name"] for q in r["checks"]] == ["Screw reaches the full opening"]
-    assert W.compare(c, b)["sentence"].startswith("Back of the frame holds the load: this check passed before and fails now.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
+    assert W.compare(c, b)["sentence"].startswith("The back of the frame bends for good under the load. This passed before.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
     assert W.compare(b, b) == {"checks": [], "results": [], "sentence": "Every check still passes."}
 
 
@@ -115,7 +115,7 @@ def test_what_changed_names_the_biggest_drop_in_margin():
             W._check(c, {}, None)
         return out
     said = W.compare(v(1.98, 2.2), v(2.6, 2.4))["sentence"]
-    assert said.startswith("Every check still passes; the biggest drop in margin is screw stays straight, from 2.6\u00d7 to 1.98\u00d7 what\u2019s needed.")
+    assert said.startswith("Every check still passes; the biggest drop in margin is screw stays straight, from 2.60\u00d7 to 1.98\u00d7 what\u2019s needed.")
     assert "drop" not in W.compare(v(2.6, 2.4), v(1.98, 2.2))["sentence"]
 
 
@@ -196,7 +196,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load: no, only 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "The back of the frame bends for good under the load: only 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
     assert server.words is W
 
 
@@ -232,7 +232,7 @@ def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
     for verb, error in (("clamp", "clamp: no M6-M12 screw makes 5000 N"), ("stage", "stage: even a 30 mm base plate sags more"), ("clamp", "clamp: no frame with arm a [14, 14] mm")):          # the last one left nothing behind
         assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
     r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
-    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width fixed at 9 mm."
+    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width locked at 9 mm."
 
 
 def test_lighter_never_buys_less_safety():
@@ -347,7 +347,7 @@ def test_a_failure_is_said_in_plain_words():
 
 def test_sizes_let_go_together_are_said_together():
     d = W.changes("clamp", {**CLAMP, "a_mm": [14, 14], "t_mm": [12, 12]}, {**CLAMP, "force_n": 1000})
-    assert W.label(d).endswith("rame width and plate thickness no longer fixed")
+    assert W.label(d).endswith("rame width and plate thickness no longer locked")
 
 
 def test_how_good_the_figure_is_says_what_is_left_after_allowing_for_it():
