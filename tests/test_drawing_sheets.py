@@ -289,6 +289,7 @@ def test_a_wall_bracket_is_drawn_as_it_hangs_and_says_its_thickness_once(tmp_pat
 
 
 def test_title_block_has_a_number_a_revision_and_a_surface(tmp_path, monkeypatch):
+    monkeypatch.delenv("PHLASMA_DRAWING", raising=False)          # a run made earlier in this process leaves its own
     s, path = Box(40, 30, 10), str(tmp_path / "p.svg")
     a = DR.sheet(s, "Block", path, meta={"finish": "cut"})
     text = open(path, encoding="utf-8").read()
