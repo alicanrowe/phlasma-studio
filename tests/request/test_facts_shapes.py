@@ -52,6 +52,20 @@ def adapter(a=200.0, b=75.0):
     return p
 
 
+def spanner(reach=300.0):
+    from build123d import RegularPolygon, extrude
+    body = Cylinder(28, 12) + Pos((reach - 15) / 2, 0, 0) * Box(reach - 15, 30, 12) + Pos(reach - 15, 0, 0) * Cylinder(15, 12)
+    return body - Pos(0, 0, -20) * extrude(RegularPolygon(28.8 / 2, 6, major_radius=False), 40)
+
+
+def cradle(h=100.0):
+    return Box(120, 8, h + 40) - Pos(0, 0, h / 2 + 20 - 10) * Box(14, 20, 20.0) - Pos(40, 0, h / 2 - h) * Rot(90, 0, 0) * Cylinder(5.5, 20) - Pos(-40, 0, h / 2 - h) * Rot(90, 0, 0) * Cylinder(5.5, 20)
+
+
+def manifold(deep=15.0):
+    return Box(50, 30, 30) - Pos(-7.5, 0, 0) * Rot(0, 90, 0) * Cylinder(5, 35) - Pos(0, 0, 15 - deep / 2) * Cylinder(3, deep)
+
+
 def rows(p, *fs):
     r = J.fact_rows(p.solid(), {"schema": "phlasma.facts/1", "facts": list(fs)})
     return [x["name"] for x in r if not x["ok"]]
@@ -71,6 +85,38 @@ def test_shape(right, wrong, fact, turn):
     T = TURN if turn else Pos(0, 0, 0)
     assert not rows(T * right, fact)
     assert rows(T * wrong, fact)
+
+
+INTO = dict(fact="holes", count=1, d_mm=6, through=False, quote="6 mm hole from the top face down into it")
+
+
+@pytest.mark.parametrize("turn", [False, True])
+@pytest.mark.parametrize("right,wrong,facts", [
+    (spanner(), spanner(reach=290), [{"fact": "distance", "mm": 300, "from": "bore", "to": "edge"}]),
+    (cradle(), cradle(h=95), [{"fact": "distance", "mm": 100, "from": "slot", "to": "hole d=11", "quote": "Floor of the slot is 100 mm above the centre line of the holes"}]),
+    (manifold(), manifold(deep=30), [INTO]),
+])
+def test_what_the_fifth_blind_set_refused(right, wrong, facts, turn):
+    T = TURN if turn else Pos(0, 0, 0)
+    assert not rows(T * right, *facts)
+    assert rows(T * wrong, *facts)
+
+
+def test_a_hole_that_ends_in_another_is_blind_only_where_the_words_say_so():
+    assert rows(manifold(), {**INTO, "quote": "a blind 6 mm hole"})
+
+
+def test_a_tube_keeps_the_square_corners_it_is_sold_with():
+    spec = lambda text: {"text": text, "material": "6061_T6", "solid": [], "interfaces": [], "loads": []}
+    from phlasma.request import matdb
+    from phlasma.request.measure import Measured
+    tube = Measured((Box(300, 40, 20) - Box(400, 36, 16)).solid())
+    blind = Measured((Box(300, 40, 20) - Pos(50, 0, 0) * Box(300, 36, 16)).solid())          # a cavity that stops inside did not come with the tube
+    mat = matdb.get("6061_T6")
+    for M in (tube, blind):
+        M._mw = M.min_wall()
+    corners = lambda M, t: [r["ok"] for r in J._make_rows(M, mat, {**spec(t), "process": "cnc"}, {})[1] if "inside corners" in r["name"]]
+    assert corners(tube, "arm from 40 x 20 x 2 box tube") == [True] and corners(tube, "hollow arm") == [False] and corners(blind, "arm from box tube") == [False]
 
 
 M6 = dict(fact="holes", count=1, screw="M6", thread="M6", quote="an M6 threaded hole")
