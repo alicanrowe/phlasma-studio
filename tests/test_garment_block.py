@@ -143,6 +143,20 @@ def test_the_drawn_cloth_keeps_its_shape_and_loses_the_mesh_ripple():
     assert np.median(off(sk.drawn(X)[1])) < 0.45 * np.median(off(sk.surface(X)[1]))
 
 
+def test_only_a_sewn_edge_is_marked_as_a_seam(tmp_path):
+    import json
+    import struct
+    from phlasma.garment import block_skin as K
+    sk, X, _ = _sheet()
+    s, x = sk.near_seam(), np.abs(sk.uv[:, 0])
+    assert s.min() >= 0 and s.max() <= 1 and s[x < 1e-6].min() > 0.99
+    assert s[x > 0.0125].max() == 0                                               # the turned edges and the middle of the cloth carry no mark
+    K.write_glb(str(tmp_path / "a.glb"), X, [[0, 1, 2]], seam=s[:len(X)])
+    raw = (tmp_path / "a.glb").read_bytes()
+    doc = json.loads(raw[20:20 + struct.unpack("<I", raw[12:16])[0]])
+    assert doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["_SEAM"]]["type"] == "SCALAR"
+
+
 def test_the_stretch_map_is_an_average_not_a_speckle():
     from phlasma.garment import block_finish as Z
     sk, X, _ = _sheet()
