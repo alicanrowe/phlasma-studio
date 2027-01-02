@@ -928,7 +928,7 @@ def pictures(root, f, m, spec):
     """one Sim for each load case kept in `f`"""
     import numpy as np
     from ..request.matdb import MATERIALS
-    from .sims import write_glb
+    from .sims import between, write_glb
     z, cases = np.load(f), {}
     for k in z.files:
         n, what = k.split("|", 1)
@@ -940,7 +940,13 @@ def pictures(root, f, m, spec):
     for n, c in sorted(cases.items()):
         case = str(c["case"])
         url = f"view/stress{n if len(cases) > 1 else ''}.glb"
-        write_glb(os.path.join(root, url), c["p"], c["tri"], np.where(c["out"], np.minimum(c["vm"], float(c["peak"])), c["vm"]), c["u"])
+        p, tri, vm, u, out_ = c["p"], c["tri"], np.where(c["out"], np.minimum(c["vm"], float(c["peak"])), c["vm"]), c["u"], c["out"]
+        if "s" in c:          # runs made before 2 Jan 2027 kept only the one figure
+            p, tri, vm, u, _, made = between(p, tri, vm, u, c["s"])
+            for a, b in made[len(out_):]:
+                out_ = np.append(out_, out_[a] | out_[b])
+            vm = np.where(out_, np.minimum(vm, float(c["peak"])), vm)
+        write_glb(os.path.join(root, url), p, tri, vm, u)
         loads, fixed = [], []
         for w in spec.get("loads") or []:
             if w.get("case", "main") != case and len(cases) > 1:

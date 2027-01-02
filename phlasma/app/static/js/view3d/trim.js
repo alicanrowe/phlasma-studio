@@ -5,13 +5,13 @@
 function sewn(geo, cloth, rides) {
   const pos = geo.getAttribute('position'), P = pos.array, rest = P.slice(), C = cloth.map((g) => g.getAttribute('position')), start = C.map((c) => c.array.slice()), from = []; let n = 0; for (const c of C) { from.push(n); n += c.count; }
   const at = (i) => { let k = from.length - 1; while (from[k] > i) k--; return [k, 3 * (i - from[k])]; }, who = Array.from({ length: P.length / 3 }, (_, i) => [at(rides[2 * i]), at(rides[2 * i + 1])]);
-  return () => {
-    for (let i = 0; i < who.length; i++) {
-      const [[k, a], [q, b]] = who[i], A = C[k].array, B = C[q].array, S = start[k], open = Math.hypot(A[a] - B[b], A[a + 1] - B[b + 1], A[a + 2] - B[b + 2]) > 4;
+  const seams = who.filter((_, i) => rides[2 * i] !== rides[2 * i + 1]).length || 1, go = () => {
+    let apart = 0; for (let i = 0; i < who.length; i++) {
+      const [[k, a], [q, b]] = who[i], A = C[k].array, B = C[q].array, S = start[k], open = Math.hypot(A[a] - B[b], A[a + 1] - B[b + 1], A[a + 2] - B[b + 2]) > 4; if (open) apart++;
       for (let j = 0; j < 3; j++) P[3 * i + j] = open ? A[a + j] : rest[3 * i + j] + A[a + j] - S[a + j];
     }
-    pos.needsUpdate = true; return 0; // an open stitch is folded away above, so what is left shows in full
-  };
+    go.apart = apart / seams; pos.needsUpdate = true; return 0; // an open stitch is folded away above, so what is left shows in full
+  }; return go;
 }
 
 /** geo: the trim. cloth: the cloth geometries at the position the trim was made for. Returns a function that moves the trim to where the cloth is now. */

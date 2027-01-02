@@ -111,7 +111,7 @@ export class Stage {
       if (ok === false || this.view !== view || this.tab !== id) return;
       this.shown = view.id;
     }
-    this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
+    this.v.setting(this.wall(view)); this.spot(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
     if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
     const turned = keep && solid && this.v.orbit.moved; this.frame(turned || keep || (solid && was !== id), turned);
@@ -121,6 +121,13 @@ export class Stage {
       if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
       this.old.hidden = !(this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
     }
+  }
+
+  /** a bracket on its own says little about its job: the wall it is screwed to, and the screws, from the sizes the run already has. Nothing here is checked, so it is only hinted at */
+  wall(view) {
+    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0], at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!p?.bbox || !at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return null;
+    const of = (k) => view.inputs?.find((i) => i.key === k)?.value, d = Number(/M(\d+(?:\.\d+)?)/.exec(view.dims?.find((x) => x.id === 'mount_d')?.text || '')?.[1]), t = view.dims?.find((x) => x.id === 'held_t_fixed')?.value;
+    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [] };
   }
 
   // ---- sizes on the part
@@ -149,8 +156,8 @@ export class Stage {
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(380, w * 0.36) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
-    const pts = this.mode === 'part' ? this.dims.points() : []; let view = viewFor(this.mode === 'drape' ? 'drape' : this.mode === 'stress' && this.v.sim?.cut ? 'cut' : (this.view || this.cmp)?.verb, this.v.ext, (this.view || this.cmp)?.low); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
-    const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how);
+    let pts = this.mode === 'part' ? this.dims.points() : []; let view = viewFor(this.mode === 'drape' ? 'drape' : this.mode === 'stress' && this.v.sim?.cut ? 'cut' : (this.view || this.cmp)?.verb, this.v.ext, (this.view || this.cmp)?.low); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
+    const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); if (o.dist > d) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
       const s = this.dims.spill(this.v), p = this.v.pad, up = (x) => (x > 0 ? x + 6 : 0);
@@ -237,7 +244,9 @@ export class Stage {
   /** the load the open check is about, or the one that was asked for */
   caseFor(cases) { const l = this.check?.load; if (!cases) return null; return (l && (cases.find((c) => c.id === l.id || c.label === l.label) || cases.find((c) => l.value && c.value && Math.abs(c.value - l.value) < 1))) || cases[0]; }
   /** the open check decides which load the stress is shown at */
-  follow(check) { if (this.check?.id === check?.id && this.check === check) return; this.check = check; if (this.mode !== 'stress' || !check) return; const s = this.view?.sims?.find((x) => x.id === this.item), q = this.caseFor(s?.cases?.length > 1 ? s.cases : null); if (q) this.setCase?.(q); }
+  follow(check) { if (this.check?.id === check?.id && this.check === check) return; this.check = check; this.spot(); if (this.mode !== 'stress' || !check) return; const s = this.view?.sims?.find((x) => x.id === this.item), q = this.caseFor(s?.cases?.length > 1 ? s.cases : null); if (q) this.setCase?.(q); }
+  /** the open check is about a key inside a wheel: the wheel turns to glass while it is open */
+  spot() { if (this.gl && this.v.size) this.v.spot(['part', 'motion'].includes(this.mode) && /_key$/.test(this.check?.place?.part || '') ? this.check.place.part : null); }
   /** the stress under the pointer */
   probe(e) {
     if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }
@@ -289,11 +298,11 @@ export class Stage {
     this.shown = null; this.dims.set([]); this.dims.hide(true); if (!ok) return; this.frame(false);
     const n = sim.frames?.length || 0; if (!n) return;
     const dt = sim.dt || 1 / 24, cache = [], get = (i) => (cache[i] ||= fetch(this.url(sim.frames[i])).then((r) => r.arrayBuffer()));
-    const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }); let want = n - 1;
-    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) this.v.clothFrame(b); };
+    const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }), what = h('span', { style: { minWidth: '8.4em' }, text: 'Falling into place' }); let want = n - 1;
+    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) { this.v.clothFrame(b); const q = this.v.apart; what.textContent = q > 0.03 && i < 2 ? 'Before sewing' : q > 0.03 ? 'Sewing the seams' : 'Falling into place'; } };
     r.addEventListener('input', () => { this.pause(); set(Number(r.value)); });
     const go = this.player((t) => { const i = Math.min(n - 1, Math.max(0, Math.floor(t / Math.max(dt, 2.4 / n)))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
-    this.ctl.replaceChildren(...[go, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r), sim.strain?.url ? this.stretched(sim.strain, () => { this.pause(); set(n - 1); }) : null].filter(Boolean)); r.style.setProperty('--at', '100%');
+    this.ctl.replaceChildren(...[go, h('div', { class: 'slide' }, what, r), sim.strain?.url ? this.stretched(sim.strain, () => { this.pause(); set(n - 1); }) : null].filter(Boolean)); r.style.setProperty('--at', '100%');
     if (!calm.matches) go.click();
   }
   /** a switch that colours the finished drape by how far each place is stretched */
@@ -312,11 +321,11 @@ export class Stage {
   async liveStart(d, url) {
     if (!this.gl) return; this.pause(); this.mode = 'drape'; this.tab = 'live'; this.list = []; this.tabs.replaceChildren(); this.blank(); this.back.hidden = true; this.canvas.style.visibility = '';
     this.shown = null; this.dims.set([]); this.dims.hide(true);
-    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 24, b: 30 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.v.draw(); }
+    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 24, b: 30 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.caption('', 'Before sewing. The pieces are still apart.'); this.v.draw(); }
   }
   async liveFrame(d, url) {
     this.liveAt = d.i; const b = await fetch(url(d.url)).then((r) => r.arrayBuffer()).catch(() => null);
-    if (b && this.tab === 'live' && this.liveAt === d.i && this.v.cloth) this.v.clothFrame(b);
+    if (b && this.tab === 'live' && this.liveAt === d.i && this.v.cloth) { this.v.clothFrame(b); if (d.i > 1) this.caption('', ''); }
   }
 
   drawFigure() {

@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Viewer, viewFor, webglWorks } from './view3d/viewer.js';
 
-const W = 480, H = 360, STORE = 'phlasma-pictures-4', mem = new Map(), want = new Map(), has = new Map(), line = [];
+const W = 480, H = 360, STORE = 'phlasma-pictures-5', mem = new Map(), want = new Map(), has = new Map(), line = [];
 let cam, box, busy = false, rest, off = false;
 const key = (id) => `/picture/${id}`;
 

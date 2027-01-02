@@ -438,7 +438,8 @@ class Fem:
             raw = max(raw, float(_vm(s).max()))
             for i in range(6):
                 sig[i] += np.bincount(self.conn[:, k], s[i], self.nv)
-        return _vm(sig / cnt), raw
+        self.sig = sig / cnt                                                     # kept for the picture (app/sims.between)
+        return _vm(self.sig), raw
 
 
 def _vm(s):

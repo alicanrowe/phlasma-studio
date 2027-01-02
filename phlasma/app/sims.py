@@ -61,8 +61,52 @@ def _results(M):
     return M.von_mises(M.nodal_stress()), M.u.reshape(-1, 3)[:M.mesh.nvertices].copy()
 
 
-def surface(M, vm, u, mirror=(), narrow=1.0):
-    """outer skin of the solved mesh -> points, triangles, von Mises, displacement. `mirror` = [(axis, at)]: unfold a symmetric model into the whole part."""
+def _mises(s):
+    """von Mises stress of tensors written as (n, 6): xx, yy, zz, xy, yz, xz"""
+    x, y, z, a, b, c = s.T
+    return (0.5 * ((x - y) ** 2 + (y - z) ** 2 + (z - x) ** 2) + 3 * (a * a + b * b + c * c)) ** 0.5
+
+
+def _six(t):
+    """(3, 3, n) -> (n, 6) for _mises"""
+    import numpy as np
+    return np.stack([t[0, 0], t[1, 1], t[2, 2], t[0, 1], t[1, 2], t[0, 2]], 1)
+
+
+def between(p, tri, vm, u, six, near=0.02, passes=2):
+    """put points on the edges where the stress between two solved points is not what a straight blend of their two figures gives. A bent plate is squeezed on one face and stretched
+    on the other: its edge reads high, nothing, high, and a mesh with no point halfway would be painted high all the way through. Each part of the stress does run straight across one of the
+    solver's elements, so it is that which is blended, and the von Mises figure is worked out from it. `near`: what may be left as it is, of the highest stress.
+    -> p, tri, vm, u, six and, for every point, the two it came from (a solved point names itself twice)"""
+    import numpy as np
+    from_ = np.stack([np.arange(len(p))] * 2, 1)
+    for _ in range(passes):
+        e = np.sort(tri[:, [[0, 1], [1, 2], [2, 0]]], axis=2)
+        edges, at = np.unique(e.reshape(-1, 2), axis=0, return_inverse=True)
+        a, b = edges.T
+        six2 = (six[a] + six[b]) / 2
+        mid = _mises(six2)
+        cut = np.abs(mid - (vm[a] + vm[b]) / 2) > near * vm.max()
+        if not cut.any():
+            break
+        new = np.where(cut, len(p) + np.cumsum(cut) - 1, -1)[at.reshape(-1, 3)]
+        p, u, vm, six, from_ = np.vstack([p, (p[a] + p[b])[cut] / 2]), np.vstack([u, (u[a] + u[b])[cut] / 2]), np.concatenate([vm, mid[cut]]), np.vstack([six, six2[cut]]), np.vstack([from_, edges[cut]])
+        out = [tri[(new < 0).all(1)]]
+        for k in range(3):                                          # every pattern of cut edges, turned so that it starts at the same corner
+            t, n = np.roll(tri, -k, 1), np.roll(new, -k, 1)
+            one = (n[:, 0] >= 0) & (n[:, 1] < 0) & (n[:, 2] < 0)
+            two = (n[:, 0] >= 0) & (n[:, 1] >= 0) & (n[:, 2] < 0)
+            out += [np.stack(q, 1) for m, qs in ((one, lambda t, n: [(t[:, 0], n[:, 0], t[:, 2]), (n[:, 0], t[:, 1], t[:, 2])]), (two, lambda t, n: [(n[:, 0], t[:, 1], n[:, 1]), (t[:, 0], n[:, 0], n[:, 1]), (t[:, 0], n[:, 1], t[:, 2])])) if m.any() for q in qs(t[m], n[m])]
+        m = (new >= 0).all(1)
+        t, n = tri[m], new[m]
+        out += [np.stack(q, 1) for q in ((t[:, 0], n[:, 0], n[:, 2]), (n[:, 0], t[:, 1], n[:, 1]), (n[:, 2], n[:, 1], t[:, 2]), (n[:, 0], n[:, 1], n[:, 2]))]
+        tri = np.vstack(out)
+    return p, tri, vm, u, six, from_
+
+
+def surface(M, vm, u, mirror=(), narrow=1.0, six=None):
+    """outer skin of the solved mesh -> points, triangles, von Mises, displacement. `mirror` = [(axis, at)]: unfold a symmetric model into the whole part.
+    `six`: the stress behind `vm`, when it isn't the solver's own (_even_round)"""
     import numpy as np
     m = M.mesh
     tri = m.facets[:, M.bfacets].T
@@ -75,7 +119,7 @@ def surface(M, vm, u, mirror=(), narrow=1.0):
     for ax, at in mirror:
         tri = tri[~np.all(np.abs(p[tri][:, :, ax] - at) < tol, axis=1)]
     used, tri = np.unique(tri, return_inverse=True)
-    p, vm, u, tri = p[used], vm[used], u[used], tri.reshape(-1, 3)
+    p, tri, vm, u, *_ = between(p[used], tri.reshape(-1, 3), vm[used], u[used], (_six(M.nodal_stress()) if six is None else six)[used])
     for ax, at in mirror:
         off = np.abs(p[:, ax] - at) >= tol
         new = np.where(off, len(p) + np.cumsum(off) - 1, np.arange(len(p)))
@@ -119,12 +163,12 @@ def _agree(ratio):
     return "they agree to within 1%" if d < 1 else f"the simulation is {d}% {'higher' if ratio > 1 else 'lower'}"
 
 
-def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, solid=None, narrow=1.0, **kw):
+def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, solid=None, narrow=1.0, six=None, **kw):
     """`solid`: the shape that was solved, unfolded like the results, so the picture's curves and edges are its own and not the mesh's"""
     import numpy as np
     if max_mpa > sy:
         note += f" The {max_mpa:.0f} MPa found here is over the {sy:g} MPa this metal takes before it stays bent, so the real part would not spring back."
-    return {"surface": surface(M, vm, u, mirror, narrow), "solid": solid, "max_mpa": round(float(max_mpa), 2), "yield_mpa": sy, "max_disp_mm": round(float(np.linalg.norm(u, axis=1).max()), 5),
+    return {"surface": surface(M, vm, u, mirror, narrow, six), "solid": solid, "max_mpa": round(float(max_mpa), 2), "yield_mpa": sy, "max_disp_mm": round(float(np.linalg.norm(u, axis=1).max()), 5),
             "loads": loads, "fixed": fixed, "compare": {**compare, "ratio": round(compare["simulated"] / compare["formula"], 4)}, "note": note, "elements": int(M.mesh.nelements), **kw}
 
 
@@ -216,10 +260,10 @@ def _tube(job, out, s, k=1.0):
             f"The nuts pull the flanges out as the pressure pushes the caps, and that bends the wall where each flange meets it: {{most}}, which the checks don't cover. "
             "The cap is left out, so the flange bends more here than it would bolted up. Bolt holes and the O-ring groove are not modelled.")
     rough = float(vm.max())
-    vm, u = _even_round(M, vm, u, 0.25 * (ro - ri))
+    vm, u, six = _even_round(M, u, 0.25 * (ro - ri))
     note = note.replace("{most}", f"{vm.max():.0f} MPa there (single points of the mesh read up to {rough:.0f})")
     return _done(M, vm, u, [(0, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [-ri, 0, 0], "vec": [-1, 0, 0], "label": "", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
-                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the inside of the wall", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the inside of the wall", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, six=six, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
 
 
 def _behind(quarter, folds):
@@ -229,7 +273,7 @@ def _behind(quarter, folds):
     return s + mirror(s, about=Plane.XY) if folds == 2 else s
 
 
-def _even_round(M, vm, u, h):
+def _even_round(M, u, h):
     """results of a part that is round and loaded evenly all the way round: every point gets the value its distance from the axis and its height have (a straight-line fit
     through the solved points within `h` of it in that plane). The mesh is not round, and its scatter would show as specks."""
     import numpy as np
@@ -238,7 +282,10 @@ def _even_round(M, vm, u, h):
     r = np.hypot(x, y)
     c, s = np.where(r > 1e-9, x / np.maximum(r, 1e-9), 1.0), np.where(r > 1e-9, y / np.maximum(r, 1e-9), 0.0)
     P = np.c_[r, z]
-    V = np.c_[vm, c * u[:, 0] + s * u[:, 1], u[:, 2]]
+    t, o = M.nodal_stress(), np.zeros(len(r))
+    R = np.array([[c, s, o], [-s, c, o], [o, o, o + 1]])            # into the directions out, round and along, in which an evenly loaded round part has the same stress all the way round
+    t = np.einsum("ikn,kln,jln->ijn", R, t, R)
+    V = np.c_[_six(t), c * u[:, 0] + s * u[:, 1], u[:, 2]]
     out = V.copy()
     for i, near in enumerate(cKDTree(P).query_ball_point(P, h)):
         if len(near) < 6:
@@ -248,7 +295,9 @@ def _even_round(M, vm, u, h):
         A = np.c_[np.ones(len(near)), d] * w
         fit = np.linalg.lstsq(A, V[near] * w, rcond=1e-3)[0][0]
         out[i] = np.clip(fit, V[near].min(0), V[near].max(0))
-    return out[:, 0], np.c_[c * out[:, 1], s * out[:, 1], out[:, 2]]
+    xx, yy, zz, xy, yz, xz = out[:, :6].T
+    back = _six(np.einsum("kin,kln,ljn->ijn", R, np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]]), R))
+    return _mises(back), np.c_[c * out[:, 6], s * out[:, 6], out[:, 7]], back
 
 
 def _quarter(shape, r, h):
@@ -277,9 +326,9 @@ def _cap(job, out, s, k=1.0):
     hand = float(s["cap_stress_mpa"])
     note = (f"At the middle of the cap the simulation gives {fea:.0f} MPa and the plate formula gives {hand:.0f} MPa: {_agree(fea / hand)}. Both hold the cap along the circle of bolts. "
             "The simulation also has the rim outside the bolts, which stiffens it a little. Bolt holes are not modelled.")
-    vm, u = _even_round(M, vm, u, 0.5 * t)
+    vm, u, six = _even_round(M, u, 0.5 * t)
     return _done(M, vm, u, [(0, 0.0)], fea, sy, [{"at": [0, 0, -t / 2], "vec": [0, 0, 1], "label": f"Pressure, {p:g} MPa", "kind": "pressure"}], [{"at": [rbc, 0, t / 2], "label": "Held at the bolts"}],
-                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"), cut=True, solid=_behind(_quarter(Cylinder(R, t), R, t), 1))
+                 {"label": "Stress at the middle of the cap", "unit": "MPa", "simulated": fea, "formula": hand}, note, governs=_governs(hand, fea, "it leaves out the rim beyond the bolts, which stiffens the cap"), cut=True, six=six, solid=_behind(_quarter(Cylinder(R, t), R, t), 1))
 
 
 def _shaft(job, out, s, k=1.0):
@@ -362,7 +411,7 @@ def _base_plate(job, out, s, k=1.0):
     hand = F * span ** 3 / (48 * E * float(s.get("base_beam_width_mm", width)) * t ** 3 / 12)
     lim = float(job.get("max_plate_deflection_mm", job.get("resolution_mm") or 0.01))
     note = (f"The middle of the plate sags {fea * 1000:.1f} thousandths of a mm in the simulation and {hand * 1000:.1f} by the beam formula: {_agree(fea / hand)}. "
-            "The plate rests on its two far edges only, which is the worst case. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
+            "The plate rests on its two far edges only, which is the worst case. Halfway through its thickness a bent plate is neither squeezed nor stretched, so its edge is grey there. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
     edge = [span / 2, 0, 0] if ax == 0 else [0, span / 2, 0]
     return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
                  {"label": "Sag at the middle", "unit": "mm", "simulated": fea, "formula": hand}, note, disp_limit_mm=lim, solid=Box(bw, bd_, t, align=(Align.CENTER, Align.CENTER, Align.MIN)))
