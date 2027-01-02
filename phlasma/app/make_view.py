@@ -10,7 +10,7 @@ import os
 import re
 import threading
 
-from . import anchors, make_spec
+from . import anchors, make_spec, taken
 from .make_spec import material
 from .runs import _obj, _read, _write
 
@@ -46,7 +46,7 @@ def ready(root, a):
 CUT = {"hole size": ("Holes can be made", "Are the holes big enough to make?"), "hole depth": ("A normal drill reaches", "Can a normal drill reach the bottom of every hole?"), "inside corners": ("A cutter reaches the inside corners", "Can a round cutter make the inside corners?"),
        "pin size": ("Pegs are thick enough to print", "Will the pegs print?"), "one flat profile": ("Can be cut from one flat sheet", "Is it one outline all the way through?"), "narrowest web": ("Strips between cuts are wide enough", "Are the strips between cuts wide enough?"),
        "sheet thickness": ("Sheet is thin enough to cut", "Is the sheet thin enough to cut?"), "one thickness": ("One thickness throughout", "Is it one thickness of sheet throughout?"), "bend radius": ("Bends without cracking", "Will it bend without cracking?"), "hole to bend": ("Holes are clear of the bends", "Are the holes clear of the bends?")}
-THING = {"boss": "peg", "cavity": "inside", "slot": "slot", "window": "window", "bore": "bore"}
+THING = {"boss": "peg", "cavity": "inside", "slot": "slot", "window": "window", "bore": "hole"}
 
 
 class Names:
@@ -65,8 +65,8 @@ class Names:
 
     def bore(self, iid):
         n, f = self.fs[iid]
-        lab = next((i["label"] for i in self.ins if i["key"] == f"i{n}_d"), "Bore")
-        return lab.removesuffix(" diameter") if lab != "Bore" else lab
+        lab = next((i["label"] for i in self.ins if i["key"] == f"i{n}_d"), "Hole diameter")
+        return lab.removesuffix(" diameter")
 
     def mine(self, iid, *ends):
         n = self.fs.get(iid, (None,))[0]
@@ -190,7 +190,7 @@ def _face(r, N, iid, rest, yes):
         want = f.get("d_mm")
         fit = {"clearance": ", sliding", "H7": " H7", "press": ", press fit"}.get(f.get("fit"), "")
         got = _measured(r)
-        return {"name": f"{B} is the right size" if B == "Bore" else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"), "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"for {_mm(want)}{fit}, within {_mm(r['limit'])}"}, "say": say + (" The drawing carries the tolerance." if fit and "sliding" not in fit else "")}
+        return {"name": f"{B} is the right size" if B == "Hole" else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"), "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"for {_mm(want)}{fit}, within {_mm(r['limit'])}"}, "say": say + (" The drawing carries the tolerance." if fit and "sliding" not in fit else "")}
     if rest == "bore length":
         return {"name": f"{B} is long enough", "question": "Does the hole hold enough of what goes in it?", "inputs": N.mine(iid, "len"), "say": say}
     if rest == "thread length":
@@ -200,7 +200,7 @@ def _face(r, N, iid, rest, yes):
     if rest == "strength at the fixed face":
         return {"name": "Strong enough where it is held", "question": "Does the section at the mounting hold?", "inputs": N.strong(), "say": "Worked out by hand for the section where the part is held, as a beam that is pulled and bent."}
     hand = {"bolt bearing": ("Screws don\u2019t crush the holes", "Is there enough material behind each screw?", "The side push on each screw, over the area it presses on."), "bolt tear-out": ("Screws don\u2019t tear out to the edge", "Is there enough material between each screw and the edge?", "The side push on each screw, over the two strips it would have to tear out."),
-            "bore bearing": (f"{B if B != 'Bore' else 'Pin'} doesn\u2019t crush the hole", "Is there enough material behind the pin?", "The load over the area the pin presses on."), "bore tear-out": (f"{B if B != 'Bore' else 'Pin'} doesn\u2019t tear out", "Is there enough material between the pin and the edge?", "The load over the two strips it would have to tear out."),
+            "bore bearing": (f"{B if B != 'Hole' else 'Pin'} doesn\u2019t crush the hole", "Is there enough material behind the pin?", "The load over the area the pin presses on."), "bore tear-out": (f"{B if B != 'Hole' else 'Pin'} doesn\u2019t tear out", "Is there enough material between the pin and the edge?", "The load over the two strips it would have to tear out."),
             "head pull-through": ("Screw heads don\u2019t pull through", "Is it thick enough under the screw heads?", "The pull on the worst screw, over the ring its head would have to punch out."), "screw strength": ("Screws are strong enough", "Do the screws themselves hold?", "The pull and the side push on the worst screw, against the yield of a class 8.8 steel screw. Use that class or better.")}
     if rest in hand:
         n, ask, how = hand[rest]
@@ -450,7 +450,7 @@ def dims(spec, design, params, box, N, holds):
                         continue
                     other = np.cross(nn, ax)
                     s = -1.0 if (a - (lo + hi) / 2) @ other < 0 else 1.0
-                    out.append(D(f"{f['id']}_{key}", "Holes apart", f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
+                    out.append(D(f"{f['id']}_{key}", "Holes apart" if not (f.get("dx") and f.get("dy")) else "Holes apart, along" if f[key] >= f["dy" if key == "dx" else "dx"] and (f["dx"] != f["dy"] or key == "dx") else "Holes apart, across", f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
         d = f.get("d_mm")
         if f["kind"] == "bolt_pattern" and holes:
             from ..request.judge import SCREWS
@@ -464,7 +464,7 @@ def dims(spec, design, params, box, N, holds):
         if f["kind"] == "bore" and isinstance(d, (int, float)):
             ax = u if abs(u[2]) > 0.5 or abs(nn[2]) > 0.5 else v          # upright across a hole that is seen from the front
             c = at + lift
-            out.append(D(f"{f['id']}_d", "Bore" if N.bore(f["id"]) == "Bore" else N.bore(f["id"]), d, c - ax * d / 2, c + ax * d / 2, tuple(0.0 * ax), f"i{n}_d" if f"i{n}_d" in by else None, kind="diameter"))
+            out.append(D(f"{f['id']}_d", N.bore(f["id"]), d, c - ax * d / 2, c + ax * d / 2, tuple(0.0 * ax), f"i{n}_d" if f"i{n}_d" in by else None, kind="diameter"))
         if f"i{n}_reach" in by:
             first = next((x for x in spec["interfaces"] if x.get("role") == "fixed"), None)
             if first:
@@ -557,16 +557,16 @@ def _inputs(a, m):
 
 def _why_material(m):
     w = next((x.get("why") for x in m.get("assumed") or [] if x.get("key") == "material"), "")
-    return make_spec.plain(w) or "not in the request; chosen while it was worked out"
+    return make_spec.plain(w) or "you didn\u2019t say, so it was picked while the part was worked out"
 
 
 def _process(m):
     p = (m.get("spec") or {}).get("process")
     if p:
-        return p, "not in the request; chosen while it was worked out"
+        return p, "you didn\u2019t say, so it was picked while the part was worked out"
     how = [r.get("method", "").split(":")[0] for r in m.get("rows") or [] if r["name"].startswith("make (")]
     p = next((h for h in how if h in make_spec.PROCESS), None)
-    return p, "not in the request; the shape is checked for machining" if p == "cnc" else "not in the request; chosen while it was worked out"
+    return p, "you didn\u2019t say, so the shape is checked for machining" if p == "cnc" else "you didn\u2019t say, so it was picked while the part was worked out"
 
 
 def build(root, a, run):
@@ -721,11 +721,11 @@ def notes(m, job):
     edited = set().union(*[set(i["paths"]) for i, _ in make_spec._fields(job["spec"]) if i["key"] in make_spec.edits(job)]) if isinstance(job.get("spec"), dict) else set()
     seen, took = set(), []
     for x in m.get("assumed") or []:
-        key, why = str(x.get("key") or ""), make_spec.plain(x.get("why"))
-        if key in edited or key in ("loads",) or not why or why in seen:
+        key, line = str(x.get("key") or ""), taken.say(x)
+        if key in edited or not line or line in seen or line.split(":")[0] in ("Material", "How it\u2019s made") and any(t.split(":")[0] == line.split(":")[0] for t in took):
             continue
-        seen.add(why)
-        took.append(why[:1].upper() + why[1:] + ("" if why.endswith(".") else "."))
+        seen.add(line)
+        took.append(line)
     if took:
         out.append({"id": "assumed", "title": "What was assumed", "items": took})
     un = [(f"\u201c{u['quote']}\u201d: " if u.get("quote") else "") + _plainly(u.get("why") or u.get("plain") or u.get("name") or "") if isinstance(u, dict) else _plainly(str(u)) for u in m.get("unmeasured") or []]

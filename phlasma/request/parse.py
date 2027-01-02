@@ -804,6 +804,7 @@ def reword(text):
     t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
     t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
     t = re.sub(rf"\b((?:one |an? )?)(holes? {_END}),? ({_NUM})(?= ?(?:$|[,.;]|dia))(?: dia(?:meter)?)?", r"\1\3 \2", t, flags=re.I)
+    t = re.sub(r"\bpass-through(?= holes?\b)", "clearance", t, flags=re.I)
     t = re.sub(r"\bhole (cent(?:er|re)|middle)(?=\s*(?:$|[,.;]))", r"hole in the \1", t, flags=re.I)
     if re.search(r"\bholes\b", t, re.I):          # both distances at a corner are the one number; holes along the middle stand in a row
         t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?)\s+(?:in(?:wards?)?\s+)?from\s+(?:(?:the|each|every|all|its)\s+)*(?:(?:four|4)\s+)?corners?\b", r"\1 from the edges, at the corners", t, flags=re.I)

@@ -3,15 +3,18 @@
 import { api } from './api.js';
 import { h, say } from './dom.js';
 import { before, exact, inches, measure, num, scaleOf, shown, shownUnit, sized, stepOf, unit, withUnit } from './format.js';
-import { compose, choiceLabel, feel, means, offWord, unitText } from './templates.js';
+import { compose, choiceLabel, feel, inWords, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 /** a quantity as it stands in the sentence */
 const said = (i, v) => (typeof v === 'number' && scaleOf(i) === 25.4 ? inches(shown(i, v)) : exact(shown(i, v)));
 let uid = 0;
+/** "four" typed for a count */
+const fromWords = (t) => { const n = inWords.indexOf(String(t).trim().toLowerCase()); return n > 0 ? String(n) : t; };
 
 /** what a typed entry comes to: {v} when it can be used, else {msg}. `more` is a number that is only too small so far, and `reads` says what a sum or another unit came to */
 export function judge(i, text) {
+  if (i.count) text = fromWords(text);
   const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = exact(shown(i, i.value ?? i.default ?? i.min)), range = `${i.label} can be ${num(shown(i, i.min))} to ${withUnit(shown(i, i.max), u)}.`;
   if (m.empty) return { empty: true, msg: `Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.` };
   if (m.bad) return { msg: `I can’t read “${String(text).trim()}” as ${i.label.toLowerCase()}. Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.`, more: /[+\-*/(,.]$|\d [a-z]+$|\d\s*[a-z]$/i.test(String(text).trim()) };
@@ -88,7 +91,7 @@ export class Sentence {
   paint(k, b) {
     const i = this.by.get(k), was = this.model.was?.[k], d = this.drafts[k];
     const v = d ?? i.value, bad = this.wrong[k], editing = (document.activeElement === b.input && b.typing) || bad;
-    const text = i.type === 'choice' ? choiceLabel(i, v) : said(i, v), none = offWord(i, v);
+    const text = i.type === 'choice' ? choiceLabel(i, v) : i.count && inWords[v] && document.activeElement !== b.input ? inWords[v] : said(i, v), none = offWord(i, v);
     if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = bad && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }

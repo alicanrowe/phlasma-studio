@@ -114,7 +114,8 @@ def parse(text):
         r = understand.request(text, read) if "make" in CATALOG else None
         if r and not r.get("refused"):
             return r
-        real = r or make_spec.unread(read(text), text)
+        raw = None if r else read(text)
+        real = r or (make_spec.unread(raw, text) if raw.get("verb") == "make" and raw.get("refused") and "make" in CATALOG else None)
     except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
     if real and real.get("part") and real.get("refused") and not (mine.get("verb") or OTHER_KIND.search(mine.get("refused") or "")):          # the part is known and one thing about it isn't

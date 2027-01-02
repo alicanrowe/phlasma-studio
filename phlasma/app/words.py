@@ -537,6 +537,9 @@ def files(v):
 def asides(a):
     """what was asked for and not used, kept with the whole family of versions: "You asked for stainless. This spring can only be made in music wire.\""""
     from . import parse, runs
+    if a.get("verb") == "make":
+        from . import understand
+        return understand.asides(a)
     if a.get("verb") not in FULL:
         return []
     for _ in range(200):

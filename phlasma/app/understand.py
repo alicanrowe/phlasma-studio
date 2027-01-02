@@ -362,7 +362,7 @@ def request(text, read):
         return a
     no = _join(_no(r), t)
     if not no:
-        return _ask(" ".join(q["question"] for q in (r.get("missing") or [])[:1]) or make_spec.plain(r["refused"]), [], None)
+        return _ask(r["missing"][0]["question"], [], None) if r.get("missing") else None
     spans = [p for p, _, _ in no if p[0] < 1e9]
     rest = None
     if spans and len(spans) == len(no):
@@ -378,3 +378,10 @@ def request(text, read):
         if one and pat:
             return _ask(question(first[1], first[2], t), [one.span(), (pat.start(), pat.end() - len(pat[0]) + len(pat[0].rstrip()))], {"text": text[:one.start()] + f"four {one[1]}holes" + text[one.end():], "say": "Make it four holes"})
     return _ask(question(first[1], first[2], t), spans, rest)
+
+
+def asides(a):
+    """what was left out of a made part's own request, for the page of a finished run"""
+    job = a.get("job") or {}
+    text = (job.get("text") if isinstance(job, dict) else None) or ""
+    return notes(trim(text)[1], text) if text else []
