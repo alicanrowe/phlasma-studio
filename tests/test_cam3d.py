@@ -3,6 +3,7 @@ import copy
 import json
 import re
 
+import numpy as np
 import pytest
 
 pytest.importorskip("numba")
@@ -152,7 +153,7 @@ def test_cleanup_takes_the_fillet_of_the_ball_out_with_the_flat_cutter(tmp_path)
     c = pl["stats"][-1]
     assert r["pass"], r["checks"]
     n = {q["tool"]: q for q in c["rounds"]}
-    assert c["op"] == "cleanup" and len(n) == len(c["rounds"]) and n[1]["stock_mm2"] > 10.0 and sum(q["places"] for q in n.values()) < 60
+    assert c["op"] == "cleanup" and len(n) == len(c["rounds"]) and n[1]["stock_mm2"] > 10.0 and sum(q["places"] for q in n.values()) < 100     # 60 before the strip along the edge had points of its own
     assert _run(_boss_job(tmp_path, ops=[{"op": "finish", "tool": 2, "scallop": 0.02, "leave": 0.1}]))[0]["stats"][-1]["op"] == "finish"      # stock kept on purpose stays
 
 
@@ -212,3 +213,62 @@ def test_safe_height_is_one_that_the_posts_can_write(tmp_path):
     assert z > 5.5 and abs(z - round(z, 3)) < 1e-12
     for cid in P.CONTROLLERS:
         P.post_files(pl["prog"], cid, stock=pl["box"])
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_strip_in_a_square_pocket_corner_fails_though_no_pixel_shows_it(tmp_path, two):
+    """a 1 mm cutter leaves 0.146 mm in a square inside corner, in a strip that 0.2 mm pixels step over; asked at the moves it is there, from one side and from two.
+    "unreachable": "report" excuses it, because no cutter of the job gets in"""
+    import trimesh
+    v = np.array([(4, 4), (4, 8), (0, 8), (0, 0), (10, 0), (10, 4)], float)
+    v = np.vstack([np.column_stack([v, np.full(6, z)]) for z in (0.0, 2.0)])
+    f = [(6, 6 + i, 7 + i) for i in range(1, 5)] + [(0, 1 + i, i) for i in range(1, 5)]
+    trimesh.Trimesh(v, f + [q for i in range(6) for j in [(i + 1) % 6] for q in ((i, j, 6 + j), (i, 6 + j, 6 + i))]).export(tmp_path / "ell.stl")
+    ops = [{"op": "rough", "tool": 1, "stepdown": 0.5, "leave": 0.1}, {"op": "finish", "tool": 1, "scallop": 0.02}]
+    job = {"mesh": str(tmp_path / "ell.stl"), "stock": {"margin_mm": 0.0, "top_mm": 0.3, "bottom_mm": 0.3 if two else 0.0}, "sim": {"px_mm": 0.2},
+           "tools": [{"id": 1, "d": 1.0, "flutes": 2, "kind": "flat", "flute_len": 4, "vc_m_min": 60, "fz_mm": 0.01}]}
+    job.update({"setups": [{"ops": ops}, {"flip": "x", "ops": ops}]} if two else {"ops": ops})
+    c = M.cam3d(job, str(tmp_path / "a"), lambda *a, **k: None)["checks"]["inside_corners"]
+    assert not c["pass"] and 0.12 < c["depth_mm"] < 0.1565, c              # 0.1464 and the 0.01 that a finishing path may stand off a wall
+    job["sim"]["unreachable"] = "report"
+    c = M.cam3d(job, str(tmp_path / "b"), lambda *a, **k: None)["checks"]["inside_corners"]
+    assert c["pass"] and c["excused_points"] > 0, c
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_holder_field_is_never_under_the_stock_the_holder_meets(seed):
+    """two grids out of step: taking the nearest pixel skipped a row now and then, and a ridge one pixel wide (a tilted block's edge) was not there for the holder"""
+    import trimesh
+    from phlasma.cad import cam_finish as F
+    from phlasma.cad.cam3d_core import HeightField, Tool3
+    rng = np.random.default_rng(seed)
+    bx, px = (-3.3, -5.0, 3.3, 5.4), 0.1
+    z = np.full((104, 66), -9.0)
+    z[rng.integers(0, 104, 12), rng.integers(0, 66, 12)] = rng.uniform(-2, 0, 12)
+    z[48] = -0.004
+    left = HeightField(bx[0], bx[1], px, z)
+    t = Tool3(2, 1.0, 2, "flat", flute_len=5, holder=[[6.5, 15, 4.0], [15, 55, 28.0]])
+    part = F.Mesh(trimesh.creation.box((2, 2, 1), trimesh.transformations.translation_matrix((0, 0, -9.4))).triangles)
+    wide = M._holder_region(part, t, left, 0.0, bx, 0.2, -9.9, 0.0, px)[2][1]
+    p = rng.uniform((-3.3, -5.0), (3.3, 5.4), (4000, 2))
+    assert (M._sample(wide, p[:, 0], p[:, 1], -1e5) >= F.highest(left, p, 2.0) - 6.5 - 1e-9).all()
+
+
+def test_rim_between_the_last_pixel_and_the_block_is_cleaned(tmp_path):
+    """smooth part 1003/9 of tools/fuzz_cam3d.py auto: its sides lie 0.06 mm outside the last pixel centres; the strip there was taken for empty and kept 0.056 mm"""
+    job, *_ = _fuzz_auto_part(1003, 9, tmp_path)
+    job["setups"] = [{"up": [0, 0, 1], "floor_mm": -5.5554, "ops": [{"op": "rough", "tool": 1, "stepdown": 3.0, "stepup": 1.0, "leave": 0.2}, {"op": "finish", "tool": 2, "scallop": 0.0175}]}]
+    r = M.cam3d(job, str(tmp_path / "out"), lambda *a, **k: None)
+    with open(r["outputs"]["report"]) as f:
+        left = json.load(f)["finished_part"]["leftover"]["islands"]
+    assert not [i for i in left if abs(i["at"][0]) > 10.25 or abs(i["at"][1]) > 7.2], left
+
+
+def _fuzz_auto_part(seed, k, tmp_path):
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "tools"))
+    import fuzz_cam3d as Z
+    Z.random_job(np.random.default_rng([seed, k]), str(tmp_path / "p.stl"))
+    tools = [{"id": 1, "d": 6.0, "flutes": 3, "kind": "flat", "flute_len": 15.0}, {"id": 2, "d": 6.0, "flutes": 2, "kind": "ball", "flute_len": 15.0}, {"id": 3, "d": 4.0, "flutes": 2, "kind": "ball", "flute_len": 10.0}]
+    return ({"mesh": str(tmp_path / "p.stl"), "stock": {"margin_mm": 0.0, "top_mm": 0.5, "bottom_mm": 0.0}, "tools": [{**t, "vc_m_min": 200.0, "fz_mm": 0.05} for t in tools]},)

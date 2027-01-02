@@ -172,6 +172,11 @@ def _holder_region(mesh, tool, left, top, bx, px, floor, leave, sim_px, clear=0.
     inside = (X > bx[0] - 0.5 * h) & (X < bx[2] + 0.5 * h) & (Y > bx[1] - 0.5 * h) & (Y < bx[3] + 0.5 * h)
     there = np.full(X.shape, -1e6)
     there[inside] = top if left is None else _sample(left, np.clip(X[inside], bx[0] + 1e-6, bx[2] - 1e-6), np.clip(Y[inside], bx[1] + 1e-6, bx[3] - 1e-6), floor)
+    if left is not None:                                             # where the two grids beat, the nearest pixel skips a row now and then: every pixel also goes to the node it lies in
+        i, j = (np.floor((c - o) / h).astype(int) for c, o in ((left.xc, x0), (left.yc, y0)))
+        J_, I_ = np.meshgrid(j, i, indexing="ij")
+        ok = (I_ >= 0) & (J_ >= 0) & (I_ < nx) & (J_ < ny)
+        np.maximum.at(there, (J_[ok], I_[ok]), left.z[ok])
     slack = max(clear, 0.71 * (h + (left.px if left is not None else 0.0)) + sim_px + 0.01)
     from scipy.ndimage import minimum_filter
     cl, lift, wide = None, np.full(X.shape, -1e5), np.full(X.shape, -1e5)
@@ -192,6 +197,9 @@ def _holder_region(mesh, tool, left, top, bx, px, floor, leave, sim_px, clear=0.
     from shapely.geometry import MultiPolygon
     ok = MultiPolygon(tip_region(bad, hf.x0, hf.y0, h, h))
     return ok, float((bad[inside] > 0).sum()) * h * h, (hf.like(lift), hf.like(wide))
+
+
+HERE = S3.Setup(np.eye(3))
 
 
 def _with_tools(prog, k0, tid):
@@ -255,6 +263,38 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         return shapely.contains_xy(only, *np.meshgrid(h.xc, h.yc))
     X, Y = np.meshgrid(hf.xc, hf.yc)
     near = J._Near(target, hf)
+    # strips along sharp inside edges are thinner than a pixel, and the rims of box and part lie outside the last pixel centres: points of their own, with the exact height of the stock there
+    import trimesh
+    part = trimesh.Trimesh(**trimesh.triangles.to_kwargs(full))
+    E = S3.inside_edges(part, lim, 0.1, far=(1.0004, 1.5))
+    v = full.reshape(-1, 3)
+    v = v[v[:, 2] > floor + 1e-6]                                    # without the plane round the part
+    rim, pb = [], np.r_[v[:, :2].min(0), v[:, :2].max(0)] if len(v) else np.array(bx[:4])
+    for b in (bx[:4], pb) if np.abs(pb - bx[:4]).max() > 1e-4 else (bx[:4],):
+        u, v = (np.linspace(b[c] + 1e-5, b[c + 2] - 1e-5, max(2, int((b[c + 2] - b[c]) / 0.1))) for c in (0, 1))
+        rim += [np.column_stack([u, np.full(len(u), y)]) for y in v[[0, -1]]] + [np.column_stack([np.full(len(v), x), v]) for x in u[[0, -1]]]
+    E = np.vstack([np.unique(np.round(E[(E[:, 2] > floor - 1e-6)][:, :2], 4), axis=0), *rim])
+    i, j = np.floor((E[:, 0] - hf.x0) / hf.px).astype(int), np.floor((E[:, 1] - hf.y0) / hf.px).astype(int)
+    k = (i >= 0) & (j >= 0) & (i < hf.z.shape[1]) & (j < hf.z.shape[0])
+    E, e_top, e_raw = E[k], np.zeros(0), hf.z[j[k], i[k]]
+    if len(E):
+        k = np.flatnonzero(e_raw <= low + 1e-6)                      # the pixel's centre lies outside the block, the point perhaps not
+        e_raw[k] = np.maximum(F.highest(hf, E[k], 1.5 * hf.px), low) if len(k) else e_raw[k]
+        e_top = np.maximum(S3.Solid(part, np.array([bx[0], bx[1], low, bx[2], bx[3], top])).top(E), floor)
+        if only is not None:
+            import shapely
+            k = shapely.contains_xy(only, E[:, 0], E[:, 1])
+            E, e_top, e_raw = E[k], e_top[k], e_raw[k]
+    e_seen = [-1, None, None]
+
+    def edge_points():
+        """(which, height of the stock) of those points that are over the limit now"""
+        if e_seen[0] != len(prog.moves):
+            h = np.minimum(S3.Path(HERE, _with_tools(prog, 0, None)[0], tools).height(E), e_raw) if len(E) else np.zeros(0)
+            on = np.flatnonzero(h - e_top > 0.94 * lim)             # the points are 0.1 mm apart: between two of them it can be a little more
+            on = on[near(np.column_stack([E[on], h[on]]), h[on] - e_top[on])[0] > 0.94 * lim] if len(on) else on
+            e_seen[:] = len(prog.moves), on, h[on]
+        return e_seen[1:]
     replayed()
     idle = {}                                                        # tool: length of the program when it last found nothing to do
     for r in range(rounds):
@@ -264,9 +304,10 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
             if idle.get(t) == len(prog.moves):
                 continue
             on = candidates()
-            if not on.any():
+            e_on, e_h = edge_points()
+            if not on.any() and not len(e_on):
                 continue
-            P, h, zt = np.column_stack([X[on], Y[on]]), hf.z[on], target.T[on]
+            P, h, zt = np.vstack([np.column_stack([X[on], Y[on]]), E[e_on]]), np.concatenate([hf.z[on], e_h]), np.concatenate([target.T[on], e_top[e_on]])
             ok, _, lift = _holder_region(mesh, tool, hf, top, bx, ppx, floor, 0.0, px)
 
             neck = tool.center_cutting and tool.body()[0][1] < tool.r - 0.01    # thinner than the cutter: straight down it stays in the hole that the cutter makes
@@ -326,7 +367,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 w = hf.z[max(0, j - n):max(0, j + n + 1), max(0, i - n):max(0, i + n + 1)]
                 return float(w.max()) if w.size else floor
             st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lifted, links=links, standing=lambda p: float(F.highest(hf, p, tool.r + hf.px)[0]), **opt.get(t, {}))
-            stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01).sum()) * hf.px ** 2, 3), **st})
+            stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01)[:int(on.sum())].sum()) * hf.px ** 2, 3), **st})
             replayed()
             did = True
         if not did:
@@ -497,6 +538,48 @@ def _judge(sim, rules, job, png=None, undercut_ok=None):
     return {**rep, "deviation": dev, "deviation_scale": J.deviation_scale(v), "unreachable_corners": Q.unreachable_corners(sim, v), "controller_rules": rules}
 
 
+def inside_corners(mesh, block, runs, pl, job):
+    """Stock over the limit along the sharp inside edges that one of the setups sees, asked at the moves themselves: the strip a round cutter leaves there is thinner than
+    the judge's pixels. runs: [(Setup, moves of the posted text)], mesh and block (x0, y0, z0, x1, y1, z1) in one frame. "unreachable": "report" excuses what no cutter of
+    the job gets at. -> check"""
+    sm, tools = job.get("sim", {}), pl["tools"]
+    lim = float(sm.get("leftover_limit_mm", 0.05))
+    p = S3.inside_edges(mesh, lim, max(pl["px"], 0.1))
+    b = np.asarray(block, float).reshape(2, 3)
+    p = p[((p >= b[0]) & (p <= b[1])).all(1)]
+    for pose, mv in runs:
+        p = p[~S3.Path(pose, mv, tools, pl["points"]).took(p)]
+    solid, seen = S3.Solid(mesh, b.ravel()), np.zeros(len(p), bool)
+    views = []
+    for pose, _ in runs:
+        m = mesh.copy()
+        m.vertices = pose.to_setup(mesh.vertices)
+        q = pose.to_setup(p)
+        c = pose.to_setup(S3.corners(b.ravel()))
+        views.append((F.Mesh(m.triangles), pose, float(c[:, 2].min())))
+        seen |= S3.Solid(m, np.concatenate([c.min(0), c.max(0)])).top(q[:, :2]) <= q[:, 2]
+    p = p[seen]
+    p = p[~solid.inside(p)]
+    d = solid.dist(p, S3.FAR)
+    p, d = p[d > lim + 1e-7], d[d > lim + 1e-7]
+    k, excused = np.argsort(-d)[:200], 0
+    if sm.get("unreachable") == "report" and len(p):
+        mills = [t for t in tools.values() if t.kind != "drill"]
+        from scipy.spatial import cKDTree
+        e = S3.inside_edges(mesh, 0.0, 0.02, facets=False, far=(0.0,))
+        r, i = cKDTree(e).query(p[k])
+        at = p[k] + (e[i] - p[k]) * np.minimum(0.02 / r, 0.5)[:, None]      # 0.02 mm nearer to the edge: a path may stand off by its tolerance; that is no cutter that gets in
+        q = [(m, pose.to_setup(at), low) for m, pose, low in views]
+        can = np.zeros(len(k), bool)
+        for m, x, low in q:
+            for t in mills:
+                can |= np.asarray(J.fits(m, t, x[:, :2], x[:, 2] + 1.0, x[:, 2], low - 10.0, px=0.01, bodies=True, finest=1e-3)[0]) != 0
+        excused, k = int((~can).sum()), k[can]
+    w = k[0] if len(k) else None
+    return {"pass": w is None, "depth_mm": 0.0 if w is None else round(float(d[w]), 4), "at": None if w is None else [round(float(v), 3) for v in p[w]],
+            **({"excused_points": excused} if excused else {})}
+
+
 def judge_files(files, controller, pl, job, png=None):
     """replay the posted text of a one-setup job and judge it. -> (report, parsed moves)"""
     sim, rules, moves = replay(files, controller, pl, job)
@@ -576,6 +659,8 @@ def two_sides(job, cid, out, log):
         checks.update({f"setup{k + 1}_{n}": c for n, c in _checks(reps[k]).items() if n != "undercut"})
     checks["cut_free_all_round"] = {"pass": waste["farthest_from_part_mm"] <= limit, **waste}
     checks["all_faces_reachable_from_two_sides"] = {"pass": hidden < 0.5, "hidden_mm2": round(hidden, 1), "at_in_setup_1": at}
+    a, turn = plans[0], S3.on_part(S3.Setup(np.diag([1.0, -1, -1] if flip == "x" else [-1.0, 1, -1])), plans[0]["mesh"])
+    checks["inside_corners"] = inside_corners(a["mesh"], a["box"], [(HERE, moves[0]), (turn, moves[1])], {**a, "tools": {**a["tools"], **plans[1]["tools"]}, "points": {**a["points"], **plans[1]["points"]}}, job)
     volume = {"finished_mm3": round(vol, 2), "part_mm3": round(float(plans[0]["mesh"].volume), 2)}
     return outs, checks, plans, reps, moves, volume
 
@@ -622,7 +707,7 @@ def many_setups(job, cid, out, log):
     px, tol, lim = float(sm.get("px_mm", 0.1)), float(sm.get("gouge_tol_mm", 0.02)), float(sm.get("leftover_limit_mm", 0.05))
     mesh = load_part(job)[1]
     block, hold = block_of(job, mesh), float(job.get("hold_min_mm", 0.5))
-    outs, checks, done, rows, moves, pl = {}, {}, [], [], [], None
+    outs, checks, done, paths, rows, moves, pl = {}, {}, [], [], [], [], None
     for k, s in enumerate(S):
         pose = pose_of(s, mesh)
         try:
@@ -637,6 +722,7 @@ def many_setups(job, cid, out, log):
         opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
         sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
         done.append((pose, S3.swept(mv, pl["tools"], pl["points"], pose, block, px)))
+        paths.append(S3.Path(pose, mv, pl["tools"], pl["points"]))
         ch = setup_checks(sim, rules)
         last = k == len(S) - 1
         held = S3.holding(mesh, block, done, hold)
@@ -647,7 +733,7 @@ def many_setups(job, cid, out, log):
                      "removed_mm3": round(float(sim.vol.sum()), 1), "holds_part_after": held, "reach": _reach(pl, mv), "notes": sim.notes})
         moves.append(mv)
         log("cam3d_setup_done", setup=k + 1, ok=all(c["pass"] for c in ch.values()))
-    v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"])
+    v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"], paths=paths)
     for k, (pose, _) in enumerate(done):
         outs[f"deviation_{k + 1}_png"] = S3.picture(pose, mesh, block, done, px, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
     checks["gouge"] = {"pass": not v["gouge"]["islands"], "depth_mm": v["gouge"]["depth_mm"]}
@@ -709,6 +795,7 @@ def cam3d(job, out, log, **opts):
         ct = cycle_time({"moves": moves}, acc, rap)
         checks = _checks(rep)
         checks["all_faces_reachable_from_above"] = {"pass": hidden < 0.5 or bool(job.get("other_side")), "hidden_mm2": round(hidden, 1), "other_side": bool(job.get("other_side"))}
+        checks["inside_corners"] = inside_corners(pl["mesh"], bx, [(HERE, moves)], pl, job)
         full.update(stock=_size(bx), ops=pl["stats"], judge=rep, cycle_time=ct, tools=_toolrow(pl))
         reps, n, secs = [rep], len(moves), ct["junction_s"]
     full.update(checks=checks)

@@ -103,7 +103,7 @@ def test_drill_point_is_in_the_judged_stock(tmp_path, drilled):
     assert r["checks"]["gouge"]["pass"] and _failed(r) == [], _failed(r)
     assert rep["judge"]["deviation"]["worst_above_mm"] < 0.02 and rep["ops"][0]["holes"] == 2
     r, rep = _run(tmp_path, _drill_job(flat))                                         # flat bottom: the cone stays, highest at the rim
-    assert _failed(r) == ["leftover_reachable"]
+    assert _failed(r) == ["inside_corners", "leftover_reachable"]                    # the rim of the floor is a sharp inside edge: both tests see the same metal
     left = rep["judge"]["leftover"]
     assert abs(left["max_height_diff_mm"] - POINT) < 0.1 / math.tan(math.radians(59)) + 0.01
     assert abs(math.hypot(left["at"][0] - 5, left["at"][1]) - 2) < 2 and left["islands"] == 1
@@ -117,7 +117,7 @@ def test_drill_depth_errors_fail(tmp_path, drilled, dz, bad):
     job = _drill_job(drilled[1], holes=[[5, 0]], z=tip + dz)
     job["ops"].append({"op": "drill", "tool": 3, "holes": [[-5, 0]], "z": -6 - POINT - 0.2})
     got = _failed(_run(tmp_path, job)[0])
-    assert set(bad) <= set(got) and set(got) - set(bad) <= ({"leftover_unreachable"} if bad else set())
+    assert set(bad) <= set(got) and set(got) - set(bad) <= ({"leftover_unreachable", "inside_corners"} if bad else set())
 
 
 def test_through_hole_drilled_only_to_the_tip_fails(tmp_path, drilled):

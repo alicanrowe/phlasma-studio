@@ -441,3 +441,64 @@ def test_bad_setups_are_refused(tmp_path, edit, msg):
     with pytest.raises(BadJob, match="1 to 6"):
         M.cam3d({**job, "setups": [{"up": [0, 0, 1], "ops": [1]}] * 7}, str(tmp_path / "x"), LOG)
     assert os.path.exists(tmp_path / "plate.stl")
+
+
+# ---------------------------------------------------------------- thinner than a pixel: points asked at the moves themselves
+
+def _ell(turn=0.0):
+    """an L, 2 mm thick, turned about Z: one sharp inside corner at (4, 4)"""
+    c = np.array([(4, 4), (4, 8), (0, 8), (0, 0), (10, 0), (10, 4)], float)
+    a = math.radians(turn)
+    c = c @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+    v = np.vstack([np.column_stack([c, np.full(6, z)]) for z in (0.0, 2.0)])
+    f = [(6, 6 + i, 7 + i) for i in range(1, 5)] + [(0, 1 + i, i) for i in range(1, 5)]
+    f += [q for i in range(6) for j in [(i + 1) % 6] for q in ((i, j, 6 + j), (i, 6 + j, 6 + i))]
+    m = trimesh.Trimesh(v, f)
+    assert m.is_watertight and m.volume == pytest.approx(112.0)
+    return m, lambda p: np.column_stack([p, np.zeros(len(p))]) @ np.array([[math.cos(a), math.sin(a), 0], [-math.sin(a), math.cos(a), 0], [0, 0, 1]])
+
+
+def _notch(d, turn):
+    """the L with its notch cleared by a flat end mill of diameter d that runs along both walls: (mesh, block, done, paths)"""
+    from phlasma.cad.cam3d_core import Tool3
+    mesh, put = _ell(turn)
+    r, rows = 0.5 * d, []
+    for k, y in enumerate(np.arange(4 + r, 9, 0.35)):
+        rows += [(4 + r, y), (11, y)][:: 1 if k % 2 else -1]
+    rows += [(4 + r, 9), (4 + r, 4 + r), (11, 4 + r)]
+    p = put(np.array(rows, float)) + [0, 0, -2.0]
+    mv = [{"type": "line", "start": tuple(a), "end": tuple(b), "tool": 1, "feed": 100.0} for a, b in zip(p[:-1], p[1:])]
+    s, t = S.Setup(np.eye(3), (0, 0, 2.0)), {1: Tool3(1, d, 2, "flat", flute_len=5)}
+    block = (*mesh.bounds[0], *mesh.bounds[1] + [0, 0, 0])
+    return mesh, block, [(s, S.swept(mv, t, {}, s, block, 0.1))], [S.Path(s, mv, t)]
+
+
+@pytest.mark.parametrize("turn", [0.0, 13.0, 31.0])
+def test_a_strip_thinner_than_a_pixel_in_an_inside_corner_is_found(turn):
+    """a cutter of radius r leaves, in a square corner, stock up to r (1 - 1 / sqrt 2) from both walls: 0.0732 mm for 0.5 mm, in a strip 0.03 mm wide over the 0.05 limit"""
+    mesh, block, done, paths = _notch(0.5, turn)
+    box = [{"name": "corner", "box": (mesh.vertices[6] + [-0.3, -0.3, -2.1]).tolist() + (mesh.vertices[6] + [0.3, 0.3, 0.1]).tolist()}]
+    r = _judge(mesh, block, done, paths=paths, names=box)
+    q = [i for i in r["leftover"]["islands"] if i.get("name") == "corner"]
+    assert not r["pass"] and q and 0.06 <= q[0]["depth_mm"] <= 0.0733, r["leftover"]
+    mesh, block, done, paths = _notch(0.32, turn)                                 # 0.0469 mm: inside the limit, and nothing is made up
+    r = _judge(mesh, block, done, paths=paths, names=box)
+    assert not [i for i in r["leftover"]["islands"] if i.get("name") == "corner"], r["leftover"]
+
+
+def test_path_says_what_the_pixels_say_at_their_centres():
+    """lines, slanted lines, level and helical arcs, ball, bull and flat, a drill's cone: 0.001 mm above the replayed height is gone, 0.003 below it is not"""
+    from phlasma.cad.cam3d_core import Tool3
+    t = {1: Tool3(1, 2.0, 2, "flat"), 2: Tool3(2, 2.0, 2, "ball"), 3: Tool3(3, 3.0, 2, "bull", corner_r=0.5), 4: Tool3(4, 2.0, 2, "drill")}
+    line = lambda k, a, b: {"type": "line", "start": a, "end": b, "tool": k, "feed": 100.0}  # noqa: E731
+    arc = lambda k, a, b, c, cw: {"type": "arc", "start": a, "end": b, "center": c, "cw": cw, "tool": k, "feed": 100.0}  # noqa: E731
+    mv = [line(1, (1, 1, 5), (1, 1, -1)), line(1, (1, 1, -1), (8, 3, -2)), line(2, (2, 8, -1), (9, 9, -3)), line(3, (3, 12, -2), (12, 11, -0.5)),
+          arc(2, (14, 5, -1), (18, 5, -1), (16, 5), True), arc(3, (14, 14, -1), (14, 14, -3), (16, 14), False), line(4, (6, 17, 5), (6, 17, -3))]
+    s, block = S.Setup(np.eye(3)), (0, 0, -5.0, 20, 20, 0.0)
+    hf, path = S.swept(mv, t, {4: 118}, s, block, 0.1), S.Path(s, mv, t, {4: 118})
+    j, i = np.nonzero(np.isfinite(hf.z))
+    xy, z = np.column_stack([hf.xc[i], hf.yc[j]]), hf.z[j, i]
+    assert len(z) > 5000 and np.abs(path.height(xy) - z).max() < 6e-4
+    assert path.took(np.column_stack([xy, z + 0.001])).all() and not path.took(np.column_stack([xy, z - 0.003])).any()
+    j, i = np.nonzero(~np.isfinite(hf.z))
+    assert not np.isfinite(path.height(np.column_stack([hf.xc[i], hf.yc[j]]))).any()

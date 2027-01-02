@@ -9,7 +9,8 @@ in the part frame, its faces along the part's axes.
 
 Exactness. H_i is known exactly at its pixel centres. Between four centres it is somewhere between their lowest and highest value (cutters are wider than three
 pixels; a rim reaches in between by px^2 / 8r, 0.0025 mm for 0.1 mm pixels and a 1 mm cutter). stock_top takes the highest: never too little stock for a collision
-test, up to a pixel too wide. judge_all takes the lowest for leftover: it never invents stock. What that can hide is in its answer under "hidden".
+test, up to a pixel too wide. judge_all, given the moves (`paths`), asks them at the very point wherever those four do not settle it, and looks along every sharp inside
+edge, where a cutter leaves a strip thinner than a pixel. Without the moves it takes the lowest: it never invents stock. What can stay hidden is in its answer under "hidden".
 
 Limits: no error between setups, no deflection, no clamps; material cut loose stays where it is; in a collision test the stock under the top surface counts as solid."""
 from __future__ import annotations
@@ -251,11 +252,202 @@ def swept(moves, tools, points, setup, block, px):
     return flat.like(np.where(sim.last >= 0, sim.hf.z, np.inf))
 
 
+# ---------------------------------------------------------------- the cut surface at any point, without pixels
+
+@nb.njit(cache=True)
+def _prims(M, tl, tol, out):
+    """moves (rows as in cam_sim3d._run) as primitives of cam_sim3d._hit, each with R, flat radius, corner radius, cone slope behind it. Returns the count; writes if there is room"""
+    n = 0
+    for q in M:
+        k = int(q[1])
+        if k < 0:
+            continue
+        flat = q[0] < 2
+        level = not flat and abs(q[7] - q[4]) < 1e-12 and abs(q[13] - q[12]) <= 2e-4
+        c = 1 if flat or level else J._chords(q[11], max(q[12], q[13]), tol)
+        if len(out):
+            out[n:n + c, 13:17] = tl[k]
+            if level:
+                p = out[n]
+                p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7] = 1.0, q[4], q[2], q[3], q[4], q[5], q[6], q[7]
+                p[8], p[9], p[10], p[11], p[12] = q[8], q[9], 0.5 * (q[12] + q[13]), q[10], q[11]
+            elif flat:
+                J._line(out[n], q[2], q[3], q[4], q[5], q[6], q[7])
+            else:
+                a0, X, Y, Z = math.atan2(q[3] - q[9], q[2] - q[8]), q[2], q[3], q[4]
+                for i in range(1, c + 1):
+                    t = i / c
+                    r, w = q[12] + t * (q[13] - q[12]), a0 + q[10] * q[11] * t
+                    X1, Y1, Z1 = q[8] + r * math.cos(w), q[9] + r * math.sin(w), q[4] + t * (q[7] - q[4])
+                    if i == c:
+                        X1, Y1 = q[5], q[6]
+                    J._line(out[n + i - 1], X, Y, Z, X1, Y1, Z1)
+                    X, Y, Z = X1, Y1, Z1
+        n += c
+    return n
+
+
+@nb.njit(cache=True)
+def _tiles(B, x0, y0, s, nx, ny):
+    """for every tile of a grid the primitives that come over it, lowest first (B is in that order): offsets, indices"""
+    off = np.zeros(nx * ny + 1, np.int64)
+    ix = np.zeros(0, np.int64)
+    for fill in (False, True):
+        at = off[:-1].copy()
+        for k in range(len(B)):
+            b = B[k, :4]
+            for j in range(max(0, int((b[1] - B[k, 4] - y0) / s)), min(ny - 1, int((b[3] + B[k, 4] - y0) / s)) + 1):
+                for i in range(max(0, int((b[0] - B[k, 4] - x0) / s)), min(nx - 1, int((b[2] + B[k, 4] - x0) / s)) + 1):
+                    if fill:
+                        ix[at[j * nx + i]] = k
+                        at[j * nx + i] += 1
+                    else:
+                        off[j * nx + i + 1] += 1
+        if not fill:
+            off = np.cumsum(off)
+            ix = np.zeros(off[-1], np.int64)
+    return off, ix
+
+
+@nb.njit(cache=True)
+def _boxes_of(Q):
+    B = np.zeros((len(Q), 5))
+    for k in range(len(Q)):
+        B[k, 0], B[k, 1], B[k, 2], B[k, 3] = J._box(Q[k])
+        B[k, 4] = Q[k, 13] + 1e-6
+    return B
+
+
+@nb.njit(cache=True)
+def _reached(P, Q, off, ix, x0, y0, s, nx, ny, out):
+    """did any primitive take the point (setup frame) away"""
+    for e in range(len(P)):
+        x, y, z = P[e, 0], P[e, 1], P[e, 2]
+        i, j = int(math.floor((x - x0) / s)), int(math.floor((y - y0) / s))
+        out[e] = False
+        if not (0 <= i < nx and 0 <= j < ny):
+            continue
+        for c in range(off[j * nx + i], off[j * nx + i + 1]):
+            p = Q[ix[c]]
+            if p[1] > z + FILM:
+                break
+            if p[16] > 0:                                           # a drill: straight down only, its flanks rise by p[16] per mm
+                h = p[1] + p[16] * math.hypot(x - p[2], y - p[3]) if p[10] < 1e-6 and math.hypot(x - p[2], y - p[3]) <= p[13] else np.inf
+            else:
+                h = J._hit(p, x, y, p[13], p[14], p[15], np.inf)[0]
+            if z > h - FILM:
+                out[e] = True
+                break
+
+
+@nb.njit(cache=True)
+def _heights(P, Q, off, ix, x0, y0, s, nx, ny, out):
+    """lowest height that the primitives cut the column at each point (x, y) to, inf: none came by"""
+    for e in range(len(P)):
+        x, y = P[e, 0], P[e, 1]
+        i, j = int(math.floor((x - x0) / s)), int(math.floor((y - y0) / s))
+        out[e] = np.inf
+        if 0 <= i < nx and 0 <= j < ny:
+            for c in range(off[j * nx + i], off[j * nx + i + 1]):
+                p = Q[ix[c]]
+                if p[1] >= out[e]:
+                    break
+                if p[16] > 0:
+                    r = math.hypot(x - p[2], y - p[3])
+                    h = p[1] + p[16] * r if p[10] < 1e-6 and r <= p[13] else np.inf
+                else:
+                    h = J._hit(p, x, y, p[13], p[14], p[15], out[e])[0]
+                out[e] = min(out[e], h)
+
+
+@nb.njit(cache=True)
+def _part_top(P, tri, off, ix, x0, y0, s, nx, ny, out):
+    """highest point of the part over (x, y), -inf beside it"""
+    for q in range(P.shape[0]):
+        x, y = P[q, 0], P[q, 1]
+        i, j = int(math.floor((x - x0) / s)), int(math.floor((y - y0) / s))
+        out[q] = -np.inf
+        if 0 <= i < nx and 0 <= j < ny:
+            for e in range(off[j * nx + i], off[j * nx + i + 1]):
+                t = tri[ix[e]]
+                D = (t[1, 0] - t[0, 0]) * (t[2, 1] - t[0, 1]) - (t[1, 1] - t[0, 1]) * (t[2, 0] - t[0, 0])
+                if abs(D) < 1e-12:
+                    continue
+                u = ((t[1, 0] - x) * (t[2, 1] - y) - (t[1, 1] - y) * (t[2, 0] - x)) / D
+                v = ((t[2, 0] - x) * (t[0, 1] - y) - (t[2, 1] - y) * (t[0, 0] - x)) / D
+                if u >= -1e-9 and v >= -1e-9 and u + v <= 1 + 1e-9:
+                    out[q] = max(out[q], u * t[0, 2] + v * t[1, 2] + (1 - u - v) * t[2, 2])
+
+
+class Path:
+    """the cutters of one setup along the moves of its posted text: says of any point whether one of them took it away, exact to 0.0005 mm on slanted arcs, else to rounding"""
+
+    def __init__(self, setup, moves, tools, points=None, tile=0.5):
+        self.setup, points = setup, points or {}
+        own = [q for m in moves for q in (*m.get("before", ()), m, *m.get("after", ()))]
+        own = [m for m in own if not (m.get("approach") or m.get("machine")) and m.get("tool") in tools and not (m["type"] == "rapid" and m["tool"] in points)]
+        ids = sorted({m["tool"] for m in own})
+        tl = np.array([[tools[i].r, tools[i].r - tools[i].corner_r, tools[i].corner_r,
+                        1 / math.tan(math.radians(0.5 * points[i])) if points.get(i, 180) < 180 else 0.0] for i in ids]).reshape(-1, 4)
+        M = np.zeros((len(own), 14))
+        for q, m in zip(M, own):
+            q[0], q[1], q[2:5], q[5:8] = ("rapid", "line", "arc").index(m["type"]), ids.index(m["tool"]), m["start"], m["end"]
+            if m["type"] == "arc":
+                q[8:10] = m["center"]
+                q[10], q[11] = J._arc_sweep(m)
+                q[12:14] = math.dist(m["start"][:2], m["center"]), math.dist(m["end"][:2], m["center"])
+        Q_ = np.zeros((_prims(M, tl, 5e-4, np.zeros((0, 17))) if len(M) else 0, 17))
+        if len(Q_):
+            _prims(M, tl, 5e-4, Q_)
+        Q_ = Q_[np.argsort(Q_[:, 1], kind="stable")]                # lowest first: most points are settled by the first few
+        B = _boxes_of(Q_) if len(Q_) else np.zeros((1, 5))
+        x0, y0, x1, y1 = (B[:, 0] - B[:, 4]).min(), (B[:, 1] - B[:, 4]).min(), (B[:, 2] + B[:, 4]).max(), (B[:, 3] + B[:, 4]).max()
+        s = max(tile, math.sqrt((x1 - x0) * (y1 - y0) / 4e4))
+        nx, ny = int((x1 - x0) / s) + 1, int((y1 - y0) / s) + 1
+        self.a = (Q_, *_tiles(B if len(Q_) else B[:0], x0, y0, s, nx, ny), x0, y0, s, nx, ny)
+
+    def took(self, P):
+        out = np.zeros(len(P), bool)
+        if len(P) and len(self.a[0]):
+            _reached(np.ascontiguousarray(self.setup.to_setup(P)), *self.a, out)
+        return out
+
+
+    def height(self, xy):
+        """lowest height that the columns at xy (n, 2), setup frame, were cut to; inf = never"""
+        out = np.full(len(xy), np.inf)
+        if len(xy) and len(self.a[0]):
+            _heights(np.ascontiguousarray(xy, dtype=float), *self.a, out)
+        return out
+
+
+def inside_edges(mesh, limit, step, sharp=20.0, facets=True, far=(1.0004, 1.03, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 6.0)):
+    """points beside every sharp inside edge of the part (faces that turn in by more than `sharp` deg), at most `step` apart along it, each as far off both faces as the
+    other: far x limit, and over the facets on both sides within 0.5 mm of the edge (two such edges close together hold the most between them). A round cutter leaves the most there"""
+    k = np.flatnonzero(~mesh.face_adjacency_convex & (mesh.face_adjacency_angles > math.radians(sharp)) & (mesh.face_adjacency_angles < math.radians(175)))
+    out, on = [np.zeros((0, 3))], []
+    for e in k:
+        a, b = mesh.vertices[mesh.face_adjacency_edges[e]]
+        n1, n2 = mesh.face_normals[mesh.face_adjacency[e]]
+        o, n = (n1 + n2) / (1 + float(n1 @ n2)), max(1, int(math.ceil(float(np.linalg.norm(b - a)) / step)))
+        c = a + (np.arange(n) + 0.5)[:, None] / n * (b - a)
+        out.append((c[None] + limit * np.array(far)[:, None, None] * o).reshape(-1, 3))
+        on.append(c)
+    if on and facets:
+        from scipy.spatial import cKDTree
+        tree = cKDTree(np.concatenate(on))
+        part = mesh.submesh([np.unique(mesh.face_adjacency[k])], append=True, repair=False)
+        P, N, _ = surface_points(part, max(0.5 * step, math.sqrt(part.area / 1e6)))
+        m = tree.query(P, distance_upper_bound=0.5)[0] < 0.5
+        out.append((P[m][None] + limit * np.array(far)[:, None, None] * N[m][None]).reshape(-1, 3))
+    return np.concatenate(out)
+
+
 # ---------------------------------------------------------------- points: in the stock, in the part
 
 @nb.njit(cache=True)
 def _stock(P, block, G, Z, skip, sure, out):
-    """is each point (part frame) stock. sure: lowest of the centres round it, else the nearest centre. skip[q]: a setup not to ask"""
+    """is each point (part frame) stock. sure 1: lowest of the centres round it, 2: the highest, 0: the nearest centre. skip: a setup not to ask"""
     for q in range(P.shape[0]):
         out[q] = True
         for c in range(3):
@@ -269,7 +461,11 @@ def _stock(P, block, G, Z, skip, sure, out):
             g = G[k]
             a, b, c = P[q, 0] - g[9], P[q, 1] - g[10], P[q, 2] - g[11]
             x, y, z = g[0] * a + g[1] * b + g[2] * c, g[3] * a + g[4] * b + g[5] * c, g[6] * a + g[7] * b + g[8] * c
-            h = _lohi(g, Z, x, y)[0] if sure else _get(g, Z, int(math.floor((x - g[12]) / g[14])), int(math.floor((y - g[13]) / g[14])))
+            if sure:
+                lo, hi = _lohi(g, Z, x, y)
+                h = lo if sure == 1 else hi
+            else:
+                h = _get(g, Z, int(math.floor((x - g[12]) / g[14])), int(math.floor((y - g[13]) / g[14])))
             if z > h - FILM:
                 out[q] = False
                 break
@@ -321,6 +517,12 @@ class Solid:
         _inside(np.ascontiguousarray(P), *self.a, out)
         return out
 
+    def top(self, xy):
+        """highest point of the part over each xy, -inf beside it"""
+        out = np.zeros(len(xy))
+        _part_top(np.ascontiguousarray(xy, dtype=float), *self.a, out)
+        return out
+
     def dist(self, P, cap=None):
         """3D distance, exact; with cap: no more than that; without, points surely over the limit from the samples (see sampled)"""
         P = np.ascontiguousarray(P)
@@ -332,10 +534,21 @@ class Solid:
         return d
 
 
-def stock_has(P, block, done, sure=True, skip=-1):
-    """bool per point (part frame): still stock after `done`"""
-    out = np.zeros(len(P), bool)
-    _stock(np.ascontiguousarray(P, dtype=float), np.asarray(block, float), *_pack(done), skip, sure, out)
+def stock_has(P, block, done, sure=True, skip=-1, paths=None):
+    """bool per point (part frame): still stock after `done`. paths: [Path] of the same setups; they settle every point that the pixels round it do not"""
+    def ask(P, sure):
+        out = np.zeros(len(P), bool)
+        _stock(np.ascontiguousarray(P, dtype=float), np.asarray(block, float), *_pack(done), skip, sure, out)
+        return out
+    out = ask(P, int(sure))
+    if paths is None:
+        return out
+    k = np.flatnonzero(ask(P, 2) & ~ask(P, 1))
+    out[k] = True
+    for i, p in enumerate(paths):
+        if i != skip:
+            k = k[out[k]]
+            out[k] = ~p.took(P[k])
     return out
 
 
@@ -462,7 +675,7 @@ def _lattice(ax, fn, moved=None):
     return out
 
 
-def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=40, lattice=1.2e7, names=(), cutters=()):
+def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=40, lattice=1.2e7, names=(), cutters=(), paths=None):
     """The finished part, all setups together. -> dict(pass, gouge, leftover, hidden, volume_mm3, ...), places in the part frame.
 
     gouge: every pixel column of every setup is exact where it was cut; the part material it took is probed from the cut up to the part's top there; the depth is the
@@ -472,6 +685,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     on the block's faces and, at least, of the surface samples. An island lists its depth, its bounding box, area_mm2 (part surface covered by it) and volume_mm3.
     Whether a point is over the limit is exact; the deepest point of an island is picked by sampled distances, its depth_mm is exact again. volume_mm3: a sum over the lattice,
     each wall to half a pixel. names: [{"name", "box": [x0, y0, z0, x1, y1, z1]}] puts all leftover in a box under that name. cutters: radii in the job, for the cause at the worst point.
+    paths: the Path of every setup, see stock_has; with them also (d): along every sharp inside edge, off both faces by the limit and more.
     worst_below / worst_above: largest 3D distance, in tolerance or not, of any cut point of the finished surface from the part."""
     block = np.asarray(block, float)
     b = block.reshape(2, 3)
@@ -494,7 +708,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     P, N, A = surface_points(mesh, step)
     solid.sampled(P, step, L)
     q = P + N * (L + 1e-6)
-    on = np.flatnonzero(stock_has(q, block, done))
+    on = np.flatnonzero(stock_has(q, block, done, paths=paths))
     on = on[~solid.inside(q[on])]
     on = on[solid.dist(q[on], 2 * L + 0.01) > L - 1e-9]
     lP, lD = q[on].copy(), np.full(len(on), L)
@@ -502,7 +716,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     while len(live) and t < 1e3:
         t = max(1.25 * t, t + 0.5 * px)
         p = P[on[live]] + N[on[live]] * t
-        ok = stock_has(p, block, done)
+        ok = stock_has(p, block, done, paths=paths)
         live, p = live[ok], p[ok]
         d = solid.dist(p)
         ok = (d > 0.6 * t) & ~solid.inside(p)                       # past the middle of a gap the other side is nearer
@@ -515,7 +729,7 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     below, above = [0.0, None], [0.0, None]
 
     def add(p, skip=-1):
-        p = p[stock_has(p, block, done, skip=skip)]
+        p = p[stock_has(p, block, done, skip=skip, paths=paths)]
         if skip >= 0:                                               # less than FILM of the block left under the cut: cut through
             q = p - FILM * done[skip][0].up
             p = p[((q >= b[0]) & (q <= b[1])).all(1)]
@@ -548,10 +762,18 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
     for a in range(0, len(p), 2000000):
         far[a:a + 2000000] = ~solid.inside(p[a:a + 2000000])
     p = p[far]
-    p = p[stock_has(p, block, done)]
+    p = p[stock_has(p, block, done, paths=paths)]
     d = solid.dist(p)
     ok = d > L + 1e-7
     Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.full(int(ok.sum()), cell))
+    # (d) inside edges
+    if paths is not None:
+        p = inside_edges(mesh, L, max(px, 0.1))
+        p = p[stock_has(p, block, done, paths=paths)]
+        p = p[~solid.inside(p)]
+        d = solid.dist(p, FAR)
+        ok = d > L + 1e-7
+        Ps.append(p[ok]), Ds.append(d[ok]), a_s.append(np.zeros(int(ok.sum()))), Vs.append(np.zeros(int(ok.sum())))
     Ps, Ds, a_s, Vs = map(np.concatenate, (Ps, Ds, a_s, Vs))
     size = max(size, 1.05 * s)
     free, groups = np.ones(len(Ps), bool), []
@@ -566,10 +788,11 @@ def judge_all(mesh, block, done, px, gouge_tol=0.02, leftover_limit=0.05, most=4
                 "islands": groups, "count": len(groups) + max(0, (int(_islands(Ps[free], size)[1]) if free.any() else 0) - most)}
     w = max([hf.px for _, hf in done] + [0.0])
     r2 = math.sqrt(2.0)
+    wl = 0.0 if paths is not None else w
     return {"note": NOTE, "pass": not len(gD) and not len(Ds), "gouge": gouge, "leftover": leftover, "gouge_tol_mm": gouge_tol, "leftover_limit_mm": L,
             "volume_mm3": round(vol, 2), "part_mm3": round(float(mesh.volume), 2), "setups": len(done),
             **{n: {"mm": round(w[0], 5), "at": None if w[1] is None else [round(float(v), 3) for v in w[1]]} for n, w in (("worst_below", below), ("worst_above", above))},
-            "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * w, 4), "skin_width_mm": round(3 * step + 2 * r2 * w, 4), "lump_radius_mm": round(1.74 * s + r2 * w, 4),
+            "hidden": {"gouge_mm": round(gouge_tol + r2 * w, 4), "skin_mm": round(L + r2 * wl, 4), "skin_width_mm": round(3 * step + 2 * r2 * wl, 4), "lump_radius_mm": round(1.74 * s + r2 * wl, 4),
                        "px_mm": w, "surface_step_mm": round(step, 4), "lattice_mm": round(s, 4),
                        "text": "a gouge up to gouge_mm deep can pass (beside a wall; into a floor only up to the tolerance). Stock on a face passes unseen only if thinner than skin_mm "
                                "or narrower than skin_width_mm; stock away from the surface only if no ball of lump_radius_mm fits in it"}}

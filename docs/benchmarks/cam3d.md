@@ -32,11 +32,13 @@ It still fails, because these are in the part (`features` in the job names them,
 
 | Feature | Stock left, deepest | Cause |
 |---|---|---|
-| flat pocket in the slot's ceiling, 40.1 x 36.2 x 1.7 mm | 1.82 mm, about 2170 mm3 | no direction sees it; closed on all sides inside a 7.9 mm slot |
+| flat pocket in the slot's ceiling, 40.1 x 36.2 x 1.7 mm | 1.83 mm, about 2170 mm3 | no direction sees it; closed on all sides inside a 7.9 mm slot |
 | plunger bore d 8.0 x 17.4 mm in the slot's floor | 4.12 mm, about 940 mm3 | the slot is its only opening, with 16 mm of wedge over that |
-| two insert holes d 5.6 x 5 mm behind a d 4.2 neck | 0.67 mm, 43 mm3 each | undercut from the only open side |
-| four long edges of the 36.45 x 7.9 mm slot | 0.83 to 1.68 mm (the upper two run into the pocket), 46 to 82 mm3 each | sharp internal corners: a 6 mm cutter leaves 1.24 mm, any cutter leaves 0.41 of its radius |
+| two insert holes d 5.6 x 5 mm behind a d 4.2 neck | 0.70 mm, 43 mm3 each | undercut from the only open side |
+| four long edges of the 36.45 x 7.9 mm slot | 0.88 to 1.86 mm (the upper two run into the pocket), 46 to 82 mm3 each | sharp internal corners: a 6 mm cutter leaves 1.24 mm, any cutter leaves 0.41 of its radius |
 | two ends of the 0.5 mm floor chamfer beside the round relief wall | 0.38 mm, under 0.3 mm3 each | needs a radius under about 0.67 mm at 22 mm depth |
+
+The judge that asks at the moves found one more on 2 Jan 2027, 0.11 mm on a 0.5 mm wide facet at the back end: `cleanup` and a finer pass over that end in the last setup take it off.
 
 It is a printed part. To mill it: split it at the slot, or open the pocket and the plunger bore to the outside and give the slot round corners.
 
@@ -52,8 +54,31 @@ Checked against closed forms (`tests/test_cam3d_setups.py`): a sphere from 2 and
 Faults put into a box with two 30 deg holes, planned, posted and replayed: tilt 0.5 deg wrong, zero 0.1 mm wrong, any one of the setups left out: all fail. A short drill used before the step
 that makes room for its holder: collision; in the right order none.
 
-What the judge can miss is in every report under `hidden`. At 0.1 mm pixels and limits 0.02 / 0.05: a gouge into a wall up to 0.16 mm, a skin of stock up to 0.19 mm or narrower than about 0.6 mm, a lump
-inside a hidden cavity under about 0.5 mm radius.
+What the judge can miss is in every report under `hidden`. At 0.1 mm pixels and limits 0.02 / 0.05: a gouge into a wall up to 0.16 mm, a patch of stock over the limit narrower than 0.3 mm that is not
+within 0.5 mm of a sharp inside edge, a lump inside a hidden cavity under about 0.17 mm radius.
+
+## Automatic plans (`cam3d_auto`), and exams on parts it had not seen
+The verb picks setups, tools, rest passes and order, tries the plan, adds what the leftover asks for, and tries again (at most 4 repairs). Three answers: **pass**; **impossible**: everything else passes and at least one
+place is left that no cutter of the crib gets at from any of about 30 directions, with the place, the cutter it would take, and a proof by branch and bound; **fail**: anything else. The crib (0.5 to 16 mm) is assumed.
+
+Random parts of `tools/fuzz_cam3d.py auto`, 25 per seed, limits 0.02 / 0.05 mm. A second test that shares no code with the planner (a cloud of surface points, cutter places tried one by one) checks each "impossible".
+
+| Seeds | Seen before by the planner's author | Pass | Impossible | Fail | Second test of the "impossible" places |
+|---|---|---|---|---|---|
+| 950-954 | yes, rerun after the repair below | 100 | 25 | 0 | 104 confirmed, 7 on the edge, 0 refuted |
+| 1000-1004 | no | 91 | 31 | 2 | 1 input that is not watertight was refused; both fails repaired afterwards, each with a test |
+| 1200-1204 | no, after those repairs | 110 | 15 | 0 | 65 confirmed, 4 on the edge, 0 refuted |
+
+Nearly all "impossible" places are sharp inside corners. A cutter of diameter d leaves 0.146 d in a square one, so the 0.05 mm limit takes 0.34 mm or less and the smallest in the crib is 0.5 mm.
+
+Real Stinger parts from their STEP files, block 1 mm larger in plan and 0.5 mm above and below, nothing else given: moving_jaw_0, drum_axle, trunnion_idle_shaft, geneva_hub, geneva_driver_hub (3 setups),
+reducer_flange_plate, drum_front_flange, drum_rear_plate and tower_top_plate (2 setups each, as all but the driver hub) all pass, 12 to 451 s of planning. drum_core and trunnion_drive_shaft are impossible with this crib: their bores are deeper than
+its longest necks (the shaft: 84 mm of reach at 9.49 mm or less; the crib has 67 mm). Small parts with many sharp corners take up to 7 minutes.
+
+**A false pass, found 2 Jan 2027.** The first count for the seeds 950-954 was 105 pass and 20 impossible. Five of the passes were wrong: the judge looked at pixels 0.1 mm apart, and the strip over the limit in a square
+corner is 0.03 mm wide. Four parts of an earlier exam gave it away: first called impossible, then passed by the same tools. Now every point that the pixels do not settle is asked at the moves of the posted text, in closed form,
+and the sharp inside edges have points of their own (`Path`, `inside_edges` in `cam3d_setups.py`; check `inside_corners` for jobs with one or two sides). The planner's cleanup uses the same points. Against a closed form:
+0.5 mm in a square corner leaves 0.0732 mm, and the judge now says 0.06 to 0.0732 at any turn of the part against the grid.
 
 ## What was wrong before
 With rough + finish alone the flange (one setup) had 1050 mm2 of stock left, up to 0.93 mm. Two planner bugs, both fixed in `cam_finish.py`:
@@ -74,7 +99,6 @@ about 1 mm when a ledge is narrower than the cutter: without it the tower plate 
   radius in plan view at that height.
 - **Open surfaces** that still slope at the lowest point (the pebble) keep up to 0.026 mm at that edge, because the cutter stops at the underside.
 - Between pixel centres nothing is seen: `judge.hidden` in the report says how much can hide.
-- **Random small parts.** 125 random parts (`tools/fuzz_cam3d.py plan`, seeds 3-6 and 21, 1 Jan 2027): no gouge, collision, rapid through stock or unusable coordinate.
-  62 of them still end with leftover over 0.05 mm that the judge labels reachable, and so fail. The label is conservative: it shrinks each cutter by 0.75 pixel, so a 3.0 mm
-  flat counts as fitting a 2.9 mm slot. A section-offset check of a sample of those pixels found room for the cutter on 7 of the 125 parts, 2 of them over 0.055 mm.
+- **Random small parts** with the tools of a fixed job (`plan`, seeds 3-6 and 21, 1 Jan 2027): no gouge, collision, rapid through stock or unusable coordinate; 62 of 125 kept stock over the limit. Every one of them
+  lacked a cutter that the part needs; `cam3d_auto` picks it, see above.
 - **Engagement.** Roughing with a bull or ball nose can pass the asked engagement: 9 of 101 random parts went over 84 deg at a limit of 80, worst 96 (108 on any seed).

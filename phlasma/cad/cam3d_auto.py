@@ -759,13 +759,18 @@ def _largest(view, q, n, kind, hi):
 
 
 def demands(P, at, box=None):
-    """points that have to be free of stock for the place `at` to be in tolerance, each (point, direction away from the surface): at itself, the point 1.15 limits off the
-    surface below it, 1.15 limits off both faces of a concave edge beside it, and, straight below at in every setup that looks at it, the lowest point in the island's box"""
+    """points that have to be free of stock for the place `at` to be in tolerance, each (point, direction away from the surface): at itself, the point 1.0004 limits off the
+    surface below it, as far off both faces of a concave edge beside it, and, straight below at in every setup that looks at it, the lowest point in the island's box.
+    Third entry: for a point over the surface or beside an edge the one 0.94 limits off, what a tool should get at so that it does not depend on the last um; None for others"""
     import trimesh
+    edge = {}
     m, L = P.mesh, 1.15 * P.opts["lim"]
     p, d, f = trimesh.proximity.closest_point(m, at[None])
     n = (at - p[0]) / float(d[0]) if d[0] > 1e-6 else m.face_normals[f[0]]
-    out = [(at, n)] + ([(p[0] + L * n, n)] if d[0] > L else [])
+    out = [(at, n)]
+    if d[0] > 1.0004 * P.opts["lim"]:
+        edge[1] = p[0] + 0.94 * P.opts["lim"] * n
+        out.append((p[0] + 1.0004 * P.opts["lim"] * n, n))
     k = np.flatnonzero(~m.face_adjacency_convex & (m.face_adjacency_angles > math.radians(20)) & (m.face_adjacency_angles < math.radians(175)))
     if len(k):
         a, b = (m.vertices[m.face_adjacency_edges[k, i]] for i in (0, 1))
@@ -777,7 +782,8 @@ def demands(P, at, box=None):
                 n1, n2 = m.face_normals[m.face_adjacency[k[i]]]
                 s = min(max(t[i], L / max(np.linalg.norm(u[i]), 1e-9)), 1 - L / max(np.linalg.norm(u[i]), 1e-9)) if np.linalg.norm(u[i]) > 2 * L else 0.5
                 o = (n1 + n2) / max(1 + float(n1 @ n2), 0.05)
-                out.append((a[i] + s * u[i] + L * o, o / np.linalg.norm(o)))
+                edge[len(out)] = a[i] + s * u[i] + 0.94 * P.opts["lim"] * o
+                out.append((a[i] + s * u[i] + 1.0004 * P.opts["lim"] * o, o / np.linalg.norm(o)))
     solid = S3.Solid(m, np.concatenate(m.bounds + [[-1], [1]]))
     for k_ in P.order if box is not None else ():
         u = P.cover["views"][k_].up
@@ -790,17 +796,22 @@ def demands(P, at, box=None):
             c, e, _ = trimesh.proximity.closest_point(m, y[None])
             out.append((y, (y - c[0]) / max(float(e[0]), 1e-9)))
     q = np.array([x for x, _ in out])
-    ok = (solid.dist(q, 1.0) > P.opts["lim"] * 1.02) & ~solid.inside(q)
+    need = np.full(len(q), P.opts["lim"] * 1.02)
+    need[list(edge)] = P.opts["lim"] * 1.0002                       # nearer to another face than that: not asked to be free
+    ok = (solid.dist(q, 1.0) > need) & ~solid.inside(q)
     ok[0] = True
-    return [x for x, g in zip(out, ok) if g]
+    return [(*x, edge.get(i)) for i, (x, g) in enumerate(zip(out, ok)) if g]
 
 
 def trace(P, at, box=None):
     """why stock is left at a place (part frame): dict(cause, setup (index) | None, tool, text). Tools of the job in the setups there are, then the crib in them, then the
     crib from every candidate direction; only when all of that fails for a point that has to be free is the place called impossible, with the size and reach it would take"""
     got = []
-    for q, n in demands(P, np.asarray(at, float), box):
-        got.append({**_trace(P, q, n), "spot": [round(float(v), 4) for v in q], "normal": [float(v) for v in n]})       # the very point that the claim is about
+    for q, n, better in demands(P, np.asarray(at, float), box):
+        c = _trace(P, q, n)
+        if c["possible"] and better is not None and (b := _trace(P, better, n))["possible"]:
+            c = b
+        got.append({**c, "spot": [round(float(v), 4) for v in q], "normal": [float(v) for v in n]})       # the very point that the claim is about
     no = [c for c in got if not c["possible"]]
     if no:
         return min(no, key=lambda c: (LAST.index(c["cause"]), c.get("needs_d_mm", 0.0)))

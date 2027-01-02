@@ -19,7 +19,8 @@ import re
 import sys
 import tempfile
 
-os.environ.setdefault("NUMBA_NUM_THREADS", "1")
+if "numba" not in sys.modules:                                      # it must not change under a numba that runs already
+    os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 import numba as nb  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -941,7 +942,7 @@ def second_opinion(mesh, spot, flat_d, ball_d, step=0.02):
     Shares nothing with cam3d_auto: a cloud of surface points, cutter places tried one by one on a `step` grid. A bigger flat (ball) holds a smaller one that also takes the
     point, so the smallest of each kind speaks for all. -> "confirmed" (none, not even 0.01 mm thinner), "refuted" (one fits as it is, direction), "on the edge" """
     import itertools
-    q, edge = np.asarray(spot, float), False
+    q, edge, fine = np.asarray(spot, float), False, None
     S = surface_cloud(mesh, q)
     for u in itertools.product((0, 1, -1), repeat=3):
         if not any(u):
@@ -960,9 +961,15 @@ def second_opinion(mesh, spot, flat_d, ball_d, step=0.02):
             tip = -(r - np.sqrt(np.maximum(r * r - (a ** 2).sum(1), 0))) if ball else np.zeros(len(a))
             C = np.column_stack([p[0] + a[:, 0], p[1] + a[:, 1], p[2] + tip])
             N = P[(np.abs(P[:, :2] - p[:2]).max(1) < 2 * r) & (P[:, 2] > p[2] - 2 * r)]
-            if _room(C, N, r, ball, 0.0) >= 0:
-                return "refuted", u
-            edge |= _room(C, N, r, ball, 0.01) >= 0
+            k = _room(C, N, r, ball, 0.0)
+            if k >= 0:                                              # what stands between the points of the cloud can only speak against it: ask again, denser
+                if fine is None:
+                    fine = surface_cloud(mesh, q, 2.2 * r, 0.01) @ R.T, tuple(u)
+                F = fine[0] if fine[1] == tuple(u) else surface_cloud(mesh, q, 2.2 * r, 0.01) @ R.T
+                F = F[(np.abs(F[:, :2] - p[:2]).max(1) < 2 * r) & (F[:, 2] > p[2] - 2 * r)]
+                if _room(C, F, r, ball, 0.0) >= 0:
+                    return "refuted", u
+            edge |= k >= 0 or _room(C, N, r, ball, 0.01) >= 0
     return ("on the edge" if edge else "confirmed"), None
 
 
