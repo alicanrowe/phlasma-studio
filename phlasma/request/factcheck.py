@@ -872,7 +872,7 @@ class _Checker:
                 m = sum(np.linalg.norm(x[0]) for x in g)
                 at = sum(np.linalg.norm(x[0]) * x[2] for x in g) / m if m > 1e-9 else g[0][2]
                 T = sum(x[1] for x in g) + (sum(np.cross(x[2] - c0, x[0]) for x in g) if c0 is not None else 0)
-                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "around": max((float(np.linalg.norm(w["at"] - c0)) + (float(w["bcd_mm"]) / 2 if w.get("bcd_mm") and int(w.get("count") or 1) > 2 else 0.0) for w in fix), default=0.0), "rows": rows, "on": "+".join(x[3] for x in g)})
+                out.append({"case": c, "F": F, "T": np.asarray(T, float), "M": sum(x[1] for x in g), "r": at - c0 if c0 is not None else None, "n": fix[0]["n"] if fix else None, "around": max((float(np.linalg.norm(w["at"] - c0)) + (float(w["bcd_mm"]) / 2 if w.get("bcd_mm") and int(w.get("count") or 1) > 2 else min(float(w["dx"]), float(w["dy"])) / 2 if w["kind"] == "bolt_pattern" and w.get("dx") and w.get("dy") and int(w.get("count") or 1) > 3 and w.get("layout") == "rect" else 0.0) for w in fix), default=0.0), "rows": rows, "on": "+".join(x[3] for x in g)})
         return out
 
     def f_load(self, f):

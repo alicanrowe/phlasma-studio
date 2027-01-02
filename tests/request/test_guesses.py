@@ -119,3 +119,13 @@ def test_a_load_along_the_line_of_holes(force, ok):
     fact = {"fact": "load", "force_n": 4000, "direction": "along", "quote": "Braking load is 4 kN along the line of the holes"}
     r = J.fact_rows(Box(110, 60, 12).solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)
     assert all(x["ok"] for x in r) is ok
+
+
+@pytest.mark.parametrize("dx,ok", [(80.0, True), (16.0, False)])          # four bolts round the load carry it across the plate; a tight group at the foot of a post does not
+def test_a_load_in_the_middle_of_four_bolts_is_across(dx, ok):
+    from build123d import Box
+    from phlasma.request import judge as J
+    spec = {"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "+z", "at": [0, 0, 12], "d_mm": 9, "count": 4, "layout": "rect", "dx": dx, "dy": 60.0 if ok else 16.0},
+                           {"id": "b", "role": "load", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "d_mm": 10, "count": 1, "layout": "single"}], "loads": [{"on": "b", "force_n": [0, 0, 1500]}]}
+    fact = {"fact": "load", "force_n": 1500, "direction": "across", "quote": "pushes up with 1.5 kN"}
+    assert all(x["ok"] for x in J.fact_rows(Box(100, 80, 12).solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)) is ok

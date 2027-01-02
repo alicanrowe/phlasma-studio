@@ -1228,7 +1228,7 @@ def ground(spec, text=None, collect=False):
             if not _holds(d["value"], val) and not (outside and isinstance(d["value"], (int, float)) and abs(d["value"] - val) <= 5e-3 * abs(val)):
                 bad.append(f"derived: {d['key']} says {d['value']}, but {d['expr']} is {val:g}")
             for i, t in enumerate(q):                              # "1/16 in" worked out as 25.4/16: the value is the text's own number
-                if isinstance(t["v"], (int, float)) and _from_text(t, _KIND_OF.get(key, "L"), d["value"]):
+                if isinstance(t["v"], (int, float)) and isinstance(d["value"], (int, float)) and _from_text(t, _KIND_OF.get(key, "L"), d["value"]):
                     hits[i].add(path)
             for n in nums:
                 if any(_close(n, float(x)) for w in re.findall(r"(\d+)\s*/\s*(\d+)", text) for x in w):          # the two halves of a fraction in the text
