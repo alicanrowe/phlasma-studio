@@ -4,6 +4,7 @@ import {
   BackSide, Color, DirectionalLight, DoubleSide, FrontSide, Group, HalfFloatType, LinearFilter, Mesh, MeshBasicMaterial, MeshDepthMaterial, MeshPhysicalMaterial, OrthographicCamera, PMREMGenerator, PlaneGeometry,
   Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget,
 } from '/vendor/three.module.js';
+import { isWood, wood } from './wood.js';
 
 /** softboxes painted on the inside of a sphere. Z is up; +Y points away from the camera, because the lights follow it round. */
 export function studioLight(renderer) {
@@ -72,7 +73,7 @@ const SOFT = ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleave
 export const TAPS = { value: 20 };
 /** three would look the shadows up once for each lamp and the metal again for what it reflects: here the metal looks once */
 const ONCE = ShaderChunk.lights_fragment_begin.replace(/#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS \)/g, '#if 0');
-const soften = (sh) => { sh.uniforms.uTaps = TAPS; sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
+export const soften = (sh) => { sh.uniforms.uTaps = TAPS; sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', SOFT); };
 
 const GRAIN = `
 float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -86,7 +87,7 @@ float ph_streak(vec2 p, float fine){ // long along x, hair-thin across y; each o
 
 /** the softboxes stand near the work, not at infinity: what a face reflects shifts from one end of it to the other, which is what gives flat metal its falloff */
 export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
-const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
+export const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
   plate: { mode: 1, flat: 0.29, side: 0.42, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet
@@ -113,14 +114,14 @@ export function finishOf(part, box, geos = []) {
   const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
-  return { id, ...f, round, axis, grain, mid: c, size: Math.max(...e), cut: part?.cut ?? null };
+  return { id, ...f, round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null };
 }
 
 /** a real surface: the run's own colour, metalness and roughness, and the marks the tool left in it */
 export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
-  if (!fin) return mat;
+  if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
   const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker, cooler-looking of the two and takes a finer grain
   if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.62);
   if (fin.color) mat.color.setRGB(...fin.color);

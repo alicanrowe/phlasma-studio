@@ -7,6 +7,7 @@ import { loadGLB } from './glb.js';
 import { bevels, creases, rims } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, onto, smoothAt, smoothStress } from './smooth.js';
+import { isWood } from './wood.js';
 import { bindTrim } from './trim.js';
 import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, patch, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
@@ -144,7 +145,7 @@ export class Viewer {
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
       const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(open ? { ...p, cut: boxOf(geos[i]).min.y } : p, open && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
-      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || ['thread', 'music_wire'].includes(p.material?.id) ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : ['motor', 'cast_aluminium'].includes(p.material?.id) ? { edges: 0.3 } : {});
+      const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || ['thread', 'music_wire'].includes(p.material?.id) ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : ['motor', 'cast_aluminium'].includes(p.material?.id) ? { edges: 0.3 } : isWood(p.material?.id) ? { edges: 0.28 } : {});
       g.userData.round = ['motor', 'cast_aluminium'].includes(p.material?.id) || !form && !cloth && (!!p.section_glb && !!open || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (open) g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; }); // the half that is left would keep the light off what it holds
       else if (see) { g.userData.context = true; this.faint(g, 0.07, 0.42); }
       if (k >= 0) { g.children.forEach((x) => { if (solid(x)) x.userData.own = true; }); g.userData.bend = { joint: joints[k], a: geos[i].map((q) => q.getAttribute('position').array), b: bends[k].map((q) => q.getAttribute('position').array), at: null }; }
