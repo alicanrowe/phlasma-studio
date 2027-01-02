@@ -1,4 +1,6 @@
 """A plate with something standing out of it: a peg or a post square to the plate, or a narrow arm whose working face is square to the plate (a hook when something just hangs on it)."""
+import re
+
 from ._build import arm_end, AX, CLR, MILL_R, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, UP
 
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}
