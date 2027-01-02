@@ -635,7 +635,7 @@ def material_props(name=None, E=None, nu=None, sy=None, stated=None):
             if v is None:
                 taken += [what] if known is not None else []
             elif isinstance(v, (int, float)) and known and v > TYPED_OVER * known and not (isinstance(stated, str) and stated.strip()):
-                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: one of the two is wrong. Remove the number or name the "
+                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: that is not {name} but another metal, or the number is wrong. Remove the number or name the "
                                  "right material; if the number is right, say where it comes from in values_from, e.g. \"mill certificate 1234\"")
             else:
                 typed.append(f"{what} {v:g} MPa" if isinstance(v, (int, float)) else what)

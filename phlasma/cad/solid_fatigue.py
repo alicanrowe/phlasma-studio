@@ -851,8 +851,8 @@ def _check(spec, base):
         E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (KeyError, TypeError) as e:
         raise _bad(f"unknown material {e}")
-    except ValueError:
-        raise _bad("give a material by name, or E_mpa, nu, yield_mpa and sut_mpa")
+    except ValueError as e:
+        raise _bad(str(e) if "typed beside" in str(e) else "give a material by name, or E_mpa, nu, yield_mpa and sut_mpa")
     SC.check_material(E, sy, "solid_fatigue")
     if sy is None:
         raise _bad("needs yield_mpa: an S-N curve says nothing about a part that yields")
