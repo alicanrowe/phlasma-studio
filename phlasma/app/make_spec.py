@@ -623,6 +623,9 @@ def edit(text, job):
             v = now[got["key"]] + (-1 if re.search(rf"\b(?:{LESS}|reduce|lower|decrease|shorten|cut)\b", step[0]) else 1) * v
         put[got["key"]] = int(round(v)) if got.get("number") or got["unit"] == "" and v == round(v) else round(v, 4)
         t = t[:a] + re.sub(r"[a-z0-9.\"]", " ", near) + t[b:]
+    safe = next((i for i in ins if re.search("Safety margin", i["label"]) and i["type"] == "number" and isinstance(i["value"], (int, float))), None)
+    if safe and not put and not unread and re.fullmatch(r"\W*(?:(?:please|make|it|this|build|a|bracket|part|the)\s+)*(?:stronger|sturdier)\W*", t):          # how much stronger is the person's to say
+        return P.how_much("make", "cad", job, safe["key"], safe["value"], safe["max"])
     # ---- a comparison without a number
     for m in list(re.finditer(rf"\b(?:(?:a )?(bit|little|much|lot)\s+)?({MORE}|{LESS})\b", t)):
         word = m[2]

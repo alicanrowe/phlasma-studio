@@ -590,6 +590,9 @@ def edit(text, verb, job, units=None):
     used = set(put)
     left, sized = _bare(left, verb, spec, now, used, key_near, compared, re.search(r"\d", t))
     kept = sized.pop("refused", "") or (_no_less(lower, verb, spec[words.MARGIN[verb]], now) if lower and verb in words.MARGIN else "")
+    ask = sized.pop("ask", None)
+    if ask and not put and len(sized) == 1 and not kept and not unread:
+        return how_much(verb, CATALOG[verb]["module"], job, ask, now[ask], spec[ask]["max"])
     metal = only_in(_clean(text), verb, True)
     if kept and held_now(job) and not put:          # a size someone fixed is the one thing that can keep it heavier than it needs to be
         put.update(dict.fromkeys(held_now(job)))
@@ -629,6 +632,15 @@ def _no_less(word, verb, i, now):
     if word in ("weaker", "lower"):
         return f"{keep} To change it, say the number you want."
     return f"It's already the lightest that holds what you asked for. To go lighter, ask for a smaller {joined(ask)}{other}. {keep}".replace(" and ", " or ", 1)
+
+
+def how_much(verb, module, job, k, was, most):
+    """the answer to "stronger" alone: three margins to pick from, none of them guessed: 2.5, 3 and 4 where it is 2"""
+    from .words import num
+    steps = sorted({min(most, math.ceil(was * f * 2 - 1e-9) / 2) for f in BY[True]})
+    steps = [int(v) if v == int(v) else v for v in steps if v > was]
+    return {"edit": True, "verb": verb, "module": module, "set": {}, "job": {q: v for q, v in job.items() if v is not None}, "changes": [], "understood": "", "assumed": [], "missing": [], "unread": [], "unread_say": "", "units": {},
+            "refused": f"How much stronger? It's built to hold {num(was)} times its load now." if steps else f"It's already built to hold {num(was)} times its load, the most there is here.", "offers": [{"text": f"{num(v)} times", "set": {k: v}} for v in steps]}
 
 
 def offers(verb, job, units=None):
@@ -680,6 +692,8 @@ def _bare(left, verb, spec, now, used, key_near, compared, numbers):
         left = blank
         used.add(k)
         out[k] = to, "no number in the text, so this is a guess to start from"
+        if margin and not m[1]:          # how much stronger is the person's to say
+            out["ask"] = k
     return left, out
 
 
