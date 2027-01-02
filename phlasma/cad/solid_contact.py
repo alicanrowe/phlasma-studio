@@ -142,7 +142,7 @@ FREE_TRAVEL_LOAD = 1e-3  # MY CHOICE: this fraction of the first load step close
 FREE_TRAVEL = 0.1        # MY CHOICE: and its motion counts as free travel if it is at least this much of the motion under the full step; else there was no gap
 HERTZ_SMALL = 0.1        # MY CHOICE: Hertz holds for a patch whose half-width is at most this share of the radius (half-space theory wants it small)
 HERTZ_ZONE = 4.0         # MY CHOICE: it speaks for this many half-widths around the contact, or two facets if that is more; any other face of the part must lie further off
-HERTZ_BAND = 0.05        # MY CHOICE: allowance on top of it
+HERTZ_FACET = 0.7        # elements of this many half-widths at the contact are advised: with 1.0 a crown on a plate touched at too few nodes to stand, with 0.7 it passed (2 Jan 2027)
 IDLE = 0.01              # MY CHOICE: a rigid motion is driven by nothing when every load and contact pushes along it with less than this share of its force
 SLIP_TOL = 1e-8          # largest change of a traction in the last friction step, of the peak pressure (so relative to the load)
 MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
@@ -1759,7 +1759,7 @@ class ContactModel:
     def rims(self, b):
         """(which nodes of body b, those that carry a stress, are judged by themselves; von Mises stress led back to the rims of its supports; places of
         those). Elastic stress is endless at the rim of a clamped face: read as solid_common reads it for the static check, from one wall thickness away
-        (0.4 on a stub) in a straight line to the edge. A node nearer to a loaded contact point than to the rim keeps its own stress."""
+        (0.4 on a stub) in a straight line to the edge. A node on a hole or fillet keeps its own stress but for 0.4 of its radius beside the rim; one nearer to a loaded contact point than to the rim keeps it too."""
         if getattr(b, "_rims", None) is None:
             X = b.mesh.p.T[: b.nodal_stress().shape[2]]
             b._rims = np.ones(len(X), dtype=bool), np.zeros(0), np.zeros((0, 3))
@@ -1781,7 +1781,10 @@ class ContactModel:
                     use = use[z["of"]]
                     at, of = z["at"][use], z["of"][use]
                     dist, i = cKDTree(at).query(X)
-                    drop = dist < z["start"][of[i]] * z["t"][of[i]]
+                    hollow, ends = M._sharp()[2], b.mesh.edges
+                    R = np.where(hollow, M._hollow_r, np.inf)  # on a hole or fillet only what lies within 0.4 of its radius of the rim is left out
+                    R = np.concatenate([R, np.where(hollow[ends].all(axis=0), R[ends].min(axis=0), np.inf)])[: len(X)]
+                    drop = dist < np.minimum(CM.ZONE * R, z["start"][of[i]] * z["t"][of[i]])
                     for p in self.pairs:
                         on = p.q_p > 0
                         if b in (p.S, p.M) and on.any():
@@ -2334,6 +2337,9 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
     kmax = max(k["max"], r1["kkt"]["max"])
     ok = solved and _fin(kmax) and kmax <= KKT_TOL
     note = "" if solved else ", NOT CONVERGED"
+    thin = [c for c in r2["contacts"] + r1["contacts"] if c.get("hertz")]
+    if not ok and thin:
+        note += f"; {thin[0]['name']!r} touches at only {thin[0]['closed_nodes']} mesh nodes: refine_at that contact with maxh_mm {HERTZ_FACET * thin[0]['hertz']['half_width']:.2g}"
     if not _fin(k["out_of_balance_rel"]) or k["out_of_balance_rel"] > KKT_TOL:
         note += ", a body slides or lifts off: contact cannot hold its load"
     row(f"{name}: the contact solution must settle and balance to {KKT_TOL:g} (got {kmax:.1e}{note}).",
@@ -2378,7 +2384,7 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
         own = max(own, DENT_OVERLAP) if dent else own  # the peak an unresolved edge really has, not the mesh's
         lim = float(spec["max_penetration_mm"]) if spec.get("max_penetration_mm") is not None else own
         v = c["max_penetration_mm"]
-        tell = (f" The facets are too big for the force to land in the right place: refine_at the contact with maxh_mm {hz['half_width']:.2g} is enough, its peak comes from the closed form."
+        tell = (f" The facets are too big for the force to land in the right place: refine_at the contact with maxh_mm {HERTZ_FACET * hz['half_width']:.2g} is enough, its peak comes from the closed form."
                 if hz and not v <= lim else "")
         row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.{CM.loosened(lim, own, 'overlap')}{tell}", "Do the parts stay out of each other?",
             solved and _fin(v) and v <= lim, v, lim, "<=", "mm")
