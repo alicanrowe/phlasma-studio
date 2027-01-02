@@ -1,6 +1,6 @@
 """Plates joined by upright walls: clevises and U brackets (a base with two facing ears), Z and C offset brackets (two parallel faces at different heights) and hat saddles (a raised face
 between two feet)."""
-from ._build import AX, bend, CLR, hole_to_bend, K, MAX, MIN, N, No, Part, S, THICK, UV, family, faces, process_ok, sheet_r, stated_feature, thick, through
+from ._build import AX, bend, CLR, MILL_R, hole_to_bend, K, MAX, MIN, N, No, Part, S, THICK, UV, family, faces, process_ok, sheet_r, stated_feature, thick, through, UP
 
 GAP = {"gap", "ear_gap", "clevis_gap", "fork_gap", "slot_width", "inside_width", "jaw_width", "opening", "inner_width", "ears_gap"}
 EAR = {"ear_thickness", "wall_thickness", "wall", "thickness", "arm_thickness", "web_thickness", "plate_thickness", "side_thickness"}
@@ -117,7 +117,7 @@ def _u(p, spec):
         te, r, fix = tb, sheet_r(p, tb, [f.id for f in F]), False
     else:
         tb = p.var("t_base", lowb, max(hi, 1.5 * lowb), THICK, ids, wall=True)
-        r = p.var("r", 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
+        r = p.var("r", MILL_R if p.proc in ("cnc", None) else 1.0, max(3.0, min(10.0, 0.2 * reach)), {"fillet_r", "fillet"}, ids)
         fix = stated_feature(p, "fillet", r, [f.id for f in F])
     top = S(pa, K(up, tb))          # inner face of the base
     ears = []          # (id, [lo, hi] along c, faces)
@@ -125,10 +125,10 @@ def _u(p, spec):
         kind = _ears_of_bores(p, side)
         d = max(f.d for f in side)
         ring = p.var("ring", max(p.tmin, 0.15 * d), max(1.2 * d, 4 * p.tmin), {"ring_thickness", "wall_around_bore"}, [f.id for f in side], wall=True)
-        D = S(d, K(2, ring))
+        D = UP(S(d, K(2, ring)))
         for f in side:
             if f.coord(k) is None:
-                f.set(k, S(top, K(up, S(r, K(0.5, D), 1.0))), "pin height not stated; the lowest place that leaves the ring around the bore clear of the base")
+                f.set(k, S(pa, K(up, UP(S(tb, r, K(0.5, D), 1.0)))), "pin height not stated; the lowest place that leaves the ring around the bore clear of the base")
         if gap:
             g = gap[0]
             if gap[1] != "eq":
@@ -211,7 +211,7 @@ def _u(p, spec):
             for f in G:
                 f.f = x
                 if f.coord(k) is None:
-                    f.set(k, S(top, K(up, S(r, K(1, S(r, K(2.5, tb))) if sheet else CLR, max(-f.span(k)[0], f.head / 2)))), "height not stated; just clear of the base")
+                    f.set(k, S(pa, K(up, UP(S(tb, r, K(1, S(r, K(2.5, tb))) if sheet else CLR, max(-f.span(k)[0], f.head / 2))))), "height not stated; just clear of the base")
             iv = [S(x, N(te)), x] if s > 0 else [x, S(x, te)]
             far = (MAX if up > 0 else MIN)(*[S(f.coord(k), f.span(k)[1 if up > 0 else 0]) for f in G])
             far = S(far, K(up, e))
@@ -347,7 +347,7 @@ def _z(p, spec, gussets):
     tB = tB if sheet else p.var("t_load", lB, min(max(hi, 1.5 * lB), max(lB, 0.45 * off)), THICK, idB, wall=True)
     tw = tw if sheet else p.var("t_web", p.tmin, hi, {"web_thickness", "wall_thickness", "thickness"}, idA + idB, wall=True)
     if not sheet:
-        r = p.var("r", 1.0, max(2.0, min(8.0, 0.25 * off)), {"fillet_r", "fillet", "inside_radius"}, idA + idB)
+        r = p.var("r", MILL_R if p.proc in ("cnc", None) else 1.0, max(3.0, min(8.0, 0.25 * off)), {"fillet_r", "fillet", "inside_radius"}, idA + idB)
         fix = stated_feature(p, "fillet", r, [f.id for f in F])
     rr = r
     ew, ef = p.var("e_width", 0.0, max(8.0, 0.4 * width)), p.var("e_end", 0.0, 8.0)

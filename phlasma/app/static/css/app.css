@@ -266,7 +266,7 @@ summary:hover{color:#fff}
 .steps{margin-top:12px}.steps li{display:flex;gap:10px;align-items:center;padding:3px 0}.steps i{width:14px;height:14px;display:grid;place-items:center;flex:none}.steps i::before{content:"";width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #7d7d7d}.steps .now{color:#fff}.steps .now i::before{background:#fff;box-shadow:none}.steps .next{color:#a0a0a0}
 .run .line{color:#fff}
 .plot:not(:empty){margin-top:16px}.plot figure{margin:0}.plot svg{width:100%;height:auto;display:block}.plot text{font:400 12.5px var(--text);fill:var(--mid)}.plot figcaption{font-size:.93rem;margin-top:12px}
-.plot .ax{fill:none;stroke:#444}.plot .ok{fill:#fff}.plot .no{fill:none;stroke:#8a8a8a;stroke-width:1.3}.plot .best{fill:none;stroke:#fff;stroke-width:1.5}
+.plot .ax{fill:none;stroke:#444}.plot .need{stroke-dasharray:3 4;stroke:#8a8a8a}.plot .ok{fill:#fff}.plot .no{fill:none;stroke:#8a8a8a;stroke-width:1.3}.plot .best{fill:none;stroke:#fff;stroke-width:1.5}
 
 /* ---- first page */
 .home{padding:clamp(20px,6vh,90px) var(--edge) 80px;width:100%}

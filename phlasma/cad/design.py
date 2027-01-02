@@ -25,7 +25,7 @@ class DesignError(Exception):
 
 # functions allowed in an expression; angles are in degrees
 _FUNCS = {"sind": lambda x: math.sin(math.radians(x)), "cosd": lambda x: math.cos(math.radians(x)), "tand": lambda x: math.tan(math.radians(x)),
-          "asind": lambda x: math.degrees(math.asin(x)), "atan2d": lambda y, x: math.degrees(math.atan2(y, x)), "sqrt": math.sqrt, "abs": abs, "min": min, "max": max}
+          "asind": lambda x: math.degrees(math.asin(x)), "atan2d": lambda y, x: math.degrees(math.atan2(y, x)), "sqrt": math.sqrt, "abs": abs, "min": min, "max": max, "ceil": math.ceil}
 
 
 def _eval(expr, names):

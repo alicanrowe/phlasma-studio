@@ -1,9 +1,11 @@
 """T bracket: a plate screwed to a wall, with a shelf standing out from its middle, so that the screws sit above and below the shelf and both share the load. Built only when the request says T: for
 anything else an L is the lighter way to hold the same thing."""
+import math
 import re
 
 from ..judge import washer_d
 from ._shared import SCREWS
+from .angle import LEG_MIN
 
 NAMED = re.compile(r"\bT[- ]?(?:shaped? |section )?(?:bracket|plate|profile|section|bar)\b|\btee[- ]bracket\b", re.I)
 PAD = 20.0          # mm, the loaded face when its size is not stated, as in the other families. MY CHOICE
@@ -45,11 +47,12 @@ def make(spec):
     dx, dy, L = float(h.get("dx") or 0), float(h["dy"]), float(w["at"][0])
     pw, pl = float(w.get("w_mm") or PAD), float(w.get("h_mm") or PAD)
     edge = max(2 * d, head)
-    low = {"fdm": 2.0}.get(spec.get("process"), 1.5)
+    low = {"fdm": 2.0, "laser": 1.5, "sheet": 1.5}.get(spec.get("process"), LEG_MIN)          # a T is milled unless the request says otherwise
     top = round(min(0.5 * (dy - 2 * head) * 0.6, max(8.0, 0.2 * L)), 3)
     if top <= low or L - pl / 2 <= 0:
         return []
-    wide0 = max(dx + 2 * edge, pw)
+    edge = math.ceil(edge - 1e-6)
+    wide0 = math.ceil(max(dx + 2 * edge, pw) - 1e-6)
     free = {"t_wall": [low, max(6.0, min(20.0, 0.16 * L + 3))], "t_shelf": [low, top], "r": [1.0, max(1.5, round(0.5 * (dy - 2 * head) - top / 2, 1))]}
     P = {k: round(sum(v) / 2, 3) for k, v in free.items()}
     for name, axis, least in (("wide", "y", wide0), ("tall", "z", dy + 2 * edge), ("out", "x", L + pl / 2)):
@@ -58,7 +61,7 @@ def make(spec):
                 return []
             P[name] = size[axis]
         elif name == "wide":
-            free[name], P[name] = [least, 1.8 * least], round(1.3 * least, 3)
+            free[name], P[name] = [least, math.ceil(1.8 * least)], round(1.3 * least, 3)
         else:
             P[name] = round(least, 3)
     at = {"at": [L, w["at"][1] or 0, "t_shelf/2"], "w_mm": pl, "h_mm": pw}
