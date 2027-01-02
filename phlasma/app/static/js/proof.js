@@ -92,7 +92,7 @@ export function summary(view) {
   const m = tightest(view), c = view.failure?.cause; if (!m) return '';
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = low(regroup(m.c.name));
-  if (m.c.status !== 'fail') return !own ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
+  if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
   return c ? `${regroup(c.text)} The worst check ${is}.` : `${regroup(m.c.name)}: no${far ? `, ${far}` : ''}.`;
 }

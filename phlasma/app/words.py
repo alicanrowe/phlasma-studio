@@ -80,7 +80,7 @@ PLAIN = {  # garments name their checks in block.py; id -> what the window calls
     "chest_ease": ("Room round the chest is as asked", "Is the room round the chest close enough to what was asked?"), "waist_ease": ("Room round the waist is as asked", "Is the room round the waist close enough to what was asked?"), "hip_ease": ("There is room round the hips", "Can the hips move inside it?")}
 MATCH = {  # about being as asked or as drawn, where "how many times over" says nothing: the words round the number that was reached, and round what is allowed
     "Seams are closed": ("{} apart", "within {}"), "Sewn edges match": ("{} apart", "within {}"), "Cloth stays outside the body": ("{} of it inside", "at most {}"), "Length is what you asked for": ("{}", "within {}"), "Room round the chest is as asked": ("{}", "within {}"), "Room round the waist is as asked": ("{}", "within {}"),
-    "Teeth are the right thickness": ("{}", "within {}"), "Teeth mesh without clashing": ("{} overlapping", "at most {}"), "Ratio is what you asked for": ("{}", "within {}"), "Fits the hole": ("{}", "at most {}"), "Key fits in the hub": ("{}", "at most {}"), "Screw reaches the full opening": ("{}", "{}"), "Pushes hard enough with the softest wire": ("{}", "within {}"), "Not too strong with the stiffest wire": ("{}", "within {}")}
+    "Teeth are the right thickness": ("{}", "within {}"), "Teeth mesh without clashing": ("{} overlapping", "at most {}"), "Ratio is what you asked for": ("{}", "within {}"), "Fits the hole": ("{}", "in the hole you gave"), "Key fits in the hub": ("{}", "in the length of the hub"), "Screw reaches the full opening": ("{}", "{}"), "Pushes hard enough with the softest wire": ("{}", "within {}"), "Not too strong with the stiffest wire": ("{}", "within {}")}
 NEAR, NEAR_SHARE = {"Seams are closed": "closed", "Sewn edges match": "they match", "Cloth stays outside the body": "none inside", "Teeth are the right thickness": "matches", "Teeth mesh without clashing": "no overlap"}, 0.2          # what a figure this small a share of what is allowed is called
 ASKED = {"Length is what you asked for": "length_mm", "Room round the chest is as asked": "ease_mm", "Room round the waist is as asked": "waist_ease_mm"}
 
@@ -144,6 +144,10 @@ def match(c, job, unit, verb, asked=None):
     if c["name"] in NEAR and 0 <= c["value"] <= NEAR_SHARE * c["limit"]:          # five thousandths of a millimetre is closed to anyone who sews
         c["actual_text"], c["asked_text"] = NEAR[c["name"]], most.format(c["limit_text"].removeprefix("at most "))
         return
+    if c["name"] in ("Fits the hole", "Key fits in the hub") and c["unit"] == "x":          # kept as the room over the size, so 1 is exactly full
+        over = 100 * ((room(c) or 0) - 1)
+        c["actual_text"], c["asked_text"] = "fills it exactly" if 0 <= over < 0.5 else f"{num(over, 2)}% to spare" if over > 0 else f"{num(max(-over, 0.1), 2)}% too big", most
+        return
     fig, far = c["value_text"], c["limit_text"].removeprefix("at most ")
     key, raw = ASKED.get(c["name"]), (c.get("sealed") or c).get("method") or ""
     if key and isinstance(job.get(key, 0), (int, float)):
@@ -170,7 +174,7 @@ def held_sizes(job):
 def size(v, unit=None):
     """a length in mm, in the person's unit: "14 mm", "0.55 in\""""
     x, u = shown(v, "mm", unit)
-    return with_unit(exact(x) if u == "mm" else num(x), u)
+    return with_unit(exact(x) if u == "mm" else (units.inches(x) if u == "in" else None) or num(x), u)
 
 
 def _held_label(key):
@@ -407,7 +411,7 @@ def value_of(i, v, unit=None):
     if i.get("key") == "load_position":
         return "halfway along" if v == 0.5 else f"{num(v)} of the way along"
     x, u = units.shown(v, i.get("unit", ""), units.pick(unit, i.get("unit", ""), i.get("key")))
-    return with_unit(exact(round(x, 4)) if isinstance(x, float) else exact(x), u)
+    return with_unit((units.inches(x) if u == "in" and i.get("unit") == "mm" else None) or (exact(round(x, 4)) if isinstance(x, float) else exact(x)), u)
 
 
 def refusal(verb, job, error, inputs, unit=None):
@@ -749,7 +753,7 @@ def dress(v, root):
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [], unit)
         if bad:
-            f["reason"] = f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}? No: it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
+            f["reason"] = f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}: no, it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
         err = _read(os.path.join(root, "out", "run.json"), {}).get("error", "") or f["reason"]
         said = refusal(verb, job, err, v.get("inputs") or [], unit)

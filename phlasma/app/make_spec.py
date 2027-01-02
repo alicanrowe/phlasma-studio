@@ -354,6 +354,12 @@ def _fields(spec, like=None):
     return out
 
 
+def tape(s, v, up=False):
+    """an assumed size on the tape the person reads: to a sixteenth of an inch for a part asked for in inches, else as it is. Screws come closer together, a load goes further out"""
+    e = 25.4 / 16
+    return v if s.get("grid") != "in" else round((math.ceil(v / e - 1e-9) if up else math.floor(v / e + 1e-9)) * e, 6)
+
+
 def _settle(s, base, ch=()):
     """what follows from the values that were changed: a box's inside from its outside and walls, as the request module worked it out"""
     for a in base.get("assumed") or []:          # a load nobody placed acts at the end of the arm, so it goes where the end goes
@@ -363,8 +369,8 @@ def _settle(s, base, ch=()):
             continue
         for k, q in enumerate("xyz"):
             x, was, at = (s.get("size_mm") or {}).get(q, {}).get("eq"), (base.get("size_mm") or {}).get(q, {}).get("eq"), base["interfaces"][n]["at"][k]
-            if x and was and x != was and isinstance(at, (int, float)) and abs(abs(at) - (was - min(TIP, was / 4))) < 1e-6:
-                s["interfaces"][n]["at"][k] = math.copysign(round(x - min(TIP, x / 4), 6), at)
+            if x and was and x != was and isinstance(at, (int, float)) and abs(abs(at) - tape(base, was - min(TIP, was / 4), up=True)) < 1e-6:
+                s["interfaces"][n]["at"][k] = math.copysign(tape(s, round(x - min(TIP, x / 4), 6), up=True), at)
                 next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = abs(s["interfaces"][n]["at"][k])
     for a in base.get("assumed") or []:          # screws nobody gave a spacing stay where the leg on the wall has room for them
         m = re.fullmatch(r"interfaces\.(\w+)\.dy", str(a.get("key")))
@@ -374,7 +380,7 @@ def _settle(s, base, ch=()):
             from ..request.frames import corner, spacing
             up = sum(d["value"] for d in s.get("stated_dims") or [] if d["what"] in LIPS)
             high = (s.get("size_mm") or {}).get("z", {}).get("eq")
-            f["dy"] = next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = spacing(float(f["screw"][1:]), high and high - up, max(1, f["count"] - 1), corner(s.get("process"), s.get("material"), next((d["value"] for d in s.get("stated_dims") or [] if d["what"] in THICKS), None)))
+            f["dy"] = next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = tape(s, spacing(float(f["screw"][1:]), high and high - up, max(1, f["count"] - 1), corner(s.get("process"), s.get("material"), next((d["value"] for d in s.get("stated_dims") or [] if d["what"] in THICKS), None))))
     wall = next((d["value"] for d in s.get("stated_dims") or [] if d["what"] == "wall_thickness" and d.get("op", "eq") == "eq"), None)
     for d in base.get("derived") or []:
         m = re.fullmatch(r"interfaces\.(\w+)\.(w_mm|l_mm|depth_mm)", d["key"])
@@ -752,7 +758,21 @@ def reading(r, text):
     ins = inputs(job)
     typed = U.made(text, ins)
     if {U.pick(U.Units(typed, ins), "mm")} == {"in"}:
-        spec["grid"] = "in"          # the sizes the search picks fall on sixteenths too
+        spec["grid"] = "in"          # the sizes the search picks fall on sixteenths too, and so do the two that were assumed here
+        for a in spec.get("assumed") or []:
+            m = re.fullmatch(r"interfaces\.(\w+)\.(dy|at)", str(a.get("key")))
+            f = next((f for f in spec["interfaces"] if m and f["id"] == m[1]), None)
+            if not f or not isinstance(a.get("value"), (int, float)):
+                continue
+            if m[2] == "dy" and f.get("dy") == a["value"]:
+                f["dy"] = a["value"] = tape(spec, f["dy"])
+            elif m[2] == "at":
+                k = next((k for k, v in enumerate(f["at"]) if isinstance(v, (int, float)) and v and abs(abs(v) - a["value"]) < 1e-6), None)
+                if k is not None and not (spec.get("exprs") or {}):
+                    a["value"] = tape(spec, a["value"], up=True)
+                    f["at"][k] = math.copysign(a["value"], f["at"][k])
+        job["spec"] = spec
+        ins = inputs(job)
     for i in ins:
         if i["key"] in typed:
             i["show_unit"] = typed[i["key"]]

@@ -349,5 +349,5 @@ def test_a_fit_is_not_called_the_closest_to_its_limit():
 
 def test_sentences_about_a_part_read_in_inches():
     u = units.Units({"size_x": "in"}, [{"key": "size_x", "unit": "mm"}])
-    assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.00394 in"
+    assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.004 in"
     assert units.say("at least 120.65 \u00d7 76.2 mm", u) == "at least 4 3/4 \u00d7 3 in"

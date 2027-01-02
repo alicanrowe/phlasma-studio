@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
-import { before, clockWords, exact, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, unit, when, withUnit } from './format.js';
+import { before, clockWords, exact, lengthIn, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { partName, stageWords, uncovered } from './plain.js';
 import { Proof, figure, leading, summary, tightest } from './proof.js';
@@ -172,7 +172,7 @@ function sizeBox(d, el) {
   const i = sentence.by?.get(d.input) || get().view?.inputs.find((x) => x.key === d.input), q = i || { label: d.label, unit: d.unit, min: 1e-9, max: 1e6, free: true, value: d.value, default: d.value, show_unit: d.show_unit }, k = scaleOf(i ? sentence.by.get(i.key) || i : q), u = i ? shownUnit(sentence.by.get(i.key) || i) : shownUnit(q), old = i && sentence.wrong[i.key], now = i ? sentence.drafts[i.key] ?? i.value : get().pins[d.pin] ?? d.value;
   const unpin = () => { if (!(d.pin in get().pins)) return; const pins = { ...get().pins }; delete pins[d.pin]; set({ pins }); stage.hold(new Set(get().held.map((x) => x.key)), pins); drafted(); };
   const put = (v, as) => (i ? sentence.draft(i.key, v, as) : pin(d.pin, v)), clear = () => (i ? sentence.stand(i.key) : unpin()), err = h('p', { id: 'hold-e', class: 'peek-err', text: old?.msg || '' }), reads = h('p', { class: 'peek-reads', hidden: true });
-  const inp = h('input', { type: 'text', id: 'hold-v', value: old?.text ?? exact(shown(i || q, now)), autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'hold-e' }), slide = i ? h('input', { type: 'range', min: i.min, max: i.max, step: k === 1 ? i.step || 1 : 'any', value: now, 'aria-label': `${i.label} slider` }) : null;
+  const inp = h('input', { type: 'text', id: 'hold-v', value: old?.text ?? inWriting(i || q, now), autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'hold-e' }), slide = i ? h('input', { type: 'range', min: i.min, max: i.max, step: k === 1 ? i.step || 1 : 'any', value: now, 'aria-label': `${i.label} slider` }) : null;
   const track = (v) => { if (slide) { slide.value = v; slide.style.setProperty('--at', `${(100 * (Math.min(i.max, Math.max(i.min, v)) - i.min)) / (i.max - i.min)}%`); } }; track(now);
   // an entry that can't be used un-stages whatever was there and says why; it's kept as typed
   const take = (final) => { const j = judge(q, inp.value); reads.textContent = j.reads || ''; reads.hidden = !j.reads; if (!j.msg) { err.textContent = ''; inp.removeAttribute('aria-invalid'); put(j.v, j.as); track(j.v); return true; } clear(); err.textContent = final || !(j.more || j.empty) ? j.msg : ''; if (err.textContent) { inp.setAttribute('aria-invalid', 'true'); say(j.msg); } return false; };
@@ -180,7 +180,7 @@ function sizeBox(d, el) {
   const b = box = h('form', { class: 'peek size-box', popover: 'auto', onsubmit: (e) => { e.preventDefault(); if (typing && !take(true)) { inp.focus(); return; } done = true; b.hidePopover(); solve(); } },
     h('label', { for: 'hold-v', class: 'peek-name', text: i?.label || d.label }), h('p', { class: 'peek-what', text: i ? means(i, now) : 'Phlasma chose this size. Change it and it’s fixed there, with everything else worked out around it.' }),
     h('div', { class: 'size-row' }, inp, h('span', { text: unit(u) })), reads, slide, i ? h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), u) })) : null, err, h('p', { class: 'peek-go', text: 'Enter solves it. Esc puts it back.' }));
-  inp.addEventListener('input', () => { typing = true; take(false); }); slide?.addEventListener('input', () => { typing = false; const v = k === 1 ? Number(slide.value) : Math.min(i.max, Math.max(i.min, Math.round(Number(slide.value) / stepOf(i)) * stepOf(i))); inp.value = exact(shown(i, v)); err.textContent = ''; inp.removeAttribute('aria-invalid'); reads.hidden = true; put(v); track(v); });
+  inp.addEventListener('input', () => { typing = true; take(false); }); slide?.addEventListener('input', () => { typing = false; const v = k === 1 ? Number(slide.value) : Math.min(i.max, Math.max(i.min, Math.round(Number(slide.value) / stepOf(i)) * stepOf(i))); inp.value = inWriting(i, v); err.textContent = ''; inp.removeAttribute('aria-invalid'); reads.hidden = true; put(v); track(v); });
   inp.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; e.preventDefault(); e.stopPropagation(); done = true; if (i) sentence.drop(i.key); else unpin(); b.hidePopover(); });
   document.body.append(b); b.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return; b.remove(); el.classList.remove('editing'); if (box === b) box = null;
@@ -364,7 +364,7 @@ function draw() {
  
   const was = against && against.verb === now.verb ? Object.fromEntries(against.inputs.map((i) => [i.key, i.value])) : {};
   const check = !live && !cmp && view?.checks?.find((c) => c.id === s.sel), refused = !live && view?.status === 'refused', bad = check?.status === 'fail';
-  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit }; }));
+  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit || lengthIn(view) }; }));
   const cause = view?.failure?.cause?.key, mine = bad ? held.filter((x) => x.key === cause && (check.inputs || []).includes(x.key)) : []; // a held size behind the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
   sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
@@ -447,8 +447,8 @@ const headline = (v) => {
 
 /** changes are waiting: what they are, and the one button that runs them */
 function notYet(v, n) {
-  delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${exact(shown(i, x))}\u2009${unit(shownUnit(i))}`); }),
-    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || k; const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit }; return pair(name, num(shown(of, o?.value ?? d?.value)), x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
+  delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}`); }),
+    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || k; const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();
@@ -509,7 +509,7 @@ function differences(a, b) {
   const inputs = [], sizes = [], seen = new Set(), g = a.module === 'garment';
   for (const i of b.inputs || []) { const o = (a.inputs || []).find((x) => x.key === i.key); if (o && o.value !== i.value) { seen.add(i.label); inputs.push(pair(i.label, i.type === 'choice' ? choiceLabel(i, o.value) : before(i, o.value), i.type === 'choice' ? choiceLabel(i, i.value) : withUnit(shown(i, i.value), shownUnit(i)))); } }
   const near = (x, y) => num(x) === num(y);
-  for (const d of b.dims || []) { const o = (a.dims || []).find((x) => x.id === d.id); if (o && !d.input && !near(o.value, d.value) && !seen.has(d.label)) { seen.add(d.label); sizes.push(pair(d.label, num(shown(d, o.value)), sized(d))); } }
+  for (const d of b.dims || []) { const o = (a.dims || []).find((x) => x.id === d.id); if (o && !d.input && !near(o.value, d.value) && !seen.has(d.label)) { seen.add(d.label); sizes.push(pair(d.label, (d.show_unit === 'in' ? inWriting(d, o.value) : num(shown(d, o.value))), sized(d))); } }
   for (const r of b.results || []) { const o = (a.results || []).find((x) => x.label === r.label); if (o && !near(o.value, r.value) && !seen.has(r.label)) sizes.push(pair(r.label, num(o.value), withUnit(r.value, r.unit))); }
   return { inputs, sizes, g };
 }

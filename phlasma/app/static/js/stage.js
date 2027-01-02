@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { inches, num, plural, regroup, scaleOf, shown, shownUnit, withUnit } from './format.js';
+import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, withUnit } from './format.js';
 import { partName, ratio } from './plain.js';
 import { Dims, crosses, cuts } from './view3d/dims.js';
 import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
@@ -36,7 +36,7 @@ export class Stage {
     this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.first, this.shade, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.back, this.old, this.cut)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
-      this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
+      this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: d.show_unit === 'in' ? inWriting(d, d.value) : shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
       this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onRest: () => { if (this.mode === 'stress') this.v.spotPeak(); if (this.v.moved && this.mode === 'part' && (this.view || this.cmp) && !this.figure.hidden === false) this.frame(true, true); }, onFit: () => { if (this.mode === 'trial') this.v.fit([], viewFor(this.kind, this.v.ext), false); else if (this.view || this.cmp) this.frame(false); } });
       this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
@@ -352,10 +352,11 @@ export class Stage {
   async preview(p) {
     if (!this.gl || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
+    const own = lengthIn(base), dims = (p.dims || []).map((d) => (d.show_unit || d.unit !== 'mm' ? d : { ...d, show_unit: base.dims?.find((q) => q.id === d.id)?.show_unit || own })); // a shape drawn ahead has the sizes in the engine's unit
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
-    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */

@@ -158,7 +158,7 @@ def say(text, unit):
     def one(m):
         got = [shown(float(x.replace(",", "")), m[2], unit.common(m[2])) for x in re.split(r" ?[\u00d7x] ?", m[1])]
         u = got[0][1]
-        return m[0] if u == m[2] else " \u00d7 ".join((inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v)) for v, _ in got) + f" {u}"
+        return m[0] if u == m[2] else " \u00d7 ".join((inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, 1 if u == "in" and v < 0.01 else 3)) for v, _ in got) + f" {u}"
     return NUMBER.sub(one, text)
 
 
