@@ -501,6 +501,7 @@ class _Rough:
         di, dj = np.meshgrid(k, k)
         rho = np.hypot(di, dj) * px
         m = rho <= max(t, 0.0) + 1e-9
+        self._fields = {}
         self.kern = di[m].astype(np.int64), dj[m].astype(np.int64), tool.profile(rho[m])
         self.p = None
 
@@ -862,7 +863,7 @@ class _Rough:
                 self.unreached.append({"z": round(z, 4), "reason": why, "stock_area_mm2": round(a, 2)})
         todo, self.short = [], []
         for p in regs:
-            G = _region_field(p, self.X, self.Y, px)
+            G = self._field(p)
             goal = (G > 0.75 * px - self.rho[0]) & self._above(z)
             if goal.sum() * px * px >= self.o["min_patch"]:
                 todo.append((p, G, goal))
@@ -907,7 +908,16 @@ class _Rough:
         from shapely.ops import unary_union
         if not polys:
             return np.zeros(self.H.shape, bool)
-        return _region_field(unary_union(polys), self.X, self.Y, self.px) > 0.75 * self.px - self.rho[0]
+        return self._field(polys[0] if len(polys) == 1 else unary_union(polys)) > 0.75 * self.px - self.rho[0]
+
+    def _field(self, poly):
+        """_region_field on this grid. A level asks for the same outline up to three times; the last few are kept"""
+        k = poly.wkb
+        if k not in self._fields:
+            while len(self._fields) > 2:
+                self._fields.pop(next(iter(self._fields)))
+            self._fields[k] = _region_field(poly, self.X, self.Y, self.px)
+        return self._fields[k]
 
 
 def _polys(g):

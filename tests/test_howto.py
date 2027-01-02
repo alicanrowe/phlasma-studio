@@ -188,3 +188,7 @@ def test_the_examples_give_one_of_each_answer(tmp_path):
         assert r["result"] == name, r["why"]
         assert r["machine"]["source"] if name != "refused" else r["spots"]
         assert all(len(x) < 170 for x in [r["headline"], *r["why"], *r["assumes"], *r["suggest"], *(s["text"] for s in r["spots"])])
+
+
+def test_a_sheet_the_vendor_does_not_list_names_the_next_one_it_does():
+    assert H.thicker("6061_T6", 4.0) == 4.75 and H.thicker("A36", 12.0) == 12.7 and H.thicker("A36", 13.0) is None and H.thicker("7075_T6", 4.0) is None

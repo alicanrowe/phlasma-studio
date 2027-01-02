@@ -177,6 +177,12 @@ def _shop(p, dxf, t, out, step=True):
     return bad, [x for x in r["problems"] if x not in bad], r["warnings"]
 
 
+def thicker(material, t):
+    """the next thicker sheet of it on the vendor's list, mm, or None"""
+    from . import buildable as B
+    return min((round(25.4 * s, 2) for s in B.load_rules()["sheet"]["stock_in"].get(SHOP.get(material, material), []) if 25.4 * s > t), default=None)
+
+
 def _sheet_cut(p, src, t, out, bent=None):
     bad, lacks, warn = _shop(p, src, t, out, step=bent is None)
     if bad:
@@ -187,7 +193,8 @@ def _sheet_cut(p, src, t, out, bent=None):
     what = f"{_mm(t)} mm {plain(p['material'])}"
     ass = ["The outline is the finished size. The shop allows for the width of its own cut."]
     if lacks:
-        ass.append(f"SendCutSend does not list {what}. Ask a shop that stocks it.")
+        more = thicker(p["material"], t)
+        ass.append(f"SendCutSend does not list {what}. Ask a shop that stocks it" + (f", or ask for the part again at {_mm(more)} mm, the next thicker sheet it lists." if more else "."))
     return {"ok": True, "result": "bend" if bent else "laser", "headline": f"Laser cut it from {what}" + (", then bend it." if bent else "."), "why": ["Every wall and hole passes the cutting rules."], "machine": {"name": "Metal-cutting laser at a cutting service", "source": VENDOR}, "tools": [],
             "assumes": ass, "stock_checked": not lacks, "warnings": warn, "by_hand": after(p, "laser"), "files": [_file(dst, out, "cut", "DXF cutting file", "The outline at full size, in mm." + (" Bend lines are on their own layer and are not cut." if bent else ""))]}
 
