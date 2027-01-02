@@ -11,6 +11,10 @@ except ImportError as _e:  # core install (no build123d): evidence / judge / dri
             raise ImportError(f"this verb needs the CAD extra: pip install 'phlasma-studio[cad]' ({_e})")
     M = C = X = P = _Missing()
 
+from .generator_contract import only_keys as _keys  # noqa: E402
+
+MODEL_KEYS = set("name units kind parts model params sheet ring_size_us ring_axis checks allow_overlap cnc export check kerf requirements".split())
+SKETCH_KEYS = set("name params points lines circles arcs splines constraints profile part allow_free requirements table".split())
 DEFAULT_EXPORTS = ["step", "stl", "glb", "dxf", "cnc", "cutlist", "preview"]
 
 
@@ -48,6 +52,7 @@ def _stated(job, step, out, outputs, checks):
 
 def build(job, out, log, **opts):
     """build a model, run every check, write the exports and a preview. "requirements": stated dimensions measured on the written STEP (see part_check)"""
+    _keys("build", job, MODEL_KEYS)
     m = _load(job, opts, log)
     exports = job.get("export", DEFAULT_EXPORTS)
     res = _checks(m, log) if job.get("check", True) else {}
@@ -92,6 +97,7 @@ def build(job, out, log, **opts):
 
 def check(job, out, log, **opts):
     """checks only (fast loop while designing): same job as build, no exports"""
+    _keys("check", job, MODEL_KEYS)
     m = _load(job, opts, log)
     res = _checks(m, log)
     info = X.parts_json(m, os.path.join(out, "parts.json"), {"checks": res})
@@ -103,10 +109,11 @@ def check(job, out, log, **opts):
 
 
 def check_mesh(job, out, log, **opts):
-    """check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "stones": [...]}
+    """check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "checks": {...}, "material"}
     Without "units" a GLB is read in metres (its specification) and anything else in mm, which is then listed under not_checked."""
     import trimesh
     from .part import Model
+    _keys("check_mesh", job, {"name", "files", "units", "kind", "checks", "material"})
     m = Model(job.get("name", "imported"), job.get("units", "mm"), job.get("kind", "object"),
               checks=job.get("checks", {}))
     guessed = []
@@ -268,6 +275,7 @@ def mech(job, out, log, **opts):
     """assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable.
     job: {"model": "x.py" (build(p) -> Mech), "set": {param: value}, "n": 72 (sweep poses), "step": true, "poses": true,
     "mates": true | {"n": 5} (also check the 3D mate model: measured mobility, pose agreement over every joint's range, Geneva pin geometry)}"""
+    _keys("mech", job, {"name", "model", "set", "n", "step", "poses", "frames", "mates"})
     m = _load_mech(job, opts.get("set"))
     rep = m.check(out=out, n=int(job.get("n", 72)), log=lambda *a, **k: log(a[0] if a else "mech", **k))
     extra = _mech_mate_checks(m, job.get("mates")) if job.get("mates") else {}
@@ -549,6 +557,7 @@ def drawing(job, out, log, **opts):
     are the design intent in the job, not engineer-reviewed."""
     from . import drawing as DR, nx
     from build123d import Compound
+    _keys("drawing", job, {"name", "step", "model", "set", "per_part", "max_parts", "sheet", "gdt"})
     if job.get("step"):
         path = job["step"] if os.path.isabs(job["step"]) else os.path.join(job.get("_dir", "."), job["step"])
         if not os.path.exists(path):
@@ -765,6 +774,7 @@ def linkage(job, out, log, **opts):
     transmission angle (fails below min_transmission_deg, default 40, Norton) and tracked-point ranges; optional job["fourbar"]=[ground,
     crank, coupler, rocker] adds the Grashof class. job: see linkage.py (points, ground, links, driver, sweep, track, transmission)."""
     from . import linkage as LK
+    _keys("linkage", job, {"name", "points", "ground", "links", "rigid", "driver", "sweep", "poses", "track", "transmission", "min_transmission_deg", "full_turn", "fourbar"})
     for k in ("points", "ground", "links", "driver"):
         if k not in job:
             raise BadJob(f"linkage job needs '{k}'")
@@ -790,6 +800,7 @@ def assembly_mates(job, out, log, **opts):
     or if mobility differs from job["expect_mobility"] when given.
     job: {bodies:{n:{t,rotvec}}, features:[{body,name,kind:point|axis|plane,p,d|n}], ground, mates:[{type, args..}]}"""
     from . import mates as MT
+    _keys("assembly_mates", job, {"name", "bodies", "features", "ground", "mates", "expect_mobility", "sweep"})
     a = MT.Assembly()
     try:
         for n, b in job["bodies"].items():
@@ -833,6 +844,7 @@ def part_from_sketch(job, out, log, **opts):
     (closed form, 0.1 %); fully constrained. job: the sketch job plus {"part": {"outer": [lines], "holes": [circles], "depth": mm,
     "fillet_mm": r (optional), "name": "x"}}"""
     from . import constraints as K
+    _keys("part_from_sketch", job, SKETCH_KEYS)
     try:
         s = K.from_job(job, opts.get("params"))
         pt = job["part"]
@@ -871,8 +883,9 @@ def part_from_sketch(job, out, log, **opts):
 
 def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
-    parameters, every reference by name. Arc outlines, tilted sketch planes, draft, revolve, loft, fillets and chamfers on named edges: features_ext.py. Checks: every sketch fully constrained, every add adds material and every cut removes some,
-    closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
+    parameters, every reference by name. Arc outlines, tilted sketch planes, draft, revolve, loft, fillets and chamfers on named edges: features_ext.py.
+    Shell, draft on faces, sweep, smooth loft, fillet_rest (every edge not named), pattern_group and mirror: model_ext.py. Checks: every sketch fully constrained, every add adds material and every cut removes some,
+    closed-form volume on extrudes, one valid solid at the end, and the written STEP read back: valid, closed, every face of it meshing (if not, `solid.broken_by` names the feature that broke it). With job["table"] (rows of parameter overrides) the whole history is
     rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
     part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
     from . import features as FT
@@ -889,12 +902,15 @@ def feature_tree(job, out, log, **opts):
     checks = {"history": {"pass": res["ok"], "error": res["error"], "features": len(res["history"])}}
     metrics = {}
     if res["ok"]:
-        from build123d import export_step
         from ._occ import write_stl
         name = job.get("name", "part")
         step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
-        export_step(res["solid"], step)
-        checks["mesh"] = {"pass": bool(write_stl(res["solid"], stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
+        from . import kernel_ext as KX
+        back, bad, _ = KX.written(res["solid"], step)          # the file is what others get, so the file is what is judged
+        checks["solid"] = {"pass": not bad, "faults": bad[:10], "rule": "the STEP file read back is a valid closed solid, and every face of it is valid by itself and takes a mesh, coarse and fine"}
+        if bad:
+            checks["solid"]["broken_by"], checks["solid"]["first_fault"] = KX.first_broken(res["states"])
+        checks["mesh"] = {"pass": bool(write_stl(back, stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
         outputs.update(step=step, stl=stl)
         _stated(job, step, out, outputs, checks)
         bb = res["solid"].bounding_box().size
@@ -907,7 +923,7 @@ def feature_tree(job, out, log, **opts):
         outputs["table"] = tp
         bad = [i for i, r in enumerate(rows) if not r["ok"]]
         checks["table"] = {"pass": not bad, "bad_rows": bad, "rows": len(rows)}
-    return {"outputs": outputs, "checks": checks, "metrics": metrics}
+    return {"outputs": outputs, "checks": checks, "metrics": metrics, "not_checked": res.get("not_checked", [])}
 
 
 def sketch_table(job, out, log, **opts):
@@ -1027,7 +1043,7 @@ sketch.SCHEMA = {"type": "object", "properties": {
 def design(job, out, log, **opts):
     """multi-part parametric design (phlasma.cad.design): parts from feature histories, joints whose origins are expressions of the parameters
     and of the built parts' bounding boxes, solved by the mate model. job["set"] (rows of parameter overrides) rebuilds everything per row and
-    reports how each measured point moved, so a dimension in one part is followed through the mates to the next. job["tolerance"]:
+    reports how each measured point moved; every joint with "limits" is swept through them and the parts may not meet; a dimension in one part is followed through the mates to the next. job["tolerance"]:
     {"tol": {param: +-t}, "n": 200, "dist": "normal"|"uniform", "limit": {measure name: +-max change}} adds a worst-case / RSS / Monte Carlo
     stack-up (phlasma.cad.tolerance) on the solved design and checks `stack_within_limit` against the worst case."""
     from . import design as DS, tolerance as TL
@@ -1039,6 +1055,8 @@ def design(job, out, log, **opts):
     try:
         nominal = DS.measure(job)
         clash = [{"params": {}, "why": w} for w in DS.clashes(job)]
+        hit, unseen = DS.travel(job)
+        swept = [{"params": {}, "why": w} for w in hit]
     except DS.DesignError as e:
         return {"outputs": {}, "checks": {"build": {"pass": False, "error": str(e)}}, "metrics": {}}
     rows = []
@@ -1046,12 +1064,16 @@ def design(job, out, log, **opts):
         try:
             m = DS.measure(job, r)
             clash += [{"params": r, "why": w} for w in DS.clashes(job, r)]
+            hit, more = DS.travel(job, r)
+            swept += [{"params": r, "why": w} for w in hit]
+            unseen += [w for w in more if w not in unseen]
             rows.append({"params": r, "ok": True, "moved_mm": {k: [round(a - b, 6) for a, b in zip(m[k], nominal[k])] for k in nominal}})
         except DS.DesignError as e:
             rows.append({"params": r, "ok": False, "error": str(e)})
     res = {"nominal": nominal, "rows": rows}
     checks = {"build": {"pass": True}, "rows": {"pass": all(r["ok"] for r in rows), "failed": [r["params"] for r in rows if not r["ok"]]},
-              "pose": {"pass": not clash, "problems": clash}}
+              "pose": {"pass": not clash, "problems": clash},
+              "travel": {"pass": not swept, "rule": "every joint with limits goes through its whole range, one at a time, and no two parts meet", "problems": swept, **({"not_checked": unseen} if unseen else {})}}
     tl = job.get("tolerance")
     if tl:
         base = {**job.get("params", {})}
@@ -1116,6 +1138,8 @@ _laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut f
 
 from ..request.run import make as _make  # noqa: E402 - run.py imports the other stages and the CAD kernel only when it runs
 from .part_check import part_check as _part_check  # noqa: E402
+from .read_sheet import read_sheet as _read_sheet  # noqa: E402
+from .overlay_sheet import overlay_sheet as _overlay_sheet  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
 
 # One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
@@ -1159,6 +1183,8 @@ VERBS = {
     "pour_flow": _pour_flow,
     "pour_plan": _pour_plan,
     "pressure_vessel": _pressure_vessel,
+    "read_sheet": _read_sheet,
+    "overlay_sheet": _overlay_sheet,
     "remesh": remesh,
     "render_mech": render_mech,
     "schema": schema,

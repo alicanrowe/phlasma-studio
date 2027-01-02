@@ -310,6 +310,8 @@ def test_clamp_preview_is_the_shape_the_run_makes(made, previewer):
 
 def test_preview_says_why_when_it_cannot(made, previewer):
     root, _ = made("clamp")
+    for o in (82, 84, 86, 88, 90):          # more than are kept, whatever ran before this test
+        assert previewer.ask(root, "clamp", {**base("clamp"), "opening_mm": o})["parts"]
     a = previewer.ask(root, "clamp", {**base("clamp"), "force_n": 12000, "hand_torque_nm": 0.5})
     assert a["unsupported"] and a["why"].endswith(".") and "pick_screw" not in a["why"]
     assert len(os.listdir(os.path.join(root, "preview"))) <= 4

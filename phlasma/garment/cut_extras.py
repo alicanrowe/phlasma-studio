@@ -15,6 +15,7 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split
 
+from . import cut_openings as openings
 from .parts.core import Part, Seam, at, length
 
 # hole_mm: 1 mm holes in about 2 mm leather, Trotec "Leather business card holder" (page (c) 2026, no posting date), sewn with its 0.5 to 0.8 mm thread.
@@ -136,6 +137,62 @@ def place(job, name, P, charts, max_off=12.0):
     return out
 
 
+def caught_edges(g, job, n, kind, charts, tol=4.0):
+    """edges of the applied piece n that lie along a seam of this kind (an epaulette's base on the armhole): they get an allowance and are sewn into that seam"""
+    st = {p["name"]: p["start"] for p in job["patterns"] if p.get("start")}
+    lines = [(b, LineString(g.parts[b].edges[e])) for s in g.seams if s.kind.split()[0] == kind for b, e in ((s.a, s.ea), (s.b, s.eb)) if b in below(job, n) and b in st]
+    if n not in st:
+        return []
+    for b in {n, *(b for b, _ in lines)}:
+        charts.setdefault(b, Chart(st[b]))
+
+    def near(x):
+        y = charts[n].to3d(x)[0]
+        hit = [(charts[b].to2d(y), l) for b, l in lines]
+        return min((l.distance(Point(uv)) for (uv, d), l in hit if d < 12), default=1e9)
+    return [e for e, E in g.parts[n].edges.items() if max(near(at(E, f)) for f in (.1, .5, .9)) < tol]
+
+
+def _caught(g, job, n, E, kind, rec, charts, edge_mm):
+    """[(point on the caught edges, edge, piece, its seam hole)]: the seam's own holes, carried to the strip and put at the seam's own spacing"""
+    P = g.parts[n]
+    N = list(P.edges)
+    first = next(e for e in E if N[N.index(e) - 1] not in E)
+    run = [N[(N.index(first) + i) % len(N)] for i in range(len(E))]
+    line = LineString(np.vstack([P.edges[run[0]], *[P.edges[e][1:] for e in run[1:]]]))
+    best, host = [], None
+    for b in below(job, n):
+        if b not in charts:
+            continue
+        ring, got = g.parts[b].polygon().exterior, []
+        for r in rec:
+            s = g.seams[r["seam"] - 1] if "seam" in r else None
+            if s and s.kind.split()[0] == kind and b in (s.a, s.b):
+                for h in r["at"]:
+                    y = h[int(s.b == b)]
+                    uv, d = charts[n].to2d(charts[b].to3d(y)[0])
+                    t = line.project(Point(uv))
+                    if d < 12 and line.distance(Point(uv)) < 4:
+                        got.append((ring.project(Point(y)), t, y))
+        if len(got) > len(best):
+            best, host = sorted(got, key=lambda q: q[0]), b
+    if len(best) < 2:
+        return []
+    step = np.r_[0, np.cumsum([np.linalg.norm(np.subtract(q[2], p[2])) for p, q in zip(best, best[1:])])]
+    t = np.array([q[1] for q in best])
+    inner = (t > .5) & (t < line.length - .5)                # holes past the strip's ends are all carried to its corners: they say nothing about the spacing
+    if inner.sum() < 2:
+        return []
+    way = 1 if np.polyfit(step[inner], t[inner], 1)[0] > 0 else -1
+    t = way * step + np.median(t[inner] - way * step[inner])
+    out = []
+    for s, q in zip(t, best):
+        if edge_mm <= s <= line.length - edge_mm:
+            x = np.asarray(line.interpolate(s).coords[0])
+            out.append((x, min(run, key=lambda e: LineString(P.edges[e]).distance(Point(x))), host, q[2]))
+    return out
+
+
 # ---- stitch holes ---------------------------------------------------------------------------------------------------------
 def inset(poly, d):
     """closed line d mm inside a raw outline"""
@@ -144,13 +201,13 @@ def inset(poly, d):
     return np.asarray(q.exterior.coords)
 
 
-def holes(g, cut, job, opts):
+def holes(g, cut, job, opts, zips=()):
     """{piece: n x 2 points}, [records], {piece: [(name, outline)]} of applied pieces. Every seam between leather pieces, every applied piece round its raw edge, and the
     same holes in the piece below it wherever that edge is sewn down (opts["stitch"]: "open": [[piece, edges that stay open]], "sewn": [[piece, the only edges sewn down]])."""
     o = {**STITCH, **opts.get("stitch", {})}
     H, rec, put = {n: [] for n in g.parts}, [], {n: [] for n in g.parts}
     far = lambda n, x: all((x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 > o["min_gap_mm"] ** 2 for y in H[n])  # noqa: E731
-    room = lambda n, x: cut[n].contains(Point(x)) and cut[n].exterior.distance(Point(x)) > o["edge_mm"] - .05  # noqa: E731
+    room = lambda n, x: cut[n].contains(Point(x)) and cut[n].boundary.distance(Point(x)) > o["edge_mm"] - .005  # noqa: E731
     leather = lambda n: g.parts[n].spec["kind"] != "lining"  # noqa: E731
 
     def pairs(a, A, b, B, r):
@@ -172,6 +229,15 @@ def holes(g, cut, job, opts):
         f = (np.arange(max(2, round(L / o["pitch_mm"]))) + .5) / max(2, round(L / o["pitch_mm"]))
         pairs(s.a, [pa.at(s.ea, s.a0 + x * (s.a1 - s.a0)) for x in f], s.b, [pb.at(s.eb, s.b0 + x * (s.b1 - s.b0)) for x in f],
               dict(seam=i, a=f"{s.a}.{s.ea}", b=f"{s.b}.{s.eb}", length_mm=round(L, 1), pitch_mm=round(L / len(f), 2)))
+    for z in zips:                                           # round each zip window, through the leather and the zip's tape
+        if z["on"]:
+            L, n = length(z["ring"]), z["on"]
+            k = round(L / o["pitch_mm"])
+            X = [x for x in (at(z["ring"], (i + .5 * (z["kind"] == "welt")) / k) for i in range(k)) if far(n, x) and room(n, x)]
+            H[n] += X
+            z["holes"] = X
+            put[n] += [(z["name"], [z["tape"].tolist()])] if "tape" in z else []
+            rec.append(dict(applied=z["name"], window=True, on=[n], length_mm=round(L, 1), pitch_mm=round(L / k, 2), holes=len(X), skipped=k - len(X)))
     starts = {p["name"]: p["start"] for p in job["patterns"] if p.get("start")}
     charts = {}
     for n, p in list(g.parts.items()):
@@ -182,28 +248,41 @@ def holes(g, cut, job, opts):
         L = length(line)
         k = max(4, round(L / o["pitch_mm"]))
         X = [at(line, i / k) for i in range(k)]
-        keep = []
+        held, keep = [], []
+        if p.spec.get("caught"):                             # one end goes into a seam: its holes are that seam's, and the rest of the strip stays loose
+            E = p.spec["caught"]["edges"]
+            for b in [n, *below(job, n)]:
+                if b in starts:
+                    charts.setdefault(b, Chart(starts[b]))
+            held = [h for h in _caught(g, job, n, E, p.spec["caught"]["seam"], rec, charts, o["edge_mm"]) if room(n, h[0])]
+            H[n] += [h[0] for h in held]
+            X = [x for x in X if min(LineString(p.edges[e]).distance(Point(x)) for e in E) > o["edge_mm"] + .5]
         for x in X:
             if far(n, x) and room(n, x):
                 keep.append(x)
                 H[n].append(x)
         r = dict(applied=n, length_mm=round(L, 1), pitch_mm=round(L / k, 2), holes=len(keep), skipped=len(X) - len(keep))
         if n + "_under" in g.parts:
-            H[n + "_under"] += [x * [-1, 1] for x in keep]
+            H[n + "_under"] += [x * [-1, 1] for x in [*[h[0] for h in held], *keep]]
         free, only = ([x for a, x in o.get(k, []) if fnmatch.fnmatch(n, a)] for k in ("open", "sewn"))
+        free += [z["open"] for z in zips if z["name"] == n and z.get("open")]
         free = {e for x in free for e in _edges(p, x)} | ({*p.edges} - {e for x in only for e in _edges(p, x)} if only else set())
+        free |= set(p.edges) if held else set()
         edge = lambda x: min(p.edges, key=lambda e: LineString(p.edges[e]).distance(Point(x)))  # noqa: E731
         down = [x for x in keep if edge(x) not in free]
         base = below(job, n)
+        r["pairs"] = [[x.tolist(), edge(x), None, None] for x in keep]           # hole in the applied piece, its edge, and the same hole in the piece below
+        pair = {tuple(q[0]): q for q in r["pairs"]}
         if n in starts and base:
             for b in [n, *base]:
                 if b in starts and b not in charts:
                     charts[b] = Chart(starts[b])
             hit, miss, got = place(job, n, down, charts), 0, []
-            for h in hit:
+            for x, h in zip(down, hit):
                 if h and h[0] in g.parts and far(*h) and room(*h):
                     H[h[0]].append(h[1])
                     got.append(h)
+                    pair[tuple(x.tolist())][2:] = [h[0], list(map(float, h[1]))]
                 else:
                     miss += 1
             r.update(on=sorted({b for b, _ in got}), holes_below=len(got), no_room_below=miss)
@@ -215,6 +294,10 @@ def holes(g, cut, job, opts):
                     put[b].append((n, [[list(h[1]) for h in run] for run in _runs(ring, b)]))
         else:
             r["on"] = []
+        for q in r["pairs"]:
+            q.append("open" if q[1] in free else "sewn" if q[2] else "no room below")
+        r["pairs"] += [[x.tolist(), e, b, list(map(float, y)), "caught in the seam"] for x, e, b, y in held]
+        r["caught"] = len(held)
         rec.append(r)
     return {n: np.array(h).reshape(-1, 2) for n, h in H.items()}, rec, put
 
@@ -274,7 +357,7 @@ def lining(g, types, made, job, opts, tools):
     o = {**LINING, **(opts["lining"] if isinstance(opts["lining"], dict) else {})}
     inherit, strip, join = tools
     from .cutready import ALLOWANCE
-    of, new = {}, []
+    of, new, vents = {}, [], {}
     for q in made:
         of.setdefault(q.spec["of"], []).append(q)
     for n, p in list(g.parts.items()):
@@ -288,8 +371,12 @@ def lining(g, types, made, job, opts, tools):
         if hem and any(q.spec["what"] == "hem facing" for q in of[n]):
             A = A.difference(strip(p, hem, float(opts.get("hem_facing_w", 40.0)) - o["hem_ease_mm"]))
         for e, t in types[n].items():
-            if t.startswith("turned"):                       # the turned allowance's raw edge is sewn to the lining, 10 mm in
+            if t.startswith("turned") and t != "turned vent":    # the turned allowance's raw edge is sewn to the lining, 10 mm in
                 A = A.difference(strip(p, [e], tools_allow(opts, t) - 10.0))
+        for run in openings.vent_runs(types[n]):
+            S, line = openings.vent_strip(p, types[n], run, tools_allow(opts, "turned vent") - 10.0)
+            A = A.difference(S)
+            vents.setdefault(n + "_lining", []).append((p, run, line))
         q = Part(n + "_lining", p.base, inherit(p, A), side=p.side, grain=p.grain)
         q.spec = {"kind": "lining", "of": n, "what": "lining"}
         flat = lambda t: t if t in ALLOWANCE and not t.startswith(("turned", "faced", "raw")) else "plain"  # noqa: E731
@@ -299,6 +386,8 @@ def lining(g, types, made, job, opts, tools):
         split_corners(q)
     for q in new:
         g.add(q)
+        for p, run, line in vents.get(q.name, []):
+            openings.sew_vent(g, p, q, run, line)
     join(g, new)
     join(g, [*new, *made], True)
     tol = o["hem_ease_mm"] + 1.5
@@ -316,7 +405,7 @@ def lining(g, types, made, job, opts, tools):
                         best = c if abs(v - u) * l.length > 15 and (best is None or c < best) else best
             if best:
                 g.sew(Seam(q.name, e, best[1], best[2], 0., 1., best[3], best[4], kind="lining"))
-    info = {"pieces": len(new), "raised": _raise(g, new, job, o["raise_mm"]), "pleat_mm": 0}
+    info = {"vent_gaps": openings.vent_gaps(g, types, [q.spec["of"] for q in new]), "pieces": len(new), "raised": _raise(g, new, job, o["raise_mm"]), "pleat_mm": 0}
     for n, (a, b) in o["pleat"].items():
         _pleat(g.parts[n + "_lining"], a, b, o["pleat_mm"])
         info["pleat_mm"] = o["pleat_mm"]
