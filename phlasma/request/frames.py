@@ -601,7 +601,7 @@ def flange(fr):
     for b in p.find("bore"):
         b["center"] = True
     plate(fr, round_=True)
-    if not any(f["kind"] == "bore" for f in fr.ifs):
+    if not any(f["kind"] == "bore" for f in fr.ifs) and "blind" not in p.head["word"]:          # a blind flange has none
         p.ask("bore", "What does the flange fit on (bore diameter)?")
 
 
@@ -851,6 +851,23 @@ def legs(fr):
     return R, H, W, T
 
 
+def lip(fr, always=False):
+    """the edge turned up at the end of an arm, in stated_dims as `lip_height`: a hook always has one, a bracket when it is asked for"""
+    p = fr.p
+    got = p.find("lip")
+    if not got and not always:
+        return
+    for f in got:
+        f.used = True
+    vs = {f["v"] for f in got if f["v"]}
+    if len(vs) > 1:
+        p.unsupported.append("two heights for the lip")
+    deep = (fr.size.get("x") or {}).get("eq") or 40.0
+    fr.stated("lip_height", vs.pop() if vs else float(max(10, min(20, round(deep / 5)))))
+    if not any(f["v"] for f in got):
+        p.assume(f"stated_dims.{len(fr.dims) - 1}", fr.dims[-1]["value"], "height of the lip not stated: a fifth of the depth, between 10 and 20 mm, so that what hangs there stays on, MY CHOICE")
+
+
 def bracket(fr):
     p = fr.p
     word = p.head["word"]
@@ -938,6 +955,7 @@ def bracket(fr):
             fr.add(id="load", role="mate", kind="pad", normal=up, at=at)
             p.assume("interfaces.load", "the free leg", "nothing is said about the other leg: a plain face")
     slots(fr)
+    lip(fr)
 
 
 def holder(fr):
@@ -1174,8 +1192,9 @@ def hook(fr):
     t = fr.dim("thickness", of=(None, "plate"))
     if t:
         fr.stated("plate_thickness", t)
-    fr.stated("hook", 1) if False else None
-    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the spec has no key for the lip, so the load pad stands for the inside of the hook")
+    if side == "wall":
+        lip(fr, always=True)
+    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the load pad stands for the inside of the hook")
     fr.outer()
     for f in ld:
         fr.load(f, "load", {**BASIS, "away": out, "side": (0, 1, 0), "into": tuple(-c for c in out)})

@@ -443,13 +443,16 @@ def changes(verb, old, new, unit=None):
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
     for k, i in spec.items():
-        a, b = old.get(k, i["default"]), new.get(k, i["default"])
-        if a != b and (verb == "make" or a is not None and b is not None):
+        a, b = (v[0] if isinstance(v, (list, tuple)) and len(v) == 2 else v for v in (old.get(k, i["default"]), new.get(k, i["default"])))
+        if a != b and i["type"] == "number" and None in (a, b):          # a size nobody had given, or one that is let go again
+            x = value_of(i, b if a is None else a, unit)
+            out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
+        elif a != b and (verb == "make" or a is not None and b is not None):
             x, y = value_of(i, a, None if _odd(i, a, unit) else unit), value_of(i, b, unit)
             if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
                 u = with_unit("", units.shown(1, i["unit"], units.pick(unit, i["unit"], k))[1])
                 x = x[:-len(u)] if u and x.endswith(u) and y.endswith(u) else x
-            out.append({"key": k, "label": i["label"], "from": value_of(i, a, None if _odd(i, a, unit) else unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}"})
+            out.append({"key": k, "label": i["label"], "from": value_of(i, a, None if _odd(i, a, unit) else unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
     was, now = ({h["key"]: h["value"] for h in held_sizes(j)} for j in (old, new))
     names = {h["key"]: h["label"] for j in (old, new) for h in held_sizes(j)}
     mm = lambda v: size(v, unit)

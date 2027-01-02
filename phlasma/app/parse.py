@@ -510,7 +510,7 @@ def edit(text, verb, job, units=None):
     t = _clean(text)
     if verb == "make":
         from . import make_spec
-        return make_spec.edit(text, job)
+        return make_spec.edit(text, job, units)
     if not t.strip() or verb not in CATALOG or _new_request(t, verb):
         return None
     spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}

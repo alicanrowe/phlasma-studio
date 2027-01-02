@@ -69,12 +69,13 @@ def wrong_change(c):
     if not e or e.get("refused"):
         return f"refused: {e and e['refused']}"
     bad, left = [], dict(e["set"])
+    kg = {i["key"] for i in make_spec.inputs(e["job"]) if i["unit"] == "kg"}          # a load asked for in kilograms is held in them
     for key, want in c["want"].items():
         k = next((k for k in left if re.search(key, k)), None)
         if k is None:
             bad.append(f"{key} not set")
             continue
-        v = left.pop(k)
+        v = left.pop(k) * (9.80665 if k in kg else 1)
         ok = re.search(want, str(v), re.I) if isinstance(want, str) else isinstance(v, (int, float)) and math.isclose(v, want, rel_tol=2e-3)
         bad += [] if ok else [f"{k} is {v}, not {want}"]
     bad += [f"also set {left}"] if left else []

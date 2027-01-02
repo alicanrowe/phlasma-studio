@@ -263,6 +263,12 @@ COMP = {"plate": "plate", "leg": "leg", "side": "leg", "flange": "leg", "arm": "
 
 def _dims(p):
     R, ln = p.rule, p.ln
+    if p.frame in ("bracket", "hook"):          # an edge turned up at the end, which keeps things from sliding off
+        LIP = r"(?:(?:front |end )?(?:lip|upstand|upturn|turn-up|hook)|(?:raised|upturned|turned-up|turned up) (?:end|edge|tip|front|lip))"
+        R(rf"(?:(?:with|and|has|have|a|an|the|plus|its|small|low|it|that|is) )*(?:(?P<v>{LEN})(?: -)?(?: (?:high|tall|deep|upturned|raised|front|end|upward))* {LIP}|{LIP}(?: (?:of|is|that is|height|high|,|:|at|=|be))* (?P<w>{LEN})(?! (?:x|by|from|apart|out|wide|long|thick))(?: (?:high|tall|deep|up|in height))*|(?<!no )(?<!without )(?:with|and|plus) (?:a |an |the )*(?:small |low |upturned |raised |front |end )*{LIP})"
+          r"(?: (?:at|on|along|to) (?:the |its )?(?:very |front |free |far |outer )*(?:end|front|tip|edge|lip))?(?= |$)", lambda m: Fact("lip", v=ln(m["v"] or m["w"]) if m["v"] or m["w"] else None))
+    if p.frame == "bracket":          # "wall leg 60 mm tall": how high the part that lies on the wall is
+        R(rf"(?:(?:the|a|with|and|its|has) )*(?:wall|back|vertical|upright|screw|mount|fix) (?:leg|plate|side|flange)(?: (?:is|of|,|:|be|height|at))* (?P<v>{LEN})(?: (?:tall|high|long|in height))*(?! (?:x|by|thick|wide|from|off|apart|deep))|(?P<w>{LEN})(?: -)? (?:tall |high |long )?(?:wall|back|vertical|upright) (?:leg|flange|side)", lambda m: Fact("dim", a="height", of=None, op="eq", v=ln(m["v"] or m["w"])))
     R(rf"(?:stick|sticking|extend|extending|project|projecting|protrude|protruding|reach|reaching|stand|standing)(?: (?:out|by))* (?P<v>{LEN})(?: (?:straight|out|horizontally|from|off|of|away|the|a))*(?: (?:wall @part\d+|wall plate|back plate|wall|face))?", lambda m: Fact("dim", a="reach", of=None, op="eq", v=ln(m["v"])))
     R(rf"(?:(?:and|is|,|then) )*(?:turned|stepped|step|reduced|necked|machined)(?: (?:down|to))+ (?P<d>{LEN})(?: diameter)?(?: (?:for|over|on|along|the|last|first|final|at))* (?P<l>{LEN})(?: long)?(?P<b>(?: (?:on|at|of|from))* (?:each|both|one|either)(?: of)? end)", lambda m: Fact("step", d=ln(m["d"]), l=ln(m["l"]), both="one" not in m["b"]))
     A = "|".join(sorted((re.escape(a) for a in ATTR), key=len, reverse=True))
@@ -796,6 +802,24 @@ _END = r"(?:at|on|in|near) (?:each|both|either) ends?(?: of (?:it|the \w+))?"
 
 
 _NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?(?:\s?(?:mm|cm|in(?:ch(?:es)?)?\b|\"))?"
+_STUFF = r"(?:(?:(?:mild|stainless|cold[- ]rolled|galvani[sz]ed|cast|solid|flat|thick|thin|white|birch|metal|steel|alumini?um|brass|bronze|copper|titanium|oak|ply(?:wood)?|acrylic|delrin|pla|petg|abs|plastic|leather|\d{4}(?:-?t\d+)?)|\d+(?:[.,/]\d+)?\s?(?:mm|cm|in(?:ch)?|\")(?:\s(?:thick|dia(?:meter)?))?)\s+)*"
+_FLAT = r"(?:(?:mounting|base|cover|adapter|end|back(?:ing)?|blanking|top)\s+)?(?:plates?|covers?|lids?|blanks?)"
+
+
+def _discs(t):
+    """a plate that is called round is a disc: "round steel plate 120 mm across", "a 100 mm round brass plate", "plate, round, 110 mm". The words change places, no number does"""
+    R = r"(?:round|circular)"
+    t = re.sub(rf"\b{R}\s+({_STUFF})(?:table\s*top|tabletop)\b", r"round \1plate", t, flags=re.I)
+    t = re.sub(rf"\b{R}\s+({_STUFF})base\b(?!\s+(?:plate|for|of|with\s+a\s+(?:post|column)))", r"round \1plate", t, flags=re.I)
+    t = re.sub(rf"(?<![\w.])({_NUM}) {R}\s+({_STUFF})({_FLAT})\b", r"\2round \3 \1 diameter", t, flags=re.I)
+    t = re.sub(rf"\b{R}\s+({_STUFF})({_FLAT})\b(?!\s+(?:holder|stand|rack))", r"\1round \2", t, flags=re.I)
+    t = re.sub(rf"\b({_FLAT})\s*,\s*{R}\b(?!\s+(?:hole|bar|rod|corner))", r"round \1", t, flags=re.I)
+    if re.search(rf"\bdis[ck]\b|\bflange\b|\bround {_FLAT}", t, re.I):          # "90 mm dia x 10 mm": how wide it is, then how thick
+        t = re.sub(rf"(?<![\w.])({_NUM})\s*(?:dia(?:meter)?|od|\u00d8)\.?\s*(?:x|by|\u00d7)\s*({_NUM})(?!\s*(?:x|by|\u00d7|\d))(?:\s+thick)?", r"\1 diameter, \2 thick", t, flags=re.I)
+        t = re.sub(r"(\bdis[ck],?\s+)(\d+(?:\.\d+)?)\s*(mm|cm|in)?\s*(?:x|by|\u00d7)\s*(\d+(?:\.\d+)?)\s*(mm|cm|in)\b(?!\s*(?:x|by|\u00d7|\d))(?:\s+thick)?", lambda m: f"{m[1]}{m[2]} {m[3] or m[5]} diameter, {m[4]} {m[5]} thick", t, flags=re.I)
+    return t
+
+
 _ROUND_PART = re.compile(r"\b(?:spacer|washer|bush(?:ing)?|sleeve|ring|collar|stand-?off|ferrule|flange|tube)s?\b", re.I)
 
 
@@ -811,6 +835,7 @@ def reword(text):
         t = re.sub(r"\b(?:along|down) the (?:middle|cent(?:er|re)(?:\s?line)?)\b", "in a row", t, flags=re.I)
     if re.search(r"\b(?:box|case|enclosure|tray)\b", t, re.I):
         t = re.sub(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch)?)\s+cubed?\b", r"\1 x \1 x \1 \2", t, flags=re.I)
+    t = _discs(t)
     if _ROUND_PART.search(t):
         t = re.sub(rf"(?<![\d.])(?<!\d )(?<!mm )(?<!in )\b(OD|ID)\b[\s:=]*({_NUM})(?![\d.])(?!\s*(?:OD|ID)\b(?!\s*[:=]?\s*\d))", r"\2 \1,", t, flags=re.I)
         t = re.sub(r",(\s*,)+", ",", t)
@@ -883,7 +908,7 @@ def parse(text):
     if things:
         p.assume("context.things", sorted(set(things)), "named in the request, not modelled")
     for f in p.facts:
-        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "dist", "nema", "bearing", "feature", "mount", "step", "gridn"):
+        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "dist", "nema", "bearing", "feature", "mount", "step", "gridn", "lip"):
             left.append(p.raw(f.at))
         elif f["t"] == "load" and f.get("reach") and not f.get("placed"):
             left.append(f"load distance {f['reach']:g} mm")

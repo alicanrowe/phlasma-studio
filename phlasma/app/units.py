@@ -98,6 +98,28 @@ def _from_text(verb, text):
         return {}, {}
 
 
+def made(text, inputs):
+    """{key: unit} of a made part: the unit each of its values was typed in. A value the words don't hold (an assumed one) takes the unit all typed values of its kind share"""
+    from . import parse
+    qs, out, seen = [q for q in parse._numbers(parse._clean(text)) if q.get("f")], {}, {}
+    ins = [i for i in inputs if i.get("unit") in SCALE and i.get("type") == "number"]
+    for i in ins:
+        base = i["unit"]
+        for q in qs:
+            f = parse.READS[base].get(q["kind"], (None,))[0]
+            u = f and named(base, q["f"] * f)
+            if not u:
+                continue
+            seen.setdefault(base, []).append(u)
+            if isinstance(i.get("value"), (int, float)) and abs(q["v"] * f - i["value"]) <= 1e-3 * max(1.0, abs(i["value"])):
+                out.setdefault(i["key"], u)
+    for i in ins:
+        us = set(seen.get(i["unit"], []))
+        if i["key"] not in out and len(us) == 1:
+            out[i["key"]] = us.pop()
+    return {k: u for k, u in out.items() if u != next(i["unit"] for i in ins if i["key"] == k)}
+
+
 def of_run(a):
     """the units of a run, from its app.json: what was stored, else what its words say"""
     from . import catalog, words
@@ -107,7 +129,10 @@ def of_run(a):
     keys, common = _from_text(verb, str(a.get("request") or ""))
     if isinstance(a.get("units"), dict):
         keys = a["units"]
-    got = Units(keys, catalog.inputs(verb, a.get("job") or {}) if keys else (), common)
+    ins = catalog.inputs(verb, a.get("job") or {}) if keys or verb == "make" else ()
+    if verb == "make":
+        keys = {**made(str(a.get("request") or ""), ins), **keys}
+    got = Units(keys, ins, common)
     return got or None
 
 
@@ -170,8 +195,11 @@ def round_to(v, i, as_unit=None, down=False):
 def stored(verb, parent, request, typed=None):
     """what a new run keeps: its parent's units (or what its own words say), with the ones typed since. {} when everything is in the engine's units"""
     from . import catalog
-    if verb == "make" or catalog.CATALOG.get(verb, {}).get("module") == "garment":
+    if catalog.CATALOG.get(verb, {}).get("module") == "garment":
         return None
+    if verb == "make":          # its inputs are its own: what was typed since the request, and what the version before kept
+        names = {u for us in SCALE.values() for u in us}
+        return {k: u for k, u in {**((parent or {}).get("units") or {}), **(typed or {})}.items() if u in names} or None
     keys = (parent.get("units") if isinstance(parent.get("units"), dict) else _from_text(verb, str(parent.get("request") or ""))[0]) if parent else _from_text(verb, str(request or ""))[0]
     known = {i["key"]: i["unit"] for i in catalog.inputs(verb, {})}
     return {k: u for k, u in {**keys, **(typed or {})}.items() if u in SCALE.get(known.get(k), {})}

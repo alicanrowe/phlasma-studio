@@ -204,6 +204,13 @@ def _arm(p, spec):
             p.free.pop(e, None)
             p.params[e] = 0.0
         end = S(end, K(out, tl))
+        full = (spec.get("size_mm") or {}).get(AX[a], {}).get("eq")
+        if full and not mouth:          # the lip's outside is the stated depth; what the load needs lies inside it
+            v = S(pa, K(out, full))
+            p.never(f"its stated size of {full:g} mm along {AX[a]}: what hangs on it needs more", p._spill(a, 1 if out > 0 else 0, v, end))
+            end = v
+            p.free.pop(e, None)
+            p.params[e] = 0.0
     if arm:
         v = S(pa, K(out, arm[0]))
         if arm[1] == "eq" and not hook:
