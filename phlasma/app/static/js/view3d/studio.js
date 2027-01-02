@@ -4,7 +4,7 @@ import {
   BackSide, Color, DirectionalLight, DoubleSide, FrontSide, Group, HalfFloatType, LinearFilter, Mesh, MeshBasicMaterial, MeshDepthMaterial, MeshPhysicalMaterial, OrthographicCamera, PMREMGenerator, PlaneGeometry,
   Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget,
 } from '/vendor/three.module.js';
-import { boards, isWood, wood } from './wood.js';
+import { isWood, wood } from './wood.js';
 
 /** softboxes painted on the inside of a sphere. Z is up; +Y points away from the camera, because the lights follow it round. */
 export function studioLight(renderer) {
@@ -62,7 +62,7 @@ export function lamps() {
   return [[-0.55, 0.5, 1.5, 0.34], [0.5, 0.1, 1.5, 0.16], [-0.05, -0.5, 1.5, 0.18]].map(([x, y, z, power]) => {
     const l = new DirectionalLight(0xffffff, power);
     l.castShadow = true; l.userData.dir = [x, y, z];
-    l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 8; l.shadow.bias = -0.0008;
+    l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 15; l.shadow.bias = -0.0008;
     return l;
   });
 }
@@ -92,6 +92,7 @@ export const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('refle
 const FINISH = {
   plate: { mode: 1, flat: 0.29, side: 0.50, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet: duller, scored through the thickness
   milled: { mode: 1, flat: 0.31, side: 0.33, lay: 0.10, mark: 0.085, mill: 1 }, // cut from a block: the cutter leaves overlapping arcs on every flat face
+  scale: { mode: 4, flat: 0.44, side: 0.40, lay: 0, mark: 0.07 },       // hot rolled: the dark skin it left the mill with, cloudy and without a direction
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
   ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
@@ -112,7 +113,7 @@ export function finishOf(part, box, geos = []) {
   const order = [0, 1, 2].sort((a, b) => e[a] - e[b]), pair = near(e[0], e[1]) ? 2 : near(e[0], e[2]) ? 1 : near(e[1], e[2]) ? 0 : -1;
   const round = pair >= 0 && isRound(geos, pair, c, e);
   const id = part?.material?.id === 'music_wire' ? 'drawn' : FINISH[part?.finish] ? part.finish : BY_MATERIAL[part?.material?.id] || (round ? 'turned' : 'plate');
-  const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
+  const f = { ...FINISH[id === 'plate' && /^(A36|S235|S275|S355)/i.test(part?.material?.id || '') ? 'scale' : id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
   return { id, ...f, name: part?.id || '', round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null, quarter: !!part?.quarter };
@@ -126,7 +127,7 @@ export function surface(m, cloth = false, fin = null) {
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
   if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
   const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker of the two and takes a finer grain and a tighter shine; aluminium is pale and soft
-  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.36); const soft_ = steel && fin.id !== 'polished' ? 0.6 : !fin.color && /^(?:[2567]0\d\d|MIC6|alumin)/i.test(m?.id || '') ? 1.2 : 1; if (soft_ !== 1) fin = { ...fin, flat: fin.flat * soft_, side: fin.side * (soft_ < 1 ? 0.75 : 1.08) };
+  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.22); const soft_ = steel && fin.id !== 'polished' ? 0.6 : !fin.color && /^(?:[2567]0\d\d|MIC6|alumin)/i.test(m?.id || '') ? 1.2 : 1; if (soft_ !== 1) fin = { ...fin, flat: fin.flat * soft_, side: fin.side * (soft_ < 1 ? 0.75 : 1.08) };
   if (fin.color) mat.color.setRGB(...fin.color); if (fin.id !== 'bronze') { const c = mat.color, lo = Math.min(c.r, c.g, c.b), hi = Math.max(c.r, c.g, c.b); if (hi - lo < 0.05 * hi) c.setRGB(...Array(3).fill((c.r + c.g + c.b) / 3)); } // grey metal is grey: no tint
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
@@ -188,7 +189,7 @@ float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() 
  #endif
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
  #if PH_MODE == 1
- { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; reflectedLight.indirectSpecular *= clamp(1.04 + 1.15 * po.y - 0.90 * po.x, 0.30, 1.6) * mix(uEdge, 1.0, end); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
+ { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; float key = 1.15 * po.y - 0.90 * po.x; reflectedLight.indirectSpecular *= max(0.28, key > 0.0 ? 1.0 + 0.16 * (1.0 - exp(-4.0 * key)) : 1.0 + 1.05 * key) * mix(uEdge, 1.0, end) * (1.0 + 2.6 * mark * uRough.z); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
  #endif
 // a white card fills the dark side: inside a corner the metal is dim, never black
  { vec3 fill = 0.030 + material.specularColor * (0.06 + 0.02 * vUp); fill *= clamp(1.0 + 2.6 * vPhO.z, 0.55, 1.5); reflectedLight.indirectSpecular += fill * exp(-reflectedLight.indirectSpecular / fill); }
@@ -285,10 +286,11 @@ void main(){ vec3 P = position;
       float px = length(cameraPosition - w.xyz) * uPx, s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to);
       H = 0.5 * clamp(0.5 / px, 1.5 * uThin, 4.0); O = s1 * s2 < 0.0 ? 0.5 : 1.0; // on the outline itself it is fainter, or the part would look drawn round with a pen. // half its width, in pixels
       float r = s1 <= 0.0 && s2 <= 0.0 ? 0.0 : H + 0.75; S = side * r; w.xyz += across / max(length(across), 1e-4) * side * r * px + to * px * 1.6; W = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `varying vec3 N, W; varying float S, H, O; uniform float uRot, uPower;
+    fragmentShader: `varying vec3 N, W; varying float S, H, O; uniform float uRot, uPower, uPx;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
         float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
-        gl_FragColor = vec4(vec3(1.0), clamp(0.16 + k * 0.6, 0.0, 0.72) * clamp(H + 0.5 - abs(S), 0.0, 1.0) * uPower * O); }` });
+        float run = 0.5 + 0.5 * sin(dot(W, vec3(0.9, 1.3, 1.1)) * 0.11 / max(uPx * 400.0, 0.02)) * sin(dot(W, vec3(1.7, -0.8, 0.6)) * 0.07 / max(uPx * 400.0, 0.02)); // a hand or a cutter ran along it, so it takes the light a little differently from place to place
+        gl_FragColor = vec4(vec3(1.0), clamp(0.055 + k * (0.42 + 0.34 * run), 0.0, 0.72) * clamp(H + 0.5 - abs(S), 0.0, 1.0) * uPower * O); }` });
 }
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
